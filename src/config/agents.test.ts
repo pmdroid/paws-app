@@ -40,72 +40,26 @@ test("presets round trip with both roles and replace old preset sections", () =>
   );
 });
 
-test("fast = true parses, renders and round trips on a profile", () => {
-  const fast = parseAgentSettings({
-    ...settings,
-    presets: {
-      Fast: {
-        implementer: { agent: "codex", model: "codex", fast: true },
-        reviewer: { agent: "claude", model: "opus" },
-      },
-    },
-  });
-  const section = agentsSection(undefined, fast);
-  expect((section["presets"] as Record<string, unknown>)["Fast"]).toMatchObject({
-    implementer: { agent: "codex", model: "codex", fast: true },
-  });
-  expect(parseAgentSettingsSection(section, fast.defaults)).toEqual(fast);
+test("a saved preset's retired fast key loads and is dropped", () => {
+  const section = agentsSection(undefined, input());
+  const presets = section["presets"] as Record<string, { implementer: object }>;
+  presets["Opus"]!.implementer = { ...presets["Opus"]!.implementer, fast: true };
+  expect(parseAgentSettingsSection(section, input().defaults)).toEqual(input());
   expect(() =>
     parseAgentSettings({
       ...settings,
       presets: {
-        X: { ...settings.presets.Opus, implementer: { agent: "codex", model: null, fast: "on" } },
+        X: { ...settings.presets.Opus, implementer: { agent: "codex", model: null, fast: true } },
       },
     }),
   ).toThrow();
 });
 
-test("a preset label in either group sets both roles, ignoring case and surrounding spaces", () => {
-  for (const labels of [{ implementer: " opus " }, { reviewer: "Opus" }]) {
-    const result = resolveAgentProfiles(config(), labels);
-    expect(result.implementer).toEqual(settings.presets.Opus.implementer);
-    expect(result.reviewer).toEqual(settings.presets.Opus.reviewer);
-    expect(result.labelProblems).toEqual([]);
-  }
-  expect(resolveAgentProfiles(config(), { implementer: "Codex", reviewer: "codex" })).toMatchObject(
-    { ...settings.presets.Codex, labelProblems: [] },
-  );
-});
-
-test("unknown labels retain inherited profiles and report the original label", () => {
-  expect(resolveAgentProfiles(config(), { implementer: "Nope" })).toMatchObject({
-    implementer: settings.defaults.implementer,
-    reviewer: settings.defaults.reviewer,
-    labelProblems: [{ role: "implementer", label: "Nope", reason: "unknown_preset" }],
-  });
-});
-
-test("two different preset labels are conflicting_presets and keep the defaults", () => {
-  expect(resolveAgentProfiles(config(), { implementer: "Opus", reviewer: "Codex" })).toEqual({
-    ...settings.defaults,
-    labelProblems: [
-      { role: "implementer", label: "Opus", reason: "conflicting_presets" },
-      { role: "reviewer", label: "Codex", reason: "conflicting_presets" },
-    ],
-  });
-});
-
-test("fallback is filtered against the preset's roles; no labels preserve the old shape", () => {
+test("resolved profiles are the defaults, with the fallback kept apart from the reviewer", () => {
+  expect(resolveAgentProfiles(config())).toEqual(settings.defaults);
   const cfg = config();
-  cfg.agentSettings!.presets!.Claude = {
-    implementer: { agent: "grok", model: "x" },
-    reviewer: { agent: "claude", model: "review" },
-  };
-  expect(resolveAgentProfiles(cfg, { reviewer: "Claude" }).reviewerFallback).toBeUndefined();
-  expect(resolveAgentProfiles(cfg, { reviewer: "Opus" }).reviewerFallback).toEqual(
-    settings.defaults.reviewerFallback,
-  );
-  expect(resolveAgentProfiles(cfg)).toEqual(settings.defaults);
+  cfg.agentSettings!.defaults.reviewerFallback = cfg.agentSettings!.defaults.reviewer;
+  expect(resolveAgentProfiles(cfg).reviewerFallback).toBeUndefined();
 });
 
 test("a preset whose two roles match is refused with its name", () => {

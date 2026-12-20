@@ -1,4 +1,3 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -24,8 +23,7 @@ import {
   writeAgentAuthSteps,
   type Db,
 } from "../src/db";
-import { useMemorySettings } from "../src/config";
-import { createFakeTracker, type FakeTracker } from "../src/linear";
+import type { FakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,
@@ -37,7 +35,6 @@ import { currentRunnerHost, seed, seedCredential } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
-import { waitFor } from "./wait-for";
 
 const DAY = 24 * 60 * 60 * 1000;
 const START = 1_000;
@@ -555,170 +552,3 @@ test("two triggers at once resume the item once", async () => {
 });
 
 /** Acme's default implementer is Claude; the Codex preset is reachable only through its label. */
-async function labelled(db: Db, clock: FakeClock, jobs: JobLoop, presets = true) {
-  const home = async () => {
-    const pawsRoot = tempHome();
-    useMemorySettings(pawsRoot);
-    await writeAgentSettings(pawsRoot, {
-      defaults: {
-        implementer: { agent: "claude", model: "acme-claude" },
-        reviewer: { agent: "codex", model: "acme-review" },
-      },
-      ...(presets
-        ? {
-            presets: {
-              Codex: {
-                implementer: { agent: "codex", model: "acme-codex" },
-                reviewer: { agent: "claude", model: "acme-review" },
-              },
-            },
-          }
-        : {}),
-    });
-    return pawsRoot;
-  };
-  const tracker = createFakeTracker();
-  const counted = { reads: 0 };
-  const read = tracker.issueRepositoryHints!.bind(tracker);
-  tracker.issueRepositoryHints = async (issueId, options) => {
-    counted.reads += 1;
-    return read(issueId, options);
-  };
-  const paws = orchestrator(db, clock, jobs, { tracker, pawsRoot: await home() });
-  /** Another Paws instance on the same database, with its own empty home. */
-  const another = async () => orchestrator(db, clock, jobs, { tracker, pawsRoot: await home() });
-  const label = async (implementer: string) =>
-    tracker.repositoryHints.set((await getWorkItem(db, "mine"))!.linearIssueId, {
-      mentions: [],
-      issueLabels: [],
-      parentLabels: [],
-      projectLabels: [],
-      profileLabels: { implementer },
-    });
-  return { paws, another, label, counted };
-}
-
-const onlyCodex = async (db: Db, runner: string) => {
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.agentAccountBinding)
-      .set({ removedAt: START })
-      .where(
-        and(
-          eq(q.t.agentAccountBinding.runnerId, runner),
-          eq(q.t.agentAccountBinding.agent, "claude"),
-        ),
-      ),
-  );
-  await signIn(db, runner, "codex");
-};
-
-test("an Acme issue labelled Codex starts on its owner's Codex-only runner", async () => {
-  const { db, close } = await tempStore();
-  const clock = new FakeClock(START);
-  const jobs = new JobLoop(db, clock);
-  const { paws, label, counted } = await labelled(db, clock, jobs);
-  try {
-    const users = await workspace(db);
-    await addRunner(db, "own", users.me!, START, 1);
-    await onlyCodex(db, "own");
-    await label("Codex");
-    await paws.reconcileExecution();
-    expect(await getRunnerSetupHold(db, "mine")).toBeNull();
-    await waitFor(async () => counted.reads === 1 && (await itemJobs(db, "mine")) === 1, {
-      what: "the label read and the item's job",
-    });
-    expect(await getRunnerSetupHold(db, "mine")).toBeNull();
-  } finally {
-    await paws.shutdown();
-    await close();
-  }
-});
-
-test("a labelled Acme issue is held for its labelled agent and resumes when that agent signs in", async () => {
-  const { db, close } = await tempStore();
-  const clock = new FakeClock(START);
-  const jobs = new JobLoop(db, clock);
-  const { paws, label, counted } = await labelled(db, clock, jobs);
-  try {
-    const users = await workspace(db);
-    await addRunner(db, "own", users.me!, START, 0);
-    await label("Codex");
-    await paws.reconcileExecution();
-    await waitFor(
-      async () =>
-        (await getRunnerSetupHold(db, "mine")) !== null && (await thoughts(db)).length > 0,
-      { what: "the setup hold and its thought" },
-    );
-    expect(await getRunnerSetupHold(db, "mine")).toMatchObject({
-      reason: "agent-not-signed-in",
-    });
-    expect(await thoughts(db)).toHaveLength(1);
-    expect((await thoughts(db))[0]).toContain("Codex");
-    await paws.reconcileExecution();
-    await Bun.sleep(0);
-    expect(counted.reads).toBe(1);
-    await onlyCodex(db, "own");
-    clock.advance(60_000);
-    await seen(db, clock.now());
-    await paws.reconcileExecution();
-    while ((await jobs.tick([JOB_KIND.runnerSetupCheck])) !== null);
-    expect(await getRunnerSetupHold(db, "mine")).toBeNull();
-    expect(await itemJobs(db, "mine")).toBe(1);
-  } finally {
-    await paws.shutdown();
-    await close();
-  }
-});
-
-test("another instance holds a labelled Acme issue for its labelled agent without reading Linear again", async () => {
-  const { db, close } = await tempStore();
-  const clock = new FakeClock(START);
-  const jobs = new JobLoop(db, clock);
-  const { paws, another, label, counted } = await labelled(db, clock, jobs);
-  let second: Awaited<ReturnType<typeof another>> | undefined;
-  try {
-    const users = await workspace(db);
-    await addRunner(db, "own", users.me!, START, 0);
-    await label("Codex");
-    await paws.reconcileExecution();
-    await waitFor(async () => (await getRunnerSetupHold(db, "mine")) !== null, {
-      what: "the setup hold",
-    });
-    await paws.shutdown();
-    expect(counted.reads).toBe(1);
-
-    second = await another();
-    await onlyCodex(db, "own");
-    clock.advance(60_000);
-    await seen(db, clock.now());
-    await second.reconcileExecution();
-    while ((await jobs.tick([JOB_KIND.runnerSetupCheck])) !== null);
-    expect(await getRunnerSetupHold(db, "mine")).toBeNull();
-    expect(await itemJobs(db, "mine")).toBe(1);
-    expect(counted.reads).toBe(1);
-  } finally {
-    await paws.shutdown();
-    await second?.shutdown();
-    await close();
-  }
-});
-
-test("without presets a label can't change the agent, so a hold costs no Linear read", async () => {
-  const { db, close } = await tempStore();
-  const clock = new FakeClock(START);
-  const jobs = new JobLoop(db, clock);
-  const { paws, counted } = await labelled(db, clock, jobs, false);
-  try {
-    await workspace(db);
-    await paws.reconcileExecution();
-    await waitFor(async () => (await getRunnerSetupHold(db, "mine")) !== null, {
-      what: "the setup hold",
-    });
-    expect(counted.reads).toBe(0);
-    expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
-  } finally {
-    await paws.shutdown();
-    await close();
-  }
-});

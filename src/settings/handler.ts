@@ -117,17 +117,13 @@ export async function handleAgentSettingsRequest(
   if (url.pathname !== SETTINGS_PATH) return null;
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "Agent settings are only available on the local Paws origin" }, 403);
-  const readOnly = options.role !== undefined && !isWorkspaceAdmin(options.role);
-  if (readOnly && request.method !== "GET")
-    return json({ error: "Only workspace admins can change agent settings." }, 403);
+  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
+    return json({ error: "Only workspace admins can view and change agent settings." }, 403);
   if (request.method === "GET" && url.pathname === SETTINGS_PATH) {
     try {
       const config = loadSettings(options.home);
-      if (readOnly)
-        return json({ failoverContext: config.agentSettings?.failoverContext ?? "note" });
       const env = config.deploymentDefaults.env ?? {};
       return json({
-        failoverContext: "note",
         ...agentSettingsView(readAgentSettings(config), env),
         merge: ciFixSettingsView(readMergeSettings(config).ciFixAttempts, env),
         queue: readQueueSettings(config),
@@ -163,6 +159,9 @@ export async function handleAgentSettingsRequest(
       revision,
       confirm,
       defaults = {},
+      // Retired: an older dashboard may still send the handover context or the allowed list.
+      failoverContext: _failoverContext,
+      allowed: _allowed,
       ...agents
     }: Record<string, unknown> = isRecord(body) ? body : {};
     if (confirm !== undefined && typeof confirm !== "boolean")
@@ -251,13 +250,11 @@ export async function handleAgentSettingsRequest(
       );
     fleetWarnings = check.warnings;
   }
-  let savedContext;
   let savedQueue: QueueSettings;
   let waitingRuns = 0;
   try {
     await writeAgentSettings(options.home, settings, queue);
     const config = loadSettings(options.home);
-    savedContext = config.agentSettings?.failoverContext ?? "note";
     savedQueue = queue ?? readQueueSettings(config);
     if (
       applyToWaiting &&
@@ -289,7 +286,6 @@ export async function handleAgentSettingsRequest(
   }
   return json({
     ...agentSettingsView(settings, deployment.env ?? {}),
-    failoverContext: savedContext,
     merge: ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     queue: savedQueue,
     revision: settingsRevision(options.home),
@@ -299,12 +295,7 @@ export async function handleAgentSettingsRequest(
 }
 
 function profileSettings(settings: AgentSettings | undefined) {
-  return [
-    settings?.defaults.reviewerFallback,
-    settings?.defaults.helper,
-    settings?.presets ?? {},
-    settings?.allowed,
-  ];
+  return [settings?.defaults.reviewerFallback, settings?.defaults.helper, settings?.presets ?? {}];
 }
 
 function sameDefaults(previous: AgentProfiles | undefined, next: AgentProfiles): boolean {

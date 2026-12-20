@@ -16,12 +16,9 @@ export type AgentProfiles = {
   helper?: AgentProfile;
 };
 export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
-const failoverContextSchema = z.enum(["note", "recent", "full"]);
 export type AgentSettings = {
-  failoverContext?: z.infer<typeof failoverContextSchema>;
   defaults: AgentProfiles;
   presets?: Record<string, AgentPreset>;
-  allowed?: z.infer<typeof allowlistSchema>;
 };
 
 const modelSchema = z
@@ -129,25 +126,7 @@ export function modelMatches(id: string, selection: string): boolean {
   return id === selection || versionedModel(id)?.family === selection.toLowerCase();
 }
 
-const allowlistSchema = z.strictObject({
-  agents: z.array(profileSchema.shape.agent).optional(),
-  models: z.partialRecord(profileSchema.shape.agent, z.array(modelSchema)).optional(),
-});
-
-export function workspaceProfileAllowed(
-  { agent, model }: AgentProfile,
-  allowed: AgentSettings["allowed"],
-): boolean {
-  const models = allowed?.models?.[agent];
-  return (
-    (!allowed?.agents || allowed.agents.includes(agent)) &&
-    (!models || (model !== null && models.some((selection) => modelMatches(model, selection))))
-  );
-}
-
 const settingsSchema = z.strictObject({
-  failoverContext: failoverContextSchema.optional(),
-  allowed: allowlistSchema.optional(),
   defaults: z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
@@ -169,11 +148,6 @@ const settingsSchema = z.strictObject({
 
 export function parseAgentSettings(value: unknown): AgentSettings {
   const settings = settingsSchema.parse(value);
-  for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
-    const profile = settings.defaults[role];
-    if (profile && !workspaceProfileAllowed(profile, settings.allowed))
-      throw new Error(`The ${role} default is not allowed for this workspace`);
-  }
   const names = new Set<string>();
   for (const name of Object.keys(settings.presets ?? {})) {
     const key = name.trim().toLowerCase();
@@ -216,39 +190,13 @@ export function readAgentSettings(config: PawsConfigFile): AgentSettings {
   return structuredClone(config.agentSettings ?? { defaults: config.deploymentDefaults.profiles });
 }
 
-export type AgentLabelProblem = {
-  role: "implementer" | "reviewer";
-  label: string;
-  reason: "unknown_preset" | "conflicting_presets";
-};
-
-export function resolveAgentProfiles(
-  config: PawsConfigFile,
-  labels?: { implementer?: string; reviewer?: string },
-): AgentProfiles & { labelProblems?: AgentLabelProblem[] } {
-  const settings = readAgentSettings(config);
-  const labelProblems: AgentLabelProblem[] = [];
-  const key = (name: string) => name.trim().toLowerCase();
-  const found: { role: "implementer" | "reviewer"; label: string; name: string }[] = [];
-  for (const role of ["implementer", "reviewer"] as const) {
-    const label = labels?.[role];
-    if (label === undefined) continue;
-    const name = Object.keys(settings.presets ?? {}).find((preset) => key(preset) === key(label));
-    if (name === undefined) labelProblems.push({ role, label, reason: "unknown_preset" });
-    else found.push({ role, label, name });
-  }
-  let { implementer, reviewer } = settings.defaults;
-  if (new Set(found.map((entry) => key(entry.name))).size > 1)
-    for (const { role, label } of found)
-      labelProblems.push({ role, label, reason: "conflicting_presets" });
-  else if (found[0] && labelProblems.length === 0)
-    ({ implementer, reviewer } = settings.presets![found[0].name]!);
-  const fallback = settings.defaults.reviewerFallback;
+export function resolveAgentProfiles(config: PawsConfigFile): AgentProfiles {
+  const { defaults } = readAgentSettings(config);
+  const { implementer, reviewer, reviewerFallback: fallback, helper } = defaults;
   return {
     implementer,
-    ...(labels === undefined ? {} : { labelProblems }),
     reviewer,
-    ...(settings.defaults.helper ? { helper: settings.defaults.helper } : {}),
+    ...(helper ? { helper } : {}),
     ...(fallback && fallback.agent !== reviewer.agent ? { reviewerFallback: fallback } : {}),
   };
 }
@@ -257,23 +205,14 @@ export function parseAgentSettingsSection(
   section: unknown,
   profiles: AgentProfiles,
 ): AgentSettings | null {
+  // The retired `allowed` list and `failover_context` choice still load and are ignored; the
+  // startup settings upgrade drops them.
   const agents = section as
-    | {
-        failover_context?: AgentSettings["failoverContext"];
-        allowed?: AgentSettings["allowed"];
-        presets?: Record<string, Partial<Record<keyof AgentPreset, object>>>;
-      }
+    | { presets?: Record<string, Partial<Record<keyof AgentPreset, object>>> }
     | undefined;
-  if (
-    agents?.presets === undefined &&
-    agents?.allowed === undefined &&
-    agents?.failover_context === undefined
-  )
-    return null;
+  if (agents?.presets === undefined) return null;
   return parseAgentSettings({
     defaults: profiles,
-    ...(agents?.allowed === undefined ? {} : { allowed: agents.allowed }),
-    ...(agents?.failover_context === undefined ? {} : { failoverContext: agents.failover_context }),
     ...(agents?.presets === undefined
       ? {}
       : {
@@ -309,6 +248,7 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
     defaults: previousDefaults,
     presets: _presets,
     allowed: _allowed,
+    failover_context: _failoverContext,
     ...rest
   } = (typeof current === "object" && current !== null ? current : {}) as Record<string, unknown>;
   const legacyDefaults = { ...(previousDefaults as Record<string, unknown> | undefined) };
@@ -316,10 +256,6 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
   delete legacyDefaults.helper;
   return {
     ...rest,
-    ...(settings.allowed === undefined ? {} : { allowed: settings.allowed }),
-    ...(settings.failoverContext === undefined
-      ? {}
-      : { failover_context: settings.failoverContext }),
     ...(Object.keys(legacyDefaults).length ? { defaults: legacyDefaults } : {}),
     ...(settings.presets && Object.keys(settings.presets).length > 0
       ? {

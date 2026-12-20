@@ -83,7 +83,6 @@ describe("local agent settings API", () => {
     expect(response?.headers.get("access-control-allow-origin")).toBeNull();
     const body = await response!.json();
     expect(body).toEqual({
-      failoverContext: "note",
       ...effective,
       merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
@@ -91,23 +90,26 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("admins can save failover context and invalid values are rejected", async () => {
+  test("only admins read agent settings, and a retired handover context or allowed list is ignored", async () => {
     const { options } = fixture();
-    const update = () => request(undefined, "PUT", { ...settings, failoverContext: "recent" });
+    const update = () =>
+      request(undefined, "PUT", {
+        ...settings,
+        failoverContext: "recent",
+        allowed: { agents: ["claude"] },
+      });
     expect(
       (await handleAgentSettingsRequest(update(), { ...options, role: "member" }))?.status,
     ).toBe(403);
+    expect(
+      (await handleAgentSettingsRequest(request(), { ...options, role: "member" }))?.status,
+    ).toBe(403);
     const saved = await handleAgentSettingsRequest(update(), options);
     expect(saved?.status).toBe(200);
-    expect(await saved!.json()).toMatchObject({ failoverContext: "recent" });
-    const member = await handleAgentSettingsRequest(request(), { ...options, role: "member" });
-    expect(member?.status).toBe(200);
-    expect(await member!.json()).toEqual({ failoverContext: "recent" });
-    const invalid = request(undefined, "PUT", { ...settings, failoverContext: "all" });
-    expect((await handleAgentSettingsRequest(invalid, options))?.status).toBe(400);
-    expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
-      failoverContext: "recent",
-    });
+    const body = await saved!.json();
+    expect(body).not.toHaveProperty("failoverContext");
+    expect(body).not.toHaveProperty("allowed");
+    expect(readConfigText(options.home)).not.toMatch(/failover_context|allowed/);
   });
 
   test.each([
@@ -149,13 +151,9 @@ describe("local agent settings API", () => {
       model: "gpt-5.4",
       source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
     });
-    const saved = await handleAgentSettingsRequest(
-      request(undefined, "PUT", { failoverContext: "full" }),
-      options,
-    );
+    const saved = await handleAgentSettingsRequest(request(undefined, "PUT", {}), options);
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toMatchObject({
-      failoverContext: "full",
       defaults: { helper: { agent: "codex", model: "gpt-5.4" } },
     });
   });
@@ -246,7 +244,6 @@ describe("local agent settings API", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ...effective,
-      failoverContext: "note",
       merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
@@ -280,10 +277,9 @@ describe("local agent settings API", () => {
       });
     }
     expect(readConfigText(options.home)).toBe(before);
-    const saved = await put({ failoverContext: "recent" });
+    const saved = await put({});
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toMatchObject({
-      failoverContext: "recent",
       merge: {
         ciFixAttempts: 4,
         source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
@@ -326,7 +322,6 @@ describe("local agent settings API", () => {
       failoverContext: "full",
     });
     expect(resent?.status).toBe(200);
-    expect(await resent!.json()).toMatchObject({ failoverContext: "full" });
     const read = (await (await handleAgentSettingsRequest(request(), options))!.json()) as {
       defaults: Record<string, { sources: unknown }>;
     };
@@ -565,7 +560,7 @@ describe("reviewer profile validation", () => {
     expect(readConfigText(options.home)).toContain('[findings]\ngrouping_time = "07:00"\n');
   });
 
-  test("accepts the saved profiles the GET shows and refuses a fast toggle naming every variable", async () => {
+  test("accepts the saved profiles the GET shows and refuses a changed model", async () => {
     const { options } = fixture();
     useMemorySettings(
       options.home,
@@ -587,15 +582,11 @@ describe("reviewer profile validation", () => {
       options,
     );
     expect(saved?.status).toBe(200);
-    const fast = await put(
-      { defaults: { implementer: { agent: "claude", model: null, fast: true } } },
+    const model = await put(
+      { defaults: { implementer: { agent: "claude", model: "sonnet" } } },
       options,
     );
-    expect(fast?.status).toBe(409);
-    expect(await fast!.json()).toEqual({
-      error:
-        "Comes from PAWS_DEFAULT_IMPLEMENTER_AGENT, PAWS_DEFAULT_IMPLEMENTER_MODEL, PAWS_DEFAULT_IMPLEMENTER_EFFORT. Set them in the service environment.",
-    });
+    expect(model?.status).toBe(409);
   });
 
   test("saves a reviewer that no active runner has signed in, with a warning naming the runners", async () => {
@@ -634,7 +625,6 @@ describe("reviewer profile validation", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ...effective,
-      failoverContext: "note",
       merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),

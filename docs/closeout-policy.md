@@ -119,7 +119,7 @@ You can add settings for agent profiles, VM requirements, Rulecheck mode and ret
 ```yaml
 version: 1
 agents:
-  implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
+  implementer: { agent: codex, model: gpt-6.2-sol, effort: high }
   reviewer: { agent: claude, model: opus }
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
@@ -162,7 +162,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
+Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
 
 Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. Each rule has a `name` (lowercase letters, digits and dashes), a workspace `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 
@@ -201,4 +201,4 @@ merge:
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
-For the implementer, a matching route comes first. Repository profiles take precedence over Linear presets, service environment defaults and built-in defaults, in that order. Presets cover the implementer and reviewer only. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.
+For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

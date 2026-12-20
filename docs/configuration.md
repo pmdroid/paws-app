@@ -134,7 +134,9 @@ Workspace › Agents. Repositories inherit the [deployment defaults](#deployment
 
 - **Global defaults** shows the effective implementer and reviewer. They come only from the [service environment](#deployment-defaults), so the Settings API refuses a change to them with HTTP 409. Extra usage is a runner setting under Settings › Runners.
 - **Reviewer fallback** and **Helper** are shown read-only under the global defaults: the profile and the `PAWS_DEFAULT_REVIEWER_FALLBACK_*` or `PAWS_DEFAULT_HELPER_*` variables that set it, or **None** and **Same as implementer** when unset. They come only from the [service environment](#deployment-defaults); the Settings API refuses them in a save with HTTP 400.
-- **Label presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A Linear label in the **Implementer** or **Reviewer** group naming a preset applies the whole preset. Paws reads labels each time it starts a new implement run, so a change applies from the issue's next run. An unknown name or two labels naming different presets stops the run with a question: **Use the default** or **I fixed the label**.
+- **Presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A routing rule in a repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) names a preset to run matching changes with its implementer. Linear labels don't choose a preset.
+- When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
+- Only workspace admins can read and change these settings.
 - **Also switch runs that are waiting**: waiting runs use the saved profiles at their next step. Agents working now finish with their current profiles.
 
 ### Closeout

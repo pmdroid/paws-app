@@ -1,4 +1,4 @@
-import { recoveryPrompt, type FailoverContext } from "./recovery-note";
+import { recoveryPrompt } from "./recovery-note";
 import { PLANNING_PLACES, clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
@@ -343,7 +343,6 @@ function snapshotCommit(workspace: string, repository: { owner: string; repo: st
 
 export function createRemoteAgentRunner(options: {
   store: Db;
-  failoverContext?: () => FailoverContext;
   work: RunnerWork;
   results: RunnerResults;
   health: RunnerHealth;
@@ -1960,7 +1959,6 @@ export function createRemoteAgentRunner(options: {
                           base: checkpointBase ?? baseSha,
                           wip: restoreCheckpoint?.sha ?? baseSha,
                           continued: !!localSessionId,
-                          context: options.failoverContext?.() ?? "note",
                           prompt: originalPrompt,
                           recovery,
                         })

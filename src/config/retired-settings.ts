@@ -29,6 +29,39 @@ function retireAgentSettings(sections: SettingSections): SettingSections {
   return withSection(sections, "agents", withSection(agents, "defaults", kept));
 }
 
+/** Fast mode is retired: drops `fast` from every saved default and preset profile. */
+function retireFastMode(sections: SettingSections): SettingSections {
+  const agents = sectionTable(sections, "agents");
+  if (!agents) return sections;
+  let changed = false;
+  const withoutFast = (profiles: Table | undefined) =>
+    profiles &&
+    Object.fromEntries(
+      Object.entries(profiles).map(([role, profile]) => {
+        if (!isTable(profile) || !("fast" in profile)) return [role, profile];
+        changed = true;
+        const { fast: _fast, ...rest } = profile;
+        return [role, rest];
+      }),
+    );
+  const defaults = withoutFast(sectionTable(agents, "defaults"));
+  const presetTable = sectionTable(agents, "presets");
+  const presets =
+    presetTable &&
+    Object.fromEntries(
+      Object.entries(presetTable).map(([name, preset]) => [
+        name,
+        isTable(preset) ? withoutFast(preset) : preset,
+      ]),
+    );
+  if (!changed) return sections;
+  return withSection(sections, "agents", {
+    ...agents,
+    ...(defaults ? { defaults } : {}),
+    ...(presets ? { presets } : {}),
+  });
+}
+
 const LIMIT_SWITCHES = [
   { key: "agent_turn_limit", limit: "turns", old: 15 },
   { key: "item_spend_budget", limit: "spend_usd", old: 60 },
@@ -78,6 +111,7 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
 const RETIRED_KEYS: Record<string, readonly string[]> = {
   time_limits: ["fixes_minutes", "closeout_minutes"],
   experimental: ["move_stored_sessions"],
+  agents: ["allowed", "failover_context"],
 };
 
 /** Drops the keys in `RETIRED_KEYS`, and every section in `RETIRED_SETTINGS_SECTIONS`. */
@@ -99,6 +133,7 @@ function retireKeys(sections: SettingSections): SettingSections {
 export function upgradeStoredSettings(sections: SettingSections): SettingSections {
   return [
     retireAgentSettings,
+    retireFastMode,
     retireLimitSwitches,
     retireVmSettings,
     retireMergeSettings,

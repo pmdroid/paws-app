@@ -47,15 +47,6 @@ export const runProfile = pgTable("run_profile", {
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
 
-/** The issue's profile labels read for one queue entry (the item's version) before admission. */
-export const admissionLabel = pgTable("admission_label", {
-  itemId: text("item_id")
-    .primaryKey()
-    .references(() => workItem.id, { onDelete: "cascade" }),
-  version: bigint({ mode: "number" }).notNull(),
-  labels: jsonb(),
-});
-
 export const taskRequest = pgTable("task_request", {
   taskKey: text("task_key").primaryKey(),
   classification: jsonb().notNull(),

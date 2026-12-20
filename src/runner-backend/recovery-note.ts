@@ -1,11 +1,7 @@
-import { recoverAcpConversation, replayHistory } from "../acp";
-import type { AgentSettings } from "../config";
 import { getCloseoutProgressSteps, recoveryQuestionsSteps, type Db } from "../db";
-import { journal, journalCaught } from "../journal";
+import { journal } from "../journal";
 import { redactAgentText } from "../runner-protocol";
 import type { FailoverAttempt } from "./failover";
-
-export type FailoverContext = NonNullable<AgentSettings["failoverContext"]>;
 
 export async function recoveryPrompt(input: {
   store: Db;
@@ -14,11 +10,10 @@ export async function recoveryPrompt(input: {
   base: string | undefined;
   wip: string | undefined;
   continued: boolean;
-  context: FailoverContext;
   prompt: string;
   recovery: NonNullable<Parameters<FailoverAttempt>[4]>;
 }): Promise<string> {
-  const { store, itemId, runId, base, wip, continued, context, prompt, recovery } = input;
+  const { store, itemId, runId, base, wip, continued, prompt, recovery } = input;
   const { error, basePrompt } = recovery;
   const reason = error.usageLimit
     ? "usage limit"
@@ -28,7 +23,6 @@ export async function recoveryPrompt(input: {
         ? "account failure"
         : "runner failure";
   let note = "";
-  let replay = "";
   if (!continued) {
     const { closeout, questions } = await store.run(function* (q) {
       return {
@@ -68,25 +62,9 @@ export async function recoveryPrompt(input: {
     const available = 6000 - header.length - instructions.length - 2;
     const details = failures(true) + questionsSection;
     note = `${header}${(details.length <= available ? details : failures(false) + questionsSection).slice(0, available)}\n\n${instructions}`;
-
-    if (context !== "note" && error.transcriptPath) {
-      const history = await recoverAcpConversation(error.transcriptPath).catch(
-        (failure: NodeJS.ErrnoException) => {
-          if (failure.code !== "ENOENT") throw failure;
-          journalCaught(failure, "recovery-note.recoverAcpConversation", itemId);
-          return [];
-        },
-      );
-      if (history.length)
-        replay = replayHistory(history, context === "recent" ? 20_000 : undefined);
-    }
   }
   journal(
-    `failover recovery item=${itemId} reason=${reason.replaceAll(" ", "_")} wip=${wip ?? "none"} session=${continued ? "continued" : "new"} context=${context} note_chars=${note.length} replay_chars=${replay.length}`,
+    `failover recovery item=${itemId} reason=${reason.replaceAll(" ", "_")} wip=${wip ?? "none"} session=${continued ? "continued" : "new"} note_chars=${note.length}`,
   );
-  return continued
-    ? prompt
-    : [basePrompt, note, replay && `Observed prior conversation:\n${replay}`]
-        .filter(Boolean)
-        .join("\n\n");
+  return continued ? prompt : [basePrompt, note].filter(Boolean).join("\n\n");
 }

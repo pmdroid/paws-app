@@ -11,7 +11,6 @@ import { probeAgentProfile } from "./probe";
 import { checkOwnLogin, runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
 import { loadDeploymentDefaults, useMemorySettings } from "../config";
-import { setJournalSink } from "../journal";
 import * as closeoutSpec from "../closeout-spec";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";

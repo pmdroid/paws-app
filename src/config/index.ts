@@ -98,7 +98,6 @@ export {
   BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
   modelMatches,
-  workspaceProfileAllowed,
   readAgentSettings,
   ignoredAgentDefaults,
   resolveAgentProfiles,
@@ -108,7 +107,7 @@ export {
   versionedModel,
   writeAgentSettings,
 } from "./agents";
-export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";
+export type { AgentProfile, AgentProfiles, AgentSettings } from "./agents";
 
 export {
   DEFAULT_CI_FIX_ATTEMPTS,

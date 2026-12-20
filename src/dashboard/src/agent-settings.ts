@@ -26,11 +26,6 @@ export type AgentSettings = {
     accounts?: AccountLists;
   };
   presets?: Record<string, AgentPreset>;
-  allowed?: {
-    agents?: AgentProfile["agent"][];
-    models?: Partial<Record<AgentProfile["agent"], string[]>>;
-  };
-  failoverContext?: "note" | "recent" | "full";
   revision?: string;
   grok?: { path: string | null; allowApiKey: boolean };
   opencode?: { path: string | null };

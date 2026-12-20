@@ -171,7 +171,6 @@ test("repository hints read [repo=] mentions and repo group labels on the issue,
   expect(await tracker.issueRepositoryHints!("issue-id")).toEqual({
     mentions: ["acme/api", "acme/earlier", "acme/later"],
     issueLabels: ["acme/web"],
-    profileLabels: { implementer: "Opus", reviewer: "Codex" },
     parentLabels: ["acme/parent"],
     projectLabels: ["acme/docs"],
   });
@@ -195,7 +194,6 @@ test("repository hints are empty when the issue has no parent, project or labels
   expect(await createLinearTracker(client).issueRepositoryHints!("issue-id")).toEqual({
     mentions: [],
     issueLabels: [],
-    profileLabels: {},
     parentLabels: [],
     projectLabels: [],
   });

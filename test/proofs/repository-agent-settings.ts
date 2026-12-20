@@ -27,13 +27,13 @@ const override: AgentProfile = { agent: "grok", model: null };
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "Repository profiles override both preset roles and both environment defaults. Omitted roles inherit.",
+    "Repository profiles override the workspace and environment defaults. Omitted roles inherit.",
   secondIssue: true,
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
   modelCatalogs: () => syncSteps(() => []),
-  repositoryProfile: (q, itemId, role, profile, repository, allowed) =>
+  repositoryProfile: (q, itemId, role, profile, repository) =>
     profile.agent === "grok"
       ? syncSteps(() => "no usable agent account")
       : repositoryProfileSteps(
@@ -43,7 +43,6 @@ export default {
           role,
           profile,
           repository,
-          allowed,
         ),
   agent(input) {
     if (input.purpose === "implement") throw new AgentServiceError("Overloaded");
@@ -88,7 +87,6 @@ agents:
         issueLabels: [],
         parentLabels: [],
         projectLabels: [],
-        profileLabels: { implementer: "preset", reviewer: "preset" },
       });
     await proof.delegate();
     const snapshot = async (issueId: string) => {
@@ -101,10 +99,10 @@ agents:
     const first = (await snapshot(ACME.issueId)) as {
       profiles: unknown;
       sources: Record<string, string>;
-      profileThoughts: string[];
+      profileThoughts?: string[];
     };
     proof.expect(
-      "the run records all four YAML roles and one thought naming the preset and both profiles",
+      "the run records all four YAML roles and no refusal",
       Bun.deepEquals(first.profiles, {
         implementer: { ...implementer, model: OPUS },
         reviewer,
@@ -112,8 +110,7 @@ agents:
         helper: { agent: "grok", model: "fast" },
       }) &&
         Object.values(first.sources).join() === "repository,repository,repository,repository" &&
-        first.profileThoughts.length === 1 &&
-        /"preset".*paws.yaml.*claude.*gpt-6.1-sol/.test(first.profileThoughts[0]!),
+        (first.profileThoughts ?? []).length === 0,
       first,
     );
     file = parseRepositoryConfig(`version: 1
@@ -121,18 +118,16 @@ agents:
   reviewer: { agent: codex, model: gpt-6.2-sol }
 `);
     await proof.delegate(ACME_B);
-    await proof.waitFor("preset issue starts", async () => !!(await snapshot(ACME_B.issueId)));
+    await proof.waitFor("second issue starts", async () => !!(await snapshot(ACME_B.issueId)));
     const second = await snapshot(ACME_B.issueId);
     proof.expect(
-      "the YAML reviewer takes precedence over the preset reviewer",
-      Bun.deepEquals((second as { profiles: unknown }).profiles, {
-        implementer: presetImplementer,
-        reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-        reviewerFallback,
-        helper,
+      "the YAML reviewer replaces the workspace reviewer and the other roles inherit",
+      Bun.deepEquals((second as { profiles: { reviewer: unknown } }).profiles.reviewer, {
+        agent: "codex",
+        model: "gpt-6.2-sol",
       }) &&
         Bun.deepEquals((second as { sources: unknown }).sources, {
-          implementer: "label",
+          implementer: "workspace",
           reviewer: "repository",
           reviewerFallback: "environment",
           helper: "environment",
