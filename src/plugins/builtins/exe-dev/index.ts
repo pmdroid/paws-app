@@ -6,9 +6,10 @@ import {
   type VmAdapter,
   type VmCreateSpec,
   type VmExecResult,
+  type VmRunnerBootstrap,
 } from "../../api";
 
-/** The existing exe.dev client fits this narrow port. Bootstrap and database ownership stay outside. */
+/** The existing exe.dev client fits this narrow transport port. */
 type ExeDevTransport = {
   createVm(
     name: string,
@@ -69,10 +70,32 @@ export function createExeDevVmPlugin(
     exec: (name, command, options) => client.execVm(name, command, options),
   } satisfies VmAdapter;
 
+  const bootstrap = {
+    kind: "remote-exec",
+    async install(context) {
+      const check = async () => {
+        if (context.now() >= context.deadlineAt)
+          throw new Error(`${context.name}: runner install timed out`);
+        await context.assertCurrent();
+        if (context.now() >= context.deadlineAt)
+          throw new Error(`${context.name}: runner install timed out`);
+      };
+      await check();
+      let status = await context.begin();
+      while (status === "started" || status === "running") {
+        await context.wait(Math.min(1_000, Math.max(0, context.deadlineAt - context.now())));
+        await check();
+        status = await context.inspect();
+      }
+      await check();
+      if (status !== "succeeded") throw new Error(`${context.name}: runner install failed`);
+    },
+  } satisfies VmRunnerBootstrap;
+
   return {
     definition: exeDevVmDefinition,
     secret: { name: "exe-dev", label: "exe.dev API token" } as const,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
-    adapter: { ...adapter, inspect, listVms: () => client.listVms() },
+    adapter: { ...adapter, bootstrap, inspect, listVms: () => client.listVms() },
   };
 }

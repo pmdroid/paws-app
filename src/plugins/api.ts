@@ -55,3 +55,36 @@ export interface VmAdapter {
   wake?(name: string): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 }
+
+/** Provider owns setup; the host keeps the claim, enrollment secret and ready decision. */
+export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
+
+export type VmRemoteInstall = Readonly<{
+  name: string;
+  deadlineAt: number;
+  now(): number;
+  wait(ms: number): Promise<void>;
+  assertCurrent(): Promise<void>;
+  /** Shared, pinned installer bound by the host to this VM and claim. */
+  begin(): Promise<VmRemoteInstallStatus>;
+  inspect(): Promise<VmRemoteInstallStatus>;
+}>;
+
+export type VmRunnerBootstrap =
+  | Readonly<{
+      kind: "remote-exec";
+      install(context: VmRemoteInstall): Promise<void>;
+    }>
+  | Readonly<{
+      kind: "first-boot";
+      plan(): Readonly<{ image: string; startPoweredOff: true }>;
+      render(context: VmFirstBootContext): string;
+    }>;
+
+export type VmFirstBootContext = Readonly<{
+  name: string;
+  operationId: string;
+  runnerVersion: string;
+  generation: number;
+  enrollment: Readonly<{ token: string; expiresAt: number }>;
+}>;
