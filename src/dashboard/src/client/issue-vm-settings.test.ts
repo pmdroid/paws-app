@@ -148,10 +148,7 @@ beforeEach(() => {
       grant = null;
       return Response.json({});
     }
-    if (path === "/api/settings/vm-sizes") {
-      if (method === "PUT") offProviders = body.offProviders;
-      return Response.json({ provider: "boat", offProviders });
-    }
+    if (path === "/api/settings/vm-sizes") return Response.json({ offProviders });
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
     if (path === `/api/runners/${RUNNER}/vm-host` && method === "PUT")
@@ -516,30 +513,16 @@ test("a blank limit is refused before it can reset the saved value", async () =>
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-test("the cloud provider rows have switches and no size editors", async () => {
+test("an admin sees the snapshots and no provider switches or size editors", async () => {
   const root = await mount();
-  const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(3);
-  expect(
-    providers.querySelector("select, input:not([data-vm-on], [name=boat], [name=instabox])"),
-  ).toBeNull();
-  expect(providers.querySelector("[data-vm-size]")).toBeNull();
-  expect(providers.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
-});
-
-test("an admin turns a provider off and sees a note when a provider key is missing", async () => {
-  instaBoxKey = false;
-  const root = await mount();
-  expect(root.querySelector('[data-vm-note="instabox"]')?.textContent).toBe(
-    "Save the InstaBox key in Runner VMs.",
-  );
-  const toggle = root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!;
-  toggle.checked = false;
-  toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
-  await settle();
-  expect(calls.at(-1)?.body).toEqual({ offProviders: ["boat"] });
-  expect(root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!.checked).toBe(false);
-  expect(root.textContent).toContain("boat is off for new VMs.");
+  const snapshots = root.querySelector("#vm-sizes")!;
+  expect(snapshots.querySelector("h2")?.textContent).toBe("Snapshots");
+  expect(snapshots.querySelector("#issue-vm-snapshots-edit")).not.toBeNull();
+  expect(root.querySelector('[role="switch"], [data-vm-on], [data-vm-row]')).toBeNull();
+  expect(snapshots.querySelector("select, input:not([name=boat], [name=instabox])")).toBeNull();
+  expect(snapshots.querySelector("[data-vm-size]")).toBeNull();
+  expect(snapshots.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
+  expect(calls.some((call) => call.path === "/api/settings/vm-sizes")).toBe(false);
 });
 
 test("a member sees only whether each cloud provider is on or off", async () => {
@@ -593,7 +576,7 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
     "monthly limit is reached",
   );
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("snapshot paws-base");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-snapshot-boat")!.value).toBe("paws-base");
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();

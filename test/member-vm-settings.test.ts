@@ -25,26 +25,9 @@ async function instance() {
     settings.release();
     rmSync(home, { recursive: true, force: true });
   });
-  const options = (role?: string): MemberVmSettingsOptions => ({
-    home: configPath,
-    csrfToken: "csrf",
-    ...(role ? { role } : {}),
-  });
-  const read = async () =>
-    (await handleMemberVmSettingsRequest(new Request(url), options()))!.json();
-  const save = async (body: unknown, role = "admin") => {
-    const response = (await handleMemberVmSettingsRequest(put(body), options(role)))!;
-    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
-  };
-  return { db, options, read, save };
-}
-
-function put(body: unknown): Request {
-  return new Request(url, {
-    method: "PUT",
-    headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-    body: JSON.stringify(body),
-  });
+  const options: MemberVmSettingsOptions = { home: configPath };
+  const read = async () => (await handleMemberVmSettingsRequest(new Request(url), options))!.json();
+  return { db, options, read };
 }
 
 test("GET lists the provider and switches without legacy sizing", async () => {
@@ -52,31 +35,16 @@ test("GET lists the provider and switches without legacy sizing", async () => {
   expect(await read()).toEqual({ provider: "boat", offProviders: ["instabox"] });
 });
 
-test("PUT ignores sizes and provider and preserves the stored section", async () => {
-  const { db, save } = await instance();
+test("PUT is refused and leaves the stored section as it was", async () => {
+  const { db, options } = await instance();
   const before = await savedSettingsText(db);
-  expect(await save({ sizes: { boat: { cpu: 2, memoryGb: 4 } }, provider: "exe-dev" })).toEqual({
-    status: 200,
-    body: { provider: "boat", offProviders: ["instabox"] },
-  });
-  expect((await save({ sizes: false, provider: "invalid" })).status).toBe(200);
-  expect(await savedSettingsText(db)).toBe(before);
-});
-
-test("PUT still requires an admin and a CSRF token", async () => {
-  const { options, save } = await instance();
-  expect((await save({}, "member")).status).toBe(403);
-  const request = new Request(url, { method: "PUT" });
-  expect((await handleMemberVmSettingsRequest(request, options("admin")))!.status).toBe(403);
-});
-
-test("the compatibility PUT still turns providers off and on", async () => {
-  const { db, save } = await instance();
-  const before = await savedSettingsText(db);
-  expect((await save({ offProviders: ["instabox", "boat"] })).body).toEqual({
-    provider: "boat",
-    offProviders: ["instabox", "boat"],
-  });
-  expect((await save({ offProviders: ["instabox"] })).status).toBe(200);
+  for (const method of ["PUT", "POST"]) {
+    const request = new Request(url, {
+      method,
+      headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+      body: JSON.stringify({ offProviders: ["instabox", "boat"] }),
+    });
+    expect((await handleMemberVmSettingsRequest(request, options))!.status).toBe(405);
+  }
   expect(await savedSettingsText(db)).toBe(before);
 });

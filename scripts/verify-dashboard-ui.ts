@@ -1652,11 +1652,9 @@ async function verifyDashboard() {
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
     );
     let offProviders: string[] = [];
-    await admin.route("**/api/settings/vm-sizes", async (route) => {
-      if (route.request().method() === "PUT")
-        offProviders = route.request().postDataJSON().offProviders;
-      await route.fulfill({ json: { provider: "boat", offProviders } });
-    });
+    await admin.route("**/api/settings/vm-sizes", (route) =>
+      route.fulfill({ json: { offProviders } }),
+    );
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
     const vmRunner = "01JRRNNER0000000000000000A";
@@ -1705,9 +1703,7 @@ async function verifyDashboard() {
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
     await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
-    await expect(admin.locator("#issue-vm-settings [role=switch]:not([data-vm-on])")).toHaveCount(
-      0,
-    );
+    await expect(admin.locator("#issue-vm-settings [role=switch]")).toHaveCount(0);
     await admin.locator("#issue-vm-limits-edit > summary").click();
     await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
       "max",
@@ -1738,16 +1734,9 @@ async function verifyDashboard() {
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
-    const cloudProviders = admin.locator("#vm-sizes");
-    await expect(cloudProviders.locator("[data-vm-size], select")).toHaveCount(0);
-    await expect(cloudProviders).not.toContainText("This size applies");
-    const boat = cloudProviders.getByRole("switch", { name: "Make new VMs on boat" });
-    await boat.uncheck();
-    await expect(cloudProviders).toContainText("boat is off for new VMs.");
-    expect(offProviders).toEqual(["boat"]);
-    await boat.check();
-    await expect(cloudProviders).toContainText("boat is on for new VMs.");
-    expect(offProviders).toEqual([]);
+    const snapshots = admin.locator("#vm-sizes");
+    await expect(snapshots.locator("[data-vm-size], select")).toHaveCount(0);
+    await expect(snapshots.locator("#issue-vm-snapshots-edit")).toHaveCount(1);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);

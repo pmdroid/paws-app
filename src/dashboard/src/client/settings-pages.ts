@@ -146,7 +146,14 @@ export const WORKSPACE_PAGES = [
     description:
       "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them, where they run and what they may cost.",
 
-    sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
+    sections: [
+      "Who may use them",
+      "Extra usage",
+      "VM hosts",
+      "Snapshots",
+      "Cloud providers",
+      "Cost",
+    ],
   },
   {
     id: "runner-vms",

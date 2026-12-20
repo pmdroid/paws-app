@@ -13,7 +13,6 @@ export {
   saveSettingsSections,
   configFromSections,
   writeFindingsGroupingTime,
-  updateMemberVmProvidersOff,
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
@@ -40,7 +39,6 @@ export {
   MEMBER_VM_PROVIDERS,
   memberVmProvider,
   memberVmSection,
-  parseMemberVmSettings,
 } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { readMemberVmSizes } from "./member-vm-env";
