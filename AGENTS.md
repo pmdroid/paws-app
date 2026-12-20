@@ -42,11 +42,9 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/aws-connection`                                     | AWS role connection, verified STS sessions and the role template      |
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
-| `src/connections`                                        | Workspace connections: identities, sealed secrets, refresh and revoke |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
@@ -126,8 +124,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
-| `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |
-| `src/tool-registry`                                      | Authorized connection read tools bound to one request                 |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |

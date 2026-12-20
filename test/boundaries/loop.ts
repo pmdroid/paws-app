@@ -29,6 +29,4 @@ export default [
   "runner-protocol",
   "metrics",
   "run-files",
-  "tool-grants",
-  "tool-registry",
 ];

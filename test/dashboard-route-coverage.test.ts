@@ -104,7 +104,11 @@ describe("dashboard route coverage", () => {
 describe("dashboard routes on the production server", () => {
   let fixture: DashboardFixture;
   beforeAll(async () => {
-    fixture = await startDashboardFixture({ readRepositoryVm: async () => ({ packages: [] }) });
+    fixture = await startDashboardFixture({
+      agentSettings: true,
+      initialSettings: "[experimental]\nconnections = true\nslack_agent = true\n",
+      readRepositoryVm: async () => ({ packages: [] }),
+    });
   });
   afterAll(async () => {
     await fixture.close();
@@ -144,6 +148,13 @@ describe("dashboard routes on the production server", () => {
     "mcp-servers/sentry/connection",
     "datadog",
     "datadog/test",
+    "connections",
+    "connections/01M9PMDF0GH5QVAHTMZNWFT83S",
+    "connections/installations/linear",
+    "connections/installations/github",
+    "aws",
+    "aws/setup",
+    "aws/01M9PMDF0GH5QVAHTMZNWFT83S",
   ])("the removed %s route returns 404", async (route) => {
     for (const method of ["GET", "PUT", "POST", "DELETE"]) {
       const response = await request(method, `/api/settings/${route}`, {
@@ -154,6 +165,23 @@ describe("dashboard routes on the production server", () => {
       await response.body?.cancel();
       expect(response.status).toBe(404);
     }
+  });
+
+  test.each([
+    ["GET", "/api/workspaces/sentry"],
+    ["POST", "/api/workspaces/sentry/install"],
+    ["POST", "/api/workspaces/sentry/service-account"],
+    ["PUT", "/api/workspaces/sentry/01M9PMDF0GH5QVAHTMZNWFT83S/projects"],
+    ["GET", "/oauth/sentry/callback"],
+    ["POST", "/webhooks/sentry"],
+  ])("the removed Sentry route %s %s returns 404", async (method, route) => {
+    const response = await request(method, route, {
+      cookie: fixture.adminCookie,
+      origin: fixture.origin,
+      "x-paws-csrf": fixture.adminCsrfToken,
+    });
+    await response.body?.cancel();
+    expect(response.status).toBe(404);
   });
 
   test("the read-only runner packages endpoint rejects an admin PUT without a write token", async () => {

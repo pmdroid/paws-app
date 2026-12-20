@@ -82,24 +82,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/telemetry/check", "canonical", "src/settings", {
     sample: "/api/settings/telemetry/check",
   }),
-  api("GET", "/api/settings/connections", "canonical", "src/settings", {
-    sample: "/api/settings/connections",
-  }),
-  api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
-    sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
-  }),
-  api("POST", "/api/settings/connections/installations/:source", "canonical", "src/settings", {
-    sample: "/api/settings/connections/installations/linear",
-  }),
-  api("GET POST", "/api/settings/aws", "canonical", "src/settings", {
-    sample: "/api/settings/aws",
-  }),
-  api("POST", "/api/settings/aws/setup", "canonical", "src/settings", {
-    sample: "/api/settings/aws/setup",
-  }),
-  api("DELETE", "/api/settings/aws/:id", "canonical", "src/settings", {
-    sample: "/api/settings/aws/01M9PMDF0GH5QVAHTMZNWFT83S",
-  }),
   api("GET", "/api/settings/storage-usage", "preserved", "src/settings", {
     sample: "/api/settings/storage-usage",
   }),

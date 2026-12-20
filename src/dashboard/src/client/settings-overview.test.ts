@@ -20,7 +20,7 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  flags = { connections: true, prLabelTool: true };
+  flags = { prLabelTool: true };
   globalThis.fetch = (async (url: URL | string) => {
     const path = new URL(String(url)).pathname;
     requests.push(path);

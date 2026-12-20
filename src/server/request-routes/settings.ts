@@ -2,15 +2,9 @@ export const routes: readonly string[] = `
 /api/settings/agent-updates
 /api/settings/agents
 /api/settings/alerts
-/api/settings/aws
-/api/settings/aws/:id
-/api/settings/aws/setup
 /api/settings/brief
 /api/settings/brief/preview
 /api/settings/closeout-summary
-/api/settings/connections
-/api/settings/connections/:id
-/api/settings/connections/installations/:source
 /api/settings/cost-export
 /api/settings/cost-export/check
 /api/settings/cost-export/run

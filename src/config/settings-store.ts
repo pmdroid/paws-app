@@ -144,12 +144,6 @@ export function readSettingSections(home: string): SettingSections {
   return snapshotOf(home)?.stored ?? {};
 }
 
-/** Reads the saved sections from the store, bypassing the cached snapshot. */
-export async function readAuthoritativeSettingSections(home: string): Promise<SettingSections> {
-  const snapshot = snapshotOf(home);
-  return snapshot === undefined ? {} : await snapshot.store.read();
-}
-
 export async function updateSettingSections(
   home: string,
   change: (stored: SettingSections) => SettingSections,

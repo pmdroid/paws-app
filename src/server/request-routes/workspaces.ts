@@ -11,10 +11,6 @@ export const routes: readonly string[] = `
 /api/workspaces/members
 /api/workspaces/repositories
 /api/workspaces/select
-/api/workspaces/sentry
-/api/workspaces/sentry/:id/projects
-/api/workspaces/sentry/install
-/api/workspaces/sentry/service-account
 `
   .trim()
   .split("\n");

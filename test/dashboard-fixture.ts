@@ -29,6 +29,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
+    initialSettings?: string;
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
     linearUsage?: () => Promise<LinearUsage>;
@@ -37,7 +38,9 @@ export async function startDashboardFixture(
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), "paws-dashboard-fixture-"));
-  const settings = options.agentSettings ? useMemorySettings(home) : undefined;
+  const settings = options.agentSettings
+    ? useMemorySettings(home, options.initialSettings)
+    : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
   const db = postgresDb(pg);

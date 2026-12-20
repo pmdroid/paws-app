@@ -1,6 +1,4 @@
 export default [
-  "aws-connection",
-  "connections",
   "alerts",
   "agent-catalog",
   "runner-placement",

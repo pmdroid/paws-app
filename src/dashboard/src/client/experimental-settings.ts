@@ -12,7 +12,6 @@ type Flags = {
   itemSpendBudget?: boolean;
   agentTurnLimit?: boolean;
   moveStoredSessions: boolean;
-  connections?: boolean;
 };
 type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Note = { text: string; failed: boolean };
@@ -134,13 +133,6 @@ export function createExperimentalSettings() {
             hint: "When an item's runner is busy and its agent session is saved, move it to a free runner at once and restore the session there. The session shows whether the restore worked.",
             on: flags.moveStoredSessions,
             save: flag("moveStoredSessions", "Move waiting work to a free runner"),
-          },
-          {
-            id: "connections",
-            label: "Connections",
-            hint: "Admins can set up workspace connections. Turning this off keeps their settings.",
-            on: flags.connections === true,
-            save: flag("connections", "Connections"),
           },
         ]
       : []),

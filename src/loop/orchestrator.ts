@@ -252,8 +252,8 @@ import { journal, journalCaught } from "../journal";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
-import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
-import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
+import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
+import { readsPublishable } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -1239,7 +1239,6 @@ export type OrchestratorOptions = {
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
   journal?: (line: string) => void;
-  connectionTools?: ConnectionTools;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
   /**
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
@@ -3529,7 +3528,6 @@ export class Orchestrator {
       (async () => {
         if (
           await readsPublishable({
-            tools: this.options.connectionTools,
             store: this.store,
             ...reads,
           })
@@ -3612,13 +3610,12 @@ export class Orchestrator {
         (yield* findOpenQuestionSteps(q, asking))
       )
         return;
-      const retry = item.state === "merge_queue";
       yield* askSteps(
         q,
         { itemId, runId: item.currentRunId, sessionId: asking, version: item.version },
         "ci-help",
-        `${WITHHELD_RESPONSE} ${retry ? `If the switch is off, turn it back on and choose ${RETRY_MERGE}. ` : ""}A revoked grant can't be restored: reply with guidance to send the task back to its agent without that read.`,
-        { now, reason: "merge_help", ...(retry ? { options: [RETRY_MERGE] } : {}) },
+        `${WITHHELD_RESPONSE} Reply with guidance to send the task back to its agent without that read.`,
+        { now, reason: "merge_help" },
       );
     });
     await this.flush();
@@ -5506,16 +5503,6 @@ export class Orchestrator {
             worktree: workspace,
             prompt,
           });
-      const hostTools = projectPlan
-        ? joinWithinLimits(
-            undefined,
-            await this.taskConnectionTools(item, run.id, "planning"),
-            (names) =>
-              (this.options.journal ?? journal)(
-                `connection_tools.dropped item=${item.id} run=${run.id} tools=${names.join(",")} reason=host tool limits`,
-              ),
-          )
-        : undefined;
       const turn = async (text: string, comments: LinearCommentBrief | null) => {
         const result = await promptRunner({
           ...launched,
@@ -5536,7 +5523,6 @@ export class Orchestrator {
           updatePlan: planHook(this.planStepState(), item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
-          ...(hostTools ? { hostTools } : {}),
           onEvent: (event, origin) => {
             if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
               if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
@@ -16248,7 +16234,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
-    const pawsTools = joinHostTools(
+    const hostTools = joinHostTools(
       working
         ? await linearToolsFor({
             store: this.store,
@@ -16256,7 +16242,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             item,
             runId: input.runId,
             filed: itemEntries(this.linearFiled, item.id),
-            connectionTools: this.options.connectionTools,
           })
         : undefined,
       repositories,
@@ -16273,14 +16258,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           })
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
-    );
-    const hostTools = joinWithinLimits(
-      pawsTools,
-      working ? await this.taskConnectionTools(item, input.runId, "code", pawsTools) : undefined,
-      (names) =>
-        (this.options.journal ?? journal)(
-          `connection_tools.dropped item=${item.id} run=${input.runId} tools=${names.join(",")} reason=host tool limits`,
-        ),
     );
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
@@ -16342,28 +16319,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : load;
       },
     };
-  }
-
-  private async taskConnectionTools(
-    item: WorkItemRecord,
-    runId: string,
-    surface: "code" | "planning",
-    own?: HostTools,
-  ): Promise<HostTools | undefined> {
-    if (this.options.connectionTools === undefined) return undefined;
-    if (surface === "code") {
-      const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
-      if (mode !== null && mode !== "code") return undefined;
-    }
-    return connectionToolsFor({
-      tools: this.options.connectionTools,
-      store: this.store,
-      itemId: item.id,
-      runId,
-      surface,
-      taken: (own?.definitions ?? []).map((tool) => tool.name),
-      now: () => this.now(),
-    });
   }
 
   private async labelTools(
@@ -16821,7 +16776,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return async () => {
       const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
       return readsPublishable({
-        tools: this.options.connectionTools,
         store: this.store,
         itemId,
         runIds: current?.currentRunId ? [current.currentRunId] : [],
@@ -16855,7 +16809,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private withheldText(item: WorkItemRecord): string {
-    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or Connections switch is off. If the switch is off, turn it back on. A revoked grant can't be restored, even by granting the same read again: the work that used it has to be replaced, so ask the agent to start over from main without that read.`;
+    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work used a retired Connections tool. Ask the agent to start over from main without that read.`;
   }
 
   private async askWithheldDuringTurn(
@@ -16886,11 +16840,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const dequeued = await this.leaveQueueWhenWithheld(repository, pullNumber);
     const asked = await askMergeHelp(this.store, {
       itemId: item.id,
-      body: `${this.withheldText(item)}${dequeued} Choose ${RETRY_MERGE} once the switch is on, or reply with guidance to send the task back to its agent.`,
+      body: `${this.withheldText(item)}${dequeued} Reply with guidance to send the task back to its agent.`,
       now: this.now(),
       session: (current) => this.activitySession(current),
       ask: askSteps,
-      options: [RETRY_MERGE],
     });
     if (!asked) return { kind: "obsolete" };
     await this.flush();
@@ -17417,8 +17370,7 @@ type LiveOperation = {
   finish(): void;
 };
 
-const WITHHELD_RESPONSE =
-  "Paws withheld this result because a Connections grant it used changed: the work read a Connections tool whose grant was revoked, or Connections switch is off.";
+const WITHHELD_RESPONSE = "Paws withheld this result because it used a retired Connections tool.";
 
 type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 

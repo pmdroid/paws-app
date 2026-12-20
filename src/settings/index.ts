@@ -47,11 +47,6 @@ export {
 } from "./telemetry";
 export type { TelemetrySettingsOptions } from "./telemetry";
 export {
-  CONNECTIONS_SETTINGS_PATH,
-  handleConnectionsSettingsRequest,
-  homeConnections,
-} from "./connections";
-export {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   handleStorageUsageRequest,
@@ -67,11 +62,7 @@ export { SPLIT_SETTINGS_PATH, handleSplitSettingsRequest } from "./splits";
 export type { SplitSettingsOptions } from "./splits";
 export { PLANNING_SETTINGS_PATH, handlePlanningSettingsRequest } from "./planning";
 export type { PlanningSettingsOptions } from "./planning";
-export {
-  EXPERIMENTAL_SETTINGS_PATH,
-  handleExperimentalSettingsRequest,
-  connectionsRouteClosed,
-} from "./experimental";
+export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
 export type { LinearSessionSettingsOptions } from "./linear-session";
@@ -86,9 +77,3 @@ export {
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
-export {
-  AWS_SETTINGS_PATH,
-  forgetAwsSession,
-  handleAwsSettingsRequest,
-  homeAwsSessions,
-} from "./aws-connection";

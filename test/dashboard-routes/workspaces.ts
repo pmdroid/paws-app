@@ -24,10 +24,4 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
   api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
     unprobed: "GitHub setup throws on the fixture's http origin",
   }),
-  api("GET", "/api/workspaces/sentry", "delegated", "src/sentry"),
-  api("POST", "/api/workspaces/sentry/install", "delegated", "src/sentry"),
-  api("POST", "/api/workspaces/sentry/service-account", "delegated", "src/sentry"),
-  api("PUT", "/api/workspaces/sentry/:id/projects", "delegated", "src/sentry", {
-    sample: "/api/workspaces/sentry/01M9PMDF0GH5QVAHTMZNWFT83S/projects",
-  }),
 ];

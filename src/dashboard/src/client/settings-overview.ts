@@ -20,14 +20,7 @@ type Summaries = {
   doctor: { missing: number; checks: number } | null;
 };
 
-const LEADING: readonly string[] = [
-  "integrations",
-  "connections",
-  "agents",
-  "members",
-  "audit",
-  "experimental",
-];
+const LEADING: readonly string[] = ["integrations", "agents", "members", "audit", "experimental"];
 
 const SWITCH_NAMES: Record<string, string> = {
   planningSessions: "Planning sessions",
@@ -37,7 +30,6 @@ const SWITCH_NAMES: Record<string, string> = {
   itemSpendBudget: "Item spend budget",
   agentTurnLimit: "Agent turn limit",
   moveStoredSessions: "Move waiting work to a free runner",
-  connections: "Connections",
 };
 
 const empty = (): Summaries => ({ flags: null, doctor: null });

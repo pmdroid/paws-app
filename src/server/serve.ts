@@ -39,15 +39,8 @@ import {
   loadEnv,
   loadRuntime,
   loadSettings,
-  readConnectionsGate,
   resolveAgentProfiles,
 } from "../config";
-import {
-  SENTRY_CALLBACK_PATH,
-  SENTRY_STATUS_PATH,
-  SENTRY_WEBHOOK_PATH,
-  sentryRoutes,
-} from "../sentry";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -137,13 +130,6 @@ import {
   handleTelemetrySettingsRequest,
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
-  CONNECTIONS_SETTINGS_PATH,
-  handleConnectionsSettingsRequest,
-  homeConnections,
-  AWS_SETTINGS_PATH,
-  forgetAwsSession,
-  handleAwsSettingsRequest,
-  homeAwsSessions,
   type TelemetrySettingsOptions,
   handleStorageCleanupRequest,
   handleStorageUsageRequest,
@@ -659,34 +645,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         cache: secrets.githubStatus,
       })(request))!;
     }
-    if (
-      (path === SENTRY_CALLBACK_PATH ||
-        path === SENTRY_WEBHOOK_PATH ||
-        path === SENTRY_STATUS_PATH ||
-        path.startsWith(`${SENTRY_STATUS_PATH}/`)) &&
-      secrets.store
-    ) {
-      if (path !== SENTRY_WEBHOOK_PATH)
-        try {
-          await workspace.authenticate(request);
-        } catch (caughtError4) {
-          journalCaught(caughtError4, "serve.route.authenticate", null);
-          return Response.json(
-            { error: "Workspace access could not be verified." },
-            { status: 503 },
-          );
-        }
-      const env = secrets.statusEnv ?? process.env;
-      const home = loadRuntime(env).env.home;
-      const sentry = await sentryRoutes({
-        db: secrets.store,
-        connections: homeConnections(home, secrets.store),
-        env,
-        enabled: async () => (await readConnectionsGate(home)).enabled,
-        origin: workspace.origin,
-      })(request);
-      if (sentry) return sentry;
-    }
     if (path.startsWith("/api/")) {
       let access;
       try {
@@ -1106,49 +1064,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
-  }
-  if (
-    (path === CONNECTIONS_SETTINGS_PATH || path.startsWith(`${CONNECTIONS_SETTINGS_PATH}/`)) &&
-    secrets.agentSettings &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (
-      (await handleConnectionsSettingsRequest(request, {
-        connections: homeConnections(secrets.agentSettings.home, store),
-        workspaceId,
-        csrfToken,
-        disconnected: (view) => {
-          forgetAwsSession(store, view);
-        },
-        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      })) ?? Response.json({ error: "Not found" }, { status: 404 })
-    );
-  }
-  if (
-    (path === AWS_SETTINGS_PATH || path.startsWith(`${AWS_SETTINGS_PATH}/`)) &&
-    secrets.agentSettings &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const home = secrets.agentSettings.home;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (
-      (await handleAwsSettingsRequest(request, {
-        home,
-        db: store,
-        connections: homeConnections(home, store),
-        sessions: homeAwsSessions(store),
-        workspaceId,
-        csrfToken,
-        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      })) ?? Response.json({ error: "Not found" }, { status: 404 })
-    );
   }
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
