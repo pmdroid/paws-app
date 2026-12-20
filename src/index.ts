@@ -377,6 +377,8 @@ import {
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import {
   createIssueVmDrivers,
+  createHetznerIssueVmRuntime,
+  loadHetznerIssueVmConfig,
   enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
@@ -817,21 +819,48 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
-  // Reading the existing settings store is part of legacy startup. Do not load the
-  // plugin module, compile schemas, or inspect installations unless explicitly enabled.
-  const plugins = await Promise.try(async () => {
-    if (!experimentalSettings(paths.home).pluginSystem) return null;
+  // The first-party VM providers are core infrastructure. The experimental flag
+  // only controls additional installations and never interrupts VM cleanup.
+  const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
-    // Only the host composition root chooses the preinstalled modules.
-    const registry = pluginModule.createPluginRegistry(
-      options?.pluginInstallations ?? [
-        { definition: pluginModule.exeDevVmDefinition },
-        { definition: pluginModule.boatVmDefinition },
-        { definition: pluginModule.hetznerVmDefinition },
-      ],
-    );
+    const registry = pluginModule.createPluginRegistry([
+      { definition: pluginModule.exeDevVmDefinition },
+      { definition: pluginModule.boatVmDefinition },
+      { definition: pluginModule.hetznerVmDefinition },
+    ]);
+    const experimental = experimentalSettings(paths.home).pluginSystem
+      ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
+      : null;
+    const hetznerConfig = loadHetznerIssueVmConfig(envSource);
+    const readHetznerToken = () =>
+      readSecretFile(join(paths.secretsDir, "hetzner-token"), false)?.trim() || null;
+    const hetznerTokenReadable = () => {
+      try {
+        return readHetznerToken() !== null;
+      } catch {
+        // Keep the installed driver available for cleanup once the operator restores the token.
+        return false;
+      }
+    };
+    const hetzner = hetznerConfig
+      ? pluginModule.createHetznerVmPlugin(
+          hetznerConfig,
+          { readToken: readHetznerToken },
+          {
+            runnerVersion: hetznerConfig.runnerVersion,
+            runnerSha256: hetznerConfig.runnerSha256,
+            controlPlaneUrl: hetznerConfig.controlPlaneUrl,
+            runnerApiUrl: hetznerConfig.runnerApiUrl,
+            serverCa: readFileSync(hetznerConfig.serverCaFile, "utf8"),
+          },
+        )
+      : null;
     return {
       ...registry,
+      experimental,
+      hetzner,
+      hetznerConfig,
+      hetznerTokenReadable,
       createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
       createBoatVmPlugin: pluginModule.createBoatVmPlugin,
     };
@@ -1635,92 +1664,95 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
-  const boatAdapter = plugins?.resolveInstalled("vm-provider", "boat")
-    ? plugins.createBoatVmPlugin(
-        memberVmBoat,
-        (error) => isProvisioningError(error) && error.code === "missing",
-      ).adapter
-    : undefined;
-  const boatProvider: BoatProvider = boatAdapter
-    ? {
-        id: "boat",
-        createVm: (name, size, request) =>
-          boatAdapter.create(
-            name,
-            { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
-            request?.key ?? name,
-          ),
-        async getVm(name) {
-          const vm = await boatAdapter.inspect(name);
-          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-          return vm;
-        },
-        deleteVm: boatAdapter.delete,
-        execVm: (name, command, execOptions) =>
-          execOptions?.timeoutMs === undefined
-            ? memberVmBoat.execVm(name, command)
-            : boatAdapter.exec(name, command, { timeoutMs: execOptions.timeoutMs }),
-        stopVm: boatAdapter.sleep,
-        resumeVm: boatAdapter.wake,
-        closeInbound: boatAdapter.closeInbound,
-        verifyInbound: boatAdapter.verifyInbound,
-      }
-    : memberVmBoat;
+  const boatAdapter = vmPlugins.createBoatVmPlugin(
+    memberVmBoat,
+    (error) => isProvisioningError(error) && error.code === "missing",
+  ).adapter;
+  const boatProvider: BoatProvider = {
+    id: "boat",
+    createVm: (name, size, request) =>
+      boatAdapter.create(
+        name,
+        { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
+        request?.key ?? name,
+      ),
+    async getVm(name) {
+      const vm = await boatAdapter.inspect(name);
+      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+      return vm;
+    },
+    deleteVm: boatAdapter.delete,
+    execVm: boatAdapter.exec,
+    stopVm: boatAdapter.sleep,
+    resumeVm: boatAdapter.wake,
+    closeInbound: boatAdapter.closeInbound,
+    verifyInbound: boatAdapter.verifyInbound,
+  };
   const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
-  const exeDevVmAdapter = plugins?.resolveInstalled("vm-provider", "exe-dev")
-    ? plugins.createExeDevVmPlugin(
-        issueVmExeDev,
-        (error) => isProvisioningError(error) && error.code === "missing",
-      ).adapter
-    : undefined;
+  const exeDevVmAdapter = vmPlugins.createExeDevVmPlugin(
+    issueVmExeDev,
+    (error) => isProvisioningError(error) && error.code === "missing",
+  ).adapter;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
     checks: {
-      "exe-dev": exeDevKeyCheck(exeDevVmAdapter ?? issueVmExeDev),
-      boat: boatKeyCheck(boatAdapter ?? memberVmBoat),
+      "exe-dev": exeDevKeyCheck(exeDevVmAdapter),
+      boat: boatKeyCheck(boatAdapter),
     },
   });
+  const hetznerRuntime =
+    vmPlugins.hetzner && vmPlugins.hetznerConfig
+      ? createHetznerIssueVmRuntime(
+          store,
+          vmPlugins.hetznerConfig,
+          vmPlugins.hetzner,
+          reportIssueVmPhaseSteps,
+          Date.now,
+          vmPlugins.hetznerTokenReadable,
+        )
+      : null;
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDev: issueVmExeDev,
-    ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
-    boat: boatProvider,
-    requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
-    boatVmBootstrap: boatAdapter?.bootstrap,
+    exeDevVmAdapter,
+    boatVmAdapter: boatAdapter,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
   });
+  if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
   const issueVmProviders = () =>
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
-      : enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings());
+      : [
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings()),
+          ...(hetznerRuntime?.placement() ? (["hetzner"] as const) : []),
+        ];
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
   const memberVmControl = memberVmRunnerControl({
     store,
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
-  // Member VM pools still use the exe.dev client. Only the lifecycle operations
-  // follow the installed adapter, without changing their settings or bootstrap.
-  const exeDevMemberProvider: VmProvider = exeDevVmAdapter
-    ? {
-        ...issueVmExeDev,
-        createVm: (name, size, request) =>
-          exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
-        deleteVm: exeDevVmAdapter.delete,
-      }
-    : issueVmExeDev;
+  // Pool read/adopt routes use the exe.dev pool API. VM operations use the plugin.
+  const exeDevMemberProvider: VmProvider = {
+    id: "exe-dev",
+    createVm: (name, size, request) =>
+      exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
+    async getVm(name) {
+      const vm = await exeDevVmAdapter.inspect(name);
+      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+      return { name, ...vm };
+    },
+    deleteVm: exeDevVmAdapter.delete,
+    execVm: exeDevVmAdapter.exec,
+  };
   const provisionMemberVm = createMemberVmProvisioning({
-    readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
     providers: [boatProvider],
-    requireInboundBeforeBootstrap: boatAdapter ? new Set<VmProvider["id"]>(["boat"]) : undefined,
-    ...(boatAdapter && {
-      guardInstall: (id, name, action) =>
-        id === "boat" ? boatAdapter.bootstrap.withInstallFirewall(name, action) : action(),
-    }),
+    requireInboundBeforeBootstrap: new Set<VmProvider["id"]>(["boat"]),
+    guardInstall: (id, name, action) =>
+      id === "boat" ? boatAdapter.bootstrap.withInstallFirewall(name, action) : action(),
     exeDev: exeDevMemberProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
@@ -1810,6 +1842,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     provider: async () =>
       (await chooseVmProvider(memberVmSettings()?.provider, memberVmUsability)).provider,
     usable: (provider) => usableVmProvider(provider, memberVmUsability),
+    creationProvider: async () => {
+      const { provider, usability } = await chooseVmProvider(
+        memberVmSettings()?.provider,
+        memberVmUsability,
+      );
+      if (!usability.usable) return null;
+      if (provider === "exe-dev") return { id: provider, label: "exe.dev" };
+      if (provider === "boat") return { id: provider, label: "Boat" };
+      return null;
+    },
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
   });
   const githubRead = (repository: { owner: string; repo: string }) => () => {
@@ -1984,6 +2026,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
   const issueVmSweep = createIssueVmSweep(store, {
     drivers: issueVmDrivers,
+    canPlaceHetzner: () => hetznerRuntime?.placement() ?? false,
     onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
@@ -2102,13 +2145,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       issueVmProviders,
       doctor: async () => {
         const pluginChecks =
-          plugins !== null && experimentalSettings(paths.home).pluginSystem
+          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem
             ? [
                 {
-                  name: "Built-in plugins",
+                  name: "Experimental plugins",
                   ok: true,
                   detail:
-                    plugins
+                    vmPlugins.experimental
                       .list()
                       .map(
                         ({ kind, name, implementationVersion }) =>
@@ -2132,6 +2175,49 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...pluginChecks,
           ],
         );
+      },
+      vmPluginCatalogue: () => {
+        const entries = [
+          {
+            id: "exe-dev",
+            label: "exe.dev",
+            credential: {
+              key: "exeDev",
+              label: "exe.dev API token",
+              help: "Connect an exe.dev account for runner VMs.",
+            },
+            canCheck: true,
+            canPlace: true,
+            canCreateMemberVm: true,
+            options: ["runnerImage", "standalone"],
+          },
+          {
+            id: "boat",
+            label: "Boat",
+            credential: {
+              key: "boat",
+              label: "Boat API key",
+              help: "Connect a Boat workspace for runner VMs.",
+            },
+            canCheck: true,
+            canPlace: true,
+            canCreateMemberVm: true,
+            supportsSnapshots: true,
+          },
+          {
+            id: "hetzner",
+            label: "Hetzner Cloud",
+            canPlace: hetznerRuntime?.placement() === true,
+            operatorStatus: {
+              set: hetznerRuntime != null,
+              off: hetznerRuntime?.placement() !== true,
+            },
+            note: hetznerRuntime
+              ? "Placement is managed by the operator. Disabling placement does not stop cleanup."
+              : "Needs operator configuration and a verified rollout before it can run new VMs.",
+          },
+        ] as const;
+        return entries.filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id));
       },
       vmProviderChecks: {
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
@@ -2664,6 +2750,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
+                  hetznerSize: hetznerRuntime?.size,
                   now,
                   probeAgent: opts?.probeAgent,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),

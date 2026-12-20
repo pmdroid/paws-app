@@ -5,6 +5,7 @@ import {
   latestItemIssueVmSteps,
   latestSealedSnapshotSteps,
   markFailedIssueVmGoneSteps,
+  moveFailedIssueVmToDeletingSteps,
   setIssueVmWantSteps,
   undeletedFailedIssueVmsSteps,
   type Db,
@@ -84,6 +85,23 @@ export function createIssueVmReplacer(
   async function handle(failed: IssueVm): Promise<IssueVmReplacementResult | null> {
     const driver = options.drivers[failed.provider];
     if (driver === undefined) return null;
+    if (driver.retireInsteadOfSleep) {
+      const at = now();
+      const retiring = await store.transaction(function* (q) {
+        if (
+          !(yield* moveFailedIssueVmToDeletingSteps(q, {
+            id: failed.id,
+            generation: failed.generation,
+            now: at,
+          }))
+        )
+          return false;
+        yield* revokeIssueVmRunnerSteps(q, failed, at);
+        return true;
+      });
+      if (retiring) journal(`issue_vm_deleting vm=${failed.id} item=${failed.itemId} from=failed`);
+      return null;
+    }
     const replaced = await replace(failed);
     if (replaced.outcome === "waiting")
       journal(

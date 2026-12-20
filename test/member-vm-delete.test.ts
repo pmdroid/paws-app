@@ -192,6 +192,9 @@ async function fixture() {
   const http = createMemberVmHttp({
     store: db,
     available: () => true,
+    provider: () => "exe-dev",
+    creationProvider: async () =>
+      off.includes("exe-dev") ? null : { id: "exe-dev", label: "exe.dev" },
     usable: (id) =>
       usableVmProvider(id, { store: db, keySaved: () => true, offProviders: () => off }),
     now: () => clock.now(),
@@ -614,7 +617,10 @@ describe("Delete VM", () => {
     await f.settle();
     expect(await getMemberVm(f.db, vm.id)).toBeNull();
 
-    const created = await f.call(f.admin, "/api/runners/vm", { memberUserId: f.member.userId });
+    const created = await f.call(f.admin, "/api/runners/vm", {
+      memberUserId: f.member.userId,
+      provider: "exe-dev",
+    });
     expect(created.status).toBe(200);
     const again = viewOf((await f.call(f.member, "/api/runners/vm")).body);
     expect(again.vmName).toBe(vm.vmName);
@@ -644,7 +650,10 @@ describe("Delete VM", () => {
     await f.remove(f.admin, vm.id);
     expect((await f.call(f.admin, "/api/runners/vm/retry", { id: vm.id })).status).toBe(409);
     expect((await f.call(f.admin, "/api/runners/vm/retry", {})).status).toBe(409);
-    await f.call(f.admin, "/api/runners/vm", { memberUserId: f.member.userId });
+    await f.call(f.admin, "/api/runners/vm", {
+      memberUserId: f.member.userId,
+      provider: "exe-dev",
+    });
     const answer = (await f.call(f.member, "/api/runners/vm")).body as Extract<
       MemberVmResponse,
       { available: true }

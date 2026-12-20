@@ -4,43 +4,36 @@ import { ago, clock, esc } from "./format";
 import { routeHref } from "./route";
 import type { Runner } from "./runners";
 import { renderMarkup } from "./theme";
+import type { VmProviderEntry, VmProviderCheck, VmProviderStatus } from "./vm-provider-catalogue";
 
-type Name = "exe-dev" | "boat" | "tailscale";
-type Provider = Exclude<Name, "tailscale">;
-type Fact = { name: string; text: string; level: "ok" | "warn" | "error" };
-type Check = {
-  state: "working" | "limited" | "rejected" | "unreachable";
-  message: string;
-  facts: Fact[];
-  checkedAt: number;
-  lastWorkingAt: number | null;
-};
-type Vm = { vmName: string; runnerId: string | null; step: string; failure?: string | null };
-type Entry = { set: boolean; off?: boolean; vms?: Vm[]; check: Check | null };
-type Status = Record<Name, Entry> & { nextCheckAt: number | null };
+type Name = string;
+type Provider = string;
+type Check = VmProviderCheck;
+type Entry = VmProviderEntry;
+type Status = VmProviderStatus;
+type Fact = Check["facts"][number];
 
-const PROVIDERS: Provider[] = ["exe-dev", "boat"];
-const KEY: Record<Name, string> = {
-  "exe-dev": "exeDev",
-  boat: "boat",
-  tailscale: "tailscale",
+const TAILSCALE = {
+  key: "tailscale",
+  label: "Tailscale auth key",
+  help: "Runner VMs that need a tailnet use this key. Make it reusable and pre-authorized, tagged tag:paws-runner. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
 };
-const TITLE: Record<Name, string> = {
-  "exe-dev": "exe.dev",
-  boat: "boat",
-  tailscale: "Tailscale",
-};
-const KEY_LABEL: Record<Name, string> = {
-  "exe-dev": "exe.dev API token",
-  boat: "boat API key",
-  tailscale: "Tailscale auth key",
-};
-const HELP: Record<Name, string> = {
-  "exe-dev": "Create VM uses it to make runner VMs on exe.dev.",
-  boat: "Create VM uses it to make runner VMs on boat. It needs to create, read, stop, resume and delete sandboxes, and to run commands.",
-  tailscale:
-    'Runner VMs join your tailnet with it. Make it reusable and pre-authorized, tagged <code>tag:paws-runner</code>. In the tailnet policy, add <code>"tagOwners": { "tag:paws-runner": ["autogroup:admin"] }</code> and <code>{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8787,8788"] }</code>.',
-};
+const OPTIONS = {
+  runnerImage: {
+    key: "exeDevImage",
+    label: "Use the Paws runner image",
+    hint: "Start issue VMs with the pinned runner image when it exists for this runner version.",
+  },
+  standalone: {
+    key: "exeDevStandalone",
+    label: "Use standalone issue VMs",
+    hint: "Reserve capacity for each issue VM instead of sharing the team pool. Requires a plan that supports standalone VMs.",
+  },
+} as const;
+type PluginOption = keyof typeof OPTIONS;
+type IssueVmProviderSettings = Record<string, unknown> &
+  Partial<Record<(typeof OPTIONS)[PluginOption]["key"], boolean>>;
+
 const BADGE: Record<string, [string, string, string]> = {
   working: ["ok", "✓", "Working"],
   limited: ["warn", "!", "Limited"],
@@ -48,6 +41,8 @@ const BADGE: Record<string, [string, string, string]> = {
   unreachable: ["err", "⚠", "Can't reach"],
   off: ["", "○", "Off"],
   missing: ["", "–", "Not connected"],
+  managed: ["", "–", "Not configured"],
+  unavailable: ["", "–", "Not available"],
   unchecked: ["", "…", "Not checked yet"],
 };
 const FACT: Record<string, string> = {
@@ -94,26 +89,37 @@ export function createRunnerVmKeys() {
   let engine = "";
   let status: Status | null = null;
   let fleet: Runner[] = [];
+  let snapshots: Record<string, string | null> | null = null;
+  let issueVm: IssueVmProviderSettings | null = null;
   let connecting: Name | null = null;
   let replacing: Name | null = null;
-  let fresh: Provider | null = null;
   let found: Check | null | undefined;
   let busy: string | null = null;
   let message = "";
   let failed = false;
 
-  const keyForm = (name: Name, submit: string) =>
-    `<form class="col" data-runner-vm-key="${KEY[name]}"><div class="settings-field"><label for="runner-vm-${KEY[name]}">${KEY_LABEL[name]}</label><input id="runner-vm-${KEY[name]}" name="${KEY[name]}" type="password" required autocomplete="off" spellcheck="false"></div><p class="muted">${HELP[name]}</p><div class="row"><button class="btn primary" type="submit"${busy ? " disabled" : ""}>${submit}</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
+  const plugins = () => status?.plugins ?? [];
+  const plugin = (id: string) => plugins().find((item) => item.id === id);
+  const credential = (id: string) => (id === "tailscale" ? TAILSCALE : plugin(id)?.credential);
+  const title = (id: string) => (id === "tailscale" ? "Tailscale" : (plugin(id)?.label ?? id));
+  const entryOf = (id: string) => (id === "tailscale" ? status!.tailscale : plugin(id)!.status);
+  const names = () => ["tailscale", ...plugins().map(({ id }) => id)];
+  const keyForm = (name: Name, submit: string) => {
+    const field = credential(name);
+    if (!field) return "";
+    const key = esc(field.key);
+    return `<form class="col" data-runner-vm-key="${key}"><div class="settings-field"><label for="runner-vm-${key}">${esc(field.label)}</label><input id="runner-vm-${key}" name="${key}" type="password" required autocomplete="off" spellcheck="false"></div><p class="muted">${esc(field.help)}</p><div class="row"><button class="btn primary" type="submit"${busy ? " disabled" : ""}>${submit}</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
+  };
 
   const toggle = (name: Provider, entry: Entry) =>
-    `<label class="settings-inherit"><input type="checkbox" role="switch" data-provider-on="${name}"${entry.off ? "" : " checked"}${busy ? " disabled" : ""}><span class="min-w-0 flex-1">Make new VMs here</span></label>`;
+    `<label class="settings-inherit"><input type="checkbox" role="switch" data-provider-on="${esc(name)}"${entry.off ? "" : " checked"}${busy ? " disabled" : ""}><span class="min-w-0 flex-1">Make new VMs here</span></label>`;
 
   const runners = (name: Provider) => {
-    const list = status![name].vms;
+    const list = entryOf(name).vms;
     if (list === undefined)
       return '<p class="muted" data-provider-runners-unavailable>Runners could not be listed.</p>';
-    if (list.length === 0) return `<p class="muted">No runners on ${TITLE[name]}.</p>`;
-    return `<ul class="m-0 list-none p-0" aria-label="Runners on ${TITLE[name]}" data-provider-runners>${list
+    if (list.length === 0) return `<p class="muted">No runners on ${esc(title(name))}.</p>`;
+    return `<ul class="m-0 list-none p-0" aria-label="Runners on ${esc(title(name))}" data-provider-runners>${list
       .map((vm) => {
         const runner = fleet.find((r) => r.id === vm.runnerId);
         const cpus = runner?.metrics?.cpuCount;
@@ -132,84 +138,96 @@ export function createRunnerVmKeys() {
   };
 
   const connectSteps = (name: Name) => {
-    const entry = status![name];
+    const entry = entryOf(name);
     const saved = found !== undefined;
-    const step = (n: number, title: string, body: string) =>
-      `<li class="col"><h4>${n}. ${title}</h4>${body}</li>`;
+    const step = (n: number, heading: string, body: string) =>
+      `<li class="col"><h4>${n}. ${heading}</h4>${body}</li>`;
     const result = !saved
       ? '<p class="muted">Paws checks the key when you save it.</p>'
       : found
         ? `<div class="col" data-connect-result>${badge(found.state)}<p>${esc(found.message)}</p>${facts(found)}</div>`
         : '<p class="muted" data-connect-result>Saved. Paws checks the key on its next round.</p>';
-    const on =
-      name === "tailscale"
-        ? ""
-        : step(
-            3,
-            "Turn it on",
-            `${saved ? toggle(name, entry) : '<p class="muted">Save the key first.</p>'}<p class="muted">New VMs use the size in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}#vm-sizes">Workspace › Issue VMs</a>.</p>`,
-          );
-    return `<ol class="m-0 col list-none p-0" data-connect="${name}">${step(1, "Paste the key", saved ? '<p class="muted">Key saved.</p>' : keyForm(name, "Save and check"))}${step(2, "See what Paws found", result)}${on}</ol>${saved ? '<div class="row"><button class="btn" type="button" data-cancel>Done</button></div>' : ""}`;
+    const on = !plugin(name)?.canPlace
+      ? ""
+      : step(
+          3,
+          "Turn it on",
+          `${saved ? toggle(name, entry) : '<p class="muted">Save the key first.</p>'}<p class="muted">Set limits in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}">Workspace › Issue VMs</a>.</p>`,
+        );
+    return `<ol class="m-0 col list-none p-0" data-connect="${esc(name)}">${step(1, "Paste the key", saved ? '<p class="muted">Key saved.</p>' : keyForm(name, "Save and check"))}${step(2, "See what Paws found", result)}${on}</ol>${saved ? '<div class="row"><button class="btn" type="button" data-cancel>Done</button></div>' : ""}`;
   };
 
-  const listed = (name: Name) =>
-    name !== fresh && (name === "tailscale" || status![name].set || !!status![name].vms?.length);
+  const optionControls = (id: string) => {
+    if (!issueVm) return "";
+    const options = plugin(id)?.options ?? [];
+    return options
+      .map((option) => {
+        const field = OPTIONS[option];
+        const domId = `vm-option-${esc(id)}-${esc(option)}`;
+        return `<div class="col"><label class="settings-inherit" for="${domId}"><input type="checkbox" role="switch" id="${domId}" aria-describedby="${domId}-hint" data-plugin-option="${esc(option)}" data-plugin-id="${esc(id)}"${issueVm?.[field.key] ? " checked" : ""}${busy ? " disabled" : ""}><span>${field.label}</span></label><p id="${domId}-hint" class="muted text-sm">${field.hint}</p></div>`;
+      })
+      .join("");
+  };
 
   const row = (name: Name) => {
-    const entry = status![name];
+    const entry = entryOf(name);
     const check = entry.check;
-    const head = `<h3 class="min-w-0">${TITLE[name]}</h3>`;
+    const definition = plugin(name);
+    const field = credential(name);
     const checked = !entry.set
       ? ""
       : check
         ? `<span class="muted text-sm" data-checked>Checked ${when(check.checkedAt)}</span>`
-        : `<span class="muted text-sm" data-checked>${name === "tailscale" ? "No runner VM has joined with this key yet." : "Not checked yet."}</span>`;
-    const health = `<div class="flex min-w-0 flex-col items-start gap-1">${badge(stateOf(entry))}${checked}</div>`;
-    const middle = name === "tailscale" ? "" : `<div class="min-w-0">${runners(name)}</div>`;
-    const control =
-      connecting === name
-        ? ""
-        : !entry.set
-          ? `<div><button class="btn primary" type="button" data-connect-open="${name}">Connect</button></div>`
-          : name === "tailscale"
-            ? ""
-            : `<div>${toggle(name, entry)}</div>`;
-    const span = (html: string) => (html ? `<div class="col md:col-span-full">${html}</div>` : "");
-    const actions = `<div class="row">${name === "tailscale" ? "" : `<button class="btn" type="button" data-check="${name}"${busy ? " disabled" : ""}>${busy === `check:${name}` ? "Checking…" : "Check now"}</button>`}<button class="btn" type="button" data-replace="${name}">Replace key</button><button class="btn" type="button" data-clear="${KEY[name]}"${busy ? " disabled" : ""}>Remove key</button></div>`;
-    const network =
-      name === "tailscale" && replacing !== name
-        ? `<p class="muted">Every provider joins runner VMs to your tailnet with this key, so it can't be turned off.</p><p class="muted">${HELP.tailscale}</p>`
+        : name === "tailscale" || definition?.canCheck
+          ? '<span class="muted text-sm" data-checked>Not checked yet.</span>'
+          : "";
+    const health = badge(
+      !entry.set && !field
+        ? "managed"
+        : definition && entry.set && !definition.canPlace
+          ? "unavailable"
+          : stateOf(entry),
+    );
+    const connect =
+      field && !entry.set
+        ? `<button class="btn primary self-start" type="button" data-connect-open="${esc(name)}">Connect</button>`
         : "";
-    const more =
+    const placement =
+      definition?.canPlace && field && entry.set && connecting !== name
+        ? `${toggle(name, entry)}<p class="muted text-sm">Turning this off stops new VMs, not cleanup of existing VMs.</p>`
+        : "";
+    const details =
       connecting === name
         ? connectSteps(name)
         : entry.set
-          ? `${alert(check)}<div class="row"><details class="w-full" id="vm-key-${name}"${alert(check) || replacing === name ? " open" : ""}><summary>Key and facts</summary>${facts(check)}${actions}${replacing === name ? keyForm(name, "Save and check") : ""}${network}</details></div>`
-          : "";
-    return `<article class="grid min-w-0 grid-cols-1 items-start gap-x-6 gap-y-3 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[9rem_11rem_minmax(0,1fr)_auto]" data-vm-provider="${name}">${head}${health}${middle}${control}${span(more)}</article>`;
-  };
-
-  const connectSection = () => {
-    const unused = PROVIDERS.filter((name) => !listed(name));
-    if (!unused.length) return "";
-    const body = fresh
-      ? `<article class="card col" data-vm-provider="${fresh}"><h3>${TITLE[fresh]}</h3>${connectSteps(fresh)}</article>`
-      : `<div class="row">${unused.map((name) => `<button class="btn" type="button" data-connect-open="${name}">${TITLE[name]}</button>`).join("")}</div>`;
-    return `<section class="col" aria-labelledby="vm-connect-heading"><h2 id="vm-connect-heading">Connect provider</h2>${body}</section>`;
+          ? `<div class="col">${alert(check)}${facts(check)}<div class="row">${definition?.canCheck ? `<button class="btn" type="button" data-check="${esc(name)}"${busy ? " disabled" : ""}>${busy === `check:${name}` ? "Checking…" : "Check now"}</button>` : ""}${field ? `<button class="btn" type="button" data-replace="${esc(name)}">Replace key</button><button class="btn" type="button" data-clear="${esc(field.key)}"${busy ? " disabled" : ""}>Remove key</button>` : ""}</div>${replacing === name ? keyForm(name, "Save and check") : ""}</div>`
+          : connect;
+    const supporting =
+      name === "tailscale"
+        ? `<p class="muted">${esc(TAILSCALE.help)}</p>`
+        : `${definition?.note ? `<p class="muted" data-provider-note>${esc(definition.note)}</p>` : ""}${entry.set || entry.vms?.length ? runners(name) : ""}`;
+    const snapshot =
+      definition?.supportsSnapshots && snapshots !== null
+        ? `<form class="col" data-provider-snapshot="${esc(name)}"><div class="settings-field"><label for="vm-snapshot-${esc(name)}">Issue VM snapshot</label><input id="vm-snapshot-${esc(name)}" name="snapshot" autocomplete="off" value="${esc(snapshots[name] ?? "")}"><p class="sub">Optional. Leave blank to install the runner when the VM starts.</p></div><div><button class="btn" type="submit"${busy ? " disabled" : ""}>Save snapshot</button></div></form>`
+        : "";
+    return `<article class="grid min-w-0 grid-cols-1 items-start gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[11rem_minmax(0,1fr)]" data-vm-provider="${esc(name)}"><div class="col"><h3 class="min-w-0">${esc(title(name))}</h3><div class="flex min-w-0 flex-col items-start gap-1">${health}${checked}</div></div><div class="col min-w-0">${supporting}${placement}${details}${optionControls(name)}${snapshot}</div></article>`;
   };
 
   const summary = () => {
     const s = status!;
-    const shown = PROVIDERS.filter(listed);
-    const working = shown.filter((name) => ["working", "limited"].includes(stateOf(s[name])));
-    const problems = (["tailscale", ...PROVIDERS] as Name[]).flatMap((name) => {
-      const state = s[name].set && !s[name].off ? s[name].check?.state : undefined;
-      const failures = s[name].vms?.filter((vm) => vm.failure).length ?? 0;
+    const shown = plugins().filter(({ status: entry }) => entry.set || !!entry.vms?.length);
+    const working = shown.filter(
+      ({ status: entry, canPlace }) => canPlace && ["working", "limited"].includes(stateOf(entry)),
+    );
+    const problems = names().flatMap((name) => {
+      const entry = entryOf(name);
+      const state = entry.set && !entry.off ? entry.check?.state : undefined;
+      const failures = entry.vms?.filter((vm) => vm.failure).length ?? 0;
       return [
-        ...(state === "rejected" ? [`${TITLE[name]} rejected the key`] : []),
-        ...(state === "unreachable" ? [`${TITLE[name]} can't be reached`] : []),
+        ...(state === "rejected" ? [`${title(name)} rejected the key`] : []),
+        ...(state === "unreachable" ? [`${title(name)} can't be reached`] : []),
         ...(failures
-          ? [`${failures} ${failures === 1 ? "VM" : "VMs"} failed on ${TITLE[name]}`]
+          ? [`${failures} ${failures === 1 ? "VM" : "VMs"} failed on ${title(name)}`]
           : []),
       ];
     });
@@ -219,7 +237,7 @@ export function createRunnerVmKeys() {
         : `Next check at ${clock(new Date(s.nextCheckAt).toISOString())}.`;
     const count = shown.length
       ? `${working.length} of ${shown.length} VM providers working.`
-      : "No VM provider connected.";
+      : "No VM provider plugin connected.";
     const issues = problems.length
       ? ` <span class="text-state-failed" data-vm-problems>${esc(problems.join(", "))}.</span>`
       : "";
@@ -231,13 +249,14 @@ export function createRunnerVmKeys() {
     const note = message
       ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>`
       : "";
-    const shown = status ? PROVIDERS.filter(listed) : [];
-    const providers = shown.length
-      ? `<section class="col" aria-labelledby="vm-providers-heading"><h2 id="vm-providers-heading">VM providers</h2><div class="card"><div>${shown.map(row).join("")}</div></div></section>`
-      : "";
+    const providers = plugins().length
+      ? `${summary()}<div class="card">${plugins()
+          .map(({ id }) => row(id))
+          .join("")}</div>`
+      : '<p class="muted">No VM provider plugins are available.</p>';
     const body = status
-      ? `${summary()}${note}${providers}${connectSection()}<section class="col" aria-labelledby="vm-network-heading"><h2 id="vm-network-heading">Network</h2><div class="card"><div>${row("tailscale")}</div></div></section>`
-      : note || '<p class="muted">Loading VM providers…</p>';
+      ? `${note}<section class="col" aria-labelledby="vm-providers-heading"><h2 id="vm-providers-heading">VM provider plugins</h2>${providers}</section><section class="col" aria-labelledby="vm-network-heading"><h2 id="vm-network-heading">Network</h2><div class="card">${row("tailscale")}</div></section>`
+      : note || '<p class="muted">Loading VM provider plugins…</p>';
     renderMarkup(root, `<div class="col">${body}</div>`);
   };
 
@@ -276,18 +295,45 @@ export function createRunnerVmKeys() {
   const load = () =>
     run("load", "", async () => {
       [, status] = await Promise.all([loadRunners(), call("/api/settings/vm-providers")]);
+      await Promise.all([
+        plugins().some(({ supportsSnapshots }) => supportsSnapshots)
+          ? call("/api/settings/issue-vm/spend").then(
+              (spend: { snapshots?: Record<string, string | null> }) =>
+                (snapshots = spend.snapshots ?? {}),
+            )
+          : null,
+        plugins().some(({ options }) => !!options?.length)
+          ? call("/api/settings/issue-vm").then(
+              (settings: IssueVmProviderSettings) => (issueVm = settings),
+            )
+          : null,
+      ]);
     });
 
-  const nameOf = (key: string) => (Object.keys(KEY) as Name[]).find((name) => KEY[name] === key)!;
+  const nameOf = (key: string) => names().find((id) => credential(id)?.key === key);
 
   const submit = (event: Event) => {
     const form = event.target as HTMLFormElement;
+    const id = form.dataset.providerSnapshot;
+    if (id && plugin(id)?.supportsSnapshots && !busy) {
+      event.preventDefault();
+      const value = form.querySelector("input")!.value.trim() || null;
+      void run(`snapshot:${id}`, "Snapshot saved.", async () => {
+        const saved = (await call("/api/settings/issue-vm/spend", "PUT", {
+          snapshots: { [id]: value },
+        })) as { snapshots?: Record<string, string | null> };
+        snapshots = saved.snapshots ?? {};
+      });
+      return;
+    }
     const key = form.dataset.runnerVmKey;
-    if (!key) return;
+    if (!key || busy) return;
     event.preventDefault();
     const value = form.querySelector("input")!.value;
     const name = nameOf(key);
-    void run(`save:${name}`, "", async () => {
+    const field = name && credential(name);
+    if (!field) return;
+    void run(`save:${esc(name)}`, "", async () => {
       const saved = await call("/api/settings/runner-vm-keys", "PUT", { [key]: value });
       status = await call("/api/settings/vm-providers");
       if (connecting === name) {
@@ -295,18 +341,28 @@ export function createRunnerVmKeys() {
         return;
       }
       replacing = null;
-      return saved.check?.message ?? `Saved the ${KEY_LABEL[name]}.`;
+      return saved.check?.message ?? `Saved the ${field.label}.`;
     });
   };
 
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const provider = input.dataset.providerOn as Provider | undefined;
-    if (!provider) return;
+    const option = input.dataset.pluginOption as PluginOption | undefined;
+    const providerId = input.dataset.pluginId;
+    if (option && providerId && plugin(providerId)?.options?.includes(option) && !busy) {
+      const { key, label } = OPTIONS[option];
+      const on = input.checked;
+      void run(`option:${option}`, `${label}: ${on ? "on" : "off"}.`, async () => {
+        issueVm = await call("/api/settings/issue-vm", "PATCH", { [key]: on });
+      });
+      return;
+    }
+    const provider = input.dataset.providerOn;
+    if (!provider || !plugin(provider)?.canPlace || !credential(provider) || busy) return;
     const on = input.checked;
     void run(
       `switch:${provider}`,
-      `${TITLE[provider]} is ${on ? "on" : "off"} for new VMs.`,
+      `${title(provider)} is ${on ? "on" : "off"} for new VMs.`,
       async () => {
         status = await call("/api/settings/vm-providers", "PUT", { provider, off: !on });
       },
@@ -317,21 +373,23 @@ export function createRunnerVmKeys() {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
       "[data-check],[data-replace],[data-clear],[data-connect-open],[data-cancel]",
     );
-    if (!target) return;
+    if (!target || busy) return;
     const { check, replace, clear, connectOpen } = target.dataset;
-    if (check)
-      void run(`check:${check}`, `Checked ${TITLE[check as Name]}.`, async () => {
+    if (check && plugin(check)?.canCheck)
+      void run(`check:${check}`, `Checked ${title(check)}.`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });
       });
-    else if (clear)
-      void run(`clear:${clear}`, `Removed the ${KEY_LABEL[nameOf(clear)]}.`, async () => {
-        await call(`/api/settings/runner-vm-keys?key=${clear}`, "DELETE");
+    else if (clear) {
+      const name = nameOf(clear);
+      const field = name && credential(name);
+      if (!field) return;
+      void run(`clear:${clear}`, `Removed the ${field.label}.`, async () => {
+        await call(`/api/settings/runner-vm-keys?key=${encodeURIComponent(clear)}`, "DELETE");
         status = await call("/api/settings/vm-providers");
       });
-    else {
-      replacing = (replace as Name | undefined) ?? null;
-      connecting = (connectOpen as Name | undefined) ?? null;
-      fresh = connecting && connecting !== "tailscale" && !listed(connecting) ? connecting : null;
+    } else {
+      replacing = replace && credential(replace) ? replace : null;
+      connecting = connectOpen && credential(connectOpen) ? connectOpen : null;
       found = undefined;
       message = "";
       paint();
@@ -347,7 +405,9 @@ export function createRunnerVmKeys() {
       root = next;
       engine = nextEngine;
       status = null;
-      connecting = replacing = fresh = null;
+      snapshots = null;
+      issueVm = null;
+      connecting = replacing = null;
       message = "";
       root.addEventListener("submit", submit);
       root.addEventListener("click", click);

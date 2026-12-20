@@ -2,6 +2,7 @@ import {
   issueVmSettings,
   loadSettings,
   parseIssueVmSettings,
+  patchIssueVmPluginOptions,
   writeIssueVmSettings,
   type StoredIssueVmSettings,
 } from "../config";
@@ -37,18 +38,33 @@ export async function handleIssueVmSettingsRequest(
     }
   };
   if (request.method === "GET") return listing();
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  const patch = request.method === "PATCH";
+  if (request.method !== "PUT" && !patch) return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
   let settings: StoredIssueVmSettings;
   try {
-    settings = parseIssueVmSettings(await readJson(request));
+    const body = await readJson(request);
+    settings = parseIssueVmSettings(body);
+    if (
+      patch &&
+      (body === null ||
+        typeof body !== "object" ||
+        Object.keys(body).some((key) => key !== "exeDevImage" && key !== "exeDevStandalone") ||
+        (settings.exeDevImage === undefined && settings.exeDevStandalone === undefined))
+    )
+      throw new Error("Send exeDevImage or exeDevStandalone to change plugin options.");
   } catch (error) {
     journalCaught(error, "issue-vm.handleIssueVmSettingsRequest.parse", null);
     return json(
       { error: error instanceof Error ? error.message : "Invalid issue VM settings" },
       400,
     );
+  }
+  if (patch) {
+    await patchIssueVmPluginOptions(options.home, settings);
+    await options.audit("settings.issue_vm", "Updated exe.dev VM plugin options");
+    return listing();
   }
   await writeIssueVmSettings(options.home, settings);
   const resolved = issueVmSettings(settings);

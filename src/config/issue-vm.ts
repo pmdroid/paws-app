@@ -99,3 +99,21 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
     return { issue_vm: Object.keys(section).length ? section : undefined };
   });
 }
+
+/** Apply a plugin option without rewriting the limits saved by another request. */
+export function patchIssueVmPluginOptions(path: string, options: StoredIssueVmSettings) {
+  return saveSettingsSections(path, (stored) => {
+    const previous = stored["issue_vm"];
+    return {
+      issue_vm: {
+        ...(previous !== null && typeof previous === "object" && !Array.isArray(previous)
+          ? previous
+          : {}),
+        ...(options.exeDevImage === undefined ? {} : { exe_dev_image: options.exeDevImage }),
+        ...(options.exeDevStandalone === undefined
+          ? {}
+          : { exe_dev_standalone: options.exeDevStandalone }),
+      },
+    };
+  });
+}

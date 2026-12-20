@@ -10,8 +10,6 @@ import {
   type ExeDevBootstrap,
   type ProviderVm,
   type CreatedVm,
-  type InstallStatus,
-  type StartInstallResult,
 } from "../provisioning";
 import { createBudget, type CreateBudget } from "./budget";
 import type { ProviderIssueVms } from "./driver";
@@ -24,8 +22,7 @@ const packagesStart = (apt: string) =>
   `rm -f ${PACKAGES}.exit; setsid nohup sh -c '${apt}; echo $? > ${PACKAGES}.tmp && mv ${PACKAGES}.tmp ${PACKAGES}.exit' > ${PACKAGES}.log 2>&1 < /dev/null &`;
 const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PACKAGES}.exit)"; tail -c 300 ${PACKAGES}.log; else echo running; fi`;
 
-// Narrow host-side port: the driver receives the adapter at composition, without
-// importing the plugin registry or changing the legacy provider path.
+// The driver receives the plugin adapter at composition.
 export type IssueExeDevVmAdapter = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
   create(
@@ -43,22 +40,20 @@ export type IssueExeDevVmAdapter = {
 };
 
 export function createExeDevIssueVms({
-  exeDev,
   adapter,
   loadBootstrap,
   loadSettings,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
-  exeDev: ExeDev;
-  adapter?: IssueExeDevVmAdapter;
+  adapter: IssueExeDevVmAdapter;
   loadBootstrap: () => Promise<ExeDevBootstrap>;
   loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
   remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
   const execVm = (name: string, command: string, options: { timeoutMs: number }) =>
-    adapter ? adapter.exec(name, command, options) : exeDev.execVm(name, command, options);
+    adapter.exec(name, command, options);
   async function exec(name: string, command: string, timeoutMs: number, action: string) {
     const result = await execVm(name, command, { timeoutMs });
     if (result.exitCode !== 0)
@@ -96,9 +91,7 @@ export function createExeDevIssueVms({
     reporter?: VmLifecycleReporter,
   ) {
     const create = (runnerImage?: string) =>
-      adapter
-        ? adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key, reporter)
-        : exeDev.createVm(name, size, runnerImage ? { image: runnerImage } : undefined);
+      adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key, reporter);
     if (version !== undefined) {
       try {
         const vm = await create(`ghcr.io/pmdroid/paws-runner-vm:${version}`);
@@ -141,39 +134,25 @@ export function createExeDevIssueVms({
       }
       budget.check("installing the runner");
       const deadline = budget.until(900_000);
-      if (adapter) {
-        await adapter.bootstrap.install({
-          name: input.name,
-          reporter: input.reporter,
-          deadlineAt: deadline,
-          now: clock.now,
-          wait: clock.sleep,
-          async assertCurrent() {
-            budget.check("installing the runner");
-            await input.owned?.();
-            budget.check("installing the runner");
-          },
-          begin: async () => {
-            const token = await input.mintToken();
-            await input.owned?.();
-            budget.check("starting the runner installer");
-            return bootstrap.startInstall(input.name, token);
-          },
-          inspect: () => bootstrap.installStatus(input.name),
-        });
-      } else {
-        let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
-          input.name,
-          await input.mintToken(),
-        );
-        while (status === "started" || status === "running") {
-          if (clock.now() >= deadline) throw new Error(`${input.name}: runner install timed out`);
-          await clock.sleep(1_000);
-          budget.check("reading the runner install");
-          status = await bootstrap.installStatus(input.name);
-        }
-        if (status !== "succeeded") throw new Error(`${input.name}: runner install failed`);
-      }
+      await adapter.bootstrap.install({
+        name: input.name,
+        reporter: input.reporter,
+        deadlineAt: deadline,
+        now: clock.now,
+        wait: clock.sleep,
+        async assertCurrent() {
+          budget.check("installing the runner");
+          await input.owned?.();
+          budget.check("installing the runner");
+        },
+        begin: async () => {
+          const token = await input.mintToken();
+          await input.owned?.();
+          budget.check("starting the runner installer");
+          return bootstrap.startInstall(input.name, token);
+        },
+        inspect: () => bootstrap.installStatus(input.name),
+      });
       budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
       budget.check("joining the tailnet");
@@ -188,13 +167,13 @@ export function createExeDevIssueVms({
       return runner;
     },
     async sleep(name, reporter) {
-      const state = adapter ? await adapter.status(name) : (await exeDev.getVm(name)).state;
+      const state = await adapter.status(name);
       if (state === "missing") throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
       if (state === "paused" || state === "stopped") return;
       await exec(name, ISSUE_VM_SLEEP_CHECK, 60_000, "checking runner sign-in before pause");
-      await (adapter ? adapter.sleep(name, reporter) : exeDev.pauseVm(name));
+      await adapter.sleep(name, reporter);
     },
-    wake: (name, reporter) => (adapter ? adapter.wake(name, reporter) : exeDev.resumeVm(name)),
-    remove: (name, reporter) => (adapter ? adapter.delete(name, reporter) : exeDev.deleteVm(name)),
+    wake: (name, reporter) => adapter.wake(name, reporter),
+    remove: (name, reporter) => adapter.delete(name, reporter),
   };
 }

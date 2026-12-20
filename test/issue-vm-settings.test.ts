@@ -169,3 +169,36 @@ test("an admin can toggle standalone exe.dev issue VMs and other saves preserve 
   expect(refused!.status).toBe(400);
   expect(await refused!.json()).toEqual({ error: "issue_vm.exe_dev_standalone must be a boolean" });
 });
+
+test("plugin PATCH changes only submitted options and cannot erase workspace limits", async () => {
+  const { options } = await instance();
+  const patch = (body: unknown) =>
+    new Request(url, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+      body: JSON.stringify(body),
+    });
+  await handleIssueVmSettingsRequest(put({ perMember: 3, workspaceMax: 17 }), options("admin"));
+  await Promise.all([
+    handleIssueVmSettingsRequest(patch({ exeDevImage: true }), options("admin")),
+    handleIssueVmSettingsRequest(patch({ exeDevStandalone: true }), options("admin")),
+  ]);
+  expect(
+    (
+      await handleIssueVmSettingsRequest(
+        patch({ workspaceMax: null, exeDevImage: false }),
+        options("admin"),
+      )
+    )?.status,
+  ).toBe(400);
+  expect(
+    (await handleIssueVmSettingsRequest(patch({ exeDevImage: false }), options("member")))?.status,
+  ).toBe(403);
+  const state = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
+  expect(await state?.json()).toMatchObject({
+    perMember: 3,
+    workspaceMax: 17,
+    exeDevImage: true,
+    exeDevStandalone: true,
+  });
+});

@@ -36,8 +36,6 @@ let host: Record<string, unknown>;
 let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
-let offProviders: string[];
-let boatKey: boolean;
 let providerKeySet: boolean;
 
 const member = () => ({
@@ -78,8 +76,6 @@ beforeEach(() => {
   failing = new Set();
   others = [];
   failingDeletes = [];
-  offProviders = [];
-  boatKey = true;
   providerKeySet = true;
   host = {
     runnerId: RUNNER,
@@ -114,8 +110,10 @@ beforeEach(() => {
     }
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        "exe-dev": { set: providerKeySet },
-        boat: { set: providerKeySet && boatKey },
+        plugins: [
+          { id: "exe-dev", label: "exe.dev", canPlace: true, status: { set: providerKeySet } },
+          { id: "boat", label: "boat", canPlace: true, status: { set: providerKeySet } },
+        ],
       });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
@@ -145,10 +143,6 @@ beforeEach(() => {
     if (path === "/api/settings/issue-vm/grants/grant1") {
       grant = null;
       return Response.json({});
-    }
-    if (path === "/api/settings/vm-sizes") {
-      if (method === "PUT") offProviders = body.offProviders;
-      return Response.json({ provider: "boat", offProviders });
     }
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
@@ -352,25 +346,9 @@ test("Cost shows the catalog even when there are no saved provider keys", async 
   providerKeySet = false;
   const root = await mount();
   expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
-    "Save a provider key in Runner VMs to start cloud issue VMs.",
+    "No VM provider plugin is enabled for new cloud issue VMs.",
   );
   expect(root.querySelector('tbody[aria-label="boat"] td')).not.toBeNull();
-});
-
-test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
-  const root = await mount();
-  expect(root.textContent).toContain(
-    "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.",
-  );
-  expect(root.textContent).not.toContain("No cloud issue VMs until a snapshot is set");
-  type(root, "#issue-vm-snapshot-boat", " paws-base ");
-  await submit(root, "[data-snapshots]");
-  expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { snapshots: { boat: "paws-base" } },
-  );
-  expect(root.textContent).toContain("Snapshots saved.");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-snapshot-boat")!.value).toBe("paws-base");
-  expect(root.textContent).toContain("$40.00 of $50.00");
 });
 
 test("an unreadable monthly limit does not send a PUT", async () => {
@@ -514,40 +492,14 @@ test("a blank limit is refused before it can reset the saved value", async () =>
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-test("the cloud provider rows have switches and no size editors", async () => {
+test("cloud provider controls are only on Runner VMs", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(2);
-  expect(providers.querySelector("select, input:not([data-vm-on], [name=boat])")).toBeNull();
-  expect(providers.querySelector("[data-vm-size]")).toBeNull();
-  expect(providers.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
-});
-
-test("an admin turns a provider off and sees a note when a provider key is missing", async () => {
-  boatKey = false;
-  const root = await mount();
-  expect(root.querySelector('[data-vm-note="boat"]')?.textContent).toBe(
-    "Save the boat key in Runner VMs.",
-  );
-  const toggle = root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!;
-  toggle.checked = false;
-  toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
-  await settle();
-  expect(calls.at(-1)?.body).toEqual({ offProviders: ["boat"] });
-  expect(root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!.checked).toBe(false);
-  expect(root.textContent).toContain("boat is off for new VMs.");
-});
-
-test("a member sees only whether each cloud provider is on or off", async () => {
-  offProviders = ["boat"];
-  const root = await mount(false);
-  const providers = root.querySelector("#vm-sizes")!;
-  expect([...providers.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
-    "exe.dev: on",
-    "boat: off",
-  ]);
-  expect(providers.querySelector("input, select, button")).toBeNull();
-  expect(providers.textContent).not.toContain("This size applies");
+  expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
+  expect(providers.querySelector("select, input, button")).toBeNull();
+  expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
+  const memberView = await mount(false);
+  expect(memberView.querySelector("#vm-sizes")).toBeNull();
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
@@ -588,7 +540,6 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
     "monthly limit is reached",
   );
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("snapshot paws-base");
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();

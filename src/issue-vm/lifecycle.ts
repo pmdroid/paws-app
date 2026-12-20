@@ -73,9 +73,11 @@ function createHold(error: unknown): ProviderHold | undefined {
 
 export type IssueVmCall = { generation: number; signal: AbortSignal; budgetMs?: number };
 
-export type IssueVmFound = "awake" | "asleep" | "missing";
+export type IssueVmFound = "awake" | "asleep" | "missing" | "unready";
 
 export type IssueVmDriver = {
+  /** First-boot guests cannot safely hibernate or resume without a cleanup acknowledgement. */
+  retireInsteadOfSleep?: boolean;
   create(name: string, call: IssueVmCall): Promise<void>;
   wake(name: string, call: IssueVmCall): Promise<void>;
   sleep(name: string, call: IssueVmCall): Promise<void>;
@@ -450,10 +452,37 @@ export function createIssueVmLifecycle(
         ? { state: "failed", failure: vm.failure }
         : found === "missing"
           ? { state: "failed", failure: "The provider no longer lists the VM" }
-          : overdue
-            ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
-            : { state: found, failure: null };
+          : found === "unready"
+            ? { state: "failed", failure: "The VM runner did not check in; cleanup is required" }
+            : overdue
+              ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
+              : { state: found, failure: null };
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
+  }
+
+  async function retire(vm: IssueVm) {
+    const at = now();
+    return store.transaction(function* (q) {
+      const lockedVm = yield* lockIssueVmSteps(q, vm.id);
+      if (
+        lockedVm?.generation !== vm.generation ||
+        lockedVm.operation !== null ||
+        lockedVm.want !== vm.want ||
+        lockedVm.state !== vm.state
+      )
+        return false;
+      const set = {
+        state: "deleting",
+        operation: null,
+        deadlineAt: null,
+        failure: null,
+      } as const;
+      if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
+        return false;
+      yield* revokeIssueVmRunnerSteps(q, lockedVm, at);
+      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      return true;
+    });
   }
 
   async function present(vm: IssueVm, driver: IssueVmDriver) {
@@ -475,6 +504,12 @@ export function createIssueVmLifecycle(
         `issue_vm_presence_failed vm=${vm.id} provider=${vm.provider} error=${JSON.stringify(errorText(error))}`,
       );
       return true;
+    }
+    if (driver.retireInsteadOfSleep) {
+      // An absent server is not proof that its billable IPs are absent. Keep
+      // the metered resource tracked until the provider deletion receipt.
+      await retire(vm);
+      return false;
     }
     const goneAt = now();
     const item = await store.transaction(function* (q) {
@@ -507,6 +542,7 @@ export function createIssueVmLifecycle(
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null) return false;
+    if (driver.retireInsteadOfSleep && (op === "sleep" || op === "wake")) return retire(vm);
     await perform(vm, driver, op, onClaimed);
     return true;
   }
@@ -547,7 +583,7 @@ export function createIssueVmLifecycle(
   };
 }
 
-type FakeOp = keyof IssueVmDriver;
+type FakeOp = Exclude<keyof IssueVmDriver, "retireInsteadOfSleep">;
 type FakeAround = (run: () => unknown, signal: AbortSignal) => Promise<unknown>;
 
 export type FakeIssueVmDriver = IssueVmDriver & {

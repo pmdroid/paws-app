@@ -51,6 +51,8 @@ export { createBoatIssueVmDriver } from "./boat";
 export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
+export { createFirstBootIssueVmDriver } from "./first-boot";
+export { createHetznerIssueVmRuntime, loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer } from "./replace";

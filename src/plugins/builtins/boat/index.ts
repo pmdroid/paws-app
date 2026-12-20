@@ -7,6 +7,7 @@ import {
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
+  type VmRemoteInstall,
   type VmRemoteInstallStatus,
   type VmRunnerBootstrap,
 } from "../../api";
@@ -26,7 +27,7 @@ type BoatTransport = {
   resumeVm(name: string): Promise<void>;
   closeInbound(name: string): Promise<void>;
   verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
-  execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
+  execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
 
 export const BOAT_PREPARE_COMMAND = [
@@ -40,7 +41,11 @@ export const BOAT_PREPARE_COMMAND = [
   "if getent passwd paws-agent >/dev/null; then sudo mkdir -p /var/lib/paws-agent/.local/share && sudo chown paws-agent:paws-agent /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share && sudo chmod 2770 /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
 ].join(" && ");
 
-export type BoatVmBootstrap = Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
+export type BoatVmBootstrap = Omit<
+  Extract<VmRunnerBootstrap, { kind: "remote-exec" }>,
+  "install"
+> & {
+  install(context: VmRemoteInstall & { failureMessage?(): Promise<string> }): Promise<void>;
   prepare(name: string, timeoutMs: number): Promise<void>;
   withInstallFirewall<T extends VmRemoteInstallStatus>(
     name: string,
@@ -107,7 +112,8 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       await client.resumeVm(name);
       await client.verifyInboundPolicy(name, true);
     },
-    exec: (name, command, options) => client.execVm(name, command, options),
+    exec: (name, command, options?: { timeoutMs?: number }) =>
+      client.execVm(name, command, options),
     async closeInbound(name: string) {
       await client.closeInbound(name);
       await client.verifyInboundPolicy(name, true);
@@ -158,7 +164,9 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       await assertCurrent();
       if (status !== "succeeded") {
         await context.reporter?.report({ stage: "failed", code: "install_failed" });
-        throw new Error(`The runner install on ${context.name} failed.`);
+        throw new Error(
+          (await context.failureMessage?.()) ?? `The runner install on ${context.name} failed.`,
+        );
       }
       await context.reporter?.report({ stage: "waiting_for_runner" });
     },

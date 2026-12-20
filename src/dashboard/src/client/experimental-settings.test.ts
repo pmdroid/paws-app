@@ -9,7 +9,6 @@ const realFetch = globalThis.fetch;
 const saved = new Map<string, unknown>();
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let requests: { method: string; path: string; body: unknown }[];
-let offProviders: string[];
 
 const SWITCHES = [
   "planning-sessions",
@@ -19,8 +18,7 @@ const SWITCHES = [
   "item-spend-budget",
   "agent-turn-limit",
   "move-stored-sessions",
-  "runner-image",
-  "standalone-vms",
+  "plugin-system",
 ];
 
 beforeEach(() => {
@@ -32,20 +30,15 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  offProviders = [];
   let flags = { prLabelTool: true, linkedPullRequests: false, moveStoredSessions: false };
   let planning = { enabled: false };
-  let issueVm: Record<string, unknown> = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path, body });
     if (path === "/api/settings/planning") planning = body ?? planning;
     if (path === "/api/settings/experimental" && body) flags = { ...flags, ...body };
-    if (path === "/api/settings/issue-vm") issueVm = body ?? issueVm;
-    if (path === "/api/settings/vm-sizes") return Response.json({ offProviders });
     if (path === "/api/settings/planning") return Response.json(planning);
-    if (path === "/api/settings/issue-vm") return Response.json(issueVm);
     return Response.json({ ...flags, planningSessions: planning.enabled });
   }) as typeof fetch;
 });
@@ -92,7 +85,7 @@ test("the page is last in the workspace list and the splits page has no planning
 
 test("an admin sees every switch with its stored value and each sends its own PUT", async () => {
   setSettingsAdmin(true);
-  const root = await mounted("#experimental-runner-image");
+  const root = await mounted();
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
@@ -137,49 +130,34 @@ test("an admin sees every switch with its stored value and each sends its own PU
     path: "/api/settings/experimental",
     body: { moveStoredSessions: true },
   });
-  expect((await flip(root, "runner-image", "Runner image setting saved."))?.body).toEqual({
-    perMember: 2,
-    workspaceMax: 10,
-    deleteAfterHours: 1,
-    exeDevImage: true,
-  });
-  expect(await flip(root, "standalone-vms", "Standalone VMs setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/issue-vm",
-    body: {
-      perMember: 2,
-      workspaceMax: 10,
-      deleteAfterHours: 1,
-      exeDevImage: true,
-      exeDevStandalone: true,
-    },
-  });
 });
 
-test("standalone VMs is hidden while exe.dev is turned off", async () => {
+test("old provider controls are absent and experimental shutdown leaves VM cleanup running", async () => {
   setSettingsAdmin(true);
-  offProviders = ["exe-dev"];
-  const root = await mounted("#experimental-runner-image");
+  const root = await mounted();
   expect(toggle(root, "standalone-vms")).toBeNull();
+  expect(toggle(root, "runner-image")).toBeNull();
+  expect(root.querySelector("#experimental-plugin-system-hint")?.textContent).toContain(
+    "cleaning up existing VMs",
+  );
 });
 
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
   const root = await mounted();
   const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(7);
+  expect(shown.length).toBe(SWITCHES.length);
   expect(shown.every((input) => input.disabled)).toBe(true);
   expect(root.querySelector("#experimental-admin")?.textContent).toBe(
     "Only a workspace admin can change this.",
   );
   expect(requests.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
     "GET /api/settings/experimental",
-    "GET /api/settings/vm-sizes",
   ]);
 });
 
 test("Connections is absent from Experimental settings and search", async () => {
   setSettingsAdmin(true);
-  const root = await mounted("#experimental-runner-image");
+  const root = await mounted();
   expect(toggle(root, "connections")).toBeNull();
   expect(searchSettings("connections")).toEqual([]);
 });

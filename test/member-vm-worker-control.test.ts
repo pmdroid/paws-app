@@ -64,7 +64,6 @@ function provisioning(
   exeDev.scriptExec(VM, /.*/, {});
   const boat = createFakeBoat();
   const source: MemberVmProvisioningSource = {
-    readToken: () => null,
     installer: () => INSTALLER,
     publicUrl: "https://paws.example.invalid",
     runnerUrl,
