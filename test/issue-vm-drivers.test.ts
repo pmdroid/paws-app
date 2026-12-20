@@ -13,8 +13,6 @@ import {
   createBoatIssueVmDriver,
   createBoatIssueVms,
   createHostIssueVmDriver,
-  createInstaBoxIssueVmDriver,
-  createInstaBoxIssueVms,
   createIssueVmLifecycle,
   createStartQueue,
   ISSUE_VM_SLEEP_CHECK,
@@ -23,7 +21,7 @@ import {
   requestIssueVmAwakeSteps,
   type IssueVmDriver,
 } from "../src/issue-vm";
-import { createFakeBoat, createFakeBootstrap, createFakeInstaBox } from "../src/provisioning";
+import { createFakeBoat, createFakeBootstrap } from "../src/provisioning";
 import { issueVmReconciler } from "../src/runner-cli/daemon";
 import {
   createFakeIssueVmDiskHelper,
@@ -43,7 +41,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type Provider = "boat" | "instabox" | "host";
+type Provider = "boat" | "host";
 
 const HOST = "01JRRNNER0000000000000000A";
 const GUEST = "01JRRNNER0000000000000000B";
@@ -86,31 +84,6 @@ function boatSubject(store: Db): Subject {
     sizeOf: (id) => boat.sandboxes.get(issueVmName(id))?.size,
     stateOf: (id) => boat.sandboxes.get(issueVmName(id))?.state,
     commands: () => boat.calls.flatMap((call) => call.command ?? []),
-  };
-}
-
-function instaBoxSubject(store: Db): Subject {
-  const clock = fakeClock();
-  const instaBox = createFakeInstaBox({ now: clock.now });
-  const vms = createInstaBoxIssueVms({
-    instaBox,
-    bootstrap: createFakeBootstrap(),
-    queue: createStartQueue({ startsPerMinute: 10, clock }),
-    readToken: () => "ibk_fake-key",
-    remember: () => undefined,
-    clock,
-  });
-  const driver = createInstaBoxIssueVmDriver(vms, {
-    store,
-    getVm: (name) => instaBox.getVm(name),
-    snapshot: () => "snap_paws-issue-vm",
-    mintToken: async (id) => `token-${id}`,
-  });
-  return {
-    driver,
-    sizeOf: (id) => instaBox.machines.get(issueVmName(id))?.size,
-    stateOf: (id) => instaBox.machines.get(issueVmName(id))?.state,
-    commands: () => instaBox.calls.flatMap((call) => call.command ?? []),
   };
 }
 
@@ -230,13 +203,6 @@ const SUBJECTS: Record<
     sleepCheck: true,
     price: 0.036,
   },
-  instabox: {
-    make: instaBoxSubject,
-    size: { cpu: 4, memoryGb: 8 },
-    runner: (name) => `runner-${name}`,
-    sleepCheck: true,
-    price: 0.0362,
-  },
   host: {
     make: hostSubject,
     size: { vcpus: 4, memoryGb: 8 },
@@ -261,7 +227,7 @@ async function row(db: Db): Promise<IssueVm> {
 const call = { generation: 0, signal: new AbortController().signal };
 
 describePglite((connect) => {
-  for (const provider of ["boat", "instabox", "host"] as const) {
+  for (const provider of ["boat", "host"] as const) {
     test(`the ${provider} driver creates, sleeps, wakes, reconciles and deletes its VM`, async () => {
       const db = await open(connect);
       const subject = await SUBJECTS[provider].make(db);
@@ -327,9 +293,6 @@ describePglite((connect) => {
   }
 
   test.each([
-    ["instabox", 40, 40],
-    ["instabox", 39.5, 40],
-    ["instabox", 12, 20],
     ["host", 40, 40],
     ["host", 20, 20],
     ["host", null, 30],

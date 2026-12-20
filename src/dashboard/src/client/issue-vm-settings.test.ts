@@ -37,7 +37,7 @@ let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
 let offProviders: string[];
-let instaBoxKey: boolean;
+let boatKey: boolean;
 let providerKeySet: boolean;
 
 const member = () => ({
@@ -72,7 +72,6 @@ beforeEach(() => {
           { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018 },
           { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036 },
         ],
-        instabox: [{ vcpus: 2, memoryGb: 4, diskGb: 20, hourlyUsd: 0.0192 }],
       },
     },
   };
@@ -80,7 +79,7 @@ beforeEach(() => {
   others = [];
   failingDeletes = [];
   offProviders = [];
-  instaBoxKey = true;
+  boatKey = true;
   providerKeySet = true;
   host = {
     runnerId: RUNNER,
@@ -116,8 +115,7 @@ beforeEach(() => {
     if (path === "/api/settings/vm-providers")
       return Response.json({
         "exe-dev": { set: providerKeySet },
-        boat: { set: providerKeySet },
-        instabox: { set: providerKeySet && instaBoxKey },
+        boat: { set: providerKeySet && boatKey },
       });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
@@ -326,7 +324,7 @@ test("Cost shows each provider's catalog and only the monthly limit is editable"
     ["2", "4", "51", "$0.018"],
     ["4", "8", "51", "$0.036"],
   ]);
-  expect(rows("InstaBox")).toEqual([["2", "4", "20", "$0.0192"]]);
+  expect(rows("InstaBox")).toEqual([]);
 });
 
 test("an admin sees spend against the limit and saves only the monthly limit", async () => {
@@ -368,7 +366,7 @@ test("an admin saves the snapshot each cloud provider starts issue VMs from", as
   type(root, "#issue-vm-snapshot-boat", " paws-base ");
   await submit(root, "[data-snapshots]");
   expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { snapshots: { boat: "paws-base", instabox: null } },
+    { snapshots: { boat: "paws-base" } },
   );
   expect(root.textContent).toContain("Snapshots saved.");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-snapshot-boat")!.value).toBe("paws-base");
@@ -519,19 +517,17 @@ test("a blank limit is refused before it can reset the saved value", async () =>
 test("the cloud provider rows have switches and no size editors", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(3);
-  expect(
-    providers.querySelector("select, input:not([data-vm-on], [name=boat], [name=instabox])"),
-  ).toBeNull();
+  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(2);
+  expect(providers.querySelector("select, input:not([data-vm-on], [name=boat])")).toBeNull();
   expect(providers.querySelector("[data-vm-size]")).toBeNull();
   expect(providers.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
 });
 
 test("an admin turns a provider off and sees a note when a provider key is missing", async () => {
-  instaBoxKey = false;
+  boatKey = false;
   const root = await mount();
-  expect(root.querySelector('[data-vm-note="instabox"]')?.textContent).toBe(
-    "Save the InstaBox key in Runner VMs.",
+  expect(root.querySelector('[data-vm-note="boat"]')?.textContent).toBe(
+    "Save the boat key in Runner VMs.",
   );
   const toggle = root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!;
   toggle.checked = false;
@@ -543,13 +539,12 @@ test("an admin turns a provider off and sees a note when a provider key is missi
 });
 
 test("a member sees only whether each cloud provider is on or off", async () => {
-  offProviders = ["instabox"];
+  offProviders = ["boat"];
   const root = await mount(false);
   const providers = root.querySelector("#vm-sizes")!;
   expect([...providers.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
     "exe.dev: on",
-    "boat: on",
-    "InstaBox: off",
+    "boat: off",
   ]);
   expect(providers.querySelector("input, select, button")).toBeNull();
   expect(providers.textContent).not.toContain("This size applies");
@@ -584,7 +579,7 @@ test("an admin sees limits, spend and grants as values before any editor opens",
 
 test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
-  spend = { ...spend, spentUsd: 50, snapshots: { boat: "paws-base", instabox: null } };
+  spend = { ...spend, spentUsd: 50, snapshots: { boat: "paws-base" } };
   const root = await mount();
   expect(root.querySelector('[data-grant-row="grant1"]')?.textContent).toBe(
     "Robin: 4 until 2099-02-01Revoke",

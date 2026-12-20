@@ -79,7 +79,7 @@ export async function installFailureMessage(
 }
 
 export function createProviderIssueVmDriver(
-  provider: "exe-dev" | "boat" | "instabox",
+  provider: "exe-dev" | "boat",
   vms: ProviderIssueVms,
   options: IssueVmDriverOptions,
 ): IssueVmDriver {
@@ -99,9 +99,7 @@ export function createProviderIssueVmDriver(
       const selected =
         provider === "exe-dev"
           ? exeDevIssueVmSize(spec)
-          : provider === "boat"
-            ? requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec)
-            : null;
+          : requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec);
       if (selected === undefined)
         throw new IssueVmTooLargeError(spec, largestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS));
       if (selected)

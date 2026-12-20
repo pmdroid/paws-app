@@ -1,6 +1,6 @@
 import type { SettingSections } from "./settings-store";
 
-export const MEMBER_VM_PROVIDERS = ["exe-dev", "boat", "instabox"] as const;
+export const MEMBER_VM_PROVIDERS = ["exe-dev", "boat"] as const;
 export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
 
 export type MemberVmSize = {
@@ -20,13 +20,12 @@ export type VmSizes = {
 const LEGACY_SIZE_KEYS = {
   "exe-dev": ["cpu", "memory_gb", "disk_gb", "image", "pool"],
   boat: ["cpu", "memory_gb"],
-  instabox: ["cpu", "memory_gb"],
 };
 
 export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown): void {
   if (key === "provider") {
     if (!(MEMBER_VM_PROVIDERS as readonly unknown[]).includes(value))
-      throw new Error("Saved settings vm_sizes.provider must be exe-dev, boat or instabox");
+      throw new Error("Saved settings vm_sizes.provider must be exe-dev or boat");
     settings.provider = value as MemberVmProviderName;
     return;
   }
@@ -36,7 +35,7 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
       !value.every((id) => (MEMBER_VM_PROVIDERS as readonly unknown[]).includes(id))
     )
       throw new Error(
-        'Saved settings vm_sizes.off_providers must be a list of "exe-dev", "boat" or "instabox"',
+        'Saved settings vm_sizes.off_providers must be a list of "exe-dev" or "boat"',
       );
     settings.offProviders = [...new Set(value as MemberVmProviderName[])];
     return;

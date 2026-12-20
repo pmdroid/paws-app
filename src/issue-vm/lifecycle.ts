@@ -1,7 +1,6 @@
 import { once } from "node:events";
 import {
   claimIssueVmCreateSteps,
-  deleteIssueVmOversizeSteps,
   errorText,
   getWorkItemRepositorySteps,
   upsertIssueVmOversizeSteps,
@@ -335,11 +334,6 @@ export function createIssueVmLifecycle(
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
       if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
-      if (op === "create" && vm.provider === "instabox") {
-        const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
-        if (binding)
-          yield* deleteIssueVmOversizeSteps(q, vm.workspaceId, `${binding.owner}/${binding.repo}`);
-      }
       return "moved" as const;
     });
     if (outcome === "moved") return journal(`issue_vm_${SETTLED[op]} vm=${vm.id} op=${op}`);

@@ -30,6 +30,9 @@ export type VmCreateSpec = Readonly<{
   diskGb?: number;
   image?: string;
   standalone?: true;
+  snapshot?: string;
+  // Host-generated first-boot data; never taken from repository settings.
+  startupData?: string;
   // Optional trusted runner release image selected by the host, not the repository.
   runnerImage?: string;
 }>;
@@ -51,6 +54,8 @@ export interface VmAdapter {
   create(name: string, spec: VmCreateSpec, operationId: string): Promise<ProviderVmRef>;
   status(name: string): Promise<ProviderVmState>;
   delete(name: string): Promise<"deleted" | "missing">;
+  // Apply or verify the provider's inbound firewall. Failure must block readiness.
+  closeInbound?(name: string): Promise<void>;
   sleep?(name: string): Promise<void>;
   wake?(name: string): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;

@@ -12,7 +12,6 @@ export type VmProviderUsabilitySource = {
 const PROVIDER_NAMES: Record<MemberVmProviderName, string> = {
   "exe-dev": "exe.dev",
   boat: "boat",
-  instabox: "InstaBox",
 };
 
 const PAGE = "Settings › Runner VMs";

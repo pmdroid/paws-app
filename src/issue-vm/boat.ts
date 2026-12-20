@@ -42,6 +42,7 @@ export class BoatIssueVmError extends Error {
 
 export type BoatIssueVmOptions = {
   boat: BoatProvider;
+  requireInboundBeforeBootstrap?: boolean;
   bootstrap: ExeDevBootstrap;
   queue: StartQueue;
   readToken: ExeDevTokenReader;
@@ -175,7 +176,13 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           ...(input.snapshot === null ? {} : { from: input.snapshot }),
         });
       });
+      budget.check("recording the created VM");
       await options.remember(input.name, created.id);
+      if (options.requireInboundBeforeBootstrap) {
+        budget.check("closing inbound access before bootstrap");
+        await input.owned?.();
+        await boat.closeInbound(input.name);
+      }
       await resume(input.name, options.readyMs ?? 120_000, budget);
       budget.check("preparing the VM");
       const prepared = await boat.execVm(input.name, BOAT_PREPARE_COMMAND, {
@@ -245,6 +252,8 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
 
     async wake(name) {
       await resume(name, options.wakeMs ?? 120_000);
+      // A retry can find the VM already running after a failed readback.
+      if (options.requireInboundBeforeBootstrap) await boat.verifyInbound?.(name);
     },
 
     async remove(name) {

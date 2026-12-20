@@ -97,18 +97,18 @@ describePglite((connect) => {
   test("spend counts awake hours inside each UTC calendar month", async () => {
     const db = await connected(connect);
     await awake(db, "edge", "boat", NOV - HOUR, NOV + 2 * HOUR);
-    await awake(db, "box", "instabox", NOV + 10 * HOUR);
+    await awake(db, "box", "boat", NOV + 10 * HOUR);
     await awake(db, "local", "host", NOV, NOV + 100 * HOUR);
 
     expect((await spent(db, NOV - HOUR / 2)).spentUsd).toBe(0.018);
     expect(await spent(db, NOV - 1)).toMatchObject({ month: "2026-10" });
-    expect(await spent(db, NOV + 14 * HOUR)).toMatchObject({ month: "2026-11", spentUsd: 0.2168 });
-    expect((await spent(db, Date.UTC(2026, 11, 1) + 2 * HOUR)).spentUsd).toBe(0.0724);
+    expect(await spent(db, NOV + 14 * HOUR)).toMatchObject({ month: "2026-11", spentUsd: 0.216 });
+    expect((await spent(db, Date.UTC(2026, 11, 1) + 2 * HOUR)).spentUsd).toBe(0.072);
 
     await db.run((q) =>
       setIssueVmStateSteps(q, { id: "box", state: "deleted", now: NOV + 12 * HOUR }),
     );
-    expect((await spent(db, NOV + 14 * HOUR)).spentUsd).toBe(0.1444);
+    expect((await spent(db, NOV + 14 * HOUR)).spentUsd).toBe(0.144);
   });
 
   test("at the limit cloud starts and wakes wait, host microVMs start, and a raise lets them go", async () => {
@@ -117,7 +117,7 @@ describePglite((connect) => {
     const at = NOV + 5 * HOUR;
     await awake(db, "one", "boat", NOV + HOUR, NOV + 2 * HOUR);
     expect(await start(db, "boat", at)).toEqual({ ok: true });
-    expect(await wake(db, "instabox", at)).toEqual({ ok: true });
+    expect(await wake(db, "exe-dev", at)).toEqual({ ok: true });
 
     await awake(db, "two", "boat", NOV + 3 * HOUR, NOV + 4 * HOUR);
     const refused = {
@@ -128,7 +128,7 @@ describePglite((connect) => {
       message: "Monthly issue VM spend limit reached ($0.07 of $0.07)",
     } as const;
     expect(await start(db, "boat", at)).toEqual(refused);
-    expect(await start(db, "instabox", at)).toEqual(refused);
+    expect(await start(db, "exe-dev", at)).toEqual(refused);
     expect(await wake(db, "boat", at)).toEqual(refused);
     expect(await start(db, "host", at)).toEqual({ ok: true });
     expect(await wake(db, "host", at)).toEqual({ ok: true });
@@ -154,7 +154,6 @@ describePglite((connect) => {
           boat: expect.arrayContaining([
             { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018, stoppedHourlyUsd: 0 },
           ]),
-          instabox: expect.any(Array),
         },
       },
     });
@@ -176,14 +175,14 @@ describePglite((connect) => {
     expect(legacy?.status).toBe(200);
     expect(await legacy!.json()).toEqual(await (await call(db, "GET"))!.json());
     const named = await call(db, "PUT", {
-      body: { snapshots: { boat: " paws.base ", instabox: "snap_paws" } },
+      body: { snapshots: { boat: " paws.base " } },
     });
     expect(await named!.json()).toMatchObject({
       catalog: spend.catalog,
-      snapshots: { boat: "paws.base", instabox: "snap_paws" },
+      snapshots: { boat: "paws.base" },
     });
-    const cleared = await call(db, "PUT", { body: { snapshots: { boat: "", instabox: null } } });
-    expect(await cleared!.json()).toMatchObject({ snapshots: { boat: null, instabox: null } });
+    const cleared = await call(db, "PUT", { body: { snapshots: { boat: "" } } });
+    expect(await cleared!.json()).toMatchObject({ snapshots: { boat: null } });
   });
 
   test("an awake interval keeps its recorded price and an older null rate uses the catalog", async () => {

@@ -11,7 +11,6 @@ import {
   createFakeBoat,
   createFakeBootstrap,
   createFakeExeDev,
-  createFakeInstaBox,
   type TailnetJoinFailure,
 } from "../src/provisioning";
 import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
@@ -56,7 +55,7 @@ async function world() {
   const { boat: driver } = createIssueVmDrivers(db, undefined, {
     exeDev: createFakeExeDev(),
     boat,
-    instaBox: createFakeInstaBox(),
+
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
