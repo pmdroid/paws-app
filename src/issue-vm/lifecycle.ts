@@ -463,12 +463,12 @@ export function createIssueVmLifecycle(
   async function retire(vm: IssueVm) {
     const at = now();
     return store.transaction(function* (q) {
-      const live = yield* lockIssueVmSteps(q, vm.id);
+      const lockedVm = yield* lockIssueVmSteps(q, vm.id);
       if (
-        live?.generation !== vm.generation ||
-        live.operation !== null ||
-        live.want !== vm.want ||
-        live.state !== vm.state
+        lockedVm?.generation !== vm.generation ||
+        lockedVm.operation !== null ||
+        lockedVm.want !== vm.want ||
+        lockedVm.state !== vm.state
       )
         return false;
       const set = {
@@ -479,7 +479,7 @@ export function createIssueVmLifecycle(
       } as const;
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
-      yield* revokeIssueVmRunnerSteps(q, live, at);
+      yield* revokeIssueVmRunnerSteps(q, lockedVm, at);
       if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
       return true;
     });

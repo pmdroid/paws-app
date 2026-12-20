@@ -147,16 +147,16 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         if (!workspaceMemberUsable(member))
           throw new Error("The VM owner is no longer a workspace member.");
         const at = now();
-        const issuanceId = workspaceId(at);
-        const deadlineAt = vm.deadlineAt!;
-        const expiresAt = Math.min(at + TEN_MINUTES, deadlineAt);
+        const newIssuanceId = workspaceId(at);
+        const claimDeadlineAt = vm.deadlineAt!;
+        const tokenExpiresAt = Math.min(at + TEN_MINUTES, claimDeadlineAt);
         yield* createRunnerEnrollmentSteps(q, {
-          id: issuanceId,
+          id: newIssuanceId,
           tokenHash: workspaceTokenHash(token),
           workspaceId: vm.workspaceId,
           userId: vm.memberUserId,
           name: `paws-vm-${id.toLowerCase()}`,
-          expiresAt,
+          expiresAt: tokenExpiresAt,
           now: at,
           issueVmId: id,
           issueVmGeneration: call.generation,
@@ -168,7 +168,11 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         });
         yield* markIssueVmTokenMintedSteps(q, { id, now: at });
         if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
-        return { issuanceId, expiresAt, deadlineAt };
+        return {
+          issuanceId: newIssuanceId,
+          expiresAt: tokenExpiresAt,
+          deadlineAt: claimDeadlineAt,
+        };
       });
       const startupData = bootstrap.render({
         name,
