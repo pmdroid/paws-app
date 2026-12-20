@@ -20,7 +20,7 @@ const installation = z.strictObject({
   serverType: cloudKey,
   image: z.string().regex(/^ubuntu-[0-9]{2}\.[0-9]{2}$/),
   location: cloudKey,
-  firewallId: positive,
+  firewallId: positive.optional(),
   installationId: cloudKey,
   size: z.strictObject({ vcpus: positive, memoryGb: positive, diskGb: positive }),
   runnerVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),

@@ -47,6 +47,8 @@ test("operator configuration defaults off and is strict about repository-style o
   const parse = (value: object) =>
     loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(value) });
   expect(parse(input)?.placement).toBe(false);
+  expect(parse({ ...input, firewallId: undefined })?.firewallId).toBeUndefined();
+  expect(() => parse({ ...input, networkId: 42 })).toThrow("approved stock Ubuntu");
   expect(() => parse({ ...input, startupData: "guest-controlled" })).toThrow(
     "approved stock Ubuntu",
   );

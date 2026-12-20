@@ -19,9 +19,11 @@ import {
   type HetznerTransportOptions,
 } from "./client";
 
-const OWNER = "paws-installation";
+import { createHetznerFirewall, type HetznerFirewallClaims } from "./firewall";
+
 import { createHetznerFirstBoot, type HetznerFirstBootConfig } from "./first-boot";
 
+const OWNER = "paws-installation";
 const OPERATION = "paws-create";
 const FIRST_BOOT_ISSUANCE = "paws-first-boot";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -38,7 +40,7 @@ export const hetznerVmDefinition = definePlugin({
   configSchema: {
     type: "object",
     additionalProperties: false,
-    required: ["serverType", "image", "location", "firewallId", "installationId"],
+    required: ["serverType", "image", "location", "installationId"],
     properties: {
       serverType: { type: "string", minLength: 1, maxLength: 63 },
       image: { type: "string", minLength: 1, maxLength: 63 },
@@ -53,7 +55,7 @@ export type HetznerVmConfig = {
   serverType: string;
   image: string;
   location: string;
-  firewallId: number;
+  firewallId?: number;
   installationId: string;
 };
 
@@ -126,7 +128,7 @@ function vmState(status: string): Exclude<ProviderVmState, "missing"> {
 
 export function createHetznerVmPlugin(
   suppliedConfig: Readonly<HetznerVmConfig>,
-  options: HetznerTransportOptions,
+  options: HetznerTransportOptions & { firewallClaims?: HetznerFirewallClaims },
   bootConfig?: HetznerFirstBootConfig,
 ) {
   const config = { ...suppliedConfig };
@@ -134,7 +136,7 @@ export function createHetznerVmPlugin(
     !NAME.test(config.serverType) ||
     !IMAGE.test(config.image) ||
     !NAME.test(config.location) ||
-    !positiveId(config.firewallId) ||
+    (config.firewallId === undefined ? !options.firewallClaims : !positiveId(config.firewallId)) ||
     !OWNER_VALUE.test(config.installationId)
   ) {
     throw new HetznerVmError("get", "invalid_config", "Invalid trusted Hetzner VM settings.");
@@ -276,26 +278,18 @@ export function createHetznerVmPlugin(
     });
   }
 
-  async function firewall(http: HetznerHttp) {
-    const response = await http.request("GET", `/firewalls/${config.firewallId}`);
-    const fw = object(object(response)?.firewall);
-    if (fw?.id !== config.firewallId || !Array.isArray(fw.rules)) throw invalid("firewall");
-    // No rules means implicit deny for new inbound connections and unrestricted egress.
-    if (fw.rules.length !== 0) {
-      throw new HetznerVmError(
-        "firewall",
-        "firewall",
-        "Hetzner requires an empty Cloud Firewall rule list to block new inbound traffic and allow runner egress.",
-      );
-    }
-  }
+  const firewall = createHetznerFirewall(
+    config.installationId,
+    config.firewallId,
+    options.firewallClaims,
+  );
 
-  function protectedServer(server: Server) {
+  function protectedServer(server: Server, firewallId: number) {
     const first = object(server.firewalls[0]);
     if (
       server.privateNet.length !== 0 ||
       server.firewalls.length !== 1 ||
-      first?.id !== config.firewallId
+      first?.id !== firewallId
     ) {
       throw new HetznerVmError(
         "firewall",
@@ -306,7 +300,12 @@ export function createHetznerVmPlugin(
     return first.status === "applied";
   }
 
-  async function waitProtected(http: HetznerHttp, initial: Server, operation: HetznerRequest) {
+  async function waitProtected(
+    http: HetznerHttp,
+    initial: Server,
+    operation: HetznerRequest,
+    firewallId: number,
+  ) {
     let server = initial;
     for (;;) {
       // An initial create result can precede the network actions. Only data read
@@ -316,13 +315,14 @@ export function createHetznerVmPlugin(
         (server.status === "initializing" &&
           server.firewalls.length === 0 &&
           server.privateNet.length === 0) ||
-        !protectedServer(server) ||
+        !protectedServer(server, firewallId) ||
         server.status === "initializing"
       ) {
         await http.poll();
         continue;
       }
-      await firewall(http);
+      if ((await firewall(http)) !== firewallId)
+        throw new HetznerVmError("firewall", "firewall", "Hetzner firewall identity changed.");
       return server;
     }
   }
@@ -332,28 +332,43 @@ export function createHetznerVmPlugin(
     initial: Server,
     wanted: "running" | "off",
     operation: HetznerRequest,
+    firewallId?: number,
   ) {
     let server = initial;
     while (server.status !== wanted) {
       await http.poll();
       server = await byId(http, server, operation);
     }
-    if (wanted === "running" && !protectedServer(server)) {
+    if (
+      wanted === "running" &&
+      (firewallId === undefined || !protectedServer(server, firewallId))
+    ) {
       throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is no longer applied.");
     }
   }
 
   async function powerOn(http: HetznerHttp, initial: Server, operation: "create" | "wake") {
-    await startProtected(http, await waitProtected(http, initial, operation), operation);
+    const firewallId = config.firewallId ?? (await firewall(http));
+    await startProtected(
+      http,
+      await waitProtected(http, initial, operation, firewallId),
+      operation,
+      firewallId,
+    );
   }
 
-  async function startProtected(http: HetznerHttp, server: Server, operation: "create" | "wake") {
+  async function startProtected(
+    http: HetznerHttp,
+    server: Server,
+    operation: "create" | "wake",
+    firewallId: number,
+  ) {
     if (server.status === "off") {
       await http.request("POST", `/servers/${server.id}/actions/poweron`, {});
     } else if (server.status !== "starting" && server.status !== "running") {
       throw new HetznerVmError(operation, "locked", "The Hetzner VM is not ready to power on.");
     }
-    await waitForStatus(http, server, "running", operation);
+    await waitForStatus(http, server, "running", operation, firewallId);
   }
 
   async function verifySize(http: HetznerHttp, spec: HetznerVmCreateSpec) {
@@ -440,6 +455,7 @@ export function createHetznerVmPlugin(
           );
       }
       if (server !== null) checkIssuance(server);
+      let firewallId: number;
       if (server === null) {
         const startup = spec.startupData;
         if (
@@ -483,7 +499,7 @@ export function createHetznerVmPlugin(
           );
         }
         await verifySize(http, spec);
-        await firewall(http);
+        firewallId = await firewall(http, true);
         checkExpiry();
         await firstBoot?.beforeAllocate?.();
         checkExpiry();
@@ -494,7 +510,7 @@ export function createHetznerVmPlugin(
           location: config.location,
           user_data: startup,
           start_after_create: false,
-          firewalls: [{ firewall: config.firewallId }],
+          firewalls: [{ firewall: firewallId }],
           public_net: { enable_ipv4: true, enable_ipv6: true },
           labels: {
             [OWNER]: config.installationId,
@@ -505,16 +521,16 @@ export function createHetznerVmPlugin(
         server = owns(readServer(object(created)?.server, "create"), name, "create");
         // Only power on a VM whose creation we can attribute to this request.
         if (server.labels[OPERATION] !== operationKey) throw invalid("create");
-      }
+      } else firewallId = config.firewallId ?? (await firewall(http));
       await reporter?.report({ stage: "securing_network" });
-      const protectedVm = await waitProtected(http, server, "create");
+      const protectedVm = await waitProtected(http, server, "create", firewallId);
       checkIssuance(protectedVm);
       const ref = { name, id: String(protectedVm.id) };
       await reporter?.report({ stage: "booting" });
       checkExpiry();
       await firstBoot?.beforePowerOn(ref);
       checkExpiry();
-      await startProtected(http, protectedVm, "create");
+      await startProtected(http, protectedVm, "create", firewallId);
       if (firstBoot !== undefined) await reporter?.report({ stage: "waiting_for_runner" });
       return ref;
     });
@@ -557,10 +573,11 @@ export function createHetznerVmPlugin(
         const server = await byName(http, name, "get");
         if (server === null) return "missing";
         if (server.status === "running") {
-          if (!protectedServer(server)) {
+          const firewallId = config.firewallId ?? (await firewall(http));
+          if (!protectedServer(server, firewallId)) {
             throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
           }
-          await firewall(http);
+          if (config.firewallId !== undefined) await firewall(http);
         }
         return vmState(server.status);
       });
@@ -608,10 +625,11 @@ export function createHetznerVmPlugin(
         const server = await byName(http, name, "firewall");
         if (server === null)
           throw new HetznerVmError("firewall", "missing", "Hetzner VM is missing.");
-        if (!protectedServer(server)) {
+        const firewallId = config.firewallId ?? (await firewall(http));
+        if (!protectedServer(server, firewallId)) {
           throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
         }
-        await firewall(http);
+        if (config.firewallId !== undefined) await firewall(http);
       });
     },
   } satisfies VmAdapter & {

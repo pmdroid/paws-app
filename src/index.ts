@@ -148,6 +148,7 @@ import {
   countLinearRequest,
   linearBudgetStore,
   UnknownDatabaseError,
+  claimSettingSteps,
   readSettingSteps,
   updateSettingSteps,
   convertConfigSettingsSteps,
@@ -842,10 +843,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return false;
       }
     };
+    // This persistent, installation-scoped claim is never expired. If a firewall
+    // POST was ambiguous, a later create must recover the matching provider row.
+    const firewallClaimKey = `hetzner.firewall.claim.${hetznerConfig?.installationId}`;
     const hetzner = hetznerConfig
       ? pluginModule.createHetznerVmPlugin(
           hetznerConfig,
-          { readToken: readHetznerToken },
+          {
+            readToken: readHetznerToken,
+            firewallClaims: {
+              read: () => store.run((q) => readSettingSteps(q, firewallClaimKey)),
+              claim: (value) =>
+                store.transaction((q) => claimSettingSteps(q, firewallClaimKey, value, Date.now())),
+            },
+          },
           {
             runnerVersion: hetznerConfig.runnerVersion,
             runnerSha256: hetznerConfig.runnerSha256,

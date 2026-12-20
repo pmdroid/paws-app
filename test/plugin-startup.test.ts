@@ -116,58 +116,62 @@ test.each([false, true])(
   },
 );
 
-test("the configured Hetzner driver stays visible after Experimental Plugins is disabled", async () => {
-  await withPluginHome(true, async (env) => {
-    const serverCaFile = join(env.PAWS_HOME, "canary-ca.pem");
-    writeFileSync(
-      serverCaFile,
-      "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n",
-    );
-    const PAWS_HETZNER_ISSUE_VM = JSON.stringify({
-      placement: true,
-      serverType: "cpx31",
-      image: "ubuntu-24.04",
-      location: "fsn1",
-      firewallId: 4,
-      installationId: "isolated-paws",
-      size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
-      runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
-      runnerSha256: { amd64: "a".repeat(64) },
-      controlPlaneUrl: "https://paws.example.com",
-      runnerApiUrl: "https://runner.example.com",
-      serverCaFile,
-      quote: {
-        currency: "USD",
-        location: "fsn1",
+test.each([4, undefined])(
+  "Hetzner firewall %s stays configured after Experimental Plugins is disabled",
+  async (firewallId) => {
+    await withPluginHome(true, async (env) => {
+      const serverCaFile = join(env.PAWS_HOME, "canary-ca.pem");
+      writeFileSync(
+        serverCaFile,
+        "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n",
+      );
+      const PAWS_HETZNER_ISSUE_VM = JSON.stringify({
+        placement: true,
         serverType: "cpx31",
-        serverHourlyUsdMicros: 40_000,
-        primaryIpv4HourlyUsdMicros: 2_000,
-        hourlyCeilingUsdMicros: 50_000,
-        expiresAt: Date.now() + 300_000,
-      },
-    });
-    const source = { ...env, PAWS_HETZNER_ISSUE_VM };
-    const expectInstalledWithoutKey = async (server: Bun.Server<undefined>) => {
-      expect(await vmCatalogue(server)).toMatchObject({
-        plugins: [
-          vmProviders[0],
-          vmProviders[1],
-          { id: "hetzner", canPlace: false, status: { set: true, off: true } },
-        ],
+        image: "ubuntu-24.04",
+        location: "fsn1",
+        firewallId,
+        installationId: "isolated-paws",
+        size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
+        runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+        runnerSha256: { amd64: "a".repeat(64) },
+        controlPlaneUrl: "https://paws.example.com",
+        runnerApiUrl: "https://runner.example.com",
+        serverCaFile,
+        quote: {
+          currency: "USD",
+          location: "fsn1",
+          serverType: "cpx31",
+          serverHourlyUsdMicros: 40_000,
+          primaryIpv4HourlyUsdMicros: 2_000,
+          hourlyCeilingUsdMicros: 50_000,
+          expiresAt: Date.now() + 300_000,
+        },
       });
-    };
-    const paws = await startPaws(source);
-    try {
-      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
-      await expectInstalledWithoutKey(paws.server);
-    } finally {
-      await paws.stop();
-    }
-    const restarted = await startPaws(source);
-    try {
-      await expectInstalledWithoutKey(restarted.server);
-    } finally {
-      await restarted.stop();
-    }
-  });
-}, 20_000);
+      const source = { ...env, PAWS_HETZNER_ISSUE_VM };
+      const expectInstalledWithoutKey = async (server: Bun.Server<undefined>) => {
+        expect(await vmCatalogue(server)).toMatchObject({
+          plugins: [
+            vmProviders[0],
+            vmProviders[1],
+            { id: "hetzner", canPlace: false, status: { set: true, off: true } },
+          ],
+        });
+      };
+      const paws = await startPaws(source);
+      try {
+        await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
+        await expectInstalledWithoutKey(paws.server);
+      } finally {
+        await paws.stop();
+      }
+      const restarted = await startPaws(source);
+      try {
+        await expectInstalledWithoutKey(restarted.server);
+      } finally {
+        await restarted.stop();
+      }
+    });
+  },
+  20_000,
+);

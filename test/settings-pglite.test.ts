@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  claimSettingSteps,
   consumeBrowserInstallationSteps,
   readSettingSteps,
   resolveDashboardAliasSteps,
@@ -49,6 +50,20 @@ describePglite((open) => {
     await db.transaction((q) => updateSettingSteps(q, "k", append, 2));
     expect(seen).toEqual([null, "x"]);
     expect(await db.run((q) => readSettingSteps(q, "k"))).toBe("xx");
+  });
+
+  test("a durable setting claim can be won only once even with competing workers", async () => {
+    const db = await connect(open);
+    const key = "hetzner.firewall.claim.fixture";
+    const claims = ["worker-a", "worker-b"];
+    const wins = await Promise.all(
+      claims.map((value) => db.transaction((q) => claimSettingSteps(q, key, value, 1))),
+    );
+    expect(wins.filter(Boolean)).toHaveLength(1);
+    expect(await db.run((q) => readSettingSteps(q, key))).toBe(claims[wins.indexOf(true)]!);
+    expect(await db.transaction((q) => claimSettingSteps(q, key, "worker-later", 9_000_000))).toBe(
+      false,
+    );
   });
 
   test("browser installations are consumed once and expire", async () => {
