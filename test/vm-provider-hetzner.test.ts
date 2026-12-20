@@ -48,6 +48,10 @@ type FixtureOptions = {
   noAutoDelete?: boolean;
   retainedIp?: boolean;
   ambiguousAbsence?: boolean;
+  unownedFirewall?: boolean;
+  wrongManagedClaim?: boolean;
+  firewallCreateGate?: { entered(): void; proceed: Promise<void> };
+  loseFirewallResponse?: "before" | "after";
 };
 
 function fixture(fail: FixtureOptions = {}) {
@@ -55,6 +59,8 @@ function fixture(fail: FixtureOptions = {}) {
   let server: Server | null = null;
   let inspectCount = 0;
   let addressesCreated = false;
+  let managedFirewall: Record<string, unknown> | null = null;
+  let firewallClaim: string | null = null;
 
   async function fetch(url: string, init: RequestInit): Promise<Response> {
     const parsed = new URL(url);
@@ -64,12 +70,50 @@ function fixture(fail: FixtureOptions = {}) {
     const path = parsed.pathname.replace(/^\/v1/, "") + parsed.search;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ path, method: init.method, body });
+    if (init.method === "GET" && path.startsWith("/firewalls?")) {
+      const name = parsed.searchParams.get("name");
+      expect(name).toMatch(/^paws-ingress-deny-[a-f0-9]{32}$/);
+      expect(parsed.searchParams.get("per_page")).toBe("2");
+      return Response.json({
+        firewalls: fail.unownedFirewall
+          ? [{ id: 900, name }]
+          : managedFirewall
+            ? [managedFirewall]
+            : [],
+        meta: { pagination: { next_page: null } },
+      });
+    }
     switch (`${init.method} ${path}`) {
       case "GET /servers?name=paws-vm-hetzner-fixture":
         return Response.json({ servers: server === null ? [] : [server] });
+      case "POST /firewalls": {
+        fail.firewallCreateGate?.entered();
+        await fail.firewallCreateGate?.proceed;
+        if (fail.loseFirewallResponse === "before") throw new Error("lost before committing");
+        const data = body as {
+          name: string;
+          labels: object;
+          rules: unknown[];
+          apply_to: unknown[];
+        };
+        expect(data.rules).toEqual([]);
+        expect(data.apply_to).toEqual([]);
+        managedFirewall = {
+          id: 900,
+          name: data.name,
+          rules: [],
+          labels: fail.wrongManagedClaim
+            ? { ...data.labels, "paws-firewall-claim": "another-claim" }
+            : data.labels,
+          applied_to: [],
+        };
+        if (fail.loseFirewallResponse === "after") throw new Error("lost after committing");
+        return Response.json({ firewall: managedFirewall }, { status: 201 });
+      }
       case "GET /firewalls/900":
         return Response.json({
           firewall: {
+            ...managedFirewall,
             id: 900,
             rules: fail.unsafeRule
               ? [fail.unsafeRule]
@@ -154,7 +198,7 @@ function fixture(fail: FixtureOptions = {}) {
   }
 
   const open = (
-    config: Readonly<typeof options> = options,
+    config: Readonly<Parameters<typeof createHetznerVmPlugin>[0]> = options,
     boot?: Parameters<typeof createHetznerVmPlugin>[2],
   ) =>
     createHetznerVmPlugin(
@@ -162,6 +206,16 @@ function fixture(fail: FixtureOptions = {}) {
       {
         readToken: () => "fixture-only-token",
         fetch,
+        firewallClaims: {
+          async read() {
+            return firewallClaim;
+          },
+          async claim(value) {
+            if (firewallClaim !== null) return false;
+            firewallClaim = value;
+            return true;
+          },
+        },
         timeoutMs: fail.retainedIp ? 100 : 1000,
         pollMs: 1,
       },
@@ -222,6 +276,90 @@ test("Hetzner creates an unbooted server and verifies the firewall before first 
   expect(await adapter.delete(vm)).toBe("deleted");
   expect(await adapter.delete(vm)).toBe("missing");
   expect(w.count("DELETE", "/servers/75")).toBe(1);
+});
+
+test("creates a default empty firewall once before a managed VM and reuses it across adapter restarts", async () => {
+  const w = fixture();
+  const config = { ...options, firewallId: undefined };
+  const plugin = w.open(config);
+  const { adapter } = plugin;
+  expect(await plugin.checkKey()).toMatchObject({ state: "limited" });
+  expect(await adapter.status(vm)).toBe("missing");
+  expect(w.count("POST", "/firewalls")).toBe(0);
+  await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  const order = w.calls.map(({ path, method }) => `${method} ${path}`);
+  expect(order.indexOf("POST /firewalls")).toBeLessThan(order.indexOf("POST /servers"));
+  const server = w.calls.find((call) => call.method === "POST" && call.path === "/servers");
+  expect(server?.body).toMatchObject({ firewalls: [{ firewall: 900 }], start_after_create: false });
+  expect(server?.body).not.toHaveProperty("networks");
+  const restarted = w.open(config).adapter;
+  await restarted.closeInbound(vm);
+  await restarted.delete(vm);
+  await restarted.create(vm, { startupData: cloudInit }, "slot-2");
+  expect(w.count("POST", "/firewalls")).toBe(1);
+  expect(
+    w.calls.some(({ path, method }) => path.startsWith("/firewalls") && method === "DELETE"),
+  ).toBe(false);
+});
+
+test.each(["before", "after"] as ("before" | "after")[])(
+  "does not repeat a lost managed firewall POST (%s commit)",
+  async (loseFirewallResponse) => {
+    const w = fixture({ loseFirewallResponse });
+    const config = { ...options, firewallId: undefined };
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-1"),
+    ).rejects.toMatchObject({ code: "unreachable" });
+    expect(w.count("POST", "/servers")).toBe(0);
+    const resumed = w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-2");
+    if (loseFirewallResponse === "after")
+      await expect(resumed).resolves.toEqual({ name: vm, id: "75" });
+    else await expect(resumed).rejects.toMatchObject({ code: "missing" });
+    expect(w.count("POST", "/firewalls")).toBe(1);
+  },
+);
+
+test("a second adapter cannot POST a managed firewall while the first claim is in flight", async () => {
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const w = fixture({
+    firewallCreateGate: { entered: () => entered.resolve(), proceed: proceed.promise },
+  });
+  const config = { ...options, firewallId: undefined };
+  const first = w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  try {
+    await entered.promise;
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-2"),
+    ).rejects.toMatchObject({ code: "missing" });
+    expect(w.count("POST", "/firewalls")).toBe(1);
+    expect(w.count("POST", "/servers")).toBe(0);
+  } finally {
+    proceed.resolve();
+    await first;
+  }
+});
+
+test("a managed firewall receipt with a different claim never authorizes VM creation", async () => {
+  const w = fixture({ wrongManagedClaim: true });
+  const config = { ...options, firewallId: undefined };
+  for (const operationId of ["slot-1", "slot-2"]) {
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, operationId),
+    ).rejects.toMatchObject({ code: "firewall" });
+  }
+  expect(w.count("POST", "/firewalls")).toBe(1);
+  expect(w.count("POST", "/servers")).toBe(0);
+});
+
+test("rejects an unmanaged namesake without changing it or booting a server", async () => {
+  const w = fixture({ unownedFirewall: true });
+  await expect(
+    w
+      .open({ ...options, firewallId: undefined })
+      .adapter.create(vm, { startupData: cloudInit }, "slot-1"),
+  ).rejects.toMatchObject({ code: "firewall" });
+  expect(w.calls.some(({ method }) => method !== "GET")).toBe(false);
 });
 
 test.each([{ direction: "in" }, { direction: "out" }])(

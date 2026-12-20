@@ -33,6 +33,18 @@ export function* updateSettingSteps(
   );
 }
 
+export function* claimSettingSteps(q: Q, key: string, value: string, now: number) {
+  const { setting } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .insert(setting)
+      .values({ key, value, updatedAt: now })
+      .onConflictDoNothing({ target: setting.key })
+      .returning({ key: setting.key }),
+  );
+  return row !== undefined;
+}
+
 export function* advanceSettingSteps(q: Q, key: string, value: string, now: number) {
   const { setting } = q.t;
   const row = yield* q.one(
