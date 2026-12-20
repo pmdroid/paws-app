@@ -1,6 +1,9 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { routeHref } from "./route";
+import { issueVmProviderLabel } from "./issue-vms";
+import type { VmProviderStatus } from "./vm-provider-catalogue";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
@@ -23,17 +26,12 @@ type Host = {
   slots: { slots: number; reason: string };
 };
 type Note = { text: string; failed: boolean };
-type SnapshotProvider = "boat";
-type VmProvider = "exe-dev" | SnapshotProvider;
-type ProviderKeys = Record<VmProvider, { set: boolean }>;
-type VmProviderSettings = { provider?: VmProvider; offProviders?: VmProvider[] };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
   month: string;
   spentUsd: number;
   monthlyLimitUsd: number;
-  catalog?: { checkedAt: string; sizes: Record<VmProvider, CatalogSize[]> };
-  snapshots?: Record<SnapshotProvider, string | null>;
+  catalog?: { checkedAt: string; sizes: Record<string, CatalogSize[]> };
 };
 
 const LIMITS: [keyof Limits, string, number, number][] = [
@@ -57,10 +55,6 @@ const REASON: Record<string, string> = {
   unknown: "the runner has not reported its CPUs and memory yet",
 };
 const DAY = 86_400_000;
-const SNAPSHOT_PROVIDERS: [SnapshotProvider, string][] = [["boat", "boat"]];
-const VM_PROVIDERS: [VmProvider, string][] = [["exe-dev", "exe.dev"], ...SNAPSHOT_PROVIDERS];
-const SNAPSHOT_HINT =
-  "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const hourlyUsd = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -68,17 +62,27 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 6,
 });
 
-function catalogMarkup(catalog: NonNullable<Spend["catalog"]>) {
+function catalogMarkup(catalog: NonNullable<Spend["catalog"]>, status: VmProviderStatus | null) {
   const date = esc(catalog.checkedAt);
-  const providers = VM_PROVIDERS.map(([key, label]) => {
-    const rows = catalog.sizes[key]
-      .map(
-        ({ vcpus, memoryGb, diskGb, hourlyUsd: rate }) =>
-          `<tr><td>${vcpus}</td><td>${memoryGb}</td><td>${diskGb}</td><td>${hourlyUsd.format(rate)}</td></tr>`,
-      )
-      .join("");
-    return `<tbody aria-label="${label}"><tr><th scope="rowgroup" colspan="4">${label}</th></tr>${rows}</tbody>`;
-  }).join("");
+  const titles = new Map(
+    status
+      ? status.plugins.map(({ id, label }) => [id, label] as const)
+      : Object.keys(catalog.sizes).map((id) => [id, issueVmProviderLabel(id)] as const),
+  );
+  const providers = [...titles]
+    .flatMap(([id, label]) => {
+      const sizes = catalog.sizes[id];
+      if (!sizes?.length) return [];
+      const rows = sizes
+        .map(
+          ({ vcpus, memoryGb, diskGb, hourlyUsd: rate }) =>
+            `<tr><td>${vcpus}</td><td>${memoryGb}</td><td>${diskGb}</td><td>${hourlyUsd.format(rate)}</td></tr>`,
+        )
+        .join("");
+      return `<tbody aria-label="${esc(label)}"><tr><th scope="rowgroup" colspan="4">${esc(label)}</th></tr>${rows}</tbody>`;
+    })
+    .join("");
+  if (!providers) return "";
   return `<div class="col"><p class="sub">Hourly prices checked <time datetime="${date}">${date}</time></p><table aria-label="Issue VM hourly prices"><thead><tr><th scope="col">vCPU</th><th scope="col">Memory (GB)</th><th scope="col">Disk (GB)</th><th scope="col">USD/hr</th></tr></thead>${providers}</table></div>`;
 }
 
@@ -116,14 +120,13 @@ export function createIssueVmSettings() {
   let engine: string | null = null;
   let limits: Limits | null = null;
   let spend: Spend | null = null;
-  let providerKeys: ProviderKeys | null = null;
+  let providers: VmProviderStatus | null = null;
   let members: Member[] = [];
   let failingDeletes: FailingDelete[] = [];
   let runners: { id: string; name: string; ownerUserId?: string }[] = [];
   let viewer: string | null = null;
   let hosts = new Map<string, Host>();
   let notes: Record<string, Note> = {};
-  let vm: VmProviderSettings | null = null;
   let busy = false;
   let recipient = "";
   const admin = () => settingsAreEditable();
@@ -166,8 +169,9 @@ export function createIssueVmSettings() {
         ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
         : "";
     const unavailable =
-      providerKeys && !VM_PROVIDERS.some(([key]) => providerKeys?.[key].set)
-        ? '<p class="settings-message err" data-spend-unavailable>Save a provider key in Runner VMs to start cloud issue VMs.</p>'
+      providers?.pluginsEnabled &&
+      !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
+        ? '<p class="settings-message err" data-spend-unavailable>No VM provider plugin is enabled for new cloud issue VMs.</p>'
         : "";
     const form = admin()
       ? editor(
@@ -178,15 +182,8 @@ export function createIssueVmSettings() {
       : "";
     return section(
       "Cost",
-      `${unavailable}${bar}${exhausted}${form}${note("spend")}${note("keys")}${catalog ? catalogMarkup(catalog) : ""}`,
+      `${unavailable}${bar}${exhausted}${form}${note("spend")}${note("plugins")}${catalog ? catalogMarkup(catalog, providers) : ""}`,
     );
-  };
-  const snapshotsEditor = () => {
-    if (!spend || !admin()) return "";
-    const names = spend.snapshots ?? { boat: null };
-    const input = ([key, label]: [SnapshotProvider, string]) =>
-      `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? SNAPSHOT_HINT : "Each new issue VM starts from this snapshot."}</p></div>`;
-    return `${editor("issue-vm-snapshots-edit", "Edit snapshots", `<form data-snapshots class="col" novalidate>${SNAPSHOT_PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>`)}${note("snapshots")}`;
   };
   const grant = (member: Member) =>
     member.grant ? `${member.grant.limit} until ${day(member.grant.endsAt)}` : "None";
@@ -259,32 +256,14 @@ export function createIssueVmSettings() {
       `${shown.length ? shown.map(hostRow).join("") : '<p class="sub">No machine hosts issue VMs yet.</p>'}${add}${note("hosts")}`,
     );
   };
-  const vmRow = ([key, label]: [VmProvider, string]) => {
-    const on = !vm!.offProviders?.includes(key);
-    if (!admin()) return `<li data-vm-row="${key}">${label}: ${on ? "on" : "off"}</li>`;
-    const snapshot = key === "exe-dev" ? null : (spend?.snapshots?.[key] ?? null);
-    const summary = snapshot
-      ? ` <span class="sub" data-vm-summary="${key}">snapshot ${esc(snapshot)}</span>`
+  const vmSection = () =>
+    admin()
+      ? section(
+          "Cloud providers",
+          `<p class="sub">Choose and configure VM provider plugins in <a href="${routeHref({ view: "workspace", page: "runner-vms" })}">Workspace › Runner VMs</a>.</p>`,
+          "vm-sizes",
+        )
       : "";
-    const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}" aria-label="Make new VMs on ${label}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1"><strong>${label}</strong>${summary}</span></label>`;
-    const unavailable =
-      providerKeys?.[key].set === false
-        ? `<p class="sub" data-vm-note="${key}">Save the ${label} key in Runner VMs.</p>`
-        : "";
-    return `<div class="opts" data-vm-row="${key}">${toggle}${unavailable}</div>`;
-  };
-  const vmSection = () => {
-    if (!vm)
-      return admin()
-        ? section("Cloud providers", `${note("vm")}${snapshotsEditor()}`, "vm-sizes")
-        : "";
-    const rows = VM_PROVIDERS.map(vmRow).join("");
-    return section(
-      "Cloud providers",
-      `${admin() ? `${rows}${snapshotsEditor()}` : `<ul class="col" aria-label="Cloud providers">${rows}</ul>`}${note("vm")}`,
-      "vm-sizes",
-    );
-  };
   const paint = () => {
     if (!root) return;
     renderMarkup(
@@ -292,14 +271,6 @@ export function createIssueVmSettings() {
       admin()
         ? `${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
         : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
-    );
-  };
-  const vmRequest = async (body?: { offProviders: VmProvider[] }) => {
-    vm = await request<VmProviderSettings>(
-      engine!,
-      "/api/settings/vm-sizes",
-      body ? "PUT" : "GET",
-      body,
     );
   };
   const attempt = async <T>(key: string, work: () => Promise<T>) => {
@@ -365,28 +336,18 @@ export function createIssueVmSettings() {
           };
       }
     };
-    const vmLoad = async () => {
-      try {
-        await vmRequest();
-      } catch (error) {
-        journalCaught(error, "issue-vm-settings.vm", null);
-        if (admin())
-          notes.vm = { text: error instanceof Error ? error.message : "Try again.", failed: true };
-      }
-    };
     await Promise.all(
       admin()
         ? [
-            vmLoad(),
             limitsLoad().then((next) => (limits = next ?? limits)),
             spendLoad(),
-            attempt("keys", async () => {
-              providerKeys = await request<ProviderKeys>(engine!, "/api/settings/vm-providers");
+            attempt("plugins", async () => {
+              providers = await request<VmProviderStatus>(engine!, "/api/settings/vm-providers");
             }),
             loadMembers(),
             loadHosts(),
           ]
-        : [spendLoad(), loadMembers(), vmLoad()],
+        : [spendLoad(), loadMembers()],
     );
     paint();
     if (root?.ownerDocument.location?.hash === "#vm-sizes")
@@ -429,18 +390,6 @@ export function createIssueVmSettings() {
           monthlyLimitUsd,
         });
       });
-    else if (form.matches("[data-snapshots]"))
-      void run("snapshots", "Snapshots saved.", async () => {
-        const snapshots = Object.fromEntries(
-          [...form.querySelectorAll<HTMLInputElement>("input")].map((input) => [
-            input.name,
-            input.value.trim() || null,
-          ]),
-        );
-        spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", {
-          snapshots,
-        });
-      });
     else if (form.matches("[data-grant]")) {
       const member = form.querySelector<HTMLSelectElement>("select")!.value;
       const limit = form.querySelector<HTMLInputElement>("[name=limit]")!.value;
@@ -475,15 +424,6 @@ export function createIssueVmSettings() {
   const change = (event: Event) => {
     const target = event.target as HTMLSelectElement;
     if (target.id === "issue-vm-grant-member") recipient = target.value;
-    if (!engine || busy) return;
-    const provider = target.dataset.vmOn as VmProvider | undefined;
-    if (!provider || !vm) return;
-    const on = (target as unknown as HTMLInputElement).checked;
-    const others = (vm.offProviders ?? []).filter((name) => name !== provider);
-    const label = VM_PROVIDERS.find(([id]) => id === provider)![1];
-    void run("vm", `${label} is ${on ? "on" : "off"} for new VMs.`, () =>
-      vmRequest({ offProviders: on ? others : [...others, provider] }),
-    );
   };
   const closeGrant = () => {
     root?.querySelector("#issue-vm-grant-add")?.removeAttribute("open");
@@ -516,8 +456,7 @@ export function createIssueVmSettings() {
       engine = nextEngine;
       limits = null;
       spend = null;
-      providerKeys = null;
-      vm = null;
+      providers = null;
       members = [];
       failingDeletes = [];
       hosts = new Map();

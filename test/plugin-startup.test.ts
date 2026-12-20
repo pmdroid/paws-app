@@ -41,6 +41,12 @@ async function doctor(server: Bun.Server<undefined>) {
   return body.checks.find((check) => check.name === "Built-in plugins");
 }
 
+async function vmCatalogue(server: Bun.Server<undefined>) {
+  const response = await fetch(new URL("/api/settings/vm-providers", server.url));
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
 test.each([undefined, false])(
   "flag %s leaves startup and Doctor on the legacy path",
   async (flag) => {
@@ -48,6 +54,10 @@ test.each([undefined, false])(
       const paws = await startPaws(env, { pluginInstallations: [invalid] });
       try {
         expect(await doctor(paws.server)).toBeUndefined();
+        expect(await vmCatalogue(paws.server)).toMatchObject({
+          pluginsEnabled: false,
+          plugins: [],
+        });
       } finally {
         await paws.stop();
       }
@@ -74,8 +84,10 @@ test("Doctor lists enabled plugins and hides them when the flag is turned off", 
         ok: true,
         detail: "vm-provider:fixture-provider@0.1.0",
       });
+      expect(await vmCatalogue(paws.server)).toMatchObject({ pluginsEnabled: true, plugins: [] });
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
       expect(await doctor(paws.server)).toBeUndefined();
+      expect(await vmCatalogue(paws.server)).toMatchObject({ pluginsEnabled: false, plugins: [] });
     } finally {
       await paws.stop();
     }
@@ -90,6 +102,14 @@ test("enabled Paws registers the preinstalled VM adapters", async () => {
         name: "Built-in plugins",
         ok: true,
         detail: "vm-provider:exe-dev@0.1.0, vm-provider:boat@0.1.0, vm-provider:hetzner@0.1.0",
+      });
+      expect(await vmCatalogue(paws.server)).toMatchObject({
+        pluginsEnabled: true,
+        plugins: [
+          { id: "exe-dev", status: { set: false } },
+          { id: "boat", status: { set: false } },
+          { id: "hetzner", canPlace: false, status: { set: false, off: true } },
+        ],
       });
     } finally {
       await paws.stop();

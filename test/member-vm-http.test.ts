@@ -136,6 +136,7 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     now: () => clock.now(),
   });
   let available = true;
+  let pluginEnabled = false;
   let provider: VmProviderId | undefined = options.choose ? undefined : "exe-dev";
   let off: VmProviderId[] = [];
   let keys: VmProviderId[] = ["exe-dev", "boat"];
@@ -149,6 +150,11 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     available: () => available,
     provider: async () => (await chooseVmProvider(provider, source)).provider,
     usable: (id) => usableVmProvider(id, source),
+    creationProvider: async () => {
+      const selected = await chooseVmProvider(provider, source);
+      if (!pluginEnabled || !selected.usability.usable) return null;
+      return { id: selected.provider, label: selected.provider === "boat" ? "Boat" : "exe.dev" };
+    },
     exeDev,
     ...(options.size === undefined ? {} : { size: () => options.size! }),
     now: () => clock.now(),
@@ -202,6 +208,7 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     call,
     drive,
     setAvailable: (value: boolean) => (available = value),
+    setPluginEnabled: (value: boolean) => (pluginEnabled = value),
     setProvider: (value: VmProviderId) => (provider = value),
     setOff: (value: VmProviderId[]) => (off = value),
     setKeys: (value: VmProviderId[]) => (keys = value),
@@ -226,6 +233,24 @@ const vmsOf = (body: Record<string, unknown>) =>
 const states = (vm: MemberVmView) => vm.steps.map((entry) => `${entry.step}:${entry.state}`);
 
 describe("member VM routes", () => {
+  test("plugin choice is private to admins and rejected when it no longer matches admission", async () => {
+    const f = await fixture();
+    expect((await f.call(f.admin, "GET")).body).not.toHaveProperty("creationProvider");
+    expect((await f.create(f.member, { provider: "exe-dev" })).status).toBe(409);
+
+    f.setPluginEnabled(true);
+    expect((await f.call(f.admin, "GET")).body.creationProvider).toEqual({
+      id: "exe-dev",
+      label: "exe.dev",
+    });
+    expect((await f.call(f.member, "GET")).body).not.toHaveProperty("creationProvider");
+    f.setProvider("boat");
+    expect((await f.create(f.member, { provider: "exe-dev" })).status).toBe(409);
+    expect((await f.create(f.member, { provider: "boat", pool: "team" })).status).toBe(400);
+    expect(await findMemberVm(f.db, f.member)).toBeNull();
+    expect((await f.create(f.member, { provider: "boat" })).vm.provider).toBe("boat");
+  });
+
   test.each([
     { env: {}, flags: "" },
     {

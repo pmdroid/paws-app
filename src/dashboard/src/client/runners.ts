@@ -5,7 +5,8 @@ import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
-import { issueVmsMarkup, type IssueVmRow } from "./issue-vms";
+import { issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
+import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 /** The runner list refreshes this often while the page is visible. */
 export const RUNNER_POLL_MS = 10_000;
@@ -169,6 +170,7 @@ export type MemberVmDeleteStep = "drain" | "tailnet" | "revoke" | "destroy" | "c
 export type MemberVm = {
   id: string;
   vmName: string;
+  provider?: "exe-dev" | "boat";
   /** The pool chosen in Create VM or moved to. Null: `[member_vm] pool` when it was created. */
   pool?: string | null;
   userId?: string;
@@ -207,7 +209,13 @@ export type PoolList =
   | { state: "failed"; error: string };
 export type MemberVmState =
   | { available: false }
-  | { available: true; vm: MemberVm | null; vms?: MemberVm[]; size?: MemberVmSize };
+  | {
+      available: true;
+      vm: MemberVm | null;
+      vms?: MemberVm[];
+      size?: MemberVmSize;
+      creationProvider?: { id: "exe-dev" | "boat"; label: string };
+    };
 
 /** The size Create VM asks exe.dev for, next to the button. */
 export function memberVmSizeMarkup(size: MemberVmSize | undefined): string {
@@ -307,11 +315,13 @@ const VM_STATES: Record<MemberVm["steps"][number]["state"], [string, string]> = 
   pending: ["", "Waiting"],
 };
 
+const memberVmProviderLabel = (vm: MemberVm) => issueVmProviderLabel(vm.provider ?? "exe-dev");
+
 const VM_DELETE_STEPS: Record<MemberVmDeleteStep, string> = {
   drain: "Stop new work",
   tailnet: "Leave the tailnet",
   revoke: "Revoke the runner",
-  destroy: "Destroy the VM on exe.dev",
+  destroy: "Destroy the VM",
   clear: "Clear the record",
 };
 
@@ -322,7 +332,7 @@ function deleteButton(vm: MemberVm, busy: boolean): string {
 export function memberVmDeleteDialogMarkup(vm: MemberVm, view: { busy: boolean }): string {
   const name = esc(vm.vmName);
   const disabled = view.busy ? " disabled" : "";
-  return `<dialog id="vm-delete-dialog" aria-labelledby="vm-delete-heading" aria-describedby="vm-delete-detail"><div class="dialog-body"><h2 id="vm-delete-heading">Delete VM <span class="mono">${name}</span>?</h2><p id="vm-delete-detail"><b class="mono">${name}</b> will be destroyed on exe.dev, with everything on its disk, and its runner removed from Paws.</p><p class="muted">An item running on the runner stops the delete and is named here. You can then wait for it or force the delete, which stops the item.</p><div class="settings-actions"><button class="btn" data-vm-delete-cancel data-focus="vm-delete-cancel">Cancel</button><button class="btn primary" data-vm-delete-confirm="${esc(vm.id)}" data-focus="vm-delete-confirm"${disabled}>Delete VM</button></div></div></dialog>`;
+  return `<dialog id="vm-delete-dialog" aria-labelledby="vm-delete-heading" aria-describedby="vm-delete-detail"><div class="dialog-body"><h2 id="vm-delete-heading">Delete VM <span class="mono">${name}</span>?</h2><p id="vm-delete-detail"><b class="mono">${name}</b> will be destroyed on ${esc(memberVmProviderLabel(vm))}, with everything on its disk, and its runner removed from Paws.</p><p class="muted">An item running on the runner stops the delete and is named here. You can then wait for it or force the delete, which stops the item.</p><div class="settings-actions"><button class="btn" data-vm-delete-cancel data-focus="vm-delete-cancel">Cancel</button><button class="btn primary" data-vm-delete-confirm="${esc(vm.id)}" data-focus="vm-delete-confirm"${disabled}>Delete VM</button></div></div></dialog>`;
 }
 
 export function memberVmDeleteMarkup(vm: MemberVm, view: { busy: boolean; title: string }): string {
@@ -351,7 +361,7 @@ export function memberVmDeleteMarkup(vm: MemberVm, view: { busy: boolean; title:
     ? `<div role="alert"><p>${deleting.blocked.length === 1 ? "This item is" : "These items are"} still running on the VM:</p><ul data-vm-delete-blocked>${tasks}</ul><p class="muted">Retry once ${deleting.blocked.length === 1 ? "it ends" : "they end"}, or force the delete. Force delete stops ${deleting.blocked.length === 1 ? "the item" : "each item"} the way Stop does.</p></div>`
     : deleting.failure !== null
       ? '<p class="muted">Retry resumes from the failed step.</p>'
-      : '<p class="muted">Paws drains the runner, removes it and destroys the VM on exe.dev.</p>';
+      : `<p class="muted">Paws drains the runner, removes it and destroys the VM on ${esc(memberVmProviderLabel(vm))}.</p>`;
   const actions =
     deleting.failure === null
       ? ""
@@ -369,11 +379,15 @@ export function runnerVmMarkup(
   view: { busy: boolean; pools?: PoolList; denied?: string | null },
 ): string {
   if (vm.deleting) return memberVmDeleteMarkup(vm, { busy: view.busy, title: "Deleting VM" });
-  const pool = vm.pool ? ` It is in exe.dev pool <b class="mono">${esc(vm.pool)}</b>.` : "";
-  const move = view.pools
-    ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
-    : "";
-  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">exe.dev VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Created with Create VM. Deleting it destroys the VM on exe.dev and removes this runner from Paws.${pool}</p>${move}</section>`;
+  const pool =
+    vm.provider !== "boat" && vm.pool
+      ? ` It is in exe.dev pool <b class="mono">${esc(vm.pool)}</b>.`
+      : "";
+  const move =
+    vm.provider !== "boat" && view.pools
+      ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
+      : "";
+  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Created with Create VM. Deleting it destroys the VM on ${esc(memberVmProviderLabel(vm))} and removes this runner from Paws.${pool}</p>${move}</section>`;
 }
 
 export function memberVmMarkup(
@@ -1722,20 +1736,23 @@ export function createRunners() {
           : expired
             ? '<p class="muted">The token expired. Create a new command.</p>'
             : "";
+    const provider = memberVm.available ? memberVm.creationProvider : undefined;
+    const choice = addChoice === "vm" && !provider ? "personal" : addChoice;
     const choices: [AddChoice, string][] = [
       ["personal", "Runner for a member"],
-      ...(memberVm.available ? [["vm", "Cloud VM for a member"] as [AddChoice, string]] : []),
+      ...(provider ? [["vm", "Cloud VM for a member"] as [AddChoice, string]] : []),
       ["vm_host", "Workspace VM host"],
     ];
-    const radios = `<fieldset class="flex min-w-0 flex-wrap gap-x-4 gap-y-2"><legend class="sr-only">What to add</legend>${choices.map(([value, label]) => `<label class="runner-consent"><input type="radio" name="runner-add-choice" value="${value}" data-runner-add-choice="${value}" data-focus="add-choice:${value}"${addChoice === value ? " checked" : ""}${disabled}><span>${label}</span></label>`).join("")}</fieldset>`;
+    const radios = `<fieldset class="flex min-w-0 flex-wrap gap-x-4 gap-y-2"><legend class="sr-only">What to add</legend>${choices.map(([value, label]) => `<label class="runner-consent"><input type="radio" name="runner-add-choice" value="${value}" data-runner-add-choice="${value}" data-focus="add-choice:${value}"${choice === value ? " checked" : ""}${disabled}><span>${label}</span></label>`).join("")}</fieldset>`;
     const picker = `<div class="settings-field"><label for="runner-add-member">Member</label><select id="runner-add-member" data-runner-member data-focus="runner-member"${disabled}>${members.map((member) => `<option value="${esc(member.id)}"${member.id === owner() ? " selected" : ""}>${esc(member.name)}${member.id === session?.userId ? " (you)" : ""}</option>`).join("")}</select></div>`;
     const name = `<label class="field"><span>Runner name</span><input name="host-name" data-focus="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${esc(hostName)}"${disabled}></label>`;
     const waiting = addChoice !== "vm_host" && !owner() ? " disabled" : disabled;
     const submit = `<button class="btn primary" type="submit" data-focus="enroll"${waiting}>${enrollment ? "Create a new command" : "Create command"}</button>`;
-    const size = memberVm.available ? memberVmSizeMarkup(memberVm.size) : "";
+    const size =
+      memberVm.available && provider?.id === "exe-dev" ? memberVmSizeMarkup(memberVm.size) : "";
     const body =
-      addChoice === "vm" && memberVm.available
-        ? `${picker}<p>Paws creates an exe.dev VM, installs the runner and enrolls it for the member.</p>${size}${memberVmPoolMarkup(memberVm.size?.pool, pools, { choice: poolChoice, busy })}<div class="settings-actions"><button class="btn primary" data-vm-create-confirm data-focus="vm-create-confirm"${size ? ' aria-describedby="vm-create-size"' : ""}${waiting}>Create VM</button></div>`
+      choice === "vm" && provider && memberVm.available
+        ? `${picker}<p>The ${esc(provider.label)} plugin creates the VM and installs the runner. Paws enrolls it for the member.</p>${size}${provider.id === "exe-dev" ? memberVmPoolMarkup(memberVm.size?.pool, pools, { choice: poolChoice, busy }) : ""}<div class="settings-actions"><button class="btn primary" data-vm-create-confirm data-focus="vm-create-confirm"${size ? ' aria-describedby="vm-create-size"' : ""}${waiting}>Create VM</button></div>`
         : addChoice === "vm_host"
           ? `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Issue VMs.</p>${submit}</form>${command}`
           : `<form id="runner-enrollment">${picker}${name}<label class="runner-consent"><input type="checkbox" name="docker-access" data-focus="docker-access"${dockerAccess ? " checked" : ""}${disabled}><span>Docker for agent jobs</span></label><p class="muted">Agent jobs get a rootless Docker daemon of their own when Docker Engine is installed on the runner.</p>${submit}</form>${command}`;
@@ -1840,9 +1857,7 @@ export function createRunners() {
         identity.role === "admin" &&
         hostListing?.hosts?.length === 0 &&
         issueVmListing?.vms?.length === 0
-          ? await api<Record<string, { set: boolean; off?: boolean }>>(
-              "/api/settings/vm-providers",
-            ).catch((caught) => {
+          ? await api<VmProviderStatus>("/api/settings/vm-providers").catch((caught) => {
               journalCaught(caught, "runners.load.vmProviders", null);
               return null;
             })
@@ -1852,9 +1867,10 @@ export function createRunners() {
       issueVms = issueVmListing?.vms ?? issueVms;
       issueVmsNeedSetup =
         providers !== null &&
-        ["exe-dev", "boat"].every(
-          (provider) => providers[provider]?.set === false || providers[provider]?.off === true,
-        );
+        (!providers.pluginsEnabled ||
+          !providers.plugins?.some(
+            ({ canPlace, status }) => canPlace && status.set && !status.off,
+          ));
       allowance = hostListing?.grant?.limit ?? limits?.defaultLimit ?? allowance;
       if (identity.role === "admin")
         workspaceRepositories = await api<{ repositories: { repository: string }[] }>(
@@ -1890,7 +1906,12 @@ export function createRunners() {
       if (current !== generation) return;
       memberVm = vm;
       // exe.dev's pool list is read once per page, for Create VM and Move to pool.
-      if (vm.available && pools.state === "loading")
+      if (
+        vm.available &&
+        pools.state === "loading" &&
+        (vm.creationProvider?.id === "exe-dev" ||
+          (vm.vms ?? (vm.vm ? [vm.vm] : [])).some((entry) => entry.provider !== "boat"))
+      )
         pools = await api<{ available: boolean; pools?: ExeDevPool[] }>(
           "/api/runners/vm/pools",
         ).then(
@@ -2180,11 +2201,13 @@ export function createRunners() {
       });
     root!.querySelector("[data-vm-create-confirm]")?.addEventListener("click", () => {
       const memberUserId = owner();
-      if (!memberUserId) return;
+      const provider = memberVm.available ? memberVm.creationProvider : undefined;
+      if (!memberUserId || !provider) return;
       void change(async () => {
         memberVm = await api<MemberVmState>("/api/runners/vm", {
           memberUserId,
-          ...(poolChoice ? { pool: poolChoice } : {}),
+          provider: provider.id,
+          ...(poolChoice && provider.id === "exe-dev" ? { pool: poolChoice } : {}),
         });
         addingHost = false;
         refocus("add");

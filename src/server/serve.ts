@@ -150,6 +150,7 @@ import {
   type StorageUsageSettingsOptions,
   type SkillSettingsOptions,
   type VmProviderCheckService,
+  type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
 import type { SkillResolver, SkillUpdates } from "../skills";
@@ -224,6 +225,8 @@ export type ServerOptions = {
     },
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
+  vmPluginCatalogue?: VmPluginCatalogue;
+  pluginDisableBlocker?: () => Promise<string | null>;
   doctor?: () => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
@@ -455,6 +458,10 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
+          ...(options.vmPluginCatalogue ? { vmPluginCatalogue: options.vmPluginCatalogue } : {}),
+          ...(options.pluginDisableBlocker
+            ? { pluginDisableBlocker: options.pluginDisableBlocker }
+            : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
           costExportStorage: options.costExportStorage,
@@ -534,6 +541,8 @@ type Secrets = {
   telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
   vmProviderChecks?: ServerOptions["vmProviderChecks"];
+  vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
+  pluginDisableBlocker?: ServerOptions["pluginDisableBlocker"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
@@ -1159,6 +1168,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       home: secrets.agentSettings.home,
       store,
       checks: secrets.vmProviderChecks,
+      ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
       csrfToken,
       ...(principal === undefined
         ? {}
@@ -1245,6 +1255,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (await handleExperimentalSettingsRequest(request, {
       home: secrets.agentSettings.home,
       csrfToken,
+      ...(secrets.pluginDisableBlocker
+        ? { pluginDisableBlocker: secrets.pluginDisableBlocker }
+        : {}),
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

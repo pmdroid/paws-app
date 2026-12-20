@@ -351,6 +351,10 @@ async function mountWithVms(
   selected: string | null,
   refusal?: string,
   admin = false,
+  creationProvider: { id: "exe-dev" | "boat"; label: string } | null = {
+    id: "exe-dev",
+    label: "exe.dev",
+  },
 ) {
   if (admin) asAdmin();
   const fallback = globalThis.fetch;
@@ -365,7 +369,7 @@ async function mountWithVms(
     if (init?.method === "POST") requests.push({ url: path, init });
     if (refusal && init?.method === "POST")
       return Response.json({ error: refusal }, { status: 403 });
-    return Response.json({ available: true, vm: null, vms, size: { cpu: 2 } });
+    return Response.json({ available: true, vm: null, vms, size: { cpu: 2 }, creationProvider });
   }) as unknown as typeof fetch;
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
@@ -494,7 +498,9 @@ test("Add a runner offers a member's runner, a member's cloud VM and a workspace
   fire(pool, "change");
   root.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
   await settle();
-  expect(posted("/api/runners/vm")).toEqual([{ memberUserId: "zoe", pool: "build" }]);
+  expect(posted("/api/runners/vm")).toEqual([
+    { memberUserId: "zoe", provider: "exe-dev", pool: "build" },
+  ]);
   expect(root.querySelector("#runner-add-dialog")).toBeNull();
   await open();
   expect(root.querySelector<HTMLSelectElement>("[data-runner-member]")!.value).toBe("owner");
@@ -516,6 +522,23 @@ test("Add a runner offers a member's runner, a member's cloud VM and a workspace
     kind: "vm_host",
     vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
   });
+});
+
+test("Boat-backed member provisioning does not offer an exe.dev pool", async () => {
+  const root = await mountWithVms([], null, undefined, true, { id: "boat", label: "Boat" });
+  root.querySelector<HTMLElement>("[data-runner-add]")!.click();
+  await settle();
+  const choice = root.querySelector<HTMLInputElement>('[data-runner-add-choice="vm"]')!;
+  choice.checked = true;
+  fire(choice, "change");
+  await settle();
+  expect(root.querySelector("#runner-add-dialog")?.textContent).toContain(
+    "The Boat plugin creates the VM",
+  );
+  expect(root.querySelector("[data-vm-pool]")).toBeNull();
+  root.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
+  await settle();
+  expect(posted("/api/runners/vm")).toEqual([{ memberUserId: "owner", provider: "boat" }]);
 });
 
 test("a member never gets the Add a runner dialog or the member list", async () => {
@@ -598,8 +621,8 @@ async function mountSections(
     if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        "exe-dev": { set: options.providerSet ?? false },
-        boat: { set: false },
+        pluginsEnabled: true,
+        plugins: [{ id: "exe-dev", canPlace: true, status: { set: options.providerSet ?? false } }],
       });
     if (path === "/api/vm-hosts")
       return Response.json({
@@ -790,9 +813,9 @@ test.each([true, false])("empty Issue VMs with provider configured: %s", async (
     return;
   }
   expect(section.querySelector("p")?.textContent).toBe(
-    "Issue VMs aren't set up. Add a provider in Workspace › Issue VMs or add a VM host.",
+    "Issue VMs aren't set up. Enable a provider plugin in Workspace › Runner VMs or add a VM host.",
   );
-  expect(section.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workspace/issue-vms");
+  expect(section.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workspace/runner-vms");
   section.querySelector<HTMLElement>("[data-add-vm-host]")!.click();
   expect(root.querySelector<HTMLInputElement>('[data-runner-add-choice="vm_host"]')?.checked).toBe(
     true,

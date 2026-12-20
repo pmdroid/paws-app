@@ -10,6 +10,7 @@ import {
   type Db,
   type MemberVmReportedSize,
 } from "../db";
+import { MEMBER_VM_PROVIDERS, type MemberVmProviderName } from "../config";
 import { journalCaught } from "../journal";
 import {
   isExeDevPoolName,
@@ -78,6 +79,8 @@ export type MemberVmView = {
   deleting: MemberVmDeleteView | null;
 };
 
+type MemberVmCreationProvider = { id: MemberVmProviderName; label: string };
+
 /** What `GET /api/runners/vm` and the two POST routes answer. */
 export type MemberVmResponse =
   | { available: false }
@@ -85,6 +88,7 @@ export type MemberVmResponse =
       available: true;
       vm: MemberVmView | null;
       vms: MemberVmView[];
+      creationProvider?: MemberVmCreationProvider;
       /** The size and pool Create VM asks exe.dev for. Absent when saved settings cannot be read. */
       size?: ExeDevVmSize;
     };
@@ -220,6 +224,7 @@ export function createMemberVmHttp(options: {
   /** The VM size from Settings. */
   size?: () => ExeDevVmSize;
   provider?: () => VmProviderId | Promise<VmProviderId>;
+  creationProvider?: () => Promise<MemberVmCreationProvider | null>;
   usable?: (provider: VmProviderId) => Promise<VmProviderUsability>;
   /** For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
   exeDev?: Pick<ExeDev, "listPools" | "adoptVm">;
@@ -297,7 +302,10 @@ export function createMemberVmHttp(options: {
         const body = await createBody(request);
         if (body === null)
           return json(
-            { error: "Send the member's memberUserId and an optional exe.dev pool as JSON." },
+            {
+              error:
+                "Send the member's memberUserId, optional provider, and optional exe.dev pool as JSON.",
+            },
             400,
           );
         const owner = await store.run((q) =>
@@ -306,6 +314,13 @@ export function createMemberVmHttp(options: {
         if (!workspaceMemberUsable(owner))
           return json({ error: "memberUserId must name an active workspace member." }, 400);
         const provider = (await options.provider?.()) ?? "exe-dev";
+        if (
+          body.provider !== undefined &&
+          (body.provider !== provider || (await options.creationProvider?.())?.id !== provider)
+        )
+          return json({ error: "The selected VM plugin changed. Refresh and try again." }, 409);
+        if (body.pool !== undefined && provider !== "exe-dev")
+          return json({ error: "Only the exe.dev plugin supports named pools." }, 400);
         const usable = (await options.usable?.(provider)) ?? { usable: true };
         if (!usable.usable) return json({ error: usable.reason }, 409);
         await startMemberVm(store, {
@@ -355,8 +370,12 @@ export function createMemberVmHttp(options: {
       const vms: MemberVmView[] = [];
       for (const row of rows)
         vms.push(memberVmView(row, at, await memberName(store, row.userId), sizes.get(row.id)));
+      const creationProvider = isWorkspaceAdmin(current.role)
+        ? await options.creationProvider?.()
+        : null;
       return json({
         available: true,
+        ...(creationProvider == null ? {} : { creationProvider }),
         vm: own === null ? null : memberVmView(own, at, null, sizes.get(own.id)),
         vms,
         ...(size === null ? {} : { size }),
@@ -394,14 +413,20 @@ async function memberName(store: Db, userId: string): Promise<string | null> {
 
 async function createBody(
   request: Request,
-): Promise<{ memberUserId: string; pool?: string } | null> {
-  const record = await jsonRecord(request, ["memberUserId", "pool"]);
+): Promise<{ memberUserId: string; pool?: string; provider?: MemberVmProviderName } | null> {
+  const record = await jsonRecord(request, ["memberUserId", "pool", "provider"]);
   if (record === null) return null;
-  const { memberUserId, pool } = record;
+  const { memberUserId, pool, provider } = record;
   if (typeof memberUserId !== "string" || memberUserId.length === 0 || memberUserId.length > 80)
     return null;
-  if (pool === undefined) return { memberUserId };
-  return isExeDevPoolName(pool) ? { memberUserId, pool } : null;
+  const selected = MEMBER_VM_PROVIDERS.find((id) => id === provider);
+  if (provider !== undefined && selected === undefined) return null;
+  if (pool !== undefined && !isExeDevPoolName(pool)) return null;
+  return {
+    memberUserId,
+    ...(pool === undefined ? {} : { pool }),
+    ...(selected === undefined ? {} : { provider: selected }),
+  };
 }
 
 async function retryBody(request: Request): Promise<{ id?: string } | null> {

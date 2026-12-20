@@ -18,6 +18,7 @@ export type ExperimentalSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
   audit: (action: string, subject: string) => Promise<void>;
+  pluginDisableBlocker?: () => Promise<string | null>;
 };
 
 const NAMES: Record<keyof ExperimentalSettings, string> = {
@@ -57,6 +58,19 @@ export async function handleExperimentalSettingsRequest(
   } catch (error) {
     journalCaught(error, "experimental.handleExperimentalSettingsRequest.parse", null);
     return json({ error: error instanceof Error ? error.message : "Invalid settings" }, 400);
+  }
+  if (change.pluginSystem === false && options.pluginDisableBlocker) {
+    try {
+      const blocker = await options.pluginDisableBlocker();
+      if (blocker !== null) return json({ error: blocker }, 409);
+    } catch (error) {
+      journalCaught(
+        error,
+        "experimental.handleExperimentalSettingsRequest.pluginDisableBlocker",
+        null,
+      );
+      return json({ error: "Could not verify that plugin resources are drained." }, 503);
+    }
   }
   const { before, after } = await writeExperimentalSettings(options.home, change);
   for (const key of Object.keys(NAMES) as (keyof ExperimentalSettings)[])

@@ -1805,6 +1805,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     provider: async () =>
       (await chooseVmProvider(memberVmSettings()?.provider, memberVmUsability)).provider,
     usable: (provider) => usableVmProvider(provider, memberVmUsability),
+    creationProvider: async () => {
+      if (plugins === null || !experimentalSettings(paths.home).pluginSystem) return null;
+      const { provider, usability } = await chooseVmProvider(
+        memberVmSettings()?.provider,
+        memberVmUsability,
+      );
+      if (!usability.usable) return null;
+      if (provider === "exe-dev" && exeDevVmAdapter) return { id: provider, label: "exe.dev" };
+      if (provider === "boat" && boatAdapter) return { id: provider, label: "Boat" };
+      return null;
+    },
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
   });
   const githubRead = (repository: { owner: string; repo: string }) => () => {
@@ -2127,6 +2138,44 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...pluginChecks,
           ],
         );
+      },
+      vmPluginCatalogue: () => {
+        if (plugins === null || !experimentalSettings(paths.home).pluginSystem) return null;
+        const entries = [
+          {
+            id: "exe-dev",
+            label: "exe.dev",
+            credential: {
+              key: "exeDev",
+              label: "exe.dev API token",
+              help: "Connect an exe.dev account for runner VMs.",
+            },
+            canCheck: true,
+            canPlace: exeDevVmAdapter !== undefined,
+            canCreateMemberVm: exeDevVmAdapter !== undefined,
+            options: ["runnerImage", "standalone"],
+          },
+          {
+            id: "boat",
+            label: "Boat",
+            credential: {
+              key: "boat",
+              label: "Boat API key",
+              help: "Connect a Boat workspace for runner VMs.",
+            },
+            canCheck: true,
+            canPlace: boatAdapter !== undefined,
+            canCreateMemberVm: boatAdapter !== undefined,
+            supportsSnapshots: true,
+          },
+          {
+            id: "hetzner",
+            label: "Hetzner Cloud",
+            canPlace: false,
+            note: "Needs operator configuration and a verified rollout before it can run new VMs.",
+          },
+        ] as const;
+        return entries.filter(({ id }) => plugins.resolveInstalled("vm-provider", id));
       },
       vmProviderChecks: {
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),

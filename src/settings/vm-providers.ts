@@ -21,10 +21,26 @@ export const VM_PROVIDERS_SETTINGS_PATH = "/api/settings/vm-providers";
 export const VM_PROVIDERS_CHECK_PATH = "/api/settings/vm-providers/check";
 export const VM_PROVIDER_CHECK_REUSE_MS = 30_000;
 
+type VmPluginEntry = {
+  id: string;
+  label: string;
+  credential?: { key: keyof typeof KEYS; label: string; help: string };
+  canCheck?: boolean;
+  canPlace: boolean;
+  canCreateMemberVm?: boolean;
+  supportsSnapshots?: boolean;
+  options?: readonly ("runnerImage" | "standalone")[];
+  note?: string;
+  operatorStatus?: { set: boolean; off: boolean };
+};
+
+export type VmPluginCatalogue = () => readonly VmPluginEntry[] | null;
+
 export type VmProvidersSettingsOptions = {
   home: string;
   store: Db;
   checks: VmProviderCheckService;
+  pluginCatalogue?: VmPluginCatalogue;
   csrfToken: string;
   trustedOrigin?: string;
   role?: string;
@@ -144,7 +160,21 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
       ] as const;
     }),
   );
-  return json({ ...Object.fromEntries(entries), nextCheckAt: await options.checks.nextCheckAt() });
+  const byId = Object.fromEntries(entries);
+  const catalogue = options.pluginCatalogue?.() ?? null;
+  return json({
+    ...byId,
+    pluginsEnabled: catalogue !== null,
+    plugins: (catalogue ?? []).map(({ operatorStatus, ...plugin }) => ({
+      ...plugin,
+      status: (isProviderKey(plugin.id) ? byId[plugin.id] : undefined) ?? {
+        set: operatorStatus?.set ?? false,
+        off: operatorStatus?.off ?? true,
+        check: null,
+      },
+    })),
+    nextCheckAt: await options.checks.nextCheckAt(),
+  });
 }
 
 function publicCheck({ state, message, facts, checkedAt, lastWorkingAt }: VmProviderCheckRow) {

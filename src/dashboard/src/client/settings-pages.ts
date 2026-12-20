@@ -151,7 +151,7 @@ export const WORKSPACE_PAGES = [
     id: "issue-vms",
     name: "Issue VMs",
     description:
-      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them, where they run and what they may cost.",
+      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them and what they may cost. Manage cloud providers in Runner VMs.",
 
     sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
   },
@@ -159,9 +159,9 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Where Create VM can make runner VMs, whether each key still works, and the key that joins them to your tailnet.",
+      "Connect and configure VM provider plugins, control where new VMs can run, and check tailnet setup.",
 
-    sections: ["VM providers", "Network", "Tailnet requirements"],
+    sections: ["VM provider plugins", "Network"],
   },
   {
     id: "brief",
@@ -221,8 +221,6 @@ export const WORKSPACE_PAGES = [
       "Pull request label tool",
       "Continue linked pull requests",
       "Move waiting work to a free runner",
-      "Runner image",
-      "Standalone VMs",
     ],
   },
 ] as const;

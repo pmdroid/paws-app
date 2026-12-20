@@ -76,4 +76,5 @@ export {
   VM_PROVIDERS_SETTINGS_PATH,
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
+export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";

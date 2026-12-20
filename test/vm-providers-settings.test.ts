@@ -8,6 +8,7 @@ import {
   handleRunnerVmKeysSettingsRequest,
   handleVmProvidersSettingsRequest,
   type VmProviderCheckService,
+  type VmPluginCatalogue,
 } from "../src/settings";
 import { createVmProviderChecks, exeDevKeyCheck } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
@@ -53,13 +54,19 @@ async function instance(saved = "") {
       audits.push(subject);
     },
   });
-  const providers = async (request: Request, role = "admin", workspaceId?: string) =>
+  const providers = async (
+    request: Request,
+    role = "admin",
+    workspaceId?: string,
+    pluginCatalogue?: VmPluginCatalogue,
+  ) =>
     (await handleVmProvidersSettingsRequest(request, {
       ...common(role),
       home: configPath,
       store: db,
       ...(workspaceId === undefined ? {} : { workspaceId }),
       now: () => clock,
+      ...(pluginCatalogue ? { pluginCatalogue } : {}),
     }))!;
   const keys = async (request: Request, role = "admin") =>
     (await handleRunnerVmKeysSettingsRequest(request, common(role)))!;
@@ -81,6 +88,8 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
     "exe-dev": empty,
     boat: empty,
     tailscale: { set: false, check: null },
+    plugins: [],
+    pluginsEnabled: false,
     nextCheckAt: 5_000_000,
   });
   expect(
@@ -192,4 +201,34 @@ test("GET with a workspace lists each provider's runner VMs, whatever Create VM'
     { vmName: "vm-2", runnerId: null, step: "failed", failure: "exe.dev refused" },
   ]);
   expect(body.tailscale!.vms).toBeUndefined();
+});
+
+test("catalogue only exposes registered plugins and handles operator-managed status", async () => {
+  const { providers, keys } = await instance();
+  await keys(send("PUT", "/runner-vm-keys", { exeDev: "exe-token-1" }));
+  const response = await providers(new Request(`${base}/vm-providers`), "admin", undefined, () => [
+    {
+      id: "exe-dev",
+      label: "exe.dev",
+      credential: { key: "exeDev", label: "exe.dev API token", help: "Connect your account." },
+      canPlace: true,
+      canCreateMemberVm: true,
+    },
+    {
+      id: "hetzner",
+      label: "Hetzner Cloud",
+      canPlace: false,
+      operatorStatus: { set: true, off: true },
+    },
+  ]);
+  const body = await response.json();
+  expect(body).toMatchObject({
+    pluginsEnabled: true,
+    plugins: [
+      { id: "exe-dev", status: { set: true, off: false } },
+      { id: "hetzner", canPlace: false, status: { set: true, off: true, check: null } },
+    ],
+  });
+  expect(JSON.stringify(body)).not.toContain("exe-token-1");
+  expect(body.plugins[1]).not.toHaveProperty("operatorStatus");
 });
