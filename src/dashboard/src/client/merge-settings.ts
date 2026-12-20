@@ -222,23 +222,6 @@ export function fieldProblem(message: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function projectSection(projects: NonNullable<MergeSettingsView["projects"]>): string {
-  const fields = Object.entries(projects)
-    .map(
-      ([id, value], i) =>
-        `<div class="settings-field"><label for="project-lane-${i}">${esc(id)}</label><select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select></div>`,
-    )
-    .join("");
-  const count = Object.keys(projects).length;
-  return group(
-    "merge-projects",
-    "Project lanes",
-    count ? tally(count, "project", "projects") : "No overrides",
-    false,
-    `<section class="settings-section" id="merge-projects"><div class="settings-label"><p class="sub">Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${fields}<details id="merge-add-project"><summary class="btn">Add project</summary><div class="settings-field"><label for="new-project">Linear project ID</label><input id="new-project" name="new-project"><button class="btn" type="button" data-merge="add-project">Add project</button></div></details></div></section>`,
-  );
-}
-
 function tally(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -267,7 +250,6 @@ export function renderMergeSettings(view: View): string {
       ${riskApprovalSection(data)}
       <p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
       ${settingsSection("More")}
-      ${data.projects ? projectSection(data.projects) : ""}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(data)}
       ${sessionSection(data, view)}
@@ -487,7 +469,6 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.projects ? { projects: data.projects } : {}),
     ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
     ...(data.sessionDone === "settled"
       ? { sessionQuietMinutes: data.sessionQuietMinutes ?? 10 }
@@ -579,10 +560,6 @@ export function createMergeSettings(invalidate: () => void): {
       mainMoved: (value(`${scope}-main`) as MainMoved | undefined) ?? fallback.mainMoved,
     });
     const data = view.data;
-    for (const [i, id] of Object.keys(data.projects ?? {}).entries()) {
-      const lane = value(`project-lane-${i}`);
-      data.projects![id] = lane === "project" || lane === "repository" ? { lane } : {};
-    }
     data.default = read("default", data.default);
     if (data.sessionDone) {
       data.sessionDone =
@@ -680,24 +657,6 @@ export function createMergeSettings(invalidate: () => void): {
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
-    if (button.dataset.merge === "add-project") {
-      draft();
-      const name = root?.querySelector<HTMLInputElement>("#new-project")?.value.trim() ?? "";
-      const entries = view.data?.projects;
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(name)) view.error = "Enter a Linear project ID.";
-      else if (
-        entries &&
-        Object.keys(entries).some((key) => key.toLowerCase() === name.toLowerCase())
-      )
-        view.error = "This entry already exists.";
-      else if (entries) {
-        entries[name] = {};
-        root?.querySelector("#merge-add-project")?.removeAttribute("open");
-        const input = root?.querySelector<HTMLInputElement>("#new-project");
-        if (input) input.value = "";
-      }
-      paint();
-    }
     if (button.dataset.merge === "reload") void load();
   };
   const submit = (event: Event) => {
@@ -754,7 +713,6 @@ export function createMergeSettings(invalidate: () => void): {
     if (!target.name) return;
     // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
     if (target.type === "number") return;
-    if (target.name.startsWith("new-")) return;
     draft();
     paint();
   };

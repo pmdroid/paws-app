@@ -47,7 +47,6 @@ packages = ["apps/*", "packages/*"]
       default: { order: "ci-green", mainMoved: "overlap" },
       lanes: ["project", "person"],
       noProject: "own",
-      projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
       ciFixAttempts: 2,
@@ -109,8 +108,8 @@ packages = ["apps/*", "packages/*"]
     const settings = readMergeSettings(config);
     expect(settings.lanes).toEqual(["person"]);
     expect(settings.noProject).toBe("lane");
-    expect(settings.projectLanes).toEqual({ [PAWS]: "project" });
-    expect(mergeLaneKey(item("A", PAWS, "ann"), settings)).toBe(`${PAWS}:ann`);
+    expect(config.ignoredMergeOverrides).toBe(true);
+    expect(mergeLaneKey(item("A", PAWS, "ann"), settings)).toBe(":ann");
     expect(mergeLaneKey(item("B", PAYMENTS, "ann"), settings)).toBe(":ann");
 
     const path = tempHome();
@@ -139,7 +138,7 @@ packages = ["apps/*", "packages/*"]
     expect(() => parseConfigToml('[merge]\nlane = "label"\n')).toThrow("merge.lane");
     expect(() => parseConfigToml('[merge]\nlanes = ["label"]\n')).toThrow("merge.lanes");
     expect(() => parseConfigToml('[merge]\nno_project = "none"\n')).toThrow("merge.no_project");
-    expect(() => parseConfigToml(`[merge.projects."${PAWS}"]\nlane = "issue"\n`)).toThrow();
+    expect(() => parseConfigToml(`[merge.projects."${PAWS}"]\nlane = "issue"\n`)).not.toThrow();
   });
 
   test("the pull request comment wait reads, defaults and stays within bounds", () => {
@@ -229,7 +228,6 @@ describe("Merging settings API", () => {
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      projects: {},
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
@@ -325,7 +323,7 @@ describe("Merging settings API", () => {
       default: unknown;
     };
     expect(stored.default).toEqual({ order: "queue", mainMoved: "closeout" });
-    expect(stored).toMatchObject({ projects: {} });
+    expect(stored).not.toHaveProperty("projects");
     expect(Object.keys(stored)).not.toContainEqual("rules");
     const body = { default: { order: "queue", mainMoved: "ci" } };
     const saved = await handleMergeSettingsRequest(
@@ -344,7 +342,6 @@ describe("Merging settings API", () => {
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      projects: {},
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
@@ -357,7 +354,6 @@ describe("Merging settings API", () => {
       default: { order: "queue", mainMoved: "ci" },
       lanes: ["project", "person"],
       noProject: "own",
-      projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
       ciFixAttempts: 9,
@@ -498,7 +494,7 @@ describe("Merging settings API", () => {
     const valid = { default: { order: "queue", mainMoved: "ci" } };
     for (const body of [
       { ...valid, default: { order: "fast", mainMoved: "ci" } },
-      { ...valid, projects: [{ id: PAWS }] },
+      { ...valid, projects: { [PAWS]: { lane: "project" } } },
       { ...valid, rules: [{ label: "Bug" }] },
       { ...valid, extra: true },
     ])
@@ -744,8 +740,7 @@ test("PUT rejects retired repository fields, invalid project lanes and member wr
     { ignoredComments: [] },
     { parallelFiles: [] },
     { conflictChecks: [] },
-    { projects: { project: { lane: "invalid" } } },
-    { projects: { "bad/id": { lane: "project" } } },
+    { projects: { project: { lane: "project" } } },
   ]) {
     const response = await handleMergeSettingsRequest(
       request("PUT", { ...base, ...fields }),

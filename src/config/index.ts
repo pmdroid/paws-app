@@ -139,7 +139,6 @@ export type {
   CommentWaitInput,
   MainMoved,
   MergeChoice,
-  MergeLane,
   MergeLaneSplit,
   MergeNoProject,
   MergeOrder,

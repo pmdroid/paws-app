@@ -123,7 +123,6 @@ export async function handleMergeSettingsRequest(
     return json({
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
-      projects: projectLanesView(policy),
       ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
@@ -414,7 +413,6 @@ export async function handleMergeSettingsRequest(
       after?.ciFixAttempts ?? ciFixAttempts ?? ciFixBefore,
       deployment.env ?? {},
     ),
-    projects: projectLanesView(after),
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
@@ -522,10 +520,4 @@ export function mergeChanges(
     changes.push(`Workspace default ${title}: ${name(old)} → ${name(next)}`);
   }
   return changes;
-}
-
-function projectLanesView(settings: MergeSettings | null) {
-  return Object.fromEntries(
-    Object.entries(settings?.projectLanes ?? {}).map(([id, lane]) => [id, { lane }]),
-  );
 }

@@ -191,7 +191,6 @@ test("saving a lane change keeps every rule the person did not touch", async () 
     ...MERGING,
     autoApproveHighRisk: true,
     riskGate: { on: true },
-    projects: { billing: { lane: "repository" } },
     commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
     sessionDone: "settled",
     sessionQuietMinutes: 17,
@@ -208,21 +207,8 @@ test("saving a lane change keeps every rule the person did not touch", async () 
   expect(puts).toEqual([mergeSettingsBody({ ...served, lanes: ["project", "person"] })]);
 });
 
-test("Add project opens on request and closes once the project is added", async () => {
-  served = { ...MERGING, projects: {} };
+test("the page has no project lane overrides", async () => {
   const root = await mount();
-  const group = field<HTMLDetailsElement>(root, "#merge-projects-group");
-  const add = field<HTMLDetailsElement>(root, "#merge-add-project");
-  expect([group.open, add.open]).toEqual([false, false]);
-  expect(group.querySelector("summary h3")?.textContent).toBe("Project lanes");
-  expect(group.querySelector("summary .ds-fold-value")?.textContent).toBe("No overrides");
-  expect(root.querySelector("#merge-add-repository")).toBeNull();
-  group.open = true;
-  add.open = true;
-  field(root, "#new-project").value = "p-web";
-  field<HTMLButtonElement>(root, '[data-merge="add-project"]').click();
-  expect(field<HTMLDetailsElement>(root, "#merge-projects-group").open).toBe(true);
-  expect(field<HTMLDetailsElement>(root, "#merge-add-project").open).toBe(false);
-  expect(field(root, "#new-project").value).toBe("");
-  expect(field(root, '[for="project-lane-0"]').textContent).toBe("p-web");
+  for (const gone of ["#merge-projects-group", "#merge-add-project", "#new-project"])
+    expect(root.querySelector(gone)).toBeNull();
 });

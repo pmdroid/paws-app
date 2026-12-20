@@ -13,7 +13,6 @@ import {
   parseMergeLanes,
   parseMergeTables,
   type MainMoved,
-  type MergeLane,
   type MergeLaneSplit,
   type MergeNoProject,
   type MergeOrder,
@@ -69,10 +68,8 @@ export type PawsConfigFile = {
   mergeLanes?: MergeLaneSplit[];
   /** `[merge] no_project`. Missing means `own`. */
   mergeNoProject?: MergeNoProject;
-  /** A choice under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
+  /** Anything under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
   ignoredMergeOverrides?: true;
-  /** `[merge.projects."<Linear project id>"] lane`. */
-  mergeProjectLanes?: Record<string, MergeLane>;
   /** Legacy value retained when saving unrelated merge settings. */
   ciFixAttempts?: number;
   mergeParallel?: number;

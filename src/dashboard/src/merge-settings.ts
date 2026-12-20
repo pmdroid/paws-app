@@ -13,7 +13,6 @@ export type MergeSettings = {
   conflictProneAfter?: number;
   conflictProneDays?: number;
   default: MergeChoice;
-  projects?: Record<string, { lane?: "project" | "repository" }>;
   lanes?: MergeLaneSplit[];
   noProject?: MergeNoProject;
   parallel?: number;

@@ -38,10 +38,7 @@ export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
  * request's files or packages. `closeout`: rebase and run Closeout again on the new head.
  */
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
-/**
- * Which merge-queue lane an item joins in its repository. `project` (default): one lane per Linear
- * project, and items without a project share the repository-wide lane. `repository`: one lane.
- */
+/** The legacy `[merge] lane`, read as `[merge] lanes`: `project` splits by project and person. */
 export const MERGE_LANES = ["project", "repository"] as const;
 /**
  * How `[merge] lanes` splits a repository's merge queue: by Linear project, by the item's owner, or
@@ -54,18 +51,12 @@ export type MergeLaneSplit = (typeof MERGE_LANE_SPLITS)[number];
 export type MergeNoProject = (typeof MERGE_NO_PROJECT)[number];
 
 export type MergeOrder = (typeof MERGE_ORDERS)[number];
-export type MergeLane = (typeof MERGE_LANES)[number];
 export type MainMoved = (typeof MAIN_MOVED)[number];
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
-export type MergePolicy = {
-  default: MergeChoice;
-  projects?: Record<string, { lane?: MergeLane }>;
-};
-export type MergeSettings = Pick<MergePolicy, "default"> & {
+export type MergePolicy = { default: MergeChoice };
+export type MergeSettings = MergePolicy & {
   lanes: MergeLaneSplit[];
   noProject: MergeNoProject;
-  /** `[merge.projects."<Linear project id>"] lane`, kept apart from the Merging settings policy. */
-  projectLanes: Record<string, MergeLane>;
   autoApproveHighRisk: boolean;
   overlapHold: boolean;
   ciFixAttempts: number;
@@ -78,7 +69,6 @@ export type MergeSettings = Pick<MergePolicy, "default"> & {
 export type StoredMerge = Partial<MergeChoice> & {
   lanes?: MergeLaneSplit[];
   noProject?: MergeNoProject;
-  projectLanes?: Record<string, MergeLane>;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
   ciFixAttempts?: number;
@@ -96,24 +86,14 @@ export const DEFAULT_MERGE_NO_PROJECT: MergeNoProject = "own";
 export const MERGE_OVERRIDES_IGNORED =
   "Saved settings merge choices under [merge.projects] and [[merge.rules]] are ignored; every item uses the [merge] default";
 
-const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
-const projectId = z.string().regex(PROJECT_ID, "must be a Linear project id");
 const tomlSchema = z.object({
   merge: z
-    .object({
-      projects: z
-        .record(projectId, z.object({ lane: z.enum(MERGE_LANES).optional() }).catchall(z.unknown()))
-        .optional(),
-      rules: z.array(z.unknown()).optional(),
-    })
+    .object({ projects: z.unknown().optional(), rules: z.array(z.unknown()).optional() })
     .optional(),
 });
 
 const policySchema = z.strictObject({
   default: z.strictObject({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
-  projects: z
-    .record(projectId, z.strictObject({ lane: z.enum(MERGE_LANES).optional() }))
-    .optional(),
 });
 
 export function storedMerge(config: PawsConfigFile): StoredMerge {
@@ -123,7 +103,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
     ...(mainMoved === undefined ? {} : { mainMoved }),
     ...(config.mergeLanes === undefined ? {} : { lanes: config.mergeLanes }),
     ...(config.mergeNoProject === undefined ? {} : { noProject: config.mergeNoProject }),
-    ...(config.mergeProjectLanes === undefined ? {} : { projectLanes: config.mergeProjectLanes }),
     ...(config.autoApproveHighRisk === undefined
       ? {}
       : { autoApproveHighRisk: config.autoApproveHighRisk }),
@@ -157,7 +136,6 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     },
     lanes: [...(stored.lanes ?? DEFAULT_MERGE_LANES)],
     noProject: stored.noProject ?? DEFAULT_MERGE_NO_PROJECT,
-    projectLanes: stored.projectLanes ?? {},
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
     ciFixAttempts: ciFixAttempts(config, stored),
@@ -246,20 +224,15 @@ export function parseCommentWait(value: unknown): CommentWaitInput {
 
 /**
  * The item's merge-queue lane in its repository: `<project id>:<owner id>`, each part present only
- * when `[merge] lanes` splits by it, `""` for the repository-wide lane. A `[merge.projects.*] lane`
- * of `repository` turns the project split off for that project. An item without a project under
- * `no_project = "own"` gets its own id as its lane. Labels play no part.
+ * when `[merge] lanes` splits by it, `""` for the repository-wide lane. An item without a project
+ * under `no_project = "own"` gets its own id as its lane. Labels play no part.
  */
 export function mergeLaneKey(
   item: { id: string; project: string | null; owner: string | null },
-  settings: Pick<MergeSettings, "lanes" | "noProject" | "projectLanes">,
+  settings: Pick<MergeSettings, "lanes" | "noProject">,
 ): string {
   if (item.project === null && settings.noProject === "own") return item.id;
-  const byProject =
-    item.project !== null &&
-    (settings.projectLanes[item.project] ??
-      (settings.lanes.includes("project") ? "project" : "repository")) === "project";
-  const project = byProject ? item.project! : "";
+  const project = item.project !== null && settings.lanes.includes("project") ? item.project : "";
   return settings.lanes.includes("person") ? `${project}:${item.owner ?? ""}` : project;
 }
 
@@ -273,12 +246,10 @@ export function parseMergeLanes(value: unknown): MergeLaneSplit[] {
 }
 
 /**
- * `[merge.projects."…"] lane`. A choice under `[merge.projects."…"]`
- * and `[[merge.rules]]` load and are ignored. The flat `[merge]` keys are read in `file.ts`.
+ * Anything under `[merge.projects."…"]` and `[[merge.rules]]` loads and is ignored. The flat
+ * `[merge]` keys are read in `file.ts`.
  */
-export function parseMergeTables(
-  section: unknown,
-): Pick<PawsConfigFile, "mergeProjectLanes" | "ignoredMergeOverrides"> {
+export function parseMergeTables(section: unknown): Pick<PawsConfigFile, "ignoredMergeOverrides"> {
   if (section === undefined) return {};
   const parsed = tomlSchema.safeParse({ merge: section });
   if (!parsed.success) {
@@ -288,17 +259,11 @@ export function parseMergeTables(
     );
   }
   const merge = parsed.data.merge;
-  const projects = Object.entries(merge?.projects ?? {});
-  const lanes = projects.flatMap(([id, value]) =>
-    value.lane === undefined ? [] : [[id, value.lane] as const],
-  );
-  return {
-    ...(lanes.length ? { mergeProjectLanes: Object.fromEntries(lanes) } : {}),
-    ...(merge?.rules?.length ||
-    projects.some(([, value]) => Object.keys(value).some((key) => key !== "lane"))
-      ? { ignoredMergeOverrides: true }
-      : {}),
-  };
+  const projects = merge?.projects;
+  return merge?.rules?.length ||
+    (typeof projects === "object" && projects !== null && Object.keys(projects).length > 0)
+    ? { ignoredMergeOverrides: true }
+    : {};
 }
 
 /** The Merging settings body: `{ default }`. */
@@ -314,33 +279,27 @@ export function parseMergePolicy(value: unknown): MergePolicy {
 }
 
 export function mergeSection(settings: StoredMerge): Record<string, unknown> | undefined {
-  const projects = Object.entries(settings.projectLanes ?? {});
-  const section = {
-    ...defined({
-      order: settings.order,
-      main_moved: settings.mainMoved,
-      lanes: settings.lanes,
-      no_project: settings.noProject,
-      auto_approve_high_risk: settings.autoApproveHighRisk,
-      overlap_hold: settings.overlapHold === false ? false : undefined,
-      ci_fix_attempts: settings.ciFixAttempts,
-      parallel: settings.parallel,
-      conflict_prone_after:
-        settings.conflictProneAfter === DEFAULT_CONFLICT_PRONE_AFTER
-          ? undefined
-          : settings.conflictProneAfter,
-      conflict_prone_days:
-        settings.conflictProneDays === DEFAULT_CONFLICT_PRONE_DAYS
-          ? undefined
-          : settings.conflictProneDays,
-      comment_quiet_seconds: settings.commentQuietSeconds,
-      comment_max_wait_seconds: settings.commentMaxWaitSeconds,
-      review_wait_max_seconds: settings.reviewWaitMaxSeconds,
-    }),
-    ...(projects.length
-      ? { projects: Object.fromEntries(projects.map(([id, lane]) => [id, { lane }])) }
-      : {}),
-  };
+  const section = defined({
+    order: settings.order,
+    main_moved: settings.mainMoved,
+    lanes: settings.lanes,
+    no_project: settings.noProject,
+    auto_approve_high_risk: settings.autoApproveHighRisk,
+    overlap_hold: settings.overlapHold === false ? false : undefined,
+    ci_fix_attempts: settings.ciFixAttempts,
+    parallel: settings.parallel,
+    conflict_prone_after:
+      settings.conflictProneAfter === DEFAULT_CONFLICT_PRONE_AFTER
+        ? undefined
+        : settings.conflictProneAfter,
+    conflict_prone_days:
+      settings.conflictProneDays === DEFAULT_CONFLICT_PRONE_DAYS
+        ? undefined
+        : settings.conflictProneDays,
+    comment_quiet_seconds: settings.commentQuietSeconds,
+    comment_max_wait_seconds: settings.commentMaxWaitSeconds,
+    review_wait_max_seconds: settings.reviewWaitMaxSeconds,
+  });
   return Object.keys(section).length ? section : undefined;
 }
 
@@ -355,16 +314,6 @@ export function writeMergePolicy(
   current: StoredMerge,
   wait?: CommentWaitInput,
 ): Promise<void> {
-  if (policy.projects !== undefined) {
-    current = {
-      ...current,
-      projectLanes: Object.fromEntries(
-        Object.entries(policy.projects).flatMap(([id, value]) =>
-          value.lane === undefined ? [] : [[id, value.lane]],
-        ),
-      ),
-    };
-  }
   return saveSettingsSection(
     path,
     "merge",
@@ -372,7 +321,6 @@ export function writeMergePolicy(
       ...policy.default,
       ...(current.lanes === undefined ? {} : { lanes: current.lanes }),
       ...(current.noProject === undefined ? {} : { noProject: current.noProject }),
-      ...(current.projectLanes === undefined ? {} : { projectLanes: current.projectLanes }),
       ...(current.autoApproveHighRisk === undefined
         ? {}
         : { autoApproveHighRisk: current.autoApproveHighRisk }),

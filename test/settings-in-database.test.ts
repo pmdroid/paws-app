@@ -283,16 +283,9 @@ lane = "project"
       }),
       options,
     );
-  const initial = {
-    default: { order: "ci-green", mainMoved: "closeout" },
-    projects: { project: { lane: "project" } },
-  };
+  const initial = { default: { order: "ci-green", mainMoved: "closeout" } };
   const loaded = readMergeSettings(loadSettings(a.configPath));
-  expect(loaded).toMatchObject({
-    default: initial.default,
-    projectLanes: { project: "project" },
-    ciFixAttempts: 5,
-  });
+  expect(loaded).toMatchObject({ default: initial.default, ciFixAttempts: 5 });
   const read = await get();
   expect(read?.status).toBe(200);
   const view = await read!.json();
@@ -309,14 +302,12 @@ lane = "project"
 
   const saved = await put(body);
   expect(saved?.status).toBe(200);
-  expect(await saved!.json()).toMatchObject({ ...body, projects: initial.projects });
+  expect(await saved!.json()).toMatchObject(body);
   expect(await savedSettingsText(db)).not.toContain("repositories");
   const reopened = await instance(db);
   expect(readMergeSettings(loadSettings(reopened.configPath))).toMatchObject({
     ...body,
-    projectLanes: { project: "project" },
     ciFixAttempts: 5,
   });
-  expect((await put({ ...body, projects: {} }))?.status).toBe(200);
-  expect(await (await get())!.json()).toMatchObject({ ...body, projects: {} });
+  expect(await (await get())!.json()).not.toHaveProperty("projects");
 });
