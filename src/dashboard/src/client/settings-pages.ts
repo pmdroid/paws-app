@@ -118,8 +118,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "alerts",
     name: "Alerts",
-    description: "View active alerts and mute individual alert kinds.",
-    sections: ["Active", "Muted"],
+    description: "View active alerts.",
+    sections: ["Active"],
   },
   {
     id: "telemetry",

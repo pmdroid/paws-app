@@ -55,9 +55,21 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
     source: { variable: ENV_SETTINGS[role].agent },
     sources: environmentSources(env, role),
   });
+  // The reviewer fallback and helper come only from the environment; they are shown, never edited.
+  const environmentOnly = (role: "reviewerFallback" | "helper") => {
+    const profile = settings.defaults[role];
+    return profile
+      ? { [role]: { ...profile, source: { variable: ENV_SETTINGS[role].agent } } }
+      : {};
+  };
   return {
     ...settings,
-    defaults: { implementer: view("implementer"), reviewer: view("reviewer") },
+    defaults: {
+      implementer: view("implementer"),
+      reviewer: view("reviewer"),
+      ...environmentOnly("reviewerFallback"),
+      ...environmentOnly("helper"),
+    },
   };
 }
 

@@ -6,7 +6,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ...[
     "agents",
     "agent-updates",
-    "alerts",
     "brief",
     "brief/preview",
     "findings",

@@ -8,5 +8,10 @@ export {
   runningRevisionContains,
 } from "./deploy-lag";
 export type { DeployLagCheck } from "./deploy-lag";
-export { ALERTS_EXPORT_EVERY_MS, ALERTS_EXPORT_JOB, exportAlerts } from "./export";
+export {
+  ALERTS_EXPORT_EVERY_MS,
+  ALERTS_EXPORT_JOB,
+  exportAlerts,
+  readAlertExportWorkspaceId,
+} from "./export";
 export { ALERT_KINDS, alertKind } from "./kinds";

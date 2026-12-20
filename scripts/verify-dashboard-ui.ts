@@ -174,17 +174,11 @@ async function follow(page: Page, from: string, expected: string, text?: string)
 async function verifyAlerts() {
   for (const width of [1440, 390]) {
     const admin = await open(width, f.adminCookie);
-    await admin.route("**/api/settings/alerts", (route) =>
-      route.fulfill({
-        json: { muted: ["example"], kinds: [{ id: "example", label: "Example alert" }] },
-      }),
-    );
     await admin.route("**/api/workspaces/github-connect", (route) =>
       route.fulfill({ json: { status: "connected", canManage: true, repositoryCount: 1 } }),
     );
     await admin.goto(`${f.origin}/dashboard/workspace/alerts`);
     await expect(admin.getByRole("heading", { name: "Active", exact: true })).toBeVisible();
-    await expect(admin.getByRole("switch", { name: "Example alert" })).toBeChecked();
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await admin.screenshot({ path: join(out, `settings-alerts-${width}.png`) });
     await admin.context().close();

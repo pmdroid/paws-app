@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { InMemoryLogRecordExporter, type ReadableLogRecord } from "@opentelemetry/sdk-logs";
-import { exportAlerts, readAlerts } from "../src/alerts";
+import { exportAlerts, readAlertExportWorkspaceId } from "../src/alerts";
 import {
   deliveredAlertEventsSteps,
   exportedAlertsSteps,
@@ -9,6 +9,7 @@ import {
   insertMetricMinutesSteps,
   listOutboxSteps,
   pendingAlertEventsSteps,
+  updateSetting,
   type Db,
 } from "../src/db";
 import {
@@ -96,23 +97,24 @@ test("a new alert raises once, stays quiet while unchanged and clears once when 
   expect(await stored(db)).toEqual([]);
 });
 
-test("muted alerts stay visible and are marked delivered without sending to OTLP", async () => {
+test("the export ignores alert kinds muted in old saved settings and reads their workspace", async () => {
   const db = await store();
   const { handle, sent } = await telemetry();
   const hold = { repository: "paws/app", checkId: "rules", line: "broken", probeAt: NOW };
   await seed(db, (q) => q.orm.insert(q.t.closeoutCheckHold).values(hold));
-  const holdId = "closeout_check_hold:paws/app:rules";
+  expect(await readAlertExportWorkspaceId(db)).toBeUndefined();
+  await updateSetting(db, "settings.alerts", () =>
+    JSON.stringify({ muted: ["closeout_check_hold", "retired_kind"], workspaceId: "ws_1" }),
+  );
+  expect(await readAlertExportWorkspaceId(db)).toBe("ws_1");
+  await updateSetting(db, "settings.alerts", () => JSON.stringify({ muted: "not a list" }));
+  expect(await readAlertExportWorkspaceId(db)).toBeUndefined();
 
-  await exportAlerts(db, handle, NOW, ["closeout_check_hold"]);
+  await exportAlerts(db, handle, NOW);
 
-  expect(sent()).toEqual([]);
+  expect(sent()).toEqual([expect.stringContaining("closeout_check_hold:paws/app:rules")]);
   expect(await queued(db)).toEqual([]);
-  expect((await queued(db, "slack")).map(({ event, key }) => ({ event, key }))).toEqual([
-    { event: "paws.alert.raised", key: holdId },
-  ]);
-  expect((await readAlerts(db, NOW)).map(({ id }) => id)).toContain(holdId);
 });
-
 test("a restart with stored state emits nothing new", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");

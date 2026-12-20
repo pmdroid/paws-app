@@ -239,6 +239,7 @@ import {
   createDeployLagCheck,
   deployLagUnavailable,
   exportAlerts,
+  readAlertExportWorkspaceId,
   runningDeployIncludes,
 } from "./alerts";
 import { runInstallCli } from "./installer";
@@ -408,12 +409,7 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import {
-  activeAgentFleet,
-  activeRunnerReadiness,
-  linearWebhookSecret,
-  readAlertSettings,
-} from "./settings";
+import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -805,8 +801,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
+  // The upgrade drops saved reviewer fallback and helper defaults; journal what it dropped.
+  let ignoredDefaults: string | undefined;
   try {
-    await store.transaction((q) => convertConfigSettingsSteps(q, SETTINGS_CONVERSION));
+    await store.transaction((q) =>
+      convertConfigSettingsSteps(q, {
+        ...SETTINGS_CONVERSION,
+        upgrade: (sections) => {
+          ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
+          return SETTINGS_CONVERSION.upgrade(sections);
+        },
+      }),
+    );
   } catch (error) {
     await database.close();
     throw error;
@@ -831,7 +837,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     throw error;
   });
-  const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
   let refreshTelemetry: (() => Promise<void>) | undefined;
@@ -3078,8 +3083,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted, workspaceId } = await readAlertSettings(store);
-        await exportAlerts(store, telemetry, Date.now(), muted, {
+        const workspaceId = await readAlertExportWorkspaceId(store);
+        await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
           agents: resolveAgentProfiles(loadSettings(paths.home)),
         });
