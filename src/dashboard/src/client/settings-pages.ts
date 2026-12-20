@@ -156,6 +156,12 @@ export const WORKSPACE_PAGES = [
     sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
   },
   {
+    id: "debug",
+    name: "Debug",
+    description: "Diagnostic tools for workspace administrators.",
+    sections: ["Test an issue VM"],
+  },
+  {
     id: "runner-vms",
     name: "Runner VMs",
     description:
@@ -349,6 +355,8 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
+  if (page === "debug")
+    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="debug-settings" class="agent-settings"></div></div>`;
   if (page === "webhooks")
     return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="webhook-settings"></div></div>`;
   if (page === "overview")

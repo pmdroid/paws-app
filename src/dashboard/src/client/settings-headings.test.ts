@@ -7,6 +7,7 @@ import { createCloseoutSettings } from "./closeout-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
+import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
@@ -107,6 +108,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "telemetry-settings": createTelemetrySettings,
   "storage-disk-settings": createStorageDisk,
   "performance-settings": createPerformance,
+  "debug-settings": createDebugSettings,
   "issue-vm-settings": createIssueVmSettings,
   "closeout-settings": createCloseoutSettings,
   "runner-vm-keys": createRunnerVmKeys,

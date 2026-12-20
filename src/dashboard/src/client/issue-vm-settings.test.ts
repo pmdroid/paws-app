@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import {
   renderSettingsPage,
@@ -188,6 +189,15 @@ async function mount(admin = true) {
   createIssueVmSettings().mount(root, ENGINE);
   await settle();
   return root;
+}
+
+async function mountDebug(admin = true) {
+  setSettingsAdmin(admin);
+  window.document.body.innerHTML = renderSettingsPage("debug");
+  const root = window.document.querySelector<HTMLElement>("#debug-settings");
+  createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
+  await settle();
+  return window.document.body as unknown as HTMLElement;
 }
 
 function type(root: HTMLElement, selector: string, value: string) {
@@ -555,13 +565,22 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(own.querySelector("details")).toBeNull();
 });
 
-test("debug capability is hidden when disabled and is not queried for a member", async () => {
+test("Issue VMs never loads the Debug tool", async () => {
+  debug = () => Response.json({});
   const root = await mount();
   expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(calls.some((call) => call.path === DEBUG_PATH)).toBe(false);
+});
+
+test("debug capability is hidden when disabled and is not queried for a member", async () => {
+  const root = await mountDebug();
+  expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(root.textContent).toContain("diagnostics are not enabled");
   const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
   debug = () => Response.json({});
-  const memberRoot = await mount(false);
-  expect(memberRoot.querySelector("#issue-vm-debug")).toBeNull();
+  const memberRoot = await mountDebug(false);
+  expect(memberRoot.querySelector("#debug-settings")).toBeNull();
+  expect(settingsRedirect("/workspace/debug")).toBe("/settings/account");
   expect(calls.filter((call) => call.path === DEBUG_PATH)).toHaveLength(capabilityChecks);
 });
 
@@ -587,7 +606,7 @@ test("an admin checks and refreshes the real test issue status without starting 
         : {}),
     });
   };
-  const root = await mount();
+  const root = await mountDebug();
   const panel = () => root.querySelector("#issue-vm-debug")!;
   type(root, "#issue-vm-test-identifier", "bad");
   await submit(root, "[data-vm-debug]");
@@ -616,7 +635,7 @@ test("an admin checks and refreshes the real test issue status without starting 
 test("editing the identifier invalidates an older response and its links", async () => {
   const pending = Promise.withResolvers<Response>();
   debug = () => pending.promise;
-  const root = await mount();
+  const root = await mountDebug();
   type(root, "#issue-vm-test-identifier", "TEST-123");
   await submit(root, "[data-vm-debug]");
   const input = root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")!;
@@ -642,7 +661,7 @@ test("tracking errors and unsafe response links do not leave a misleading run li
       pawsUrl: "//example.test/dashboard/issues/TEST-123",
       delegated: true,
     });
-  const root = await mount();
+  const root = await mountDebug();
   const panel = () => root.querySelector("#issue-vm-debug")!;
   type(root, "#issue-vm-test-identifier", "TEST-123");
   await submit(root, "[data-vm-debug]");

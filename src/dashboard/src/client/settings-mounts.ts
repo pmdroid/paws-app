@@ -2,6 +2,7 @@ import { createAgentAccountSettings } from "./agent-account-settings";
 import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
 import { createCloseoutSettings } from "./closeout-settings";
+import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
@@ -39,6 +40,7 @@ export function createSettingsMounts(paint: () => void) {
   const issueVmSettings = createIssueVmSettings();
   const closeoutSettings = createCloseoutSettings();
   const runnerVmKeys = createRunnerVmKeys();
+  const debugSettings = createDebugSettings();
   const doctorChecks = createDoctorChecks();
   const timeLimitSettings = createTimeLimitSettings();
   const itemLimitSettings = createItemLimitSettings();
@@ -84,6 +86,7 @@ export function createSettingsMounts(paint: () => void) {
       if (storageDiskRoot) storageDisk.mount(storageDiskRoot, engine);
       const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");
       if (performanceRoot) performancePage.mount(performanceRoot, engine);
+      debugSettings.mount(document.querySelector<HTMLElement>("#debug-settings"), engine);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
       const closeoutRoot = document.querySelector<HTMLElement>("#closeout-settings");
