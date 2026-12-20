@@ -149,6 +149,7 @@ export {
 export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
 export {
   effectiveItemLimits,
+  itemLimitsOn,
   parseItemLimitSettings,
   readItemLimitSettings,
   writeItemLimits,

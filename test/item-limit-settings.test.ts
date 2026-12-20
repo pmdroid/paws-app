@@ -37,11 +37,16 @@ const put = (body: unknown) =>
     body: JSON.stringify(body),
   });
 
-test("an unset value is no limit", async () => {
+test("an unset value is no limit, and a repository's value alone turns nothing on", async () => {
   const response = await handleItemLimitSettingsRequest(new Request(url), options("member"));
   expect(await response!.json()).toEqual({ saved: {}, effective: { turns: 0, spendUsd: 0 } });
   expect(effectiveItemLimits({}, {})).toEqual({ turns: 0, spendUsd: 0 });
-  expect(effectiveItemLimits({}, { item_turns: 3 })).toEqual({ turns: 3, spendUsd: 0 });
+  expect(effectiveItemLimits({}, { item_turns: 3 })).toEqual({ turns: 0, spendUsd: 0 });
+  const turnsOnly = { item_limits: { turns: 20 } };
+  expect(effectiveItemLimits(turnsOnly, { item_turns: 3, item_spend_usd: 5 })).toEqual({
+    turns: 3,
+    spendUsd: 0,
+  });
 });
 
 test("an admin saves the workspace limits and paws.yaml still wins", async () => {

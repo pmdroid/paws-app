@@ -82,7 +82,7 @@ test("the page shows the saved values, No limit for an empty field and what each
     "Agent spend per issue, USD",
     "Paws asks before starting another agent turn",
     "Leave it empty or enter 0 for no limit.",
-    ".agents/paws.yaml wins for that repository",
+    "While a limit is on, a value in a repository's .agents/paws.yaml wins for that repository",
   ])
     expect(root.textContent).toContain(text);
 });

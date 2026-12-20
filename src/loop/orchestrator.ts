@@ -309,6 +309,7 @@ import {
   loadSettings,
   storedExperimental,
   effectiveItemLimits,
+  itemLimitsOn,
   mergeLaneKey,
   readMergeSettings,
   readQueueSettings,
@@ -4806,6 +4807,9 @@ export class Orchestrator {
     const split = readString(payload, "spendSplit");
     if (split && (await this.store.run((q) => spendSplitGrantedSteps(q, split)))) return null;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["item_limits"]));
+    // Only a limit the workspace turned on needs the repository's file, which can change its value.
+    const on = itemLimitsOn(settings);
+    if (turn ? !on.turns : !on.turns && !on.spendUsd) return null;
     if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return null;
     const repository = await this.repositoryForItem(item);
     if (!repository) return null;

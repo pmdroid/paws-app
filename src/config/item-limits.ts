@@ -29,15 +29,25 @@ export function storedItemLimits(sections: SettingSections): StoredItemLimits {
   };
 }
 
-/** A repository's value wins over the saved one; a limit neither sets is off (0). */
+/** Which limits the workspace turned on: a saved value above 0. */
+export function itemLimitsOn(sections: SettingSections): { turns: boolean; spendUsd: boolean } {
+  const saved = storedItemLimits(sections);
+  return { turns: (saved.turns ?? 0) > 0, spendUsd: (saved.spendUsd ?? 0) > 0 };
+}
+
+/**
+ * A limit applies only when the workspace saved one above 0; a repository's value then wins over
+ * the saved one. A limit that is off is 0.
+ */
 export function effectiveItemLimits(
   sections: SettingSections,
   repository?: RepositoryItemLimits | null,
 ): ItemLimits {
   const saved = storedItemLimits(sections);
+  const on = itemLimitsOn(sections);
   return {
-    turns: repository?.item_turns ?? saved.turns ?? 0,
-    spendUsd: repository?.item_spend_usd ?? saved.spendUsd ?? 0,
+    turns: on.turns ? (repository?.item_turns ?? saved.turns ?? 0) : 0,
+    spendUsd: on.spendUsd ? (repository?.item_spend_usd ?? saved.spendUsd ?? 0) : 0,
   };
 }
 
