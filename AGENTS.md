@@ -120,7 +120,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
-| `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
+| `src/storage-cleanup`                                    | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |

@@ -129,19 +129,16 @@ import {
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
   type TelemetrySettingsOptions,
-  handleStorageCleanupRequest,
   handleStorageUsageRequest,
   handleMetricsRequest,
   METRICS_STAGES_PATH,
   METRICS_PATH,
-  STORAGE_CLEANUP_PATH,
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   MEMBER_VM_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
-  type StorageCleanupSettingsOptions,
   type StorageUsageSettingsOptions,
   type SkillSettingsOptions,
   type VmProviderCheckService,
@@ -211,7 +208,6 @@ export type ServerOptions = {
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
   storageUsage?: StorageUsageSettingsOptions["usage"];
-  storageCleanup?: StorageCleanupSettingsOptions["cleanup"];
   telemetry?: TelemetrySettingsOptions["telemetry"];
   probeCollection?: (
     request: Request,
@@ -457,7 +453,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.costs ? { costs: options.costs } : {}),
           costExportStorage: options.costExportStorage,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
-          ...(options.storageCleanup ? { storageCleanup: options.storageCleanup } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.improvements ? { improvements: options.improvements } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
@@ -528,7 +523,6 @@ type Secrets = {
   runnerControl?: ServerOptions["runnerControl"];
   retros?: ServerOptions["retros"];
   storageUsage?: ServerOptions["storageUsage"];
-  storageCleanup?: ServerOptions["storageCleanup"];
   telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
   vmProviderChecks?: ServerOptions["vmProviderChecks"];
@@ -1007,15 +1001,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspace?.origin,
     );
-  if (path.startsWith(STORAGE_CLEANUP_PATH) && secrets.storageCleanup) {
-    const response = await handleStorageCleanupRequest(request, {
-      cleanup: secrets.storageCleanup,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role, actor: principal.userId }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    });
-    if (response) return response;
-  }
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });

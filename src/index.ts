@@ -459,11 +459,7 @@ import {
   telemetryHeader,
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
-import {
-  STORAGE_CLEANUP_JOB,
-  STORAGE_CLEANUP_TICK_MS,
-  createStorageCleanup,
-} from "./storage-cleanup";
+import { sweepTemporaryFiles } from "./storage-cleanup";
 import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import { createImprovementsHttp, improvementJobs } from "./improvements";
@@ -1687,12 +1683,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return telemetry.shutdown();
   };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
-  const storageCleanup = createStorageCleanup({
-    paths,
-    store,
-    removeCloseoutLog: (key) => removeEvidenceFile(store, closeoutLogs, key),
-    runners: async () => runner?.work,
-  });
   const runnerHostMetrics = createRunnerHostMetrics({ store });
   let latestRunner = { at: 0, version: Promise.resolve<string | null>(null) };
   const latestRunnerVersion = () => {
@@ -1749,9 +1739,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       runnerUrl: runnerConfig.url,
       retros: () => retroDispatcher?.fetch,
       storageReports: async (request, runnerId) =>
-        (await storageUsage.fetch(request, runnerId)) ??
-        (await storageCleanup.fetch(request, runnerId)) ??
-        runnerHostMetrics.fetch(request, runnerId),
+        (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
       observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
     });
@@ -2368,7 +2356,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
         nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
       },
-      storageCleanup,
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
@@ -2565,9 +2552,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
 
   storageUsage.start();
-  void storageCleanup
-    .sweep()
-    .catch((error: unknown) => journalCaught(error, "storage-cleanup.sweep", null));
+  void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
+    journalCaught(error, "storage-cleanup.sweep", null),
+  );
   const startedServer = [
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
@@ -3554,15 +3541,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           now: Date.now(),
         });
       }
-      created.jobs.register(STORAGE_CLEANUP_JOB, () => storageCleanup.tick());
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
-      });
-      await enqueueJobOnce(store, {
-        queue: STORAGE_CLEANUP_JOB,
-        jobKey: STORAGE_CLEANUP_JOB,
-        recurringEveryMs: STORAGE_CLEANUP_TICK_MS,
-        now: Date.now(),
       });
       created.jobs.register(RETRO_SCHEDULE_JOB, async () => {
         await retroScheduler.tick();

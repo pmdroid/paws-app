@@ -1,5 +1,4 @@
 import { api, type RouteEntry } from "./entry";
-import { SETTINGS_STORAGE_CLEANUP_ROUTES } from "./settings-storage-cleanup";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
   api("*", "/api/settings/*", "preserved", "src/settings"),
@@ -120,7 +119,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ).map(([method, path]) =>
     api(method, path, "canonical", "src/cost-export", { sample: path, member: 403 }),
   ),
-  ...SETTINGS_STORAGE_CLEANUP_ROUTES,
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
   }),
