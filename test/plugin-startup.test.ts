@@ -212,7 +212,8 @@ test("provider configuration, retired off switches and existing secret survive r
       const paws = await startPaws(env);
       try {
         const config = loadSettings(env.PAWS_HOME);
-        expect(config.vmSizes).toMatchObject({ provider: "boat", offProviders: ["exe-dev"] });
+        // The retired provider choice is dropped at startup; the off switches stay.
+        expect(config.vmSizes).toEqual({ offProviders: ["exe-dev"] });
         expect(config.issueVm).toMatchObject({ exeDevImage: true });
         expect(await doctor(paws.server)).toBeUndefined();
         const catalogue = await vmCatalogue(paws.server);
