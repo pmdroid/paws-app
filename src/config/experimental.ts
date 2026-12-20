@@ -48,7 +48,7 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
     linkedPullRequests: table[KEYS.linkedPullRequests] === true,
     moveStoredSessions: table[KEYS.moveStoredSessions] === true,
     mcpServers: table[KEYS.mcpServers] === true,
-    connections: (table[KEYS.connections] ?? table["slack_agent"]) === true,
+    connections: table[KEYS.connections] === true,
     pullRequestArtifacts: table[KEYS.pullRequestArtifacts] === true,
     itemSpendBudget: table[KEYS.itemSpendBudget] === true,
     agentTurnLimit: table[KEYS.agentTurnLimit] === true,
@@ -56,9 +56,7 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
 }
 
 function storedConnectionsRevision(sections: SettingSections): number {
-  const revision =
-    experimentalTable(sections)[CONNECTIONS_REVISION] ??
-    experimentalTable(sections)["slack_agent_revision"];
+  const revision = experimentalTable(sections)[CONNECTIONS_REVISION];
   return typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0
     ? revision
     : 0;

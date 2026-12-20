@@ -224,7 +224,7 @@ test("the Connections switch is off by default, gates its routes and work, and s
   expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
 });
 
-test("MCP tools follow their own switch, native connections need the Slack agent, custom MCP needs both", () => {
+test("MCP tools follow their own switch, native connections follow their own switch, custom MCP needs both", () => {
   const combinations = [false, true].flatMap((connections) =>
     [false, true].map((mcpServers) => ({
       connections,

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
   SETTINGS_CONVERSION,
+  connectionsRevisionCurrent,
+  readConnectionsGate,
   loadSettings,
   parseConfigToml,
   SETTINGS_SECTIONS,
@@ -153,6 +155,58 @@ test("an old single VM size converts to the provider it names, from a blob or a 
   expect(await convert(row)).toBe(false);
   expect(Object.keys(await rows(row))).toEqual(["settings.vm_sizes"]);
   expect(loadSettings(await open(row)).vmSizes).toBeUndefined();
+});
+
+test("startup migrates the legacy Connections switch and revision from a row or old blob", async () => {
+  for (const source of ["row", "blob"]) {
+    const db = await database();
+    const old = { slack_agent: true, slack_agent_revision: 7, mcp_servers: true };
+    if (source === "row")
+      await updateSetting(db, "settings.experimental", () => JSON.stringify(old), 1);
+    else
+      await updateSetting(
+        db,
+        CONFIG_SETTINGS_KEY,
+        () => "[experimental]\nslack_agent = true\nslack_agent_revision = 7\nmcp_servers = true\n",
+        1,
+      );
+    await convert(db);
+    const stored = await rows(db);
+    expect(JSON.parse(stored["settings.experimental"]!.value)).toEqual({
+      connections: true,
+      connections_revision: 7,
+      mcp_servers: true,
+    });
+    const home = await open(db);
+    expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 7 });
+    expect(await connectionsRevisionCurrent(home, 7)).toBe(true);
+    expect(await connectionsRevisionCurrent(home, 6)).toBe(false);
+    await convert(db);
+    expect(await rows(db)).toEqual(stored);
+  }
+});
+
+test("startup keeps an explicit Connections switch and revision over the old keys", async () => {
+  const db = await database();
+  await updateSetting(
+    db,
+    "settings.experimental",
+    () =>
+      JSON.stringify({
+        slack_agent: true,
+        slack_agent_revision: 7,
+        connections: false,
+        connections_revision: 12,
+      }),
+    1,
+  );
+  await convert(db);
+  expect(await readConnectionsGate(await open(db))).toEqual({ enabled: false, revision: 12 });
+  const stored = await rows(db);
+  expect(JSON.parse(stored["settings.experimental"]!.value)).toEqual({
+    connections: false,
+    connections_revision: 12,
+  });
 });
 
 test("startup without a blob writes nothing", async () => {

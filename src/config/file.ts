@@ -167,8 +167,20 @@ export function configSettingsSections(text: string): SettingSections {
 export const SETTINGS_CONVERSION = {
   names: SAVED_SETTINGS_SECTIONS,
   sectionsOf: configSettingsSections,
-  upgrade: upgradeSettingSections,
+  upgrade: (sections: SettingSections) =>
+    upgradeConnectionsSettings(upgradeSettingSections(sections)),
 };
+
+// Run before reading the settings snapshot, including on installs with pre-split settings.
+function upgradeConnectionsSettings(sections: SettingSections): SettingSections {
+  const experimental = sections["experimental"];
+  if (!isTable(experimental)) return sections;
+  const { slack_agent: oldSwitch, slack_agent_revision: oldRevision, ...current } = experimental;
+  if (oldSwitch === undefined && oldRevision === undefined) return sections;
+  if (oldSwitch !== undefined) current["connections"] ??= oldSwitch;
+  if (oldRevision !== undefined) current["connections_revision"] ??= oldRevision;
+  return { ...sections, experimental: current };
+}
 
 export type GitHubAccess = { agentRead?: boolean; mirrors?: boolean };
 
