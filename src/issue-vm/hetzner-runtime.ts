@@ -172,5 +172,5 @@ export function createHetznerIssueVmRuntime(
       },
     },
   });
-  return { driver, placement, size: config.size, configuredForPlacement: config.placement };
+  return { driver, placement, size: config.size };
 }

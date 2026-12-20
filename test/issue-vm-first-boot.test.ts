@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   enrollRunnerSteps,
-  hasIssueVmProviderResourcesSteps,
   issueVmByIdSteps,
   noteRunnerSeenSteps,
   recordRunnerHostStatusSteps,
@@ -176,7 +175,7 @@ test("disabled admission after restart does not strand a failed powered-off serv
     });
     const sweep = createIssueVmSweep(db, { drivers: { hetzner: driver }, now: () => NOW });
     const record = () => db.run((q) => issueVmByIdSteps(q, vmId));
-    const outstanding = () => db.run((q) => hasIssueVmProviderResourcesSteps(q, "hetzner"));
+    const outstanding = async () => (await record())?.deletedAt === null;
     await expect(outstanding()).resolves.toBe(true);
     await sweep();
     expect((await record())?.state).toBe("deleting");

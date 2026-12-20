@@ -98,7 +98,7 @@ export function createRunnerVmKeys() {
   let message = "";
   let failed = false;
 
-  const plugins = () => (status?.pluginsEnabled ? status.plugins : []);
+  const plugins = () => status?.plugins ?? [];
   const plugin = (id: string) => plugins().find((item) => item.id === id);
   const credential = (id: string) => (id === "tailscale" ? TAILSCALE : plugin(id)?.credential);
   const title = (id: string) => (id === "tailscale" ? "Tailscale" : (plugin(id)?.label ?? id));
@@ -249,15 +249,11 @@ export function createRunnerVmKeys() {
     const note = message
       ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>`
       : "";
-    const providers = status?.pluginsEnabled
-      ? plugins().length
-        ? `${summary()}<div class="card">${plugins()
-            .map(({ id }) => row(id))
-            .join("")}</div>`
-        : '<p class="muted">No VM provider plugins are available.</p>'
-      : '<p class="muted">VM provider plugins are off. Turn them on in <a href="' +
-        routeHref({ view: "workspace", page: "experimental" }) +
-        '">Workspace › Experimental</a>.</p>';
+    const providers = plugins().length
+      ? `${summary()}<div class="card">${plugins()
+          .map(({ id }) => row(id))
+          .join("")}</div>`
+      : '<p class="muted">No VM provider plugins are available.</p>';
     const body = status
       ? `${note}<section class="col" aria-labelledby="vm-providers-heading"><h2 id="vm-providers-heading">VM provider plugins</h2>${providers}</section><section class="col" aria-labelledby="vm-network-heading"><h2 id="vm-network-heading">Network</h2><div class="card">${row("tailscale")}</div></section>`
       : note || '<p class="muted">Loading VM provider plugins…</p>';

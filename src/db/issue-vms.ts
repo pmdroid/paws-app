@@ -965,19 +965,6 @@ export function* issueVmRunnersSteps(q: Q) {
   }));
 }
 
-/** Includes creating, failed and deleting VMs: lack of a runner is not proof of cleanup. */
-export function* hasIssueVmProviderResourcesSteps(q: Q, provider: IssueVmProvider) {
-  const { issueVm: v } = q.t;
-  const found = yield* q.one(
-    q.orm
-      .select({ id: v.id })
-      .from(v)
-      .where(and(eq(v.provider, provider), isNull(v.deletedAt)))
-      .limit(1),
-  );
-  return found != null;
-}
-
 export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(

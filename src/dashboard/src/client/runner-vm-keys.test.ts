@@ -273,9 +273,9 @@ test("only the registered plugin cards render; operator credentials are not edit
   expect(card("boat").querySelector("[data-connect-open]")).not.toBeNull();
 });
 
-test("the master flag hides cloud plugin controls without hiding network settings", async () => {
-  const { root, card } = await mount(none(), undefined, { enabled: false });
-  expect(root.textContent).toContain("VM provider plugins are off.");
+test("an empty catalogue has no cloud controls and keeps network settings visible", async () => {
+  const { root, card } = await mount(none(), undefined, { enabled: false, ids: [] });
+  expect(root.textContent).toContain("No VM provider plugins are available.");
   expect(root.querySelector('[data-vm-provider="boat"]')).toBeNull();
   expect(card("tailscale").querySelector("[data-connect-open]")).not.toBeNull();
 });

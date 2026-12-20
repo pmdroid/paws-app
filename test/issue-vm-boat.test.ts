@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { BOAT_PREPARE_COMMAND, createBoatVmPlugin } from "../src/plugins/builtins/boat";
 import {
-  BOAT_PREPARE_COMMAND,
   BoatIssueVmError,
   createBoatIssueVms,
   createStartQueue,
@@ -21,6 +21,7 @@ function setup(
   maxWaitMs?: number,
   requireInboundBeforeBootstrap = false,
   verifyInbound?: (name: string) => Promise<void>,
+  usePlugin = false,
 ) {
   let now = 1_000_000;
   const clock = {
@@ -41,9 +42,20 @@ function setup(
     clock,
     ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
   });
+  const plugin = usePlugin
+    ? createBoatVmPlugin(
+        {
+          ...boat,
+          listVms: async () => [],
+          verifyInboundPolicy: async () => {},
+        },
+        (error) => error instanceof ProvisioningError && error.code === "missing",
+      )
+    : undefined;
   const vms = createBoatIssueVms({
     boat: verifyInbound === undefined ? boat : { ...boat, verifyInbound },
     requireInboundBeforeBootstrap,
+    vmBootstrap: plugin?.adapter.bootstrap,
     bootstrap,
     queue,
     readToken: () => "boat_fake-key",
@@ -118,6 +130,32 @@ describe("boat issue VMs", () => {
     await expect(world.create("pas-1-vm")).rejects.toThrow("Firewall denied.");
     expect(world.bootstrap.calls).toEqual([]);
     expect(world.minted).toEqual([]);
+  });
+
+  test("the issue driver invokes the Boat plugin bootstrap with host-owned installer callbacks", async () => {
+    const world = setup({}, 10, undefined, true, undefined, true);
+    const stages: string[] = [];
+    const result = await world.vms.create({
+      name: "boat-plugin-issue",
+      key: "boat-plugin-issue-key",
+      snapshot: null,
+      size: SIZE,
+      mintToken: async () => "fixture",
+      reporter: { report: async (event) => void stages.push(event.stage) },
+    });
+    expect(result.runnerId).toBe("runner-boat-plugin-issue");
+    expect(stages).toContain("installing_runner");
+    expect(stages.at(-1)).toBe("waiting_for_runner");
+    expect(stages).not.toContain("ready");
+    expect(world.bootstrap.calls.map((call) => call.step)).toEqual([
+      "startInstall",
+      "installStatus",
+      "installStatus",
+      "stageToken",
+      "joinTailnet",
+      "enroll",
+      "startRunner",
+    ]);
   });
 
   test("an issue gets a VM from the snapshot, sleeps, wakes and is deleted", async () => {

@@ -12,7 +12,7 @@ Only workspace admins create, move, retry and delete runner VMs. An admin picks 
 
 Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pool list` and `pool adopt`, and save it on Settings › Runner VMs. exe.dev lists each subcommand on its own: `"pool"` does not allow `pool list`. Without `pool list` the Runners page cannot list pools and shows HTTP 403, and only team admins may `pool adopt`.
 
-Enable **Settings → Experimental → Plugin system** and restart Paws. Then open **Settings → Runner VMs** to connect an installed plugin. **Create VM** appears to workspace admins once the selected plugin is usable. Existing VMs can still be viewed and deleted when new creation is unavailable. The Prerequisites checks on Workspace › Integrations report exe.dev key health as `exe-dev`.
+Open **Settings → Runner VMs** to connect a built-in provider. The Experimental Plugins switch does not affect VM providers. **Create VM** appears to workspace admins once the selected plugin is usable. Existing VMs can still be viewed and deleted when new creation is unavailable. The Prerequisites checks on Workspace › Integrations report exe.dev key health as `exe-dev`.
 
 ## Choose the provider
 
@@ -69,16 +69,16 @@ A snapshot on the Boat plugin card under Settings › Runner VMs is optional. Se
 
 Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. The runner version is the one this Paws runs; a source checkout without one installs the release that https://github.com/pmdroid/paws-app/releases/latest redirects to. If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, or on a runner when no VM provider is usable. When the provider refuses to create the VM with HTTP 401, 402 or 403 (a bad key, an unpaid account or a missing permission), Paws holds that provider for the workspace for 30 minutes and raises the alert "A VM provider refused to create issue VMs" with the provider's message. While it is held, Paws creates no VMs with it, and items run on runners as they do with issue VMs off; after 30 minutes Paws tries once more. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks the cloud provider whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way. Creating the VM, installing packages, installing the runner and enrolling it share those 15 minutes, and none of them starts once the time is up or Paws has stopped.
 
-### Hetzner Cloud (experimental issue VMs)
+### Hetzner Cloud (operator-managed issue VMs)
 
 Hetzner is for short-lived **issue VMs**, not member VM pools. Operators configure it for a separate staging installation first; ordinary startup, repository YAML, and the connection UI cannot turn it on. No custom image or inbound SSH is required.
 
-- Enable the built-in plugin registry. Set `PAWS_HETZNER_ISSUE_VM` to the trusted JSON profile with `placement: false` initially. Include the exact stock Ubuntu `image`, `serverType`, `location`, `firewallId`, stable `installationId`, and provider `size` (`vcpus`, `memoryGb`, `diskGb`). Use a dedicated Hetzner project and a dedicated empty-rule Cloud Firewall. Do not attach a private Cloud Network.
+- Set `PAWS_HETZNER_ISSUE_VM` to the trusted JSON profile with `placement: false` initially. Include the exact stock Ubuntu `image`, `serverType`, `location`, `firewallId`, stable `installationId`, and provider `size` (`vcpus`, `memoryGb`, `diskGb`). Use a dedicated Hetzner project and a dedicated empty-rule Cloud Firewall. Do not attach a private Cloud Network.
 - Pin `runnerVersion` and the release package digests in `runnerSha256` by architecture. Provide the public HTTPS enrollment `controlPlaneUrl`, HTTPS runner `runnerApiUrl`, and local `serverCaFile` for the runner CA. Place the dedicated provider token in `$PAWS_HOME/secrets/hetzner-token` as a private secret file. These values are operator settings, never repository input.
 - Provide an unexpired `quote` for the exact profile: `currency: "USD"`, `location`, `serverType`, tax-inclusive `serverHourlyUsdMicros` and `primaryIpv4HourlyUsdMicros`, `hourlyCeilingUsdMicros`, and `expiresAt` as Unix milliseconds. The reservation is a conservative estimate for known server and IP charges, not an invoice or provider-side spending cap. Paws permits only one unresolved allocation per installation.
 - Verify the standalone provider lifecycle and a disposable end-to-end runner check-in before using `placement: true` outside staging. The scheduler prefers eligible self-hosted VMs, exe.dev, and Boat; for a Hetzner canary, keep those out of the staging placement pool. The canary only accepts work that fits the approved size and does not require extra repository packages. Paws verifies the firewall and owned addresses before boot. Stock Ubuntu cloud-init sets up the pinned runner with short-lived enrollment; provider power-on alone is not runner readiness. Hetzner VMs are retired by verified deletion, not suspended for reuse.
 
-For rollback, set `placement: false` and restart while **keeping the plugin, project token, and installation ID**. This closes admission but lets Paws reconcile and retire owned VMs. Disable the master plugin switch only after there are no tracked resources or open allocations. Unknown create outcomes keep the allocation open until the exact server and billed IPs can be verified; an empty list alone is not proof that an uncertain request never created a server.
+For rollback, set `placement: false` and restart while **keeping the provider profile, project token, and installation ID**. This closes admission but lets Paws reconcile and retire owned VMs. Remove the provider configuration only after there are no tracked resources or open allocations. Unknown create outcomes keep the allocation open until the exact server and billed IPs can be verified; an empty list alone is not proof that an uncertain request never created a server.
 
 ## Paws reachable only on Tailscale
 
@@ -118,3 +118,34 @@ The auth key never appears on a command line. The VM makes a fresh RSA key in it
 Without a saved Tailscale auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` ends in `.ts.net` and the key is missing, Create VM refuses before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
 
 If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve <host>` usually means MagicDNS is off for the tailnet. `<url> did not answer` usually means the ACL does not let `tag:paws-runner` reach port 8787.
+
+### Hetzner Cloud adapter smoke
+
+This smoke uses the Hetzner plugin without starting Paws. It tests the provider's firewall, create, shutdown, wake and cleanup, not installation or runner enrollment. The default is a dry run with no API requests.
+
+```sh
+bun --no-env-file scripts/verify-vm-provider-hetzner.ts
+PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
+  bun --no-env-file scripts/verify-vm-provider-hetzner.ts --live \
+  --firewall-id YOUR_FIREWALL_ID --max-monthly-eur YOUR_APPROVED_LIMIT
+```
+
+Set `PAWS_VM_SMOKE_HETZNER_TOKEN` locally with a read/write token from a dedicated disposable project with no servers or primary IPs. Don't run this concurrently or use a production project. Create an empty-rule Cloud Firewall in that project and supply its numeric ID. The smoke uses one CX23 with Ubuntu 24.04 in Falkenstein, no private network, and no guest workloads or secrets. It checks the current gross monthly server and IP list prices against your EUR limit before creating anything. This is a price check, not a provider-side billing cap; abandoned resources keep accruing charges.
+
+Keep the recovery name printed before create. If cleanup is unverified or the process is interrupted, check that exact server name and its `paws-installation` label in the dedicated project, and check the printed primary IP IDs or the project's IP inventory. Clean up only resources from this run. A successful receipt verifies both IP IDs and the server are gone. Run `bun test test/vm-provider-hetzner-smoke.test.ts` to verify the command without a token or spend.
+
+### Boat adapter smoke
+
+The Boat smoke uses one `small` sandbox outside Paws, checks its managed inbound policy after create and resume, runs a fixed guest command, and verifies the exact sandbox is gone.
+
+```sh
+bun --no-env-file scripts/verify-vm-provider-boat.ts  # dry run, no API requests
+PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
+  PAWS_VM_SMOKE_BOAT_WALLET=dedicated-no-auto-top-up \
+  bun --no-env-file scripts/verify-vm-provider-boat.ts --live \
+  --org YOUR_TEAM_ID --hourly-usd CURRENT_SMALL_RATE --max-usd YOUR_APPROVED_LIMIT
+```
+
+Set `PAWS_VM_SMOKE_BOAT_TOKEN` locally to a narrowly scoped token for an empty, disposable organization wallet. Verify auto top-up is off, and enter the current hourly USD rate for [Boat's small size](https://docs.boat.dev/pricing). Ensure the test organization's default environment has no repository or setup scripts; the smoke requests no environment secrets. The policy gives each of the two starts a 600-second auto-stop and checks their estimated compute cost against your limit before create. The estimate is not a provider-side spending cap and does not cover an existing plan fee, future rate changes or a failed cleanup.
+
+Keep the organization, sandbox name and label printed before create. If the process is interrupted or reports unverified cleanup, use those exact identifiers in the same organization; do not rerun create or use a broad prefix to clean up. Run `bun test test/vm-provider-boat-smoke.test.ts` to verify the command without a token or spend.

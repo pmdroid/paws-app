@@ -118,7 +118,7 @@ export function createExperimentalSettings() {
           {
             id: "plugin-system",
             label: "Plugin system",
-            hint: "Off by default. Enables the built-in plugin registry after restarting Paws. To turn it off, stop new VMs in Runner VMs and finish cleaning up existing VMs first.",
+            hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers are always available in Runner VMs.",
             on: flags.pluginSystem === true,
             save: flag("pluginSystem", "Plugin system"),
           },
