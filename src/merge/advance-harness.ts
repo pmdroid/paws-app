@@ -49,7 +49,6 @@ import type { RiskApproval } from "./mergeable";
 import { returnQueuedConflicts } from "./queue-conflicts";
 import type { MergeAsk } from "./returns";
 import type { MergeStep } from "./step";
-import { forgetBaseQueues } from "./base-queue";
 
 const exec = promisify(execFile);
 
@@ -125,8 +124,6 @@ export async function mergeHarnessPg(
 }
 
 async function harness(store: Db, options: HarnessOptions, close: () => Promise<void>) {
-  // A pooled test database reuses its store, so drop merge-queue answers an earlier test cached.
-  forgetBaseQueues(store);
   const root = await mkdtemp(path.join(tmpdir(), "paws-advance-"));
   const bare = path.join(root, "origin.git");
   const mirror = options.mirror ? path.join(root, "repos", "acme", "app.git") : undefined;

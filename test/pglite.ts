@@ -593,7 +593,8 @@ async function resetPooled(
     (text) => pooled.pg.$client.unsafe(text),
     async (text) => (await pooled.pg.$client.unsafe(text)) as Record<string, unknown>[],
   );
-  if (result.ok) return pooled;
+  // A fresh store, so nothing a module cached per store (such as merge queue answers) carries over.
+  if (result.ok) return { ...pooled, store: postgresDb(pooled.pg) };
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
   const source = await migratedServerTemplate(base);

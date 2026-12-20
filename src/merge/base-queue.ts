@@ -10,11 +10,6 @@ type Answer = { found: boolean; at: number };
 
 const answers = new WeakMap<Db, Map<string, Answer>>();
 
-/** Forgets every cached answer for `store`, as a fresh process would. */
-export function forgetBaseQueues(store: Db): void {
-  answers.delete(store);
-}
-
 function cacheFor(store: Db): Map<string, Answer> {
   let cache = answers.get(store);
   if (!cache) {
