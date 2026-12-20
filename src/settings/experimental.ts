@@ -25,7 +25,6 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   prLabelTool: "the pull request label tool",
   linkedPullRequests: "linked pull requests",
   moveStoredSessions: "moving stored sessions to a free runner",
-  mcpServers: "MCP servers",
   connections: "Connections",
   pullRequestArtifacts: "pull request artifacts",
   itemSpendBudget: "the item spend budget",

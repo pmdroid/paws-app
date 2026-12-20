@@ -6,7 +6,6 @@ import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
-import { createMcpServerSettings } from "./mcp-server-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
@@ -43,7 +42,6 @@ export function createSettingsMounts(paint: () => void) {
   const queueSettings = createQueueSettings(() => settings.stale());
   const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
-  const mcpServerSettings = createMcpServerSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
@@ -69,8 +67,6 @@ export function createSettingsMounts(paint: () => void) {
       if (splitRoot) splitSettings.mount(splitRoot, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
-      const mcpRoot = document.querySelector<HTMLElement>("#mcp-server-settings");
-      if (mcpRoot) mcpServerSettings.mount(mcpRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");

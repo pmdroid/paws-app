@@ -253,7 +253,6 @@ import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } fr
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
-import { mcpHostTools, type McpConnection } from "../mcp-servers";
 import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
@@ -1240,8 +1239,6 @@ export type OrchestratorOptions = {
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
   journal?: (line: string) => void;
-  /** How MCP server calls reach the network. Tests pass a fake server's fetch. */
-  mcpConnection?: McpConnection;
   connectionTools?: ConnectionTools;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
   /**
@@ -5510,10 +5507,13 @@ export class Orchestrator {
             prompt,
           });
       const hostTools = projectPlan
-        ? joinWithinLimits(undefined, await this.mcpTools(item, run.id, "planning"), (names) =>
-            (this.options.journal ?? journal)(
-              `mcp.dropped item=${item.id} run=${run.id} tools=${names.join(",")} reason=host tool limits`,
-            ),
+        ? joinWithinLimits(
+            undefined,
+            await this.taskConnectionTools(item, run.id, "planning"),
+            (names) =>
+              (this.options.journal ?? journal)(
+                `connection_tools.dropped item=${item.id} run=${run.id} tools=${names.join(",")} reason=host tool limits`,
+              ),
           )
         : undefined;
       const turn = async (text: string, comments: LinearCommentBrief | null) => {
@@ -16276,10 +16276,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     const hostTools = joinWithinLimits(
       pawsTools,
-      working ? await this.mcpTools(item, input.runId, "code", pawsTools) : undefined,
+      working ? await this.taskConnectionTools(item, input.runId, "code", pawsTools) : undefined,
       (names) =>
         (this.options.journal ?? journal)(
-          `mcp.dropped item=${item.id} run=${input.runId} tools=${names.join(",")} reason=host tool limits`,
+          `connection_tools.dropped item=${item.id} run=${input.runId} tools=${names.join(",")} reason=host tool limits`,
         ),
     );
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
@@ -16344,44 +16344,26 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /** Code turns get the allowlisted MCP tools; callers pass "planning" only for project plan turns. */
-  private async mcpTools(
+  private async taskConnectionTools(
     item: WorkItemRecord,
     runId: string,
     surface: "code" | "planning",
     own?: HostTools,
   ): Promise<HostTools | undefined> {
+    if (this.options.connectionTools === undefined) return undefined;
     if (surface === "code") {
       const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
       if (mode !== null && mode !== "code") return undefined;
     }
-    const workspaceId = await this.store.run((q) =>
-      delegationWorkspaceIdSteps(q, item.delegationId),
-    );
-    const tools = await mcpHostTools({
-      workspaceId: workspaceId ?? "",
-      surface,
-      home: this.options.pawsRoot,
-      store: this.store,
-      ...this.options.mcpConnection,
-    });
-    const legacy: HostTools = {
-      definitions: tools.definitions.map((tool) => ({
-        ...tool,
-        inputSchema: tool.inputSchema as Record<string, unknown>,
-      })),
-      call: tools.call,
-    };
-    const connections = await connectionToolsFor({
+    return connectionToolsFor({
       tools: this.options.connectionTools,
       store: this.store,
       itemId: item.id,
       runId,
       surface,
-      taken: [...(own?.definitions ?? []), ...legacy.definitions].map((tool) => tool.name),
+      taken: (own?.definitions ?? []).map((tool) => tool.name),
       now: () => this.now(),
     });
-    return joinHostTools(legacy, connections) ?? legacy;
   }
 
   private async labelTools(

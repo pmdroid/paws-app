@@ -28,7 +28,6 @@ export default [
   "credentials",
   "runner-protocol",
   "metrics",
-  "mcp-servers",
   "run-files",
   "tool-grants",
   "tool-registry",

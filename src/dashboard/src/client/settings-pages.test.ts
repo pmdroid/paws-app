@@ -12,7 +12,6 @@ import {
   searchSettings,
   ownSettingsPages,
   workspacePages,
-  setExperimentShown,
   setSettingsAdmin,
   settingsQuery,
   settingsRedirect,
@@ -73,12 +72,8 @@ test("settings search matches page names, descriptions and control labels withou
   ]);
   expect(searchSettings("tailnet").map((match) => match.id)).toEqual(["runner-vms"]);
   expect(searchSettings("no such control")).toEqual([]);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
-  expect(searchSettings("allowed tools")).toEqual([]);
-  setExperimentShown("mcpServers", true);
   expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length);
-  expect(searchSettings("allowed tools").map((match) => match.id)).toEqual(["mcp-servers"]);
-  setExperimentShown("mcpServers", false);
+  expect(searchSettings("allowed tools")).toEqual([]);
   setSettingsAdmin(false);
   expect(searchSettings("lane")).toEqual([]);
   expect(searchSettings("setup token").map((match) => match.id)).toEqual(["agent-accounts"]);

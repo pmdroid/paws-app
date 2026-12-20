@@ -46,14 +46,6 @@ export {
   handleTelemetrySettingsRequest,
 } from "./telemetry";
 export type { TelemetrySettingsOptions } from "./telemetry";
-export { MCP_SERVERS_SETTINGS_PATH, handleMcpServersSettingsRequest } from "./mcp-servers";
-export type { McpServersSettingsOptions } from "./mcp-servers";
-export {
-  handleDatadogSettingsRequest,
-  handleMcpOrDatadogSettingsRequest,
-  isMcpSettingsPath,
-} from "./datadog";
-export { datadogFederatedSearch, forgetDatadogTokens } from "./datadog-federation";
 export {
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,

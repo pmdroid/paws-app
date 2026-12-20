@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
-  connectionSwitches,
   experimentalSettings,
   parseExperimentalSettings,
   readConnectionsGate,
   connectionsRevisionCurrent,
   storedExperimental,
   useSettingsStore,
+  writeExperimentalSettings,
 } from "../src/config";
 import {
   handleExperimentalSettingsRequest,
@@ -17,7 +17,7 @@ import {
 } from "../src/settings";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { sectionSettings } from "./saved-settings";
+import { savedSettingsText, seedSettings, sectionSettings } from "./saved-settings";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -62,7 +62,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    mcpServers: false,
     connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
@@ -77,7 +76,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    mcpServers: false,
     connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
@@ -90,7 +88,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    mcpServers: false,
     connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
@@ -137,7 +134,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: true,
-    mcpServers: false,
     connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
@@ -194,13 +190,12 @@ test("the Connections switch is off by default, gates its routes and work, and s
   const on = await call({ connections: true }, "admin");
   expect(((await on.json()) as { connections: boolean }).connections).toBe(true);
   expect(audits).toEqual(["settings.experimental: Set Connections (experimental) from off to on"]);
-  expect(experimentalSettings(home)).toMatchObject({ connections: true, mcpServers: false });
+  expect(experimentalSettings(home)).toMatchObject({ connections: true });
   expect(await connectionsRouteClosed(home)).toBeNull();
   const started = await readConnectionsGate(home);
   expect(started).toEqual({ enabled: true, revision: 1 });
   expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
 
-  await call({ mcpServers: true }, "admin");
   expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
 
   expect(experimentalSettings(other).connections).toBe(false);
@@ -213,55 +208,14 @@ test("the Connections switch is off by default, gates its routes and work, and s
   await call({ connections: true }, "admin");
   expect(await connectionsRevisionCurrent(home, started.revision)).toBe(false);
   expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
-  expect(experimentalSettings(home).mcpServers).toBe(true);
   expect(audits.at(-1)).toBe(
     "settings.experimental: Set Connections (experimental) from off to on",
   );
 
   settings.release();
   settings = await useSettingsStore(home, sectionSettings(db));
-  expect(experimentalSettings(home)).toMatchObject({ connections: true, mcpServers: true });
+  expect(experimentalSettings(home)).toMatchObject({ connections: true });
   expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
-});
-
-test("MCP tools follow their own switch, native connections need the Slack agent, custom MCP needs both", () => {
-  const combinations = [false, true].flatMap((connections) =>
-    [false, true].map((mcpServers) => ({
-      connections,
-      mcpServers,
-      ...connectionSwitches({ connections, mcpServers }),
-    })),
-  );
-  expect(combinations).toEqual([
-    {
-      connections: false,
-      mcpServers: false,
-      mcpTools: false,
-      nativeConnections: false,
-      customMcpConnections: false,
-    },
-    {
-      connections: false,
-      mcpServers: true,
-      mcpTools: true,
-      nativeConnections: false,
-      customMcpConnections: false,
-    },
-    {
-      connections: true,
-      mcpServers: false,
-      mcpTools: false,
-      nativeConnections: true,
-      customMcpConnections: false,
-    },
-    {
-      connections: true,
-      mcpServers: true,
-      mcpTools: true,
-      nativeConnections: true,
-      customMcpConnections: true,
-    },
-  ]);
 });
 
 test("the pull request artifacts switch is off unless stored as true, and the route saves and audits it", async () => {
@@ -334,7 +288,7 @@ test("the item spend budget and agent turn limit switches are off unless stored 
   ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, connections, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, connections, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
     );
 
   const home = tempHome();
@@ -390,4 +344,20 @@ test("the item spend budget and agent turn limit switches are off unless stored 
     "settings.experimental: Set the item spend budget (experimental) from on to off",
     "settings.experimental: Set the agent turn limit (experimental) from on to off",
   ]);
+});
+
+test("retired MCP setting is ignored, preserved for rollback, and cannot be enabled by API", async () => {
+  const home = tempHome();
+  const { db, close } = await tempStore();
+  await seedSettings(db, "[experimental]\nmcp_servers = true\n");
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  cleanups.push(close, () => {
+    settings.release();
+    rmSync(home, { recursive: true, force: true });
+  });
+  expect(experimentalSettings(home)).not.toHaveProperty("mcpServers");
+  expect(() => parseExperimentalSettings({ mcpServers: true })).toThrow();
+  await writeExperimentalSettings(home, { connections: true });
+  expect(experimentalSettings(home).connections).toBe(true);
+  expect(await savedSettingsText(db)).toContain("mcp_servers = true");
 });
