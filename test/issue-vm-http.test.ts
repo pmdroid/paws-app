@@ -46,7 +46,12 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
               createdAt: now,
               operation: "create",
               generation: 1,
-              providerProgress: { generation: 1, operation: "create", stage: "booting", at: now },
+              providerProgress: {
+                generation: 1,
+                operation: "create" as const,
+                stage: "booting",
+                at: now,
+              },
             },
             ...[
               { id: "deleted", state: "deleted", stateAt: now },

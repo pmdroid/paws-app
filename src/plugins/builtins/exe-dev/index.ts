@@ -6,6 +6,7 @@ import {
   type VmAdapter,
   type VmCreateSpec,
   type VmExecResult,
+  type VmLifecycleReporter,
   type VmRunnerBootstrap,
 } from "../../api";
 
@@ -54,7 +55,7 @@ export function createExeDevVmPlugin(
   }
 
   const adapter = {
-    async create(name, { runnerImage, ...size }, operationId, reporter) {
+    async create(name, { runnerImage, ...size }, operationId, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "allocating" });
       const vm = await client.createVm(name, size, {
         key: operationId,
@@ -65,15 +66,15 @@ export function createExeDevVmPlugin(
     async status(name) {
       return (await inspect(name))?.state ?? "missing";
     },
-    async delete(name, reporter) {
+    async delete(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "removing" });
       return client.deleteVm(name);
     },
-    async sleep(name, reporter) {
+    async sleep(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "sleeping" });
       await client.pauseVm(name);
     },
-    async wake(name, reporter) {
+    async wake(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "waking" });
       await client.resumeVm(name);
     },
