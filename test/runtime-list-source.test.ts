@@ -17,6 +17,7 @@ import {
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
+import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";
 import { tempStore } from "./pglite";
 
@@ -75,6 +76,8 @@ async function runtimesFor(
     pawsRoot: fixture.pawsRoot,
     tracker: createFakeTracker(),
     repositories: [fixture.repository],
+    // Reading .agents/paws.yaml refreshes the mirror; these tests pin the mirror as it was.
+    readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),
     ...(options.remote
       ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
       : {}),

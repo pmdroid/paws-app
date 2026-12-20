@@ -2,26 +2,19 @@ import { CI_FIX_ATTEMPTS_NOT_SAVED, ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import {
-  DEFAULT_COMMENT_WAIT,
   DEFAULT_CONFLICT_PRONE_AFTER,
   DEFAULT_CONFLICT_PRONE_DAYS,
   loadSettings,
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
   MAX_MERGE_PARALLEL,
-  MERGE_NO_PROJECT,
-  parseCommentWait,
-  parseMergeLanes,
   parseMergePolicy,
   readMergeSettings,
   loadDeploymentDefaults,
   readSettingsDefaults,
   storedMerge,
   writeMergePolicy,
-  type CommentWait,
   type MergeChoice,
-  type MergeLaneSplit,
-  type MergeNoProject,
   type MergePolicy,
   type MergeSettings,
   type StoredMerge,
@@ -118,12 +111,9 @@ export async function handleMergeSettingsRequest(
       ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
-      lanes: policy.lanes,
-      noProject: policy.noProject,
       parallel: policy.parallel,
       conflictProneAfter: policy.conflictProneAfter,
       conflictProneDays: policy.conflictProneDays,
-      commentWait: policy.commentWait,
       ...(options.riskGate ? { riskGate: options.riskGate } : {}),
       ...(options.upToDateRules ? await upToDateRuleView(options.upToDateRules) : {}),
       ...(options.hotFiles
@@ -152,11 +142,8 @@ export async function handleMergeSettingsRequest(
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
   let policy: MergePolicy;
-  let commentWait: CommentWait | undefined;
   let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
-  let lanes: MergeLaneSplit[] | undefined;
-  let noProject: MergeNoProject | undefined;
   let parallel: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
   let session: Partial<Record<keyof SessionDoneSettings, unknown>> | undefined;
@@ -189,21 +176,10 @@ export async function handleMergeSettingsRequest(
         conflictProne[field] = count;
         body = rest;
       }
-    if (isRecord(body) && "lanes" in body) {
-      const { lanes: splits, ...rest } = body;
-      lanes = parseMergeLanes(splits);
-      body = rest;
-    }
-    if (isRecord(body) && "noProject" in body) {
-      const { noProject: choice, ...rest } = body;
-      if (!MERGE_NO_PROJECT.includes(choice as MergeNoProject))
-        throw new Error(`noProject must be ${MERGE_NO_PROJECT.join(" or ")}`);
-      noProject = choice as MergeNoProject;
-      body = rest;
-    }
-    if (isRecord(body) && "commentWait" in body) {
-      const { commentWait: wait, ...rest } = body;
-      commentWait = parseCommentWait(wait);
+    // Retired: lanes split by project and person, an item without a project merges on its own,
+    // and the comment wait is a repository's `.agents/paws.yaml`. An older dashboard still sends them.
+    if (isRecord(body)) {
+      const { lanes: _lanes, noProject: _noProject, commentWait: _commentWait, ...rest } = body;
       body = rest;
     }
     if (isRecord(body) && "autoApproveHighRisk" in body) {
@@ -255,20 +231,13 @@ export async function handleMergeSettingsRequest(
       400,
     );
   try {
-    await writeMergePolicy(
-      options.home,
-      policy,
-      {
-        ...current,
-        ...(autoApproveHighRisk === undefined ? {} : { autoApproveHighRisk }),
-        ...(overlapHold === undefined ? {} : { overlapHold }),
-        ...(lanes === undefined ? {} : { lanes }),
-        ...(noProject === undefined ? {} : { noProject }),
-        ...(parallel === undefined ? {} : { parallel }),
-        ...conflictProne,
-      },
-      commentWait,
-    );
+    await writeMergePolicy(options.home, policy, {
+      ...current,
+      ...(autoApproveHighRisk === undefined ? {} : { autoApproveHighRisk }),
+      ...(overlapHold === undefined ? {} : { overlapHold }),
+      ...(parallel === undefined ? {} : { parallel }),
+      ...conflictProne,
+    });
   } catch (caughtError6) {
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
     return json({ error: "Merging settings could not be saved" }, 503);
@@ -294,16 +263,6 @@ export async function handleMergeSettingsRequest(
   }
   for (const change of mergeChanges(before, policy))
     await options.audit?.("settings.merging", change);
-  if (lanes !== undefined && lanes.join() !== before?.lanes.join())
-    await options.audit?.(
-      "settings.merging",
-      `Merge lanes split by: ${before?.lanes.join(", ") || "repository"} → ${lanes.join(", ") || "repository"}`,
-    );
-  if (noProject !== undefined && noProject !== before?.noProject)
-    await options.audit?.(
-      "settings.merging",
-      `Issues without a project merge: ${before?.noProject ?? "own"} → ${noProject}`,
-    );
   if (parallel !== undefined && parallel !== (before?.parallel ?? 1))
     await options.audit?.(
       "settings.merging",
@@ -340,16 +299,6 @@ export async function handleMergeSettingsRequest(
       "settings.merging",
       `Hold work that changes conflict-prone files: ${overlapHold ? "on" : "off"}`,
     );
-  const waitBefore = before?.commentWait ?? DEFAULT_COMMENT_WAIT;
-  const waitAfter: CommentWait = { ...waitBefore, ...commentWait };
-  if (
-    waitAfter.quietSeconds !== waitBefore.quietSeconds ||
-    waitAfter.maxWaitSeconds !== waitBefore.maxWaitSeconds
-  )
-    await options.audit?.(
-      "settings.merging",
-      `Pull request comment wait: ${waitBefore.quietSeconds}s quiet, ${waitBefore.maxWaitSeconds}s at most → ${waitAfter.quietSeconds}s quiet, ${waitAfter.maxWaitSeconds}s at most`,
-    );
   let after: MergeSettings | null = null;
   try {
     after = readMergeSettings(loadSettings(options.home));
@@ -362,13 +311,10 @@ export async function handleMergeSettingsRequest(
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
-    lanes: after?.lanes ?? lanes,
-    noProject: after?.noProject ?? noProject,
     parallel: after?.parallel ?? parallel,
     conflictProneAfter:
       after?.conflictProneAfter ?? conflictProne.conflictProneAfter ?? afterBefore,
     conflictProneDays: after?.conflictProneDays ?? conflictProne.conflictProneDays ?? daysBefore,
-    commentWait: waitAfter,
   });
 }
 

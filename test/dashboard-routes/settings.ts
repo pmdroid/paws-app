@@ -11,7 +11,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "findings",
     "hooks",
     "issue-vm",
-    "splits",
     "planning",
     "experimental",
     "linear-session",

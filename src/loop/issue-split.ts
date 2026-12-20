@@ -1,4 +1,4 @@
-import { splitSettings, type SplitSettings } from "../config";
+import type { SplitSettings } from "../repository-config";
 import {
   checkSubIssueSections,
   renderSubIssue,
@@ -16,7 +16,6 @@ import {
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
   markRunSteps,
-  readSettingSectionsSteps,
   splitPartOfIssueSteps,
   unfiledAutoSplitSteps,
   type Db,
@@ -100,10 +99,6 @@ function definition(settings: SplitSettings) {
   };
 }
 
-function* settingsSteps(q: Q): Steps<SplitSettings> {
-  return splitSettings((yield* readSettingSectionsSteps(q, ["splits"]))["splits"]);
-}
-
 export async function isSubIssue(
   store: Db,
   tracker: TrackerAdapter | null,
@@ -121,8 +116,9 @@ export async function splitLimit(
   store: Db,
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
+  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
+  settings: SplitSettings,
 ): Promise<number> {
-  const settings = await store.run(settingsSteps);
   return tracker?.createSubIssues && settings.enabled && !(await isSubIssue(store, tracker, item))
     ? settings.maxSubIssues
     : 0;
@@ -172,15 +168,16 @@ export type SplitToolsInput = {
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
+  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
+  settings: SplitSettings;
   now: () => number;
   onProposed: (runId: string) => void;
 };
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
-  const { store, tracker, item, runId } = input;
+  const { store, tracker, item, runId, settings } = input;
   const sessionId = item.sessionKey;
   if (!tracker?.createSubIssues || sessionId === null) return undefined;
-  const settings = await store.run(settingsSteps);
   if (!settings.enabled) return undefined;
   let proposed = false;
   const propose = async (args: Record<string, unknown>): Promise<string> => {
@@ -193,9 +190,8 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       if (current?.state !== "running" || current.currentRunId !== runId)
         throw new Error("This turn is no longer current.");
       const workspaceId = (yield* delegatorSteps(q, current))?.workspaceId ?? null;
-      const fresh = yield* settingsSteps(q);
       const automatic =
-        (yield* approvedSplitCountSteps(q, workspaceId)) >= fresh.approvalsBeforeAuto;
+        (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic
         ? null
         : yield* askSteps(

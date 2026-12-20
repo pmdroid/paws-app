@@ -19,7 +19,6 @@ import { settingsPageShown } from "./settings-loads";
 import { SETTINGS_PAGES, renderSettingsPage } from "./settings-pages";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
-import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
@@ -51,15 +50,7 @@ const RESPONSES: Record<string, unknown> = {
   "/api/workspaces/github-app": { configured: true },
   "/api/settings/merging": {
     default: { order: "queue", mainMoved: "overlap" },
-    lanes: ["project"],
-    noProject: "own",
     parallel: 3,
-  },
-  "/api/settings/splits": {
-    enabled: true,
-    maxSubIssues: 3,
-    approvalsBeforeAuto: 2,
-    approvedSplits: 1,
   },
   "/api/settings/planning": { enabled: false },
   "/api/settings/storage": {
@@ -100,7 +91,6 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "hook-settings": createHookSettings,
   "agent-account-settings": createAgentAccountSettings,
   "queue-settings": () => createQueueSettings(),
-  "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,

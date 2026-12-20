@@ -945,7 +945,7 @@ function laneCapabilities(): MergeCapabilities {
     now: () => 10,
     stopped: async () => false,
     mergedOutsideLane: async () => null,
-    feedbackWait: () => ({ quietMs: 60_000, maxMs: 300_000 }),
+    feedbackWait: async () => ({ quietMs: 60_000, maxMs: 300_000 }),
     readPullCi: async () => ({ state: "unknown", message: "not read" }),
   };
   return caps as MergeCapabilities;

@@ -57,6 +57,14 @@ const parallelFilesSchema = z
   .max(1000)
   .refine((list) => new Set(list).size === list.length, { message: "lists a path twice" });
 
+/** Longest pull request comment wait a repository may set, in seconds. */
+export const MAX_COMMENT_WAIT_SECONDS = 3600;
+const commentSeconds = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_COMMENT_WAIT_SECONDS, `must be at most ${MAX_COMMENT_WAIT_SECONDS} seconds`);
+
 export const repositoryMergeSchema = z.strictObject({
   packages: z
     .array(
@@ -76,4 +84,13 @@ export const repositoryMergeSchema = z.strictObject({
   high_risk_paths: highRiskGlobs.optional(),
   suggested_findings: z.enum(SUGGESTED_FINDINGS).optional(),
   parallel_files: parallelFilesSchema.optional(),
+  comment_quiet_seconds: commentSeconds.optional(),
+  comment_max_wait_seconds: commentSeconds.optional(),
+});
+
+/** `splits` in `.agents/paws.yaml`: whether and how an agent may split an issue. */
+export const repositorySplitsSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  max_sub_issues: z.number().int().min(1).max(5).optional(),
+  approvals_before_auto: z.number().int().min(0).max(10).optional(),
 });

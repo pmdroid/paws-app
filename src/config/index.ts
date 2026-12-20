@@ -44,8 +44,6 @@ export {
   writeIssueVmSettings,
 } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
-export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";
-export type { SplitSettings } from "./splits";
 export { parsePlanningSettings, planningSettings, writePlanningSettings } from "./planning";
 export type { PlanningSettings } from "./planning";
 export {
@@ -115,29 +113,22 @@ export {
   DEFAULT_CONFLICT_PRONE_DAYS,
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
-  DEFAULT_COMMENT_WAIT,
   DEFAULT_MERGE_CHOICE,
   REVIEW_WAIT_MAX_SECONDS,
   MAIN_MOVED,
   MAX_CI_FIX_ATTEMPTS,
   MAX_MERGE_PARALLEL,
-  MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
-  parseCommentWait,
   parseMergePolicy,
-  parseMergeLanes,
   mergeLaneKey,
   readMergeSettings,
   storedMerge,
   writeMergePolicy,
 } from "./merge";
 export type {
-  CommentWait,
   MainMoved,
   MergeChoice,
-  MergeLaneSplit,
-  MergeNoProject,
   MergeOrder,
   MergePolicy,
   MergeSettings,

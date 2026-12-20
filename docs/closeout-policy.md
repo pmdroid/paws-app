@@ -189,6 +189,8 @@ merge:
   ignore_comment_bots: ["codecov[bot]"]
   ignore_comment_markers: ["<!-- deploy preview -->"]
   suggested_findings: next_turn
+  comment_quiet_seconds: 60
+  comment_max_wait_seconds: 300
 ```
 
 - `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
@@ -198,7 +200,24 @@ merge:
 - `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
+- `comment_quiet_seconds` is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. Defaults to 60.
+- `comment_max_wait_seconds` sends them anyway this long after the first one, even while comments keep coming. Defaults to 300, and a value below `comment_quiet_seconds` waits the quiet time. Both are whole seconds from 0 to 3600 and apply to the next comment.
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
+
+The optional `splits` section decides whether an agent may propose splitting a too-big issue into sub-issues. Paws files the sub-issues as Linear children that block the issue and delegates them.
+
+```yaml
+splits:
+  enabled: true
+  max_sub_issues: 2
+  approvals_before_auto: 2
+```
+
+- `enabled` lets agents propose a split. Defaults to `true`. A sub-issue is never split again.
+- `max_sub_issues` is the most sub-issues in one split, from 1 to 5. Defaults to 2.
+- `approvals_before_auto` is how many splits a person must approve in the workspace before splits run without approval, from 0 to 10. Defaults to 2. At 0, splits run without approval as soon as they are on.
+
+An invalid value in `splits` invalidates the whole file, like `merge`.
 
 For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

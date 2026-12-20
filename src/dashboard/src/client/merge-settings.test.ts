@@ -132,7 +132,7 @@ describe("Settings → Merging", () => {
     const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain(
-      '<p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository\'s <span class="mono">.agents/paws.yaml</span>.</p>',
+      '<p class="ds-hint" id="merge-repository-settings">Repository merge settings, including how long Paws collects pull request comments, live in <span class="mono">merge:</span> in each repository\'s <span class="mono">.agents/paws.yaml</span>.</p>',
     );
     for (const gone of [
       "High-risk paths",
@@ -172,32 +172,18 @@ describe("Settings → Merging", () => {
     expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 
-  test("Pull request comments: the wait is editable and saved; an engine without it leaves it out", () => {
-    const view = { ...data(), commentWait: { quietSeconds: 90, maxWaitSeconds: 600 } };
-    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain("<h3>Pull request comments</h3>");
-    expect(html).toContain('name="comment-quiet" type="number"');
-    expect(html).toContain('value="90"');
-    expect(html).toContain('name="comment-max" type="number"');
-    expect(html).toContain('value="600"');
-    expect(mergeSettingsBody(view).commentWait).toEqual({ quietSeconds: 90, maxWaitSeconds: 600 });
-
-    const without = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(without).not.toContain("Pull request comments");
+  test("Pull request comments: the wait lives in paws.yaml and the page has no fields for it", () => {
+    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
+    expect(html).not.toContain("Pull request comments");
+    expect(html).not.toContain('name="comment-quiet"');
+    expect(html).toContain("how long Paws collects pull request comments");
     expect(mergeSettingsBody(data())).not.toHaveProperty("commentWait");
   });
 
-  test("Pull request checks: CI fix attempts follow Pull request comments", () => {
-    const view = {
-      ...data(),
-      ciFixAttempts: 0,
-      commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
-    };
+  test("Pull request checks: CI fix attempts show when the engine sends them", () => {
+    const view = { ...data(), ciFixAttempts: 0 };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain("<h3>Pull request checks</h3>");
-    expect(html.indexOf("<h3>Pull request comments</h3>")).toBeLessThan(
-      html.indexOf("<h3>Pull request checks</h3>"),
-    );
     expect(html).toContain("0 CI fix attempts");
     expect(
       renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
@@ -419,12 +405,9 @@ test("a stored conflictChecks list shows no section and is not sent back", () =>
 describe("grouped by the decision they control", () => {
   const full: MergeSettingsView = {
     ...data(),
-    lanes: ["project"],
-    noProject: "own",
     parallel: 3,
     riskGate: { on: false, reason: "The risk gate is off: set PAWS_PUBLIC_URL." },
     autoApproveHighRisk: false,
-    commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     sessionDone: "settled",
     sessionQuietMinutes: 10,
     ciFixAttempts: 3,
@@ -442,7 +425,6 @@ describe("grouped by the decision they control", () => {
       ...view,
     });
   const GROUPS = [
-    ["merge-comment-wait", "Pull request comments", "Quiet 60 s, at most 300 s"],
     ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts"],
     [
       "merge-session",

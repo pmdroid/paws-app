@@ -31,7 +31,7 @@ function filter() {
     appLogin: () => null,
     ignoredComments: mock(() => ({ bots: [], markers: [] })),
     repositoryPermission: mock(async () => "write" as const),
-    commentWait: mock(() => ({ quietMs: 20, maxMs: 100 })),
+    commentWait: mock(async () => ({ quietMs: 20, maxMs: 100 })),
   };
 }
 

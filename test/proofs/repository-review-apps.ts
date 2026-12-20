@@ -65,7 +65,7 @@ export default {
         appLogin: () => null,
         ignoredComments: () => ({ bots: [], markers: [] }),
         repositoryPermission: async () => "write",
-        commentWait: () => ({ quietMs: 0, maxMs: 0 }),
+        commentWait: async () => ({ quietMs: 0, maxMs: 0 }),
       },
     );
     const waiting = await proof.waitFor("feedback waits for the configured app", async () =>

@@ -161,7 +161,7 @@ async function setup() {
         }),
       },
       clock,
-      wait ? { ...FILTER, commentWait: () => wait! } : FILTER,
+      wait ? { ...FILTER, commentWait: async () => wait! } : FILTER,
     );
   const pull = async () => ({
     number: 7,
@@ -278,7 +278,7 @@ describe("a review and the comments after it reach the agent together", () => {
     expect((await jobs(db, JOB_KIND.pullComments))[0]!.runAt).toBe(41_000 + PULL_COMMENT_SETTLE_MS);
   });
 
-  test("the wait from Settings › Merging replaces the default quiet minute and five-minute cap", async () => {
+  test("the wait from paws.yaml replaces the default quiet minute and five-minute cap", async () => {
     const { db, review, inline, tick, setWait } = await setup();
     setWait({ quietMs: 10_000, maxMs: 25_000 });
     await review({

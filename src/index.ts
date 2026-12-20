@@ -74,6 +74,7 @@ import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-model
 import {
   createRepositoryVmReader,
   readMirrorRepositoryConfig,
+  resolveRepositoryMergeSettings,
   type RepositoryConfigReader,
 } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
@@ -95,7 +96,6 @@ import {
   withSealedRunFileObjects,
 } from "./run-files";
 import {
-  DEFAULT_COMMENT_WAIT,
   ensureLayout,
   LINEAR_WORKSPACE_REQUIRED,
   databaseUrlOf,
@@ -3786,14 +3786,13 @@ function pullCommentFilter(
       return logins.get(key) ?? null;
     },
     ignoredComments: repositoryCommentFilter(readRepositoryConfig),
-    // Read on every delivery, so a change under Settings › Merging applies to the next comment.
-    commentWait() {
-      let wait = DEFAULT_COMMENT_WAIT;
-      try {
-        wait = readMergeSettings(loadSettings(home)).commentWait;
-      } catch (error) {
+    // Read on every delivery, so a change to the repository's paws.yaml applies to the next comment.
+    async commentWait(repository) {
+      const file = await readRepositoryConfig(repository).catch((error: unknown) => {
         journalCaught(error, "index.commentFilter.commentWait", null);
-      }
+        return undefined;
+      });
+      const wait = resolveRepositoryMergeSettings(file).commentWait;
       return { quietMs: wait.quietSeconds * 1000, maxMs: wait.maxWaitSeconds * 1000 };
     },
   };

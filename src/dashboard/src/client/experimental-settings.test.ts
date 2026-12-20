@@ -71,13 +71,12 @@ async function flip(root: HTMLElement, id: string, done: string) {
   return requests.at(-1);
 }
 
-test("the page is last in the workspace list and the splits page has no planning switch", () => {
+test("the page is last in the workspace list", () => {
   setSettingsAdmin(true);
   expect(renderSettingsPage("experimental")).toContain('id="experimental-settings"');
   expect(renderSettingsPage("experimental")).toContain(
     "Features that are still being tried out. Each is off until an admin turns it on.",
   );
-  expect(renderSettingsPage("splits")).not.toContain("planning");
 });
 
 test("an admin sees every switch with its stored value and each sends its own PUT", async () => {

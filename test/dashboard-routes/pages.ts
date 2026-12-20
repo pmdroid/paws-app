@@ -12,7 +12,6 @@ const WORKSPACE_PAGE_IDS = [
   "item-limits",
   "alerts",
   "telemetry",
-  "splits",
   "issue-vms",
   "debug",
   "runner-vms",

@@ -3,8 +3,6 @@ import type { EnvironmentSource } from "./agent-settings";
 export type MergeOrder = "queue" | "ci-green";
 export type MainMoved = "overlap" | "green" | "ci" | "closeout";
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
-export type MergeLaneSplit = "project" | "person";
-export type MergeNoProject = "own" | "lane";
 export type MergeSettings = {
   sessionDone?: "pull_request" | "ci_green" | "settled";
   sessionQuietMinutes?: number;
@@ -13,17 +11,8 @@ export type MergeSettings = {
   conflictProneAfter?: number;
   conflictProneDays?: number;
   default: MergeChoice;
-  lanes?: MergeLaneSplit[];
-  noProject?: MergeNoProject;
   parallel?: number;
-  /**
-   * How long Paws collects pull request comments and changes-requested reviews before it hands
-   * them to the agent together. Missing from an engine without the setting; the page then leaves
-   * it alone.
-   */
-  commentWait?: CommentWait;
 };
-export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
 
 /**
  * A file that sent work back for a merge-queue conflict often enough in the configured window. While a running or
