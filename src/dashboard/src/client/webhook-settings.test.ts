@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { settleReactWork } from "./settle-react";
 import { createWebhookSettings } from "./webhook-settings";
+import type { WebhookSetupInvite } from "./webhook-setup";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 
 const ENGINE = "https://paws.example.test";
 const EVENT = "question.opened";
 const ROOT = "/api/settings/webhooks";
 const SECRET = "test-only-creation-secret";
+const SETUP_TOKEN = "test-only-setup-token";
+const EXPIRY = Date.UTC(2026, 11, 20, 23, 30);
 let window: Window;
 let restoreFetch: typeof fetch;
 let settings: ReturnType<typeof createWebhookSettings>;
@@ -23,6 +26,8 @@ let subscription: {
 } | null;
 let failedTest: boolean;
 let failedRead: boolean;
+let setupView: WebhookSetupInvite | null | undefined;
+let failAfterSetup: boolean;
 let projects: { id: string; name: string }[];
 let calls: { path: string; method: string; body?: unknown; csrf: string | null }[];
 
@@ -36,6 +41,8 @@ beforeEach(() => {
   settings = createWebhookSettings();
   subscription = null;
   failedTest = false;
+  setupView = undefined;
+  failAfterSetup = false;
   failedRead = false;
   projects = [{ id: "p", name: "Sample Project" }];
   calls = [];
@@ -52,7 +59,19 @@ beforeEach(() => {
             projects,
             subscriptions: subscription ? [subscription] : [],
             eventTypes: [EVENT],
+            setup: setupView,
           });
+    }
+    if (path === `${ROOT}/setup`) {
+      if (method === "DELETE") {
+        setupView = null;
+        return Response.json({ revoked: true });
+      }
+      if (setupView) return Response.json({}, { status: 409 });
+      const draft = body as Pick<WebhookSetupInvite, "projectId" | "events" | "callbackOrigin">;
+      setupView = { ...draft, expiresAt: EXPIRY, state: "issued" };
+      if (failAfterSetup) failedRead = true;
+      return Response.json({ token: SETUP_TOKEN, expiresAt: EXPIRY }, { status: 201 });
     }
     if (path === ROOT) {
       subscription = {
@@ -198,4 +217,107 @@ test("the Webhooks settings view is only rendered for workspace administrators",
   expect(renderSettingsPage("webhooks")).not.toContain("webhook-settings");
   setSettingsAdmin(true);
   expect(renderSettingsPage("webhooks")).toContain("webhook-settings");
+});
+
+async function submitSetup() {
+  root
+    .querySelector("#webhook-setup-form")!
+    .dispatchEvent(
+      new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+    );
+  await settleReactWork();
+}
+
+function chooseSetupEvent() {
+  const event = root.querySelector<HTMLInputElement>('#webhook-setup-form input[name="events"]')!;
+  event.checked = true;
+  event.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+}
+
+test("an admin can mint, copy, dismiss and revoke a project-scoped setup token", async () => {
+  setupView = null;
+  let copied = "";
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: {
+      writeText: async (text: string) => {
+        copied = text;
+      },
+    },
+  });
+  settings.mount(root, ENGINE);
+  await settleReactWork();
+  const form = root.querySelector<HTMLFormElement>("#webhook-setup-form")!;
+  expect(form.querySelector<HTMLSelectElement>("select")?.required).toBe(true);
+  await submitSetup();
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("Choose one project");
+  change("#webhook-setup-project", "p");
+  chooseSetupEvent();
+  change("#webhook-setup-origin", "https://hoot.example.test/events?danger=1");
+  await submitSetup();
+  expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
+  change("#webhook-setup-origin", "https://hoot.example.test/");
+  await submitSetup();
+  expect(calls.find(({ path, method }) => path === `${ROOT}/setup` && method === "POST")).toEqual({
+    path: `${ROOT}/setup`,
+    method: "POST",
+    csrf: "fixture-csrf",
+    body: { projectId: "p", events: [EVENT], callbackOrigin: "https://hoot.example.test" },
+  });
+  expect(root.querySelector<HTMLInputElement>("#webhook-setup-token")?.value).toBe(SETUP_TOKEN);
+  expect(root.innerHTML).not.toContain(SETUP_TOKEN);
+  await press("[data-webhook-setup-copy]");
+  expect(copied).toBe(SETUP_TOKEN);
+  expect(root.textContent).toContain("Setup token copied.");
+  await press("[data-webhook-setup-dismiss]");
+  expect(root.querySelector("#webhook-setup-token")).toBeNull();
+  expect(root.innerHTML).not.toContain(SETUP_TOKEN);
+  expect(root.textContent).toContain("Pending setup token");
+  expect(root.querySelector("[data-webhook-setup-revoke]")).not.toBeNull();
+  expect(root.querySelector("#webhook-setup-form")).toBeNull();
+  await press("[data-webhook-setup-revoke]");
+  expect(calls.find(({ method }) => method === "DELETE")).toEqual({
+    path: `${ROOT}/setup`,
+    method: "DELETE",
+    csrf: "fixture-csrf",
+    body: undefined,
+  });
+  expect(root.textContent).toContain("Pending setup token revoked.");
+  expect(root.querySelector("#webhook-setup-form")).not.toBeNull();
+});
+
+test("a failed refresh keeps the new token only in the immediate view", async () => {
+  setupView = null;
+  failAfterSetup = true;
+  settings.mount(root, ENGINE);
+  await settleReactWork();
+  change("#webhook-setup-project", "p");
+  chooseSetupEvent();
+  await submitSetup();
+  expect(root.querySelector<HTMLInputElement>("#webhook-setup-token")?.value).toBe(SETUP_TOKEN);
+  expect(calls.find(({ method }) => method === "POST")?.body).toEqual({
+    projectId: "p",
+    events: [EVENT],
+  });
+  const token = root.querySelector<HTMLInputElement>("#webhook-setup-token")!;
+  window.dispatchEvent(new window.Event("pagehide"));
+  await settleReactWork();
+  expect(token.value).toBe("");
+  expect(root.querySelector("#webhook-setup-token")).toBeNull();
+  settings.mount(null, ENGINE);
+  failedRead = false;
+  settings.mount(root, ENGINE);
+  await settleReactWork();
+  expect(root.querySelector("#webhook-setup-token")).toBeNull();
+  expect(root.textContent).toContain("Pending setup token");
+});
+
+test("completed setup points to subscriptions without a token or unsupported revoke", async () => {
+  setupView = { state: "completed", expiresAt: EXPIRY, projectId: "p", events: [EVENT] };
+  settings.mount(root, ENGINE);
+  await settleReactWork();
+  expect(root.textContent).toContain("A callback was registered");
+  expect(
+    root.querySelector("#webhook-setup-form, #webhook-setup-token, [data-webhook-setup-revoke]"),
+  ).toBeNull();
+  expect(root.querySelector("#webhook-form")).not.toBeNull();
 });

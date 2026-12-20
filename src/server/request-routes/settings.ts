@@ -47,6 +47,7 @@ export const routes: readonly string[] = `
 /api/settings/webhooks
 /api/settings/webhooks/:id
 /api/settings/webhooks/:id/:action
+/api/settings/webhooks/setup
 `
   .trim()
   .split("\n");

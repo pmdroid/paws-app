@@ -1,6 +1,13 @@
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
-import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
+import {
+  manageWebhookSetup,
+  manageWorkspaceWebhooks,
+  redeemWebhookSetup,
+  WEBHOOK_SETUP_REDEEM_PATH,
+  WEBHOOK_SETUP_SETTINGS_PATH,
+  WORKSPACE_WEBHOOKS_PATH,
+} from "../workspace-webhooks";
 import {
   COST_EXPORT_RUN_PATH,
   costExportPath,
@@ -424,6 +431,14 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
         current?.timeout(received, 0);
       const operation = (async () =>
+        (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH
+          ? await redeemWebhookSetup(request, {
+              store,
+              secretsDir: pawsPaths(loadRuntime(options.statusEnv ?? process.env).env.home)
+                .secretsDir,
+              clientIp: ip,
+            })
+          : null) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -708,6 +723,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { error: "Workspace administration and a valid CSRF token are required." },
           { status: 403 },
         );
+      }
+      if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
+        const runtime = loadRuntime(secrets.statusEnv ?? process.env);
+        return manageWebhookSetup(request, {
+          store,
+          principal: access.principal,
+          secretsDir: pawsPaths(runtime.env.home).secretsDir,
+        });
       }
       if (path === WORKSPACE_WEBHOOKS_PATH || path.startsWith(WORKSPACE_WEBHOOKS_PATH + "/")) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);

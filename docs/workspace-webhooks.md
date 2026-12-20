@@ -59,3 +59,11 @@ delivery up to five times on temporary failures, including timeouts, HTTP 429, a
 non-2xx statuses fail delivery. Disabling, rotating, or removing a subscription also drops unsent
 events from its previous revision. Recent delivery outcomes are visible in the workspace settings;
 there is no automatic historical replay.
+
+## One-time receiver setup
+
+A workspace admin can create a setup code for one Linear project and a selected event set. Optionally pin the receiver's public HTTPS origin. The code expires after ten minutes. It cannot read issues, start work, or manage other subscriptions. Treat it like a password until it expires; don't put it in a URL, chat, or log.
+
+The receiving service generates a random 32-byte signing secret, encodes it as 64 lowercase hex characters, and securely stages it locally before redeeming the code. It submits `{"url":"https://receiver.example/path","secret":"…" }` to `POST /api/webhook-setup/v1/redeem` using `Authorization: Bearer <setup-code>` and `Content-Type: application/json`. If the receiver already knows the intended Linear project UUID, send `expectedProjectId` in the same body; it must match the code's project and cannot change the grant. The callback then receives the ordinary signed `webhook.test` event and must authenticate it, return 2xx, and echo `Paws-Webhook-Challenge`.
+
+Paws keeps the subscription disabled until that test passes. The response includes the authoritative workspace and subscription identifiers, project, events and revision, but never the signing key. A receiver waiting for that response should temporarily decline ordinary events with a retryable 503, not drop or act on them. If the response is lost or a test temporarily fails, replay the same request with the same URL and key before expiry; it cannot create another subscription or bind the code to a different callback. Revoke a pending code to discard its untouched draft. Revoking a code does not disconnect an enabled subscription; manage that separately under **Webhooks**.

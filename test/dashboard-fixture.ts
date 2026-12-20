@@ -30,6 +30,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
+    workspaceId?: string;
     initialSettings?: string;
     issueVmDebug?: (db: Db) => ServerOptions["issueVmDebug"];
     issueVmProviders?: ServerOptions["issueVmProviders"];
@@ -39,6 +40,7 @@ export async function startDashboardFixture(
     readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
   } = {},
 ) {
+  const workspaceId = options.workspaceId ?? "workspace";
   const home = mkdtempSync(join(tmpdir(), "paws-dashboard-fixture-"));
   const settings = options.agentSettings
     ? useMemorySettings(home, options.initialSettings)
@@ -49,7 +51,7 @@ export async function startDashboardFixture(
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
-      .values({ id: "workspace", linearOrganizationId: "org", name: "Workspace", createdAt: 0 }),
+      .values({ id: workspaceId, linearOrganizationId: "org", name: "Workspace", createdAt: 0 }),
   );
   await putWorkspaceUser(db, {
     id: "member",
@@ -60,7 +62,7 @@ export async function startDashboardFixture(
   let teamIds = ["team"];
   const sync = async () =>
     await syncWorkspaceMember(db, {
-      workspaceId: "workspace",
+      workspaceId,
       userId: "member",
       role: "member",
       active: true,
@@ -75,7 +77,7 @@ export async function startDashboardFixture(
     email: "a@x.test",
   });
   await syncWorkspaceMember(db, {
-    workspaceId: "workspace",
+    workspaceId,
     userId: "admin",
     role: "admin",
     active: true,
@@ -212,12 +214,12 @@ export async function startDashboardFixture(
       : {}),
   });
   const session = await issueWorkspaceSession(db, {
-    workspaceId: "workspace",
+    workspaceId,
     userId: "member",
     now: Date.now(),
   });
   const admin = await issueWorkspaceSession(db, {
-    workspaceId: "workspace",
+    workspaceId,
     userId: "admin",
     now: Date.now(),
   });
