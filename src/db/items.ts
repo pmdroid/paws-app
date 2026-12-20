@@ -27,6 +27,7 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
+import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
   agentStage,
@@ -336,6 +337,20 @@ export function* applyWorkItemEventSteps(
   journal(
     `transition ${next.linearIdentifier} ${current.state} --${event}--> ${next.state} v${next.version}`,
   );
+  if (next.state !== current.state && next.state === "failed")
+    yield* enqueueWorkspaceWebhookSteps(q, {
+      type: "item.failed",
+      itemId: id,
+      reason: event,
+      version: next.version,
+      now: record.now ?? Date.now(),
+    });
+  if (next.state !== current.state && next.state === "cancelled")
+    yield* enqueueWorkspaceWebhookSteps(q, {
+      type: "item.cancelled",
+      itemId: id,
+      now: record.now ?? Date.now(),
+    });
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;
@@ -1471,6 +1486,16 @@ export function* completeMergedItemSteps(
   yield* closeSplitParentSteps(q, current.linearIssueId, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
+    now: input.now,
+  });
+  yield* enqueueWorkspaceWebhookSteps(q, {
+    type: "pull_request.merged",
+    itemId: current.id,
+    pullNumber: fact.pullNumber,
+    url:
+      fact.pullUrl ??
+      `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`,
+    mergeSha: fact.mergeSha,
     now: input.now,
   });
   yield* endMergeCallSteps(q, current.id);

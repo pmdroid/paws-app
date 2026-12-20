@@ -186,7 +186,7 @@ export const WORKSPACE_PAGES = [
   {
     id: "webhooks",
     name: "Webhooks",
-    description: "Send signed project events to an HTTPS endpoint.",
+    description: "Send signed work events to an HTTPS endpoint.",
     sections: ["Add a subscription", "Subscriptions", "Recent deliveries"],
   },
   {

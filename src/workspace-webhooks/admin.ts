@@ -36,13 +36,17 @@ function reveal(row: WebhookSubscription) {
   };
 }
 
+const NEW_SUBSCRIPTION_KEYS = new Set(["url", "projectId", "events"]);
+
 function newSubscription(value: unknown) {
   if (typeof value !== "object" || !value || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
+  // A missing or null project means every issue in the workspace.
+  const projectId = input.projectId ?? null;
   if (
-    Object.keys(input).length !== 3 ||
+    !Object.keys(input).every((name) => NEW_SUBSCRIPTION_KEYS.has(name)) ||
     typeof input.url !== "string" ||
-    typeof input.projectId !== "string" ||
+    (projectId !== null && typeof projectId !== "string") ||
     !Array.isArray(input.events) ||
     input.events.length === 0 ||
     input.events.length > WEBHOOK_EVENT_TYPES.length ||
@@ -53,7 +57,7 @@ function newSubscription(value: unknown) {
   try {
     return {
       url: webhookUrl(input.url).href,
-      projectId: input.projectId,
+      projectId,
       events: input.events as WebhookEventType[],
     };
   } catch {
@@ -98,10 +102,15 @@ export async function manageWorkspaceWebhooks(
   if (path === WORKSPACE_WEBHOOKS_PATH && request.method === "POST") {
     const input = newSubscription(await readBoundedJson(request, 4096).catch(() => null));
     if (!input)
-      return error("Choose a public HTTPS URL, one approved project, and known events.", 400);
-    const projects = await store.run((q) => webhookProjectOptionsSteps(q, workspaceId));
-    if (!projects.some((project) => project.id === input.projectId))
-      return error("Unknown project.", 400);
+      return error(
+        "Choose a public HTTPS URL, known events, and one approved project or all projects.",
+        400,
+      );
+    if (input.projectId !== null) {
+      const projects = await store.run((q) => webhookProjectOptionsSteps(q, workspaceId));
+      if (!projects.some((project) => project.id === input.projectId))
+        return error("Unknown project.", 400);
+    }
     const id = ulid();
     const secret = randomBytes(32).toString("hex");
     const row = {

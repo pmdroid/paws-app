@@ -11,7 +11,7 @@ bun install
 bun run build:dashboard
 ```
 
-To send project events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
+To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
 Configure [workspace access](docs/workspace-access.md) and a [GitHub App](docs/github-app.md), then start Paws:
 

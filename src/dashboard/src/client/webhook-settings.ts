@@ -11,7 +11,7 @@ type Delivery = {
 type Subscription = {
   id: string;
   url: string;
-  projectId: string;
+  projectId: string | null;
   events: string[];
   enabled: boolean;
   verified?: boolean;
@@ -26,10 +26,16 @@ type Action = "test" | "enable" | "disable" | "rotate" | "remove";
 type Draft = { url: string; projectId: string; events: string[] };
 
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
-  ["pull_request.ready", "Pull request ready for review"],
   ["question.opened", "Blocking question opened"],
+  ["question.answered", "Blocking question answered"],
+  ["pull_request.opened", "Pull request opened"],
+  ["pull_request.ready", "Pull request ready for review"],
+  ["pull_request.merged", "Pull request merged"],
+  ["item.failed", "Work failed"],
+  ["item.cancelled", "Work cancelled"],
   ["webhook.test", "Endpoint test"],
 ]);
+const ALL_PROJECTS = "All projects";
 const STATUS_LABELS: ReadonlyMap<string, string> = new Map([
   ["delivered", "Delivered"],
   ["pending", "Pending"],
@@ -73,7 +79,7 @@ async function request<T>(
   signal: AbortSignal,
   path = "",
   method = "GET",
-  body?: Draft,
+  body?: unknown,
 ): Promise<{ ok: boolean; value: T | null }> {
   try {
     const response = await fetch(new URL(`/api/settings/webhooks${path}`, engine), {
@@ -124,7 +130,10 @@ export function createWebhookSettings() {
     subscriptions
       .map((sub) => {
         const name =
-          projects.find((project) => project.id === sub.projectId)?.name ?? "Unavailable project";
+          sub.projectId === null
+            ? ALL_PROJECTS
+            : (projects.find((project) => project.id === sub.projectId)?.name ??
+              "Unavailable project");
         const state = sub.enabled ? "Enabled" : sub.verified ? "Disabled" : "Unverified";
         const confirm = confirmation?.id === sub.id ? confirmation.action : null;
         return `<section class="ds-setting" aria-label="Webhook for ${esc(name)}">
@@ -163,7 +172,7 @@ export function createWebhookSettings() {
       );
       return;
     }
-    const canCreate = view.projects.length > 0 && view.eventTypes.length > 0;
+    const canCreate = view.eventTypes.length > 0;
     renderMarkup(
       root,
       `
@@ -175,12 +184,12 @@ export function createWebhookSettings() {
           ? `<form id="webhook-form">
         <fieldset${disabled(busy || secret !== null)}>
           <div class="ds-setting"><div><label for="webhook-url">Endpoint URL</label><p class="ds-hint">Use a public HTTPS endpoint you control. Leave out credentials and query parameters.</p></div><div class="ds-controls"><input id="webhook-url" name="url" type="url" autocomplete="off" required placeholder="https://example.com/paws/events" value="${esc(draft.url)}"></div></div>
-          <div class="ds-setting"><div><label for="webhook-project">Project</label><p class="ds-hint">Only events from this project will be sent.</p></div><div class="ds-controls"><select id="webhook-project" name="projectId" required><option value="">Choose a project</option>${view.projects.map((project) => `<option value="${esc(project.id)}"${project.id === draft.projectId ? " selected" : ""}>${esc(project.name)}</option>`).join("")}</select></div></div>
+          <div class="ds-setting"><div><label for="webhook-project">Project</label><p class="ds-hint">Send events from every issue in the workspace, or only from one project.</p></div><div class="ds-controls"><select id="webhook-project" name="projectId"><option value="">${ALL_PROJECTS}</option>${view.projects.map((project) => `<option value="${esc(project.id)}"${project.id === draft.projectId ? " selected" : ""}>${esc(project.name)}</option>`).join("")}</select></div></div>
           <div class="ds-setting"><div><span id="webhook-event-label">Events</span><p class="ds-hint">Only selected events will be sent. Deliveries include issue and event identifiers.</p></div><div class="ds-controls" role="group" aria-labelledby="webhook-event-label">${view.eventTypes.map((event) => `<label class="ds-choice"><input name="events" type="checkbox" value="${esc(event)}"${draft.events.includes(event) ? " checked" : ""}><span class="ds-choice-mark ds-choice-checkbox" aria-hidden="true"></span><span>${esc(eventLabel(event))}</span></label>`).join("")}</div></div>
           <div class="ds-setting"><div><span>Activation</span><p class="ds-hint">Subscriptions start disabled. Configure the signing secret and send a test. Return a 2xx response and echo the Paws-Webhook-Challenge header to verify the endpoint.</p></div><div class="ds-controls"><button class="btn primary" type="submit">Add subscription</button></div></div>
         </fieldset>
       </form>`
-          : '<p class="sub">Connect a Linear project before adding a webhook.</p>'
+          : '<p class="sub">No webhook events are available.</p>'
       }
       <div class="row flex-wrap"><h2 class="ds-settings-section grow">Subscriptions</h2><button class="btn" type="button" data-webhook-refresh${disabled(busy)}>Refresh deliveries</button></div>
       ${renderSubscriptions(view) || '<p class="sub">No subscriptions configured.</p>'}
@@ -230,7 +239,7 @@ export function createWebhookSettings() {
       signal,
       path,
       action === "remove" ? "DELETE" : "POST",
-      action === "create" ? draft : undefined,
+      action === "create" ? { ...draft, projectId: draft.projectId || null } : undefined,
     );
     if (signal.aborted) return;
     const ok = result.ok && result.value?.ok !== false && result.value?.delivered !== false;
@@ -276,9 +285,9 @@ export function createWebhookSettings() {
     if ((event.target as HTMLElement).id !== "webhook-form") return;
     event.preventDefault();
     if (busy || secret) return;
-    if (!/^https:\/\//i.test(draft.url) || !draft.projectId || !draft.events.length) {
+    if (!/^https:\/\//i.test(draft.url) || !draft.events.length) {
       message = {
-        text: "Enter an HTTPS endpoint, choose a project, and select at least one event.",
+        text: "Enter an HTTPS endpoint and select at least one event.",
         failed: true,
       };
       return paint();
