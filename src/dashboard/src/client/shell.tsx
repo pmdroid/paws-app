@@ -158,6 +158,7 @@ export function Navigation({
   onNavigate?: () => void;
   flyout?: boolean;
 }) {
+  const pages = workspacePages();
   return (
     <nav aria-label="Main navigation" className="ds-nav">
       {NAVIGATION.map((group) => (
