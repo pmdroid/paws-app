@@ -1686,6 +1686,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
     boat: boatProvider,
     requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
+    boatVmBootstrap: boatAdapter?.bootstrap,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,

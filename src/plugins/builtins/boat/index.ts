@@ -6,6 +6,8 @@ import {
   type VmAdapter,
   type VmCreateSpec,
   type VmExecResult,
+  type VmLifecycleReporter,
+  type VmRunnerBootstrap,
 } from "../../api";
 
 type BoatCreateSpec = VmCreateSpec & { snapshot?: string };
@@ -24,6 +26,21 @@ type BoatTransport = {
   closeInbound(name: string): Promise<void>;
   verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
   execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
+};
+
+export const BOAT_PREPARE_COMMAND = [
+  "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
+  "sudo chown root:root /opt",
+  "sudo systemctl --global mask wireplumber.service pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket",
+  "{ sudo pkill -x wireplumber; sudo pkill -x pipewire-pulse; sudo pkill -x pipewire; true; }",
+  "printf '%s\\n' 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/90-paws-overcommit.conf >/dev/null",
+  "sudo chmod 0644 /etc/sysctl.d/90-paws-overcommit.conf",
+  "sudo sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf",
+  "if getent passwd paws-agent >/dev/null; then sudo mkdir -p /var/lib/paws-agent/.local/share && sudo chown paws-agent:paws-agent /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share && sudo chmod 2770 /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
+].join(" && ");
+
+export type BoatVmBootstrap = Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
+  prepare(name: string, timeoutMs: number): Promise<void>;
 };
 
 export const boatVmDefinition = definePlugin({
@@ -52,7 +69,13 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
   }
 
   const adapter = {
-    create(name: string, { cpu, memoryGb, diskGb, snapshot }: BoatCreateSpec, operationId: string) {
+    async create(
+      name: string,
+      { cpu, memoryGb, diskGb, snapshot }: BoatCreateSpec,
+      operationId: string,
+      reporter?: VmLifecycleReporter,
+    ) {
+      await reporter?.report({ stage: "allocating" });
       // An unspecified size lets a snapshot supply the size instead of forcing the default.
       const size =
         cpu !== undefined || memoryGb !== undefined || diskGb !== undefined
@@ -66,8 +89,14 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     async status(name) {
       return (await inspect(name))?.state ?? "missing";
     },
-    delete: (name) => client.deleteVm(name),
-    sleep: (name) => client.stopVm(name),
+    async delete(name, reporter) {
+      await reporter?.report({ stage: "removing" });
+      return client.deleteVm(name);
+    },
+    async sleep(name, reporter) {
+      await reporter?.report({ stage: "sleeping" });
+      await client.stopVm(name);
+    },
     async wake(name) {
       await client.verifyInboundPolicy(name, false);
       await client.resumeVm(name);
@@ -79,6 +108,47 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       await client.verifyInboundPolicy(name, true);
     },
   } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
+
+  const bootstrap = {
+    kind: "remote-exec",
+    async prepare(name, timeoutMs) {
+      await client.verifyInboundPolicy(name, true);
+      const result = await client.execVm(name, BOAT_PREPARE_COMMAND, { timeoutMs });
+      if (result.exitCode !== 0) throw new Error(`Preparing ${name} for the runner failed.`);
+    },
+    async install(context) {
+      const assertCurrent = async () => {
+        await context.assertCurrent();
+        if (context.now() >= context.deadlineAt) {
+          await context.reporter?.report({ stage: "failed", code: "timed_out" });
+          throw new Error(`The runner install on ${context.name} did not finish.`);
+        }
+      };
+      await assertCurrent();
+      try {
+        await client.verifyInboundPolicy(context.name, true);
+      } catch (error) {
+        await context.reporter?.report({ stage: "failed", code: "network_policy" });
+        throw error;
+      }
+      await assertCurrent();
+      await context.reporter?.report({ stage: "installing_runner" });
+      await assertCurrent();
+      let status = await context.begin();
+      while (status === "started" || status === "running") {
+        await assertCurrent();
+        await context.wait(Math.min(1_000, context.deadlineAt - context.now()));
+        await assertCurrent();
+        status = await context.inspect();
+      }
+      await assertCurrent();
+      if (status !== "succeeded") {
+        await context.reporter?.report({ stage: "failed", code: "install_failed" });
+        throw new Error(`The runner install on ${context.name} failed.`);
+      }
+      await context.reporter?.report({ stage: "waiting_for_runner" });
+    },
+  } satisfies BoatVmBootstrap;
 
   return {
     definition: boatVmDefinition,
@@ -92,6 +162,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     } as const,
     adapter: {
       ...adapter,
+      bootstrap,
       inspect,
       listVms: () => client.listVms(),
       verifyInbound: (name: string) => client.verifyInboundPolicy(name, true),

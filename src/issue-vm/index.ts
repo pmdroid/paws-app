@@ -21,7 +21,7 @@ export {
   ISSUE_VM_SPEND_PATH,
 } from "./http";
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
-export { BOAT_PREPARE_COMMAND, BoatIssueVmError, createBoatIssueVms } from "./boat";
+export { BoatIssueVmError, createBoatIssueVms } from "./boat";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
 export { createExeDevIssueVms } from "./exe-dev";
 export { createStartQueue } from "./start-queue";
