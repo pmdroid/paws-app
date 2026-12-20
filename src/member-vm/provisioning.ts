@@ -5,7 +5,6 @@ import {
   isTailnetUrl,
   PINNED_MISE,
   PINNED_TAILSCALE,
-  type ExeDev,
   type ExeDevBootstrap,
   type ExeDevTokenReader,
   type VmProvider,
@@ -29,7 +28,7 @@ export type MemberVmProvisioningSource = {
   latestRelease: () => Promise<string | null>;
   /** Reads the `tailscale-authkey` key. Absent or null: the VM joins no tailnet. */
   tailscaleAuthKey?: () => string | null;
-  exeDev?: ExeDev;
+  exeDev?: VmProvider;
   providers?: readonly VmProvider[];
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   /** Replaces the bootstrap built from the release and installer. Tests pass the fake. */

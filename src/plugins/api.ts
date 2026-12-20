@@ -29,6 +29,7 @@ export type VmCreateSpec = Readonly<{
   memoryGb?: number;
   diskGb?: number;
   image?: string;
+  standalone?: true;
   // Optional trusted runner release image selected by the host, not the repository.
   runnerImage?: string;
 }>;

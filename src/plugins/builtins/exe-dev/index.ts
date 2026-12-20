@@ -15,26 +15,43 @@ type ExeDevTransport = {
     size: Omit<VmCreateSpec, "runnerImage">,
     request: { key: string; image?: string },
   ): Promise<ProviderVmRef>;
-  getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing"> }>;
+  getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing">; status: string }>;
+  listVms(): Promise<readonly { status: string }[]>;
   deleteVm(name: string): Promise<"deleted" | "missing">;
   pauseVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
   execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 };
 
-const definition = definePlugin({
+export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: { type: "object", additionalProperties: false },
+  configSchema: {
+    type: "object",
+    properties: {
+      exe_dev_image: { type: "boolean", default: false, title: "Runner image" },
+      exe_dev_standalone: { type: "boolean", default: false, title: "Standalone VMs" },
+    },
+    additionalProperties: false,
+  },
 });
 
 export function createExeDevVmPlugin(
   client: ExeDevTransport,
   isMissing: (error: unknown) => boolean,
 ) {
+  async function inspect(name: string) {
+    try {
+      return await client.getVm(name);
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
   const adapter = {
     async create(name, { runnerImage, ...size }, operationId) {
       const vm = await client.createVm(name, size, {
@@ -44,12 +61,7 @@ export function createExeDevVmPlugin(
       return { name: vm.name, id: vm.id };
     },
     async status(name) {
-      try {
-        return (await client.getVm(name)).state;
-      } catch (error) {
-        if (isMissing(error)) return "missing";
-        throw error;
-      }
+      return (await inspect(name))?.state ?? "missing";
     },
     delete: (name) => client.deleteVm(name),
     sleep: (name) => client.pauseVm(name),
@@ -58,8 +70,9 @@ export function createExeDevVmPlugin(
   } satisfies VmAdapter;
 
   return {
-    definition,
+    definition: exeDevVmDefinition,
+    secret: { name: "exe-dev", label: "exe.dev API token" } as const,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
-    adapter,
+    adapter: { ...adapter, inspect, listVms: () => client.listVms() },
   };
 }

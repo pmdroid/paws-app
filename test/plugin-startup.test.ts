@@ -81,3 +81,18 @@ test("Doctor lists enabled plugins and hides them when the flag is turned off", 
     }
   });
 });
+
+test("enabled Paws registers the preinstalled exe.dev adapter", async () => {
+  await withPluginHome(true, async (env) => {
+    const paws = await startPaws(env);
+    try {
+      expect(await doctor(paws.server)).toEqual({
+        name: "Built-in plugins",
+        ok: true,
+        detail: "vm-provider:exe-dev@0.1.0",
+      });
+    } finally {
+      await paws.stop();
+    }
+  });
+});

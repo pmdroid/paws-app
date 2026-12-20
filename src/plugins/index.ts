@@ -60,4 +60,4 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
   });
 }
 
-export { createExeDevVmPlugin } from "./builtins/exe-dev";
+export { createExeDevVmPlugin, exeDevVmDefinition } from "./builtins/exe-dev";

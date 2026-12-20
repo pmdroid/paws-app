@@ -2,10 +2,13 @@ import type { IssueVmSettings } from "../config";
 import { journal } from "../journal";
 import {
   isProvisioningError,
+  ProvisioningError,
   type ExeDevVmSize,
   type BootstrapClock,
   type ExeDev,
   type ExeDevBootstrap,
+  type ProviderVm,
+  type CreatedVm,
   type InstallStatus,
   type StartInstallResult,
 } from "../provisioning";
@@ -20,21 +23,41 @@ const packagesStart = (apt: string) =>
   `rm -f ${PACKAGES}.exit; setsid nohup sh -c '${apt}; echo $? > ${PACKAGES}.tmp && mv ${PACKAGES}.tmp ${PACKAGES}.exit' > ${PACKAGES}.log 2>&1 < /dev/null &`;
 const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PACKAGES}.exit)"; tail -c 300 ${PACKAGES}.log; else echo running; fi`;
 
+// Narrow host-side port: the driver receives the adapter at composition, without
+// importing the plugin registry or changing the legacy provider path.
+export type IssueExeDevVmAdapter = {
+  create(
+    name: string,
+    spec: ExeDevVmSize & { runnerImage?: string },
+    key: string,
+  ): Promise<CreatedVm>;
+  status(name: string): Promise<ProviderVm["state"] | "missing">;
+  inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
+  exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;
+  sleep(name: string): Promise<void>;
+  wake(name: string): Promise<void>;
+  delete(name: string): ReturnType<ExeDev["deleteVm"]>;
+};
+
 export function createExeDevIssueVms({
   exeDev,
+  adapter,
   loadBootstrap,
   loadSettings,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
   exeDev: ExeDev;
+  adapter?: IssueExeDevVmAdapter;
   loadBootstrap: () => Promise<ExeDevBootstrap>;
   loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
   remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
+  const execVm = (name: string, command: string, options: { timeoutMs: number }) =>
+    adapter ? adapter.exec(name, command, options) : exeDev.execVm(name, command, options);
   async function exec(name: string, command: string, timeoutMs: number, action: string) {
-    const result = await exeDev.execVm(name, command, { timeoutMs });
+    const result = await execVm(name, command, { timeoutMs });
     if (result.exitCode !== 0)
       throw new Error(`${name}: ${action} failed: ${result.stderr.trim().slice(-300)}`);
   }
@@ -50,7 +73,7 @@ export function createExeDevIssueVms({
     for (;;) {
       await clock.sleep(2_000);
       budget.check("reading the package install");
-      const polled = await exeDev.execVm(name, PACKAGES_POLL, { timeoutMs: budget.within(30_000) });
+      const polled = await execVm(name, PACKAGES_POLL, { timeoutMs: budget.within(30_000) });
       if (polled.exitCode !== 0)
         throw new Error(`${name}: reading the package install failed: ${polled.stderr.trim()}`);
       const [state = "", ...log] = polled.stdout.split("\n");
@@ -61,19 +84,28 @@ export function createExeDevIssueVms({
     }
   }
 
-  async function createVm(name: string, size: ExeDevVmSize, version: string | undefined) {
+  async function createVm(
+    name: string,
+    size: ExeDevVmSize,
+    key: string,
+    version: string | undefined,
+    budget: CreateBudget,
+  ) {
+    const create = (runnerImage?: string) =>
+      adapter
+        ? adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key)
+        : exeDev.createVm(name, size, runnerImage ? { image: runnerImage } : undefined);
     if (version !== undefined) {
       try {
-        const vm = await exeDev.createVm(name, size, {
-          image: `ghcr.io/pmdroid/paws-runner-vm:${version}`,
-        });
+        const vm = await create(`ghcr.io/pmdroid/paws-runner-vm:${version}`);
         return { vm, image: "yes" as const };
       } catch (error) {
         const reason = isProvisioningError(error) ? error.code : "unknown";
         journal(`issue_vm_image_fallback vm=${name} version=${version} reason=${reason}`);
       }
     }
-    return { vm: await exeDev.createVm(name, size), image: "no" as const };
+    budget.check("creating the VM without a runner image");
+    return { vm: await create(), image: "no" as const };
   }
 
   return {
@@ -87,7 +119,8 @@ export function createExeDevIssueVms({
       const started = clock.now();
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");
-      const { vm: created, image } = await createVm(input.name, size, version);
+      const { vm: created, image } = await createVm(input.name, size, input.key, version, budget);
+      budget.check("recording the created VM");
       await remember(input.name, created.id, version === undefined ? undefined : image === "no");
       if (input.packages?.length) {
         budget.check("installing packages");
@@ -121,12 +154,13 @@ export function createExeDevIssueVms({
       return runner;
     },
     async sleep(name) {
-      const { state } = await exeDev.getVm(name);
+      const state = adapter ? await adapter.status(name) : (await exeDev.getVm(name)).state;
+      if (state === "missing") throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
       if (state === "paused" || state === "stopped") return;
       await exec(name, ISSUE_VM_SLEEP_CHECK, 60_000, "checking runner sign-in before pause");
-      await exeDev.pauseVm(name);
+      await (adapter ? adapter.sleep(name) : exeDev.pauseVm(name));
     },
-    wake: (name) => exeDev.resumeVm(name),
-    remove: (name) => exeDev.deleteVm(name),
+    wake: (name) => (adapter ? adapter.wake(name) : exeDev.resumeVm(name)),
+    remove: (name) => (adapter ? adapter.delete(name) : exeDev.deleteVm(name)),
   };
 }

@@ -21,6 +21,7 @@ import {
 import {
   createFakeIssueVmDriver,
   createIssueVmDrivers,
+  createIssueVmLifecycle,
   createIssueVmSweep,
   issueVmPlacementSteps,
   issueVmHourlyUsd,
@@ -30,6 +31,7 @@ import {
   ISSUE_VM_CATALOG,
   type IssueVmDrivers,
 } from "../src/issue-vm";
+import { createExeDevVmPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
   createExeDev,
@@ -38,6 +40,7 @@ import {
   createFakeExeDev,
   createFakeInstaBox,
   ProvisioningError,
+  isProvisioningError,
 } from "../src/provisioning";
 import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
@@ -239,70 +242,90 @@ test.each([
     );
 });
 
-test.each(["off", "enabled", "fallback", "install failure"] as const)(
-  "exe.dev runner image with setting or outcome %s",
-  async (scenario) => {
-    const db = await world();
-    await member(db);
-    const standalone = scenario === "fallback";
-    await seedSettings(
-      db,
-      `[issue_vm]\nexe_dev_image = ${scenario !== "off"}\nexe_dev_standalone = ${standalone}\n`,
-    );
-    const release = "3.4.5";
-    const bootstrap = createFakeBootstrap({ runnerVersion: release });
-    const options = cloud(bootstrap);
-    const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
-    const lines: string[] = [];
-    const restore = setJournalSink((line) => lines.push(line));
-    closers.push(async () => restore());
-    if (scenario === "fallback") options.exeDev.fail("createVm", "missing");
-    if (scenario === "install failure") bootstrap.fail("startInstall", "fixture install error");
-    await tick(db, drivers);
-    await createIssueVmSweep(db, { drivers })();
-    const [vm] = await vms(db);
-    const name = issueVmName(vm!.id, "exe-dev");
-    const expected = `new --name=${name} --cpu=4 --disk=25GB`;
-    const create = options.exeDev.calls.flatMap((call) =>
-      call.operation === "createVm" ? [call.command] : [],
-    );
-    const useImage = scenario !== "off";
-    const flags = `--memory=8GB${standalone ? " --standalone" : ""}`;
-    expect(create).toEqual([
-      `${expected}${useImage ? ` --image=ghcr.io/pmdroid/paws-runner-vm:${release}` : ""} ${flags}`,
-      ...(scenario === "fallback" ? [`${expected} ${flags}`] : []),
-    ]);
-    expect(lines.filter((line) => line.includes("issue_vm_image_fallback"))).toEqual(
-      scenario === "fallback"
-        ? [
-            expect.stringContaining(
-              `issue_vm_image_fallback vm=${name} version=${release} reason=missing`,
-            ),
-          ]
-        : [],
-    );
-    const created = lines.filter((line) => line.includes("issue_vm_created"));
-    if (scenario === "install failure") {
-      expect(created).toEqual([]);
-      expect(bootstrap.calls.map((call) => call.step)).toEqual(["startInstall"]);
-      return;
-    }
-    const image = scenario === "enabled" ? "yes" : "no";
-    expect(created).toEqual([
-      expect.stringMatching(new RegExp(`^issue_vm_created vm=${name} image=${image} ms=[0-9]+$`)),
-    ]);
-    expect(vm?.state).toBe("awake");
-    expect(bootstrap.calls.map((call) => call.step)).toEqual([
-      "startInstall",
-      "installStatus",
-      "installStatus",
-      "stageToken",
-      "joinTailnet",
-      "enroll",
-      "startRunner",
-    ]);
-  },
-);
+function withExeDevPlugin<
+  T extends
+    | ReturnType<typeof cloud>
+    | (Omit<ReturnType<typeof cloud>, "exeDev"> & { exeDev: ReturnType<typeof createExeDev> }),
+>(options: T, plugin: boolean) {
+  return {
+    ...options,
+    ...(plugin
+      ? {
+          exeDevVmAdapter: createExeDevVmPlugin(
+            options.exeDev,
+            (error) => isProvisioningError(error) && error.code === "missing",
+          ).adapter,
+        }
+      : {}),
+  };
+}
+
+const imageCases = ["off", "enabled", "fallback", "install failure"] as const;
+test.each(
+  ([false, true] as const).flatMap((plugin) =>
+    imageCases.map((scenario) => [plugin, scenario] as const),
+  ),
+)("exe.dev plugin enabled=%s, runner image outcome=%s", async (plugin, scenario) => {
+  const db = await world();
+  await member(db);
+  const standalone = scenario === "fallback";
+  await seedSettings(
+    db,
+    `[issue_vm]\nexe_dev_image = ${scenario !== "off"}\nexe_dev_standalone = ${standalone}\n`,
+  );
+  const release = "3.4.5";
+  const bootstrap = createFakeBootstrap({ runnerVersion: release });
+  const options = withExeDevPlugin(cloud(bootstrap), plugin);
+  const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  if (scenario === "fallback") options.exeDev.fail("createVm", "missing");
+  if (scenario === "install failure") bootstrap.fail("startInstall", "fixture install error");
+  await tick(db, drivers);
+  await createIssueVmSweep(db, { drivers })();
+  const [vm] = await vms(db);
+  const name = issueVmName(vm!.id, "exe-dev");
+  const expected = `new --name=${name} --cpu=4 --disk=25GB`;
+  const create = options.exeDev.calls.flatMap((call) =>
+    call.operation === "createVm" ? [call.command] : [],
+  );
+  const useImage = scenario !== "off";
+  const flags = `--memory=8GB${standalone ? " --standalone" : ""}`;
+  expect(create).toEqual([
+    `${expected}${useImage ? ` --image=ghcr.io/pmdroid/paws-runner-vm:${release}` : ""} ${flags}`,
+    ...(scenario === "fallback" ? [`${expected} ${flags}`] : []),
+  ]);
+  expect(lines.filter((line) => line.includes("issue_vm_image_fallback"))).toEqual(
+    scenario === "fallback"
+      ? [
+          expect.stringContaining(
+            `issue_vm_image_fallback vm=${name} version=${release} reason=missing`,
+          ),
+        ]
+      : [],
+  );
+  const created = lines.filter((line) => line.includes("issue_vm_created"));
+  if (scenario === "install failure") {
+    expect(created).toEqual([]);
+    expect(bootstrap.calls.map((call) => call.step)).toEqual(["startInstall"]);
+    return;
+  }
+  const image = scenario === "enabled" ? "yes" : "no";
+  expect(created).toEqual([
+    expect.stringMatching(new RegExp(`^issue_vm_created vm=${name} image=${image} ms=[0-9]+$`)),
+  ]);
+  expect(vm?.state).toBe("awake");
+  expect(bootstrap.calls.map((call) => call.step)).toEqual([
+    "startInstall",
+    "installStatus",
+    "installStatus",
+    "stageToken",
+    "joinTailnet",
+    "enroll",
+    "startRunner",
+  ]);
+});
 
 test("a standalone refusal fails issue VM creation without trying pool placement", async () => {
   const db = await world();
@@ -332,6 +355,80 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   expect(creates.every((command) => command.endsWith(" --standalone"))).toBe(true);
   expect(bootstrap.calls).toEqual([]);
 });
+
+test.each([false, true])(
+  "exe.dev refusal still holds the provider with plugin enabled=%s",
+  async (plugin) => {
+    const db = await world();
+    await member(db);
+    const exeDev = createExeDev({
+      readToken: () => "fake-token",
+      fetch: async () => Response.json({ error: "fixture key rejected" }, { status: 401 }),
+    });
+    const drivers = {
+      "exe-dev": createIssueVmDrivers(
+        db,
+        undefined,
+        withExeDevPlugin({ ...cloud(), exeDev }, plugin),
+      )["exe-dev"]!,
+    };
+    await tick(db, drivers);
+    await createIssueVmSweep(db, { drivers })();
+    expect((await vms(db))[0]?.state).toBe("failed");
+    expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+      expect.objectContaining({
+        id: "issue_vm_provider_refused:exe-dev",
+        title: "exe-dev refused to create issue VMs with HTTP 401",
+      }),
+    );
+  },
+);
+
+test.each([false, true])(
+  "reconcile a lost exe.dev response across a plugin flag change (%s to reverse)",
+  async (plugin) => {
+    const db = await world();
+    await member(db);
+    const options = cloud();
+    const provider = options.exeDev;
+    const originalCreate = provider.createVm.bind(provider);
+    const persisted = Promise.withResolvers<string>();
+    const response = Promise.withResolvers<never>();
+    provider.createVm = async (...args) => {
+      const vm = await originalCreate(...args);
+      persisted.resolve(vm.name);
+      return response.promise;
+    };
+    let seen: string | undefined;
+    const originalGet = provider.getVm.bind(provider);
+    provider.getVm = async (name) => {
+      seen = name;
+      return originalGet(name);
+    };
+    const first = {
+      "exe-dev": createIssueVmDrivers(db, undefined, withExeDevPlugin(options, plugin))["exe-dev"]!,
+    };
+    await tick(db, first);
+    const before = createIssueVmLifecycle(db, { drivers: first });
+    const creating = before.sweep();
+    const name = await persisted.promise;
+    await before.stop();
+    response.reject(new ProvisioningError("createVm", "timeout", "fixture lost the response"));
+    await creating;
+    expect((await vms(db))[0]).toMatchObject({ state: "unknown", runnerId: null });
+    const after = {
+      "exe-dev": createIssueVmDrivers(db, undefined, withExeDevPlugin(options, !plugin))[
+        "exe-dev"
+      ]!,
+    };
+    await createIssueVmSweep(db, { drivers: after })();
+    expect(seen).toBe(name);
+    expect(provider.calls.filter((call) => call.operation === "createVm")).toHaveLength(1);
+    expect((await vms(db))[0]).toMatchObject({ state: "failed", runnerId: null });
+    const bootstrap = await options.bootstrap();
+    expect(bootstrap.calls).toEqual([]);
+  },
+);
 
 test("exe.dev reports its 1000 GB disk limit for an oversized VM", async () => {
   const db = await world();
