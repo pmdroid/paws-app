@@ -16,25 +16,16 @@ import { createRateLimiter, isWorkspaceAdmin, type WorkspacePrincipal } from "..
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { postWebhook, webhookUrl, type DeliveryTransport } from "./transport";
 
+import { reveal, secretName } from "./subscription-view";
+import { webhookSetupViewSteps } from "./setup";
+
 export const WORKSPACE_WEBHOOKS_PATH = "/api/settings/webhooks";
 const mutationLimit = createRateLimiter({
   name: "workspace.webhooks",
   limit: 12,
   windowMs: 60_000,
 });
-const secretName = (workspaceId: string, id: string) => `outbound-webhook:${workspaceId}:${id}`;
 const error = (message: string, status: number) => jsonResponse({ error: message }, status);
-
-function reveal(row: WebhookSubscription) {
-  return {
-    id: row.id,
-    url: row.url,
-    projectId: row.projectId,
-    events: row.events,
-    enabled: row.enabled,
-    verified: row.verified,
-  };
-}
 
 const NEW_SUBSCRIPTION_KEYS = new Set(["url", "projectId", "events"]);
 
@@ -91,6 +82,7 @@ export async function manageWorkspaceWebhooks(
           });
         return {
           subscriptions,
+          setup: yield* webhookSetupViewSteps(q, workspaceId, Date.now()),
           projects: yield* webhookProjectOptionsSteps(q, workspaceId),
           eventTypes: WEBHOOK_EVENT_TYPES,
         };

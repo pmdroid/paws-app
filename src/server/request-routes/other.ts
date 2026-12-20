@@ -1,4 +1,5 @@
 export const routes: readonly string[] = `
+/api/webhook-setup/v1/redeem
 /auth/github-app/callback
 /auth/github-attribution/callback
 /auth/linear
