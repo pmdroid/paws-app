@@ -1,6 +1,5 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { githubMirrorsOn, loadSettings } from "./file";
 
 /** Directories under `~/.paws`. The developer's own checkout is never one of these. */
 export type PawsPaths = {
@@ -40,7 +39,6 @@ export function ensureLayout(paths: PawsPaths): void {
   const dirs = [
     paths.home,
     paths.secretsDir,
-    ...(githubMirrorsOn(loadSettings(paths.home)) ? [paths.reposDir] : []),
     paths.publicationDir,
     paths.worktreesDir,
     paths.runsDir,

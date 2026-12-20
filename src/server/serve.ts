@@ -118,8 +118,6 @@ import {
   handleExperimentalSettingsRequest,
   handleLinearSessionSettingsRequest,
   LINEAR_SESSION_SETTINGS_PATH,
-  handleGitHubAccessSettingsRequest,
-  GITHUB_ACCESS_SETTINGS_PATH,
   handleCloseoutSummaryRequest,
   CLOSEOUT_SUMMARY_PATH,
   handleStorageSettingsRequest,
@@ -922,23 +920,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspaceId,
       ...(home === undefined ? {} : { home }),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === GITHUB_ACCESS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    return (await handleGitHubAccessSettingsRequest(request, {
-      home: secrets.agentSettings.home,
-      csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

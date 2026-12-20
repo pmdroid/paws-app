@@ -28,8 +28,6 @@ export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time
 export { ITEM_LIMIT_SETTINGS_PATH, handleItemLimitSettingsRequest } from "./item-limits";
 export type { ItemLimitSettingsOptions } from "./item-limits";
 export type { TimeLimitSettingsOptions } from "./time-limits";
-export { GITHUB_ACCESS_SETTINGS_PATH, handleGitHubAccessSettingsRequest } from "./github-access";
-export type { GitHubAccessSettingsOptions } from "./github-access";
 export { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "./closeout-summary";
 export type { CloseoutSummaryOptions } from "./closeout-summary";
 export { STORAGE_CHECK_PATH, STORAGE_SETTINGS_PATH, handleStorageSettingsRequest } from "./storage";

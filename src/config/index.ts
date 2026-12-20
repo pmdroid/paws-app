@@ -1,11 +1,9 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { DeploymentDefaults, EnvSource, PawsEnv } from "./env";
 export {
-  agentReadAllowed,
   configSettingsSections,
   SETTINGS_CONVERSION,
   emptyConfigFile,
-  githubMirrorsOn,
   isImplementer,
   loadSettings,
   parseConfigToml,
@@ -27,13 +25,6 @@ export {
   useSettingsStore,
 } from "./settings-store";
 export type { SettingSections, SettingsStore } from "./settings-store";
-export {
-  activeGitHubMirrors,
-  parseGitHubAccessSettings,
-  useActiveGitHubMirrors,
-  readGitHubAccessSettings,
-  writeGitHubAccess,
-} from "./github-access";
 export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { readMemberVmSizes } from "./member-vm-env";

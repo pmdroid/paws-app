@@ -21,11 +21,7 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { sectionSettings, readConfigText } from "./saved-settings";
 
-const KNOWN = `[github_access]
-agent_read = false
-mirrors = true
-
-[merge]
+const KNOWN = `[merge]
 order = "ci-green"
 parallel = 2
 
@@ -191,12 +187,11 @@ test("saving through a settings route writes only its section row", async () => 
 
 test("a section heading in another case converts to its section row", async () => {
   const db = await database();
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => "[GitHub_Access]\nagent_read = false\n", 1);
+  await updateSetting(db, CONFIG_SETTINGS_KEY, () => "[Queue]\nstart_timeout_hours = 12\n", 1);
   await convert(db);
   const stored = await rows(db);
-  expect(JSON.parse(stored["settings.github_access"]!.value)).toEqual({ agent_read: false });
+  expect(JSON.parse(stored["settings.queue"]!.value)).toEqual({ start_timeout_hours: 12 });
   expect(stored[CONFIG_SETTINGS_KEY]).toBeUndefined();
-  expect(loadSettings(await open(db)).githubAccess).toEqual({ agentRead: false });
 });
 
 test("a TOML syntax error stops the conversion with its line and stays in place", async () => {

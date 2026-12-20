@@ -8,7 +8,6 @@ export type SettingsStore = {
 };
 
 export const SETTINGS_SECTIONS = [
-  "github_access",
   "merge",
   "queue",
   "findings",
@@ -25,7 +24,7 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 
 /** Saved sections with no settings behind them any more: the startup upgrade deletes them. */
-export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits", "planning"];
+export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits", "planning", "github_access"];
 
 export const SAVED_SETTINGS_SECTIONS = [
   ...SETTINGS_SECTIONS,

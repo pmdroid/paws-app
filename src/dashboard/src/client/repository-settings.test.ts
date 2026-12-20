@@ -1,6 +1,6 @@
 import { initializeWorkspaceAccess } from "./workspace";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window, type Element, type HTMLInputElement, type HTMLButtonElement } from "happy-dom";
+import { Window, type Element } from "happy-dom";
 import { mountRepositorySettings } from "./repository-settings";
 import { isWorkspacePage, renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
@@ -59,47 +59,6 @@ async function mount(page: "repositories", admin = true) {
   mountRepositorySettings("http://localhost");
   await settleReactWork();
 }
-function submit(value?: string) {
-  const button = value
-    ? window.document.querySelector<HTMLButtonElement>(`button[value="${value}"]`)
-    : window.document.querySelector<HTMLButtonElement>('button[type="submit"]');
-  window.document.querySelector("form")!.dispatchEvent(
-    new window.SubmitEvent("submit", {
-      bubbles: true,
-      cancelable: true,
-      submitter: button ?? undefined,
-    }),
-  );
-}
-test("repository settings load and save only editable fields, keeping the restart notice", async () => {
-  await mount("repositories");
-  expect(window.document.querySelector<HTMLInputElement>('[name="agentRead"]')!.checked).toBe(
-    false,
-  );
-  expect(window.document.querySelector<HTMLInputElement>('[name="mirrors"]')!.checked).toBe(true);
-  window.document.querySelector<HTMLInputElement>('[name="agentRead"]')!.checked = true;
-  submit("access");
-  await settleReactWork();
-  expect(calls.at(-1)).toEqual({
-    path: "/api/settings/github-access",
-    method: "PUT",
-    body: { agentRead: true, mirrors: true },
-    csrf: "test-token",
-  });
-  expect(window.document.body.textContent).toContain("Restart Paws");
-  expect(window.document.body.textContent).not.toContain("Closeout policy roots");
-  expect(calls.some((call) => call.path.endsWith("/closeout"))).toBe(false);
-});
-test("repository settings show server validation errors and preserve the draft", async () => {
-  await mount("repositories");
-  invalid = true;
-  submit("access");
-  await settleReactWork();
-  expect(window.document.querySelector('[role="alert"]')?.textContent).toBe(
-    "Server says this value is invalid",
-  );
-  expect(window.document.querySelector("input")?.getAttribute("name")).toBeTruthy();
-});
 test("settings have no Linear page", async () => {
   await mount("repositories");
   expect(calls.some((call) => call.path.endsWith("/linear-comments"))).toBe(false);
@@ -128,46 +87,19 @@ function expectNoRepositoryEditors(root: Element) {
     ),
   ).toBeNull();
 }
-test("admins see GitHub access and the paws.yaml line, without repository editors or their reads", async () => {
-  await mount("repositories");
-  const root = window.document.querySelector("#repositories-settings")!;
-  expect(root.querySelector("h2")?.textContent).toBe("GitHub access");
-  expect(root.querySelector("p.sub")?.textContent).toBe(NOTE);
-  expect(root.querySelector("p.sub code")?.textContent).toBe(".agents/paws.yaml");
-  expectNoRepositoryEditors(root);
-  expect(calls.map(({ method, path }) => [method, path])).toEqual([
-    ["GET", "/api/settings/github-access"],
-  ]);
-});
-test("members see only the paws.yaml line and make no settings request", async () => {
-  await mount("repositories", false);
-  const root = window.document.querySelector("#repositories-settings")!;
-  expect(root.textContent).toBe(NOTE);
-  expect(root.querySelector("form")).toBeNull();
-  expectNoRepositoryEditors(root);
-  expect(calls).toEqual([]);
-});
-test("the mounted page reloads both modes when the role changes", async () => {
-  await mount("repositories");
-  const root = window.document.querySelector("#repositories-settings")!;
-  expect(root.querySelector('[name="agentRead"]')).not.toBeNull();
-
-  calls.length = 0;
-  setSettingsAdmin(false);
-  await settleReactWork();
-  expect(window.document.querySelector("#repositories-settings")).toBe(root);
-  expect(root.querySelector("form")).toBeNull();
-  expect(root.textContent).toBe(NOTE);
-  expect(calls).toEqual([]);
-
-  setSettingsAdmin(true);
-  await settleReactWork();
-  expect(root.querySelector('[name="agentRead"]')).not.toBeNull();
-  expect(root.textContent).toContain(NOTE);
-  submit("access");
-  await settleReactWork();
-  expect(calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
-  expect(removedCalls()).toEqual([]);
+test("admins and members see only the paws.yaml line and make no settings request", async () => {
+  for (const admin of [true, false]) {
+    calls.length = 0;
+    await mount("repositories", admin);
+    const root = window.document.querySelector("#repositories-settings")!;
+    expect(root.textContent).toBe(NOTE);
+    expect(root.querySelector("p.sub code")?.textContent).toBe(".agents/paws.yaml");
+    expect(root.querySelector("form")).toBeNull();
+    expect(root.textContent).not.toContain("GitHub access");
+    expectNoRepositoryEditors(root);
+    expect(calls).toEqual([]);
+    expect(removedCalls()).toEqual([]);
+  }
 });
 
 test("a failed session refresh clears the repository view without starting another read", async () => {

@@ -15,7 +15,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "merging",
     "skills",
     "time-limits",
-    "github-access",
     "storage",
   ].map((page) =>
     api(

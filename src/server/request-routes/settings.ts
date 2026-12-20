@@ -11,7 +11,6 @@ export const routes: readonly string[] = `
 /api/settings/doctor
 /api/settings/experimental
 /api/settings/findings
-/api/settings/github-access
 /api/settings/hooks
 /api/settings/issue-vm
 /api/settings/issue-vm/debug
