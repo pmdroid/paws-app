@@ -6,13 +6,13 @@ import {
   parseCommentWait,
   parseConfigToml,
   readMergeSettings,
+  REVIEW_WAIT_MAX_SECONDS,
   storedMerge,
   useMemorySettings,
   writeMergePolicy,
 } from "../src/config";
 import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { readConfigText } from "./saved-settings";
-import { createFakeMergeQueue, repositoriesWithMergeQueue, type GitHubClient } from "../src/github";
 import { handleMergeSettingsRequest, type MergeSettingsOptions } from "../src/settings";
 import { tempHome } from "./helpers";
 
@@ -47,14 +47,13 @@ packages = ["apps/*", "packages/*"]
       default: { order: "ci-green", mainMoved: "overlap" },
       lanes: ["project", "person"],
       noProject: "own",
-      projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 2,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     });
     expect(config.ignoredMergeOverrides).toBe(true);
     expect(parseConfigToml('[merge]\norder = "queue"\n').ignoredMergeOverrides).toBeUndefined();
@@ -109,8 +108,8 @@ packages = ["apps/*", "packages/*"]
     const settings = readMergeSettings(config);
     expect(settings.lanes).toEqual(["person"]);
     expect(settings.noProject).toBe("lane");
-    expect(settings.projectLanes).toEqual({ [PAWS]: "project" });
-    expect(mergeLaneKey(item("A", PAWS, "ann"), settings)).toBe(`${PAWS}:ann`);
+    expect(config.ignoredMergeOverrides).toBe(true);
+    expect(mergeLaneKey(item("A", PAWS, "ann"), settings)).toBe(":ann");
     expect(mergeLaneKey(item("B", PAYMENTS, "ann"), settings)).toBe(":ann");
 
     const path = tempHome();
@@ -139,40 +138,37 @@ packages = ["apps/*", "packages/*"]
     expect(() => parseConfigToml('[merge]\nlane = "label"\n')).toThrow("merge.lane");
     expect(() => parseConfigToml('[merge]\nlanes = ["label"]\n')).toThrow("merge.lanes");
     expect(() => parseConfigToml('[merge]\nno_project = "none"\n')).toThrow("merge.no_project");
-    expect(() => parseConfigToml(`[merge.projects."${PAWS}"]\nlane = "issue"\n`)).toThrow();
+    expect(() => parseConfigToml(`[merge.projects."${PAWS}"]\nlane = "issue"\n`)).not.toThrow();
   });
 
   test("the pull request comment wait reads, defaults and stays within bounds", () => {
     expect(readMergeSettings(parseConfigToml("")).commentWait).toEqual({
       quietSeconds: 60,
       maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 900,
     });
     expect(
       readMergeSettings(
         parseConfigToml("[merge]\ncomment_quiet_seconds = 120\ncomment_max_wait_seconds = 600\n"),
       ).commentWait,
-    ).toEqual({ quietSeconds: 120, maxWaitSeconds: 600, reviewWaitMaxSeconds: 900 });
+    ).toEqual({ quietSeconds: 120, maxWaitSeconds: 600 });
     // A longest wait below the quiet time waits the quiet time; values cap at an hour.
     expect(
       readMergeSettings(
         parseConfigToml("[merge]\ncomment_quiet_seconds = 9000\ncomment_max_wait_seconds = 30\n"),
       ).commentWait,
-    ).toEqual({ quietSeconds: 3600, maxWaitSeconds: 3600, reviewWaitMaxSeconds: 900 });
+    ).toEqual({ quietSeconds: 3600, maxWaitSeconds: 3600 });
     expect(parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0 })).toEqual({
       quietSeconds: 0,
       maxWaitSeconds: 0,
     });
+    // The retired review wait still loads, and is ignored: the review wait is always 900 seconds.
     expect(
-      readMergeSettings(parseConfigToml("[merge]\nreview_wait_max_seconds = 1200\n")).commentWait
-        .reviewWaitMaxSeconds,
-    ).toBe(1200);
-    expect(
-      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 }),
-    ).toEqual({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 });
+      readMergeSettings(parseConfigToml("[merge]\nreview_wait_max_seconds = 1200\n")).commentWait,
+    ).toEqual({ quietSeconds: 60, maxWaitSeconds: 300 });
+    expect(REVIEW_WAIT_MAX_SECONDS).toBe(900);
     expect(() =>
-      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 4000 }),
-    ).toThrow("reviewWaitMaxSeconds");
+      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 }),
+    ).toThrow("unknown key");
     expect(() => parseCommentWait({ quietSeconds: 90, maxWaitSeconds: 60 })).toThrow(
       "at least the quiet time",
     );
@@ -222,14 +218,13 @@ describe("Merging settings API", () => {
       ciFixAttempts: 3,
       autoApproveHighRisk: false,
       overlapHold: true,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
       default: { order: "queue", mainMoved: "ci" },
       lanes: ["project", "person"],
       noProject: "own",
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      projects: {},
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
@@ -325,26 +320,30 @@ describe("Merging settings API", () => {
       default: unknown;
     };
     expect(stored.default).toEqual({ order: "queue", mainMoved: "closeout" });
-    expect(stored).toMatchObject({ projects: {} });
+    expect(stored).not.toHaveProperty("projects");
     expect(Object.keys(stored)).not.toContainEqual("rules");
     const body = { default: { order: "queue", mainMoved: "ci" } };
-    const saved = await handleMergeSettingsRequest(
+    const refused = await handleMergeSettingsRequest(
       request("PUT", { ...body, ciFixAttempts: 9 }),
       options,
     );
+    expect(refused?.status).toBe(400);
+    expect(((await refused!.json()) as { error: string }).error).toContain(
+      "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
+    );
+    const saved = await handleMergeSettingsRequest(request("PUT", body), options);
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toEqual({
-      ciFixAttempts: 9,
+      ciFixAttempts: 3,
       autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
       lanes: ["project", "person"],
       noProject: "own",
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      projects: {},
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
@@ -357,26 +356,25 @@ describe("Merging settings API", () => {
       default: { order: "queue", mainMoved: "ci" },
       lanes: ["project", "person"],
       noProject: "own",
-      projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 9,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     });
     expect(audits).toEqual([
       [
         "settings.merging",
         "Workspace default when main moved: Always update the branch and run Closeout again → Always update the branch and wait for CI",
       ],
-      ["settings.merging", "CI fix attempts: 5 → 9"],
     ]);
+    expect(text).not.toContain("ci_fix_attempts");
 
     // Saving the same settings again is not a change.
     await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(audits).toHaveLength(2);
+    expect(audits).toHaveLength(1);
   });
 
   test("PUT saves the lane splits and the no-project choice, and refuses unknown ones", async () => {
@@ -435,11 +433,7 @@ describe("Merging settings API", () => {
           commentWait: unknown;
         }
       ).commentWait;
-    expect(await read()).toEqual({
-      quietSeconds: 60,
-      maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 900,
-    });
+    expect(await read()).toEqual({ quietSeconds: 60, maxWaitSeconds: 300 });
 
     const saved = await handleMergeSettingsRequest(
       request("PUT", { ...valid, commentWait: { quietSeconds: 120, maxWaitSeconds: 900 } }),
@@ -449,7 +443,6 @@ describe("Merging settings API", () => {
     expect(((await saved!.json()) as { commentWait: unknown }).commentWait).toEqual({
       quietSeconds: 120,
       maxWaitSeconds: 900,
-      reviewWaitMaxSeconds: 900,
     });
     const text = readConfigText(options.home);
     expect(text).toContain("comment_quiet_seconds = 120\ncomment_max_wait_seconds = 900");
@@ -459,29 +452,15 @@ describe("Merging settings API", () => {
     ]);
 
     expect((await handleMergeSettingsRequest(request("PUT", valid), options))?.status).toBe(200);
-    expect(await read()).toEqual({
-      quietSeconds: 120,
-      maxWaitSeconds: 900,
-      reviewWaitMaxSeconds: 900,
-    });
+    expect(await read()).toEqual({ quietSeconds: 120, maxWaitSeconds: 900 });
 
     const review = { quietSeconds: 120, maxWaitSeconds: 900, reviewWaitMaxSeconds: 1200 };
-    await handleMergeSettingsRequest(request("PUT", { ...valid, commentWait: review }), options);
-    expect(await read()).toEqual(review);
-    expect(readConfigText(options.home)).toContain("review_wait_max_seconds = 1200");
-    expect(audits).toContainEqual([
-      "settings.merging",
-      "Review check wait: 900s at most → 1200s at most",
-    ]);
-    await handleMergeSettingsRequest(
-      request("PUT", { ...valid, commentWait: { quietSeconds: 60, maxWaitSeconds: 300 } }),
+    const refused = await handleMergeSettingsRequest(
+      request("PUT", { ...valid, commentWait: review }),
       options,
     );
-    expect(await read()).toEqual({
-      quietSeconds: 60,
-      maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 1200,
-    });
+    expect(refused?.status).toBe(400);
+    expect(readConfigText(options.home)).not.toContain("review_wait_max_seconds");
 
     const invalid = await handleMergeSettingsRequest(
       request("PUT", { ...valid, commentWait: { quietSeconds: 600, maxWaitSeconds: 60 } }),
@@ -498,7 +477,7 @@ describe("Merging settings API", () => {
     const valid = { default: { order: "queue", mainMoved: "ci" } };
     for (const body of [
       { ...valid, default: { order: "fast", mainMoved: "ci" } },
-      { ...valid, projects: [{ id: PAWS }] },
+      { ...valid, projects: { [PAWS]: { lane: "project" } } },
       { ...valid, rules: [{ label: "Bug" }] },
       { ...valid, extra: true },
     ])
@@ -509,61 +488,20 @@ describe("Merging settings API", () => {
     expect(audits).toEqual([]);
   });
 
-  test("GET lists the repositories whose main has a GitHub merge queue", async () => {
-    const { options } = fixture();
-    const queue = createFakeMergeQueue({ branches: ["main"] });
-    const client: GitHubClient = {
-      async request(req) {
-        const body = req.body as { variables?: { repo?: string } };
-        // Only acme/platform has a merge queue on main.
-        if (body?.variables?.repo === "web") {
-          queue.branches.clear();
-          const answer = await queue.respond(req);
-          queue.branches.add("main");
-          return answer!;
-        }
-        return (await queue.respond(req)) ?? { status: 404, body: {} };
-      },
-    };
-    options.githubQueues = (signal) =>
-      repositoriesWithMergeQueue({
-        repositories: [
-          { owner: "acme", repo: "platform" },
-          { owner: "acme", repo: "web" },
-        ],
-        client,
-        signal,
-        token: async () => "ghs_test",
-      });
-    const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      githubQueue: unknown;
-    };
-    expect(body.githubQueue).toEqual({ repositories: ["acme/platform"] });
-  });
-
-  test("a workspace whose repositories have no GitHub merge queue cannot choose it", async () => {
+  test("the retired GitHub merge queue order reads as the merge queue and can't be chosen", async () => {
     const { options, audits } = fixture();
-    options.githubQueues = async () => [];
+    useMemorySettings(options.home, '[merge]\norder = "github-queue"\n');
     const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      githubQueue: unknown;
+      default: unknown;
     };
-    expect(body.githubQueue).toEqual({ repositories: [] });
-    const choice = {
-      default: { order: "github-queue", mainMoved: "ci" },
-    };
-    const refused = await handleMergeSettingsRequest(request("PUT", choice), options);
-    expect(refused?.status).toBe(400);
-    expect(((await refused!.json()) as { error: string }).error).toContain(
-      "No configured repository has a GitHub merge queue",
+    expect(body.default).toEqual({ order: "queue", mainMoved: "ci" });
+    expect(body).not.toHaveProperty("githubQueue");
+    const refused = await handleMergeSettingsRequest(
+      request("PUT", { default: { order: "github-queue", mainMoved: "ci" } }),
+      options,
     );
+    expect(refused?.status).toBe(400);
     expect(audits).toEqual([]);
-    // A failed check does not block the save; GitHub is read again when the task merges.
-    options.githubQueues = async () => {
-      throw new Error("offline");
-    };
-    expect((await handleMergeSettingsRequest(request("PUT", choice), options))?.status).toBe(200);
-    const failed = await (await handleMergeSettingsRequest(request(), options))!.json();
-    expect(failed).toMatchObject({ githubQueue: null, githubQueueError: expect.any(String) });
   });
 });
 
@@ -744,8 +682,7 @@ test("PUT rejects retired repository fields, invalid project lanes and member wr
     { ignoredComments: [] },
     { parallelFiles: [] },
     { conflictChecks: [] },
-    { projects: { project: { lane: "invalid" } } },
-    { projects: { "bad/id": { lane: "project" } } },
+    { projects: { project: { lane: "project" } } },
   ]) {
     const response = await handleMergeSettingsRequest(
       request("PUT", { ...base, ...fields }),

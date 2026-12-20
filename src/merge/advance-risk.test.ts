@@ -123,7 +123,7 @@ test("an approved high-risk head with red CI goes back to the agent", async () =
 test("with the GitHub merge queue, a high-risk head is asked about before it is queued", async () => {
   const queue = createFakeMergeQueue();
   const h = (harness = await mergeHarnessPg(await tempStore(), {
-    settings: { order: "github-queue" },
+    settings: { order: "queue" },
     queue,
   }));
   const item = await h.addItem("ENG-1");

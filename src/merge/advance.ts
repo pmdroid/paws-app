@@ -195,12 +195,7 @@ async function reviewBeforePublish(
   const open = await caps.openPull?.(merge.item);
   if (!open) return null;
   const { order } = await caps.settings(merge.item, open.signal);
-  if (
-    order !== "queue" &&
-    order !== "github-queue" &&
-    !(await baseHasMergeQueue(merge.store, open, caps.now()))
-  )
-    return null;
+  if (order !== "queue" && !(await baseHasMergeQueue(merge.store, open, caps.now()))) return null;
   return reviewBeforeGit(merge, open);
 }
 
@@ -371,8 +366,7 @@ export async function advanceMerge(
   const { repository, github, pull } = published;
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
-  const githubQueue = mergeSettings.order === "github-queue";
-  if (githubQueue || (await baseHasMergeQueue(store, published, caps.now()))) {
+  if (await baseHasMergeQueue(store, published, caps.now())) {
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, input.payload);
     if (refused) return refused;
@@ -380,7 +374,7 @@ export async function advanceMerge(
       merge,
       input.payload,
       published,
-      githubQueue ? undefined : baseQueueCache(store, published, () => caps.now()),
+      baseQueueCache(store, published, () => caps.now()),
     );
     if (handed !== "no_queue") {
       if (handed.kind === "merged")
@@ -391,7 +385,7 @@ export async function advanceMerge(
         });
       return handed;
     }
-    if (!githubQueue) forgetRequiredQueue(store, published);
+    forgetRequiredQueue(store, published);
   }
   const queued = mergeSettings.order === "queue";
   if (queued) {
@@ -738,7 +732,7 @@ export async function advanceMerge(
   // A person merged the pull request on GitHub during the turn, so the lane found it closed.
   const late = await mergedOutsideLane(store, item, caps);
   if (late) return late;
-  if (!githubQueue && refusedForMergeQueue(result)) {
+  if (refusedForMergeQueue(result)) {
     requireBaseQueue(store, published, caps.now());
     return {
       kind: "wait",

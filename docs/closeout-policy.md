@@ -151,7 +151,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 
 | Key                      | Range    | When omitted                                                                                                                                                                           |
 | ------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci_fix_attempts`        | 1–10     | Uses workspace `[merge] ci_fix_attempts` when set. Otherwise uses the Closeout fix-round budget, which defaults to 3.                                                                  |
+| `ci_fix_attempts`        | 1–10     | Uses [`PAWS_DEFAULT_CI_FIX_ATTEMPTS`](configuration.md#deployment-defaults), which defaults to 3.                                                                                      |
 | `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                                      |
 | `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                                  |
 | `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                             |

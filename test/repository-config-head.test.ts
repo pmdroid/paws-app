@@ -61,7 +61,7 @@ test("the merge lane holds a carried-forward head whose file doesn't parse, and 
 
 test("with GitHub's merge queue, a head whose file doesn't parse is never queued", async () => {
   const queue = createFakeMergeQueue({ ahead: 1, headOf: async () => "" });
-  const m = await lane({ settings: { order: "github-queue" }, queue });
+  const m = await lane({ settings: { order: "queue" }, queue });
   await m.addItem("ENG-1", { file: CONFIG, content: PRESETS });
   expect(await m.pass("ENG-1")).toMatchObject({
     reason: "policy",

@@ -255,7 +255,6 @@ import {
   checkRepositoryReadAccess,
   createFetchGitHubClient,
   createRunnerReleaseLookup,
-  repositoriesWithMergeQueue,
   repositoriesRequiringUpToDate,
   listAppRepositories,
   createGitHubApp,
@@ -2210,14 +2209,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryConfig,
         readRepositoryVm,
-        githubQueues: (signal: AbortSignal) =>
-          repositoriesWithMergeQueue({
-            repositories,
-            client: createFetchGitHubClient(),
-            signal,
-            token: async (candidate) =>
-              (await authProvider(runtime, candidate, "read", resolveApp)?.token()) ?? null,
-          }),
         riskGate: riskGateOn(runtime.publicUrl)
           ? { on: true }
           : { on: false, reason: RISK_GATE_NEEDS_PUBLIC_URL },

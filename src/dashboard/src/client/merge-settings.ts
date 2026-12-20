@@ -28,7 +28,6 @@ import {
 const ORDERS: Record<MergeOrder, string> = {
   queue: "Merge queue: one pull request at a time, in order",
   "ci-green": "Merge each pull request when its CI is green",
-  "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED: Record<MainMoved, string> = {
   overlap: "Update when main changed the same files or package",
@@ -39,7 +38,6 @@ const MAIN_MOVED: Record<MainMoved, string> = {
 const ORDER_HELP: Record<MergeOrder, string> = {
   queue: "Pull requests in the same repository merge in the order they became ready.",
   "ci-green": "Each pull request merges on its own once its CI is green.",
-  "github-queue": "Only for repositories whose base branch has a GitHub merge queue.",
 };
 const MAIN_MOVED_HELP: Record<MainMoved, string> = {
   overlap: "Needs GitHub's “Require branches to be up to date” rule off for this repository.",
@@ -148,22 +146,9 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
         hint:
           data.parallel === undefined
             ? "This Paws merges one pull request of a lane at a time."
-            : "Green pull requests that change none of the same files merge together.",
+            : "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
       },
       `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
-    )}
-    ${settingsRow(
-      {
-        label: "Check main after a batch",
-        hint: "When main's CI fails after a batch, the lane merges one at a time until main is green again.",
-      },
-      settingsChoice({
-        kind: "checkbox",
-        name: "merge-batch-check",
-        label: "Check main after a batch",
-        defaultChecked: true,
-        disabled: true,
-      }),
     )}
   </section>`;
 }
@@ -177,25 +162,8 @@ function options<T extends string>(names: Partial<Record<T, string>>, selected: 
     .join("");
 }
 
-/**
- * The merge orders a level may choose. "Add to the GitHub merge queue" is offered only when a
- * configured repository has one, or when the level already uses it.
- */
-function orderNames(
-  queues: readonly string[],
-  selected: MergeOrder,
-): Partial<Record<MergeOrder, string>> {
-  if (queues.length > 0 || selected === "github-queue") return ORDERS;
-  const { "github-queue": _hidden, ...offered } = ORDERS;
-  return offered;
-}
-
-function orderHelp(order: MergeOrder, queues: readonly string[]): string {
-  if (order !== "github-queue")
-    return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
-  if (queues.length === 0)
-    return "No configured repository has a GitHub merge queue, so Paws merges each pull request itself when its CI is green.";
-  return `GitHub's merge queue on ${queues.join(", ")}. A repository without one merges each pull request when its CI is green.`;
+function orderHelp(order: MergeOrder): string {
+  return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
 }
 
 function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
@@ -206,7 +174,7 @@ function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
 function choiceFields(
   scope: string,
   choice: MergeChoice,
-  repos: { queues: readonly string[]; upToDate: readonly string[] },
+  repos: { upToDate: readonly string[] },
 ): string {
   const order = `${scope}-order`;
   const main = `${scope}-main`;
@@ -215,9 +183,9 @@ function choiceFields(
       {
         label: "Merge order",
         controlId: order,
-        hint: `Used by every project. ${orderHelp(choice.order, repos.queues)}`,
+        hint: `Used by every project. ${orderHelp(choice.order)}`,
       },
-      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(orderNames(repos.queues, choice.order), choice.order)}</select>`,
+      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(ORDERS, choice.order)}</select>`,
     ) +
     settingsRow(
       {
@@ -233,23 +201,6 @@ function choiceFields(
 export function fieldProblem(message: string): string {
   const text = message.replace(/^conflictProne\w+\s*/, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function projectSection(projects: NonNullable<MergeSettingsView["projects"]>): string {
-  const fields = Object.entries(projects)
-    .map(
-      ([id, value], i) =>
-        `<div class="settings-field"><label for="project-lane-${i}">${esc(id)}</label><select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select></div>`,
-    )
-    .join("");
-  const count = Object.keys(projects).length;
-  return group(
-    "merge-projects",
-    "Project lanes",
-    count ? tally(count, "project", "projects") : "No overrides",
-    false,
-    `<section class="settings-section" id="merge-projects"><div class="settings-label"><p class="sub">Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${fields}<details id="merge-add-project"><summary class="btn">Add project</summary><div class="settings-field"><label for="new-project">Linear project ID</label><input id="new-project" name="new-project"><button class="btn" type="button" data-merge="add-project">Add project</button></div></details></div></section>`,
-  );
 }
 
 function tally(n: number, one: string, many: string): string {
@@ -272,15 +223,14 @@ export function renderMergeSettings(view: View): string {
   if (!view.data)
     return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
   const data = view.data;
-  const repos = { queues: data.githubQueue?.repositories ?? [], upToDate: data.upToDateRule ?? [] };
-  return `${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form">
+  const repos = { upToDate: data.upToDateRule ?? [] };
+  return `<form id="merge-settings-form">
     <fieldset class="merge-fields" ${view.busy ? "disabled" : ""}>
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.lanes ? lanesSection(data, view.queue) : ""}
       ${riskApprovalSection(data)}
       <p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
       ${settingsSection("More")}
-      ${data.projects ? projectSection(data.projects) : ""}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(data)}
       ${sessionSection(data, view)}
@@ -500,7 +450,6 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.projects ? { projects: data.projects } : {}),
     ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
     ...(data.sessionDone === "settled"
       ? { sessionQuietMinutes: data.sessionQuietMinutes ?? 10 }
@@ -592,10 +541,6 @@ export function createMergeSettings(invalidate: () => void): {
       mainMoved: (value(`${scope}-main`) as MainMoved | undefined) ?? fallback.mainMoved,
     });
     const data = view.data;
-    for (const [i, id] of Object.keys(data.projects ?? {}).entries()) {
-      const lane = value(`project-lane-${i}`);
-      data.projects![id] = lane === "project" || lane === "repository" ? { lane } : {};
-    }
     data.default = read("default", data.default);
     if (data.sessionDone) {
       data.sessionDone =
@@ -693,24 +638,6 @@ export function createMergeSettings(invalidate: () => void): {
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
-    if (button.dataset.merge === "add-project") {
-      draft();
-      const name = root?.querySelector<HTMLInputElement>("#new-project")?.value.trim() ?? "";
-      const entries = view.data?.projects;
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(name)) view.error = "Enter a Linear project ID.";
-      else if (
-        entries &&
-        Object.keys(entries).some((key) => key.toLowerCase() === name.toLowerCase())
-      )
-        view.error = "This entry already exists.";
-      else if (entries) {
-        entries[name] = {};
-        root?.querySelector("#merge-add-project")?.removeAttribute("open");
-        const input = root?.querySelector<HTMLInputElement>("#new-project");
-        if (input) input.value = "";
-      }
-      paint();
-    }
     if (button.dataset.merge === "reload") void load();
   };
   const submit = (event: Event) => {
@@ -735,7 +662,7 @@ export function createMergeSettings(invalidate: () => void): {
       return;
     }
     const started = generation;
-    const { githubQueue, githubQueueError, upToDateRule, riskGate, hotFiles } = view.data;
+    const { upToDateRule, riskGate, hotFiles } = view.data;
     void request("Saving merging settings…", async () => {
       const data = await mergeSettingsRequest(
         engine!,
@@ -752,8 +679,6 @@ export function createMergeSettings(invalidate: () => void): {
       if (started !== generation) return;
       view.data = {
         ...data,
-        ...(githubQueue === undefined ? {} : { githubQueue }),
-        ...(githubQueueError ? { githubQueueError } : {}),
         ...(upToDateRule ? { upToDateRule } : {}),
         ...(riskGate ? { riskGate } : {}),
         ...(hotFiles ? { hotFiles } : {}),
@@ -767,7 +692,6 @@ export function createMergeSettings(invalidate: () => void): {
     if (!target.name) return;
     // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
     if (target.type === "number") return;
-    if (target.name.startsWith("new-")) return;
     draft();
     paint();
   };

@@ -257,7 +257,7 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("saves CI fix attempts the environment leaves unset and keeps the other merge keys", async () => {
+  test("refuses a merge body: CI fix attempts come from the environment, not saved settings", async () => {
     const { options } = fixture();
     const audits: [string, string][] = [];
     options.audit = async (action, subject) => {
@@ -265,53 +265,40 @@ describe("local agent settings API", () => {
     };
     useMemorySettings(
       options.home,
-      '[findings]\ngrouping_time = "07:00"\n\n[merge]\nmain_moved = "closeout"\n\n[[merge.rules]]\nlabel = "Bug"\norder = "ci-green"\n',
-    );
-    const put = (merge: unknown) =>
-      handleAgentSettingsRequest(request(undefined, "PUT", { ...settings, merge }), options);
-    for (const merge of [{ closeoutAfterUpdate: true }, { other: true }, true])
-      expect((await put(merge))?.status).toBe(400);
-    for (const ciFixAttempts of [0, -1, 11, 2.5, "3", null])
-      expect((await put({ ciFixAttempts }))?.status).toBe(400);
-    expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
-    const saved = await put({ ciFixAttempts: 5 });
-    expect(saved?.status).toBe(200);
-    expect(((await saved!.json()) as { merge: unknown }).merge).toEqual({ ciFixAttempts: 5 });
-    const text = readConfigText(options.home);
-    expect(text).toContain('main_moved = "closeout"');
-    expect(text).toContain("ci_fix_attempts = 5");
-    expect(text).toContain("[[merge.rules]]");
-    expect(readMergeSettings(loadSettings(options.home)).ciFixAttempts).toBe(5);
-    await put({ ciFixAttempts: 5 });
-    await put({});
-    expect(audits).toEqual([["settings.merging", "CI fix attempts: 3 → 5"]]);
-  });
-
-  test("refuses CI fix attempts the environment sets and accepts the shown value", async () => {
-    const { options } = fixture();
-    useMemorySettings(
-      options.home,
       '[merge]\nmain_moved = "closeout"\n',
-      loadDeploymentDefaults({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: "3" }),
+      loadDeploymentDefaults({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: "4" }),
     );
     const before = readConfigText(options.home);
     const put = (body: Record<string, unknown>) =>
       handleAgentSettingsRequest(request(undefined, "PUT", { ...settings, ...body }), options);
-    const refused = await put({ merge: { ciFixAttempts: 5 } });
-    expect(refused?.status).toBe(409);
-    expect(await refused!.json()).toEqual({
-      error: "Set by PAWS_DEFAULT_CI_FIX_ATTEMPTS. Change it in the service environment.",
-    });
+    for (const merge of [{ ciFixAttempts: 5 }, { ciFixAttempts: 4 }, { other: true }, true]) {
+      const refused = await put({ merge });
+      expect(refused?.status).toBe(400);
+      expect(await refused!.json()).toEqual({
+        error:
+          "CI fix attempts are not a saved setting. Set PAWS_DEFAULT_CI_FIX_ATTEMPTS in the service environment, or limits.ci_fix_attempts in a repository's .agents/paws.yaml.",
+      });
+    }
     expect(readConfigText(options.home)).toBe(before);
-    const resent = await put({ merge: { ciFixAttempts: 3 }, failoverContext: "recent" });
-    expect(resent?.status).toBe(200);
-    expect(await resent!.json()).toMatchObject({ failoverContext: "recent" });
-    expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
-    const read = await handleAgentSettingsRequest(request(), options);
-    expect(((await read!.json()) as { merge: unknown }).merge).toEqual({
-      ciFixAttempts: 3,
-      source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+    const saved = await put({ failoverContext: "recent" });
+    expect(saved?.status).toBe(200);
+    expect(await saved!.json()).toMatchObject({
+      failoverContext: "recent",
+      merge: {
+        ciFixAttempts: 4,
+        source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+      },
     });
+    expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
+    expect(audits).toEqual([]);
+  });
+
+  test("shows the deployment default and ignores a stored ci_fix_attempts", async () => {
+    const { options } = fixture();
+    useMemorySettings(options.home, '[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5\n');
+    expect(readMergeSettings(loadSettings(options.home)).ciFixAttempts).toBe(3);
+    const read = await handleAgentSettingsRequest(request(), options);
+    expect(((await read!.json()) as { merge: unknown }).merge).toEqual(ciDefault);
   });
 
   test("refuses a changed default profile field the environment sets", async () => {

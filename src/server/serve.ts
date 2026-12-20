@@ -316,8 +316,6 @@ export type ServerOptions = {
       identifier: string,
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
-    /** Configured repositories whose main has a GitHub merge queue, for Settings → Merging. */
-    githubQueues?: (signal: AbortSignal) => Promise<string[]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
@@ -1314,7 +1312,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
   if (secrets.agentSettings) {
-    const { githubQueues, upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
+    const { upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
     const repositoryNames = (store: Db) =>
       store.run((q) => listWorkspaceRepositoryNamesSteps(q, principal?.workspaceId));
     const shared = {
@@ -1361,7 +1359,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               overlapHolds: () => secrets.store!.run((q) => overlapHoldsSteps(q)),
             }
           : {}),
-        ...(githubQueues ? { githubQueues } : {}),
         ...(upToDateRules ? { upToDateRules } : {}),
         ...(riskGate ? { riskGate } : {}),
       }));

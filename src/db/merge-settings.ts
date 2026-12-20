@@ -2,7 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
 export type TaskMergeSettings = {
-  order: "queue" | "ci-green" | "github-queue";
+  order: "queue" | "ci-green";
   mainMoved: "overlap" | "green" | "ci" | "closeout";
   /** Where each choice came from and the matched rule, as resolved when the task started. */
   resolved: Record<string, unknown>;
@@ -53,7 +53,7 @@ export function* getTaskMergeSettingsSteps(q: Q, itemId: string) {
   return row === undefined
     ? null
     : {
-        order: row.mergeOrder as TaskMergeSettings["order"],
+        order: storedOrder(row.mergeOrder),
         mainMoved: row.mainMoved as TaskMergeSettings["mainMoved"],
         resolved: JSON.parse(row.resolvedJson) as Record<string, unknown>,
       };
@@ -76,12 +76,17 @@ export function* listTaskMergeSettingsSteps(q: Q, itemIds: readonly string[]) {
     rows.map((row): [string, TaskMergeSettings] => [
       row.itemId,
       {
-        order: row.mergeOrder as TaskMergeSettings["order"],
+        order: storedOrder(row.mergeOrder),
         mainMoved: row.mainMoved as TaskMergeSettings["mainMoved"],
         resolved: JSON.parse(row.resolvedJson) as Record<string, unknown>,
       },
     ]),
   );
+}
+
+/** A task kept with the retired `github-queue` order merges with the default order. */
+function storedOrder(order: string): TaskMergeSettings["order"] {
+  return order === "ci-green" ? "ci-green" : "queue";
 }
 
 export async function getTaskMergeSettings(

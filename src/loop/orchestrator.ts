@@ -303,6 +303,7 @@ import {
 import {
   DEFAULT_COMMENT_WAIT,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+  REVIEW_WAIT_MAX_SECONDS,
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
@@ -10831,7 +10832,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return {
       quietMs: wait.quietSeconds * 1000,
       maxMs: wait.maxWaitSeconds * 1000,
-      reviewMaxMs: wait.reviewWaitMaxSeconds * 1000,
+      reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
     };
   }
 

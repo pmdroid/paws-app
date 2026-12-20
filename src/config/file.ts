@@ -13,7 +13,6 @@ import {
   parseMergeLanes,
   parseMergeTables,
   type MainMoved,
-  type MergeLane,
   type MergeLaneSplit,
   type MergeNoProject,
   type MergeOrder,
@@ -69,12 +68,8 @@ export type PawsConfigFile = {
   mergeLanes?: MergeLaneSplit[];
   /** `[merge] no_project`. Missing means `own`. */
   mergeNoProject?: MergeNoProject;
-  /** A choice under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
+  /** Anything under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
   ignoredMergeOverrides?: true;
-  /** `[merge.projects."<Linear project id>"] lane`. */
-  mergeProjectLanes?: Record<string, MergeLane>;
-  /** Legacy value retained when saving unrelated merge settings. */
-  ciFixAttempts?: number;
   mergeParallel?: number;
   /** `[merge] conflict_prone_after`. Missing means the default of 2. */
   conflictProneAfter?: number;
@@ -86,7 +81,6 @@ export type PawsConfigFile = {
   commentQuietSeconds?: number;
   /** `[merge] comment_max_wait_seconds`. Missing means the default of 300. */
   commentMaxWaitSeconds?: number;
-  reviewWaitMaxSeconds?: number;
   /** `[queue] start_timeout_hours`. Missing means the default of 24. */
   queueStartTimeoutHours?: number;
   /** `[queue] max_running_per_owner`. Missing means no cap. */
@@ -203,11 +197,11 @@ function assignConfig(
     return;
   }
   if (section === "merge") {
+    // Retired keys still load and are ignored; the startup settings upgrade drops them.
+    if (key === "review_wait_max_seconds" || key === "ci_fix_attempts") return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
-    else if (key === "ci_fix_attempts") {
-      if (typeof value === "number" && Number.isInteger(value)) config.ciFixAttempts = value;
-    } else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
+    else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(
         value,
@@ -224,8 +218,10 @@ function assignConfig(
       );
     else if (key === "comment_quiet_seconds") config.commentQuietSeconds = asInt(value, at);
     else if (key === "comment_max_wait_seconds") config.commentMaxWaitSeconds = asInt(value, at);
-    else if (key === "review_wait_max_seconds") config.reviewWaitMaxSeconds = asInt(value, at);
-    else if (key === "order") config.mergeOrder = oneOf(MERGE_ORDERS, value, at, "merge.order");
+    // The retired `github-queue` reads as the default; the startup settings upgrade rewrites it.
+    else if (key === "order")
+      config.mergeOrder =
+        value === "github-queue" ? "queue" : oneOf(MERGE_ORDERS, value, at, "merge.order");
     else if (key === "main_moved")
       config.mainMoved = oneOf(MAIN_MOVED, value, at, "merge.main_moved");
     else if (key === "lanes") config.mergeLanes = mergeLanes(value);

@@ -39,7 +39,6 @@ export {
   hasMergeQueue,
   leaveGitHubMergeQueue,
   readMergeQueueEntry,
-  repositoriesWithMergeQueue,
 } from "./merge-queue";
 export type {
   EnqueueResult,
