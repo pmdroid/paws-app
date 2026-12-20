@@ -125,6 +125,11 @@ test("an admin sees every switch with its stored value and each sends its own PU
     path: "/api/settings/experimental",
     body: { agentTurnLimit: true },
   });
+  expect(await flip(root, "plugin-system", "Plugin system setting saved.")).toEqual({
+    method: "PUT",
+    path: "/api/settings/experimental",
+    body: { pluginSystem: true },
+  });
   expect(
     await flip(root, "move-stored-sessions", "Move waiting work to a free runner setting saved."),
   ).toEqual({

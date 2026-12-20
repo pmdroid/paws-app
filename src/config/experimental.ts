@@ -8,6 +8,7 @@ export type ExperimentalSettings = {
   pullRequestArtifacts: boolean;
   itemSpendBudget: boolean;
   agentTurnLimit: boolean;
+  pluginSystem: boolean;
 };
 
 const KEYS = {
@@ -17,6 +18,7 @@ const KEYS = {
   pullRequestArtifacts: "pull_request_artifacts",
   itemSpendBudget: "item_spend_budget",
   agentTurnLimit: "agent_turn_limit",
+  pluginSystem: "plugin_system",
 } as const;
 
 export function experimentalSettings(home: string): ExperimentalSettings {
@@ -39,6 +41,7 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
     pullRequestArtifacts: table[KEYS.pullRequestArtifacts] === true,
     itemSpendBudget: table[KEYS.itemSpendBudget] === true,
     agentTurnLimit: table[KEYS.agentTurnLimit] === true,
+    pluginSystem: table[KEYS.pluginSystem] === true,
   };
 }
 
@@ -51,7 +54,7 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
     entries.some(([key, enabled]) => !Object.hasOwn(KEYS, key) || typeof enabled !== "boolean")
   )
     throw new Error(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts, itemSpendBudget, agentTurnLimit or pluginSystem, true or false",
     );
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
@@ -75,6 +78,7 @@ export async function writeExperimentalSettings(
         [KEYS.pullRequestArtifacts]: after.pullRequestArtifacts,
         [KEYS.itemSpendBudget]: after.itemSpendBudget,
         [KEYS.agentTurnLimit]: after.agentTurnLimit,
+        [KEYS.pluginSystem]: after.pluginSystem,
       },
     };
   });

@@ -77,6 +77,10 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
+### Plugin system (experimental)
+
+The built-in plugin registry is disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load the registered built-ins. Repository `.agents/paws.yaml` cannot enable it or load code. With the switch off, Paws skips the registry and omits the plugin inventory from Doctor; existing workflows use the same paths. No built-in plugins ship enabled.
+
 ### Merging
 
 Workspace › Merging. Every item uses these choices. A save applies to items that start from then on unless a setting says otherwise.

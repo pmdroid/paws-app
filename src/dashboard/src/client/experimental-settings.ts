@@ -11,6 +11,7 @@ type Flags = {
   pullRequestArtifacts: boolean;
   itemSpendBudget?: boolean;
   agentTurnLimit?: boolean;
+  pluginSystem?: boolean;
   moveStoredSessions: boolean;
 };
 type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
@@ -126,6 +127,13 @@ export function createExperimentalSettings() {
             hint: "Asks before an item passes the turn count set by <code>limits.item_turns</code> in paws.yaml. With this off, the limit is never enforced.",
             on: flags.agentTurnLimit === true,
             save: flag("agentTurnLimit", "Agent turn limit"),
+          },
+          {
+            id: "plugin-system",
+            label: "Plugin system",
+            hint: "Off by default. Enables the built-in plugin registry after restarting Paws. Existing workflows stay unchanged. Turning it off hides the plugin inventory.",
+            on: flags.pluginSystem === true,
+            save: flag("pluginSystem", "Plugin system"),
           },
           {
             id: "move-stored-sessions",
