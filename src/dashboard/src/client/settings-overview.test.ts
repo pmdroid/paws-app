@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { unmountReactRoots } from "./react-roots";
 import { createSettingsOverview } from "./settings-overview";
-import { setExperimentShown, setSettingsAdmin } from "./settings-pages";
+import { setSettingsAdmin } from "./settings-pages";
 
 let window: Window;
 const realFetch = globalThis.fetch;
@@ -11,7 +11,6 @@ const GLOBALS = ["window", "document", "location", "Element", "HTMLElement", "Ev
 const ENGINE = "http://127.0.0.1:8787";
 let requests: string[];
 let flags: Record<string, boolean>;
-let servers: { name: string; enabled: boolean }[];
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/dashboard/workspace/overview` });
@@ -21,19 +20,13 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  flags = { connections: true, mcpServers: true, prLabelTool: true };
-  servers = [
-    { name: "Secret Sentry", enabled: true },
-    { name: "Datadog", enabled: false },
-  ];
+  flags = { connections: true, prLabelTool: true };
   globalThis.fetch = (async (url: URL | string) => {
     const path = new URL(String(url)).pathname;
     requests.push(path);
     if (path === "/api/settings/experimental") return Response.json(flags);
-    if (path === "/api/settings/mcp-servers") return Response.json({ servers });
     return Response.json({ error: "Not found" }, { status: 404 });
   }) as typeof fetch;
-  setExperimentShown("mcpServers", true);
 });
 
 afterEach(async () => {
@@ -43,7 +36,6 @@ afterEach(async () => {
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
   setSettingsAdmin(false);
-  setExperimentShown("mcpServers", false);
   await window.happyDOM.close();
 });
 
@@ -75,7 +67,6 @@ test("an admin sees workspace destinations only, with stored state and workspace
   expect(ids(root, "personal")).toEqual([]);
   expect(ids(root, "workspace")).toEqual([
     "integrations",
-    "mcp-servers",
     "agents",
     "members",
     "audit",
@@ -89,13 +80,9 @@ test("an admin sees workspace destinations only, with stored state and workspace
   expect(new Set(all.map((link) => link.dataset.overviewLink)).size).toBe(all.length);
   for (const link of all)
     expect(link.getAttribute("href")).toBe(`/dashboard/workspace/${link.dataset.overviewLink}`);
-  await until(() => state(root, "mcp-servers") === "2 servers · 1 on");
-  await until(() => state(root, "experimental") === "3 of 9 on");
+  await until(() => state(root, "experimental") === "2 of 8 on");
   expect(root.textContent).not.toContain("Secret Sentry");
-  expect([...new Set(requests)].sort()).toEqual([
-    "/api/settings/experimental",
-    "/api/settings/mcp-servers",
-  ]);
+  expect([...new Set(requests)].sort()).toEqual(["/api/settings/experimental"]);
 });
 
 test("a member gets no entries, names, counts or requests", async () => {
@@ -106,12 +93,9 @@ test("a member gets no entries, names, counts or requests", async () => {
   expect(requests).toEqual([]);
 });
 
-test("a role or switch change updates the entries at once", async () => {
+test("a role change updates the entries at once", async () => {
   setSettingsAdmin(true);
   const { root } = mount();
-  expect(ids(root, "workspace")).toContain("mcp-servers");
-  setExperimentShown("mcpServers", false);
-  expect(ids(root, "workspace")).not.toContain("mcp-servers");
   setSettingsAdmin(false);
   expect(root.querySelectorAll("[data-overview-link]")).toHaveLength(0);
   for (const hidden of ["Members", "Audit history", "Integrations", "server"])
@@ -124,7 +108,7 @@ test("switching workspaces clears the previous workspace's state before the new 
   setSettingsAdmin(true);
   let reader = "workspace-a";
   const { root, overview } = mount(() => reader);
-  await until(() => state(root, "mcp-servers") === "2 servers · 1 on");
+  await until(() => state(root, "experimental") === "2 of 8 on");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   const fetched = globalThis.fetch;
@@ -132,12 +116,12 @@ test("switching workspaces clears the previous workspace's state before the new 
     await held;
     return fetched(url);
   }) as typeof fetch;
-  servers = [];
+  flags = {};
   reader = "workspace-b";
   overview.mount(root, ENGINE);
-  expect(state(root, "mcp-servers")).not.toBe("2 servers · 1 on");
+  expect(state(root, "experimental")).not.toBe("2 of 8 on");
   release();
-  await until(() => state(root, "mcp-servers") === "No servers yet");
+  await until(() => state(root, "experimental") === "All off");
 });
 
 test("j and k move focus between the overview's links in reading order", () => {
@@ -151,7 +135,7 @@ test("j and k move focus between the overview's links in reading order", () => {
   press("j");
   expect(focused()).toBe("integrations");
   press("j");
-  expect(focused()).toBe("mcp-servers");
+  expect(focused()).toBe("agents");
   press("k");
   expect(focused()).toBe("integrations");
   expect(root.querySelectorAll("[data-overview-link]").length).toBeGreaterThan(10);

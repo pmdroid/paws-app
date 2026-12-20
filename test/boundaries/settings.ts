@@ -1,6 +1,5 @@
 export default [
   "aws-connection",
-  "datadog-federation",
   "connections",
   "alerts",
   "agent-catalog",
@@ -20,5 +19,4 @@ export default [
   "runner-transcript-config",
   "runner-protocol",
   "telemetry",
-  "mcp-servers",
 ];

@@ -76,7 +76,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
-| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
@@ -128,7 +127,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
 | `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |
-| `src/tool-registry`                                      | Authorized native and MCP read tools bound to one request             |
+| `src/tool-registry`                                      | Authorized connection read tools bound to one request                 |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |

@@ -5,7 +5,6 @@ import { routeHref } from "./route";
 import {
   isWorkspacePage,
   onSettingsRoleChange,
-  onWorkspacePagesChange,
   openableSettingsPages,
   settingsAreEditable,
   settingsPageRoute,
@@ -18,14 +17,12 @@ import { workspaceReader } from "./workspace";
 type Flags = Record<string, boolean | undefined>;
 type Summaries = {
   flags: Flags | null;
-  mcp: { servers: number; on: number } | null;
   doctor: { missing: number; checks: number } | null;
 };
 
 const LEADING: readonly string[] = [
   "integrations",
   "connections",
-  "mcp-servers",
   "agents",
   "members",
   "audit",
@@ -40,11 +37,10 @@ const SWITCH_NAMES: Record<string, string> = {
   itemSpendBudget: "Item spend budget",
   agentTurnLimit: "Agent turn limit",
   moveStoredSessions: "Move waiting work to a free runner",
-  mcpServers: "MCP servers",
   connections: "Connections",
 };
 
-const empty = (): Summaries => ({ flags: null, mcp: null, doctor: null });
+const empty = (): Summaries => ({ flags: null, doctor: null });
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function overviewState(id: SettingsPage, summaries: Summaries): string | null {
@@ -53,10 +49,6 @@ function overviewState(id: SettingsPage, summaries: Summaries): string | null {
     if (on.length === 0) return "All off";
     return `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
   }
-  if (id === "mcp-servers" && summaries.mcp)
-    return summaries.mcp.servers === 0
-      ? "No servers yet"
-      : `${plural(summaries.mcp.servers, "server")} · ${summaries.mcp.on} on`;
   if (id === "integrations" && summaries.doctor)
     return summaries.doctor.missing === 0
       ? `All ${plural(summaries.doctor.checks, "prerequisite")} pass`
@@ -145,17 +137,6 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
         paint();
       })
       .catch((error: unknown) => journalCaught(error, "settings-overview.flags", null));
-    if (openableSettingsPages().some((page) => page.id === "mcp-servers"))
-      void read<{ servers?: { enabled?: boolean }[] }>(target, "/api/settings/mcp-servers")
-        .then(({ servers = [] }) => {
-          if (!fresh()) return;
-          summaries = {
-            ...summaries,
-            mcp: { servers: servers.length, on: servers.filter((s) => s.enabled).length },
-          };
-          paint();
-        })
-        .catch((error: unknown) => journalCaught(error, "settings-overview.mcp", null));
   };
   const reset = () => {
     generation++;
@@ -167,7 +148,6 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     paint();
     load();
   };
-  let pagesWatch = () => {};
   document.addEventListener("paws:doctor-checks", () => {
     const checks = latestDoctorChecks();
     doctor = {
@@ -202,10 +182,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
       engine = nextEngine;
       reader = nextReader;
       roleWatch?.abort();
-      pagesWatch();
       roleWatch = new AbortController();
       onSettingsRoleChange(changed, roleWatch.signal);
-      pagesWatch = onWorkspacePagesChange(changed);
       if (moved) reset();
       paint();
       if (engine) load();

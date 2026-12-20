@@ -4,8 +4,6 @@ With **Settings › Experimental › Connections** on, a workspace admin can con
 
 The role allows CloudWatch metric data and Logs Insights queries on the log groups you name, in the stack's region only. It can't write, list resources or read other services.
 
-Datadog can also authenticate this role through an identity mapping, so Paws reads Datadog monitors without a stored Datadog token ([Datadog through AWS federation](datadog.md#through-aws-workload-identity-federation)).
-
 ## Before you start
 
 Paws calls STS as its own AWS identity, which the AWS SDK finds on the Paws host: an instance profile, a container role or the usual environment and profile settings. The role you create trusts that identity, so you need its IAM role ARN, `arn:aws:iam::<paws-account>:role/<name>`. On the Paws host, `aws sts get-caller-identity` prints it as `arn:aws:sts::<paws-account>:assumed-role/<name>/<session>`; use the `iam` form with the same account and role name (and the role's path, if it has one).

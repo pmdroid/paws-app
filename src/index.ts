@@ -115,7 +115,6 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  readCustomMcpConnections,
   readConnectionsGate,
   MERGE_OVERRIDES_IGNORED,
   useSettingsStore,
@@ -412,12 +411,10 @@ import { startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
-  datadogFederatedSearch,
   homeConnections,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { datadogToolSource, mcpToolSource } from "./mcp-servers";
 import { openToolGrants } from "./tool-grants";
 import { openToolRegistry } from "./tool-registry";
 import {
@@ -3446,17 +3443,11 @@ function taskConnectionTools(
   const enabled = async () => (await readConnectionsGate(home)).enabled;
   const connections = homeConnections(home, store);
   const grants = openToolGrants({ db: store, connections, enabled });
-  const mcpEnabled = () => readCustomMcpConnections(home);
-  const sources = [
-    mcpToolSource({ store, connections, enabled: mcpEnabled }),
-    datadogToolSource({
-      store,
-      connections,
-      enabled: mcpEnabled,
-      federated: datadogFederatedSearch({ db: store, connections }),
-    }),
-  ];
-  return { grants, enabled, registry: openToolRegistry({ grants, connections, sources, enabled }) };
+  return {
+    grants,
+    enabled,
+    registry: openToolRegistry({ grants, connections, sources: [], enabled }),
+  };
 }
 
 function ownerCap(home: string): number | null {

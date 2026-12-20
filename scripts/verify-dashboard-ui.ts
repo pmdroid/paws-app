@@ -1796,7 +1796,6 @@ async function verifyDashboard() {
       prLabelTool: false,
       linkedPullRequests: false,
       moveStoredSessions: false,
-      mcpServers: false,
       connections: false,
     };
     const experimentalRoute = async (route: Route) => {
@@ -1808,7 +1807,8 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(8);
+    await expect(switches).toHaveCount(7);
+    await expect(switches.filter({ hasText: "MCP servers" })).toHaveCount(0);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     for (const [name, done] of [
       ["Planning sessions", "Planning sessions setting saved."],
@@ -1823,63 +1823,16 @@ async function verifyDashboard() {
     expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
     expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    const workspaceMenu = admin.getByRole("list", { name: "Workspace pages" });
-    await expect(workspaceMenu.getByRole("link", { name: "MCP servers" })).toHaveCount(0);
-    await admin.getByRole("switch", { name: "MCP servers", exact: true }).check();
-    await expect(admin.locator("#experimental-settings")).toContainText(
-      "MCP servers setting saved.",
-    );
-    if (width > 390)
-      await expect(workspaceMenu.getByRole("link", { name: "MCP servers" })).toHaveCount(1);
     await admin.getByRole("switch", { name: "Connections", exact: true }).check();
     await expect(admin.locator("#experimental-settings")).toContainText(
       "Connections setting saved.",
     );
-    expect(experimental).toMatchObject({ connections: true, mcpServers: true });
+    expect(experimental).toMatchObject({ connections: true });
     await admin.getByRole("switch", { name: "Connections", exact: true }).uncheck();
     await expect(admin.locator("#experimental-settings")).toContainText(
       "Connections setting saved.",
     );
-    expect(experimental).toMatchObject({ connections: false, mcpServers: true });
-    const tool = (name: string, hint: object) => ({ name, description: "", ...hint });
-    const mcpServer = {
-      ...{ id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", enabled: true },
-      ...{ headerNames: ["Authorization"], headers: { Authorization: "set" }, skipped: [] },
-      ...{ allowedTools: ["find_issues"], readOnlyTools: [] },
-      catalog: {
-        fetchedAt: Date.now() - 3_600_000,
-        tools: [
-          tool("find_issues", { readOnlyHint: true }),
-          tool("update_issue", { destructiveHint: true }),
-          tool("get_trace", {}),
-        ],
-      },
-    };
-    let mcpBody: Record<string, unknown> = {};
-    await admin.route("**/api/settings/mcp-servers**", async (route) => {
-      const list = route.request().method() === "GET";
-      if (route.request().method() === "PUT") mcpBody = route.request().postDataJSON();
-      const server = { ...mcpServer, ...mcpBody, headers: mcpServer.headers };
-      await route.fulfill({ json: list ? { servers: [server] } : server });
-    });
-    await visit(admin, width, "mcp-servers", "/dashboard/workspace/mcp-servers", "MCP servers");
-    await expect(admin.locator('[data-mcp-server="sentry"]')).toContainText("1 tool allowed");
-    await admin.screenshot({ path: join(out, `mcp-servers-${width}.png`), fullPage: true });
-    await admin.locator('[data-mcp="edit:sentry"]').click();
-    await expect(admin.locator("[data-mcp-header-status]")).toHaveText("Set");
-    await expect(admin.locator("#mcp-tool-1")).toBeDisabled();
-    await expect(admin.locator("#mcp-tool-2")).toBeDisabled();
-    await admin.locator("#mcp-confirm-2").check();
-    await admin.locator("#mcp-tool-2").check();
-    await admin.screenshot({ path: join(out, `mcp-servers-edit-${width}.png`), fullPage: true });
-    await admin.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(admin.locator("#mcp-server-settings")).toContainText("Saved Sentry.");
-    expect(mcpBody).toMatchObject({
-      allowedTools: ["find_issues", "get_trace"],
-      readOnlyTools: ["get_trace"],
-      headers: {},
-    });
-    experimental = { ...experimental, mcpServers: false };
+    expect(experimental).toMatchObject({ connections: false });
     offProviders = ["exe-dev"];
     await visit(
       admin,
@@ -1908,19 +1861,11 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(6);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(6);
+    await expect(memberSwitches).toHaveCount(5);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(5);
     await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
-    await visit(
-      splitMember,
-      width,
-      "mcp-servers-member",
-      "/dashboard/workspace/mcp-servers",
-      "Your account",
-    );
-    await expect(splitMember.locator("#mcp-server-settings")).toHaveCount(0);
     await splitMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
     const checked = (state: string, message: string, facts: unknown[]) => ({

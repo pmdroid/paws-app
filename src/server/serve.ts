@@ -137,14 +137,11 @@ import {
   handleTelemetrySettingsRequest,
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
-  isMcpSettingsPath,
-  handleMcpOrDatadogSettingsRequest,
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
-  forgetDatadogTokens,
   handleAwsSettingsRequest,
   homeAwsSessions,
   type TelemetrySettingsOptions,
@@ -1110,29 +1107,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (isMcpSettingsPath(path) && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    return (
-      (await handleMcpOrDatadogSettingsRequest(request, {
-        home: secrets.agentSettings.home,
-        store,
-        csrfToken,
-        connections: homeConnections(secrets.agentSettings.home, store),
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-        audit: (action, subject) =>
-          auditWorkspaceAccess(store, {
-            workspaceId: principal?.workspaceId ?? null,
-            userId: principal?.userId ?? null,
-            action,
-            subject,
-            now: Date.now(),
-          }),
-        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      })) ?? Response.json({ error: "Not found" }, { status: 404 })
-    );
-  }
   if (
     (path === CONNECTIONS_SETTINGS_PATH || path.startsWith(`${CONNECTIONS_SETTINGS_PATH}/`)) &&
     secrets.agentSettings &&
@@ -1148,7 +1122,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         csrfToken,
         disconnected: (view) => {
           forgetAwsSession(store, view);
-          forgetDatadogTokens(store, view);
         },
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
         ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),

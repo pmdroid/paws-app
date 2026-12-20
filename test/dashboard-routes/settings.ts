@@ -82,30 +82,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/telemetry/check", "canonical", "src/settings", {
     sample: "/api/settings/telemetry/check",
   }),
-  api("GET", "/api/settings/mcp-servers", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers",
-  }),
-  api("GET PUT DELETE", "/api/settings/mcp-servers/:id", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers/sentry",
-  }),
-  api("POST", "/api/settings/mcp-servers/:id/refresh", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers/sentry/refresh",
-  }),
-  api("GET PUT DELETE", "/api/settings/mcp-servers/:id/connection", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers/sentry/connection",
-  }),
-  api("POST", "/api/settings/mcp-servers/:id/connection/refresh", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers/sentry/connection/refresh",
-  }),
-  api("POST", "/api/settings/mcp-servers/:id/connection/test", "canonical", "src/settings", {
-    sample: "/api/settings/mcp-servers/sentry/connection/test",
-  }),
-  api("GET PUT", "/api/settings/datadog", "canonical", "src/settings", {
-    sample: "/api/settings/datadog",
-  }),
-  api("POST", "/api/settings/datadog/test", "canonical", "src/settings", {
-    sample: "/api/settings/datadog/test",
-  }),
   api("GET", "/api/settings/connections", "canonical", "src/settings", {
     sample: "/api/settings/connections",
   }),

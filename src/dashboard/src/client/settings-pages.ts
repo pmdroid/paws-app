@@ -171,14 +171,6 @@ export const WORKSPACE_PAGES = [
     sections: ["GitHub", "Configure the GitHub App", "Prerequisites"],
   },
   {
-    id: "mcp-servers",
-    name: "MCP servers",
-    description:
-      "Connect MCP servers such as Datadog or Sentry. Agents get only the read-only tools you allow.",
-
-    sections: ["Header values", "Fetch tools", "Allowed tools"],
-  },
-  {
     id: "performance",
     name: "Performance",
     description:
@@ -216,7 +208,6 @@ export const WORKSPACE_PAGES = [
       "Pull request label tool",
       "Continue linked pull requests",
       "Move waiting work to a free runner",
-      "MCP servers",
       "Connections",
       "Runner image",
       "Standalone VMs",
@@ -231,43 +222,9 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-type Experiment = "mcpServers";
-const experimentsShown: Record<Experiment, boolean> = { mcpServers: false };
-const pageShown = (page: string) => page !== "mcp-servers" || experimentsShown.mcpServers;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
-let shownWorkspacePages: readonly (typeof WORKSPACE_PAGES)[number][] = WORKSPACE_PAGES.filter(
-  (page) => pageShown(page.id),
-);
-const pageListeners = new Set<() => void>();
+export const workspacePages = () => WORKSPACE_PAGES;
 
-/** Workspace pages in the menu: a page behind an experimental switch only while it is on. */
-export function workspacePages(): readonly (typeof WORKSPACE_PAGES)[number][] {
-  return shownWorkspacePages;
-}
-
-export function setExperimentShown(experiment: Experiment, on: boolean): void {
-  if (experimentsShown[experiment] === on) return;
-  experimentsShown[experiment] = on;
-  shownWorkspacePages = WORKSPACE_PAGES.filter((page) => pageShown(page.id));
-  for (const listener of [...pageListeners]) listener();
-}
-
-export function experimentShown(experiment: Experiment): boolean {
-  return experimentsShown[experiment];
-}
-
-/** Reads the experimental switches so the menu shows their pages. */
-export async function loadExperimentsShown(): Promise<void> {
-  const response = await fetch("/api/settings/experimental", { cache: "no-store" });
-  if (!response.ok) throw new Error(`Experimental settings failed (${response.status}).`);
-  const flags = (await response.json()) as { mcpServers?: boolean };
-  setExperimentShown("mcpServers", flags.mcpServers === true);
-}
-
-export function onWorkspacePagesChange(listener: () => void): () => void {
-  pageListeners.add(listener);
-  return () => pageListeners.delete(listener);
-}
 const settingsRoleListeners = new Set<() => void>();
 const MEMBER_PAGES: readonly string[] = [
   "agents",
@@ -384,5 +341,5 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
   if (page === "overview")
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : ""}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
 }
