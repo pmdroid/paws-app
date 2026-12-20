@@ -45,6 +45,8 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
               stateAt: now,
               createdAt: now,
               operation: "create",
+              generation: 1,
+              providerProgress: { generation: 1, operation: "create", stage: "booting", at: now },
             },
             ...[
               { id: "deleted", state: "deleted", stateAt: now },
@@ -75,7 +77,13 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
     const admin = await list(fixture.adminCookie);
     expect(admin).toHaveLength(3);
     expect(admin).toMatchObject([
-      { id: "creating", memberName: "Member", operation: "create", runnerName: null },
+      {
+        id: "creating",
+        memberName: "Member",
+        operation: "create",
+        runnerName: null,
+        phase: "booting",
+      },
       {
         id: "awake",
         provider: "host",

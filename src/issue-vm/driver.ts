@@ -7,6 +7,7 @@ import {
   type IssueVm,
 } from "../db";
 import { journalCaught } from "../journal";
+import type { VmLifecycleReporter } from "../plugins";
 import {
   isProvisioningError,
   type EnrolledRunner,
@@ -14,7 +15,8 @@ import {
   type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
-import type { IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
+import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
+import { createIssueVmProgressReporter } from "./provider-progress";
 
 import {
   DEFAULT_ISSUE_VM,
@@ -38,19 +40,21 @@ export type ProviderIssueVmCreate = {
   owned?: () => Promise<void>;
   signal?: AbortSignal;
   budgetMs?: number;
+  reporter?: VmLifecycleReporter;
 };
 
 export type ProviderIssueVms = {
   create(input: ProviderIssueVmCreate): Promise<EnrolledRunner>;
-  sleep(name: string): Promise<void>;
-  wake(name: string): Promise<void>;
-  remove(name: string): Promise<"deleted" | "missing">;
+  sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  remove(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
 };
 
 export type IssueVmDriverOptions = {
   store: Db;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
+  reportProviderProgress?: boolean;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
   mintToken: (id: string, generation: number) => Promise<string>;
@@ -84,9 +88,18 @@ export function createProviderIssueVmDriver(
   options: IssueVmDriverOptions,
 ): IssueVmDriver {
   const nameFor = (id: string) => issueVmName(id, provider);
+  const clock = options.now ?? Date.now;
+  const reporter = (
+    id: string,
+    operation: "create" | "sleep" | "wake" | "delete",
+    call: IssueVmCall,
+  ) =>
+    options.reportProviderProgress
+      ? createIssueVmProgressReporter(options.store, id, operation, call, clock)
+      : undefined;
+
   return {
     async create(id, call) {
-      const clock = options.now ?? Date.now;
       const began = clock();
       const spec =
         (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
@@ -146,6 +159,7 @@ export function createProviderIssueVmDriver(
           return options.mintToken(id, call.generation);
         },
         owned,
+        reporter: reporter(id, "create", call),
         signal: call.signal,
         ...(call.budgetMs === undefined ? {} : { budgetMs: call.budgetMs - (clock() - began) }),
       });
@@ -155,10 +169,10 @@ export function createProviderIssueVmDriver(
       );
       if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
-    wake: (id) => vms.wake(nameFor(id)),
-    sleep: (id) => vms.sleep(nameFor(id)),
-    async delete(id) {
-      await vms.remove(nameFor(id));
+    wake: (id, call) => vms.wake(nameFor(id), reporter(id, "wake", call)),
+    sleep: (id, call) => vms.sleep(nameFor(id), reporter(id, "sleep", call)),
+    async delete(id, call) {
+      await vms.remove(nameFor(id), reporter(id, "delete", call));
     },
     async present(id) {
       return options.getVm(nameFor(id)).then(

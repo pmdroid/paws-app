@@ -1,6 +1,6 @@
 import type { IssueVmSettings } from "../config";
 import { journal } from "../journal";
-import type { VmRunnerBootstrap } from "../plugins";
+import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import {
   isProvisioningError,
   ProvisioningError,
@@ -32,13 +32,14 @@ export type IssueExeDevVmAdapter = {
     name: string,
     spec: ExeDevVmSize & { runnerImage?: string },
     key: string,
+    reporter?: VmLifecycleReporter,
   ): Promise<CreatedVm>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
   exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;
-  sleep(name: string): Promise<void>;
-  wake(name: string): Promise<void>;
-  delete(name: string): ReturnType<ExeDev["deleteVm"]>;
+  sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  delete(name: string, reporter?: VmLifecycleReporter): ReturnType<ExeDev["deleteVm"]>;
 };
 
 export function createExeDevIssueVms({
@@ -92,10 +93,11 @@ export function createExeDevIssueVms({
     key: string,
     version: string | undefined,
     budget: CreateBudget,
+    reporter?: VmLifecycleReporter,
   ) {
     const create = (runnerImage?: string) =>
       adapter
-        ? adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key)
+        ? adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key, reporter)
         : exeDev.createVm(name, size, runnerImage ? { image: runnerImage } : undefined);
     if (version !== undefined) {
       try {
@@ -121,11 +123,19 @@ export function createExeDevIssueVms({
       const started = clock.now();
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");
-      const { vm: created, image } = await createVm(input.name, size, input.key, version, budget);
+      const { vm: created, image } = await createVm(
+        input.name,
+        size,
+        input.key,
+        version,
+        budget,
+        input.reporter,
+      );
       budget.check("recording the created VM");
       await remember(input.name, created.id, version === undefined ? undefined : image === "no");
       if (input.packages?.length) {
         budget.check("installing packages");
+        await input.reporter?.report({ stage: "installing_packages" });
         await input.recordPackages?.();
         await installPackages(input.name, input.packages, budget);
       }
@@ -134,6 +144,7 @@ export function createExeDevIssueVms({
       if (adapter) {
         await adapter.bootstrap.install({
           name: input.name,
+          reporter: input.reporter,
           deadlineAt: deadline,
           now: clock.now,
           wait: clock.sleep,
@@ -176,14 +187,14 @@ export function createExeDevIssueVms({
       journal(`issue_vm_created vm=${input.name} image=${image} ms=${clock.now() - started}`);
       return runner;
     },
-    async sleep(name) {
+    async sleep(name, reporter) {
       const state = adapter ? await adapter.status(name) : (await exeDev.getVm(name)).state;
       if (state === "missing") throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
       if (state === "paused" || state === "stopped") return;
       await exec(name, ISSUE_VM_SLEEP_CHECK, 60_000, "checking runner sign-in before pause");
-      await (adapter ? adapter.sleep(name) : exeDev.pauseVm(name));
+      await (adapter ? adapter.sleep(name, reporter) : exeDev.pauseVm(name));
     },
-    wake: (name) => (adapter ? adapter.wake(name) : exeDev.resumeVm(name)),
-    remove: (name) => (adapter ? adapter.delete(name) : exeDev.deleteVm(name)),
+    wake: (name, reporter) => (adapter ? adapter.wake(name, reporter) : exeDev.resumeVm(name)),
+    remove: (name, reporter) => (adapter ? adapter.delete(name, reporter) : exeDev.deleteVm(name)),
   };
 }

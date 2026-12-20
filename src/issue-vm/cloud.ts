@@ -163,6 +163,7 @@ export function createCloudIssueVmDrivers(
     mintToken,
     now,
     onPhase: options.onPhase,
+    reportProviderProgress: provider === "exe-dev" && options.exeDevVmAdapter !== undefined,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({

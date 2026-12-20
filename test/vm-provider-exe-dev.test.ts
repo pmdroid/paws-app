@@ -129,8 +129,14 @@ test("exe.dev owns the installer loop, using host-pinned operations and a bounde
   let now = 0;
   let starting = 0;
   let reads = 0;
+  const reported: string[] = [];
   await vm.bootstrap.install({
     name,
+    reporter: {
+      async report(event) {
+        reported.push(event.stage);
+      },
+    },
     deadlineAt: 3_000,
     now: () => now,
     wait: async (ms) => {
@@ -144,6 +150,7 @@ test("exe.dev owns the installer loop, using host-pinned operations and a bounde
     inspect: async () => (++reads === 1 ? "running" : "succeeded"),
   });
   expect({ starting, reads, now }).toEqual({ starting: 1, reads: 2, now: 2_000 });
+  expect(reported).toEqual(["installing_runner", "waiting_for_runner"]);
 });
 
 test.each(["expired", "superseded"] as const)(

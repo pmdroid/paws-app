@@ -1,3 +1,4 @@
+import { issueVmProviderPhase } from "./phase";
 import { configFromSections, issueVmSettings } from "../config";
 import {
   activeIssueVmGrantsSteps,
@@ -61,7 +62,19 @@ export async function handleIssueVmListRequest(
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
   const failedSince = Date.now() - DAY;
   const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
-  return json({ vms });
+  return json({
+    vms: vms.map(({ generation, providerProgress, ...vm }) => {
+      const progress = issueVmProviderPhase({
+        ...vm,
+        generation,
+        providerProgress,
+        provider: vm.provider as Parameters<typeof issueVmProviderPhase>[0]["provider"],
+        state: vm.state as Parameters<typeof issueVmProviderPhase>[0]["state"],
+        operation: vm.operation as Parameters<typeof issueVmProviderPhase>[0]["operation"],
+      });
+      return progress ? { ...vm, phase: progress.phase, detail: progress.detail } : vm;
+    }),
+  });
 }
 
 export function isIssueVmGrantPath(path: string): boolean {

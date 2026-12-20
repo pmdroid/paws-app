@@ -746,9 +746,18 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
         phase: "failed",
         detail: "Installation failed: <script>alert(1)</script>",
       },
+      {
+        ...creating,
+        identifier: "PAS-5",
+        phase: "securing",
+        detail: "Waiting for <provider> to confirm network protection.",
+      },
+      { ...creating, identifier: "PAS-6", phase: "booting" },
     ],
   });
-  const [first, second, installing, failed] = root.querySelectorAll("#issue-vms-heading + ul li");
+  const [first, second, installing, failed, securing, booting] = root.querySelectorAll(
+    "#issue-vms-heading + ul li",
+  );
   expect(first!.querySelector(".tag")?.textContent).toMatch(/^Creating · 1m \d+s$/);
   expect(first!.querySelector(".ds-glyph-running")).not.toBeNull();
   expect(first!.querySelector("a")?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
@@ -766,6 +775,12 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
     "Installation failed: <script>alert(1)</script>",
   );
   expect(failed!.querySelector("script")).toBeNull();
+  expect(securing!.querySelector(".tag")?.textContent).toBe("Checking network protection");
+  expect(securing!.querySelector("p.muted")?.textContent).toBe(
+    "Waiting for <provider> to confirm network protection.",
+  );
+  expect(securing!.querySelector("provider")).toBeNull();
+  expect(booting!.querySelector(".tag")?.textContent).toBe("Starting VM");
 });
 
 test.each([true, false])("empty Issue VMs with provider configured: %s", async (providerSet) => {

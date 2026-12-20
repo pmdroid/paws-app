@@ -46,13 +46,43 @@ export type ProviderVmState =
   | "missing";
 export type VmExecResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>;
 
+export type VmLifecycleStage =
+  | "allocating"
+  | "securing_network"
+  | "booting"
+  | "installing_packages"
+  | "installing_runner"
+  | "waiting_for_runner"
+  | "sleeping"
+  | "waking"
+  | "removing";
+
+export type VmLifecycleFailureCode =
+  | "provider_unavailable"
+  | "network_policy"
+  | "install_failed"
+  | "timed_out";
+
+export type VmLifecycleEvent =
+  | { stage: VmLifecycleStage }
+  | { stage: "failed"; code: VmLifecycleFailureCode };
+
+export interface VmLifecycleReporter {
+  report(event: VmLifecycleEvent): Promise<void>;
+}
+
 export interface VmAdapter {
   // The host chooses both values. After an uncertain create, look up that same name.
-  create(name: string, spec: VmCreateSpec, operationId: string): Promise<ProviderVmRef>;
+  create(
+    name: string,
+    spec: VmCreateSpec,
+    operationId: string,
+    reporter?: VmLifecycleReporter,
+  ): Promise<ProviderVmRef>;
   status(name: string): Promise<ProviderVmState>;
-  delete(name: string): Promise<"deleted" | "missing">;
-  sleep?(name: string): Promise<void>;
-  wake?(name: string): Promise<void>;
+  delete(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
+  sleep?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  wake?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 }
 
@@ -60,6 +90,7 @@ export interface VmAdapter {
 export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
 
 export type VmRemoteInstall = Readonly<{
+  reporter?: VmLifecycleReporter;
   name: string;
   deadlineAt: number;
   now(): number;
