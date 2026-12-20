@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { writeExperimentalSettings } from "../src/config";
 import { startPaws } from "../src/index";
 import { definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
+import { seedSettings } from "./saved-settings";
 
 const plugin = definePlugin({
   kind: "vm-provider",
@@ -12,29 +14,69 @@ const plugin = definePlugin({
   configSchema: { type: "object", additionalProperties: false },
   needs: [],
 });
+const invalid = { definition: plugin, config: { unexpected: true } } as const;
 
-test("Paws refuses to start when a trusted plugin has invalid config", async () => {
-  await expect(
-    startPaws({}, { pluginInstallations: [{ definition: plugin, config: { unexpected: true } }] }),
-  ).rejects.toThrow('Plugin "fixture-provider" has invalid startup config.');
-});
-
-test("the Doctor endpoint lists plugins passed to startup", async () => {
+async function withPluginHome(
+  flag: boolean | undefined,
+  work: (env: { PAWS_HOME: string; PAWS_PORT: string; PAWS_HOST: string }) => Promise<void>,
+) {
   const home = await migratedHome();
-  const paws = await startPaws(
-    { PAWS_HOME: home, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" },
-    { pluginInstallations: [{ definition: plugin, config: {} }] },
-  );
   try {
-    const response = await fetch(new URL("/api/settings/doctor", paws.server.url));
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      checks: expect.arrayContaining([
-        { name: "Built-in plugins", ok: true, detail: "vm-provider:fixture-provider@0.1.0" },
-      ]),
-    });
+    if (flag !== undefined)
+      await withHomeStore(home, (db) =>
+        seedSettings(db, `[experimental]\nplugin_system = ${flag}\n`),
+      );
+    await work({ PAWS_HOME: home, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" });
   } finally {
-    await paws.stop();
     rmSync(home, { force: true, recursive: true });
   }
+}
+
+async function doctor(server: Bun.Server<undefined>) {
+  const response = await fetch(new URL("/api/settings/doctor", server.url));
+  expect(response.status).toBe(200);
+  const body: { checks: Array<{ name: string; ok: boolean; detail: string }> } =
+    await response.json();
+  return body.checks.find((check) => check.name === "Built-in plugins");
+}
+
+test.each([undefined, false])(
+  "flag %s leaves startup and Doctor on the legacy path",
+  async (flag) => {
+    await withPluginHome(flag, async (env) => {
+      const paws = await startPaws(env, { pluginInstallations: [invalid] });
+      try {
+        expect(await doctor(paws.server)).toBeUndefined();
+      } finally {
+        await paws.stop();
+      }
+    });
+  },
+);
+
+test("Paws refuses to start with invalid plugin config when enabled", async () => {
+  await withPluginHome(true, async (env) => {
+    await expect(startPaws(env, { pluginInstallations: [invalid] })).rejects.toThrow(
+      'Plugin "fixture-provider" has invalid startup config.',
+    );
+  });
+});
+
+test("Doctor lists enabled plugins and hides them when the flag is turned off", async () => {
+  await withPluginHome(true, async (env) => {
+    const paws = await startPaws(env, {
+      pluginInstallations: [{ definition: plugin, config: {} }],
+    });
+    try {
+      expect(await doctor(paws.server)).toEqual({
+        name: "Built-in plugins",
+        ok: true,
+        detail: "vm-provider:fixture-provider@0.1.0",
+      });
+      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
+      expect(await doctor(paws.server)).toBeUndefined();
+    } finally {
+      await paws.stop();
+    }
+  });
 });

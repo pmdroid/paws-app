@@ -67,6 +67,7 @@ test("members read experimental switches, only admins change them, and planning 
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
+    pluginSystem: false,
     planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -82,6 +83,7 @@ test("members read experimental switches, only admins change them, and planning 
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
+    pluginSystem: false,
     planningSessions: false,
   });
   expect(audits).toEqual([]);
@@ -95,6 +97,7 @@ test("members read experimental switches, only admins change them, and planning 
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
+    pluginSystem: false,
     planningSessions: false,
   });
   expect(audits).toEqual([
@@ -142,9 +145,19 @@ test("members read experimental switches, only admins change them, and planning 
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
+    pluginSystem: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);
+  expect((await call(put(path, { pluginSystem: true }), "member")).status).toBe(403);
+  expect((await call(put(path, { pluginSystem: "true" }), "admin")).status).toBe(400);
+  expect(await (await call(put(path, { pluginSystem: true }), "admin")).json()).toMatchObject({
+    pluginSystem: true,
+  });
+  expect(audits.at(-1)).toBe(
+    "settings.experimental: Set the plugin system (experimental) from off to on",
+  );
+  expect(experimentalSettings(home).pluginSystem).toBe(true);
 });
 
 test("the Slack agent switch is off by default, gates its routes and work, and survives a restart", async () => {
@@ -336,7 +349,7 @@ test("the item spend budget and agent turn limit switches are off unless stored 
   ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, slackAgent, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, slackAgent, pullRequestArtifacts, itemSpendBudget, agentTurnLimit or pluginSystem, true or false",
     );
 
   const home = tempHome();

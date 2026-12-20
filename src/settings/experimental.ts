@@ -30,6 +30,7 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   pullRequestArtifacts: "pull request artifacts",
   itemSpendBudget: "the item spend budget",
   agentTurnLimit: "the agent turn limit",
+  pluginSystem: "the plugin system",
 };
 
 /**

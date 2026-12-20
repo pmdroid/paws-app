@@ -40,6 +40,7 @@ const SWITCH_NAMES: Record<string, string> = {
   pullRequestArtifacts: "Pull request artifacts",
   itemSpendBudget: "Item spend budget",
   agentTurnLimit: "Agent turn limit",
+  pluginSystem: "Plugin system",
   moveStoredSessions: "Move waiting work to a free runner",
   mcpServers: "MCP servers",
   slackAgent: "Slack agent and connections",

@@ -252,7 +252,7 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
-import { createPluginRegistry, type PluginInstallation } from "./plugins";
+import type { PluginInstallation } from "./plugins";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -699,9 +699,6 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
-  const plugins = createPluginRegistry(
-    options?.pluginInstallations ?? BUILT_IN_PLUGIN_INSTALLATIONS,
-  );
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -855,6 +852,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
+  // Reading the existing settings store is part of legacy startup. Do not load the
+  // plugin module, compile schemas, or inspect installations unless explicitly enabled.
+  const plugins = await Promise.try(async () => {
+    if (!experimentalSettings(paths.home).pluginSystem) return null;
+    const { createPluginRegistry } = await import("./plugins");
+    return createPluginRegistry(options?.pluginInstallations ?? BUILT_IN_PLUGIN_INSTALLATIONS);
+  }).catch(async (error: unknown) => {
+    savedSettings.release();
+    try {
+      await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
+    } finally {
+      await database.close();
+    }
+    throw error;
+  });
   const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
@@ -2016,20 +2028,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costExportStorage: s3,
       issueVmProviders,
       doctor: async () => {
-        const names = plugins
-          .list()
-          .map(
-            ({ kind, name, implementationVersion }) => `${kind}:${name}@${implementationVersion}`,
-          );
-        const check = {
-          name: "Built-in plugins",
-          ok: true,
-          detail: names.join(", ") || "None installed",
-        };
+        const pluginChecks =
+          plugins !== null && experimentalSettings(paths.home).pluginSystem
+            ? [
+                {
+                  name: "Built-in plugins",
+                  ok: true,
+                  detail:
+                    plugins
+                      .list()
+                      .map(
+                        ({ kind, name, implementationVersion }) =>
+                          `${kind}:${name}@${implementationVersion}`,
+                      )
+                      .join(", ") || "None installed",
+                },
+              ]
+            : [];
         return realProbe(envSource, store, githubGitReader).then(
           async (probe) => [
             ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
-            check,
+            ...pluginChecks,
           ],
           (error: unknown) => [
             {
@@ -2037,7 +2056,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ok: false,
               detail: error instanceof Error ? error.message : String(error),
             },
-            check,
+            ...pluginChecks,
           ],
         );
       },
