@@ -35,8 +35,9 @@ async function withPluginHome(
 async function doctor(server: Bun.Server<undefined>) {
   const response = await fetch(new URL("/api/settings/doctor", server.url));
   expect(response.status).toBe(200);
-  const body: { checks: Array<{ name: string; ok: boolean; detail: string }> } =
-    await response.json();
+  const body = (await response.json()) as {
+    checks: Array<{ name: string; ok: boolean; detail: string }>;
+  };
   return body.checks.find((check) => check.name === "Built-in plugins");
 }
 
