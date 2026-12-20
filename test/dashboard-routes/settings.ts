@@ -94,6 +94,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST DELETE", "/api/settings/webhooks/setup", "canonical", "src/workspace-webhooks", {
     via: "/api/settings/webhooks",
   }),
+  api("POST", "/api/webhook-setup/v1/redeem", "canonical", "src/workspace-webhooks"),
   api("DELETE", "/api/settings/webhooks/:id", "canonical", "src/workspace-webhooks", {
     via: "/api/settings/webhooks",
   }),

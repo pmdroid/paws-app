@@ -389,6 +389,7 @@ export async function redeemWebhookSetup(
     passed = status >= 200 && status < 300;
   } catch {
     // Treat network errors and missing/incorrect signed test acknowledgements alike.
+    passed = false;
   }
 
   return store.transaction(function* (q) {
