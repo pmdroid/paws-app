@@ -1686,6 +1686,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
     boat: boatProvider,
     requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
+    boatVmBootstrap: boatAdapter?.bootstrap,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
@@ -1716,6 +1717,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     tailscaleAuthKey,
     providers: [boatProvider],
     requireInboundBeforeBootstrap: boatAdapter ? new Set<VmProvider["id"]>(["boat"]) : undefined,
+    ...(boatAdapter && {
+      guardInstall: (id, name, action) =>
+        id === "boat" ? boatAdapter.bootstrap.withInstallFirewall(name, action) : action(),
+    }),
     exeDev: exeDevMemberProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {

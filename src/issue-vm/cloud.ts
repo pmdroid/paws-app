@@ -11,6 +11,7 @@ import {
   workspaceMemberUsable,
   type Db,
 } from "../db";
+import type { BoatVmBootstrap } from "../plugins";
 import {
   isBootstrapError,
   ProvisioningError,
@@ -39,6 +40,7 @@ export type CloudIssueVmDriverOptions = {
   exeDevVmAdapter?: IssueExeDevVmAdapter;
   boat: BoatProvider;
   requireBoatInboundBeforeBootstrap?: boolean;
+  boatVmBootstrap?: BoatVmBootstrap;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
@@ -161,7 +163,10 @@ export function createCloudIssueVmDrivers(
     mintToken,
     now,
     onPhase: options.onPhase,
-    reportProviderProgress: provider === "exe-dev" && options.exeDevVmAdapter !== undefined,
+    reportProviderProgress:
+      provider === "exe-dev"
+        ? options.exeDevVmAdapter !== undefined
+        : options.boatVmBootstrap !== undefined,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({
@@ -206,6 +211,7 @@ export function createCloudIssueVmDrivers(
         createBoatIssueVms({
           boat: options.boat,
           requireInboundBeforeBootstrap: options.requireBoatInboundBeforeBootstrap,
+          vmBootstrap: options.boatVmBootstrap,
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
           ...vms("boat"),
         }),
