@@ -11,6 +11,7 @@ import {
   pawsPaths,
   memberVmSection,
   readMemberVmSizes,
+  SETTINGS_CONVERSION,
   vmProviderTokenStatus,
 } from "../src/config";
 import { removeSecret, writeSecretFile } from "../src/credentials";
@@ -89,4 +90,15 @@ test("retired VM providers are not a saved provider choice", () => {
   expect(() => configFromSections({ vm_sizes: { provider: "instabox" } })).toThrow(
     "vm_sizes.provider must be exe-dev or boat",
   );
+});
+
+test("a retired VM provider saved as off is dropped when stored settings are upgraded", () => {
+  const upgraded = SETTINGS_CONVERSION.upgrade({
+    vm_sizes: { provider: "boat", off_providers: ["exe-dev", "instabox"] },
+  });
+  expect(upgraded).toEqual({ vm_sizes: { provider: "boat", off_providers: ["exe-dev"] } });
+  expect(configFromSections(upgraded).vmSizes).toEqual({
+    provider: "boat",
+    offProviders: ["exe-dev"],
+  });
 });
