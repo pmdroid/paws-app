@@ -11,12 +11,12 @@ import {
   ensureCloseoutProgress,
   enterMergeQueue,
   insertQueuedItem,
-} from "../../../db";
-import { trackCommandOutput, type LiveCommandOutput } from "../../../closeout-spec/command-output";
-import { openExecutionJournal } from "../../../runner-journal";
-import { tempStore } from "../../../../test/pglite";
-import { parseIssueDetailResponse } from "../contract";
-import { handleStatusRequest } from "../server/handler";
+} from "../src/db";
+import { trackCommandOutput, type LiveCommandOutput } from "../src/closeout-spec/command-output";
+import { openExecutionJournal } from "../src/runner-journal";
+import { tempStore } from "./pglite";
+import { parseIssueDetailResponse } from "../src/dashboard/src/contract";
+import { handleStatusRequest } from "../src/dashboard/src/server/handler";
 
 test("a runner check's partial output reaches the scoped issue API before the command exits", async () => {
   const store = await tempStore();
