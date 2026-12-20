@@ -1,4 +1,4 @@
-import { ciFixRefusal, ciFixSettingsView } from "./handler";
+import { CI_FIX_ATTEMPTS_NOT_SAVED, ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import {
@@ -10,7 +10,6 @@ import {
   MAX_CONFLICT_PRONE_DAYS,
   MAX_MERGE_PARALLEL,
   MERGE_NO_PROJECT,
-  parseCiFixAttempts,
   parseCommentWait,
   parseMergeLanes,
   parseMergePolicy,
@@ -166,7 +165,6 @@ export async function handleMergeSettingsRequest(
   let lanes: MergeLaneSplit[] | undefined;
   let noProject: MergeNoProject | undefined;
   let parallel: number | undefined;
-  let ciFixAttempts: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
   let session: Partial<Record<keyof SessionDoneSettings, unknown>> | undefined;
   try {
@@ -227,11 +225,8 @@ export async function handleMergeSettingsRequest(
       overlapHold = enabled;
       body = rest;
     }
-    if (isRecord(body)) {
-      const { ciFixAttempts: attempts, source: _source, ...rest } = body;
-      if (attempts !== undefined) ciFixAttempts = parseCiFixAttempts(attempts);
-      body = rest;
-    }
+    if (isRecord(body) && ("ciFixAttempts" in body || "source" in body))
+      throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
     policy = parseMergePolicy(body);
   } catch (error) {
     journalCaught(error, "merging.handleMergeSettingsRequest.parseMergePolicy", null);
@@ -251,10 +246,6 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
-  const ciFixBefore = before?.ciFixAttempts ?? deployment.ciFixAttempts;
-  const refusal = ciFixRefusal(deployment.env ?? {}, ciFixAttempts, ciFixBefore);
-  if (refusal !== null) return json({ error: refusal }, 409);
-  if (ciFixAttempts === ciFixBefore) ciFixAttempts = undefined;
   let sessionBefore = DEFAULT_SESSION_DONE;
   let sessionAfter = DEFAULT_SESSION_DONE;
   try {
@@ -301,7 +292,6 @@ export async function handleMergeSettingsRequest(
         ...(lanes === undefined ? {} : { lanes }),
         ...(noProject === undefined ? {} : { noProject }),
         ...(parallel === undefined ? {} : { parallel }),
-        ...(ciFixAttempts === undefined ? {} : { ciFixAttempts }),
         ...conflictProne,
       },
       commentWait,
@@ -331,14 +321,6 @@ export async function handleMergeSettingsRequest(
   }
   for (const change of mergeChanges(before, policy))
     await options.audit?.("settings.merging", change);
-  let ciFixSaved = ciFixBefore;
-  try {
-    ciFixSaved = readMergeSettings(loadSettings(options.home)).ciFixAttempts;
-  } catch (error) {
-    journalCaught(error, "merging.handleMergeSettingsRequest.ciFixAttempts", null);
-  }
-  if (ciFixSaved !== ciFixBefore)
-    await options.audit?.("settings.merging", `CI fix attempts: ${ciFixBefore} → ${ciFixSaved}`);
   if (lanes !== undefined && lanes.join() !== before?.lanes.join())
     await options.audit?.(
       "settings.merging",
@@ -403,10 +385,7 @@ export async function handleMergeSettingsRequest(
   }
   return json({
     default: policy.default,
-    ...ciFixSettingsView(
-      after?.ciFixAttempts ?? ciFixAttempts ?? ciFixBefore,
-      deployment.env ?? {},
-    ),
+    ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,

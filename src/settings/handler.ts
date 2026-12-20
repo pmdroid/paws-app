@@ -5,7 +5,6 @@ import {
   envSettingChangeRefusal,
   environmentSources,
   loadDeploymentDefaults,
-  parseCiFixAttempts,
   readMergeSettings,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   loadSettings,
@@ -66,15 +65,8 @@ export function ciFixSettingsView(ciFixAttempts: number, env: EnvSource) {
   return { ciFixAttempts, ...(source ? { source } : {}) };
 }
 
-export function ciFixRefusal(
-  env: EnvSource,
-  value: number | undefined,
-  current: number,
-): string | null {
-  return value === undefined || value === current
-    ? null
-    : envSettingChangeRefusal(env, "merge", "ciFixAttempts");
-}
+/** The refusal for a settings body that still sends CI fix attempts, which are no saved setting. */
+export const CI_FIX_ATTEMPTS_NOT_SAVED = `CI fix attempts are not a saved setting. Set ${ENV_SETTINGS.merge.ciFixAttempts} in the service environment, or limits.ci_fix_attempts in a repository's .agents/paws.yaml.`;
 
 type DefaultProfiles = DeploymentDefaults["profiles"];
 
@@ -154,7 +146,6 @@ export async function handleAgentSettingsRequest(
   let applyToWaiting = false;
   let confirmed = false;
   let expectedRevision: string | undefined;
-  let ciFixAttempts: number | undefined;
   let profileDefaults: Record<string, unknown> = {};
   try {
     const {
@@ -183,14 +174,7 @@ export async function handleAgentSettingsRequest(
     ] as const)
       if (field in defaults || field in agents)
         throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
-    if (
-      merge !== undefined &&
-      (!isRecord(merge) ||
-        Object.keys(merge).some((key) => key !== "ciFixAttempts" && key !== "source"))
-    )
-      throw new Error("merge must contain only ciFixAttempts and its source");
-    if (isRecord(merge) && merge.ciFixAttempts !== undefined)
-      ciFixAttempts = parseCiFixAttempts(merge.ciFixAttempts);
+    if (merge !== undefined) throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
     profileDefaults = defaults;
     settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
     queueBody = queue;
@@ -201,20 +185,15 @@ export async function handleAgentSettingsRequest(
   // A malformed saved file is repaired by this write.
   let previousQueue: QueueSettings | null = null;
   let previousSettings: AgentSettings | undefined;
-  let previousCiFix = deployment.ciFixAttempts;
   try {
     const config = loadSettings(options.home);
     previousSettings = readAgentSettings(config);
     previousQueue = readQueueSettings(config);
-    previousCiFix = readMergeSettings(config).ciFixAttempts;
   } catch (caughtError3) {
     journalCaught(caughtError3, "handler.handleAgentSettingsRequest.loadSettings", null);
   }
-  const refusal =
-    profileRefusal(deployment, profileDefaults, previousSettings?.defaults) ??
-    ciFixRefusal(deployment.env ?? {}, ciFixAttempts, previousCiFix);
+  const refusal = profileRefusal(deployment, profileDefaults, previousSettings?.defaults);
   if (refusal !== null) return json({ error: refusal }, 409);
-  if (ciFixAttempts === previousCiFix) ciFixAttempts = undefined;
   let queue: QueueSettings | undefined;
   try {
     if (queueBody !== undefined)
@@ -266,12 +245,10 @@ export async function handleAgentSettingsRequest(
   }
   let savedContext;
   let savedQueue: QueueSettings;
-  let savedCiFix = previousCiFix;
   let waitingRuns = 0;
   try {
-    await writeAgentSettings(options.home, settings, queue, ciFixAttempts);
+    await writeAgentSettings(options.home, settings, queue);
     const config = loadSettings(options.home);
-    savedCiFix = readMergeSettings(config).ciFixAttempts;
     savedContext = config.agentSettings?.failoverContext ?? "note";
     savedQueue = queue ?? readQueueSettings(config);
     if (
@@ -283,8 +260,6 @@ export async function handleAgentSettingsRequest(
     journalCaught(caughtError4, "handler.handleAgentSettingsRequest.writeAgentSettings", null);
     return json({ error: "Agent settings could not be saved" }, 503);
   }
-  if (savedCiFix !== previousCiFix)
-    await options.audit?.("settings.merging", `CI fix attempts: ${previousCiFix} → ${savedCiFix}`);
   const hoursBefore = previousQueue?.startTimeoutHours ?? DEFAULT_QUEUE_START_TIMEOUT_HOURS;
   if (queue !== undefined && queue.startTimeoutHours !== hoursBefore)
     await options.audit?.(
@@ -307,7 +282,7 @@ export async function handleAgentSettingsRequest(
   return json({
     ...agentSettingsView(settings, deployment.env ?? {}),
     failoverContext: savedContext,
-    merge: ciFixSettingsView(savedCiFix, deployment.env ?? {}),
+    merge: ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     queue: savedQueue,
     revision: settingsRevision(options.home),
     ...(applyToWaiting ? { waitingRuns } : {}),

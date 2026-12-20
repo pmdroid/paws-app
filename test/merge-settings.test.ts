@@ -50,7 +50,7 @@ packages = ["apps/*", "packages/*"]
       noProject: "own",
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 2,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
@@ -324,13 +324,18 @@ describe("Merging settings API", () => {
     expect(stored).not.toHaveProperty("projects");
     expect(Object.keys(stored)).not.toContainEqual("rules");
     const body = { default: { order: "queue", mainMoved: "ci" } };
-    const saved = await handleMergeSettingsRequest(
+    const refused = await handleMergeSettingsRequest(
       request("PUT", { ...body, ciFixAttempts: 9 }),
       options,
     );
+    expect(refused?.status).toBe(400);
+    expect(((await refused!.json()) as { error: string }).error).toContain(
+      "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
+    );
+    const saved = await handleMergeSettingsRequest(request("PUT", body), options);
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toEqual({
-      ciFixAttempts: 9,
+      ciFixAttempts: 3,
       autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
@@ -354,7 +359,7 @@ describe("Merging settings API", () => {
       noProject: "own",
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 9,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
@@ -365,12 +370,12 @@ describe("Merging settings API", () => {
         "settings.merging",
         "Workspace default when main moved: Always update the branch and run Closeout again → Always update the branch and wait for CI",
       ],
-      ["settings.merging", "CI fix attempts: 5 → 9"],
     ]);
+    expect(text).not.toContain("ci_fix_attempts");
 
     // Saving the same settings again is not a change.
     await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(audits).toHaveLength(2);
+    expect(audits).toHaveLength(1);
   });
 
   test("PUT saves the lane splits and the no-project choice, and refuses unknown ones", async () => {

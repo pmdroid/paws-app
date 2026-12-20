@@ -285,7 +285,7 @@ lane = "project"
     );
   const initial = { default: { order: "ci-green", mainMoved: "closeout" } };
   const loaded = readMergeSettings(loadSettings(a.configPath));
-  expect(loaded).toMatchObject({ default: initial.default, ciFixAttempts: 5 });
+  expect(loaded).toMatchObject({ default: initial.default, ciFixAttempts: 3 });
   const read = await get();
   expect(read?.status).toBe(200);
   const view = await read!.json();
@@ -307,7 +307,7 @@ lane = "project"
   const reopened = await instance(db);
   expect(readMergeSettings(loadSettings(reopened.configPath))).toMatchObject({
     ...body,
-    ciFixAttempts: 5,
+    ciFixAttempts: 3,
   });
   expect(await (await get())!.json()).not.toHaveProperty("projects");
 });

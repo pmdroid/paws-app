@@ -70,8 +70,6 @@ export type PawsConfigFile = {
   mergeNoProject?: MergeNoProject;
   /** Anything under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
   ignoredMergeOverrides?: true;
-  /** Legacy value retained when saving unrelated merge settings. */
-  ciFixAttempts?: number;
   mergeParallel?: number;
   /** `[merge] conflict_prone_after`. Missing means the default of 2. */
   conflictProneAfter?: number;
@@ -200,12 +198,10 @@ function assignConfig(
   }
   if (section === "merge") {
     // Retired keys still load and are ignored; the startup settings upgrade drops them.
-    if (key === "review_wait_max_seconds") return;
+    if (key === "review_wait_max_seconds" || key === "ci_fix_attempts") return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
-    else if (key === "ci_fix_attempts") {
-      if (typeof value === "number" && Number.isInteger(value)) config.ciFixAttempts = value;
-    } else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
+    else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(
         value,

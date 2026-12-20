@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
-import { envSetting } from "./env-settings";
 
 export const DEFAULT_CI_FIX_ATTEMPTS = 3;
 export const MAX_CI_FIX_ATTEMPTS = 10;
@@ -65,7 +64,6 @@ export type StoredMerge = Partial<MergeChoice> & {
   noProject?: MergeNoProject;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
-  ciFixAttempts?: number;
   parallel?: number;
   conflictProneAfter?: number;
   conflictProneDays?: number;
@@ -100,7 +98,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
       ? {}
       : { autoApproveHighRisk: config.autoApproveHighRisk }),
     ...(config.overlapHold === undefined ? {} : { overlapHold: config.overlapHold }),
-    ...(config.ciFixAttempts === undefined ? {} : { ciFixAttempts: config.ciFixAttempts }),
     ...(config.mergeParallel === undefined ? {} : { parallel: config.mergeParallel }),
     ...(config.conflictProneAfter === undefined
       ? {}
@@ -128,37 +125,12 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     noProject: stored.noProject ?? DEFAULT_MERGE_NO_PROJECT,
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
-    ciFixAttempts: ciFixAttempts(config, stored),
+    ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
     parallel: stored.parallel ?? 1,
     conflictProneAfter: stored.conflictProneAfter ?? DEFAULT_CONFLICT_PRONE_AFTER,
     conflictProneDays: stored.conflictProneDays ?? DEFAULT_CONFLICT_PRONE_DAYS,
     commentWait: commentWait(stored),
   };
-}
-
-function ciFixAttemptsFromEnvironment(config: PawsConfigFile): boolean {
-  return envSetting(config.deploymentDefaults.env ?? {}, "merge", "ciFixAttempts") !== undefined;
-}
-
-function ciFixAttempts(config: PawsConfigFile, stored: StoredMerge): number {
-  const saved = stored.ciFixAttempts;
-  return ciFixAttemptsFromEnvironment(config) ||
-    saved === undefined ||
-    saved < 1 ||
-    saved > MAX_CI_FIX_ATTEMPTS
-    ? config.deploymentDefaults.ciFixAttempts
-    : saved;
-}
-
-export function parseCiFixAttempts(value: unknown): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > MAX_CI_FIX_ATTEMPTS
-  )
-    throw new Error(`ciFixAttempts must be a whole number from 1 to ${MAX_CI_FIX_ATTEMPTS}`);
-  return value;
 }
 
 /** The stored comment wait, within bounds, with the longest wait never below the quiet time. */
@@ -266,7 +238,6 @@ export function mergeSection(settings: StoredMerge): Record<string, unknown> | u
     no_project: settings.noProject,
     auto_approve_high_risk: settings.autoApproveHighRisk,
     overlap_hold: settings.overlapHold === false ? false : undefined,
-    ci_fix_attempts: settings.ciFixAttempts,
     parallel: settings.parallel,
     conflict_prone_after:
       settings.conflictProneAfter === DEFAULT_CONFLICT_PRONE_AFTER
@@ -304,7 +275,6 @@ export function writeMergePolicy(
         ? {}
         : { autoApproveHighRisk: current.autoApproveHighRisk }),
       ...(current.overlapHold === undefined ? {} : { overlapHold: current.overlapHold }),
-      ...(current.ciFixAttempts === undefined ? {} : { ciFixAttempts: current.ciFixAttempts }),
       ...(current.parallel === undefined ? {} : { parallel: current.parallel }),
       ...(current.conflictProneAfter === undefined
         ? {}

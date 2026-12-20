@@ -126,7 +126,6 @@ export {
   MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
-  parseCiFixAttempts,
   parseCommentWait,
   parseMergePolicy,
   parseMergeLanes,
