@@ -2,6 +2,8 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   getWorkItemSteps,
   OutboxFinalDisposition,
+  webhookCoversProject,
+  webhookItemScopeSteps,
   workspaceWebhooksSteps,
   type Db,
   type OutboxDeliveryContext,
@@ -9,67 +11,83 @@ import {
   type Q,
   type Steps,
   type WebhookDelivery,
+  type WebhookSubscription,
 } from "../db";
 import { openWebhookSecret } from "./admin";
 import { postWebhook, type DeliveryTransport } from "./transport";
 
-function* currentSteps(q: Q, delivery: WebhookDelivery): Steps<boolean> {
+function* currentSteps(
+  q: Q,
+  delivery: WebhookDelivery,
+  subscription: WebhookSubscription,
+): Steps<boolean> {
   const { event } = delivery;
-  const { workspace, linearSession, linearProjectTeam, question } = q.t;
+  const { question, itemPullRequest } = q.t;
   const item = yield* getWorkItemSteps(q, delivery.itemId);
+  // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
+  const ended = event.type === "item.failed" || event.type === "item.cancelled";
   if (
     !item?.sessionKey ||
     item.linearIssueId !== event.data.issue_id ||
     item.linearIdentifier !== event.data.issue_key ||
-    item.linearProjectId !== event.project_id ||
-    item.cancelRequested ||
-    item.state === "cancelled"
+    (item.linearProjectId || null) !== event.project_id ||
+    (!ended && (item.cancelRequested || item.state === "cancelled"))
   )
     return false;
-  const binding = yield* q.one(
-    q.orm
-      .select({ workspace: workspace.id })
-      .from(workspace)
-      .innerJoin(linearSession, eq(linearSession.organizationId, workspace.linearOrganizationId))
-      .innerJoin(
-        linearProjectTeam,
-        and(
-          eq(linearProjectTeam.workspaceId, workspace.id),
-          eq(linearProjectTeam.projectId, event.project_id),
-          eq(linearProjectTeam.teamId, linearSession.teamId),
-        ),
-      )
-      .where(
-        and(
-          eq(workspace.id, event.workspace_id),
-          eq(linearSession.sessionId, item.sessionKey),
-          eq(linearSession.issueId, event.data.issue_id),
-        ),
-      )
-      .limit(1),
-  );
-  if (!binding) return false;
-  if (event.type === "pull_request.ready") return item.acceptedHead === event.data.head;
-  const questionId = event.data.question_id;
-  if (!questionId || item.state === "merged" || item.state === "completed") return false;
-  const open = yield* q.one(
-    q.orm
-      .select({ runId: question.runId, kind: question.kind })
-      .from(question)
-      .where(
-        and(
-          eq(question.id, questionId),
-          eq(question.itemId, item.id),
-          eq(question.status, "open"),
-          isNull(question.cancelledAt),
-        ),
-      ),
-  );
-  return (
-    !!open &&
-    (open.kind === "agent" || open.kind === "clarification") &&
-    (open.runId === null || open.runId === item.currentRunId)
-  );
+  const scope = yield* webhookItemScopeSteps(q, {
+    sessionKey: item.sessionKey,
+    linearIssueId: item.linearIssueId,
+    linearProjectId: event.project_id,
+  });
+  if (
+    scope?.workspaceId !== event.workspace_id ||
+    !webhookCoversProject(subscription, event.project_id, scope.mapped)
+  )
+    return false;
+  switch (event.type) {
+    case "pull_request.ready":
+      return item.acceptedHead === event.data.head;
+    case "pull_request.merged":
+      return item.state === "merged";
+    case "item.failed":
+      return item.state === "failed";
+    case "item.cancelled":
+      return item.state === "cancelled";
+    case "pull_request.opened": {
+      const recorded = yield* q.one(
+        q.orm
+          .select({ pullNumber: itemPullRequest.pullNumber })
+          .from(itemPullRequest)
+          .where(eq(itemPullRequest.itemId, item.id)),
+      );
+      return recorded?.pullNumber === event.data.pull_number;
+    }
+    case "question.opened":
+    case "question.answered": {
+      const questionId = event.data.question_id;
+      if (!questionId) return false;
+      const answered = event.type === "question.answered";
+      if (!answered && (item.state === "merged" || item.state === "completed")) return false;
+      const asked = yield* q.one(
+        q.orm
+          .select({ runId: question.runId, kind: question.kind })
+          .from(question)
+          .where(
+            and(
+              eq(question.id, questionId),
+              eq(question.itemId, item.id),
+              eq(question.status, answered ? "answered" : "open"),
+              isNull(question.cancelledAt),
+            ),
+          ),
+      );
+      return (
+        !!asked &&
+        (asked.kind === "agent" || asked.kind === "clarification") &&
+        (answered || asked.runId === null || asked.runId === item.currentRunId)
+      );
+    }
+  }
 }
 
 export function workspaceWebhookDeliverer(options: {
@@ -89,9 +107,8 @@ export function workspaceWebhookDeliverer(options: {
           !entry?.enabled ||
           !entry.verified ||
           entry.revision !== delivery.revision ||
-          entry.projectId !== delivery.event.project_id ||
           !entry.events.includes(delivery.event.type) ||
-          !(yield* currentSteps(q, delivery))
+          !(yield* currentSteps(q, delivery, entry))
         )
           return null;
         return entry;
