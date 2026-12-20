@@ -218,10 +218,11 @@ function assignConfig(
       );
     else if (key === "comment_quiet_seconds") config.commentQuietSeconds = asInt(value, at);
     else if (key === "comment_max_wait_seconds") config.commentMaxWaitSeconds = asInt(value, at);
-    // The retired `github-queue` reads as the default; the startup settings upgrade rewrites it.
+    // The retired `github-queue` reads as `ci-green`, which is how it merged on a branch without a
+    // GitHub merge queue; a branch with one always uses it. The startup settings upgrade rewrites it.
     else if (key === "order")
       config.mergeOrder =
-        value === "github-queue" ? "queue" : oneOf(MERGE_ORDERS, value, at, "merge.order");
+        value === "github-queue" ? "ci-green" : oneOf(MERGE_ORDERS, value, at, "merge.order");
     else if (key === "main_moved")
       config.mainMoved = oneOf(MAIN_MOVED, value, at, "merge.main_moved");
     else if (key === "lanes") config.mergeLanes = mergeLanes(value);

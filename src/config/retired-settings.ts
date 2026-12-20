@@ -69,7 +69,7 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
   const next: Table = {};
   for (const [key, value] of Object.entries(merge)) {
     if (RETIRED_MERGE_KEYS.has(key.toLowerCase())) continue;
-    next[key] = key.toLowerCase() === "order" && value === "github-queue" ? "queue" : value;
+    next[key] = key.toLowerCase() === "order" && value === "github-queue" ? "ci-green" : value;
   }
   return withSection(sections, "merge", next);
 }

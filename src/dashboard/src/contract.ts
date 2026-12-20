@@ -2908,8 +2908,8 @@ function readMergeSettings(input: unknown, path: string): StatusMergeSettings {
   const body = object(input, path);
   const order = string(body, "order", path);
   return {
-    // An engine that still keeps the retired `github-queue` order merges with the default.
-    order: order === "github-queue" ? "queue" : oneOf(order, MERGE_ORDERS, `${path}.order`),
+    // An engine that still keeps the retired `github-queue` order merges like `ci-green`.
+    order: order === "github-queue" ? "ci-green" : oneOf(order, MERGE_ORDERS, `${path}.order`),
     mainMoved: oneOf(string(body, "mainMoved", path), MAIN_MOVED_CHOICES, `${path}.mainMoved`),
     rule: body.rule === undefined ? null : nullableText(body, "rule", path),
   };

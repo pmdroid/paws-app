@@ -488,13 +488,13 @@ describe("Merging settings API", () => {
     expect(audits).toEqual([]);
   });
 
-  test("the retired GitHub merge queue order reads as the merge queue and can't be chosen", async () => {
+  test("the retired GitHub merge queue order reads as ci-green and can't be chosen", async () => {
     const { options, audits } = fixture();
     useMemorySettings(options.home, '[merge]\norder = "github-queue"\n');
     const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
       default: unknown;
     };
-    expect(body.default).toEqual({ order: "queue", mainMoved: "ci" });
+    expect(body.default).toEqual({ order: "ci-green", mainMoved: "ci" });
     expect(body).not.toHaveProperty("githubQueue");
     const refused = await handleMergeSettingsRequest(
       request("PUT", { default: { order: "github-queue", mainMoved: "ci" } }),

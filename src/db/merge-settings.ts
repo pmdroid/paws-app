@@ -84,9 +84,12 @@ export function* listTaskMergeSettingsSteps(q: Q, itemIds: readonly string[]) {
   );
 }
 
-/** A task kept with the retired `github-queue` order merges with the default order. */
+/**
+ * A task kept with the retired `github-queue` order merges like `ci-green`: that is how it merged on a
+ * branch without a GitHub merge queue, and a branch with one always uses it.
+ */
 function storedOrder(order: string): TaskMergeSettings["order"] {
-  return order === "ci-green" ? "ci-green" : "queue";
+  return order === "ci-green" || order === "github-queue" ? "ci-green" : "queue";
 }
 
 export async function getTaskMergeSettings(

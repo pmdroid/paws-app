@@ -31,9 +31,9 @@ test("the startup upgrade drops the retired [merge] keys and keeps the others", 
   expect(upgrade(upgraded)).toEqual(upgraded);
 });
 
-test("the startup upgrade reads the GitHub merge queue order as the merge queue", () => {
+test("the startup upgrade reads the GitHub merge queue order as ci-green", () => {
   const upgraded = upgrade({ merge: { order: "github-queue", main_moved: "ci" } });
-  expect(upgraded).toEqual({ merge: { order: "queue", main_moved: "ci" } });
+  expect(upgraded).toEqual({ merge: { order: "ci-green", main_moved: "ci" } });
   expect(upgrade(upgraded)).toEqual(upgraded);
 });
 
@@ -52,7 +52,7 @@ test("the retired [merge] keys still load and are ignored", () => {
     '[merge]\norder = "github-queue"\nci_fix_attempts = 7\nreview_wait_max_seconds = 1200\n\n[merge.projects."p-paws"]\nlane = "issue"\n',
   );
   const settings = readMergeSettings(config);
-  expect(settings.default.order).toBe("queue");
+  expect(settings.default.order).toBe("ci-green");
   expect(settings.ciFixAttempts).toBe(config.deploymentDefaults.ciFixAttempts);
   expect(settings.commentWait).toEqual({ quietSeconds: 60, maxWaitSeconds: 300 });
   expect(config.ignoredMergeOverrides).toBe(true);
