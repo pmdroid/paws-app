@@ -194,7 +194,7 @@ async function mount(admin = true) {
 async function mountDebug(admin = true) {
   setSettingsAdmin(admin);
   window.document.body.innerHTML = renderSettingsPage("debug");
-  const root = window.document.querySelector<HTMLElement>("#debug-settings");
+  const root = window.document.querySelector("#debug-settings");
   createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
   await settle();
   return window.document.body as unknown as HTMLElement;
