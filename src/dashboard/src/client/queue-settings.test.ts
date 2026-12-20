@@ -223,7 +223,7 @@ test("a failed queue read leaves the loaded stage limits visible", async () => {
     String(url).endsWith("/api/settings/time-limits")
       ? Response.json({
           configured: true,
-          default: { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 0 },
+          default: { implementationMinutes: 120 },
         })
       : new Response("<html>Bad gateway</html>", { status: 502 })) as typeof fetch;
   window.document.body.innerHTML = renderSettingsPage("limits");
@@ -239,7 +239,5 @@ test("a failed queue read leaves the loaded stage limits visible", async () => {
   );
   expect([...limitsRoot.querySelectorAll("[data-value]")].map((node) => node.textContent)).toEqual([
     "120 min",
-    "60 min",
-    "Not counted",
   ]);
 });

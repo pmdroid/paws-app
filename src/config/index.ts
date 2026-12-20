@@ -103,6 +103,7 @@ export {
   ignoredAgentDefaults,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
+  withoutFast,
   profileSchema,
   versionedModel,
   writeAgentSettings,
@@ -151,7 +152,7 @@ export {
   resolveTimeLimits,
   writeTimeLimits,
 } from "./time-limits";
-export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
+export type { StoredTimeLimits, TimeLimitSettings } from "./time-limits";
 export {
   effectiveItemLimits,
   itemLimitsOn,

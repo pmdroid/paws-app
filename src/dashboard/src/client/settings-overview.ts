@@ -28,7 +28,6 @@ const SWITCH_NAMES: Record<string, string> = {
   linkedPullRequests: "Continue linked pull requests",
   pullRequestArtifacts: "Pull request artifacts",
   pluginSystem: "Plugin system",
-  moveStoredSessions: "Move waiting work to a free runner",
 };
 
 const empty = (): Summaries => ({ flags: null, doctor: null });

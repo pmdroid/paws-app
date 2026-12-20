@@ -47,26 +47,24 @@ test("without [time_limits] the settings show the default implementation limit",
   const response = await handleTimeLimitSettingsRequest(new Request(url), options());
   expect(await response!.json()).toEqual({
     configured: false,
-    default: { implementationMinutes: 180, fixesMinutes: 0, closeoutMinutes: 0 },
+    default: { implementationMinutes: 180 },
   });
 });
 
 test("a write replaces [time_limits] and keeps every other table", async () => {
   const body = {
-    default: { implementationMinutes: 180, fixesMinutes: 60, closeoutMinutes: 0 },
+    default: { implementationMinutes: 180 },
   };
   const response = await handleTimeLimitSettingsRequest(put(body), options("admin"));
   expect(response!.status).toBe(200);
   expect(await response!.json()).toEqual({ configured: true, ...body });
   const text = readConfigText(configPath);
   expect(text).toContain('[merge]\norder = "queue"');
-  expect(text).toContain(
-    "[time_limits]\nimplementation_minutes = 180\nfixes_minutes = 60\ncloseout_minutes = 0\n",
-  );
+  expect(text).toContain("[time_limits]\nimplementation_minutes = 180\n");
   expect(text).not.toContain("projects");
   expect(resolveTimeLimits(loadSettings(configPath), 1)).toEqual({
     implementation: 180 * 60_000,
-    fixes: 60 * 60_000,
+    fixes: 0,
     closeout: 0,
   });
   expect(audits.map(([action]) => action)).toEqual(["settings.time_limits"]);
@@ -74,11 +72,11 @@ test("a write replaces [time_limits] and keeps every other table", async () => {
 
 test("a member, a missing CSRF token or an invalid limit cannot write", async () => {
   const body = {
-    default: { implementationMinutes: 180, fixesMinutes: 0, closeoutMinutes: 0 },
+    default: { implementationMinutes: 180 },
   };
   expect((await handleTimeLimitSettingsRequest(put(body), options("member")))!.status).toBe(403);
   expect((await handleTimeLimitSettingsRequest(put(body, "wrong"), options()))!.status).toBe(403);
-  const invalid = { ...body, default: { ...body.default, fixesMinutes: -1 } };
+  const invalid = { ...body, default: { ...body.default, implementationMinutes: -1 } };
   expect((await handleTimeLimitSettingsRequest(put(invalid), options()))!.status).toBe(400);
   expect(readConfigText(configPath)).not.toContain("time_limits");
 });

@@ -153,14 +153,7 @@ export const WORKSPACE_PAGES = [
     description:
       "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them and what they may cost. Manage cloud providers in Runner VMs.",
 
-    sections: [
-      "Who may use them",
-      "Extra usage",
-      "VM hosts",
-      "Snapshots",
-      "Cloud providers",
-      "Cost",
-    ],
+    sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
   },
   {
     id: "debug",
@@ -229,12 +222,7 @@ export const WORKSPACE_PAGES = [
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: [
-      "Planning sessions",
-      "Pull request label tool",
-      "Continue linked pull requests",
-      "Move waiting work to a free runner",
-    ],
+    sections: ["Planning sessions", "Pull request label tool", "Continue linked pull requests"],
   },
 ] as const;
 

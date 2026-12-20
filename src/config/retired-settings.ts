@@ -1,5 +1,5 @@
 import { upgradeSettingSections } from "./member-vm";
-import type { SettingSections } from "./settings-store";
+import { RETIRED_SETTINGS_SECTIONS, type SettingSections } from "./settings-store";
 
 type Table = Record<string, unknown>;
 
@@ -74,10 +74,34 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
   return withSection(sections, "merge", next);
 }
 
+/** Saved keys with no setting behind them any more, by section. Matching ignores case. */
+const RETIRED_KEYS: Record<string, readonly string[]> = {
+  time_limits: ["fixes_minutes", "closeout_minutes"],
+  experimental: ["move_stored_sessions"],
+};
+
+/** Drops the keys in `RETIRED_KEYS`, and every section in `RETIRED_SETTINGS_SECTIONS`. */
+function retireKeys(sections: SettingSections): SettingSections {
+  let next = sections;
+  for (const name of RETIRED_SETTINGS_SECTIONS)
+    if (name in next) next = withSection(next, name, {});
+  for (const [name, keys] of Object.entries(RETIRED_KEYS)) {
+    const table = sectionTable(next, name);
+    if (table === undefined) continue;
+    const kept = Object.entries(table).filter(([key]) => !keys.includes(key.toLowerCase()));
+    if (kept.length !== Object.keys(table).length)
+      next = withSection(next, name, Object.fromEntries(kept));
+  }
+  return next;
+}
+
 /** The startup settings upgrade: legacy member VM sections, then the retired settings. */
 export function upgradeStoredSettings(sections: SettingSections): SettingSections {
-  return [retireAgentSettings, retireLimitSwitches, retireVmSettings, retireMergeSettings].reduce(
-    (current, retire) => retire(current),
-    upgradeSettingSections(sections),
-  );
+  return [
+    retireAgentSettings,
+    retireLimitSwitches,
+    retireVmSettings,
+    retireMergeSettings,
+    retireKeys,
+  ].reduce((current, retire) => retire(current), upgradeSettingSections(sections));
 }

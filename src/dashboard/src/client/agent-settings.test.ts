@@ -27,9 +27,7 @@ function view(data: AgentSettings | null = settings()) {
       agent: "claude",
       updatedAt: 1,
       efforts: [{ id: "high", name: "High" }],
-      models: [
-        { id: "sonnet", name: "Sonnet", fast: true, efforts: [{ id: "high", name: "High" }] },
-      ],
+      models: [{ id: "sonnet", name: "Sonnet", efforts: [{ id: "high", name: "High" }] }],
     },
     {
       agent: "codex",
@@ -291,21 +289,6 @@ describe("agent settings", () => {
   });
 });
 
-test("Fast mode shows only for a model with fast support and keeps a hidden saved value", () => {
-  const implementer: AgentProfile = { agent: "claude", model: "sonnet" };
-  const data = withPreset(implementer, { agent: "grok", model: "grok-4", fast: true });
-  const markup = renderAgentSettings(view(data));
-  expect(markup).toContain('id="preset-0-implementer-fast"');
-  expect(markup).toMatch(
-    /id="preset-0-implementer-fast"[^>]*>Fast mode<\/label><small class="sub" id="preset-0-implementer-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
-  );
-  expect(markup).not.toContain("preset-0-reviewer-fast-hint");
-  expect(markup).not.toContain('id="preset-0-reviewer-fast"');
-  expect(markup).toContain("Fast mode isn't available for this model");
-  implementer.fast = true;
-  expect(renderAgentSettings(view(data))).toMatch(/id="preset-0-implementer-fast"[^>]*checked/);
-});
-
 async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise<void>) {
   const { Window } = await import("happy-dom");
   const win = new Window();
@@ -450,10 +433,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(root.querySelector<HTMLSelectElement>("#preset-0-reviewer-model")?.value).toBe(
       "gpt-5.4",
     );
-    expect(root.querySelector("#preset-0-reviewer-fast")).toBeNull();
-    const fast = root.querySelector<HTMLInputElement>("#preset-0-implementer-fast")!;
-    fast.checked = true;
-    fast.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
+    expect(root.querySelector("#preset-0-implementer-fast")).toBeNull();
     const click = (action: string) =>
       (root.querySelector(`[data-settings="${action}"]`) as HTMLElement).click();
     click("add-preset");
@@ -469,7 +449,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     await settle();
     expect(body?.failoverContext).toBe("full");
     expect(body?.presets).toEqual({
-      Opus: { ...data.presets.Opus, implementer: { ...data.presets.Opus.implementer, fast: true } },
+      Opus: data.presets.Opus,
       Codex: { implementer: data.defaults.implementer, reviewer: data.defaults.reviewer },
     });
     expect(body).not.toHaveProperty("projects");

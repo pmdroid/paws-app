@@ -84,9 +84,7 @@ type DefaultProfiles = DeploymentDefaults["profiles"];
 
 function sameField(sent: Record<string, unknown>, shown: object | undefined, field: string) {
   const value = (shown ?? {}) as Record<string, unknown>;
-  return field === "fast"
-    ? (sent.fast === true) === (value.fast === true)
-    : (sent[field] ?? null) === (value[field] ?? null);
+  return (sent[field] ?? null) === (value[field] ?? null);
 }
 
 function profileRefusal(
@@ -97,11 +95,9 @@ function profileRefusal(
   for (const role of ["implementer", "reviewer"] as const) {
     if (defaults[role] === undefined) continue;
     const sent: Record<string, unknown> = isRecord(defaults[role]) ? defaults[role] : {};
-    for (const field of ["agent", "model", "effort", "fast"] as const) {
+    for (const field of ["agent", "model", "effort"] as const) {
       if (sameField(sent, deployment.profiles[role], field)) continue;
       if (sameField(sent, shown?.[role], field)) continue;
-      if (field === "fast")
-        return `Comes from ${Object.values(ENV_SETTINGS[role]).join(", ")}. Set them in the service environment.`;
       return (
         envSettingChangeRefusal(deployment.env ?? {}, role, field) ??
         `Comes from ${ENV_SETTINGS[role][field]}. Set it in the service environment.`

@@ -285,7 +285,6 @@ function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = [
     AGENTS[profile.agent] ?? profile.agent,
     selected?.name ?? profile.model ?? "Agent default model",
     `${effort ?? "Agent default"} effort`,
-    ...(profile.fast && (!catalog || selected?.fast) ? ["Fast mode"] : []),
   ].join(" · ");
 }
 
@@ -323,7 +322,7 @@ function profileFields(
     )
     .join("")}</select></div>
     <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}</div>
-    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}</div>`;
+    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div></div>`;
 }
 
 function schemaIssues(error: string): { path?: unknown[] }[] | null {
@@ -436,14 +435,11 @@ export function createAgentSettings(
     view.data.allowed = readAllowlist(form, view.data.allowed);
     const read = (key: string, previous: AgentProfile): AgentProfile => {
       const effort = form.querySelector<HTMLSelectElement>(`[name="${key}-effort"]`)?.value.trim();
-      const toggle = form.querySelector<HTMLInputElement>(`[name="${key}-fast"]`);
-      const fast = toggle ? toggle.checked : previous.fast;
       return {
         agent: (form.querySelector<HTMLSelectElement>(`[name="${key}-agent"]`)?.value ??
           previous.agent) as AgentProfile["agent"],
         model: form.querySelector<HTMLSelectElement>(`[name="${key}-model"]`)?.value.trim() || null,
         ...(effort ? { effort } : {}),
-        ...(fast ? { fast: true } : {}),
       };
     };
     const context = form.querySelector<HTMLInputElement>('[name="failoverContext"]:checked')?.value;

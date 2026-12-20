@@ -8,7 +8,6 @@ export type AgentProfile = {
   agent: ImplementerName;
   model: string | null;
   effort?: string;
-  fast?: boolean;
 };
 export type AgentProfiles = {
   implementer: AgentProfile;
@@ -45,7 +44,6 @@ export const profileSchema = z.strictObject({
     .max(100)
     .regex(/^[a-zA-Z0-9_-]+$/)
     .optional(),
-  fast: z.boolean().optional(),
 });
 export const BUNDLED_AGENT_EFFORTS = {
   claude: ["low", "medium", "high", "xhigh", "max"],
@@ -110,7 +108,15 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
 
 export const repositoryAgentProfileSchema = profileSchema.extend({
   model: profileSchema.shape.model.default(null),
+  /** Fast mode is retired: a repository file that still sets it loads, and the value is ignored. */
+  fast: z.boolean().optional(),
 });
+
+/** A saved or repository profile without the retired `fast` key. */
+export function withoutFast<T extends object>(profile: T): Omit<T, "fast"> {
+  const { fast: _fast, ...rest } = profile as T & { fast?: unknown };
+  return rest;
+}
 
 export function versionedModel(id: string) {
   const match = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(id);
@@ -275,8 +281,8 @@ export function parseAgentSettingsSection(
             Object.entries(agents.presets).map(([name, preset]) => [
               name,
               {
-                implementer: { model: null, ...preset.implementer },
-                reviewer: { model: null, ...preset.reviewer },
+                implementer: { model: null, ...withoutFast(preset.implementer ?? {}) },
+                reviewer: { model: null, ...withoutFast(preset.reviewer ?? {}) },
               },
             ]),
           ),
@@ -347,6 +353,5 @@ function profileSection(profile: AgentProfile): Record<string, unknown> {
     agent: profile.agent,
     ...(profile.model === null ? {} : { model: profile.model }),
     ...(profile.effort === undefined ? {} : { effort: profile.effort }),
-    ...(profile.fast === undefined ? {} : { fast: profile.fast }),
   };
 }

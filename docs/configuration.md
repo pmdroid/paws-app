@@ -118,11 +118,11 @@ Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
 #### Time limits
 
-**Implementation** (the first turn, a follow-up and an answer to a question), **Fix rounds** (CI, review comments, Closeout findings and merge conflicts) and **Closeout** (checks of a head) each take **Minutes**, 1 to 10080, or **Not counted**. Implementation defaults to `PAWS_MAX_AWAKE_MS`, 3 hours when that is unset; the other two default to not counted. Limits are fixed when an item is delegated and when a person asks for more time.
+**Implementation** (the first turn, a follow-up and an answer to a question) takes **Minutes**, 1 to 10080, or **Not counted**. It defaults to `PAWS_MAX_AWAKE_MS`, 3 hours when that is unset. The limit is fixed when an item is delegated and when a person asks for more time. Fix rounds (CI, review comments, Closeout findings and merge conflicts) and Closeout are not time limited.
 
 Time limits count active work only. Queued items, runner capacity waits, questions, pauses, usage limits, retry backoff, Closeout waiting on CI or a runner, and the merge queue count zero.
 
-When a stage reaches its limit, Paws stops the agent or the Closeout run and asks in the Linear session, naming the stage ("Implementation reached its 3 h limit"): Continue or Stop, plus Merge once Closeout accepted a head. Continue after a stopped Closeout run checks the same head again. Accepted work in the merge queue or re-verification is not stopped. A task without a Linear session pauses when Closeout accepted a head, and fails otherwise. Continue starts over only the stage that reached its limit; a reply in the Linear session starts every stage over. Paws' own restarts do not reset any stage.
+When implementation reaches its limit, Paws stops the agent and asks in the Linear session ("Implementation reached its 3 h limit"): Continue or Stop, plus Merge once Closeout accepted a head. Accepted work in the merge queue or re-verification is not stopped. A task without a Linear session pauses when Closeout accepted a head, and fails otherwise. Continue and a reply in the Linear session start the limit over. Paws' own restarts do not reset it.
 
 #### Item limits
 

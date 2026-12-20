@@ -2244,26 +2244,24 @@ for (const failure of ["unsupported", "unadvertised", "rejected", "unconfirmed"]
   });
 }
 
-for (const [agent, kind, fast, fastOn, value] of [
-  ["claude", "boolean", true, false, true],
-  ["codex", "boolean", true, false, true],
-  ["codex", "select", true, false, "on"],
-  ["codex", "select", undefined, true, "off"],
-  ["claude", "select", true, false, "on"],
-  ["claude", "select", undefined, true, "off"],
+for (const [agent, kind, value] of [
+  ["codex", "boolean", false],
+  ["codex", "select", "off"],
+  ["claude", "boolean", false],
+  ["claude", "select", "off"],
 ] as const) {
-  test(`ACP sets a ${agent} ${kind} fast option to ${String(value)} for fast ${String(fast)}`, async () => {
+  test(`ACP turns a ${agent} ${kind} fast option that is on to ${String(value)}`, async () => {
     const layout = await layoutRepo();
     const fastId = agent === "codex" ? "fast-mode" : "fast";
     const files = await writeScript(layout.root, {
       fast: kind,
       fastId,
-      fastOn,
+      fastOn: true,
       steps: [{ type: "end" }],
     });
     const result = await runAgent({
       role: "implementer",
-      profile: { agent, model: null, ...(fast === undefined ? {} : { fast }) },
+      profile: { agent, model: null },
       itemId: "ENG-1",
       runId: "fast",
       prompt: "implement",
@@ -2286,37 +2284,27 @@ for (const [agent, kind, fast, fastOn, value] of [
   });
 }
 
-test("ACP runs at normal speed and journals when the model has no fast option", async () => {
+test("ACP leaves a fast option that is already off alone", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, {
-    model: "model-a",
     fast: "select",
-    fastModels: ["model-b"],
+    fastOn: false,
     steps: [{ type: "end" }],
   });
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    const result = await runAgent({
-      role: "implementer",
-      profile: { agent: "codex", model: "model-a", fast: true },
-      itemId: "ENG-1",
-      runId: "no-fast",
-      prompt: "implement",
-      worktreePath: layout.worktree,
-      pawsRoot: layout.pawsRoot,
-      command: process.execPath,
-      args: fakeAgentArgs(files),
-      checkpoint: false,
-    });
-    expect(result.stopReason).toBe("end_turn");
-    expect(result.fast).toBe(false);
-  } finally {
-    restore();
-  }
-  expect(lines.filter((line) => line.includes("fast mode"))).toEqual([
-    "fast mode unavailable for codex model-a",
-  ]);
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "fast-off",
+    prompt: "implement",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    checkpoint: false,
+  });
+  expect(result.stopReason).toBe("end_turn");
+  expect(result.fast).toBe(true);
   expect((await readResult(files.resultPath)).fastSelection).toBeUndefined();
 });
 

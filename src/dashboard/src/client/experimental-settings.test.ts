@@ -15,7 +15,6 @@ const SWITCHES = [
   "pr-label-tool",
   "linked-pull-requests",
   "pull-request-artifacts",
-  "move-stored-sessions",
   "plugin-system",
 ];
 
@@ -28,7 +27,7 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  let flags = { prLabelTool: true, linkedPullRequests: false, moveStoredSessions: false };
+  let flags = { prLabelTool: true, linkedPullRequests: false };
   let planning = { enabled: false };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -110,13 +109,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pluginSystem: true },
-  });
-  expect(
-    await flip(root, "move-stored-sessions", "Move waiting work to a free runner setting saved."),
-  ).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { moveStoredSessions: true },
   });
 });
 

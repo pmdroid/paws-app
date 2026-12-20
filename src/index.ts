@@ -3021,12 +3021,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await enqueueMissingSnapshots();
           return {
             ownerCap: ownerCap(paths.home),
-            ...(experimentalSettings(paths.home).moveStoredSessions
-              ? {
-                  storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
-                    storedSessionMoveSteps(q, store, input, signInChecks),
-                }
-              : {}),
+            storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
+              storedSessionMoveSteps(q, store, input, signInChecks),
           };
         },
         publicationReady: (

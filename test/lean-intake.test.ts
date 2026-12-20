@@ -212,28 +212,26 @@ test("a lone issue hydrates its session context and classifies at start", async 
   }
 });
 
-test("the classifier runs without the implementer's Fast mode and effort, and the answer turn keeps them", async () => {
+test("the classifier runs without the implementer's effort, and the answer turn keeps it", async () => {
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   const f = await setup(solo, undefined, {
     agent: "claude",
     model: null,
     effort: "high",
-    fast: true,
   });
   try {
     await f.intake();
     await f.jobs.tick();
     expect(f.profiles.map(({ purpose, profile }) => ({ purpose, profile }))).toEqual([
-      { purpose: "classify", profile: { agent: "claude", model: null, fast: false } },
-      { purpose: "answer", profile: { agent: "claude", model: null, effort: "high", fast: true } },
+      { purpose: "classify", profile: { agent: "claude", model: null } },
+      { purpose: "answer", profile: { agent: "claude", model: null, effort: "high" } },
     ]);
     const [classified, answered] = [1, 2].map((n) =>
       JSON.parse(readFileSync(join(f.home, `${n}.result.json`), "utf8")),
     );
     expect(classified.fastSelection).toBeUndefined();
     expect(classified.effortSelection).toBeUndefined();
-    expect(answered.fastSelection).toMatchObject({ value: true });
     expect(answered.effortSelection).toMatchObject({ value: "high" });
     const item = (await getWorkItem(
       f.db,
