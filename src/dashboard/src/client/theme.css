@@ -3168,9 +3168,13 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   justify-self: end;
   white-space: nowrap;
 }
-.issue-mode-recent .issue-line {
-  grid-template-columns: max-content minmax(0, 1fr);
+.issue-mode-recent > div {
+  display: flex;
+  align-items: baseline;
   gap: var(--s-2);
+}
+.issue-mode-recent time {
+  white-space: nowrap;
 }
 .issue-mode-output {
   display: grid;
