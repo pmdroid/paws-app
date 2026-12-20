@@ -208,7 +208,6 @@ export const WORKSPACE_PAGES = [
       "Pull request label tool",
       "Continue linked pull requests",
       "Move waiting work to a free runner",
-      "Connections",
       "Runner image",
       "Standalone VMs",
     ],

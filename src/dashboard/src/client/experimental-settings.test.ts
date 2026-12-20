@@ -161,7 +161,7 @@ test("standalone VMs is hidden while exe.dev is turned off", async () => {
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
   const root = await mounted();
   const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(8);
+  expect(shown.length).toBe(7);
   expect(shown.every((input) => input.disabled)).toBe(true);
   expect(root.querySelector("#experimental-admin")?.textContent).toBe(
     "Only a workspace admin can change this.",
