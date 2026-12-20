@@ -56,7 +56,7 @@ export {
   parseExperimentalSettings,
   writeExperimentalSettings,
 } from "./experimental";
-export type { ExperimentalSettings, ConnectionsGate } from "./experimental";
+export type { ExperimentalSettings } from "./experimental";
 export {
   isLinearSessionDetail,
   linearSessionDetail,
