@@ -7,12 +7,12 @@ const isTable = (value: unknown): value is Table =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Replaces `sections[name]` with `next`, dropping the section when nothing is left in it. */
-export function withSection(sections: SettingSections, name: string, next: Table): SettingSections {
+function withSection(sections: SettingSections, name: string, next: Table): SettingSections {
   const { [name]: _dropped, ...rest } = sections;
   return Object.keys(next).length ? { ...rest, [name]: next } : rest;
 }
 
-export function sectionTable(sections: SettingSections, name: string): Table | undefined {
+function sectionTable(sections: SettingSections, name: string): Table | undefined {
   const value = sections[name];
   return isTable(value) ? value : undefined;
 }
@@ -61,7 +61,7 @@ const RETIRED_MERGE_KEYS = new Set(["review_wait_max_seconds", "ci_fix_attempts"
 
 /**
  * Drops the review wait, the saved CI fix attempts and the project lane overrides from `[merge]`,
- * and reads the GitHub merge queue order as the default merge queue order.
+ * and rewrites the GitHub merge queue order as `ci-green` (a branch with a merge queue always uses it).
  */
 function retireMergeSettings(sections: SettingSections): SettingSections {
   const merge = sectionTable(sections, "merge");
