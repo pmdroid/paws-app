@@ -1093,6 +1093,13 @@
       "when": 1797632186824,
       "tag": "0155_runner_setup_sign_in_expired",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1797743593882,
+      "tag": "0156_fence_startup_vm_enrollment",
+      "breakpoints": true
     }
   ]
 }

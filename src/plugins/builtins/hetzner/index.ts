@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
   type VmCreateSpec,
@@ -108,7 +109,10 @@ function vmState(status: string): Exclude<ProviderVmState, "missing"> {
 
 export function createHetznerVmPlugin(
   suppliedConfig: Readonly<HetznerVmConfig>,
-  options: HetznerTransportOptions,
+  options: HetznerTransportOptions & {
+    /** Commit the firewall-verified identity under the host's active create claim. */
+    authorizeFirstBoot?: (vm: ProviderVmRef) => Promise<void>;
+  },
 ) {
   const config = { ...suppliedConfig };
   if (
@@ -214,13 +218,20 @@ export function createHetznerVmPlugin(
       await http.poll();
       server = await byId(http, server, operation);
     }
-    if (wanted === "running" && !protectedServer(server)) {
-      throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is no longer applied.");
+    if (wanted === "running") {
+      if (!protectedServer(server)) {
+        throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is no longer applied.");
+      }
+      await firewall(http);
     }
   }
 
   async function powerOn(http: HetznerHttp, initial: Server, operation: "create" | "wake") {
     const server = await waitProtected(http, initial, operation);
+    if (operation === "create") {
+      await options.authorizeFirstBoot?.({ name: server.name, id: String(server.id) });
+      await firewall(http);
+    }
     if (server.status === "off") {
       await http.request("POST", `/servers/${server.id}/actions/poweron`, {});
     } else if (server.status !== "starting" && server.status !== "running") {

@@ -23,7 +23,12 @@ import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
-import { issueVmByIdSteps, setIssueVmRunnerSteps } from "./issue-vms";
+import {
+  issueVmByIdSteps,
+  issueVmProviderIdSteps,
+  lockIssueVmSteps,
+  setIssueVmRunnerSteps,
+} from "./issue-vms";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindSignedInAccountsToRunnerSteps, boundAgentAccountWhere } from "./agent-accounts";
 import {
@@ -596,6 +601,8 @@ type RunnerEnrollmentRequest = {
   adminRepositories?: readonly string[];
   /** The issue VM this token enrolls; minting one replaces the VM's earlier unused tokens. */
   issueVmId?: string;
+  /** Fence for bootstrap credentials transmitted as provider startup data. */
+  issueVmGeneration?: number;
   kind?: RunnerEnrollmentKind;
   vmHostSettings?: VmHostSettings;
 };
@@ -604,6 +611,22 @@ export type RunnerEnrollmentKind = "personal" | "vm_host";
 
 export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentRequest) {
   const { runnerEnrollment: enrollment } = q.t;
+  if (input.issueVmGeneration !== undefined) {
+    const vm = input.issueVmId ? yield* lockIssueVmSteps(q, input.issueVmId) : null;
+    if (
+      vm?.generation !== input.issueVmGeneration ||
+      vm.state !== "creating" ||
+      vm.operation !== "create" ||
+      vm.deadlineAt === null ||
+      input.expiresAt > Math.min(vm.deadlineAt, input.now + 10 * 60_000) ||
+      input.expiresAt <= input.now ||
+      vm.workspaceId !== input.workspaceId ||
+      vm.memberUserId !== input.userId ||
+      (vm.releasedAt ?? null) !== null ||
+      vm.runnerId !== null
+    )
+      throw new Error("VM enrollment requires the current create operation.");
+  }
   yield* q.exec(
     q.orm
       .delete(enrollment)
@@ -638,6 +661,7 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       expiresAt: input.expiresAt,
       adminRepositories: input.adminRepositories === undefined ? null : input.adminRepositories,
       issueVmId: input.issueVmId ?? null,
+      issueVmGeneration: input.issueVmGeneration ?? null,
       kind: input.kind ?? "personal",
       vmHostSettings: input.vmHostSettings === undefined ? null : input.vmHostSettings,
     }),
@@ -652,6 +676,7 @@ type RunnerEnrollment = {
   expiresAt: number;
   adminRepositories: string | null;
   issueVmId: string | null;
+  issueVmGeneration: number | null;
   kind: string;
   vmHostSettings: string | null;
 };
@@ -675,6 +700,7 @@ export function* findRunnerEnrollmentSteps(
         expiresAt: enrollment.expiresAt,
         adminRepositories: jsonText(enrollment.adminRepositories),
         issueVmId: enrollment.issueVmId,
+        issueVmGeneration: enrollment.issueVmGeneration,
         kind: enrollment.kind,
         vmHostSettings: jsonText(enrollment.vmHostSettings),
       })
@@ -718,7 +744,25 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   const enrollment = yield* findRunnerEnrollmentSteps(q, input.tokenHash, input.now);
   if (!enrollment) throw new Error("Runner enrollment is invalid or expired.");
   const issueVm =
-    enrollment.issueVmId !== null ? yield* issueVmByIdSteps(q, enrollment.issueVmId) : null;
+    enrollment.issueVmId === null
+      ? null
+      : enrollment.issueVmGeneration !== null
+        ? yield* lockIssueVmSteps(q, enrollment.issueVmId)
+        : yield* issueVmByIdSteps(q, enrollment.issueVmId);
+  if (
+    enrollment.issueVmGeneration !== null &&
+    (issueVm?.generation !== enrollment.issueVmGeneration ||
+      issueVm.state !== "creating" ||
+      issueVm.operation !== "create" ||
+      (issueVm.deadlineAt ?? 0) <= input.now ||
+      issueVm.releasedAt != null ||
+      (yield* issueVmProviderIdSteps(q, issueVm.id)) === null ||
+      issueVm.runnerId !== null ||
+      issueVm.workspaceId !== enrollment.workspaceId ||
+      issueVm.memberUserId !== enrollment.userId ||
+      input.name !== enrollment.name)
+  )
+    throw new Error("Runner enrollment is no longer valid for this VM create operation.");
   const liveIssueVm =
     issueVm !== null &&
     issueVm.workspaceId === enrollment.workspaceId &&
@@ -773,8 +817,17 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
       .returning({ id: runnerEnrollment.id }),
   );
   if (used.length !== 1) throw new Error("Runner enrollment is invalid or expired.");
-  if (enrollment.issueVmId !== null)
-    yield* setIssueVmRunnerSteps(q, { id: enrollment.issueVmId, runnerId: input.runnerId });
+  if (enrollment.issueVmId !== null) {
+    const attached = yield* setIssueVmRunnerSteps(q, {
+      id: enrollment.issueVmId,
+      runnerId: input.runnerId,
+      ...(enrollment.issueVmGeneration === null
+        ? {}
+        : { generation: enrollment.issueVmGeneration }),
+    });
+    if (enrollment.issueVmGeneration !== null && !attached)
+      throw new Error("Runner enrollment is no longer valid for this VM create operation.");
+  }
   if (liveIssueVm || liveMemberVm)
     yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
   if (enrollment.kind === "vm_host")

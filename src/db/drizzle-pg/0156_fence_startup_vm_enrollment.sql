@@ -1,0 +1,2 @@
+ALTER TABLE "runner_enrollment" ADD COLUMN "issue_vm_generation" integer;--> statement-breakpoint
+ALTER TABLE "runner_enrollment" ADD CONSTRAINT "runner_enrollment_issue_vm_generation" CHECK (issue_vm_generation IS NULL OR (issue_vm_id IS NOT NULL AND issue_vm_generation >= 1));

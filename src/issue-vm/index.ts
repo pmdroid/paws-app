@@ -24,6 +24,7 @@ export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./
 export { BOAT_PREPARE_COMMAND, BoatIssueVmError, createBoatIssueVms } from "./boat";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
 export { createExeDevIssueVms } from "./exe-dev";
+export { hetznerIssueVmStartupData, type HetznerIssueVmBootstrap } from "./hetzner-bootstrap";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";
 export { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";

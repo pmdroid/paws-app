@@ -235,3 +235,72 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     },
   ]);
 });
+
+test("first-boot enrollment is one-use, deadline-bound and fenced on firewall-confirmed VM identity", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { queue, workspace, userId } = await workspaceWithRunners(db);
+  await queue("PAS-1");
+  const vmId = await db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      workspaceId: workspace.id,
+      itemId: "PAS-1",
+      memberUserId: userId,
+      provider: "exe-dev",
+      now: NOW,
+    }),
+  );
+  const move = (fields: { generation?: number; providerVmId?: string; deadlineAt?: number }) =>
+    seed(db, (q) =>
+      q.orm
+        .update(q.t.issueVm)
+        .set({ operation: "create", ...fields })
+        .where(eq(q.t.issueVm.id, vmId)),
+    );
+  await move({ generation: 1, deadlineAt: NOW + 90_000 });
+
+  const tokenHash = workspaceTokenHash("synthetic-first-boot-token");
+  const name = `paws-${vmId.toLowerCase()}`;
+  const mint = (generation: number, expiresAt = NOW + 60_000) =>
+    db.transaction((q) =>
+      createRunnerEnrollmentSteps(q, {
+        id: workspaceId(NOW),
+        tokenHash,
+        workspaceId: workspace.id,
+        userId,
+        name,
+        expiresAt,
+        now: NOW,
+        issueVmId: vmId,
+        issueVmGeneration: generation,
+      }),
+    );
+  const enroll = (runnerName = name) =>
+    db.transaction((q) =>
+      enrollRunnerSteps(q, {
+        tokenHash,
+        runnerId: workspaceId(NOW + 1),
+        name: runnerName,
+        certificate: {
+          fingerprint: "first-boot-fp",
+          serial: "42",
+          pem: "fixture",
+          notBefore: NOW,
+          notAfter: NOW + 86_400_000,
+        },
+        now: NOW + 1,
+      }),
+    );
+  await expect(mint(2)).rejects.toThrow("current create operation");
+  await expect(mint(1, NOW + 90_001)).rejects.toThrow("current create operation");
+  await mint(1);
+  await expect(enroll()).rejects.toThrow("no longer valid for this VM create operation");
+  await move({ generation: 2, providerVmId: "fixture-firewall-verified-id" });
+  await expect(enroll()).rejects.toThrow("no longer valid for this VM create operation");
+  await mint(2);
+  await expect(enroll("wrong-name")).rejects.toThrow(
+    "no longer valid for this VM create operation",
+  );
+  await expect(enroll()).resolves.toMatchObject({ issueVmId: vmId, issueVmGeneration: 2 });
+  await expect(enroll()).rejects.toThrow("invalid or expired");
+});

@@ -112,12 +112,16 @@ function fixture(fail: FixtureOptions = {}) {
     }
   }
 
-  const open = (config: Readonly<typeof options> = options) =>
+  const open = (
+    config: Readonly<typeof options> = options,
+    authorizeFirstBoot?: (vm: { name: string; id: string }) => Promise<void>,
+  ) =>
     createHetznerVmPlugin(config, {
       readToken: () => "fixture-only-token",
       fetch,
       timeoutMs: 1000,
       pollMs: 1,
+      authorizeFirstBoot,
     });
   return {
     open,
@@ -160,6 +164,7 @@ test("Hetzner creates an unbooted server and verifies the firewall before first 
     "POST /servers",
     "GET /servers/75",
     "GET /servers/75",
+    "GET /firewalls/900",
     "GET /firewalls/900",
     "POST /servers/75/actions/poweron",
   ]);
@@ -289,4 +294,20 @@ test("bounds a hung transport and aborts it", async () => {
   await expect(provider.adapter.status(vm)).rejects.toMatchObject({ code: "timeout" });
   expect(signals).toHaveLength(1);
   expect(signals[0]?.aborted).toBe(true);
+});
+
+test("a stale host create claim leaves the firewall-protected server powered off", async () => {
+  const w = fixture();
+  const { adapter } = w.open(options, async (created) => {
+    expect(created).toEqual({ name: vm, id: "75" });
+    expect(w.count("GET", "/firewalls/900")).toBeGreaterThanOrEqual(2);
+    expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
+    throw new Error("Fixture create claim expired.");
+  });
+  await expect(adapter.create(vm, { startupData: cloudInit }, "claim")).rejects.toThrow(
+    "Fixture create claim expired.",
+  );
+  expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
+  expect(await adapter.status(vm)).toBe("stopped");
+  expect(await adapter.delete(vm)).toBe("deleted");
 });
