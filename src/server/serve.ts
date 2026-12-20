@@ -1160,8 +1160,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === MEMBER_VM_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     return (await handleMemberVmSettingsRequest(request, {
       home: secrets.agentSettings.home,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

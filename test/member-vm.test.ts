@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { loadSettings, memberVmProvider, useSettingsStore } from "../src/config";
+import { useSettingsStore } from "../src/config";
 import { FakeClock } from "../src/core";
 import {
   consumeWorkspaceBootstrap,
@@ -405,14 +405,10 @@ describe("member VM", () => {
 
   test("Create VM uses the boat default with a legacy boat size in Settings", async () => {
     const f = await fixture();
-    await seedSettings(
-      f.db,
-      '[vm_sizes]\nprovider = "boat"\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n',
-    );
+    await seedSettings(f.db, "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n");
     const settings = await useSettingsStore(f.root, sectionSettings(f.db));
-    const provider = memberVmProvider(loadSettings(f.root).vmSizes);
     settings.release();
-    await startMemberVm(f.db, { ...f.member, provider, now: f.clock.now() });
+    await startMemberVm(f.db, { ...f.member, provider: "boat", now: f.clock.now() });
     const boat = createFakeBoat();
     const loop = new JobLoop(f.db, f.clock, { leaseMs: LEASE_MS });
     registerMemberVmJob(loop, {

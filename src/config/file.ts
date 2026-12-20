@@ -293,7 +293,7 @@ export function writeMemberVmProviderOff(
   });
 }
 
-export function updateMemberVmProvidersOff(
+function updateMemberVmProvidersOff(
   path: string,
   change: (saved: MemberVmProviderName[]) => MemberVmProviderName[],
 ): Promise<void> {

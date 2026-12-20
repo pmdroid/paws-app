@@ -13,6 +13,7 @@ export type MemberVmSize = {
 };
 
 export type VmSizes = {
+  /** Read only so that an old saved value still loads; it is dropped from storage at startup. */
   provider?: MemberVmProviderName;
   offProviders?: MemberVmProviderName[];
 };
@@ -46,27 +47,13 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
   );
 }
 
-export function parseMemberVmSettings(value: unknown): VmSizes {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("vm_sizes must be an object");
-  const { offProviders } = value as Record<string, unknown>;
-  const settings: VmSizes = {};
-  if (offProviders != null) assignMemberVmKey(settings, "off_providers", offProviders);
-  return settings;
-}
-
 export function memberVmSection(
   settings: VmSizes | undefined,
 ): Record<string, unknown> | undefined {
   const section: Record<string, unknown> = {
-    ...(settings?.provider === undefined ? {} : { provider: settings.provider }),
     ...(settings?.offProviders?.length ? { off_providers: settings.offProviders } : {}),
   };
   return Object.keys(section).length ? section : undefined;
-}
-
-export function memberVmProvider(settings: VmSizes | undefined): MemberVmProviderName {
-  return settings?.provider ?? "exe-dev";
 }
 
 const BOAT_SIZES = [

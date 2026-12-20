@@ -52,7 +52,7 @@ test("boat accepts its four size pairs and InstaBox accepts disk on its own", ()
 });
 
 describe("[vm_sizes]", () => {
-  test("provider settings round-trip while legacy sizes are ignored", () => {
+  test("off_providers round-trips, a stored provider loads but isn't written back, and legacy sizes are ignored", () => {
     expect(parseConfigToml("").vmSizes).toBeUndefined();
     expect(memberVmSection({ offProviders: [] })).toBeUndefined();
     const text =
@@ -62,7 +62,9 @@ describe("[vm_sizes]", () => {
       provider: "boat",
       offProviders: ["instabox"],
     });
-    expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual(settings);
+    expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual({
+      offProviders: ["instabox"],
+    });
   });
 
   test("invalid values are refused with their key", () => {
