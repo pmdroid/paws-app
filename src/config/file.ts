@@ -33,12 +33,12 @@ import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import {
   assignMemberVmKey,
   memberVmSection,
-  upgradeSettingSections,
   type MemberVmProviderName,
   type VmSizes,
 } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
+import { upgradeStoredSettings } from "./retired-settings";
 
 export const IMPLEMENTERS = ["claude", "grok", "codex", "opencode"] as const;
 
@@ -167,7 +167,7 @@ export function configSettingsSections(text: string): SettingSections {
 export const SETTINGS_CONVERSION = {
   names: SAVED_SETTINGS_SECTIONS,
   sectionsOf: configSettingsSections,
-  upgrade: upgradeSettingSections,
+  upgrade: upgradeStoredSettings,
 };
 
 export type GitHubAccess = { agentRead?: boolean; mirrors?: boolean };
