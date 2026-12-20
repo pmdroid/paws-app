@@ -94,11 +94,11 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     async status(name) {
       return (await inspect(name))?.state ?? "missing";
     },
-    async delete(name, reporter) {
+    async delete(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "removing" });
       return client.deleteVm(name);
     },
-    async sleep(name, reporter) {
+    async sleep(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "sleeping" });
       await client.stopVm(name);
     },
