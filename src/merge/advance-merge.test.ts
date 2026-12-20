@@ -17,7 +17,11 @@ import {
   listRebaseReturns,
   recordPullReview,
   reserveHootWrite,
+  applyLinearIssueProject,
+  requireManualMergeSteps,
+  insertItemContinuationSteps,
 } from "../db";
+import { createFakeMergeQueue } from "../github";
 import {
   CLOSEOUT_RECHECK_DIGEST,
   CLOSEOUT_DIGEST,
@@ -303,6 +307,117 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
       return undefined;
     };
     expect(await h.pass("ENG-1")).toEqual({ kind: "obsolete" });
+    expect(h.github.merged).toEqual([]);
+  });
+});
+
+describe("repository manual-merge-only policy", () => {
+  test.each(["ci-green", "queue", "github-queue"] as const)(
+    "keeps an ordinary item out of automatic %s after a project move and policy change",
+    async (order) => {
+      const queue = createFakeMergeQueue();
+      const h = await start({ settings: { order }, queue });
+      const item = await h.addItem("ENG-1");
+      const current = (await getWorkItem(h.db, item.id))!;
+      await h.db.transaction((q) => requireManualMergeSteps(q, item.id));
+      await applyLinearIssueProject(h.db, current.linearIssueId, null);
+      expect((await getWorkItem(h.db, item.id))?.manualMergeOnly).toBe(true);
+      h.state.ci = pendingCi;
+      expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+      h.state.ci = () => undefined;
+      const step = await h.pass(item.id);
+      const receipt = {
+        pullNumber: 1,
+        url: "https://github.com/acme/app/pull/1",
+        head: item.accepted,
+      };
+      expect(step).toMatchObject({
+        kind: "wait",
+        reason: "review",
+        queued: true,
+        manualReview: receipt,
+      });
+      if (step.kind !== "wait") throw new Error("Expected manual merge wait");
+      const jobId = await enqueueJob(h.db, {
+        queue: JOB_KIND.merge,
+        payload: { itemId: item.id },
+        now: h.clock.now(),
+      });
+      const job = (await claimNextJob(h.db, { now: h.clock.now(), queues: [JOB_KIND.merge] }))!;
+      expect(job.id).toBe(jobId);
+      expect(await parkMerge(h.db, job, h.clock.now(), step)).toBe("parked");
+      expect((await getJob(h.db, jobId))?.payload).toMatchObject({
+        mergeWait: { manualReview: receipt },
+      });
+      expect(h.github.merged).toEqual([]);
+      expect(queue.enqueued).toEqual([]);
+      expect(await listMergeQueues(h.db)).toEqual([]);
+      h.state.handMerged.set(1, "manual-merge-sha");
+      expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    },
+  );
+
+  test.each(["ci-green", "github-queue"] as const)(
+    "checks trusted policy again immediately before %s mutation",
+    async (order) => {
+      let head = "";
+      const queue = createFakeMergeQueue({ headOf: () => head });
+      const h = await start({
+        settings: { order },
+        ...(order === "github-queue" ? { queue } : {}),
+      });
+      const item = await h.addItem("ENG-1");
+      head = item.accepted;
+      let reads = 0;
+      h.state.manualMergePolicy = async () => (++reads === 1 ? "automatic" : "manual");
+      expect(await h.pass(item.id)).toMatchObject({
+        kind: "wait",
+        reason: "review",
+        manualReview: { head },
+      });
+      expect(reads).toBe(2);
+      expect(h.github.merged).toEqual([]);
+      expect(queue.enqueued).toEqual([]);
+    },
+  );
+
+  test("unknown trusted policy waits for that item without changing other automatic work", async () => {
+    const h = await start();
+    const held = await h.addItem("ENG-1");
+    const normal = await h.addItem("ENG-2");
+    h.state.manualMergePolicy = async (id) => (id === held.id ? "unknown" : "automatic");
+    expect(await h.pass(held.id)).toMatchObject({ kind: "wait", reason: "policy" });
+    expect(await h.pass(normal.id)).toEqual({ kind: "merged" });
+    expect(h.github.merged.map(({ number }) => number)).toEqual([2]);
+  });
+
+  test("a new head after rebase and Closeout still waits for a human merge", async () => {
+    const h = await start({ settings: { mainMoved: "closeout" } });
+    const item = await h.addItem("ENG-1");
+    await h.db.transaction((q) => requireManualMergeSteps(q, item.id));
+    await h.moveMain("side.txt", "side\n");
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    const rebased = await h.remoteHead(item.id);
+    expect(rebased).not.toBe(item.accepted);
+    expect(await h.closeout(item.id)).toBe(rebased);
+    expect(await h.pass(item.id)).toMatchObject({
+      kind: "wait",
+      reason: "review",
+      manualReview: { head: rebased },
+    });
+    expect(h.github.merged).toEqual([]);
+  });
+
+  test("re-delegating an existing branch carries its manual-merge restriction", async () => {
+    const h = await start();
+    const earlier = await h.addItem("ENG-1");
+    const next = await h.addItem("ENG-2");
+    await h.db.transaction(function* (q) {
+      yield* requireManualMergeSteps(q, earlier.id);
+      yield* insertItemContinuationSteps(q, next.id, earlier.id, "paws/ENG-1");
+    });
+    expect((await getWorkItem(h.db, next.id))?.manualMergeOnly).toBe(true);
+    expect(await h.pass(next.id)).toMatchObject({ kind: "wait", reason: "review" });
     expect(h.github.merged).toEqual([]);
   });
 });

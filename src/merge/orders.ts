@@ -617,6 +617,7 @@ export async function mergeThroughGitHubQueue(
   payload: unknown,
   published: MergePull,
   queueCache?: GitHubQueueMergeInput["queueCache"],
+  ensureAutomatic?: () => Promise<void>,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
   const { repository, github, pull, head } = published;
@@ -637,8 +638,9 @@ export async function mergeThroughGitHubQueue(
     queued: watch.queued,
     ...(queueCache ? { queueCache } : {}),
     isCancelled: () => mergeHeld(merge),
-    beforeEnqueue: () =>
-      store.transaction((q) =>
+    beforeEnqueue: async () => {
+      await ensureAutomatic?.();
+      await store.transaction((q) =>
         enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
@@ -649,7 +651,8 @@ export async function mergeThroughGitHubQueue(
           head,
           now: caps.now(),
         }),
-      ),
+      );
+    },
     signal: published.signal,
   });
   if (await caps.stopped()) return { kind: "obsolete" };

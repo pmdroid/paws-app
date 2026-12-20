@@ -107,6 +107,7 @@ export type WorkItemRecord = {
   maxFixMs: number;
   maxCloseoutMs: number;
   linearProjectId?: string | null;
+  manualMergeOnly?: true;
   /** The head Closeout last accepted. Cleared when a later verdict on that work retires it. */
   acceptedHead: string | null;
   agentMs: number;
@@ -155,6 +156,16 @@ export function* getWorkItemSteps(q: Q, id: string, lock = false) {
   const items = selectItems(q).where(eq(q.t.workItem.id, id));
   const row = yield* q.one(lock ? items.for("update", { of: q.t.workItem }) : items);
   return row === undefined ? null : mapItem(row);
+}
+
+export function* requireManualMergeSteps(q: Q, itemId: string): Steps<void> {
+  const { workItem } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(workItem)
+      .set({ manualMergeOnly: true })
+      .where(and(eq(workItem.id, itemId), eq(workItem.manualMergeOnly, false))),
+  );
 }
 
 export async function getWorkItem(store: Db, id: string): Promise<WorkItemRecord | null> {
@@ -1947,6 +1958,7 @@ function mapItem({
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
     linearProjectId: row.linearProjectId ?? null,
+    ...(row.manualMergeOnly ? { manualMergeOnly: true } : {}),
     acceptedHead: row.acceptedHead ?? null,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,

@@ -63,6 +63,8 @@ export type SerialMergeInput = {
   onCredential?: (purpose: "push" | "merge", token: string) => void;
   /** Runs after preparation, immediately before the squash PUT can reach GitHub. */
   beforeMergeCall?: (head: string) => Promise<void>;
+  /** Rechecks authorization before each initial or retried squash PUT. */
+  allowMergeCall?: () => Promise<boolean>;
   beforeSquash?: () => Promise<boolean>;
   commitTitle?: string;
   commitMessage?: string;
@@ -529,13 +531,13 @@ export async function squashPull(
     return conflict("GitHub reports the pull request conflicts");
   if (input.beforeSquash && ((await input.beforeSquash()) || (await input.isCancelled?.())))
     return cancelled(branch);
-  let attempt = await squash(input, token, expectedHead, summary, ready);
+  let attempt = await squash(input, token, branch, expectedHead, summary, ready);
   for (let retry = 0; baseModified(attempt); retry++) {
     if (retry === BASE_MODIFIED_RETRIES) return conflict("GitHub kept refusing: main moved");
     await (input.sleep ?? pause)(BASE_MODIFIED_RETRY_MS);
     const again = await ready();
     if (again) return again;
-    attempt = await squash(input, token, expectedHead, summary, ready);
+    attempt = await squash(input, token, branch, expectedHead, summary, ready);
   }
   const sent = attempt;
   const failed = sent instanceof SquashServerError || (sent !== null && "stopped" in sent);
@@ -971,6 +973,7 @@ function capCommitMessage(message: string): string {
 async function squash(
   input: SerialMergeInput,
   token: string,
+  branch: string,
   head: string,
   summary: string,
   ready: () => Promise<SerialMergeResult | null>,
@@ -985,8 +988,18 @@ async function squash(
     token,
     body: { merge_method: "squash", sha: head, commit_title: title, commit_message: message },
   };
-  await input.beforeMergeCall?.(head);
   for (const [attempt, delay] of [...SQUASH_RETRY_MS, null].entries()) {
+    if (input.allowMergeCall && !(await input.allowMergeCall())) {
+      const stopped: SerialMergeResult = {
+        merged: false,
+        outcome: "blocked",
+        branch,
+        head,
+        message: "The merge is no longer authorized.",
+      };
+      return { stopped };
+    }
+    if (attempt === 0) await input.beforeMergeCall?.(head);
     let response: GitHubResponse;
     try {
       response = await input.client.request(request);

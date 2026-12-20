@@ -138,6 +138,17 @@ export function* insertItemContinuationSteps(
   previousItemId: string,
   branch: string,
 ): Steps<void> {
+  const { workItem } = q.t;
+  const earlier = yield* q.one(
+    q.orm
+      .select({ manual: workItem.manualMergeOnly })
+      .from(workItem)
+      .where(eq(workItem.id, previousItemId)),
+  );
+  if (earlier?.manual)
+    yield* q.exec(
+      q.orm.update(workItem).set({ manualMergeOnly: true }).where(eq(workItem.id, itemId)),
+    );
   yield* q.exec(q.orm.insert(q.t.itemContinuation).values({ itemId, previousItemId, branch }));
 }
 

@@ -325,6 +325,8 @@ export async function runCiFix(options: {
   config?: string;
   /** `.agents/paws.yaml` committed on main before the run. */
   repositoryConfig?: string;
+  projectId?: string;
+  stopOnceManualMergePinned?: boolean;
   liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
   implement?: (
@@ -334,6 +336,7 @@ export async function runCiFix(options: {
   ) => FakeScript["steps"];
 }): Promise<{
   state: string | null;
+  manualMergeOnly: boolean;
   linearCalls: string[];
   implementRuns: number;
   reviewerLaunches: number;
@@ -421,6 +424,10 @@ export async function runCiFix(options: {
       },
     },
   );
+  if (options.projectId) {
+    tracker.projects.set("ci-rounds", { id: options.projectId, teamIds: [] });
+    tracker.mergeContexts.set("ci-rounds", { projectId: options.projectId, labels: [] });
+  }
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
   const jobs = new JobLoop(db, systemClock);
@@ -559,6 +566,11 @@ export async function runCiFix(options: {
     while (Date.now() < deadline) {
       const state = (await stateOf(db, "ENG-94")) ?? "";
       if (["merged", "failed"].includes(state)) break;
+      if (
+        options.stopOnceManualMergePinned &&
+        (await listWorkItems(db)).some(({ manualMergeOnly }) => manualMergeOnly)
+      )
+        break;
       if (state === "awaiting_input" && (await findOpenQuestion(db, "ses_1"))) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         if (options.answer === undefined || answered) break;
@@ -572,6 +584,7 @@ export async function runCiFix(options: {
     while ((await outbox.tick()).length > 0) await outbox.idle();
     return {
       state: await stateOf(db, "ENG-94"),
+      manualMergeOnly: (await listWorkItems(db)).some(({ manualMergeOnly }) => manualMergeOnly),
       linearCalls,
       implementRuns,
       reviewerLaunches,

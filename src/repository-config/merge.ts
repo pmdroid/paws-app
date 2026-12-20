@@ -76,4 +76,16 @@ export const repositoryMergeSchema = z.strictObject({
   high_risk_paths: highRiskGlobs.optional(),
   suggested_findings: z.enum(SUGGESTED_FINDINGS).optional(),
   parallel_files: parallelFilesSchema.optional(),
+  manual_merge_only: z
+    .union([
+      z.literal(true),
+      z.strictObject({
+        linear_projects: z
+          .array(z.uuid().transform((id) => id.toLowerCase()))
+          .min(1)
+          .max(100)
+          .refine((ids) => new Set(ids).size === ids.length, "lists a project twice"),
+      }),
+    ])
+    .optional(),
 });

@@ -1,0 +1,1 @@
+ALTER TABLE "work_item" ADD COLUMN "manual_merge_only" boolean DEFAULT false NOT NULL;

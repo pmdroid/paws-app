@@ -16,6 +16,7 @@ export {
 } from "./read";
 export { createFakeRepositoryConfigReader, type FakeRepositoryConfigReader } from "./fake";
 export {
+  repositoryManualMerge,
   resolveRepositoryMergeSettings,
   resolveRepositorySettings,
   resolveRepositoryVmSettings,

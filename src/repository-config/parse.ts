@@ -47,6 +47,7 @@ export type RepositoryMerge = {
   ignoreCommentBots?: string[];
   ignoreCommentMarkers?: string[];
   suggestedFindings?: SuggestedFindingsMode;
+  manualMergeOnly?: true | { linearProjects: string[] };
 };
 
 export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
@@ -203,6 +204,10 @@ function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): Repositor
     ignoreCommentBots: data.ignore_comment_bots,
     ignoreCommentMarkers: data.ignore_comment_markers,
     suggestedFindings: data.suggested_findings,
+    manualMergeOnly:
+      typeof data.manual_merge_only === "object"
+        ? { linearProjects: data.manual_merge_only.linear_projects }
+        : data.manual_merge_only,
   };
   return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== undefined));
 }

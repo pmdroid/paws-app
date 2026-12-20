@@ -2,6 +2,18 @@ import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
+export function repositoryManualMerge(
+  file: RepositoryConfig,
+  projectId: string | null | undefined,
+): "manual" | "automatic" | "unknown" {
+  if (file.error && !file.missing) return "unknown";
+  const policy = file.merge?.manualMergeOnly;
+  if (typeof policy === "object" && projectId === undefined) return "unknown";
+  return policy === true || (projectId && policy?.linearProjects.includes(projectId.toLowerCase()))
+    ? "manual"
+    : "automatic";
+}
+
 type RuleMode = NonNullable<RepositoryRulecheck["mode"]>;
 type SettingSource = "paws.yaml" | "default";
 

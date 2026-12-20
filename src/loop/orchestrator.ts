@@ -239,6 +239,7 @@ import {
   getTaskModeSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  requireManualMergeSteps,
   openSpendLinkAsksSteps,
   type LinkAsk,
   publicationHeldWorkSteps,
@@ -326,6 +327,7 @@ import {
 } from "../config";
 import {
   readMirrorRepositoryConfig,
+  repositoryManualMerge,
   REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
   resolveRepositorySettings,
@@ -5008,6 +5010,7 @@ export class Orchestrator {
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
     if (!(await this.repositoryConfigReady(item, repository, file))) return false;
+    await this.pinManualMerge(item, file);
     await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
@@ -5016,6 +5019,31 @@ export class Orchestrator {
       expires: this.now() + 60_000,
     });
     return true;
+  }
+
+  private async pinManualMerge(
+    item: WorkItemRecord,
+    file: RepositoryConfig,
+    signal?: AbortSignal,
+  ): Promise<"manual" | "automatic" | "unknown"> {
+    const admissionProject =
+      typeof file.merge?.manualMergeOnly === "object" && item.linearProjectId == null
+        ? (await this.mergeSettingsFor(item, signal)).resolved.projectId
+        : undefined;
+    return this.store.transaction(function* (q) {
+      const current = yield* getWorkItemSteps(q, item.id, true);
+      if (!current) return "unknown";
+      if (current.manualMergeOnly) return "manual";
+      const policy = repositoryManualMerge(
+        file,
+        current.linearProjectId ?? item.linearProjectId ?? admissionProject,
+      );
+      if (policy === "manual" || repositoryManualMerge(file, item.linearProjectId) === "manual") {
+        yield* requireManualMergeSteps(q, item.id);
+        return "manual";
+      }
+      return policy;
+    });
   }
 
   private async repositoryConfigReady(
@@ -9523,6 +9551,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
         settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
+        ...(this.options.readRepositoryConfig
+          ? {
+              manualMergePolicy: async (item, repository, signal) =>
+                this.pinManualMerge(
+                  item,
+                  await this.readRepositoryFile(item.id, repository),
+                  signal,
+                ),
+            }
+          : {}),
         policyDigests,
         holdForPolicy: (item, repository, unreadable) =>
           holdForPolicyOutage(this.store, {
@@ -10092,11 +10130,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
     await this.postReviewReplies(item, github, repository, published.pull.number, published.head);
     const sessionKey = item.sessionKey;
-    const { generation, runs, filed } = await this.store.run(function* (q) {
+    const { generation, runs, filed, manualMergeOnly } = await this.store.run(function* (q) {
       return {
         generation: sessionKey ? yield* getLinearSessionGenerationSteps(q, sessionKey) : 0,
         runs: yield* listRunsSteps(q, item.id),
         filed: yield* itemFiledIssuesSteps(q, item.id),
+        manualMergeOnly: (yield* getWorkItemSteps(q, item.id))?.manualMergeOnly,
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
@@ -10122,6 +10161,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             ? (readString(run.payload, "rulecheckParagraph") ?? undefined)
             : undefined,
         summary: summaryRun?.checkpoint?.resultBody,
+        manualMergeOnly,
         riskApproval: async () =>
           (await this.riskDisplay(item.id, published.head))?.detail ?? "Manual approval required",
         journal: this.options.journal,

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { parseRepositoryConfig, resolveRepositoryMergeSettings } from "../src/repository-config";
+import {
+  parseRepositoryConfig,
+  repositoryManualMerge,
+  resolveRepositoryMergeSettings,
+} from "../src/repository-config";
 
 const everyKey = `version: 1
 merge:
@@ -58,4 +62,28 @@ test("a file without merge resolves to the defaults", () => {
     suggestedFindings: "next_turn",
   });
   expect(resolveRepositoryMergeSettings(undefined)).toEqual(defaults);
+});
+
+test("manual merge can cover a whole repository or only configured Linear project IDs", () => {
+  const id = "5722a20d-05eb-4681-9d97-4011cbb1cd4b";
+  const whole = parseRepositoryConfig("version: 1\nmerge: {manual_merge_only: true}");
+  const selected = parseRepositoryConfig(
+    `version: 1\nmerge: {manual_merge_only: {linear_projects: [${id}]}}`,
+  );
+  expect(whole.error).toBeUndefined();
+  expect(selected.error).toBeUndefined();
+  expect(repositoryManualMerge(whole, null)).toBe("manual");
+  expect(repositoryManualMerge(selected, id.toUpperCase())).toBe("manual");
+  expect(repositoryManualMerge(selected, "a-different-project")).toBe("automatic");
+  expect(repositoryManualMerge(selected, null)).toBe("automatic");
+  expect(repositoryManualMerge(selected, undefined)).toBe("unknown");
+  expect(
+    repositoryManualMerge(parseRepositoryConfig("version: 1\nmerge: {manual_merge_only: off}"), id),
+  ).toBe("unknown");
+  expect(
+    repositoryManualMerge(
+      parseRepositoryConfig("version: 1\nmerge: {manual_merge_only: {linear_projects: [name]}}"),
+      id,
+    ),
+  ).toBe("unknown");
 });

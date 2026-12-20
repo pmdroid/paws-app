@@ -16,6 +16,7 @@ import {
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
   hootReviewOnlySteps,
+  inMergeQueueSteps,
   ciRerunLimitReachedSteps,
   leaveMergeQueueSteps,
   MERGE_DENIED_REASON,
@@ -144,6 +145,11 @@ export type MergeCapabilities = OrderCapabilities & {
   /** The pull request already open at the item's accepted head, read without any git work. */
   openPull?(item: WorkItemRecord): Promise<MergePull | null>;
   settings(item: WorkItemRecord, signal: AbortSignal): Promise<TaskMergeSettings>;
+  manualMergePolicy?(
+    item: WorkItemRecord,
+    repository: Pick<MergePublication["repository"], "owner" | "repo">,
+    signal: AbortSignal,
+  ): Promise<"manual" | "automatic" | "unknown">;
   /**
    * Closeout's policy digest for the item's worktree or mirror now, and the digest of its checks marked
    * `recheck: true`: `""` without a policy or such a check, null when the policy is unreadable.
@@ -204,6 +210,21 @@ async function reviewBeforePublish(
   )
     return null;
   return reviewBeforeGit(merge, open);
+}
+
+class AutomaticMergeRestricted extends Error {
+  constructor(readonly restriction: "manual" | "unknown") {
+    super("Automatic merge is not authorized by repository policy");
+  }
+}
+
+function unknownManualMergePolicy(): MergeStep {
+  return {
+    kind: "wait",
+    reason: "policy",
+    queued: true,
+    message: "Waiting to read manual merge policy from `.agents/paws.yaml` on main.",
+  };
 }
 
 const CANCELLED_CI_RERUN = "cancelled or timed-out CI job";
@@ -327,12 +348,12 @@ export async function advanceMerge(
   input: { itemId: string; payload: unknown; jobId: number },
   caps: MergeCapabilities,
 ): Promise<MergeStep> {
-  const { item, confirmed, reviewOnly } = await store.run(function* (q) {
+  const { item, confirmed, hootReviewOnly } = await store.run(function* (q) {
     const current = yield* getWorkItemSteps(q, input.itemId);
     return {
       item: current,
       confirmed: current && (yield* getConfirmedRemoteMergeSteps(q, current.id)),
-      reviewOnly: current !== null && (yield* hootReviewOnlySteps(q, current)),
+      hootReviewOnly: current !== null && (yield* hootReviewOnlySteps(q, current)),
     };
   });
   if (
@@ -365,6 +386,7 @@ export async function advanceMerge(
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
+  let reviewOnly = hootReviewOnly || item.manualMergeOnly === true;
   const early = reviewOnly ? null : await reviewBeforePublish(merge, caps);
   if (early) return early;
   const published = await caps.publish(item);
@@ -373,6 +395,17 @@ export async function advanceMerge(
   if (await caps.stopped()) return { kind: "obsolete" };
   const { repository, github, pull } = published;
   const { voice } = caps;
+  const ensureAutomatic = async () => {
+    const gate = reviewOnly
+      ? "manual"
+      : await caps.manualMergePolicy?.(item, repository, published.signal);
+    if (gate === "unknown" || gate === "manual") throw new AutomaticMergeRestricted(gate);
+  };
+  if (!reviewOnly) {
+    const gate = await caps.manualMergePolicy?.(item, repository, published.signal);
+    if (gate === "unknown") return unknownManualMergePolicy();
+    reviewOnly = gate === "manual";
+  }
   const mergeSettings = await caps.settings(item, published.signal);
   const githubQueue = mergeSettings.order === "github-queue";
   if (!reviewOnly && (githubQueue || (await baseHasMergeQueue(store, published, caps.now())))) {
@@ -384,8 +417,15 @@ export async function advanceMerge(
       input.payload,
       published,
       githubQueue ? undefined : baseQueueCache(store, published, () => caps.now()),
-    );
-    if (handed !== "no_queue") {
+      ensureAutomatic,
+    ).catch((error: unknown) => {
+      if (error instanceof AutomaticMergeRestricted) return error;
+      throw error;
+    });
+    if (handed instanceof AutomaticMergeRestricted) {
+      if (handed.restriction === "unknown") return unknownManualMergePolicy();
+      reviewOnly = true;
+    } else if (handed !== "no_queue") {
       if (handed.kind === "merged")
         await checkQueueBehind(store, {
           repository: queueName(repository),
@@ -395,6 +435,13 @@ export async function advanceMerge(
       return handed;
     }
     if (!githubQueue) forgetRequiredQueue(store, published);
+  }
+  if (reviewOnly) {
+    await store.transaction(function* (q) {
+      if (!(yield* inMergeQueueSteps(q, item.id))) return;
+      yield* leaveMergeQueueSteps(q, item.id);
+      yield* wakeMergesBehindSteps(q, caps.now());
+    });
   }
   const queued = !reviewOnly && mergeSettings.order === "queue";
   if (queued) {
@@ -461,6 +508,7 @@ export async function advanceMerge(
   let mergedPolicyError: MergeResultPolicyError | undefined;
   let configError: string | undefined;
   let manualReady: { base: string; head: string } | undefined;
+  let manualPolicyUnreadable = false;
   const turn = await laneTurn({
     read: () => readPullFacts(lane),
     facts: async (facts) => {
@@ -515,16 +563,34 @@ export async function advanceMerge(
           head,
           message: configError,
         };
+      const blocked = () => ({
+        merged: false as const,
+        outcome: "blocked" as const,
+        branch: facts.branch,
+        base: facts.base,
+        head,
+      });
       if (reviewOnly) {
         if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
-        return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
+        return blocked();
       }
+      let checkedRestriction: "manual" | "unknown" | undefined;
       const squashed = await squashPull(
         {
           ...lane,
           ...(caps.syncPullComments
             ? { beforeSquash: () => caps.syncPullComments!(item, published) }
             : {}),
+          allowMergeCall: async () => {
+            try {
+              await ensureAutomatic();
+              return !(await mergeHeld(merge));
+            } catch (error) {
+              if (!(error instanceof AutomaticMergeRestricted)) throw error;
+              checkedRestriction = error.restriction;
+              return false;
+            }
+          },
           beforeMergeCall: (expectedHead) =>
             store.transaction(function* (q) {
               yield* voice.status(
@@ -557,19 +623,26 @@ export async function advanceMerge(
           await store.run((q) => endMergeCallSteps(q, item.id));
         throw error;
       });
-      if (!squashed.merged && squashed.outcome !== "unknown")
+      if (!squashed.merged && squashed.outcome !== "unknown") {
         await store.run((q) => endMergeCallSteps(q, item.id));
+        if (checkedRestriction === "unknown") manualPolicyUnreadable = true;
+        if (checkedRestriction === "manual" && !(await mergeHeld(merge)))
+          manualReady = { base: facts.base, head };
+      }
       return squashed;
     },
   });
   if (mainPolicy && !("ok" in mainPolicy)) await caps.policyLoads?.(queueName(repository));
+  if (manualPolicyUnreadable) return unknownManualMergePolicy();
   if (manualReady) {
     if (await caps.stopped()) return { kind: "obsolete" };
     return {
       kind: "wait",
       reason: "review",
       queued: true, // Park without a CI deadline while the person reviews and merges on GitHub.
-      message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
+      message: hootReviewOnly
+        ? "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub."
+        : "Checks passed. Repository policy requires a person to merge this pull request in GitHub.",
       manualReview: {
         pullNumber: pull.number,
         url:

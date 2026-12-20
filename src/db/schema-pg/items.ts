@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -407,6 +408,7 @@ export const workItem = pgTable(
     recheckMs: bigint("recheck_ms", { mode: "number" }).default(0).notNull(),
     linearProjectId: text("linear_project_id"),
     linearProjectName: text("linear_project_name"),
+    manualMergeOnly: boolean("manual_merge_only").default(false).notNull(),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
     maxFixMs: bigint("max_fix_ms", { mode: "number" }).default(0).notNull(),

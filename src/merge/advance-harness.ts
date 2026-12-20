@@ -177,6 +177,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     /** The checks on main's head; none by default. */
     baseCi: (): CheckNodes | undefined => undefined,
     pullHead: (head: string): string => head,
+    manualMergePolicy: async (_id: string): Promise<"manual" | "automatic" | "unknown"> =>
+      "automatic",
     reviews: new Map<number, "REVIEW_REQUIRED" | "CHANGES_REQUESTED" | "APPROVED" | "UNREADABLE">(),
     /** The digest the lane reads now; acceptances record {@link CLOSEOUT_DIGEST}. */
     policyDigest: CLOSEOUT_DIGEST as string | null,
@@ -731,6 +733,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         order: state.orders.get(id) ?? settings.order,
         resolved: {},
       }),
+      manualMergePolicy: () => state.manualMergePolicy(id),
       policyDigests: async () =>
         state.mainPolicy ??
         (state.policyDigest === null

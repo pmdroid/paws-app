@@ -47,6 +47,7 @@ export async function pullRequestReadyResponse(input: {
   openLine: string;
   filed: readonly FiledFollowUp[];
   summary?: string;
+  manualMergeOnly?: true;
   rulecheckParagraph?: string;
   riskApproval?: () => Promise<string>;
   journal?: (line: string) => void;
@@ -67,9 +68,12 @@ export async function pullRequestReadyResponse(input: {
       );
     }
   }
+  const next = input.manualMergeOnly
+    ? "CI checks will continue. A person must merge the pull request in GitHub."
+    : "CI checks and merging will continue in the background.";
   return [
     pullRequestSummary(input.summary),
-    `Opened ${input.pull.url ?? `pull request #${input.pull.number}`}. CI checks and merging will continue in the background. Reply here to request changes.`,
+    `Opened ${input.pull.url ?? `pull request #${input.pull.number}`}. ${next} Reply here to request changes.`,
     followUpsParagraph(input.filed),
     input.rulecheckParagraph,
     riskLine(risk),
