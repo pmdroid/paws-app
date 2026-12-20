@@ -13,7 +13,7 @@ export {
   type NotebookUndoResult,
 } from "./notebook";
 export type { NotebookChangeRow, NotebookEntryRow, NotebookScope, NotebookScopeKind } from "../db";
-export { createNotebookHttp, type NotebookChannelAccess } from "./http";
+export { createNotebookHttp } from "./http";
 export {
   NOTEBOOK_PARAMETER_DESCRIPTIONS,
   NOTEBOOK_TITLES,

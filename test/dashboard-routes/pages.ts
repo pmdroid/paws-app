@@ -18,7 +18,6 @@ const WORKSPACE_PAGE_IDS = [
   "brief",
   "integrations",
   "mcp-servers",
-  "slack-agent",
   "performance",
   "members",
   "audit",

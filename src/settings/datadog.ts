@@ -52,8 +52,8 @@ export async function handleDatadogSettingsRequest(
   const path = new URL(request.url).pathname;
   const test = path === "/api/settings/datadog/test";
   if (!test && path !== DATADOG_SETTINGS_PATH) return null;
-  const slackAgentAndMcpServers = await readCustomMcpConnections(options.home).catch(() => false);
-  if (!slackAgentAndMcpServers) return json({ error: "Not found" }, 404);
+  const connectionsAndMcpServers = await readCustomMcpConnections(options.home).catch(() => false);
+  if (!connectionsAndMcpServers) return json({ error: "Not found" }, 404);
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "Datadog settings are only available on the local Paws origin" }, 403);
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))

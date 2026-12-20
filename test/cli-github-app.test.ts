@@ -32,7 +32,7 @@ test("--help lists the commands and no GitHub login or logout", async () => {
 test("paws login github and paws logout no longer exist", async () => {
   const login = await paws(["login", "github"]);
   expect(login.code).toBe(1);
-  expect(login.stderr).toContain("usage: paws login slack");
+  expect(login.stderr).toContain("Unknown option login.");
   expect(login.stderr).not.toContain("login github");
   const logout = await paws(["logout"]);
   expect(logout.code).toBe(1);

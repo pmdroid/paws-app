@@ -21,7 +21,7 @@ import {
   workspaceTokenHash,
 } from "../src/workspace";
 import { tempHome } from "./helpers";
-import { sqlRows, sqlRun, tempStore } from "./pglite";
+import { sqlRows, tempStore } from "./pglite";
 
 const ORIGIN = "https://paws.example";
 const APP: SentryApp = {
@@ -175,38 +175,22 @@ async function fixture() {
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
 
-  const approve = (binding: Record<string, unknown>) =>
-    sqlRun(
-      db,
-      "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      ["slack.channel:W1", JSON.stringify(binding)],
-    );
-  await approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 1 });
   const grants = openToolGrants({ db, connections, enabled, now });
   const registry = openToolRegistry({ grants, connections, enabled, sources: [service.source()] });
-  const channel = (modelProvider = "anthropic"): ToolContext => ({
+  const plan = (modelProvider = "runner"): ToolContext => ({
     workspaceId: "W1",
-    actor: { kind: "slack_channel", teamId: "T0ONE", slackUserId: "UMAYA" },
-    destination: {
-      kind: "slack_channel",
-      teamId: "T0ONE",
-      channelId: "C0ONE",
-      external: false,
-      generation: 1,
-      revision: 1,
-    },
+    actor: { kind: "member", memberId: "um" },
+    destination: { kind: "planning" },
     modelProvider,
     requestId: "req-1",
   });
   const grant = (connectionId: string, operation: string, resource: string) =>
     grants.grant("W1", {
       connectionId,
-      destination: "slack_channel",
-      teamId: "T0ONE",
-      channelId: "C0ONE",
+      destination: "planning",
       operation,
       resource,
-      modelProvider: "anthropic",
+      modelProvider: "runner",
     });
 
   return {
@@ -224,7 +208,7 @@ async function fixture() {
     status,
     webhook,
     registry,
-    channel,
+    plan,
     grant,
     scope,
   };
@@ -402,7 +386,7 @@ test("an expired token that can't renew serves no data", async () => {
   await f.grant(view!.id, "sentry.list_issues", "101");
   f.clock.at += 2 * 60_000;
   f.sentry.failNext("renew", 401);
-  const bound = await f.registry.bind(f.channel());
+  const bound = await f.registry.bind(f.plan());
   const answer = await bound.call("sentry_list_issues", { project: "101" });
   expect(answer.isError).toBe(true);
   expect(answer.text).not.toContain("Checkout");
@@ -416,7 +400,7 @@ test("granted, bound projects read sanitized issues; everything else is refused"
   await f.grant(view!.id, "sentry.list_issues", "101");
   await f.grant(view!.id, "sentry.get_issue", "101");
   await f.grant(view!.id, "sentry.list_issues", "102");
-  const bound = await f.registry.bind(f.channel());
+  const bound = await f.registry.bind(f.plan());
   expect(bound.definitions.map((entry) => entry.name).toSorted()).toEqual([
     "sentry_get_issue",
     "sentry_list_issues",
@@ -469,7 +453,7 @@ test("granted, bound projects read sanitized issues; everything else is refused"
   expect(leaked.isError).toBe(true);
   expect(leaked.text).not.toContain("Payroll");
 
-  const elsewhere = await f.registry.bind(f.channel("openai"));
+  const elsewhere = await f.registry.bind(f.plan("openai"));
   expect(elsewhere.definitions).toEqual([]);
 });
 
@@ -501,7 +485,7 @@ test("a project-limited service account is an explicit, validated fallback", asy
   expect(created.text).not.toContain(token);
   expect(created.body).toMatchObject({ identityKind: "provider_key", ready: true });
   await f.grant(String(created.body.id), "sentry.get_issue", "101");
-  const bound = await f.registry.bind(f.channel());
+  const bound = await f.registry.bind(f.plan());
   const detail = await bound.call("sentry_get_issue", { project: "101", issue: "5001" });
   expect(JSON.parse(detail.text).issue.title).toBe("Checkout timeout");
 });

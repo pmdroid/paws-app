@@ -11,5 +11,4 @@ export default [
   "auth",
   "closeout-spec",
   "repository-config",
-  "slack",
 ];

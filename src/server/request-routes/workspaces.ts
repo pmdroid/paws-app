@@ -15,13 +15,6 @@ export const routes: readonly string[] = `
 /api/workspaces/sentry/:id/projects
 /api/workspaces/sentry/install
 /api/workspaces/sentry/service-account
-/api/workspaces/slack
-/api/workspaces/slack/adopt
-/api/workspaces/slack/channel
-/api/workspaces/slack/connect
-/api/workspaces/slack/disclosure
-/api/workspaces/slack/link
-/api/workspaces/slack/links
 `
   .trim()
   .split("\n");

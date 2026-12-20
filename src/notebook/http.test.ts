@@ -8,14 +8,13 @@ import {
 } from "../db";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { createNotebookHttp, notebookChanges, type NotebookChannelAccess } from "./index";
+import { createNotebookHttp, notebookChanges } from "./index";
 
 let db: Db;
 let close: () => Promise<void>;
 let clock = 1_000;
 
 beforeEach(async () => {
-  channel = null;
   ({ db, close } = await tempStore());
   await withoutForeignKeys(db);
   await db.run(function* (q) {
@@ -59,19 +58,12 @@ type Reply = {
   notebooks: ({ name: string } & Record<string, unknown>)[];
 };
 
-const SLACK: Record<string, string> = { ann: "U-ANN", bob: "U-BOB", root: "U-ROOT" };
-let channel: { slackUserIds: ReadonlySet<string>; name: string | null } | null = null;
-const channelAccess: NotebookChannelAccess = {
-  members: async (workspaceId, id) => (workspaceId === "ws" && id === "T1:C1" ? channel : null),
-  slackUserId: async (_workspaceId, userId) => SLACK[userId] ?? null,
-};
-
 async function call(userId: string, path: string, body?: unknown) {
   const request = new Request(`http://paws.test${path}`, {
     method: body === undefined ? "GET" : "POST",
     body: body === undefined ? null : JSON.stringify(body),
   });
-  const http = createNotebookHttp({ db, now: () => ++clock, channelAccess });
+  const http = createNotebookHttp({ db, now: () => ++clock });
   const response = await http(request, { workspaceId: "ws", userId });
   return { status: response!.status, body: (await response!.json()) as Reply };
 }
@@ -133,26 +125,9 @@ test("a project notebook belongs to members who share a Linear team with the pro
   expect(await names("ann")).toEqual(["Your notebook"]);
 });
 
-test("a channel notebook belongs to the members whose Slack user is in the channel", async () => {
-  channel = { slackUserIds: new Set(["U-ANN"]), name: "ops" };
-  expect((await call("ann", `${CHANNEL}/edits`, ADD("standup at 9"))).status).toBe(200);
-  expect((await call("ann", CHANNEL)).body).toMatchObject({ size: 12, limit: 4_000 });
-  expect((await call("ann", "/api/notebooks")).body.notebooks).toContainEqual({
-    kind: "channel",
-    id: "T1:C1",
-    name: "#ops",
-    size: 12,
-    limit: 4_000,
-  });
-  expect((await call("bob", CHANNEL)).status).toBe(404);
-  expect((await call("bob", `${CHANNEL}/edits`, ADD("x"))).status).toBe(404);
-  expect(await names("bob")).toEqual(["Your notebook"]);
-  expect((await call("cid", CHANNEL)).status).toBe(404);
-  channel = { slackUserIds: new Set(["U-ANN"]), name: null };
-  expect(await names("ann")).toEqual(["Your notebook", "#T1:C1"]);
-  channel = null;
+test("retired channel notebook routes cannot read or write", async () => {
   expect((await call("ann", CHANNEL)).status).toBe(404);
-  expect((await call("ann", `${CHANNEL}/edits`, ADD("x"))).status).toBe(404);
+  expect((await call("ann", `${CHANNEL}/edits`, ADD("new data"))).status).toBe(404);
   expect(await names("ann")).toEqual(["Your notebook"]);
 });
 

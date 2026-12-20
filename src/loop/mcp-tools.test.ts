@@ -52,7 +52,6 @@ async function inputs(options: { switchOn: boolean; role: "implementer" | "revie
       headerNames: [],
       allowedTools: ["search"],
       readOnlyTools: [],
-      slackChannel: false,
       enabled: true,
       catalog: { tools: [{ ...search, readOnlyHint: true }], fetchedAt: 1 },
     },

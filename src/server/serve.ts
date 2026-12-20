@@ -29,22 +29,6 @@ import {
   refreshingInstallations,
   type InstallationRepositoryCache,
 } from "./github-installation-cache";
-import {
-  acceptSlackInteraction,
-  acceptSlackMention,
-  type SlackChannelChat,
-  acceptSlackMessageChange,
-  acceptSlackSessionStop,
-  createSlackAuth,
-  slackCaller,
-  createSlackChannelAccess,
-  createSlackChannelApproval,
-  createSlackConnect,
-  createSlackLinkPage,
-  createSlackLinks,
-  createSlackRevocation,
-  handleSlackWebhook,
-} from "../slack";
 import type { PublicTls } from "../deployment";
 import { createGitHubInstallationCheck, createWorkspaceGitHubActivation } from "../auth";
 import {
@@ -55,7 +39,7 @@ import {
   loadEnv,
   loadRuntime,
   loadSettings,
-  readSlackAgentGate,
+  readConnectionsGate,
   resolveAgentProfiles,
 } from "../config";
 import {
@@ -158,14 +142,11 @@ import {
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
-  SLACK_MODEL_SETTINGS_PATH,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
   forgetDatadogTokens,
   handleAwsSettingsRequest,
   homeAwsSessions,
-  handleSlackModelSettingsRequest,
-  homeSlackModel,
   type TelemetrySettingsOptions,
   handleStorageCleanupRequest,
   handleStorageUsageRequest,
@@ -211,7 +192,7 @@ import {
   type WorkspaceClient,
   type WorkspacePrincipal,
 } from "../workspace";
-import { createNotebookHttp, type NotebookChannelAccess } from "../notebook";
+import { createNotebookHttp } from "../notebook";
 import {
   canCreateIssueVmSteps,
   handleIssueVmGrantRequest,
@@ -312,7 +293,6 @@ export type ServerOptions = {
   linearWebhookSecret?: string | null | (() => Promise<string | null>);
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
-  slackSigningSecret?: string | null | (() => string | null);
   linearWebhook?: LinearWebhookDeps;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
@@ -393,7 +373,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const linearSecret = options.linearWebhookSecret ?? null;
   const linearWebhookSecret =
     typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
-  const slackSigningSecret = options.slackSigningSecret ?? null;
   const installations = createInstallationRepositoryCache();
   const sweep = setInterval(() => void installations.sweep(), 60_000);
   sweep.unref();
@@ -430,13 +409,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   });
   const statusEnv = options.statusEnv;
   const githubStatus = createGitHubStatusCache();
-  const notebookChannels = store
-    ? createSlackChannelAccess({
-        store,
-        home: () => loadRuntime(statusEnv ?? process.env).env.home,
-        env: statusEnv ?? process.env,
-      })
-    : undefined;
   const closeoutHome = options.closeoutHome;
   const evidenceRoot = options.evidenceRoot;
   const csrfToken = crypto.randomUUID();
@@ -472,7 +444,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
           health,
-          slackSigningSecret,
           linearWebhookSecret,
           githubWebhook,
           githubWebhookSecret,
@@ -520,7 +491,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(statusEnv ? { statusEnv } : {}),
           githubStatus,
           installations,
-          ...(notebookChannels ? { notebookChannels } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
           readAgentTranscript: options.readAgentTranscript,
@@ -551,13 +521,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
     await Promise.allSettled([...requests]);
   };
   return server;
-}
-
-function chat(store: Db, home: string): SlackChannelChat {
-  return {
-    channelChat: async (workspaceId) =>
-      (await homeSlackModel(home, store).route(workspaceId)).agent === "api",
-  };
 }
 
 function publicRequest(request: Request): Request {
@@ -593,7 +556,6 @@ type Secrets = {
   linkAsks?: ServerOptions["linkAsks"];
   questionAnswers?: ServerOptions["questionAnswers"];
   findingIssues?: ServerOptions["findingIssues"];
-  slackSigningSecret: string | null | (() => string | null);
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
@@ -614,7 +576,6 @@ type Secrets = {
   statusEnv?: Record<string, string | undefined>;
   githubStatus?: GitHubStatusCache;
   installations?: InstallationRepositoryCache;
-  notebookChannels?: NotebookChannelAccess;
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
@@ -702,34 +663,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })(request))!;
     }
     if (
-      (path === "/oauth/slack/callback" ||
-        path === "/api/settings/slack-app" ||
-        path === "/oauth/slack/link" ||
-        path.startsWith("/api/workspaces/slack")) &&
-      secrets.store
-    ) {
-      try {
-        await workspace.authenticate(request);
-      } catch (caughtError3) {
-        journalCaught(caughtError3, "serve.route.authenticate", null);
-        return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
-      }
-      const env = secrets.statusEnv ?? process.env;
-      const slackOptions = {
-        store: secrets.store,
-        home: loadRuntime(env).env.home,
-        env,
-        origin: workspace.origin,
-      };
-      const slack =
-        path === "/oauth/slack/link"
-          ? await createSlackLinkPage(slackOptions)(request)
-          : ((await createSlackConnect(slackOptions)(request)) ??
-            (await createSlackLinks(slackOptions)(request)) ??
-            (await createSlackChannelApproval(slackOptions)(request)));
-      if (slack) return slack;
-    }
-    if (
       (path === SENTRY_CALLBACK_PATH ||
         path === SENTRY_WEBHOOK_PATH ||
         path === SENTRY_STATUS_PATH ||
@@ -752,7 +685,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         db: secrets.store,
         connections: homeConnections(home, secrets.store),
         env,
-        enabled: async () => (await readSlackAgentGate(home)).enabled,
+        enabled: async () => (await readConnectionsGate(home)).enabled,
         origin: workspace.origin,
       })(request);
       if (sentry) return sentry;
@@ -905,7 +838,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,
-          ...(secrets.notebookChannels ? { channelAccess: secrets.notebookChannels } : {}),
         })(request, access.principal);
         if (response !== null) return response;
       }
@@ -1015,18 +947,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store,
       csrfToken,
       ...(principal === undefined ? {} : { workspaceId: principal.workspaceId }),
-      slackCall: async () => {
-        const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-        if (!workspaceId) return null;
-        const env = secrets.statusEnv ?? process.env;
-        const auth = createSlackAuth({
-          home: loadRuntime(env).env.home,
-          db: store,
-          env,
-          workspaceId,
-        });
-        return slackCaller(fetch, await auth.ensureFresh());
-      },
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
@@ -1250,26 +1170,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         db: store,
         connections: homeConnections(home, store),
         sessions: homeAwsSessions(store),
-        workspaceId,
-        csrfToken,
-        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      })) ?? Response.json({ error: "Not found" }, { status: 404 })
-    );
-  }
-  if (
-    (path === SLACK_MODEL_SETTINGS_PATH || path.startsWith(`${SLACK_MODEL_SETTINGS_PATH}/`)) &&
-    secrets.agentSettings &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const home = secrets.agentSettings.home;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (
-      (await handleSlackModelSettingsRequest(request, {
-        home,
-        settings: homeSlackModel(home, store),
         workspaceId,
         csrfToken,
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
@@ -1664,29 +1564,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     for (const name of [...headers.keys()])
       if (name.toLowerCase().startsWith("access-control-")) headers.delete(name);
     return new Response(status.body, { status: status.status, headers });
-  }
-  if (path === "/webhooks/slack") {
-    const store = secrets.store;
-    const home = loadRuntime(secrets.statusEnv ?? process.env).env.home;
-    return handleSlackWebhook(
-      request,
-      typeof secrets.slackSigningSecret === "function"
-        ? secrets.slackSigningSecret()
-        : secrets.slackSigningSecret,
-      Date.now(),
-      store ? createSlackRevocation({ store, home }) : undefined,
-      store
-        ? (mention) => acceptSlackMention(store, home, mention, Date.now(), chat(store, home))
-        : undefined,
-      store
-        ? (interaction) =>
-            acceptSlackInteraction(store, home, interaction, Date.now(), chat(store, home))
-        : undefined,
-      store
-        ? (stop) => acceptSlackSessionStop(store, home, stop, Date.now(), chat(store, home))
-        : undefined,
-      store ? (change) => acceptSlackMessageChange(store, home, change) : undefined,
-    );
   }
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {

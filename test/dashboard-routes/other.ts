@@ -76,13 +76,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     unprobed: "GitHub setup throws on the fixture's http origin",
   }),
   api("GET", "/auth/github-attribution/callback", "delegated", "src/workspace"),
-  api("GET", "/oauth/slack/callback", "delegated", "src/slack", {
-    anonymous: 303,
-    publicReason: "Slack OAuth callback, checked by its state",
-  }),
-  api("GET POST", "/oauth/slack/link", "delegated", "src/slack", {
-    sample: "/oauth/slack/link?team=T01&channel=C01&user=U01",
-  }),
   api("GET", "/oauth/sentry/callback", "delegated", "src/sentry", {
     anonymous: 302,
     publicReason: "Sentry install callback, checked by its session-bound state",
@@ -110,7 +103,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     ["/webhooks/*", "src/server", 404],
     ["/webhooks/linear", "src/linear", 404],
     ["/webhooks/github", "src/github", 404],
-    ["/webhooks/slack", "src/slack", 401],
     ["/webhooks/sentry", "src/sentry", 401],
   ].map(([pattern, owner, anonymous]) =>
     api("POST", pattern as string, "preserved", owner as string, {

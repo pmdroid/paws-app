@@ -16,10 +16,9 @@ import { unmountReactRoots } from "./react-roots";
 import { mountRepositorySettings } from "./repository-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { settingsPageShown } from "./settings-loads";
-import { SETTINGS_PAGES, renderSettingsPage, setExperimentShown } from "./settings-pages";
+import { SETTINGS_PAGES, renderSettingsPage } from "./settings-pages";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
-import { createSlackAgentSettings } from "./slack-agent-settings";
 import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
@@ -75,8 +74,7 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
-  "/api/settings/alerts": { slack: { enabled: false }, muted: [], kinds: [] },
-  "/api/settings/alerts/slack-channels": { channels: [] },
+  "/api/settings/alerts": { muted: [], kinds: [] },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
@@ -107,7 +105,6 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
   "mcp-server-settings": () => createMcpServerSettings(),
-  "slack-agent-settings": () => createSlackAgentSettings(),
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,
@@ -182,7 +179,6 @@ afterEach(async () => {
 test("no settings page repeats its title in a visible section heading", async () => {
   const document = window.document as unknown as Document;
   const repeats: string[] = [];
-  setExperimentShown("slackAgent", true);
   for (const page of SETTINGS_PAGES) {
     document.body.innerHTML = `<main id="content"><div id="page-content">${renderSettingsPage(page.id)}</div><section id="workspace-access" hidden></section></main>`;
     expect(await initializeWorkspaceAccess(() => page.id)).toBe(true);
@@ -200,7 +196,6 @@ test("no settings page repeats its title in a visible section heading", async ()
     await unmountReactRoots();
     settingsPageShown(null);
   }
-  setExperimentShown("slackAgent", false);
   expect(repeats).toEqual([]);
 });
 

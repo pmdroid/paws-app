@@ -54,13 +54,13 @@ export {
   connectionSwitches,
   experimentalSettings,
   readCustomMcpConnections,
-  readSlackAgentGate,
-  slackAgentRevisionCurrent,
+  readConnectionsGate,
+  connectionsRevisionCurrent,
   storedExperimental,
   parseExperimentalSettings,
   writeExperimentalSettings,
 } from "./experimental";
-export type { ExperimentalSettings, SlackAgentGate } from "./experimental";
+export type { ExperimentalSettings, ConnectionsGate } from "./experimental";
 export {
   isLinearSessionDetail,
   linearSessionDetail,

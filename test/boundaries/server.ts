@@ -9,7 +9,6 @@ export default [
   "runner-placement",
   "runner-protocol",
   "evidence",
-  "slack",
   "config",
   "linear",
   "github",

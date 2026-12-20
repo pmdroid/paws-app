@@ -24,7 +24,6 @@ type Summaries = {
 
 const LEADING: readonly string[] = [
   "integrations",
-  "slack-agent",
   "connections",
   "mcp-servers",
   "agents",
@@ -42,7 +41,7 @@ const SWITCH_NAMES: Record<string, string> = {
   agentTurnLimit: "Agent turn limit",
   moveStoredSessions: "Move waiting work to a free runner",
   mcpServers: "MCP servers",
-  slackAgent: "Slack agent and connections",
+  connections: "Connections",
 };
 
 const empty = (): Summaries => ({ flags: null, mcp: null, doctor: null });
@@ -52,11 +51,7 @@ function overviewState(id: SettingsPage, summaries: Summaries): string | null {
   if (id === "experimental" && summaries.flags) {
     const on = Object.keys(SWITCH_NAMES).filter((key) => summaries.flags![key] === true);
     if (on.length === 0) return "All off";
-    const slack = on.includes("slackAgent");
-    const rest = on.length - (slack ? 1 : 0);
-    return slack
-      ? `Slack agent and connections on${rest ? ` · ${rest} more on` : ""}`
-      : `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
+    return `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
   }
   if (id === "mcp-servers" && summaries.mcp)
     return summaries.mcp.servers === 0
@@ -95,7 +90,7 @@ export function renderOverview(summaries: Summaries): string {
     section(
       "workspace",
       "Services and access",
-      "Connected services, the Slack agent, agents and who may change them.",
+      "Connected services, agents and who may change them.",
       rows(leading),
     ) +
     section(

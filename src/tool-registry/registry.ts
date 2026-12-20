@@ -43,10 +43,9 @@ export type SurfaceLimits = {
   answerBytes: number;
 };
 
-type Surface = "slack_channel" | "planning" | "code";
+type Surface = "planning" | "code";
 
 export const SURFACE_LIMITS: Readonly<Record<Surface, SurfaceLimits>> = {
-  slack_channel: { calls: 8, concurrency: 2, timeoutMs: 15_000, answerBytes: 8_192 },
   planning: { calls: 32, concurrency: 4, timeoutMs: 30_000, answerBytes: 16_384 },
   code: { calls: 64, concurrency: 4, timeoutMs: 30_000, answerBytes: 16_384 },
 };
@@ -144,10 +143,7 @@ function redact(text: string, credential: ConnectionCredential): string {
 }
 
 function audience(context: ToolContext): string {
-  const { destination } = context;
-  return destination.kind === "slack_channel"
-    ? `slack_channel:${destination.teamId}/${destination.channelId}`
-    : destination.kind;
+  return context.destination.kind;
 }
 
 class Cancelled extends Error {}
@@ -232,7 +228,6 @@ export function openToolRegistry(options: {
   return {
     async bind(context, bindOptions = {}) {
       const surface = context.destination.kind;
-      if (surface === "slack_dm") return NONE;
       if (!(await options.enabled().catch(() => false))) return NONE;
       const limits = { ...SURFACE_LIMITS[surface], ...options.limits?.[surface] };
       const taken = new Set<string>([...BUILT_IN_HOST_TOOL_NAMES, ...(bindOptions.taken ?? [])]);

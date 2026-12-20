@@ -33,7 +33,6 @@ import { createLinearClient, readStoredToken } from "../linear";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
-import { slackConnectionsSteps, type SlackCapabilities } from "../slack";
 
 /** Core REST calls left for the App installation. Below this, doctor reports no headroom. */
 export const GITHUB_RATE_HEADROOM = 100;
@@ -86,7 +85,6 @@ export type ProbeFacts = {
   boatToken?: ExeDevTokenStatus;
   instaboxToken?: ExeDevTokenStatus;
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
-  slack?: { teamId: string; capabilities: SlackCapabilities }[] | null;
   publicUrl: string | null;
   /** `owner/repo` names the workspace chose, plus `PAWS_GITHUB_REPOS`. */
   repos: string[];
@@ -142,9 +140,6 @@ export async function realProbeFacts(
     ),
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
-    slack: await readPawsDb(store, (db) =>
-      db.run((q) => slackConnectionsSteps(q, runtime.env.home)),
-    ),
     publicUrl: runtime.publicUrl,
     repos,
     team: runtime.linearTeam,

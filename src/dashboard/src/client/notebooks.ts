@@ -3,7 +3,7 @@ import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
-type Kind = "user" | "project" | "channel" | "repository";
+type Kind = "user" | "project" | "repository";
 type Summary = { kind: Kind; id: string; name: string; size: number; limit: number };
 type Entry = { id: string; body: string; updatedAt: number };
 type Change = {
@@ -38,14 +38,12 @@ export type NotebookView = {
 };
 
 export const NOTEBOOK_EMPTY = "Nothing here yet. Agents add what the next agent should know.";
-export const NOTEBOOK_OWN_EMPTY =
-  "Paws writes here when you talk to it in a direct message. Only you can see it.";
+export const NOTEBOOK_OWN_EMPTY = "Only you can see this notebook.";
 export const NOTEBOOK_FULL = "This notebook is full. Remove or shorten an entry first.";
 
 const GROUPS: [Kind, string][] = [
   ["user", "Your notebook"],
   ["project", "Projects"],
-  ["channel", "Slack channels"],
   ["repository", "Repositories"],
 ];
 const order = (kind: Kind) => GROUPS.findIndex(([candidate]) => candidate === kind);

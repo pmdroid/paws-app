@@ -18,7 +18,6 @@ export type McpServer = {
   headerNames: string[];
   allowedTools: string[];
   readOnlyTools: string[];
-  slackChannel: boolean;
   enabled: boolean;
   catalog: { tools: McpTool[]; fetchedAt: number } | null;
 };
@@ -63,7 +62,6 @@ export function parseMcpServer(body: Record<string, unknown>): Omit<McpServer, "
     headerNames,
     allowedTools: strings(body.allowedTools, "allowedTools", 64),
     readOnlyTools: strings(body.readOnlyTools, "readOnlyTools", 64),
-    slackChannel: flag("slackChannel", false),
     enabled: flag("enabled", true),
   };
 }

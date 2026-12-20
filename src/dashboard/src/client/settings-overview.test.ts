@@ -21,7 +21,7 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  flags = { slackAgent: true, mcpServers: true, prLabelTool: true };
+  flags = { connections: true, mcpServers: true, prLabelTool: true };
   servers = [
     { name: "Secret Sentry", enabled: true },
     { name: "Datadog", enabled: false },
@@ -33,7 +33,6 @@ beforeEach(() => {
     if (path === "/api/settings/mcp-servers") return Response.json({ servers });
     return Response.json({ error: "Not found" }, { status: 404 });
   }) as typeof fetch;
-  setExperimentShown("slackAgent", true);
   setExperimentShown("mcpServers", true);
 });
 
@@ -45,7 +44,6 @@ afterEach(async () => {
   saved.clear();
   setSettingsAdmin(false);
   setExperimentShown("mcpServers", false);
-  setExperimentShown("slackAgent", false);
   await window.happyDOM.close();
 });
 
@@ -77,7 +75,6 @@ test("an admin sees workspace destinations only, with stored state and workspace
   expect(ids(root, "personal")).toEqual([]);
   expect(ids(root, "workspace")).toEqual([
     "integrations",
-    "slack-agent",
     "mcp-servers",
     "agents",
     "members",
@@ -93,7 +90,7 @@ test("an admin sees workspace destinations only, with stored state and workspace
   for (const link of all)
     expect(link.getAttribute("href")).toBe(`/dashboard/workspace/${link.dataset.overviewLink}`);
   await until(() => state(root, "mcp-servers") === "2 servers · 1 on");
-  await until(() => state(root, "experimental") === "Slack agent and connections on · 2 more on");
+  await until(() => state(root, "experimental") === "3 of 9 on");
   expect(root.textContent).not.toContain("Secret Sentry");
   expect([...new Set(requests)].sort()).toEqual([
     "/api/settings/experimental",
@@ -154,10 +151,8 @@ test("j and k move focus between the overview's links in reading order", () => {
   press("j");
   expect(focused()).toBe("integrations");
   press("j");
-  expect(focused()).toBe("slack-agent");
-  press("j");
   expect(focused()).toBe("mcp-servers");
   press("k");
-  expect(focused()).toBe("slack-agent");
+  expect(focused()).toBe("integrations");
   expect(root.querySelectorAll("[data-overview-link]").length).toBeGreaterThan(10);
 });

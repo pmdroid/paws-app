@@ -8,7 +8,6 @@ import {
   type GithubInstallationFacts,
   type LinearInstallationFacts,
 } from "../db";
-import { slackInstallationFactsSteps, type SlackInstallationFacts } from "../slack";
 
 const MANAGE = "/workspace/integrations";
 
@@ -66,21 +65,6 @@ function githubApp(facts: GithubInstallationFacts | null): InstalledApp {
   return verdict(base, "active", null);
 }
 
-function slackApp(facts: SlackInstallationFacts | null): InstalledApp {
-  const base: Base = {
-    source: "slack",
-    externalInstallationId: facts?.teamId ?? null,
-    organization: facts && { id: facts.teamId, name: facts.teamName },
-    account: { type: "slack_bot", id: facts?.botUserId ?? null },
-    connectedBy: null,
-    scope: { kind: "slack_channel", channelId: facts?.channelId ?? null },
-  };
-  if (facts === null) return verdict(base, "missing", "Add Paws to Slack in Integrations.");
-  if (!facts.ownedByWorkspace)
-    return verdict(base, "mismatched", "Another Paws workspace owns this Slack installation.");
-  return verdict(base, "active", null);
-}
-
 export function installedApps(db: Db, home: string): InstalledApps {
   const { secretsDir } = pawsPaths(home);
   return (workspaceId) =>
@@ -88,7 +72,6 @@ export function installedApps(db: Db, home: string): InstalledApps {
       const linear = yield* linearInstallationFactsSteps(q, workspaceId);
       const token = (yield* readCredentialSteps(q, secretsDir, "linear")) !== null;
       const github = yield* githubInstallationFactsSteps(q, workspaceId);
-      const slack = yield* slackInstallationFactsSteps(q, home, workspaceId);
-      return [linearApp(linear, token), githubApp(github), slackApp(slack)];
+      return [linearApp(linear, token), githubApp(github)];
     });
 }
