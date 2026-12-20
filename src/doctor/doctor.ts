@@ -72,7 +72,6 @@ const FIX = {
   exeDev:
     "Generate an exe.dev API token that may run new, ls, ssh and rm, and save it on Settings › Runner VMs (docs/create-vm.md).",
   boat: "Create a boat API key and save it on Settings › Runner VMs (docs/create-vm.md).",
-  instabox: "Create an InstaBox API key and save it on Settings › Runner VMs (docs/create-vm.md).",
   tailscaleAuthKey:
     "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Settings › Runner VMs (docs/create-vm.md).",
   githubWebhook:
@@ -135,8 +134,6 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push(providerKeyCheck("exe-dev", "exe.dev", facts.exeDevToken, FIX.exeDev));
   if (facts.boatToken !== undefined)
     checks.push(providerKeyCheck("boat", "boat", facts.boatToken, FIX.boat));
-  if (facts.instaboxToken !== undefined)
-    checks.push(providerKeyCheck("instabox", "InstaBox", facts.instaboxToken, FIX.instabox));
   if (facts.tailscaleAuthKey !== undefined)
     checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
   if (facts.webhooks) {

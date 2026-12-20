@@ -17,7 +17,6 @@ import {
   type MemberVmStepFields,
 } from "../db";
 import {
-  isBoatProvider,
   isBootstrapError,
   isProvisioningError,
   type ExeDevBootstrap,
@@ -48,6 +47,7 @@ export type MemberVmProvisioning = {
   bootstrap: ExeDevBootstrap;
   mintEnrollment: MintEnrollment;
   size?: ExeDevVmSize;
+  requireInboundBeforeBootstrap?: boolean;
 };
 
 export type MemberVmJobOptions = (
@@ -208,6 +208,11 @@ async function runStep(
 
     case "install": {
       if (row.installStartedAt === null) {
+        if (options.requireInboundBeforeBootstrap) {
+          if (provider.closeInbound === undefined)
+            throw new Error(`${vm}: the provider cannot close inbound access.`);
+          await provider.closeInbound(vm);
+        }
         const enrollment = await mint();
         const started = await bootstrap.startInstall(vm, enrollment.token);
         await update(
@@ -278,11 +283,7 @@ async function runStep(
       if (runner === null || runner.status === "revoked")
         throw new Error(`${vm}: the runner was removed before its first heartbeat.`);
       if (runner.lastSeenAt !== null) {
-        if (provider.id === "boat") {
-          if (!isBoatProvider(provider))
-            throw new Error(`${vm}: the boat provider cannot close inbound access.`);
-          await provider.closeInbound(vm);
-        }
+        await provider.closeInbound?.(vm);
         await advance(store, row, "ready", now());
         return { next: "done" };
       }
@@ -292,8 +293,8 @@ async function runStep(
     }
 
     case "ready":
-      if (!isBoatProvider(provider))
-        throw new Error(`${vm}: the boat provider cannot close inbound access.`);
+      if (provider.closeInbound === undefined)
+        throw new Error(`${vm}: the provider cannot close inbound access.`);
       await provider.closeInbound(vm);
       return { next: "done" };
   }

@@ -65,12 +65,7 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
       const ms = duration(interval, from);
       if (ms === 0) continue;
       if (interval.provider === "host") addRunnerUsage(interval.hostRunnerId, interval, ms);
-      if (
-        interval.provider !== "exe-dev" &&
-        interval.provider !== "boat" &&
-        interval.provider !== "instabox"
-      )
-        continue;
+      if (interval.provider !== "exe-dev" && interval.provider !== "boat") continue;
       const hourlyUsd =
         interval.hourlyUsd ?? issueVmHourlyUsd({ ...interval, provider: interval.provider });
       if (hourlyUsd === null) continue;

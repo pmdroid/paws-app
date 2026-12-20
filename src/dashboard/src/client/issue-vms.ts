@@ -6,7 +6,6 @@ import { routeHref } from "./route";
 const PROVIDERS: Readonly<Record<string, string>> = {
   "exe-dev": "exe.dev",
   boat: "boat",
-  instabox: "InstaBox",
   host: "VM host",
 };
 

@@ -46,27 +46,17 @@ export {
   EXE_DEV_EXEC_LIMIT_MS,
 } from "./client";
 export type { ExeDevFetch, ExeDevOptions, ExeDevTokenReader } from "./client";
-export { createInstaBox, INSTABOX_ENDPOINT, INSTABOX_TEMPLATE } from "./instabox";
-export type {
-  InstaBox,
-  InstaBoxLookup,
-  InstaBoxOptions,
-  InstaBoxPlan,
-  InstaBoxSpec,
-} from "./instabox";
 export { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake";
 export { createFakeBootstrap } from "./fake-bootstrap";
 export { createFakeBoat } from "./fake-boat";
 export type { FakeBoat, FakeBoatCall, FakeBoatOptions, FakeBoatSandbox } from "./fake-boat";
-export { createFakeInstaBox } from "./fake-instabox";
-export type { FakeInstaBox, FakeInstaBoxOptions } from "./fake-instabox";
 export { PINNED_MISE, PINNED_MISE_VERSION } from "./mise";
 export { PINNED_TAILSCALE, PINNED_TAILSCALE_VERSION } from "./tailscale";
 export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
 export type { FakeExecScript, FakeExeDev, FakeExeDevCall, FakeFailure } from "./fake";
 export { isExeDevPoolName, isExeDevVmName, MAX_EXEC_COMMAND_BYTES } from "./names";
-export { exeDevVmState, isBoatProvider, isProvisioningError, ProvisioningError } from "./types";
+export { exeDevVmState, isProvisioningError, ProvisioningError } from "./types";
 export type {
   BoatProvider,
   CreatedVm,

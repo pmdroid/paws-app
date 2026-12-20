@@ -18,7 +18,6 @@ import {
   type BootstrapClock,
   type ExeDev,
   type ExeDevBootstrap,
-  type InstaBox,
   type ProviderVm,
 } from "../provisioning";
 import { recordTailnetJoin } from "../vm-provider-checks";
@@ -26,7 +25,6 @@ import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
-import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { createStartQueue } from "./start-queue";
@@ -40,7 +38,7 @@ export type CloudIssueVmDriverOptions = {
   exeDev: ExeDev;
   exeDevVmAdapter?: IssueExeDevVmAdapter;
   boat: BoatProvider;
-  instaBox: Omit<InstaBox, "listVms" | "listSizes">;
+  requireBoatInboundBeforeBootstrap?: boolean;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
@@ -207,21 +205,11 @@ export function createCloudIssueVmDrivers(
       createBoatIssueVmDriver(
         createBoatIssueVms({
           boat: options.boat,
+          requireInboundBeforeBootstrap: options.requireBoatInboundBeforeBootstrap,
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
           ...vms("boat"),
         }),
         shared("boat", (name) => options.boat.getVm(name)),
-      ),
-    ),
-    instabox: checked(
-      "instabox",
-      createInstaBoxIssueVmDriver(
-        createInstaBoxIssueVms({
-          instaBox: options.instaBox,
-          bootstrap: lazyBootstrap(() => options.bootstrap("instabox")),
-          ...vms("instabox"),
-        }),
-        shared("instabox", (name) => options.instaBox.getVm(name)),
       ),
     ),
   };

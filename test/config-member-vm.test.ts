@@ -22,10 +22,6 @@ test.each([
     variable: "PAWS_MEMBER_VM_BOAT_CPU",
   },
   { env: { PAWS_MEMBER_VM_BOAT_CPU: "4" }, variable: "PAWS_MEMBER_VM_BOAT_CPU" },
-  {
-    env: { PAWS_MEMBER_VM_INSTABOX_MEMORY_GB: "8" },
-    variable: "PAWS_MEMBER_VM_INSTABOX_MEMORY_GB",
-  },
 ])("startup rejects an invalid size and names $variable", async ({ env, variable }) => {
   await expect(startPaws(env)).rejects.toThrow(variable);
 });
@@ -39,15 +35,14 @@ test.each(["", "0", "-1", "3.5", "1e2", "9007199254740993"])(
   },
 );
 
-test("boat accepts its four size pairs and InstaBox accepts disk on its own", () => {
+test("boat accepts its four size pairs", () => {
   for (const cpu of [2, 4, 8, 16]) {
     expect(
       readMemberVmSizes({
         PAWS_MEMBER_VM_BOAT_CPU: String(cpu),
         PAWS_MEMBER_VM_BOAT_MEMORY_GB: String(cpu * 2),
-        PAWS_MEMBER_VM_INSTABOX_DISK_GB: "50",
       }),
-    ).toEqual({ boat: { cpu, memoryGb: cpu * 2 }, instabox: { diskGb: 50 } });
+    ).toEqual({ boat: { cpu, memoryGb: cpu * 2 } });
   }
 });
 
@@ -56,18 +51,18 @@ describe("[vm_sizes]", () => {
     expect(parseConfigToml("").vmSizes).toBeUndefined();
     expect(memberVmSection({ offProviders: [] })).toBeUndefined();
     const text =
-      '[vm_sizes]\nprovider = "boat"\noff_providers = ["instabox"]\n\n[vm_sizes.exe-dev]\ncpu = 8 # vCPUs\nmemory_gb = 16\ndisk_gb = 100\nimage = "ubuntu:24.04"\npool = "build-eu_2"\n\n[vm_sizes.boat]\ncpu = 4\nmemory_gb = 8\n\n[vm_sizes.instabox]\ncpu = 2\nmemory_gb = 4\n';
+      '[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev"]\n\n[vm_sizes.exe-dev]\ncpu = 8 # vCPUs\nmemory_gb = 16\ndisk_gb = 100\nimage = "ubuntu:24.04"\npool = "build-eu_2"\n\n[vm_sizes.boat]\ncpu = 4\nmemory_gb = 8\n';
     const settings = parseConfigToml(text).vmSizes;
     expect(settings).toEqual({
       provider: "boat",
-      offProviders: ["instabox"],
+      offProviders: ["exe-dev"],
     });
     expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual(settings);
   });
 
   test("invalid values are refused with their key", () => {
     expect(() => parseConfigToml('[vm_sizes]\nprovider = "aws"\n')).toThrow(
-      "vm_sizes.provider must be exe-dev, boat or instabox",
+      "vm_sizes.provider must be exe-dev or boat",
     );
     expect(() => parseConfigToml("[vm_sizes.aws]\ncpu = 2\n")).toThrow("unknown section");
   });
@@ -88,4 +83,10 @@ describe("[vm_sizes]", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+test("retired VM providers are not a saved provider choice", () => {
+  expect(() => configFromSections({ vm_sizes: { provider: "instabox" } })).toThrow(
+    "vm_sizes.provider must be exe-dev or boat",
+  );
 });

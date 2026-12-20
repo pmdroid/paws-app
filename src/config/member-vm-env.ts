@@ -8,9 +8,8 @@ export function readMemberVmSizes(env: EnvSource): MemberVmSizes {
   const prefixes = {
     "exe-dev": "PAWS_MEMBER_VM_EXE_DEV",
     boat: "PAWS_MEMBER_VM_BOAT",
-    instabox: "PAWS_MEMBER_VM_INSTABOX",
   } as const;
-  for (const provider of ["exe-dev", "boat", "instabox"] as const) {
+  for (const provider of ["exe-dev", "boat"] as const) {
     const prefix = prefixes[provider];
     const cpuKey = `${prefix}_CPU`;
     const memoryKey = `${prefix}_MEMORY_GB`;

@@ -2,7 +2,6 @@ import { removeSecret, saveSecret } from "../credentials";
 import {
   boatTokenPath,
   exeDevTokenPath,
-  instaboxTokenPath,
   vmProviderTokenStatus,
   exeDevTokenStatus,
   tailscaleAuthKeyPath,
@@ -56,12 +55,6 @@ export const KEYS = {
     label: "boat API key",
     check: "boat",
   },
-  instabox: {
-    path: instaboxTokenPath,
-    status: (home: string) => vmProviderTokenStatus(home, "instabox"),
-    label: "InstaBox API key",
-    check: "instabox",
-  },
 } as const;
 type KeyName = keyof typeof KEYS;
 const isKey = (name: unknown): name is KeyName =>
@@ -82,7 +75,6 @@ export async function handleRunnerVmKeysSettingsRequest(
     exeDev: set("exeDev"),
     tailscale: set("tailscale"),
     boat: set("boat"),
-    instabox: set("instabox"),
   });
   const status = () => json(keys());
   if (request.method === "GET") return status();
