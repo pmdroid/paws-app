@@ -515,6 +515,7 @@ describePglite((connect) => {
       expiresAt: NOW + 100,
       adminRepositories: null,
       issueVmId: null,
+      issueVmGeneration: null,
       kind: "personal",
       vmHostSettings: null,
     };

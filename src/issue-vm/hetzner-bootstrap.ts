@@ -40,25 +40,22 @@ export type HetznerIssueVmBootstrap = Readonly<{
 }>;
 
 function publicOrigin(value: string) {
-  try {
-    const url = new URL(value);
-    if (
-      value.length <= 260 &&
-      url.protocol === "https:" &&
-      (value === url.origin || value === `${url.origin}/`) &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      url.pathname === "/" &&
-      FQDN.test(url.hostname) &&
-      !isIP(url.hostname) &&
-      !PRIVATE_NAMES.test(url.hostname)
-    ) {
-      return url.origin;
-    }
-  } catch {
-    // Never include supplied endpoints or credentials in errors.
+  const url = URL.parse(value);
+  if (
+    url &&
+    value.length <= 260 &&
+    url.protocol === "https:" &&
+    (value === url.origin || value === `${url.origin}/`) &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    url.pathname === "/" &&
+    FQDN.test(url.hostname) &&
+    !isIP(url.hostname) &&
+    !PRIVATE_NAMES.test(url.hostname)
+  ) {
+    return url.origin;
   }
   throw new Error("Hetzner issue VMs need operator-configured public HTTPS origins.");
 }
