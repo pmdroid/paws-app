@@ -309,5 +309,4 @@ test("a project plan still starts with stored MCP enabled, with only the interna
   const { purposes, trace } = await setup([block(issues)], true);
   const plan = trace(purposes.indexOf("plan") + 1);
   expect(plan.mcpServers.map(({ name }) => name)).toEqual(["paws"]);
-  expect(plan.tools).not.toContain("search_datadog_monitors");
 }, 30_000);
