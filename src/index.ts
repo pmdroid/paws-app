@@ -239,6 +239,7 @@ import {
   createDeployLagCheck,
   deployLagUnavailable,
   exportAlerts,
+  readAlertExportWorkspaceId,
   runningDeployIncludes,
 } from "./alerts";
 import { runInstallCli } from "./installer";
@@ -408,12 +409,7 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import {
-  activeAgentFleet,
-  activeRunnerReadiness,
-  linearWebhookSecret,
-  readAlertSettings,
-} from "./settings";
+import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -3087,8 +3083,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted, workspaceId } = await readAlertSettings(store);
-        await exportAlerts(store, telemetry, Date.now(), muted, {
+        const workspaceId = await readAlertExportWorkspaceId(store);
+        await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
           agents: resolveAgentProfiles(loadSettings(paths.home)),
         });

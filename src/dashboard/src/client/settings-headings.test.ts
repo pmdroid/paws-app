@@ -72,7 +72,6 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
-  "/api/settings/alerts": { muted: [], kinds: [] },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
