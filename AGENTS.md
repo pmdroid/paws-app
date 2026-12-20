@@ -60,7 +60,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/github`                                             | GitHub App API, repository access, pull requests and Git operations   |
 | `src/host`                                               | Sleep, wake and process supervision                                   |
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
-| `src/improvements`                                       | Improvement inbox: daily findings, retros, review and delivery        |
+| `src/improvements`                                       | Improvement inbox: retro proposals, review and delivery               |
 | `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
 | `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
@@ -84,7 +84,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
-| `src/retros`                                             | Retro settings revisions, frozen run profiles and their API           |
+| `src/retros`                                             | Reader access to old retro evidence, from each retro's frozen digest  |
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |

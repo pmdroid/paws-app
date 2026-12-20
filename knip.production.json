@@ -11,8 +11,6 @@
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
   "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
   "src/merge/advance-harness.ts": "Merge test harness",
-  "src/retros/dispatch.fixtures.ts": "Retro test fixtures",
-  "src/retros/result.fixtures.ts": "Retro test fixtures",
   "src/rulecheck-shadow/closeout.ts": "Used by scripts/rulecheck-shadow.ts",
   "src/rulecheck-shadow/compare.ts": "Used by scripts/rulecheck-shadow.ts",
   "src/rulecheck-shadow/index.ts": "Used by scripts/rulecheck-shadow.ts",

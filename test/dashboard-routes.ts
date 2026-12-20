@@ -26,7 +26,6 @@ import { SETTINGS_ROUTES } from "./dashboard-routes/settings";
 import { METRICS_ROUTES } from "./dashboard-routes/metrics";
 import { COSTS_ROUTES } from "./dashboard-routes/costs";
 import { ALERTS_ROUTES } from "./dashboard-routes/alerts";
-import { RETROS_ROUTES } from "./dashboard-routes/retros";
 import { IMPROVEMENTS_ROUTES } from "./dashboard-routes/improvements";
 import { RUNNERS_ROUTES } from "./dashboard-routes/runners";
 import { VM_HOSTS_ROUTES } from "./dashboard-routes/vm-hosts";
@@ -64,7 +63,6 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...METRICS_ROUTES,
   ...COSTS_ROUTES,
   ...ALERTS_ROUTES,
-  ...RETROS_ROUTES,
   ...IMPROVEMENTS_ROUTES,
   ...RUNNERS_ROUTES,
   ...VM_HOSTS_ROUTES,

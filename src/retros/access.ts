@@ -10,7 +10,6 @@ import {
 import { memberRepositoriesSteps } from "../improvements";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RetroArtifacts } from "./artifacts";
-import type { RetroDigest } from "./digest";
 
 type EvidenceSource = { itemId: string; identifier: string; repository: string };
 type DigestIndex = {
@@ -29,6 +28,18 @@ export type RetroReaderAccess = {
   repositories: string[];
   sources: ReadonlyMap<string, EvidenceSource>;
   digest: RetroDigestSize;
+};
+
+/** The part of a frozen retro digest that reader access needs. */
+type RetroDigest = {
+  sessions: { itemId: string }[];
+  records: {
+    evidenceId: string;
+    itemId: string;
+    identifier: string;
+    repository: string;
+    scope: "counted" | "context";
+  }[];
 };
 
 const CACHE_LIMIT = 512;
@@ -142,19 +153,6 @@ export function* retroReaderAccessSteps(
     sources: index.records,
     digest: index.coverage,
   };
-}
-
-export async function retroReaderAccess(
-  store: Db,
-  artifacts: RetroArtifacts,
-  principal: WorkspacePrincipal,
-  sessionIds: readonly string[],
-  retroId: string,
-): Promise<RetroReaderAccess | null> {
-  const retro = await store.run((q) => getRetroSteps(q, retroId));
-  if (retro === null || retro.workspaceId !== principal.workspaceId) return null;
-  await loadIndex(artifacts, retro);
-  return store.run((q) => retroReaderAccessSteps(q, artifacts, principal, sessionIds, retroId));
 }
 
 export function withRetroReaderIndexes<Rest extends unknown[], Result>(

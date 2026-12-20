@@ -78,7 +78,7 @@ import {
   type RepositoryConfigReader,
 } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
-import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
+import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
   createEvidenceStore,
@@ -431,20 +431,9 @@ import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
-  createRetroDispatcher,
-  createRetroPreviewHttp,
-  createRetroReviewHttp,
-  createRetroScheduleHttp,
-  createRetroScheduler,
   createSharedRetroArtifactObjects,
-  createRetroSettingsHttp,
   retroReaderAccessSteps,
   withRetroReaderIndexes,
-  RETRO_DISPATCH_JOB,
-  RETRO_DISPATCH_TIMING,
-  RETRO_SCHEDULE_JOB,
-  RETRO_SCHEDULE_TICK_MS,
-  type RetroDispatcher,
 } from "./retros";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -1650,21 +1639,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     );
   let runnerStopping = false;
-  let retroDispatcher: RetroDispatcher | undefined;
-  const retroCatalog = (q: Q, principal: { workspaceId: string; userId: string }) =>
-    runner ? runner.models.readSteps(q, principal) : syncSteps(() => null);
   const retroArtifacts = createRetroArtifacts({
     store,
     objects: sharedObjects
       ? createSharedRetroArtifactObjects(sharedObjects)
       : createLocalRetroArtifactObjects(join(paths.home, "retros")),
-  });
-  const retroScheduler = createRetroScheduler({
-    store,
-    artifacts: retroArtifacts,
-    catalogs: retroCatalog,
-    secrets: () => credentialSecrets(),
-    transcripts: () => runner?.transcripts,
   });
   const runnerHostRefusals = createRunnerHostRefusals();
   const storageUsage = createStorageUsage({ paths, store, runners: async () => runner?.work });
@@ -1733,7 +1712,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       skillObjects: skillRegistry.objects,
       publicUrl: runtime.publicUrl,
       runnerUrl: runnerConfig.url,
-      retros: () => retroDispatcher?.fetch,
       storageReports: async (request, runnerId) =>
         (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
@@ -1752,14 +1730,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             throw new Error("Runner control is stopping.");
           }
           runner = value;
-          retroDispatcher = createRetroDispatcher({
-            store,
-            artifacts: retroArtifacts,
-            sign: value.signRetroCommand,
-            credentials: value.attachCredentials,
-            transcripts: () => value.transcripts,
-            secrets: () => credentialSecrets(),
-          });
           return value;
         });
   if (runnerDispatch !== null)
@@ -2367,44 +2337,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       ...(linear?.findingIssues ? { findingGroups: { issues: linear.findingIssues } } : {}),
       hostname: env.host,
-      retros: (() => {
-        const settings = createRetroSettingsHttp({ store, catalog: retroCatalog });
-        const schedule = createRetroScheduleHttp({
-          store,
-          scheduler: retroScheduler,
-          catalog: retroCatalog,
-        });
-        const review = createRetroReviewHttp({ store, artifacts: retroArtifacts });
-        const preview = createRetroPreviewHttp({ store, artifacts: retroArtifacts });
-        return async (
-          request: Request,
-          principal: WorkspacePrincipal,
-          sessionIds: readonly string[],
-        ) =>
-          (await settings(request, principal)) ??
-          (await preview(request, principal, sessionIds)) ??
-          (await review(request, principal, sessionIds)) ??
-          schedule(request, principal);
-      })(),
       blockerChecks: async (request, _principal, sessionIds) =>
         blockerChecks?.(request, sessionIds) ??
         Response.json({ error: "Blocker checks are starting." }, { status: 503 }),
-      improvements: (() => {
-        const improvements = createImprovementsHttp({
+      improvements: withRetroReaderIndexes(
+        store,
+        retroArtifacts,
+        createImprovementsHttp({
           store,
           ...(linear?.improvementIssues ? { lookup: linear.improvementIssues } : {}),
           ...(linear?.improvementDelivery ? { linear: linear.improvementDelivery } : {}),
           ...(linear?.startSession ? { startSession: linear.startSession } : {}),
           dashboardUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
+          // Old retro items stay readable only to members who may read their evidence.
           retroEvidence: function* (q, principal, sessionIds, retroId) {
             return (
               (yield* retroReaderAccessSteps(q, retroArtifacts, principal, sessionIds, retroId))
                 ?.readable ?? null
             );
           },
-        });
-        return withRetroReaderIndexes(store, retroArtifacts, improvements);
-      })(),
+        }),
+      ),
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
@@ -3532,25 +3485,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
-      });
-      created.jobs.register(RETRO_SCHEDULE_JOB, async () => {
-        await retroScheduler.tick();
-      });
-      await enqueueJobOnce(store, {
-        queue: RETRO_SCHEDULE_JOB,
-        jobKey: RETRO_SCHEDULE_JOB,
-        recurringEveryMs: RETRO_SCHEDULE_TICK_MS,
-        now: Date.now(),
-      });
-      created.jobs.register(RETRO_DISPATCH_JOB, async () => {
-        await runnerReady;
-        await retroDispatcher?.tick();
-      });
-      await enqueueJobOnce(store, {
-        queue: RETRO_DISPATCH_JOB,
-        jobKey: RETRO_DISPATCH_JOB,
-        recurringEveryMs: RETRO_DISPATCH_TIMING.tickMs,
-        now: Date.now(),
       });
       const alone = !(await store.run((q) =>
         jobInstanceElsewhereSteps(q, instance.id, Date.now()),

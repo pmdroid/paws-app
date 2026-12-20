@@ -132,8 +132,6 @@ const SLEEPING_TESTS = new Set([
   "recovering-slot-reservation.test.ts",
   "remote-closeout-output.test.ts",
   "restart-activity-keys.test.ts",
-  "retro-runner-end-to-end.test.ts",
-  "retro-settings-ui.test.ts",
   "rewritten-branch.test.ts",
   "risk-display.test.ts",
   "roles.test.ts",

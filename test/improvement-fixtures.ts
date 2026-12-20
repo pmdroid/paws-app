@@ -21,10 +21,8 @@ import { createFakeIssueLookup, createImprovementsHttp } from "../src/improvemen
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
-  createRetroReviewHttp,
   retroReaderAccessSteps,
   withRetroReaderIndexes,
-  type RetroArtifacts,
 } from "../src/retros";
 import { type WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -144,7 +142,6 @@ async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[
       ...extra,
     }),
   );
-  const retros = createRetroReviewHttp({ store: db, artifacts, now });
   const call = async (
     handler: typeof improvements,
     who: string,
@@ -166,14 +163,12 @@ async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[
     const result = await call(improvements, who, path, body, sessions);
     return { ...result, body: (await result.response.json()) as Json };
   };
-  const retroApi = (who: string, path: string, sessions?: readonly string[]) =>
-    call(retros, who, path, undefined, sessions);
-  return { root, artifacts, people, lookup, api, retroApi, retro, now, improvements };
+  return { root, artifacts, people, lookup, api, retro, now, improvements };
 }
 
 async function publishTwoRepositoryRetro(
   db: Db,
-  artifacts: RetroArtifacts,
+  artifacts: ReturnType<typeof createRetroArtifacts>,
   ids: readonly string[],
 ) {
   const { revision } = await saveRetroSettingsRevision(db, {

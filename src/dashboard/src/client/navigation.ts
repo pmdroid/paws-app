@@ -24,8 +24,7 @@ export const PAGES = {
   },
   improvements: {
     title: "Improvements",
-    description:
-      "Daily review findings and weekly retro proposals: review, file or link, delegate and verify.",
+    description: "Daily review findings: review, file or link, delegate and verify.",
   },
   evidence: {
     title: "Evidence",

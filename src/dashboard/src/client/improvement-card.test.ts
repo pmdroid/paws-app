@@ -58,7 +58,6 @@ const detail: ImprovementDetail = {
 
 function view(): ImprovementsView {
   return {
-    tab: "review",
     id: detail.item.id,
     filter: DEFAULT_IMPROVEMENT_FILTER,
     list: null,
@@ -68,16 +67,7 @@ function view(): ImprovementsView {
     follow: null,
     detailState: "ready",
     detailError: null,
-    schedule: null,
     daily: null,
-    report: null,
-    reportState: "loading",
-    history: null,
-    historyError: null,
-    item: null,
-    itemEvidence: null,
-    itemEvidenceState: "idle",
-    download: { file: null, error: null },
     expanded: false,
     choice: null,
     drafts: {},
@@ -124,23 +114,8 @@ test("a retro review card shows its four fields in one grid and its decision but
   ).toBeTruthy();
 });
 
-test("the improvement tabs are one segmented control with the review count on Review", () => {
-  const counts = { newReview: 3, filingErrors: 0, needsAttention: 0, verificationDue: 0, total: 3 };
-  const attention = { counts, items: [], activity: [] } as unknown as ImprovementsView["attention"];
-  const nav = render({ attention }).querySelector("nav[aria-label='Improvement pages']")!;
-  expect(nav.className).toBe("segmented");
-  expect([...nav.querySelectorAll("a")].map((tab) => tab.textContent)).toEqual([
-    "Review 3",
-    "History",
-    "Settings",
-  ]);
-  expect(nav.querySelector("[aria-current='page']")?.textContent).toBe("Review 3");
-});
-
-test("an empty Review tab says when improvements appear", () => {
+test("an empty inbox says there is nothing to review", () => {
   const list = { items: [], matching: 0, repositories: [], nextCursor: null } as unknown;
   const document = render({ id: null, detail: null, list: list as ImprovementsView["list"] });
-  expect(document.querySelector(".improvement-list-pane")?.textContent).toBe(
-    "Nothing to review. Daily findings and weekly retros appear here after some work has merged.",
-  );
+  expect(document.querySelector(".improvement-list-pane")?.textContent).toBe("Nothing to review.");
 });

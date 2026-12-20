@@ -88,13 +88,7 @@ const improvementCount = createImprovementCount((total) =>
   shell.setCounts({ improvements: total }),
 );
 const improvementsPage = lazyPage(async () =>
-  (await import("./improvements-page")).createImprovements({
-    count: improvementCount,
-    go: (route) =>
-      void router
-        .navigate(routePath(route))
-        .catch((cause) => journalCaught(cause, "main.improvements.navigate", null)),
-  }),
+  (await import("./improvements-page")).createImprovements({ count: improvementCount }),
 );
 const executionControls = createExecutionControls(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { and, asc, eq, like } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   changeWorkspaceRevocation,
@@ -13,7 +13,7 @@ import {
 } from "../src/db";
 import { createImprovementsHttp, decideInboxItem } from "../src/improvements";
 
-import { A, ALL, accept, B, END, ONLY_A, reject, worldPg, type Json } from "./improvement-fixtures";
+import { A, accept, B, END, ONLY_A, reject, worldPg, type Json } from "./improvement-fixtures";
 
 const open: (() => Promise<void>)[] = [];
 
@@ -490,12 +490,10 @@ describe("improvement decisions", () => {
     });
     expect((await w.api("bea", "/api/improvements")).status).toBe(403);
     expect((await w.api("bea", `/api/improvements/${id}/decision`, accept())).status).toBe(403);
-    expect((await w.retroApi("bea", "/api/retros/history")).status).toBe(403);
     expect(await listImprovementDeliveries(w.db, id)).toEqual([]);
     w.people["outsider"] = { ...w.people["ada"]!, workspaceId: "other" };
     expect((await w.api("outsider", "/api/improvements")).status).toBe(403);
     expect((await w.api("outsider", `/api/improvements/${id}`)).status).toBe(403);
-    expect((await w.retroApi("outsider", "/api/retros/reports/r1")).status).toBe(403);
   });
 
   test("an admin-revoked member loses reads and decisions", async () => {
@@ -510,7 +508,6 @@ describe("improvement decisions", () => {
     });
     expect((await w.api("bea", "/api/improvements")).status).toBe(403);
     expect((await w.api("bea", `/api/improvements/${id}/decision`, accept())).status).toBe(403);
-    expect((await w.retroApi("bea", "/api/retros/history")).status).toBe(403);
     expect(await listImprovementDeliveries(w.db, id)).toEqual([]);
   });
 
@@ -520,9 +517,6 @@ describe("improvement decisions", () => {
     expect(list.headers.get("cache-control")).toBe("no-store");
     const missing = await w.api("ada", "/api/improvements/01MISSING/decision", accept());
     expect([missing.status, missing.body.reason]).toEqual([404, "not_found"]);
-    const retro = await w.retroApi("ada", "/api/retros/reports/01MISSING");
-    expect(retro.status).toBe(404);
-    expect(retro.headers.get("cache-control")).toBe("no-store");
   });
 });
 
@@ -541,94 +535,8 @@ describe("partial repository access", () => {
     const admin = await w.api("admin", "/api/improvements");
     expect(admin.body.counts.total).toBe(2);
 
-    const history = await w.retroApi("ada", "/api/retros/history");
-    const page = (await history.response.json()) as Json;
-    expect(page.retros).toMatchObject([
-      { id: "r1", fullAccess: false, repositories: [A], items: { visible: 1 } },
-    ]);
-    const report = (await (
-      await w.retroApi("ada", "/api/retros/reports/r1")
-    ).response.json()) as Json;
-    expect(report.report.filtered).toBe(true);
-    expect(report.report.items.map((i: { itemId: string }) => i.itemId)).toEqual(["p1"]);
-    expect(report.report.numbers).toBeUndefined();
-    expect(report.report.workedWell).toEqual([]);
-    expect(report.coverageGaps).toBeNull();
-    expect(JSON.stringify(report)).not.toContain(B);
-    expect((await w.retroApi("ada", "/api/retros/reports/r1/items/p2/evidence")).status).toBe(404);
-    const evidence = (await (
-      await w.retroApi("ada", "/api/retros/reports/r1/items/p1/evidence")
-    ).response.json()) as Json;
-    expect(evidence.evidence.map((e: { evidenceId: string }) => e.evidenceId)).toEqual([
-      "ev-a1",
-      "ev-a2",
-    ]);
-    expect(evidence.evidence[0]).toMatchObject({
-      identifier: "PAS-1",
-      excerpt: `Answered question in ${A} for item-a`,
-    });
-
-    for (const file of ["digest", "report", "prompt"]) {
-      const refused = await w.retroApi("ada", `/api/retros/reports/r1/${file}`);
-      expect(refused.status).toBe(403);
-      expect(JSON.stringify(await refused.response.json())).not.toContain(B);
-    }
-    expect((await w.retroApi("ada", "/api/retros/history", [])).status).toBe(200);
-    const none = (await (
-      await w.retroApi("ada", "/api/retros/history", [])
-    ).response.json()) as Json;
-    expect(none).toMatchObject({ retros: [], total: 0 });
-    expect((await w.retroApi("ada", "/api/retros/reports/r1", [])).status).toBe(404);
-  });
-
-  test("readable sessions do not replace repository permission for downloads", async () => {
-    const w = await world();
-    for (const file of ["digest", "report", "prompt"])
-      expect((await w.retroApi("ada", `/api/retros/reports/r1/${file}`, ALL)).status).toBe(403);
-    const report = (await (
-      await w.retroApi("ada", "/api/retros/reports/r1", ALL)
-    ).response.json()) as Json;
-    expect(report.report.filtered).toBe(true);
-    expect(JSON.stringify(report)).not.toContain(B);
-    const list = await w.api("ada", "/api/improvements", undefined, ALL);
-    expect(list.body.repositories).toEqual([A]);
-  });
-
-  test("full access downloads the digest, report and rendered prompt", async () => {
-    const w = await world();
-    const digest = await w.retroApi("admin", "/api/retros/reports/r1/digest");
-    expect(digest.status).toBe(200);
-    expect(digest.headers.get("content-disposition")).toContain("attachment");
-    expect(await digest.response.text()).toContain("ev-b1");
-    const report = await w.retroApi("admin", "/api/retros/reports/r1/report");
-    expect(await report.response.text()).toContain("Recovery repeats in acme/b");
-    const prompt = await w.retroApi("admin", "/api/retros/reports/r1/prompt");
-    expect(prompt.status).toBe(200);
-    const full = (await (
-      await w.retroApi("admin", "/api/retros/reports/r1")
-    ).response.json()) as Json;
-    expect(full.report.filtered).toBe(false);
-    expect(full.report.items).toHaveLength(2);
-    expect(full.report.items[0].improvement).toMatchObject({
-      improvementId: w.retro.a,
-      reviewState: "needs_review",
-    });
-    const audit = (
-      await w.db.run((q) => {
-        const table = q.t.workspaceAccessAudit;
-        return q.all(
-          q.orm
-            .select({ action: table.action })
-            .from(table)
-            .where(like(table.action, "retros.%"))
-            .orderBy(asc(table.id)),
-        );
-      })
-    ).map((row) => row.action);
-    expect(audit).toEqual([
-      "retros.digest.downloaded",
-      "retros.report.downloaded",
-      "retros.prompt.downloaded",
-    ]);
+    // Retro evidence stays limited to the sessions the reader may open.
+    const none = await w.api("ada", "/api/improvements", undefined, []);
+    expect(none.body.items).toEqual([]);
   });
 });

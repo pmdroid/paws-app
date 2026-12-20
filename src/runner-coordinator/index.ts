@@ -149,7 +149,6 @@ export type RunnerHttpOptions = {
   /** The dashboard's public HTTPS origin, written into a new host's config on Add a host. */
   publicUrl?: string | null;
   runnerUrl?: string | null;
-  retros?: () => RunnerRoute | undefined;
   storageReports?: RunnerRoute;
   issueVms?: RunnerRoute;
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
@@ -398,7 +397,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await transcriptsHttp?.(request, runnerId)) ??
         (await agentSessionsHttp?.(request, runnerId)) ??
         (await runBundlesHttp?.(request, runnerId)) ??
-        (await options.retros?.()?.(request, runnerId)) ??
+        retiredRetroCommands(request) ??
         (await options.storageReports?.(request, runnerId)) ??
         (await options.issueVms?.(request, runnerId)) ??
         new Response(null, { status: 404 })
@@ -498,3 +497,18 @@ async function withSigningKeys(
 }
 
 export type RunnerCoordinator = Awaited<ReturnType<typeof openRunnerCoordinator>>;
+
+/**
+ * Retros are gone from Paws, but runners released before that still poll for retro commands.
+ * They get an empty list, and a retro they still hold is released and refused, so it ends.
+ */
+export function retiredRetroCommands(request: Request): Response | null {
+  const path = new URL(request.url).pathname;
+  const json = (value: unknown, status = 200) =>
+    Response.json(value, { status, headers: { "cache-control": "no-store" } });
+  if (path === "/v1/retro-commands" && request.method === "GET") return json({ commands: [] });
+  const match = /^\/v1\/retro-commands\/[^/]+\/(ack|input|result|released)$/.exec(path);
+  if (!match || request.method !== "POST") return null;
+  if (match[1] === "released") return json({ ok: true });
+  return json({ error: "Retro command is fenced.", code: "fenced" }, 409);
+}
