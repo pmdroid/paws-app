@@ -165,8 +165,8 @@ export async function acceptGitHubDelivery(
   const body = deliveryBody(delivery);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
-  const isReview = delivery.event === "pull_request_review";
-  const wait = isReview ? comments?.commentWait?.() : undefined;
+  const reviewed = delivery.event === "pull_request_review" ? reviewedRepository(body) : undefined;
+  const wait = reviewed === undefined ? undefined : await comments?.commentWait?.(reviewed);
   const trust = comments ? await deliveryTrust(store, delivery.event, body, comments) : null;
   const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments, {
     owned: (target) =>
@@ -178,7 +178,7 @@ export async function acceptGitHubDelivery(
             : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
         return item !== null;
       }),
-    readWait: isReview ? () => wait : undefined,
+    ...(reviewed === undefined ? {} : { wait }),
     trust,
   });
   const pushed = outsidePushDelivery(delivery.event, body);
@@ -487,4 +487,13 @@ export async function askAboutSlowCi(
     );
     return true;
   });
+}
+
+/** `owner/repo` of a review delivery, read the way the comment receipt reads it. */
+function reviewedRepository(body: unknown): string | undefined {
+  const repository = (body as { repository?: { owner?: { login?: unknown }; name?: unknown } })
+    ?.repository;
+  const owner = repository?.owner?.login;
+  const name = repository?.name;
+  return typeof owner === "string" && typeof name === "string" ? `${owner}/${name}` : undefined;
 }

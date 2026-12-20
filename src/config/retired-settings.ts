@@ -112,6 +112,7 @@ const RETIRED_KEYS: Record<string, readonly string[]> = {
   time_limits: ["fixes_minutes", "closeout_minutes"],
   experimental: ["move_stored_sessions"],
   agents: ["allowed", "failover_context"],
+  merge: ["lanes", "lane", "no_project", "comment_quiet_seconds", "comment_max_wait_seconds"],
 };
 
 /** Drops the keys in `RETIRED_KEYS`, and every section in `RETIRED_SETTINGS_SECTIONS`. */

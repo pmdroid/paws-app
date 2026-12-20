@@ -165,7 +165,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     session: (item) => item.sessionKey,
     fetchMain: unused("fetchMain"),
     ciFixAttempts: async () => state.limit,
-    feedbackWait: () => wait,
+    feedbackWait: async () => wait,
     readPullCi: (_, pull) =>
       readPullCi({
         client,
@@ -330,7 +330,7 @@ function FILTER(wait: PullFeedbackWait): PullCommentFilter {
     appLogin: () => "paws-test[bot]",
     ignoredComments: () => ({ bots: [], markers: [], reviewApps: ["cursor", "codecov"] }),
     repositoryPermission: async () => "write",
-    commentWait: () => wait,
+    commentWait: async () => wait,
   };
 }
 

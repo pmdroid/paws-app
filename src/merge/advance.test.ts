@@ -54,7 +54,7 @@ function capabilities(overrides: Partial<MergeCapabilities> = {}) {
     session: () => "s-1",
     fetchMain: unused("fetchMain"),
     ciFixAttempts: async () => 3,
-    feedbackWait: () => DEFAULT_PULL_FEEDBACK_WAIT,
+    feedbackWait: async () => DEFAULT_PULL_FEEDBACK_WAIT,
     readPullCi: unused("readPullCi"),
     readPull: unused("readPull"),
     dependencyHold: () => syncSteps(() => null),

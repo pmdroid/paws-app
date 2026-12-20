@@ -4,7 +4,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { repositoryAgentProfileSchema, withoutFast } from "../config";
 import { highRiskGlobError } from "../core";
-import { repositoryMergeSchema, type SuggestedFindingsMode } from "./merge";
+import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";
@@ -47,7 +47,11 @@ export type RepositoryMerge = {
   ignoreCommentBots?: string[];
   ignoreCommentMarkers?: string[];
   suggestedFindings?: SuggestedFindingsMode;
+  commentQuietSeconds?: number;
+  commentMaxWaitSeconds?: number;
 };
+
+export type RepositorySplits = z.infer<typeof repositorySplitsSchema>;
 
 export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
   vm: RepositoryVm;
@@ -58,6 +62,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
   merge?: RepositoryMerge;
+  splits?: RepositorySplits;
   mainCommit?: string;
   missing?: true;
   error?: string;
@@ -73,6 +78,7 @@ type ConfigDocument = {
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
   merge?: unknown;
+  splits?: unknown;
 };
 
 export type RepositoryRoute = {
@@ -185,6 +191,11 @@ export function parseRepositoryConfig(
     const issue = merge.error.issues[0]!;
     return invalidRepositoryConfig(`${["", "merge", ...issue.path].join("/")} ${issue.message}`);
   }
+  const splits = repositorySplitsSchema.optional().safeParse(value.splits);
+  if (!splits.success) {
+    const issue = splits.error.issues[0]!;
+    return invalidRepositoryConfig(`${["", "splits", ...issue.path].join("/")} ${issue.message}`);
+  }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
@@ -194,6 +205,7 @@ export function parseRepositoryConfig(
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
     ...(merge.data === undefined ? {} : { merge: repositoryMerge(merge.data) }),
+    ...(splits.data === undefined ? {} : { splits: splits.data }),
   };
 }
 
@@ -206,6 +218,8 @@ function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): Repositor
     ignoreCommentBots: data.ignore_comment_bots,
     ignoreCommentMarkers: data.ignore_comment_markers,
     suggestedFindings: data.suggested_findings,
+    commentQuietSeconds: data.comment_quiet_seconds,
+    commentMaxWaitSeconds: data.comment_max_wait_seconds,
   };
   return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== undefined));
 }

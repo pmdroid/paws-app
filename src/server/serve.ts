@@ -102,7 +102,6 @@ import {
   handleMemberVmSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
-  SPLIT_SETTINGS_PATH,
   PLANNING_SETTINGS_PATH,
   EXPERIMENTAL_SETTINGS_PATH,
   handleRunnerVmKeysSettingsRequest,
@@ -117,7 +116,6 @@ import {
   handleTimeLimitSettingsRequest,
   handleItemLimitSettingsRequest,
   ITEM_LIMIT_SETTINGS_PATH,
-  handleSplitSettingsRequest,
   handlePlanningSettingsRequest,
   handleExperimentalSettingsRequest,
   handleLinearSessionSettingsRequest,
@@ -685,7 +683,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
               path === "/api/settings/agents" ||
-              path === SPLIT_SETTINGS_PATH ||
               path === PLANNING_SETTINGS_PATH ||
               path === EXPERIMENTAL_SETTINGS_PATH ||
               path === ITEM_LIMIT_SETTINGS_PATH) &&
@@ -1241,25 +1238,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (await handleExperimentalSettingsRequest(request, {
       home: secrets.agentSettings.home,
       csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === SPLIT_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    return (await handleSplitSettingsRequest(request, {
-      home: secrets.agentSettings.home,
-      csrfToken,
-      store,
-      workspaceId: principal?.workspaceId ?? null,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

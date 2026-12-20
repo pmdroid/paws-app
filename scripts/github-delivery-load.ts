@@ -242,7 +242,7 @@ async function runStep(
 ) {
   const calls = callCounts();
   const comments: PullCommentFilter = {
-    commentWait() {
+    async commentWait() {
       calls.commentWait++;
       return DEFAULT_PULL_FEEDBACK_WAIT;
     },

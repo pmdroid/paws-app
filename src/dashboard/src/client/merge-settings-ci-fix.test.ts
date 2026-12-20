@@ -126,7 +126,7 @@ test("drafts survive server validation, and the saved body leaves repository set
   await settle();
   expect(root.querySelector("textarea")).toBeNull();
   expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
-    "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+    "Repository merge settings, including how long Paws collects pull request comments, live in merge: in each repository's .agents/paws.yaml.",
   );
   expect(root.querySelector("#project-lane-0")).toBeNull();
   setValue(root, "default-main", "green");

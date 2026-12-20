@@ -641,7 +641,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         return git(repo, "rev-parse", "refs/paws/upstream-main");
       },
       ciFixAttempts: async () => state.ciFixAttempts,
-      feedbackWait: () => state.feedbackWait,
+      feedbackWait: async () => state.feedbackWait,
       readPullCi: async (_, pull) => {
         state.ciReads.push(pull.head);
         return readPullCi({

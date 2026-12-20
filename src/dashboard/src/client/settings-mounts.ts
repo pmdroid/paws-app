@@ -15,7 +15,6 @@ import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
-import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
@@ -45,7 +44,6 @@ export function createSettingsMounts(paint: () => void) {
   const timeLimitSettings = createTimeLimitSettings();
   const itemLimitSettings = createItemLimitSettings();
   const queueSettings = createQueueSettings(() => settings.stale());
-  const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
@@ -70,8 +68,6 @@ export function createSettingsMounts(paint: () => void) {
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       const queueRoot = document.querySelector<HTMLElement>("#queue-settings");
       if (queueRoot) queueSettings.mount(queueRoot, engine);
-      const splitRoot = document.querySelector<HTMLElement>("#split-settings");
-      if (splitRoot) splitSettings.mount(splitRoot, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");

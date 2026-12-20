@@ -578,7 +578,7 @@ export async function advanceMerge(
   // A review recorded during the turn stopped the squash or rebase; it goes to the agent first.
   // A turn that already rebased goes on to re-verify the pushed head.
   if ((turn.kind === "stopped" || turn.kind === "blocked") && !(await caps.stopped())) {
-    const late = await reviewHold(store, item.id, caps.now(), caps.feedbackWait());
+    const late = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
     if (late) return late;
   }
   const rerun = await rerunCiForMerge(store, item, caps, turn, published, mainPolicy ?? null);

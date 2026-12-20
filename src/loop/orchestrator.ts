@@ -298,7 +298,6 @@ import {
   prepareRepositorySnapshot,
 } from "../acp";
 import {
-  DEFAULT_COMMENT_WAIT,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   REVIEW_WAIT_MAX_SECONDS,
   agentReadAllowed,
@@ -324,7 +323,10 @@ import {
   readMirrorRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
+  resolveRepositorySplitSettings,
   resolveRepositorySettings,
+  DEFAULT_COMMENT_WAIT,
+  type CommentWait,
   type RepositoryConfig,
   type RepositoryConfigReader,
   type RepositoryRoute,
@@ -1697,7 +1699,7 @@ export class Orchestrator {
     const policy = this.options.linearComments;
     if (policy === undefined) return false;
     await this.store.transaction((q) => recordLinearCommentSteps(q, comment, this.now()));
-    const wait = policy.wait?.() ?? this.feedbackWait();
+    const wait = policy.wait?.() ?? feedbackWaitOf(DEFAULT_COMMENT_WAIT);
     for (const received of await this.store.run((q) => receivedLinearCommentsSteps(q))) {
       if (received.issueId !== comment.issueId) continue;
       const route = await routeLinearComment(this.store, received, policy);
@@ -1800,7 +1802,7 @@ export class Orchestrator {
     if (brief === null || policy === undefined) return;
     await settleLinearCommentBrief(this.store, item, brief, {
       now: this.now(),
-      wait: policy.wait?.() ?? this.feedbackWait(),
+      wait: policy.wait?.() ?? feedbackWaitOf(DEFAULT_COMMENT_WAIT),
     });
   }
 
@@ -3282,7 +3284,7 @@ export class Orchestrator {
           ...this.gitHubCredentials(github),
           ...(signal ? { signal } : {}),
         });
-        const maxMs = this.feedbackWait().reviewMaxMs ?? PULL_REVIEW_CHECK_MAX_WAIT_MS;
+        const maxMs = PULL_REVIEW_CHECK_MAX_WAIT_MS;
         if (!pull) return { head: null, pending: null, until: since + maxMs };
         const configured = (await this.repositoryMerge(item.id, repository)).reviewApps;
         return readReviewChecks(this.store, {
@@ -4769,7 +4771,7 @@ export class Orchestrator {
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
-    const split = await splitLimit(this.store, this.tracker, item);
+    const split = await splitLimit(this.store, this.tracker, item, await this.splitSettings(item));
     const spend = {
       ...hold,
       ...(split > 0 ? { split } : {}),
@@ -8985,7 +8987,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const size = sizes.find((entry) => entry.head === round.head);
       return size ? { ...round, lines: size.lines, files: size.files } : round;
     });
-    const split = await splitLimit(this.store, this.tracker, item);
+    const split = await splitLimit(this.store, this.tracker, item, await this.splitSettings(item));
     const runs = await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]));
     const recommendSplit = splitRecommendation(
       { rounds: sized, split },
@@ -10630,7 +10632,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       session: (item) => this.activitySession(item),
       fetchMain: (item) => this.fetchUpstreamMain(item),
       ciFixAttempts: (item) => this.store.run((q) => this.ciFixLimitSteps(q, item)),
-      feedbackWait: () => this.feedbackWait(),
+      feedbackWait: (item) => this.feedbackWait(item),
       feedbackNoticed: feedbackNoticeSteps,
       readPullCi: (item, pull) => this.readItemPullCi(item, pull),
       ownComment: (repository) => (comment) =>
@@ -10654,7 +10656,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               owner: yield* itemOwnerUserIdSteps(q, item.id),
             };
           }),
-          this.readMergePolicy(),
         ),
       voice: {
         thought: (q, item, body, key) =>
@@ -10762,6 +10763,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return resolveRepositoryMergeSettings(await this.readRepositoryFile(itemId, { owner, repo }));
   }
 
+  /** The item's repository `splits` from `.agents/paws.yaml`, or the defaults without one. */
+  private async splitSettings(item: WorkItemRecord) {
+    const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
+    return resolveRepositorySplitSettings(
+      repository ? await this.readRepositoryFile(item.id, repository) : undefined,
+    );
+  }
+
   private *ciFixLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     const limit = repository
@@ -10796,24 +10805,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return Math.min(rounds, (yield* restartLimitSteps(q, item.id)) ?? rounds);
   }
 
-  private feedbackWait(): PullFeedbackWait {
-    let wait = DEFAULT_COMMENT_WAIT;
-    try {
-      wait = this.readMergePolicy().commentWait;
-    } catch (caughtError) {
-      journalCaught(
-        caughtError,
-        "orchestrator.feedbackWait",
-        null,
-        undefined,
-        this.options.journal,
-      );
-    }
-    return {
-      quietMs: wait.quietSeconds * 1000,
-      maxMs: wait.maxWaitSeconds * 1000,
-      reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
-    };
+  /** The comment wait from the item's repository `.agents/paws.yaml`, or the defaults. */
+  private async feedbackWait(item: WorkItemRecord): Promise<PullFeedbackWait> {
+    const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
+    return feedbackWaitOf(
+      repository
+        ? (await this.repositoryMerge(item.id, repository)).commentWait
+        : DEFAULT_COMMENT_WAIT,
+    );
   }
 
   private async fixCommit(repo: string, itemId: string, head: string): Promise<string | null> {
@@ -14027,7 +14026,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               ...this.gitHubCredentials(github),
             }),
           ),
-        commentWait: () => this.feedbackWait(),
+        commentWait: async () => this.feedbackWait(item),
       }
     );
   }
@@ -15963,6 +15962,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             item,
             runId: input.runId,
             repository: `${repository.owner}/${repository.repo}`,
+            settings: resolveRepositorySplitSettings(
+              await this.readRepositoryFile(item.id, repository),
+            ),
             now: () => this.now(),
             onProposed: (runId) => this.askedRuns.add(runId),
           })
@@ -17287,6 +17289,14 @@ type ProfileSnapshot = ProfileSelection & {
   basis?: string | null;
   profilesAt?: number;
 };
+
+function feedbackWaitOf(wait: CommentWait): PullFeedbackWait {
+  return {
+    quietMs: wait.quietSeconds * 1000,
+    maxMs: wait.maxWaitSeconds * 1000,
+    reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
+  };
+}
 
 function repositoryRefusedIn(error: unknown): RunnerRepositoryRefused | null {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {

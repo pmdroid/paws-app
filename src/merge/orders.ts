@@ -126,7 +126,7 @@ export async function feedbackHold(
   const head = ciWaitVerification(payload)?.head ?? item.checkpoint?.wipCommit;
   if (pull !== null && head) await observeHeldCi(merge, { number: pull.pullNumber, head });
   if (await caps.stopped()) return { kind: "obsolete" };
-  return reviewHold(store, item.id, caps.now(), caps.feedbackWait());
+  return reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
 }
 
 /** All merge paths use the same durable first-failure window, including fresh squash reads. */
@@ -171,6 +171,7 @@ export async function observeHeldCi(
     return { state: "unknown", message: "could not read GitHub CI" };
   });
   if ((await caps.stopped()) || (ci.state === "unknown" && ci.moved !== true)) return;
+  const wait = await caps.feedbackWait(item);
   const enqueued = await store.transaction(function* (q): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, item.id);
     if (
@@ -226,7 +227,7 @@ export async function observeHeldCi(
         ],
         observedAt: caps.now(),
       },
-      caps.feedbackWait(),
+      wait,
     );
     if (recorded.observation === "recorded" && caps.feedbackNoticed)
       yield* caps.feedbackNoticed(q, item.id, caps.now());
@@ -286,7 +287,8 @@ export type OrderCapabilities = {
   /** Fetch main into the item's worktree. Main's commit, or null without a worktree. */
   fetchMain(item: WorkItemRecord): Promise<string | null>;
   ciFixAttempts(item: WorkItemRecord): Promise<number>;
-  feedbackWait(): PullFeedbackWait;
+  /** The comment wait of the item's repository. */
+  feedbackWait(item: WorkItemRecord): Promise<PullFeedbackWait>;
   feedbackNoticed?(q: Q, itemId: string, now: number): Steps<void>;
   readPullCi(item: WorkItemRecord, pull: { number: number; head: string }): Promise<PullCi>;
   ownComment?(repository: string): OwnComment;
@@ -663,7 +665,7 @@ export async function mergeThroughGitHubQueue(
   // The review job may take the pull request out of GitHub's queue meanwhile; that removal is
   // the review's, not a person's or a failed check's.
   if (result.outcome !== "merged") {
-    const held = await reviewHold(store, item.id, caps.now(), caps.feedbackWait());
+    const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
     if (held) return held;
   }
   switch (result.outcome) {
