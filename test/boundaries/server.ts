@@ -1,5 +1,4 @@
 export default [
-  "sentry",
   "credentials",
   "issue-vm",
   "infra-costs",
@@ -9,7 +8,6 @@ export default [
   "runner-placement",
   "runner-protocol",
   "evidence",
-  "slack",
   "config",
   "linear",
   "github",

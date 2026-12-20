@@ -142,16 +142,6 @@ const LAUNCH_PATHS: Record<
   "helper conversation": helper("conversation", {
     conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   }),
-  "helper slack_reply": helper("slack_reply", {
-    slack: {
-      requestId: "request",
-      teamId: "T0001",
-      channelId: "C0001",
-      threadTs: "1800000000.000100",
-      memberUserId: "member",
-      installGeneration: 1,
-    },
-  }),
   "helper repository_summary": helper("repository_summary", {
     summary: { repository: "acme/app" },
   }),

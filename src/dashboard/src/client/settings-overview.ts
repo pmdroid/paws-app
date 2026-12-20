@@ -5,7 +5,6 @@ import { routeHref } from "./route";
 import {
   isWorkspacePage,
   onSettingsRoleChange,
-  onWorkspacePagesChange,
   openableSettingsPages,
   settingsAreEditable,
   settingsPageRoute,
@@ -18,20 +17,10 @@ import { workspaceReader } from "./workspace";
 type Flags = Record<string, boolean | undefined>;
 type Summaries = {
   flags: Flags | null;
-  mcp: { servers: number; on: number } | null;
   doctor: { missing: number; checks: number } | null;
 };
 
-const LEADING: readonly string[] = [
-  "integrations",
-  "slack-agent",
-  "connections",
-  "mcp-servers",
-  "agents",
-  "members",
-  "audit",
-  "experimental",
-];
+const LEADING: readonly string[] = ["integrations", "agents", "members", "audit", "experimental"];
 
 const SWITCH_NAMES: Record<string, string> = {
   planningSessions: "Planning sessions",
@@ -42,27 +31,17 @@ const SWITCH_NAMES: Record<string, string> = {
   agentTurnLimit: "Agent turn limit",
   pluginSystem: "Plugin system",
   moveStoredSessions: "Move waiting work to a free runner",
-  mcpServers: "MCP servers",
-  slackAgent: "Slack agent and connections",
 };
 
-const empty = (): Summaries => ({ flags: null, mcp: null, doctor: null });
+const empty = (): Summaries => ({ flags: null, doctor: null });
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function overviewState(id: SettingsPage, summaries: Summaries): string | null {
   if (id === "experimental" && summaries.flags) {
     const on = Object.keys(SWITCH_NAMES).filter((key) => summaries.flags![key] === true);
     if (on.length === 0) return "All off";
-    const slack = on.includes("slackAgent");
-    const rest = on.length - (slack ? 1 : 0);
-    return slack
-      ? `Slack agent and connections on${rest ? ` · ${rest} more on` : ""}`
-      : `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
+    return `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
   }
-  if (id === "mcp-servers" && summaries.mcp)
-    return summaries.mcp.servers === 0
-      ? "No servers yet"
-      : `${plural(summaries.mcp.servers, "server")} · ${summaries.mcp.on} on`;
   if (id === "integrations" && summaries.doctor)
     return summaries.doctor.missing === 0
       ? `All ${plural(summaries.doctor.checks, "prerequisite")} pass`
@@ -96,7 +75,7 @@ export function renderOverview(summaries: Summaries): string {
     section(
       "workspace",
       "Services and access",
-      "Connected services, the Slack agent, agents and who may change them.",
+      "Connected services, agents and who may change them.",
       rows(leading),
     ) +
     section(
@@ -151,17 +130,6 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
         paint();
       })
       .catch((error: unknown) => journalCaught(error, "settings-overview.flags", null));
-    if (openableSettingsPages().some((page) => page.id === "mcp-servers"))
-      void read<{ servers?: { enabled?: boolean }[] }>(target, "/api/settings/mcp-servers")
-        .then(({ servers = [] }) => {
-          if (!fresh()) return;
-          summaries = {
-            ...summaries,
-            mcp: { servers: servers.length, on: servers.filter((s) => s.enabled).length },
-          };
-          paint();
-        })
-        .catch((error: unknown) => journalCaught(error, "settings-overview.mcp", null));
   };
   const reset = () => {
     generation++;
@@ -173,7 +141,6 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     paint();
     load();
   };
-  let pagesWatch = () => {};
   document.addEventListener("paws:doctor-checks", () => {
     const checks = latestDoctorChecks();
     doctor = {
@@ -208,10 +175,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
       engine = nextEngine;
       reader = nextReader;
       roleWatch?.abort();
-      pagesWatch();
       roleWatch = new AbortController();
       onSettingsRoleChange(changed, roleWatch.signal);
-      pagesWatch = onWorkspacePagesChange(changed);
       if (moved) reset();
       paint();
       if (engine) load();

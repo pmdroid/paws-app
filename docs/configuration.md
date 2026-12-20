@@ -39,13 +39,13 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `GITHUB_APP_PRIVATE_KEY_PATH`                 | Path to the App private key, mode `0600`.                                                                                                                                                                                                                                                                                                                                                                                           | The key saved in Settings              |
 | `GITHUB_WEBHOOK_SECRET`                       | The GitHub webhook secret.                                                                                                                                                                                                                                                                                                                                                                                                          | The secret saved in Settings           |
 
-[Workspace access](workspace-access.md), [runner enrollment](runner-enrollment.md), [Slack](slack.md) and [Sentry](sentry.md) describe the variables for a public dashboard, the runner listener, Slack and the Sentry app. [AWS](aws.md) covers connecting an AWS account through a read-only role.
+[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runner listener.
 
 ### `paws install secrets`
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear, [Slack](slack.md) and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
 
 A workspace admin rotates the saved Linear webhook signing secret through the Settings API: `POST /api/settings/linear-client/webhook-secret` with `{"webhookSecret": "…"}`. The next delivery is checked against the new secret, without a restart. While `LINEAR_WEBHOOK_SECRET` is set, the rotation is refused. When the saved secret can't be read, Linear deliveries get 401.
 

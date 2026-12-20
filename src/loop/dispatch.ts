@@ -45,7 +45,6 @@ import { createHash } from "node:crypto";
 import { isLinearSessionDetail, type LinearSessionDetail } from "../config";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 import { getQuestionSteps, getVisualReviewSteps, visualReviewBody } from "../questions";
-import { slackTaskUpdateSteps, type SlackTaskUpdateKind } from "../slack";
 import {
   AFTER_PULL_REQUEST_RESPONSE,
   AFTER_PULL_REQUEST_THOUGHT,
@@ -56,7 +55,6 @@ import {
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
-import { slackRouted } from "./slack-route";
 import { parseRemainingParts, type FiledSubIssue } from "../core";
 
 /** What `linear.evidence` rows need to upload a Closeout file: the transfer and the store root. */
@@ -254,8 +252,6 @@ export async function deliverLinearOutbox(
             (!options.isCurrent || (await options.isCurrent())) && (await publishable()),
         }
       : options;
-    const mirrored = store ? await mirrorToSlack(store, message, payload) : false;
-    if (mirrored) return postActivity(message, slackRouted(message, shown), tracker, gated);
     if (terminal && store && publicUrl && Array.isArray(payload["proof"])) {
       const proof = await store.run((q) =>
         evidenceMarkdownSteps(
@@ -288,8 +284,6 @@ export async function deliverLinearOutbox(
       ))
     )
       return;
-    if (store && (await mirrorToSlack(store, message, payload)))
-      return postActivity(message, slackRouted(message, payload), tracker, options);
     const questionId = readString(payload, "questionId");
     const askUrl =
       questionId && message.idempotencyKey === `question:${questionId}` ? publicUrl : undefined;
@@ -302,35 +296,6 @@ export async function deliverLinearOutbox(
     return catchUp();
   }
   throw new Error(`unknown linear outbox op ${message.op}`);
-}
-
-async function mirrorToSlack(
-  store: Db,
-  message: OutboxRow,
-  payload: Record<string, unknown>,
-): Promise<boolean> {
-  const key = message.idempotencyKey;
-  if (key.startsWith("linear-link-ask:")) return false;
-  const kind: SlackTaskUpdateKind | null =
-    message.op === "elicitation"
-      ? "question"
-      : payload.kind === "response" || payload.kind === "error"
-        ? payload.kind
-        : payload.kind === "thought" && key.startsWith("update:")
-          ? "update"
-          : null;
-  const sessionId = readString(payload, "sessionId") ?? message.orderingKey;
-  const text = readString(payload, "body") ?? readString(payload, "text");
-  if (!kind || !sessionId || !text || payload.answeredInSlack === true) return false;
-  const questionId = readString(payload, "questionId");
-  const fence = { generation: message.generation ?? 0, stop: message.delivery === "stop" };
-  return store.transaction(function* (q) {
-    const asked = questionId ? yield* getQuestionSteps(q, questionId) : null;
-    const itemId = readString(payload, "itemId") ?? asked?.itemId;
-    if (!itemId) return false;
-    const update = { sessionId, itemId, key, kind, text, fence, asked, sourceId: message.id };
-    return yield* slackTaskUpdateSteps(q, update, Date.now());
-  });
 }
 
 const FINAL_RESPONSE = /^(pull-request-ready:|merged:|closed:|command:stop:)/;

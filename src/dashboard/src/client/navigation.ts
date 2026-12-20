@@ -38,7 +38,7 @@ export const PAGES = {
   notebooks: {
     title: "Notebooks",
     description:
-      "What agents wrote down for your projects, channels and repositories, and your own notebook. Correct an entry or undo a change.",
+      "What agents wrote down for your projects and repositories, and your own notebook. Correct an entry or undo a change.",
   },
   runners: {
     title: "Runners",

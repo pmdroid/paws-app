@@ -51,16 +51,12 @@ export type { SplitSettings } from "./splits";
 export { parsePlanningSettings, planningSettings, writePlanningSettings } from "./planning";
 export type { PlanningSettings } from "./planning";
 export {
-  connectionSwitches,
   experimentalSettings,
-  readCustomMcpConnections,
-  readSlackAgentGate,
-  slackAgentRevisionCurrent,
   storedExperimental,
   parseExperimentalSettings,
   writeExperimentalSettings,
 } from "./experimental";
-export type { ExperimentalSettings, SlackAgentGate } from "./experimental";
+export type { ExperimentalSettings } from "./experimental";
 export {
   isLinearSessionDetail,
   linearSessionDetail,

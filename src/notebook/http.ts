@@ -38,25 +38,16 @@ const UNDO = z.object({ changeId: z.string().min(1).max(64) });
 
 type Principal = { readonly workspaceId: string; readonly userId: string };
 
-export type NotebookChannelAccess = {
-  members(
-    workspaceId: string,
-    channelScopeId: string,
-  ): Promise<{ slackUserIds: ReadonlySet<string>; name: string | null } | null>;
-  slackUserId(workspaceId: string, userId: string): Promise<string | null>;
-};
-
 type Viewer = {
   repositories: ReadonlySet<string>;
   teamIds: ReadonlySet<string>;
   userId: string;
   workspaceId: string;
-  slackUserId: () => Promise<string | null>;
 };
 
-type Access = { db: Db; channels: NotebookChannelAccess | undefined };
+type Access = { db: Db };
 
-const KINDS = new Set<string>(["repository", "project", "channel", "user"]);
+const KINDS = new Set<string>(["repository", "project", "user"]);
 const OWN_NAME = "Your notebook";
 
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
@@ -72,30 +63,12 @@ async function viewerFor(access: Access, principal: Principal): Promise<Viewer |
     return { teamIds: member.teamIds, repositories };
   });
   if (found === null) return null;
-  let slack: Promise<string | null> | undefined;
   return {
     repositories: new Set(found.repositories.map((name) => name.toLowerCase())),
     teamIds: new Set(found.teamIds),
     userId,
     workspaceId,
-    slackUserId: () =>
-      (slack ??= access.channels?.slackUserId(workspaceId, userId) ?? Promise.resolve(null)),
   };
-}
-
-async function channelName(access: Access, viewer: Viewer, id: string) {
-  if (access.channels === undefined) return null;
-  try {
-    const [members, slackUserId] = await Promise.all([
-      access.channels.members(viewer.workspaceId, id),
-      viewer.slackUserId(),
-    ]);
-    if (members === null || slackUserId === null || !members.slackUserIds.has(slackUserId))
-      return null;
-    return `#${members.name ?? id}`;
-  } catch {
-    return null;
-  }
 }
 
 async function notebookAccess(
@@ -107,7 +80,7 @@ async function notebookAccess(
   if (scope.kind === "user") return scope.id === viewer.userId ? OWN_NAME : null;
   if (scope.kind === "repository")
     return viewer.repositories.has(scope.id.toLowerCase()) ? scope.id : null;
-  if (scope.kind === "channel") return channelName(access, viewer, scope.id);
+  if (scope.kind === "channel") return null;
   return access.db.run(function* (q) {
     const teams = yield* linearProjectTeamsSteps(q, scope.workspaceId, scope.id);
     if (!teams.some((team) => viewer.teamIds.has(team))) return null;
@@ -184,13 +157,9 @@ async function json(request: Request): Promise<unknown> {
   return text.length > BODY_LIMIT ? undefined : new Response(text).json().catch(() => undefined);
 }
 
-export function createNotebookHttp(options: {
-  db: Db;
-  now?: () => number;
-  channelAccess?: NotebookChannelAccess;
-}) {
+export function createNotebookHttp(options: { db: Db; now?: () => number }) {
   const { db } = options;
-  const access: Access = { db, channels: options.channelAccess };
+  const access: Access = { db };
   const now = options.now ?? Date.now;
   return async (request: Request, principal: Principal): Promise<Response | null> => {
     const path = new URL(request.url).pathname;

@@ -142,7 +142,6 @@ export {
   type FindingIssueRequest,
   type FindingIssueTeamState,
 } from "./finding-issues";
-export { slackIssueId } from "./slack-issues";
 export {
   agentIssueId,
   checkAgentIssueWrite,

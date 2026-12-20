@@ -212,15 +212,6 @@ export const REVIEW_BRIEF_LIMIT = 65_536;
 export const REVIEW_LOCATION_LIMIT = 1_024;
 export const REVIEW_EXPLANATION_LIMIT = 1_024;
 
-const RunnerSlackReplyScopeSchema = z.strictObject({
-  requestId: id,
-  teamId: z.string().regex(/^T[A-Z0-9]{2,31}$/),
-  channelId: z.string().regex(/^[CD][A-Z0-9]{2,31}$/),
-  threadTs: z.string().regex(/^\d{1,12}\.\d{1,8}$/),
-  memberUserId: id,
-  installGeneration: generation,
-});
-
 const work = {
   runId: id,
   itemId: id,
@@ -422,7 +413,6 @@ export const RunnerCommandSchema = z
         "select_repository",
         "finding_groups",
         "conversation",
-        "slack_reply",
         "repository_summary",
         "probe_distill",
         "probe_write",
@@ -431,9 +421,7 @@ export const RunnerCommandSchema = z
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
-      tools: HostToolDefinitionsSchema.optional(),
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      slack: RunnerSlackReplyScopeSchema.optional(),
       summary: z.strictObject({ repository: ownerRepository }).optional(),
       probe: z
         .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
@@ -535,32 +523,20 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      command.expiresAt - command.issuedAt <= runnerHelperAcceptedLifetime(command.purpose),
+      command.expiresAt - command.issuedAt <= runnerHelperLifetime(command.purpose),
   )
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "slack_reply" ||
-      command.purpose === "consult" ||
-      probeHelper(command.purpose)
-        ? Buffer.byteLength(command.prompt) <= RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES
+      (command.purpose === "consult" || probeHelper(command.purpose)
+        ? Buffer.byteLength(command.prompt) <= RUNNER_LONG_HELPER_PROMPT_BYTES
         : command.prompt.length <= 65_536),
     { path: ["prompt"], message: "prompt is too long" },
   )
   .refine(
     (command) =>
-      command.type !== "helper" || command.purpose === "slack_reply" || command.tools === undefined,
-    { path: ["tools"], message: "only slack_reply carries tools" },
-  )
-  .refine(
-    (command) =>
       command.type !== "helper" ||
       (command.purpose === "conversation") === (command.conversation !== undefined),
-  )
-  .refine(
-    (command) =>
-      command.type !== "helper" ||
-      (command.purpose === "slack_reply") === (command.slack !== undefined),
   )
   .refine(
     (command) =>
@@ -582,10 +558,9 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      command.purpose === "slack_reply" ||
       command.purpose === "consult" ||
       command.repositories === undefined,
-    { path: ["repositories"], message: "only slack_reply and consult carry repositories" },
+    { path: ["repositories"], message: "only consult carries repositories" },
   );
 
 type HelperPurpose =
@@ -593,7 +568,6 @@ type HelperPurpose =
   | "select_repository"
   | "finding_groups"
   | "conversation"
-  | "slack_reply"
   | "repository_summary"
   | "probe_distill"
   | "probe_write"
@@ -604,21 +578,13 @@ const probeHelper = (purpose: HelperPurpose) =>
 
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
-  if (purpose === "slack_reply") return RUNNER_SLACK_REPLY_MS;
   if (purpose === "repository_summary") return 120_000;
   if (probeHelper(purpose) || purpose === "consult") return 900_000;
   return purpose === "finding_groups" ? 600_000 : 60_000;
 }
 
-export function runnerHelperAcceptedLifetime(purpose: HelperPurpose): number {
-  return purpose === "slack_reply" ? RUNNER_SLACK_REPLY_ACCEPTED_MS : runnerHelperLifetime(purpose);
-}
-
 export const RUNNER_CONVERSATION_MS = 900_000;
-export const RUNNER_SLACK_REPLY_MS = 600_000;
-export const RUNNER_SLACK_REPLY_PROMPT_BYTES = 393_216;
-export const RUNNER_SLACK_REPLY_ACCEPTED_MS = 600_000;
-export const RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES = 393_216;
+export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
 export const SignedRunnerCommandSchema = z.strictObject({
   keyId: id,
@@ -639,7 +605,6 @@ export function isLeasedRunnerCommand(
 }
 export type RunnerRepository = z.infer<typeof RunnerRepositorySchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
-export type RunnerSlackReplyScope = z.infer<typeof RunnerSlackReplyScopeSchema>;
 export type RunnerHook = z.infer<typeof RunnerHookSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;

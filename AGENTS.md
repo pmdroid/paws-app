@@ -42,11 +42,9 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/aws-connection`                                     | AWS role connection, verified STS sessions and the role template      |
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
-| `src/connections`                                        | Workspace connections: identities, sealed secrets, refresh and revoke |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
@@ -76,7 +74,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
-| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
@@ -123,14 +120,10 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
-| `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
-| `src/slack-model`                                        | Slack agent model provider: settings, key, check and chat tool loop   |
 | `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
 | `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
-| `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |
-| `src/tool-registry`                                      | Authorized native and MCP read tools bound to one request             |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |

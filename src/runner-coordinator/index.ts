@@ -22,7 +22,7 @@ import {
   type RunnerRequestLabels,
 } from "../runner-identity";
 import { createRunnerResults } from "../runner-results";
-import { createRunnerHelpers, type SlackReplyAuthority } from "../runner-helpers";
+import { createRunnerHelpers } from "../runner-helpers";
 import {
   signRunnerRetroCommand,
   takeRejectedFields,
@@ -132,7 +132,6 @@ export type RunnerServiceOptions = {
   /** Queue login_check commands in the background so agent sign-in status stays current. */
   checkSignIn?: boolean;
   readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
-  slackReplyAuthority?: SlackReplyAuthority;
   repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
 };
@@ -189,7 +188,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     keyId: signing.signingKeys[0].keyId,
     privateKey: signing.privateKey,
     now: options.now,
-    ...(options.slackReplyAuthority ? { slack: options.slackReplyAuthority } : {}),
     ...(options.repositorySummaryAuthority ? { summary: options.repositorySummaryAuthority } : {}),
     ...(options.probeAuthority ? { probes: options.probeAuthority } : {}),
     ...(options.repositoryAccess ? { repositoryAccess: options.repositoryAccess } : {}),

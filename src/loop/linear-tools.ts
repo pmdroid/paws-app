@@ -15,7 +15,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { agentIssueId, type AgentIssue, type TrackerAdapter } from "../linear";
-import { readsPublishable, type ConnectionTools } from "./connection-tools";
+import { readsPublishable } from "./connection-tools";
 
 export type HostTools = NonNullable<RunAgentOptions["hostTools"]>;
 type Args = Record<string, unknown>;
@@ -44,7 +44,7 @@ export const LINEAR_TOOLS_NOTE = [
 
 export const NOT_YOURS = "You can change only your own issue and the ones you filed.";
 export const GRANT_CHANGED =
-  "Paws filed nothing: a Connections grant changed since this run read from it, so text derived from that read can't be published.";
+  "Paws filed nothing: this run used a retired Connections tool, so text derived from that read can't be published.";
 
 const string = (description: string) => ({ type: "string", description });
 const strings = (description: string) => ({
@@ -146,7 +146,6 @@ export type LinearToolsInput = {
   item: WorkItemRecord;
   runId: string;
   filed: Map<string, number>;
-  connectionTools?: ConnectionTools | undefined;
 };
 
 export async function linearToolScope(
@@ -206,7 +205,6 @@ export async function linearToolsFor(input: LinearToolsInput): Promise<HostTools
   };
   const create = async (args: Args) => {
     const publishable = await readsPublishable({
-      tools: input.connectionTools,
       store,
       itemId: item.id,
       runIds: [runId],
