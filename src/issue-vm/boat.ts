@@ -252,6 +252,8 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
 
     async wake(name) {
       await resume(name, options.wakeMs ?? 120_000);
+      // A retry can find the VM already running after a failed readback.
+      if (options.requireInboundBeforeBootstrap) await boat.verifyInbound?.(name);
     },
 
     async remove(name) {

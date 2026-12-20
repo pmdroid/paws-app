@@ -48,8 +48,10 @@ test("boat registers independently and sends snapshot, sleep/wake, exec, network
     if (path === `/sandboxes/${id}/resume`) state = "ready";
     if (path === `/sandboxes/${id}/commands`)
       return Response.json({ exitCode: 0, stdout: "fixture", stderr: "" });
-    if (path === `/sandboxes/${id}/network`)
-      return Response.json({ network: { inbound: "boat-only", status: "enforced" } });
+    if (path.startsWith(`/sandboxes/${id}/network`))
+      return Response.json({
+        network: { inbound: "boat-only", inboundAllow: [], status: "enforced" },
+      });
     return Response.json({ sandbox: { state } });
   });
 
@@ -131,3 +133,28 @@ test("boat refuses a provider response that leaves an inbound exception", async 
     code: "invalid_response",
   });
 });
+
+test.each(["omitted before", "nonempty before", "nonempty after"])(
+  "Boat rejects an unsafe or unverified inbound policy: %s",
+  async (phase) => {
+    let resumed = false;
+    const { ids, requests, vm } = fixture(({ method, path }) => {
+      if (method === "POST" && path.endsWith("/resume")) {
+        resumed = true;
+        return Response.json({ ok: true }, { status: 202 });
+      }
+      expect(method).toBe("GET");
+      expect(path).toBe(`/sandboxes/${id}/network?include=inboundAllow`);
+      const allow =
+        phase === "omitted before"
+          ? {}
+          : { inboundAllow: phase === "nonempty before" || resumed ? ["192.0.2.1/32"] : [] };
+      return Response.json({ network: { inbound: "boat-only", ...allow, status: "enforced" } });
+    });
+    ids.set(name, id);
+    await expect(vm.wake(name)).rejects.toMatchObject({ code: "invalid_response" });
+    expect(requests.map(({ method }) => method)).toEqual(
+      phase === "nonempty after" ? ["GET", "POST", "GET"] : ["GET"],
+    );
+  },
+);
