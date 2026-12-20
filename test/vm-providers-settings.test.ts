@@ -230,5 +230,5 @@ test("catalogue only exposes registered plugins and handles operator-managed sta
     ],
   });
   expect(JSON.stringify(body)).not.toContain("exe-token-1");
-  expect(body.plugins[1]).not.toHaveProperty("operatorStatus");
+  expect(JSON.stringify(body)).not.toContain("operatorStatus");
 });
