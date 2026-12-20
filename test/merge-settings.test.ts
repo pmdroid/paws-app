@@ -13,7 +13,6 @@ import {
 } from "../src/config";
 import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { readConfigText } from "./saved-settings";
-import { createFakeMergeQueue, repositoriesWithMergeQueue, type GitHubClient } from "../src/github";
 import { handleMergeSettingsRequest, type MergeSettingsOptions } from "../src/settings";
 import { tempHome } from "./helpers";
 
@@ -489,61 +488,20 @@ describe("Merging settings API", () => {
     expect(audits).toEqual([]);
   });
 
-  test("GET lists the repositories whose main has a GitHub merge queue", async () => {
-    const { options } = fixture();
-    const queue = createFakeMergeQueue({ branches: ["main"] });
-    const client: GitHubClient = {
-      async request(req) {
-        const body = req.body as { variables?: { repo?: string } };
-        // Only acme/platform has a merge queue on main.
-        if (body?.variables?.repo === "web") {
-          queue.branches.clear();
-          const answer = await queue.respond(req);
-          queue.branches.add("main");
-          return answer!;
-        }
-        return (await queue.respond(req)) ?? { status: 404, body: {} };
-      },
-    };
-    options.githubQueues = (signal) =>
-      repositoriesWithMergeQueue({
-        repositories: [
-          { owner: "acme", repo: "platform" },
-          { owner: "acme", repo: "web" },
-        ],
-        client,
-        signal,
-        token: async () => "ghs_test",
-      });
-    const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      githubQueue: unknown;
-    };
-    expect(body.githubQueue).toEqual({ repositories: ["acme/platform"] });
-  });
-
-  test("a workspace whose repositories have no GitHub merge queue cannot choose it", async () => {
+  test("the retired GitHub merge queue order reads as the merge queue and can't be chosen", async () => {
     const { options, audits } = fixture();
-    options.githubQueues = async () => [];
+    useMemorySettings(options.home, '[merge]\norder = "github-queue"\n');
     const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      githubQueue: unknown;
+      default: unknown;
     };
-    expect(body.githubQueue).toEqual({ repositories: [] });
-    const choice = {
-      default: { order: "github-queue", mainMoved: "ci" },
-    };
-    const refused = await handleMergeSettingsRequest(request("PUT", choice), options);
-    expect(refused?.status).toBe(400);
-    expect(((await refused!.json()) as { error: string }).error).toContain(
-      "No configured repository has a GitHub merge queue",
+    expect(body.default).toEqual({ order: "queue", mainMoved: "ci" });
+    expect(body).not.toHaveProperty("githubQueue");
+    const refused = await handleMergeSettingsRequest(
+      request("PUT", { default: { order: "github-queue", mainMoved: "ci" } }),
+      options,
     );
+    expect(refused?.status).toBe(400);
     expect(audits).toEqual([]);
-    // A failed check does not block the save; GitHub is read again when the task merges.
-    options.githubQueues = async () => {
-      throw new Error("offline");
-    };
-    expect((await handleMergeSettingsRequest(request("PUT", choice), options))?.status).toBe(200);
-    const failed = await (await handleMergeSettingsRequest(request(), options))!.json();
-    expect(failed).toMatchObject({ githubQueue: null, githubQueueError: expect.any(String) });
   });
 });
 

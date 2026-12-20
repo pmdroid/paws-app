@@ -739,7 +739,7 @@ export const MERGE_WAIT_REASONS = [
 ] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
 /** Settings → Merging. `queue` merges one at a time per repository. */
-export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
+export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 export type MergeOrderSetting = (typeof MERGE_ORDERS)[number];
 export const MAIN_MOVED_CHOICES = ["overlap", "green", "ci", "closeout"] as const;
 export type MainMovedSetting = (typeof MAIN_MOVED_CHOICES)[number];
@@ -2906,8 +2906,10 @@ function readMergeAfter(input: unknown, path: string): { itemId: string; files: 
 function readMergeSettings(input: unknown, path: string): StatusMergeSettings {
   if (input === undefined) return { order: "queue", mainMoved: "ci", rule: null };
   const body = object(input, path);
+  const order = string(body, "order", path);
   return {
-    order: oneOf(string(body, "order", path), MERGE_ORDERS, `${path}.order`),
+    // An engine that still keeps the retired `github-queue` order merges with the default.
+    order: order === "github-queue" ? "queue" : oneOf(order, MERGE_ORDERS, `${path}.order`),
     mainMoved: oneOf(string(body, "mainMoved", path), MAIN_MOVED_CHOICES, `${path}.mainMoved`),
     rule: body.rule === undefined ? null : nullableText(body, "rule", path),
   };

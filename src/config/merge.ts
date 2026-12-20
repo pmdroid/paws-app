@@ -23,8 +23,11 @@ export const DEFAULT_COMMENT_WAIT: CommentWait = { quietSeconds: 60, maxWaitSeco
 export const REVIEW_WAIT_MAX_SECONDS = 900;
 export const MAX_COMMENT_WAIT_SECONDS = 3600;
 
-/** `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI. */
-export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
+/**
+ * `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI.
+ * Either way, a base branch with a GitHub merge queue merges through it.
+ */
+export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 /**
  * What happens when main moved before the merge. `ci` (default): rebase, and the new head merges
  * once its CI is green. `overlap`: merge without a rebase when main changed none of the pull

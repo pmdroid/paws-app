@@ -151,7 +151,7 @@ export async function runGitHubQueue(
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
-  useMemorySettings(layout.pawsRoot, '[merge]\norder = "github-queue"\n');
+  useMemorySettings(layout.pawsRoot, '[merge]\norder = "queue"\n');
   const dashboard: (string | null)[] = [];
   const tracker = createFakeTracker([
     {

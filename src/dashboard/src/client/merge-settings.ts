@@ -28,7 +28,6 @@ import {
 const ORDERS: Record<MergeOrder, string> = {
   queue: "Merge queue: one pull request at a time, in order",
   "ci-green": "Merge each pull request when its CI is green",
-  "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED: Record<MainMoved, string> = {
   overlap: "Update when main changed the same files or package",
@@ -39,7 +38,6 @@ const MAIN_MOVED: Record<MainMoved, string> = {
 const ORDER_HELP: Record<MergeOrder, string> = {
   queue: "Pull requests in the same repository merge in the order they became ready.",
   "ci-green": "Each pull request merges on its own once its CI is green.",
-  "github-queue": "Only for repositories whose base branch has a GitHub merge queue.",
 };
 const MAIN_MOVED_HELP: Record<MainMoved, string> = {
   overlap: "Needs GitHub's “Require branches to be up to date” rule off for this repository.",
@@ -164,25 +162,8 @@ function options<T extends string>(names: Partial<Record<T, string>>, selected: 
     .join("");
 }
 
-/**
- * The merge orders a level may choose. "Add to the GitHub merge queue" is offered only when a
- * configured repository has one, or when the level already uses it.
- */
-function orderNames(
-  queues: readonly string[],
-  selected: MergeOrder,
-): Partial<Record<MergeOrder, string>> {
-  if (queues.length > 0 || selected === "github-queue") return ORDERS;
-  const { "github-queue": _hidden, ...offered } = ORDERS;
-  return offered;
-}
-
-function orderHelp(order: MergeOrder, queues: readonly string[]): string {
-  if (order !== "github-queue")
-    return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
-  if (queues.length === 0)
-    return "No configured repository has a GitHub merge queue, so Paws merges each pull request itself when its CI is green.";
-  return `GitHub's merge queue on ${queues.join(", ")}. A repository without one merges each pull request when its CI is green.`;
+function orderHelp(order: MergeOrder): string {
+  return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
 }
 
 function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
@@ -193,7 +174,7 @@ function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
 function choiceFields(
   scope: string,
   choice: MergeChoice,
-  repos: { queues: readonly string[]; upToDate: readonly string[] },
+  repos: { upToDate: readonly string[] },
 ): string {
   const order = `${scope}-order`;
   const main = `${scope}-main`;
@@ -202,9 +183,9 @@ function choiceFields(
       {
         label: "Merge order",
         controlId: order,
-        hint: `Used by every project. ${orderHelp(choice.order, repos.queues)}`,
+        hint: `Used by every project. ${orderHelp(choice.order)}`,
       },
-      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(orderNames(repos.queues, choice.order), choice.order)}</select>`,
+      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(ORDERS, choice.order)}</select>`,
     ) +
     settingsRow(
       {
@@ -242,8 +223,8 @@ export function renderMergeSettings(view: View): string {
   if (!view.data)
     return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
   const data = view.data;
-  const repos = { queues: data.githubQueue?.repositories ?? [], upToDate: data.upToDateRule ?? [] };
-  return `${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form">
+  const repos = { upToDate: data.upToDateRule ?? [] };
+  return `<form id="merge-settings-form">
     <fieldset class="merge-fields" ${view.busy ? "disabled" : ""}>
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.lanes ? lanesSection(data, view.queue) : ""}
@@ -681,7 +662,7 @@ export function createMergeSettings(invalidate: () => void): {
       return;
     }
     const started = generation;
-    const { githubQueue, githubQueueError, upToDateRule, riskGate, hotFiles } = view.data;
+    const { upToDateRule, riskGate, hotFiles } = view.data;
     void request("Saving merging settings…", async () => {
       const data = await mergeSettingsRequest(
         engine!,
@@ -698,8 +679,6 @@ export function createMergeSettings(invalidate: () => void): {
       if (started !== generation) return;
       view.data = {
         ...data,
-        ...(githubQueue === undefined ? {} : { githubQueue }),
-        ...(githubQueueError ? { githubQueueError } : {}),
         ...(upToDateRule ? { upToDateRule } : {}),
         ...(riskGate ? { riskGate } : {}),
         ...(hotFiles ? { hotFiles } : {}),

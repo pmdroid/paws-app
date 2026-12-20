@@ -65,31 +65,11 @@ describe("Settings → Merging", () => {
     expect(html).toContain("“Require branches to be up to date” rule off");
   });
 
-  test("offers the GitHub merge queue only when a repository has one", () => {
-    const render = (view: Partial<MergeSettingsView>) =>
-      renderMergeSettings({ data: { ...data(), ...view }, busy: null, error: null, saved: false });
-    const without = render({ githubQueue: { repositories: [] } });
-    expect(without).not.toContain('value="github-queue"');
-    expect(render({ githubQueue: null, githubQueueError: "Paws could not check." })).toContain(
-      "Paws could not check.",
-    );
-    expect(render({})).not.toContain('value="github-queue"');
-    const offered = render({ githubQueue: { repositories: ["acme/platform"] } });
-    expect(offered).toContain(
-      '<option value="github-queue" >Add to the GitHub merge queue</option>',
-    );
-    // A level that already uses it keeps it, and says the repositories fall back.
-    const kept = render({
-      default: { order: "github-queue", mainMoved: "ci" },
-      githubQueue: { repositories: [] },
-    });
-    expect(kept).toContain('<option value="github-queue" selected>');
-    expect(kept).toContain("No configured repository has a GitHub merge queue");
-    const help = render({
-      default: { order: "github-queue", mainMoved: "ci" },
-      githubQueue: { repositories: ["acme/platform"] },
-    });
-    expect(help).toContain("GitHub&#x27;s merge queue on acme/platform.");
+  test("offers two merge orders and says a GitHub merge queue is always used", () => {
+    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
+    expect(html.match(/<option value="(queue|ci-green)"/g)).toHaveLength(2);
+    expect(html).not.toContain('value="github-queue"');
+    expect(html).toContain("A base branch with a GitHub merge queue always merges through it.");
   });
 
   test("says where GitHub's up-to-date rule makes overlap-only updates fall back", () => {

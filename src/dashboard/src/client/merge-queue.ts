@@ -168,12 +168,7 @@ function section(queue: MergeQueueResponse, group: Group): string {
 }
 
 function settingsTags(settings: StatusMergeSettings): string {
-  const order =
-    settings.order === "queue"
-      ? "Merge queue on"
-      : settings.order === "github-queue"
-        ? "GitHub merge queue"
-        : "Merge each when green";
+  const order = settings.order === "queue" ? "Merge queue on" : "Merge each when green";
   return `<span class="tag">${esc(order)}</span><span class="tag">${esc(`Re-check: ${recheck(settings)}`)}</span>`;
 }
 

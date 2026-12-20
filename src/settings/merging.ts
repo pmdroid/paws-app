@@ -47,11 +47,6 @@ export type MergeSettingsOptions = {
   store?: Db;
   /** Records each change in the audit history. */
   audit?: (action: string, subject: string) => Promise<void>;
-  /**
-   * The configured repositories (`owner/repo`) whose base branch has a GitHub merge queue. The
-   * page offers "Add to the GitHub merge queue" only when one has.
-   */
-  githubQueues?: (signal: AbortSignal) => Promise<string[]>;
   upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
   /**
    * Whether a high-risk pull request waits for an approval in Paws, and why not. The gate needs
@@ -83,7 +78,6 @@ const MERGE_SETTINGS_PATH = "/api/settings/merging";
 const ORDER_NAMES: Record<MergeChoice["order"], string> = {
   queue: "Merge queue",
   "ci-green": "Merge each pull request when its CI is green",
-  "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED_NAMES: Record<MergeChoice["mainMoved"], string> = {
   overlap: "Update and re-test only when main changed the same files or package",
@@ -131,7 +125,6 @@ export async function handleMergeSettingsRequest(
       conflictProneDays: policy.conflictProneDays,
       commentWait: policy.commentWait,
       ...(options.riskGate ? { riskGate: options.riskGate } : {}),
-      ...(options.githubQueues ? await githubQueueView(options.githubQueues) : {}),
       ...(options.upToDateRules ? await upToDateRuleView(options.upToDateRules) : {}),
       ...(options.hotFiles
         ? await hotFileView(
@@ -261,26 +254,6 @@ export async function handleMergeSettingsRequest(
       { error: "Turn on the risk gate before enabling automatic high-risk approval." },
       400,
     );
-  if (
-    options.githubQueues &&
-    policy.default.order === "github-queue" &&
-    before?.default.order !== "github-queue"
-  ) {
-    let repositories: string[] | null = null;
-    try {
-      repositories = await options.githubQueues(AbortSignal.timeout(10_000));
-    } catch (caughtError5) {
-      journalCaught(caughtError5, "merging.handleMergeSettingsRequest.githubQueues", null);
-    }
-    if (repositories !== null && repositories.length === 0)
-      return json(
-        {
-          error:
-            "No configured repository has a GitHub merge queue, so Add to the GitHub merge queue is not available.",
-        },
-        400,
-      );
-  }
   try {
     await writeMergePolicy(
       options.home,
@@ -401,20 +374,6 @@ export async function handleMergeSettingsRequest(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function githubQueueView(
-  githubQueues: (signal: AbortSignal) => Promise<string[]>,
-): Promise<{ githubQueue: { repositories: string[] } | null; githubQueueError?: string }> {
-  try {
-    return { githubQueue: { repositories: await githubQueues(AbortSignal.timeout(10_000)) } };
-  } catch (caughtError7) {
-    journalCaught(caughtError7, "merging.githubQueueView.githubQueues", null);
-    return {
-      githubQueue: null,
-      githubQueueError: "Paws could not check which repositories have a GitHub merge queue.",
-    };
-  }
 }
 
 async function upToDateRuleView(
