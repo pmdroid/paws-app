@@ -44,12 +44,14 @@ import {
 import {
   createBoat,
   createExeDev,
+  isProvisioningError,
   createInstaBox,
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
   type ExeDevBootstrap,
+  type VmProvider,
 } from "./provisioning";
 import {
   envelopeSubkey,
@@ -605,9 +607,6 @@ export type StartOptions = {
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
 
-// Only the host composition root can choose which built-ins ship with Paws.
-const BUILT_IN_PLUGIN_INSTALLATIONS: readonly PluginInstallation[] = [];
-
 const LOOPBACK = "127.0.0.1";
 const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
@@ -820,8 +819,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // plugin module, compile schemas, or inspect installations unless explicitly enabled.
   const plugins = await Promise.try(async () => {
     if (!experimentalSettings(paths.home).pluginSystem) return null;
-    const { createPluginRegistry } = await import("./plugins");
-    return createPluginRegistry(options?.pluginInstallations ?? BUILT_IN_PLUGIN_INSTALLATIONS);
+    const pluginModule = await import("./plugins");
+    // Only the host composition root chooses the preinstalled modules.
+    const registry = pluginModule.createPluginRegistry(
+      options?.pluginInstallations ?? [{ definition: pluginModule.exeDevVmDefinition }],
+    );
+    return { ...registry, createExeDevVmPlugin: pluginModule.createExeDevVmPlugin };
   }).catch(async (error: unknown) => {
     savedSettings.release();
     try {
@@ -1626,17 +1629,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "instabox"),
     lookup: providerVmId,
   });
+  const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
+  const exeDevVmAdapter = plugins?.resolveInstalled("vm-provider", "exe-dev")
+    ? plugins.createExeDevVmPlugin(
+        issueVmExeDev,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
     checks: {
-      "exe-dev": exeDevKeyCheck(options?.memberVm?.exeDev ?? memberVmExeDev),
+      "exe-dev": exeDevKeyCheck(exeDevVmAdapter ?? issueVmExeDev),
       boat: boatKeyCheck(memberVmBoat),
       instabox: instaBoxKeyCheck(memberVmInstaBox),
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
+    exeDev: issueVmExeDev,
+    ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
     boat: memberVmBoat,
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
@@ -1653,14 +1664,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
+  // Member VM pools still use the exe.dev client. Only the lifecycle operations
+  // follow the installed adapter, without changing their settings or bootstrap.
+  const exeDevMemberProvider: VmProvider = exeDevVmAdapter
+    ? {
+        ...issueVmExeDev,
+        createVm: (name, size, request) =>
+          exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
+        deleteVm: exeDevVmAdapter.delete,
+      }
+    : issueVmExeDev;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
     providers: [memberVmBoat, memberVmInstaBox],
-    ...(options?.memberVm
-      ? { exeDev: options.memberVm.exeDev, bootstrap: options.memberVm.bootstrap }
-      : {}),
+    exeDev: exeDevMemberProvider,
+    ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -2418,7 +2438,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
       });
       registerMemberVmDeleteJob(created.jobs, {
-        providers: [options?.memberVm?.exeDev ?? memberVmExeDev, memberVmBoat, memberVmInstaBox],
+        providers: [exeDevMemberProvider, memberVmBoat, memberVmInstaBox],
         stopTask: async (itemId) => {
           if (orchestrator === null) throw new Error("Paws is still starting. Retry the delete.");
           await submitCommand(store, orchestrator.bus, {
