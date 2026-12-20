@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parseSync, Visitor } from "oxc-parser";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
@@ -152,3 +153,145 @@ function walk(dir: string): string[] {
   }
   return files;
 }
+
+const PLUGIN_RULE = "plugin-import-boundary";
+const PLUGINS = join(SRC, "plugins");
+const BUILTINS = join(PLUGINS, "builtins");
+
+function isWithin(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function pluginImportViolations(unit: string, file: string, source: string): string[] {
+  const parsed = parseSync(file, source);
+  const violations = parsed.errors.map(
+    ({ message }) => `[${PLUGIN_RULE}] ${relative(SRC, file)} could not be parsed: ${message}`,
+  );
+  function report(detail: string, offset: number) {
+    const line = source.slice(0, offset).split("\n").length;
+    violations.push(`[${PLUGIN_RULE}] ${relative(SRC, file)}:${line} ${detail}`);
+  }
+  function check(spec: string, offset: number) {
+    const target = resolve(dirname(file), spec);
+    if (spec.startsWith("./") || spec.startsWith("../") || spec === "." || spec === "..") {
+      if (
+        isWithin(unit, target) ||
+        target === join(PLUGINS, "api") ||
+        target === join(PLUGINS, "api.ts")
+      )
+        return;
+    } else if (!isAbsolute(spec) && !spec.startsWith("file:") && !spec.startsWith("#")) return;
+    report(
+      `imports ${JSON.stringify(spec)}; use the plugin API or files inside this plugin`,
+      offset,
+    );
+  }
+  new Visitor({
+    ImportDeclaration(node) {
+      check(node.source.value, node.source.start);
+    },
+    ExportNamedDeclaration(node) {
+      if (node.source) check(node.source.value, node.source.start);
+    },
+    ExportAllDeclaration(node) {
+      check(node.source.value, node.source.start);
+    },
+    ImportExpression(node) {
+      const argument = node.source;
+      if (argument.type === "Literal" && typeof argument.value === "string")
+        check(argument.value, argument.start);
+      else if (argument.type === "TemplateLiteral" && argument.expressions.length === 0) {
+        const value = argument.quasis[0]?.value.cooked;
+        if (typeof value === "string") check(value, argument.start);
+      } else report("must use a literal dynamic import path", argument.start);
+    },
+    TSImportType(node) {
+      check(node.source.value, node.source.start);
+    },
+    TSExternalModuleReference(node) {
+      check(node.expression.value, node.expression.start);
+    },
+    CallExpression(node) {
+      if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
+      const argument = node.arguments[0];
+      if (argument?.type === "Literal" && typeof argument.value === "string")
+        check(argument.value, argument.start);
+      else report("must use a literal require path", node.start);
+    },
+  }).visit(parsed.program);
+  return violations;
+}
+
+describe("plugin import boundary", () => {
+  const unit = join(BUILTINS, "example");
+  const fixtureFile = join(unit, "parts", "nested.ts");
+
+  test("rejects internal and sibling imports across literal module syntax", () => {
+    const violations = pluginImportViolations(
+      unit,
+      fixtureFile,
+      [
+        'import { query } from "../../../../db";',
+        'import type { Run } from "../../../../loop";',
+        'import "../../../../db/bootstrap";',
+        'export { log } from "../../../../journal";',
+        'export type * from "../../../../workspace";',
+        'export * from "../../other/index";',
+        'const config = import("../../../../config");',
+        "const paths = import(`../../../../core`);",
+        'type Job = import("../../../../db").Job;',
+        'import clock = require("../../../../scheduler");',
+        'const read = require("../../../../settings");',
+        'import { createPluginRegistry } from "../../../index.ts";',
+      ].join("\n"),
+    );
+    expect(violations.map((message) => message.match(/nested\.ts:\d+/)?.[0])).toEqual(
+      Array.from({ length: 12 }, (_, index) => `nested.ts:${index + 1}`),
+    );
+    expect(violations.every((message) => message.startsWith("[plugin-import-boundary]"))).toBe(
+      true,
+    );
+  });
+
+  test("allows its own files and the API while ignoring external packages and comments", () => {
+    const source = [
+      'import { definePlugin } from "../../../api.ts";',
+      'export type { PluginDefinition } from "../../../api";',
+      'import "../register";',
+      'const data = import("./data.json");',
+      'import { z } from "zod";',
+      'import { join } from "node:path";',
+      '// import "../../../../db";',
+      'const documentation = `from "../../../../loop"`;',
+    ].join("\n");
+    expect(pluginImportViolations(unit, fixtureFile, source)).toEqual([]);
+  });
+
+  test("requires literal dynamic import and require paths", () => {
+    const source = 'const path = "./local"; import(path); require(path);';
+    expect(pluginImportViolations(unit, fixtureFile, source)).toEqual([
+      "[plugin-import-boundary] plugins/builtins/example/parts/nested.ts:1 must use a literal dynamic import path",
+      "[plugin-import-boundary] plugins/builtins/example/parts/nested.ts:1 must use a literal require path",
+    ]);
+  });
+
+  test("built-in plugin source only imports the API and files in its own unit", () => {
+    const violations: string[] = [];
+    for (const entry of existsSync(BUILTINS)
+      ? readdirSync(BUILTINS, { withFileTypes: true })
+      : []) {
+      if (entry.isFile() && !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      if (!entry.isDirectory()) {
+        violations.push(`[${PLUGIN_RULE}] put ${entry.name} in a named built-in plugin directory`);
+        continue;
+      }
+      const root = join(BUILTINS, entry.name);
+      for (const file of walk(root)) {
+        if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+        violations.push(...pluginImportViolations(root, file, readFileSync(file, "utf8")));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+});
