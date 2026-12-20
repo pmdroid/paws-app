@@ -1,5 +1,6 @@
 import type { IssueVmSettings } from "../config";
 import { journal } from "../journal";
+import type { VmRunnerBootstrap } from "../plugins";
 import {
   isProvisioningError,
   ProvisioningError,
@@ -26,6 +27,7 @@ const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PAC
 // Narrow host-side port: the driver receives the adapter at composition, without
 // importing the plugin registry or changing the legacy provider path.
 export type IssueExeDevVmAdapter = {
+  bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
   create(
     name: string,
     spec: ExeDevVmSize & { runnerImage?: string },
@@ -129,17 +131,38 @@ export function createExeDevIssueVms({
       }
       budget.check("installing the runner");
       const deadline = budget.until(900_000);
-      let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
-        input.name,
-        await input.mintToken(),
-      );
-      while (status === "started" || status === "running") {
-        if (clock.now() >= deadline) throw new Error(`${input.name}: runner install timed out`);
-        await clock.sleep(1_000);
-        budget.check("reading the runner install");
-        status = await bootstrap.installStatus(input.name);
+      if (adapter) {
+        await adapter.bootstrap.install({
+          name: input.name,
+          deadlineAt: deadline,
+          now: clock.now,
+          wait: clock.sleep,
+          async assertCurrent() {
+            budget.check("installing the runner");
+            await input.owned?.();
+            budget.check("installing the runner");
+          },
+          begin: async () => {
+            const token = await input.mintToken();
+            await input.owned?.();
+            budget.check("starting the runner installer");
+            return bootstrap.startInstall(input.name, token);
+          },
+          inspect: () => bootstrap.installStatus(input.name),
+        });
+      } else {
+        let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
+          input.name,
+          await input.mintToken(),
+        );
+        while (status === "started" || status === "running") {
+          if (clock.now() >= deadline) throw new Error(`${input.name}: runner install timed out`);
+          await clock.sleep(1_000);
+          budget.check("reading the runner install");
+          status = await bootstrap.installStatus(input.name);
+        }
+        if (status !== "succeeded") throw new Error(`${input.name}: runner install failed`);
       }
-      if (status !== "succeeded") throw new Error(`${input.name}: runner install failed`);
       budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
       budget.check("joining the tailnet");

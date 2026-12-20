@@ -3,7 +3,12 @@ import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 
-export { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "./api";
+export {
+  PLUGIN_API_VERSION,
+  definePlugin,
+  type PluginDefinition,
+  type VmRunnerBootstrap,
+} from "./api";
 
 const metadata = z.object({
   kind: z.enum(PLUGIN_KINDS),

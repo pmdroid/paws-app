@@ -123,3 +123,57 @@ test("exe.dev settings accept booleans, not inline API tokens", () => {
     ]),
   ).toThrow("invalid startup config");
 });
+
+test("exe.dev owns the installer loop, using host-pinned operations and a bounded clock", async () => {
+  const { vm } = fixture();
+  let now = 0;
+  let starting = 0;
+  let reads = 0;
+  await vm.bootstrap.install({
+    name,
+    deadlineAt: 3_000,
+    now: () => now,
+    wait: async (ms) => {
+      now += ms;
+    },
+    assertCurrent: async () => {},
+    begin: async () => {
+      starting += 1;
+      return "started";
+    },
+    inspect: async () => (++reads === 1 ? "running" : "succeeded"),
+  });
+  expect({ starting, reads, now }).toEqual({ starting: 1, reads: 2, now: 2_000 });
+});
+
+test.each(["expired", "superseded"] as const)(
+  "exe.dev does not inspect after a %s install claim",
+  async (reason) => {
+    const { vm } = fixture();
+    let now = 0;
+    let started = false;
+    let read = false;
+    await expect(
+      vm.bootstrap.install({
+        name,
+        deadlineAt: 500,
+        now: () => now,
+        wait: async (ms) => {
+          now += reason === "expired" ? ms : 1;
+        },
+        assertCurrent: async () => {
+          if (started) throw new Error("current claim replaced");
+        },
+        begin: async () => {
+          started = true;
+          return "started";
+        },
+        inspect: async () => {
+          read = true;
+          return "succeeded";
+        },
+      }),
+    ).rejects.toThrow(reason === "expired" ? "timed out" : "current claim replaced");
+    expect(read).toBe(false);
+  },
+);
