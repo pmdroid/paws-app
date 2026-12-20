@@ -7,10 +7,7 @@ import { ACME, type Proof } from "./harness";
 const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
 
 const turnLimit = (turns: number) => (q: db.Q) =>
-  db.updateSettingSectionsSteps(q, ["experimental", "item_limits"], () => ({
-    experimental: { agent_turn_limit: true },
-    item_limits: { turns },
-  }));
+  db.updateSettingSectionsSteps(q, ["item_limits"], () => ({ item_limits: { turns } }));
 
 export default {
   ...repositoryLimit,

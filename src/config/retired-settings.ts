@@ -24,8 +24,23 @@ function retireAgentSettings(sections: SettingSections): SettingSections {
   return sections;
 }
 
+const LIMIT_SWITCHES = [
+  { key: "agent_turn_limit", limit: "turns", old: 15 },
+  { key: "item_spend_budget", limit: "spend_usd", old: 60 },
+] as const;
+
+/** Item limits now apply on their own. A switch that was on keeps its old default when no value was saved. */
 function retireLimitSwitches(sections: SettingSections): SettingSections {
-  return sections;
+  const experimental = sectionTable(sections, "experimental");
+  if (!experimental || !LIMIT_SWITCHES.some(({ key }) => Object.hasOwn(experimental, key)))
+    return sections;
+  const limits = { ...sectionTable(sections, "item_limits") };
+  const rest = { ...experimental };
+  for (const { key, limit, old } of LIMIT_SWITCHES) {
+    if (experimental[key] === true && limits[limit] === undefined) limits[limit] = old;
+    delete rest[key];
+  }
+  return withSection(withSection(sections, "item_limits", limits), "experimental", rest);
 }
 
 function retireVmSettings(sections: SettingSections): SettingSections {

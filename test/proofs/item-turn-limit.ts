@@ -69,11 +69,6 @@ items:
   },
   async run(proof) {
     await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
-    await proof.store.transaction((q) =>
-      db.updateSettingSectionsSteps(q, ["experimental"], () => ({
-        experimental: { agent_turn_limit: true },
-      })),
-    );
     await proof.delegate();
     await db.syncWorkspaceMember(proof.store, {
       ...{ workspaceId: "workspace", userId: "lead", active: true, role: "member" },

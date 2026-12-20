@@ -49,7 +49,7 @@ export async function handleItemLimitSettingsRequest(
   }
   await writeItemLimits(options.home, settings);
   const shown = (value: number | undefined, unit: string) =>
-    value === undefined ? "default" : `${value}${unit}`;
+    value === undefined ? "no limit" : `${value}${unit}`;
   await options.audit(
     "settings.item_limits",
     `Set item limits: ${shown(settings.turns, " turns")}, ${shown(settings.spendUsd, " USD")}`,

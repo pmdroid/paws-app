@@ -37,14 +37,11 @@ const put = (body: unknown) =>
     body: JSON.stringify(body),
   });
 
-test("an unset value gives 15 turns and $60", async () => {
+test("an unset value is no limit", async () => {
   const response = await handleItemLimitSettingsRequest(new Request(url), options("member"));
-  expect(await response!.json()).toEqual({
-    saved: {},
-    default: { turns: 15, spendUsd: 60 },
-    effective: { turns: 15, spendUsd: 60 },
-  });
-  expect(effectiveItemLimits({}, {})).toEqual({ turns: 15, spendUsd: 60 });
+  expect(await response!.json()).toEqual({ saved: {}, effective: { turns: 0, spendUsd: 0 } });
+  expect(effectiveItemLimits({}, {})).toEqual({ turns: 0, spendUsd: 0 });
+  expect(effectiveItemLimits({}, { item_turns: 3 })).toEqual({ turns: 3, spendUsd: 0 });
 });
 
 test("an admin saves the workspace limits and paws.yaml still wins", async () => {
@@ -55,7 +52,6 @@ test("an admin saves the workspace limits and paws.yaml still wins", async () =>
   expect(response!.status).toBe(200);
   expect(await response!.json()).toEqual({
     saved: { turns: 20, spendUsd: 100 },
-    default: { turns: 15, spendUsd: 60 },
     effective: { turns: 20, spendUsd: 100 },
   });
   expect(audits).toEqual(["settings.item_limits"]);
@@ -74,6 +70,6 @@ test("a member or an out-of-range value cannot write", async () => {
   expect(await turns!.json()).toEqual({ error: "Item limit turns must be at most 1000" });
   const spend = await handleItemLimitSettingsRequest(put({ spendUsd: 2.5 }), options("admin"));
   expect(await spend!.json()).toEqual({ error: "Item limit spendUsd must be a whole number" });
-  expect(effectiveItemLimits(readSettingSections(dir))).toEqual({ turns: 15, spendUsd: 60 });
+  expect(effectiveItemLimits(readSettingSections(dir))).toEqual({ turns: 0, spendUsd: 0 });
   expect(audits).toEqual([]);
 });
