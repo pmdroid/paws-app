@@ -29,7 +29,10 @@ type BoatOperation = Extract<
 
 export type BoatSandbox = { id: string; state: VmState };
 
-export type Boat = BoatProvider & { listVms(): Promise<BoatSandbox[]> };
+export type Boat = BoatProvider & {
+  listVms(): Promise<BoatSandbox[]>;
+  verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
+};
 
 const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   createVm: 120_000,
@@ -198,6 +201,7 @@ export function createBoat(options: BoatOptions): Boat {
               ...(from === undefined ? {} : { from }),
               ttlSeconds: null,
               labels: { paws: "runner" },
+              network: { inbound: "boat-only", inboundAllow: [] },
             },
             ...(request === undefined ? {} : { headers: { "Idempotency-Key": request.key } }),
           },
@@ -318,6 +322,43 @@ export function createBoat(options: BoatOptions): Boat {
       );
     },
 
+    async verifyInboundPolicy(name, requireEnforced) {
+      const vm = assertVmName("closeInbound", name);
+      const id = await sandbox("closeInbound", vm);
+      const deadline = now() + INBOUND_WAIT_MS;
+      for (;;) {
+        // Boat omits the actual allowlist unless explicitly requested.
+        const { status, body } = await call(
+          "closeInbound",
+          vm,
+          { method: "GET", path: `/sandboxes/${id}/network?include=inboundAllow` },
+          Math.max(1, Math.min(timeout.closeInbound, deadline - now())),
+        );
+        const policy = record(record(body)?.["network"]);
+        if (
+          policy?.["inbound"] !== "boat-only" ||
+          !Array.isArray(policy["inboundAllow"]) ||
+          policy["inboundAllow"].length !== 0
+        ) {
+          throw new ProvisioningError(
+            "closeInbound",
+            "invalid_response",
+            `boat did not confirm an empty inbound allowlist for ${vm}.`,
+            status,
+          );
+        }
+        if (!requireEnforced || policy["status"] === "enforced") return;
+        if (now() + INBOUND_POLL_MS > deadline)
+          throw new ProvisioningError(
+            "closeInbound",
+            "timeout",
+            `boat did not verify inbound enforcement for ${vm} within 60 s.`,
+            status,
+          );
+        await sleep(INBOUND_POLL_MS);
+      }
+    },
+
     async closeInbound(name) {
       const vm = assertVmName("closeInbound", name);
       try {
@@ -330,7 +371,7 @@ export function createBoat(options: BoatOptions): Boat {
             {
               method,
               path: `/sandboxes/${id}/network`,
-              ...(method === "PUT" ? { body: { inbound: "boat-only" } } : {}),
+              ...(method === "PUT" ? { body: { inbound: "boat-only", inboundAllow: [] } } : {}),
             },
             method === "PUT"
               ? timeout.closeInbound
@@ -338,13 +379,17 @@ export function createBoat(options: BoatOptions): Boat {
           );
         const policy = (response: { status: number; body: unknown }) => {
           const said = record(record(response.body)?.["network"]);
-          if (said === null || (said["inbound"] !== undefined && said["inbound"] !== "boat-only"))
+          if (
+            said === null ||
+            said["inbound"] !== "boat-only" ||
+            (said["inboundAllow"] !== undefined &&
+              (!Array.isArray(said["inboundAllow"]) || said["inboundAllow"].length !== 0))
+          )
             throw invalid("closeInbound", vm, response.status);
           return said["status"];
         };
         const put = await network("PUT");
         let status = policy(put);
-        if (put.status === 200 && status !== "pending") return;
         while (status !== "enforced") {
           if (now() + INBOUND_POLL_MS > deadline)
             throw new ProvisioningError(

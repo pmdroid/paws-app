@@ -908,6 +908,8 @@ const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
+  "securing",
+  "booting",
   "packages",
   "installing",
   "connecting",

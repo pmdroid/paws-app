@@ -21,7 +21,6 @@ import type { PlanProjectRequest } from "./plan-project";
 import type { BriefIssueRead } from "./brief-issue";
 import type { LinearIssueClosed } from "./administration";
 import type { FiledFindingIssue, FindingIssueRequest } from "./finding-issues";
-import type { FiledSlackIssue, SlackIssueRequest, SlackIssueTeam } from "./slack-issues";
 import type { createLinearAgentIssueMethods } from "./agent-issues";
 
 export type TrackerRequestOptions = {
@@ -80,11 +79,6 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
     request: FindingIssueRequest,
     options?: TrackerRequestOptions,
   ): Promise<FiledFindingIssue>;
-  slackIssueTeam?(key: string, options?: TrackerRequestOptions): Promise<SlackIssueTeam | null>;
-  fileSlackIssue?(
-    request: SlackIssueRequest,
-    options?: TrackerRequestOptions,
-  ): Promise<FiledSlackIssue>;
   /** The issue's project and labels, matched by Settings → Merging when a task starts. */
   issueMergeContext?(id: string, options?: TrackerRequestOptions): Promise<LinearMergeContext>;
   supportsActivityReconciliation?: true;

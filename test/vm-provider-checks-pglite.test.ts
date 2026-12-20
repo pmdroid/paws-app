@@ -132,7 +132,7 @@ describePglite((connect) => {
     const checks = createVmProviderChecks({
       db: handle.db,
       home,
-      checks: { "exe-dev": stub("exe-dev"), boat: stub("boat"), instabox: stub("instabox") },
+      checks: { "exe-dev": stub("exe-dev"), boat: stub("boat") },
     });
     await checks.runVmProviderChecks();
     expect(ran).toEqual(["exe-dev", "boat"]);

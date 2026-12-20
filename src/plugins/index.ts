@@ -1,0 +1,74 @@
+import Ajv2020 from "ajv/dist/2020";
+import { z } from "zod";
+
+import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
+
+export {
+  PLUGIN_API_VERSION,
+  definePlugin,
+  type PluginDefinition,
+  type VmRunnerBootstrap,
+  type VmLifecycleReporter,
+  type VmLifecycleStage,
+  type VmLifecycleFailureCode,
+} from "./api";
+
+const metadata = z.object({
+  kind: z.enum(PLUGIN_KINDS),
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  apiVersion: z.literal(PLUGIN_API_VERSION),
+  implementationVersion: z.string().trim().min(1),
+  needs: z.array(z.string().trim().min(1)),
+});
+
+export type PluginInstallation = Readonly<{ definition: PluginDefinition; config?: JsonValue }>;
+
+export function createPluginRegistry(installations: readonly PluginInstallation[]) {
+  const plugins = new Map<string, PluginDefinition>();
+  let ajv: Ajv2020 | undefined;
+
+  for (const { definition, config } of installations) {
+    const name = definition?.name ?? "(unnamed)";
+    const parsed = metadata.safeParse(definition);
+    if (!parsed.success) {
+      const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
+      throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
+    }
+    const key = `${definition.kind}:${name}`;
+    if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
+    const schema = definition.configSchema;
+    let validate;
+    try {
+      // Compile even without config. References are local to each registration's schema.
+      ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false });
+      validate = ajv.compile(schema);
+      if ("$async" in validate) throw new Error("Async config schemas aren't supported.");
+    } catch (error) {
+      throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
+    }
+    // Repository selections will validate their own config when they are introduced.
+    if (config !== undefined && !validate(config)) {
+      throw new Error(`Plugin "${name}" has invalid startup config.`);
+    }
+    plugins.set(key, Object.freeze({ ...definition, needs: Object.freeze([...definition.needs]) }));
+  }
+
+  return Object.freeze({
+    resolveInstalled(kind: PluginDefinition["kind"], name: string): PluginDefinition | undefined {
+      return plugins.get(`${kind}:${name}`);
+    },
+    list() {
+      return [...plugins.values()].map(({ kind, name, apiVersion, implementationVersion }) => ({
+        kind,
+        name,
+        apiVersion,
+        implementationVersion,
+      }));
+    },
+  });
+}
+
+export { createExeDevVmPlugin, exeDevVmDefinition } from "./builtins/exe-dev";
+export { createBoatVmPlugin, boatVmDefinition } from "./builtins/boat";
+
+export { createHetznerVmPlugin, hetznerVmDefinition } from "./builtins/hetzner";

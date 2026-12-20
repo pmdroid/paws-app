@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { fullStatusFixture, issueList, mergeQueueOf } from "../../test/fixtures";
-import { setExperimentShown, setSettingsAdmin } from "./settings-pages";
+import { setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
 beforeEach(() => setSettingsAdmin(true));
@@ -110,14 +110,11 @@ test("settings pages open in Settings and workspace pages in Workspace, for admi
     ["Settings · Your account", "/settings/account"],
     ["Settings · Agent accounts", "/settings/agent-accounts"],
   ]);
-  setExperimentShown("slackAgent", true);
   expect(pages().map(([title]) => title)).not.toContain("Workspace · Overview");
   expect(pages().map(([title]) => title)).not.toContain("Settings · Overview");
   setSettingsAdmin(true);
   const overview = pages().filter(([title]) => title!.endsWith("· Overview"));
   expect(overview).toEqual([["Workspace · Overview", "/workspace/overview"]]);
-  setExperimentShown("slackAgent", false);
-  expect(pages().map(([title]) => title)).not.toContain("Workspace · Overview");
   setSettingsAdmin(false);
 });
 

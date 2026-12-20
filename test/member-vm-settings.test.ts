@@ -7,7 +7,7 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const SEEDED =
-  '[vm_sizes]\nprovider = "boat"\noff_providers = ["instabox"]\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n';
+  '[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev"]\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n';
 const url = "http://127.0.0.1:8787/api/settings/vm-sizes";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -49,7 +49,7 @@ function put(body: unknown): Request {
 
 test("GET lists the provider and switches without legacy sizing", async () => {
   const { read } = await instance();
-  expect(await read()).toEqual({ provider: "boat", offProviders: ["instabox"] });
+  expect(await read()).toEqual({ provider: "boat", offProviders: ["exe-dev"] });
 });
 
 test("PUT ignores sizes and provider and preserves the stored section", async () => {
@@ -57,7 +57,7 @@ test("PUT ignores sizes and provider and preserves the stored section", async ()
   const before = await savedSettingsText(db);
   expect(await save({ sizes: { boat: { cpu: 2, memoryGb: 4 } }, provider: "exe-dev" })).toEqual({
     status: 200,
-    body: { provider: "boat", offProviders: ["instabox"] },
+    body: { provider: "boat", offProviders: ["exe-dev"] },
   });
   expect((await save({ sizes: false, provider: "invalid" })).status).toBe(200);
   expect(await savedSettingsText(db)).toBe(before);
@@ -73,10 +73,15 @@ test("PUT still requires an admin and a CSRF token", async () => {
 test("the compatibility PUT still turns providers off and on", async () => {
   const { db, save } = await instance();
   const before = await savedSettingsText(db);
-  expect((await save({ offProviders: ["instabox", "boat"] })).body).toEqual({
+  expect((await save({ offProviders: ["exe-dev", "boat"] })).body).toEqual({
     provider: "boat",
-    offProviders: ["instabox", "boat"],
+    offProviders: ["exe-dev", "boat"],
   });
-  expect((await save({ offProviders: ["instabox"] })).status).toBe(200);
+  expect((await save({ offProviders: ["exe-dev"] })).status).toBe(200);
   expect(await savedSettingsText(db)).toBe(before);
+});
+
+test("retired providers cannot be selected through the switch API", async () => {
+  const { save } = await instance();
+  expect((await save({ offProviders: ["instabox"] })).status).toBe(400);
 });

@@ -4,9 +4,7 @@ import {
   RunnerCommandSchema,
   RunnerRepositorySchema,
   runnerCommandAccount,
-  RUNNER_SLACK_REPLY_ACCEPTED_MS,
-  RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES,
-  RUNNER_SLACK_REPLY_MS,
+  RUNNER_LONG_HELPER_PROMPT_BYTES,
   RunnerHelperResultSchema,
   runnerHelperLifetime,
   signRunnerCommand,
@@ -440,94 +438,6 @@ test("a conversation helper names the item, its run's checkout and the session t
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });
 
-test("a Slack reply helper carries one channel thread and nothing of a work item", () => {
-  const slack = {
-    requestId: "slack-request",
-    teamId: "T0ACME",
-    channelId: "C0GENERAL",
-    threadTs: "1795053091.151000",
-    memberUserId: "member-ada",
-    installGeneration: 3,
-  };
-  const helper = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + RUNNER_SLACK_REPLY_MS,
-    sessionId: "slack-request",
-    sessionGeneration: 3,
-    purpose: "slack_reply",
-    profile,
-    prompt: "Ada: what does the release checklist cover?",
-    slack,
-  };
-  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
-  const tools = [{ name: "linear_issue", description: "Read an issue.", inputSchema: {} }];
-  for (const accepted of [
-    { ...helper, tools },
-    { ...helper, slack: { ...slack, channelId: "D0PRIVATE" } },
-    {
-      ...helper,
-      expiresAt: common.issuedAt + RUNNER_SLACK_REPLY_ACCEPTED_MS,
-      prompt: "x".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES),
-    },
-  ])
-    expect(RunnerCommandSchema.safeParse(accepted).success).toBe(true);
-  for (const purpose of ["classify", "conversation"])
-    expect(
-      RunnerCommandSchema.safeParse({
-        ...helper,
-        purpose,
-        slack: undefined,
-        expiresAt: common.issuedAt + 60_000,
-        ...(purpose === "conversation"
-          ? {
-              conversation: {
-                itemId: "item-acme",
-                runId: "run-acme",
-                resumeSessionId: "session-acme",
-              },
-            }
-          : {}),
-        tools,
-      }).success,
-    ).toBe(false);
-  expect(
-    RunnerCommandSchema.safeParse({
-      ...helper,
-      purpose: "classify",
-      slack: undefined,
-      expiresAt: common.issuedAt + 60_000,
-      prompt: "x".repeat(65_537),
-    }).success,
-  ).toBe(false);
-  for (const refused of [
-    { ...helper, slack: undefined },
-    { ...helper, purpose: "classify", expiresAt: common.issuedAt + 60_000 },
-    {
-      ...helper,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    },
-    { ...helper, slack: { ...slack, channelId: "G0PRIVATE" } },
-    { ...helper, slack: { ...slack, channelId: "c0general" } },
-    { ...helper, slack: { ...slack, channelId: "" } },
-    { ...helper, slack: { ...slack, threadTs: "../thread" } },
-    { ...helper, slack: { ...slack, token: "xoxb-secret" } },
-    { ...helper, prompt: "x".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES + 1) },
-    { ...helper, prompt: "é".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES / 2 + 1) },
-    { ...helper, expiresAt: common.issuedAt + RUNNER_SLACK_REPLY_ACCEPTED_MS + 1 },
-    { ...helper, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-  expect(
-    RunnerCommandSchema.safeParse({
-      ...helper,
-      purpose: "conversation",
-      expiresAt: common.issuedAt + 900_000,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    }).success,
-  ).toBe(false);
-});
-
 test("a review command names a Claude or Codex model and a base other than the checkout head", () => {
   const review = {
     ...run,
@@ -837,7 +747,7 @@ test("a consult helper reads up to five repositories and carries no tools, conve
     sessionGeneration: 2,
     purpose: "consult",
     profile,
-    prompt: "é".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES / 2),
+    prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2),
     repositories: ["acme/web", "acme/api"],
   };
   expect(runnerHelperLifetime("consult")).toBe(900_000);
@@ -861,7 +771,7 @@ test("a consult helper reads up to five repositories and carries no tools, conve
       },
     },
     { ...helper, summary: { repository: "acme/web" } },
-    { ...helper, prompt: "é".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES / 2 + 1) },
+    { ...helper, prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2 + 1) },
     { ...helper, expiresAt: common.issuedAt + 900_001 },
     { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },
     { ...helper, repositories: ["acme/web", "acme/web"] },

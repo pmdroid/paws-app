@@ -1,5 +1,5 @@
 {
-  "id": "4df91bf1-8c2c-4717-a425-cf91315134ea",
+  "id": "c66a39c3-41ab-4eed-9324-ab7a4412c1ec",
   "prevId": "1be480c8-1760-40de-a2ed-59c186e86824",
   "version": "7",
   "dialect": "postgresql",
@@ -17613,7 +17613,7 @@
       "checkConstraints": {
         "outbox_check_1": {
           "name": "outbox_check_1",
-          "value": "target IN ('linear', 'slack', 'github', 'webhook')"
+          "value": "target IN ('linear', 'slack', 'github')"
         },
         "outbox_check_3": {
           "name": "outbox_check_3",
@@ -21882,6 +21882,12 @@
         "failure": {
           "name": "failure",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_progress": {
+          "name": "provider_progress",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

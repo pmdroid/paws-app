@@ -6,7 +6,7 @@ import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
-import { createMcpServerSettings } from "./mcp-server-settings";
+import { mountIssueViewPreference } from "./issue-view-preference";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
@@ -14,7 +14,6 @@ import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
-import { createSlackAgentSettings } from "./slack-agent-settings";
 import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
@@ -46,14 +45,13 @@ export function createSettingsMounts(paint: () => void) {
   const queueSettings = createQueueSettings(() => settings.stale());
   const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
-  const mcpServerSettings = createMcpServerSettings();
-  const slackAgentSettings = createSlackAgentSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
 
   return {
     mount(engine: string) {
+      mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
       mountRepositorySettings(engine);
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
@@ -74,10 +72,6 @@ export function createSettingsMounts(paint: () => void) {
       if (splitRoot) splitSettings.mount(splitRoot, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
-      const mcpRoot = document.querySelector<HTMLElement>("#mcp-server-settings");
-      if (mcpRoot) mcpServerSettings.mount(mcpRoot, engine);
-      const slackAgentRoot = document.querySelector<HTMLElement>("#slack-agent-settings");
-      slackAgentSettings.mount(slackAgentRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");

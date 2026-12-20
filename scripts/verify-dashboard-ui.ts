@@ -174,16 +174,17 @@ async function follow(page: Page, from: string, expected: string, text?: string)
 async function verifyAlerts() {
   for (const width of [1440, 390]) {
     const admin = await open(width, f.adminCookie);
-    await admin.route("**/api/settings/alerts/slack-channels", (route) =>
-      route.fulfill({ json: { channels: [{ id: "C1", name: "ops", isMember: false }] } }),
+    await admin.route("**/api/settings/alerts", (route) =>
+      route.fulfill({
+        json: { muted: ["example"], kinds: [{ id: "example", label: "Example alert" }] },
+      }),
     );
     await admin.route("**/api/workspaces/github-connect", (route) =>
       route.fulfill({ json: { status: "connected", canManage: true, repositoryCount: 1 } }),
     );
     await admin.goto(`${f.origin}/dashboard/workspace/alerts`);
-    await expect(admin.locator('#alerts-channel option[value="C1"]')).toHaveText(
-      "#ops · Paws isn't in this channel",
-    );
+    await expect(admin.getByRole("heading", { name: "Active", exact: true })).toBeVisible();
+    await expect(admin.getByRole("switch", { name: "Example alert" })).toBeChecked();
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await admin.screenshot({ path: join(out, `settings-alerts-${width}.png`) });
     await admin.context().close();
@@ -1795,8 +1796,6 @@ async function verifyDashboard() {
       prLabelTool: false,
       linkedPullRequests: false,
       moveStoredSessions: false,
-      mcpServers: false,
-      slackAgent: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
@@ -1807,7 +1806,8 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(8);
+    await expect(switches).toHaveCount(9);
+    await expect(switches.filter({ hasText: "MCP servers" })).toHaveCount(0);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     for (const [name, done] of [
       ["Planning sessions", "Planning sessions setting saved."],
@@ -1822,63 +1822,7 @@ async function verifyDashboard() {
     expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
     expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    const workspaceMenu = admin.getByRole("list", { name: "Workspace pages" });
-    await expect(workspaceMenu.getByRole("link", { name: "MCP servers" })).toHaveCount(0);
-    await admin.getByRole("switch", { name: "MCP servers", exact: true }).check();
-    await expect(admin.locator("#experimental-settings")).toContainText(
-      "MCP servers setting saved.",
-    );
-    if (width > 390)
-      await expect(workspaceMenu.getByRole("link", { name: "MCP servers" })).toHaveCount(1);
-    await admin.getByRole("switch", { name: "Slack agent and connections", exact: true }).check();
-    await expect(admin.locator("#experimental-settings")).toContainText(
-      "Slack agent and connections setting saved.",
-    );
-    expect(experimental).toMatchObject({ slackAgent: true, mcpServers: true });
-    await admin.getByRole("switch", { name: "Slack agent and connections", exact: true }).uncheck();
-    await expect(admin.locator("#experimental-settings")).toContainText(
-      "Slack agent and connections setting saved.",
-    );
-    expect(experimental).toMatchObject({ slackAgent: false, mcpServers: true });
-    const tool = (name: string, hint: object) => ({ name, description: "", ...hint });
-    const mcpServer = {
-      ...{ id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", enabled: true },
-      ...{ headerNames: ["Authorization"], headers: { Authorization: "set" }, skipped: [] },
-      ...{ allowedTools: ["find_issues"], readOnlyTools: [], slackChannel: false },
-      catalog: {
-        fetchedAt: Date.now() - 3_600_000,
-        tools: [
-          tool("find_issues", { readOnlyHint: true }),
-          tool("update_issue", { destructiveHint: true }),
-          tool("get_trace", {}),
-        ],
-      },
-    };
-    let mcpBody: Record<string, unknown> = {};
-    await admin.route("**/api/settings/mcp-servers**", async (route) => {
-      const list = route.request().method() === "GET";
-      if (route.request().method() === "PUT") mcpBody = route.request().postDataJSON();
-      const server = { ...mcpServer, ...mcpBody, headers: mcpServer.headers };
-      await route.fulfill({ json: list ? { servers: [server] } : server });
-    });
-    await visit(admin, width, "mcp-servers", "/dashboard/workspace/mcp-servers", "MCP servers");
-    await expect(admin.locator('[data-mcp-server="sentry"]')).toContainText("1 tool allowed");
-    await admin.screenshot({ path: join(out, `mcp-servers-${width}.png`), fullPage: true });
-    await admin.locator('[data-mcp="edit:sentry"]').click();
-    await expect(admin.locator("[data-mcp-header-status]")).toHaveText("Set");
-    await expect(admin.locator("#mcp-tool-1")).toBeDisabled();
-    await expect(admin.locator("#mcp-tool-2")).toBeDisabled();
-    await admin.locator("#mcp-confirm-2").check();
-    await admin.locator("#mcp-tool-2").check();
-    await admin.screenshot({ path: join(out, `mcp-servers-edit-${width}.png`), fullPage: true });
-    await admin.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(admin.locator("#mcp-server-settings")).toContainText("Saved Sentry.");
-    expect(mcpBody).toMatchObject({
-      allowedTools: ["find_issues", "get_trace"],
-      readOnlyTools: ["get_trace"],
-      headers: {},
-    });
-    experimental = { ...experimental, mcpServers: false };
+    await expect(admin.getByRole("switch", { name: "Connections", exact: true })).toHaveCount(0);
     offProviders = ["exe-dev"];
     await visit(
       admin,
@@ -1907,19 +1851,11 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(6);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(6);
+    await expect(memberSwitches).toHaveCount(7);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(7);
     await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
-    await visit(
-      splitMember,
-      width,
-      "mcp-servers-member",
-      "/dashboard/workspace/mcp-servers",
-      "Your account",
-    );
-    await expect(splitMember.locator("#mcp-server-settings")).toHaveCount(0);
     await splitMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
     const checked = (state: string, message: string, facts: unknown[]) => ({
@@ -1943,22 +1879,15 @@ async function verifyDashboard() {
           fact("key", "boat answered 401", "error"),
         ]),
       },
-      instabox: { set: false, off: false, vms: [], check: null },
       tailscale: {
         set: true,
         check: checked("working", "runner-1 joined.", [fact("join", "runner-1 joined at 09:12")]),
       },
       nextCheckAt: Date.now() + 3_600_000,
     };
-    const instabox = checked(
-      "limited",
-      "InstaBox accepted the key, but its plan allows only one size.",
-      [
-        fact("key", "InstaBox accepted the key"),
-        fact("sizes", "Only 2 vCPU / 4096 MiB", "warn"),
-        fact("vms", "0 machines, 0 not running"),
-      ],
-    );
+    const restoredBoat = checked("working", "boat accepted the key.", [
+      fact("key", "boat accepted the key"),
+    ]);
     await admin.route("**/api/settings/vm-providers**", async (route) => {
       const body = route.request().postDataJSON();
       if (route.request().url().endsWith("/check"))
@@ -1979,8 +1908,13 @@ async function verifyDashboard() {
       await route.fulfill({ json: providers });
     });
     await admin.route("**/api/settings/runner-vm-keys*", async (route) => {
-      providers = { ...providers, instabox: { set: true, off: false, vms: [], check: instabox } };
-      await route.fulfill({ json: { check: instabox } });
+      if (route.request().method() === "DELETE") {
+        providers = { ...providers, boat: { set: false, off: false, vms: [], check: null } };
+        await route.fulfill({ json: {} });
+        return;
+      }
+      providers = { ...providers, boat: { set: true, off: false, vms: [], check: restoredBoat } };
+      await route.fulfill({ json: { check: restoredBoat } });
     });
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
     await visit(admin, width, "runner-vms", "/dashboard/workspace/runner-vms", "Runner VMs");
@@ -2006,10 +1940,12 @@ async function verifyDashboard() {
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
       "○Off",
     );
-    await admin.locator('[data-connect-open="instabox"]').click();
-    await admin.locator("#runner-vm-instabox").fill("ibx-synthetic");
-    await admin.locator('[data-runner-vm-key="instabox"] button[type="submit"]').click();
-    await expect(admin.locator("[data-connect-result]")).toContainText("only one size");
+    await admin.locator('[data-vm-provider="boat"] details > summary').click();
+    await admin.locator('[data-clear="boat"]').click();
+    await admin.locator('[data-connect-open="boat"]').click();
+    await admin.locator("#runner-vm-boat").fill("boat-synthetic");
+    await admin.locator('[data-runner-vm-key="boat"] button[type="submit"]').click();
+    await expect(admin.locator("[data-connect-result]")).toContainText("boat accepted the key.");
     await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
@@ -2779,7 +2715,6 @@ async function verifyDashboard() {
             notebooks: [
               { kind: "user", id: "u1", name: "Your notebook", size: 0, limit: 4_000 },
               { kind: "project", id: "p1", name: "Launch", size: 0, limit: 4_000 },
-              { kind: "channel", id: "C1", name: "#launch", size: 310, limit: 4_000 },
               { kind: "repository", id: "acme/app", name: "acme/app", size: 11_890, limit: 12_000 },
             ],
           },
@@ -2802,11 +2737,10 @@ async function verifyDashboard() {
     await expect(member.locator("#notebooks-page h2")).toHaveText([
       "Your notebook",
       "Projects",
-      "Slack channels",
       "Repositories",
     ]);
     await expect(member.locator("#notebooks-page")).toContainText(
-      "Paws writes here when you talk to it in a direct message. Only you can see it.",
+      "Only you can see this notebook.",
     );
     await member.getByRole("button", { name: "acme/app" }).click();
     await expect(member.locator("#content")).toContainText("11,890 of 12,000 characters");
@@ -3126,18 +3060,6 @@ async function verifyDashboard() {
         },
       }),
     );
-    await admin.route("**/api/workspaces/slack", (route) =>
-      route.fulfill({
-        json: {
-          configured: true,
-          redirectUrl: "https://paws.example/oauth/slack/callback",
-          eventsUrl: "https://paws.example/webhooks/slack",
-          connection: null,
-          capabilities: null,
-          login: { teamId: "T111111", teamName: "Acme" },
-        },
-      }),
-    );
     await visit(
       admin,
       width,
@@ -3152,112 +3074,6 @@ async function verifyDashboard() {
     await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
     await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
     await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
-    const slack = admin.locator("#workspace-slack-integration");
-    await expect(slack.locator("[data-slack-status]")).toContainText("Acme (T111111)");
-    await expect(
-      slack.getByRole("button", { name: "Use the paws login slack connection" }),
-    ).toBeVisible();
-    await admin.unroute("**/api/workspaces/slack");
-    await admin.route("**/api/workspaces/slack", (route) =>
-      route.fulfill({
-        json: {
-          configured: true,
-          reconnect: "Slack could not refresh its token. Reconnect Slack.",
-          redirectUrl: "https://paws.example/oauth/slack/callback",
-          eventsUrl: "https://paws.example/webhooks/slack",
-          connection: { teamId: "T111111", teamName: "Acme", appId: "A1", botUserId: "B1" },
-          capabilities: { missing: [], threads: { ready: true } },
-        },
-      }),
-    );
-    await admin.route("**/api/workspaces/slack/links*", (route) =>
-      route.fulfill({
-        json: {
-          links: [
-            { slackUserId: "U0ADA", channelId: "C0ONE", userId: "u1", name: "Ada", active: true },
-            { slackUserId: "U0BOB", channelId: "C0ONE", userId: "u2", name: "Bob", active: false },
-          ],
-        },
-      }),
-    );
-    await visit(
-      admin,
-      width,
-      "integrations-slack-reconnect",
-      "/dashboard/workspace/integrations",
-      "Integrations",
-    );
-    await expect(slack.locator("[data-slack-reconnect]")).toHaveText(
-      "Slack could not refresh its token. Reconnect Slack.",
-    );
-    await expect(slack.locator('[data-slack="reconnect"]')).toBeVisible();
-    await expect(slack.locator("[data-slack-pill]")).toHaveText("Needs attention");
-    await expect(slack.locator('[data-slack-link="U0BOB"]')).toContainText("Paws access revoked");
-    await expect(slack.locator('[data-slack-revoke="U0ADA"]')).toBeVisible();
-    await slack.screenshot({ path: join(out, `integrations-slack-card-${width}.png`) });
-    await admin.unroute("**/api/workspaces/slack/links*");
-    await page.route("**/api/workspaces/slack/link", (route) =>
-      route.fulfill({
-        json: {
-          connected: true,
-          link: { teamId: "T111111", channelId: "C0ONE", slackUserId: "U0ADA" },
-        },
-      }),
-    );
-    await visit(
-      page,
-      width,
-      "settings-account-slack",
-      "/dashboard/settings/account",
-      "Your account",
-    );
-    await expect(page.locator("#workspace-slack-link [data-slack-link]")).toContainText("U0ADA");
-    await expect(page.locator("#workspace-slack-link [data-slack-unlink]")).toBeVisible();
-    await page.locator("#workspace-slack-link").screenshot({
-      path: join(out, `settings-account-slack-section-${width}.png`),
-    });
-    await page.unroute("**/api/workspaces/slack/link");
-    await slack.screenshot({ path: join(out, `integrations-slack-links-${width}.png`) });
-    await admin.unroute("**/api/workspaces/slack");
-    let slackApp = false;
-    await admin.route("**/api/settings/slack-app", (route) => {
-      slackApp = true;
-      return route.fulfill({ json: { ok: true } });
-    });
-    await admin.route("**/api/workspaces/slack", (route) =>
-      route.fulfill({
-        json: {
-          configured: slackApp,
-          environment: false,
-          redirectUrl: "https://paws.example/oauth/slack/callback",
-          eventsUrl: "https://paws.example/webhooks/slack",
-          connection: null,
-          capabilities: null,
-        },
-      }),
-    );
-    await visit(
-      admin,
-      width,
-      "integrations-slack-app",
-      "/dashboard/workspace/integrations",
-      "Integrations",
-    );
-    await slack.getByRole("button", { name: "Set up Slack" }).click();
-    await expect(slack.getByText("https://paws.example/webhooks/slack")).toBeVisible();
-    await slack.getByLabel("Client ID").fill("123.456");
-    await expect(slack.getByLabel("Client secret")).toHaveAttribute("type", "password");
-    await slack.getByLabel("Client secret").fill("synthetic-client-secret");
-    await slack.getByLabel("Signing secret").fill("synthetic-signing-secret");
-    await slack.getByRole("button", { name: "Save" }).click();
-    await expect(slack.locator("[data-slack-notice]")).toHaveText("Saved");
-    await expect(slack.getByRole("button", { name: "Add to Slack" })).toBeVisible();
-    await admin.screenshot({
-      path: join(out, `integrations-slack-app-saved-${width}.png`),
-      fullPage: true,
-    });
-    await admin.unroute("**/api/settings/slack-app");
-    await admin.unroute("**/api/workspaces/slack");
     await admin.unroute("**/api/workspaces/github-connect");
     await admin.unroute("**/api/workspaces/github-setup*");
     for (const [reader, name, canManage] of [

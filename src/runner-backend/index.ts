@@ -3807,14 +3807,6 @@ export type StoredCheckpoint = {
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";
 export { createConsultations, type ConsultOutcome, type ConsultRequest } from "./consult";
-export {
-  createSlackReplies,
-  SLACK_REPLY_ATTEMPTS,
-  SLACK_REPLY_TEXT_LIMIT,
-  type SlackReplies,
-  type SlackReplyOutcome,
-  type SlackReplyRequest,
-} from "./slack-reply";
 
 export function createConversationTurns(options: {
   store: Db;

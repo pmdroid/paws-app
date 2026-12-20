@@ -5,17 +5,21 @@ import {
   latestItemIssueVmSteps,
   runnerStandingSteps,
   type IssueVmProvider,
+  type IssueVm,
   type IssueVmPhaseRow,
   type Q,
   type Steps,
 } from "../db";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { redactAgentText } from "../runner-protocol";
+import { activeProviderProgress, providerProgressFailure } from "./provider-progress";
 
 const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
+  "securing",
+  "booting",
   "packages",
   "installing",
   "connecting",
@@ -34,6 +38,56 @@ export type IssueVmPhase = {
   since: number;
   detail: string | null;
 };
+
+const PROVIDER_PHASES = {
+  allocating: "creating",
+  securing_network: "securing",
+  booting: "booting",
+  installing_packages: "packages",
+  installing_runner: "installing",
+  waiting_for_runner: "connecting",
+  sleeping: "sleeping",
+  waking: "waking",
+  removing: "removing",
+} as const satisfies Record<string, IssueVmPhase["phase"]>;
+
+export function issueVmProviderPhase(
+  vm: Pick<IssueVm, "providerProgress" | "generation" | "operation" | "state" | "provider">,
+): IssueVmPhase | null {
+  const progress = activeProviderProgress(vm);
+  if (!progress || vm.state === "failed" || vm.state === "deleted" || vm.state === "unknown")
+    return null;
+  const stage = progress.stage;
+  if (stage === "failed") {
+    const detail = providerProgressFailure(progress.code);
+    if (detail === null) return null;
+    const phase =
+      progress.operation === "create"
+        ? "creating"
+        : progress.operation === "sleep"
+          ? "sleeping"
+          : progress.operation === "wake"
+            ? "waking"
+            : "removing";
+    const previous = progress.previousStage;
+    return {
+      phase:
+        previous && Object.hasOwn(PROVIDER_PHASES, previous)
+          ? PROVIDER_PHASES[previous as keyof typeof PROVIDER_PHASES]
+          : phase,
+      provider: vm.provider,
+      since: progress.at,
+      detail,
+    };
+  }
+  if (!Object.hasOwn(PROVIDER_PHASES, stage)) return null;
+  return {
+    phase: PROVIDER_PHASES[stage as keyof typeof PROVIDER_PHASES],
+    provider: vm.provider,
+    since: progress.at,
+    detail: null,
+  };
+}
 
 export function* itemIssueVmStatusSteps(
   q: Q,
@@ -97,7 +151,8 @@ export function* issueVmPhaseSteps(
     since = vm.stateAt,
     detail: string | null = reused,
   ): IssueVmPhase => ({ phase: name, provider: vm.provider, since, detail });
-  if (vm.state === "deleting") return phase("removing");
+  const observed = issueVmProviderPhase(vm);
+  if (vm.state === "deleting") return observed ?? phase("removing");
   if (vm.state === "failed")
     return phase(
       "failed",
@@ -105,8 +160,8 @@ export function* issueVmPhaseSteps(
       vm.failure ? redactAgentText(vm.failure).trim() || null : null,
     );
   if (vm.operation === "wake" || (vm.state === "asleep" && vm.want === "awake" && reused))
-    return phase("waking");
-  if (vm.operation === "sleep") return phase("sleeping");
+    return observed ?? phase("waking");
+  if (vm.operation === "sleep") return observed ?? phase("sleeping");
   if (vm.state === "asleep") return phase("asleep");
   if (vm.runnerId !== null) {
     const runner = yield* runnerStandingSteps(q, vm.runnerId);
@@ -120,6 +175,7 @@ export function* issueVmPhaseSteps(
       return phase("ready");
     return phase("connecting", Math.max(vm.stateAt, vm.tokenMintedAt ?? 0));
   }
+  if (observed && vm.state === "creating") return observed;
   if (vm.tokenMintedAt !== null) return phase("installing", vm.tokenMintedAt);
   if (vm.state === "awake") return phase("connecting");
   if (vm.packagesAt !== null) return phase("packages", vm.packagesAt);

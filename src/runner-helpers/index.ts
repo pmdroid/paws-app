@@ -14,7 +14,6 @@ import {
   runnerHelperAvailabilitySteps,
   runnerHelperResultMatchesSteps,
   runnerHelperRowSteps,
-  runnerHostVersionSteps,
   storeRunnerHelperResultSteps,
   unacknowledgedRunnerHelpersSteps,
   usableRunnerSteps,
@@ -32,26 +31,19 @@ import { incrementCounter } from "../metrics";
 import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
-  HOST_TOOL_LIMITS,
-  HostToolArgumentsSchema,
-  HostToolNameSchema,
   RunnerCommandSchema,
   RunnerHealthResultSchema,
   catalogModelId,
   RunnerHelperResultSchema,
-  MINIMUM_RUNNER_VERSION,
   RUNNER_RESULT_BODY_LIMIT,
   runnerHelperLifetime,
   runnerAccountEchoed,
-  runnerReleaseAtLeast,
   signRunnerCommand,
   withRejectedFields,
-  type HostToolDefinitions,
   type RunnerCommand,
   type RunnerHelperResult,
   type RunnerAccount,
   type RunnerProfile,
-  type RunnerSlackReplyScope,
   type SignedRunnerCommand,
 } from "../runner-protocol";
 import { runnerRequestUnavailable } from "../runner-work";
@@ -65,41 +57,17 @@ type HelperDispatch = {
   prompt: string;
   account?: RunnerAccount;
   conversation?: HelperCommand["conversation"];
-  slack?: RunnerSlackReplyScope;
   summary?: HelperCommand["summary"];
   probe?: HelperCommand["probe"];
-  tools?: HostToolDefinitions;
   repositories?: HelperCommand["repositories"];
 };
 
-export type HelperToolAnswer = { text: string; isError?: boolean };
-export type HelperToolHandler = (
-  name: string,
-  args: z.infer<typeof HostToolArgumentsSchema>,
-) => Promise<HelperToolAnswer>;
-
 export type HelperRepositoryHandler = (name: string) => Promise<{ commit: string } | null>;
 
-const HELPER_TOOL_REQUESTS = 64;
 const HELPER_REPOSITORIES = 5;
 const HelperRepositoryRequestSchema = z.strictObject({
   repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/),
 });
-const HELPER_TOOL_TIMEOUT_MS = 30_000;
-const HELPER_TOOL_BODY_LIMIT = 65_536;
-const usedUp: HelperToolAnswer = { text: "This run has used all its tool calls.", isError: true };
-const unanswered: HelperToolAnswer = { text: "Paws could not answer that tool.", isError: true };
-const HelperToolRequestSchema = z.strictObject({
-  requestId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/),
-  name: HostToolNameSchema,
-  arguments: HostToolArgumentsSchema,
-});
-
-export type SlackReplyAuthority = (
-  q: Q,
-  input: { workspaceId: string; scope: RunnerSlackReplyScope; issuedAt?: number },
-) => Steps<boolean>;
-
 type RepositorySummaryAuthority = (
   q: Q,
   input: { workspaceId: string; userId: string; repository: string },
@@ -132,7 +100,6 @@ export function createRunnerHelpers(options: {
     runnerId: string,
     envelopes: SignedRunnerCommand[],
   ) => Promise<SignedRunnerCommand[]>;
-  slack?: SlackReplyAuthority;
   summary?: RepositorySummaryAuthority;
   probes?: ProbeAuthority;
   repositoryAccess?: {
@@ -151,9 +118,7 @@ export function createRunnerHelpers(options: {
   const handlers = new Map<
     string,
     {
-      handler?: HelperToolHandler;
       repositories?: HelperRepositoryHandler;
-      answers: Map<string, Promise<HelperToolAnswer>>;
       granted: Set<string>;
     }
   >();
@@ -168,7 +133,7 @@ export function createRunnerHelpers(options: {
     }
     const handler = entry?.repositories;
     const consulted = command.purpose === "consult" && !!command.repositories?.includes(repository);
-    if ((command.purpose !== "slack_reply" && !consulted) || !entry || !handler || !access)
+    if (!consulted || !entry || !handler || !access)
       throw new HelperForbiddenError("Runner helper repository is unavailable");
     const repeated = entry.granted.has(repository);
     if (!repeated && entry.granted.size >= HELPER_REPOSITORIES)
@@ -209,31 +174,6 @@ export function createRunnerHelpers(options: {
       remoteUrl: `https://github.com/${repository}.git`,
     };
   }
-  async function answerTool(
-    handler: HelperToolHandler,
-    name: string,
-    args: z.infer<typeof HostToolArgumentsSchema>,
-  ): Promise<HelperToolAnswer> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const answer = await Promise.race([
-        Promise.resolve().then(() => handler(name, args)),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), HELPER_TOOL_TIMEOUT_MS);
-        }),
-      ]);
-      if (!answer || typeof answer.text !== "string") return unanswered;
-      return {
-        text: cutBytes(answer.text, HOST_TOOL_LIMITS.answerBytes),
-        ...(answer.isError ? { isError: true } : {}),
-      };
-    } catch (error) {
-      journalCaught(error, "runner-helpers.tool.answer", null);
-      return unanswered;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
   function* identitySteps(q: Q, runnerId: string) {
     return identified(yield* usableRunnerSteps(q, runnerId));
   }
@@ -243,8 +183,6 @@ export function createRunnerHelpers(options: {
     sessionId: string,
     generation: number,
     purpose: HelperCommand["purpose"] | undefined,
-    slack: RunnerSlackReplyScope | undefined,
-    issuedAt: number,
     summary?: HelperCommand["summary"],
     probe?: HelperCommand["probe"],
   ) {
@@ -275,19 +213,6 @@ export function createRunnerHelpers(options: {
         throw new HelperFencedError("Repository summary authority changed");
       return runner;
     }
-    if (purpose === "slack_reply") {
-      if (
-        !slack ||
-        !options.slack ||
-        sessionId !== slack.requestId ||
-        generation !== slack.installGeneration ||
-        runner.userId !== slack.memberUserId ||
-        !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION) ||
-        !(yield* options.slack(q, { workspaceId: runner.workspaceId, scope: slack, issuedAt }))
-      )
-        throw new HelperFencedError("Slack reply authority changed");
-      return runner;
-    }
     const session = yield* getLinearSessionSteps(q, sessionId);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
     const grouping = purpose === "finding_groups";
@@ -311,8 +236,6 @@ export function createRunnerHelpers(options: {
       command.sessionId,
       command.sessionGeneration,
       command.purpose,
-      command.slack,
-      command.issuedAt,
       command.summary,
       command.probe,
     );
@@ -361,33 +284,25 @@ export function createRunnerHelpers(options: {
     return alias === profile.model ? undefined : alias;
   }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
-    const slack = input.purpose === "slack_reply";
     const sessionless =
-      slack ||
       input.purpose === "repository_summary" ||
       input.purpose === "probe_distill" ||
       input.purpose === "probe_write";
     const session = sessionless ? null : yield* getLinearSessionSteps(q, input.sessionId);
     if (!sessionless && !session)
       throw new HelperFencedError("Linear helper session is unavailable");
-    const generation = session
-      ? session.generation
-      : slack
-        ? (input.slack?.installGeneration ?? -1)
-        : 0;
+    const generation = session?.generation ?? 0;
     const runner = yield* scopeSteps(
       q,
       input.runnerId,
       input.sessionId,
       generation,
       input.purpose,
-      input.slack,
-      now(),
       input.summary,
       input.probe,
     );
     if (runner.status !== "active") throw new Error("Runner is not accepting helper work");
-    const conversation = input.purpose === "conversation" || slack;
+    const conversation = input.purpose === "conversation";
     if (input.purpose === "classify" || input.purpose === "select_repository") {
       const open = yield* openSteps(q, input.sessionId);
       if (open) throw new RunnerHelperBusyError(open.runnerId);
@@ -457,37 +372,15 @@ export function createRunnerHelpers(options: {
       });
     },
     current: (id: string, runnerId?: string) => store.run((q) => currentSteps(q, id, runnerId)),
-    handle(
-      commandId: string,
-      handler: HelperToolHandler | undefined,
-      repositories?: HelperRepositoryHandler,
-    ): () => void {
+    handle(commandId: string, repositories?: HelperRepositoryHandler): () => void {
       const entry = {
-        ...(handler ? { handler } : {}),
         ...(repositories ? { repositories } : {}),
-        answers: new Map<string, Promise<HelperToolAnswer>>(),
         granted: new Set<string>(),
       };
       handlers.set(commandId, entry);
       return () => {
         if (handlers.get(commandId) === entry) handlers.delete(commandId);
       };
-    },
-    async request(
-      runnerId: string,
-      id: string,
-      input: z.infer<typeof HelperToolRequestSchema>,
-    ): Promise<HelperToolAnswer> {
-      const { command } = await api.current(id, runnerId);
-      const entry = handlers.get(id);
-      if (!entry?.handler || !command.tools?.some((tool) => tool.name === input.name))
-        throw new HelperFencedError("Runner helper tool is unavailable");
-      const known = entry.answers.get(input.requestId);
-      if (known) return known;
-      if (entry.answers.size >= HELPER_TOOL_REQUESTS) return usedUp;
-      const answer = answerTool(entry.handler, input.name, input.arguments);
-      entry.answers.set(input.requestId, answer);
-      return answer;
     },
     openSteps,
     acknowledged: (id: string) => store.run((q) => runnerHelperAcknowledgedSteps(q, id)),
@@ -552,22 +445,13 @@ export function createRunnerHelpers(options: {
             ),
           });
         const match =
-          /^\/v1\/helper-commands\/([^/]+)\/(ack|lease|result|request|repository-credential)$/.exec(
-            path,
-          );
+          /^\/v1\/helper-commands\/([^/]+)\/(ack|lease|result|repository-credential)$/.exec(path);
         if (!match || request.method !== "POST") return null;
         const id = z
           .string()
           .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
           .parse(decodeURIComponent(match[1]!));
-        const input = await readBoundedJson(
-          request,
-          match[2] === "request" ? HELPER_TOOL_BODY_LIMIT : RUNNER_RESULT_BODY_LIMIT,
-        );
-        if (match[2] === "request")
-          return jsonResponse(
-            await api.request(runnerId, id, HelperToolRequestSchema.parse(input)),
-          );
+        const input = await readBoundedJson(request, RUNNER_RESULT_BODY_LIMIT);
         if (match[2] === "repository-credential")
           return jsonResponse(
             await repositoryCredential(
@@ -632,18 +516,6 @@ function unchangedIdentity(runner: UsableRunner, row: RunnerHelperRow): RunnerHe
   if (runner.fence !== row.runnerFence || runner.workspaceId !== row.workspaceId)
     throw new HelperFencedError("Runner helper identity changed");
   return row;
-}
-
-function cutBytes(text: string, limit: number): string {
-  if (Buffer.byteLength(text) <= limit) return text;
-  let bytes = 0;
-  let end = 0;
-  for (const character of text) {
-    bytes += Buffer.byteLength(character);
-    if (bytes > limit) break;
-    end += character.length;
-  }
-  return text.slice(0, end);
 }
 
 export type RunnerHelpers = ReturnType<typeof createRunnerHelpers>;

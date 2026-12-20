@@ -1,5 +1,4 @@
 import { readSettingSteps } from "./settings";
-import { settleSlackMessagesSteps } from "./slack-messages";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -38,7 +37,7 @@ import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
 
-const OUTBOX_TARGETS = ["linear", "slack", "github", "webhook"] as const;
+const OUTBOX_TARGETS = ["linear", "github", "webhook"] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
@@ -340,6 +339,10 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
        FROM outbox o
        LEFT JOIN outbox_session_fence f ON f.target = o.target AND f.ordering_key = o.ordering_key
        WHERE o.status NOT IN ('sent', 'dropped')
+         AND o.target IN (${sql.join(
+           OUTBOX_TARGETS.map((target) => sql`${target}`),
+           sql`, `,
+         )})
          AND o.delivery_generation = COALESCE(f.generation, 0)
          AND (COALESCE(f.stopped, 0) = 0 OR o.delivery_kind = 'stop')
          AND NOT CASE WHEN o.error = ${WAITING_FOR_ANSWER} THEN ${waitingForAnswer} ELSE false END
@@ -688,9 +691,8 @@ export function* retryOutboxSteps(
     );
     return { reasked: false };
   }
-  const limitedBy = row.target === "linear" ? "LinearRateLimitError" : "SlackNotSentError";
   const retryAfter =
-    row.target !== "github" && error instanceof Error && error.name === limitedBy
+    row.target === "linear" && error instanceof Error && error.name === "LinearRateLimitError"
       ? (error as Error & { retryAfterMs?: number }).retryAfterMs
       : undefined;
   const rateLimited =
@@ -1044,8 +1046,6 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
   journal(
     `outbox ${row.id} ${row.target}.${row.op} dead item=${itemId ?? "-"} attempts=${row.attempts}/${row.maxAttempts} error=${oneLine(error)}`,
   );
-  // A Slack reply Paws stopped retrying never reached Slack as far as Paws knows.
-  if (row.target === "slack") yield* settleSlackMessagesSteps(q, row.id, { kind: "refused" }, now);
   if (row.op !== "elicitation" || itemId === null) return false;
   const item = yield* q.one(
     q.orm.select({ state: workItem.state }).from(workItem).where(eq(workItem.id, itemId)),

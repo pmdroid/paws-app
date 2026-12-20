@@ -11,7 +11,7 @@ import { describePglite } from "./pglite-fixtures";
 
 const url = "http://127.0.0.1:8787/api/settings/runner-vm-keys";
 const homes: string[] = [];
-const none = { exeDev: false, tailscale: false, boat: false, instabox: false };
+const none = { exeDev: false, tailscale: false, boat: false };
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -81,26 +81,23 @@ test("members, a missing CSRF token and a spaced key are refused", async () => {
 });
 
 describePglite((connect) => {
-  test("boat and InstaBox keys save to and clear from the secret table", async () => {
+  test("the boat key saves to and clears from the secret table", async () => {
     const before = process.env.PAWS_SECRET_KEY;
     process.env.PAWS_SECRET_KEY = randomBytes(32).toString("base64");
     const handle = await connect();
     const { home, audits, call } = instance();
     const secrets = await useDatabaseSecrets(handle.db, join(home, "secrets"));
     try {
-      const saved = await call(put({ boat: "boat-key-123456", instabox: "insta-key-123456" }));
+      const saved = await call(put({ boat: "boat-key-123456" }));
       const text = await saved.text();
-      expect(JSON.parse(text)).toEqual({ ...none, boat: true, instabox: true });
+      expect(JSON.parse(text)).toEqual({ ...none, boat: true });
       expect(text).not.toMatch(/boat-key|insta-key/);
       expect(audits.join("\n")).not.toMatch(/boat-key|insta-key/);
       const names = () => storedSecrets()?.map((row) => row.name) ?? [];
-      expect(names()).toEqual(expect.arrayContaining(["boat-token", "instabox-token"]));
+      expect(names()).toEqual(expect.arrayContaining(["boat-token"]));
       expect(readVmProviderToken(home, "boat")).toBe("boat-key-123456");
-      expect(readVmProviderToken(home, "instabox")).toBe("insta-key-123456");
-      expect(await (await call(clear("boat"))).json()).toEqual({ ...none, instabox: true });
-      expect(await (await call(clear("instabox"))).json()).toEqual(none);
+      expect(await (await call(clear("boat"))).json()).toEqual(none);
       expect(names()).not.toContain("boat-token");
-      expect(names()).not.toContain("instabox-token");
       expect(readVmProviderToken(home, "boat")).toBeNull();
     } finally {
       await secrets.close();

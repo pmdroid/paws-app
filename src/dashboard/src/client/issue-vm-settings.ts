@@ -23,7 +23,7 @@ type Host = {
   slots: { slots: number; reason: string };
 };
 type Note = { text: string; failed: boolean };
-type SnapshotProvider = "boat" | "instabox";
+type SnapshotProvider = "boat";
 type VmProvider = "exe-dev" | SnapshotProvider;
 type ProviderKeys = Record<VmProvider, { set: boolean }>;
 type VmProviderSettings = { provider?: VmProvider; offProviders?: VmProvider[] };
@@ -57,10 +57,7 @@ const REASON: Record<string, string> = {
   unknown: "the runner has not reported its CPUs and memory yet",
 };
 const DAY = 86_400_000;
-const SNAPSHOT_PROVIDERS: [SnapshotProvider, string][] = [
-  ["boat", "boat"],
-  ["instabox", "InstaBox"],
-];
+const SNAPSHOT_PROVIDERS: [SnapshotProvider, string][] = [["boat", "boat"]];
 const VM_PROVIDERS: [VmProvider, string][] = [["exe-dev", "exe.dev"], ...SNAPSHOT_PROVIDERS];
 const SNAPSHOT_HINT =
   "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
@@ -186,7 +183,7 @@ export function createIssueVmSettings() {
   };
   const snapshotsEditor = () => {
     if (!spend || !admin()) return "";
-    const names = spend.snapshots ?? { boat: null, instabox: null };
+    const names = spend.snapshots ?? { boat: null };
     const input = ([key, label]: [SnapshotProvider, string]) =>
       `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? SNAPSHOT_HINT : "Each new issue VM starts from this snapshot."}</p></div>`;
     return `${editor("issue-vm-snapshots-edit", "Edit snapshots", `<form data-snapshots class="col" novalidate>${SNAPSHOT_PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>`)}${note("snapshots")}`;

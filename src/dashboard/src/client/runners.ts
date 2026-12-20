@@ -1852,7 +1852,7 @@ export function createRunners() {
       issueVms = issueVmListing?.vms ?? issueVms;
       issueVmsNeedSetup =
         providers !== null &&
-        ["exe-dev", "boat", "instabox"].every(
+        ["exe-dev", "boat"].every(
           (provider) => providers[provider]?.set === false || providers[provider]?.off === true,
         );
       allowance = hostListing?.grant?.limit ?? limits?.defaultLimit ?? allowance;

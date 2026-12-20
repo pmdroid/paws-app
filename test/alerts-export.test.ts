@@ -264,47 +264,11 @@ test("toggling telemetry preserves open alerts and their delivery history", asyn
   expect(await queued(db, "other")).toHaveLength(1);
 });
 
-test("Slack queues only eligible alerts even with OTLP off", async () => {
+test("alert evaluation never enqueues messages to the retired Slack transport", async () => {
   const db = await store();
   const { handle } = await telemetry(null);
-  const settings = {
-    enabled: true,
-    channelId: "C123",
-    minSeverity: "critical",
-    sendCleared: false,
-    workspaceId: "workspace",
-  } as const;
-  const slack = { settings, origin: "https://paws.example" };
-  await seed(db, (q) =>
-    q.orm.insert(q.t.alertEvent).values({
-      key: "dead_outbox",
-      severity: "warning",
-      eventId: "warning",
-      event: "paws.alert.raised",
-      title: "Warning",
-      count: 1,
-      since: NOW,
-    }),
-  );
   await runnerErrors(db, "/v1/heartbeat");
-  await exportAlerts(db, handle, NOW, [], slack);
-  expect(await queued(db, "slack")).toEqual([]);
-
-  await runnerErrors(db, "/v1/work", NOW);
-  await exportAlerts(db, handle, NOW + MINUTE, ["runner_http_4xx"], slack);
-  await exportAlerts(db, handle, NOW + 20 * MINUTE, [], slack);
-  expect(await queued(db, "slack")).toEqual([]);
-  const outbox = await db.run((q) => listOutboxSteps(q));
-  expect(outbox).toHaveLength(1);
-  expect(outbox[0]).toMatchObject({
-    target: "slack",
-    op: "chat.postMessage",
-    idempotencyKey: `slack:alert:paws.alert.raised:${HEARTBEAT}:${NOW - MINUTE}`,
-    payload: {
-      kind: "alert",
-      channelId: "C123",
-      workspaceId: "workspace",
-      text: "*Critical* · Runner route /v1/heartbeat answered 30 client errors\n/v1/heartbeat answered 30 4xx responses in the last 10 minutes.\nSince 2026-11-27 05:59:00 UTC · <https://paws.example/dashboard/|Open alerts>",
-    },
-  });
+  await exportAlerts(db, handle, NOW);
+  expect(await db.run((q) => exportedAlertsSteps(q))).toMatchObject([{ key: HEARTBEAT }]);
+  expect(await db.run((q) => listOutboxSteps(q))).toEqual([]);
 });

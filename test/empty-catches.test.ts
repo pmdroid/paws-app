@@ -177,8 +177,6 @@ const SLEEPING_TESTS = new Set([
   "server-drain.test.ts",
   "session-scoped-flush.test.ts",
   "shutdown-wip.test.ts",
-  "slack-install.test.ts",
-  "slack-threads.test.ts",
   "startup-resume-stagger.test.ts",
   "storage-usage.test.ts",
   "verify-merge-faults.test.ts",

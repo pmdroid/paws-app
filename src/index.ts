@@ -38,40 +38,24 @@ import {
   boatKeyCheck,
   createVmProviderChecks,
   exeDevKeyCheck,
-  instaBoxKeyCheck,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import {
   createBoat,
   createExeDev,
-  createInstaBox,
+  isProvisioningError,
+  ProvisioningError,
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
   type ExeDevBootstrap,
+  type VmProvider,
+  type BoatProvider,
 } from "./provisioning";
 import {
-  createSlackThreads,
-  slackLinearTools,
-  slackMcpTools,
-  slackNotebookTools,
-  loginSlack,
-  SLACK_STATUS_EVERY_MS,
-  SLACK_STATUS_JOB,
-  SLACK_THREAD_JOB,
-  enqueueSlackQuestionSweep,
-  SLACK_QUESTION_SWEEP_JOB,
-  sweepAbandonedSlackQuestions,
-  slackChatLane,
-  slackReplyAllowedSteps,
-  slackSigningSecret,
-} from "./slack";
-import { openSlackChat } from "./slack-model";
-import {
   envelopeSubkey,
-  importCredentialFile,
   moveCredentialGrants,
   loadSecretKey,
   readSecretFile,
@@ -134,8 +118,6 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  readCustomMcpConnections,
-  readSlackAgentGate,
   MERGE_OVERRIDES_IGNORED,
   useSettingsStore,
   SETTINGS_CONVERSION,
@@ -253,6 +235,7 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
+import type { PluginInstallation } from "./plugins";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -317,9 +300,6 @@ import {
   parseLinearUserChange,
   cacheLinearMemberships,
   sessionCreatedKey,
-  slackIssueId,
-  agentIssueId,
-  checkAgentIssueWrite,
   type AcceptedLinearEvent,
   type TrackerAdapter,
   webhookIssue,
@@ -434,15 +414,9 @@ import { startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
-  datadogFederatedSearch,
-  homeConnections,
-  homeSlackModel,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { datadogToolSource, mcpToolSource } from "./mcp-servers";
-import { openToolGrants } from "./tool-grants";
-import { openToolRegistry } from "./tool-registry";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -580,7 +554,6 @@ import {
 import {
   createRemoteAgentRunner,
   createConversationTurns,
-  createSlackReplies,
   createRepositorySummaries,
   repositorySummaryAllowedSteps,
   createRemoteSessionAgentRunner,
@@ -618,6 +591,8 @@ export type PawsProcess = {
 };
 
 export type StartOptions = {
+  /** Trusted registrations supplied by the host, never by repository config. */
+  pluginInstallations?: readonly PluginInstallation[];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -774,12 +749,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
   await importLinearTokenFile(store, paths.secretsDir, runtime.linearTokenFile);
-  await importCredentialFile(
-    store,
-    paths.secretsDir,
-    "slack",
-    join(paths.secretsDir, "slack-oauth.json"),
-  );
   await store.run(clearUsagePausesSteps);
   for (const duplicate of await store.run(duplicateAgentAccountsSteps))
     journal(
@@ -847,6 +816,33 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
+  // Reading the existing settings store is part of legacy startup. Do not load the
+  // plugin module, compile schemas, or inspect installations unless explicitly enabled.
+  const plugins = await Promise.try(async () => {
+    if (!experimentalSettings(paths.home).pluginSystem) return null;
+    const pluginModule = await import("./plugins");
+    // Only the host composition root chooses the preinstalled modules.
+    const registry = pluginModule.createPluginRegistry(
+      options?.pluginInstallations ?? [
+        { definition: pluginModule.exeDevVmDefinition },
+        { definition: pluginModule.boatVmDefinition },
+        { definition: pluginModule.hetznerVmDefinition },
+      ],
+    );
+    return {
+      ...registry,
+      createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
+      createBoatVmPlugin: pluginModule.createBoatVmPlugin,
+    };
+  }).catch(async (error: unknown) => {
+    savedSettings.release();
+    try {
+      await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
+    } finally {
+      await database.close();
+    }
+    throw error;
+  });
   const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
@@ -1577,7 +1573,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       : undefined,
     onError: () => console.error("Paws runner connection failed."),
-    slackReplyAuthority: (q, input) => slackReplyAllowedSteps(q, paths.home, input),
     repositorySummaryAuthority: repositorySummaryAllowedSteps,
     probeAuthority: probeCollectionAllowedSteps,
   });
@@ -1639,23 +1634,57 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
-  const memberVmInstaBox = createInstaBox({
-    readToken: () => readVmProviderToken(paths.home, "instabox"),
-    lookup: providerVmId,
-  });
+  const boatAdapter = plugins?.resolveInstalled("vm-provider", "boat")
+    ? plugins.createBoatVmPlugin(
+        memberVmBoat,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
+  const boatProvider: BoatProvider = boatAdapter
+    ? {
+        id: "boat",
+        createVm: (name, size, request) =>
+          boatAdapter.create(
+            name,
+            { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
+            request?.key ?? name,
+          ),
+        async getVm(name) {
+          const vm = await boatAdapter.inspect(name);
+          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+          return vm;
+        },
+        deleteVm: boatAdapter.delete,
+        execVm: (name, command, execOptions) =>
+          execOptions?.timeoutMs === undefined
+            ? memberVmBoat.execVm(name, command)
+            : boatAdapter.exec(name, command, { timeoutMs: execOptions.timeoutMs }),
+        stopVm: boatAdapter.sleep,
+        resumeVm: boatAdapter.wake,
+        closeInbound: boatAdapter.closeInbound,
+        verifyInbound: boatAdapter.verifyInbound,
+      }
+    : memberVmBoat;
+  const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
+  const exeDevVmAdapter = plugins?.resolveInstalled("vm-provider", "exe-dev")
+    ? plugins.createExeDevVmPlugin(
+        issueVmExeDev,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
     checks: {
-      "exe-dev": exeDevKeyCheck(options?.memberVm?.exeDev ?? memberVmExeDev),
-      boat: boatKeyCheck(memberVmBoat),
-      instabox: instaBoxKeyCheck(memberVmInstaBox),
+      "exe-dev": exeDevKeyCheck(exeDevVmAdapter ?? issueVmExeDev),
+      boat: boatKeyCheck(boatAdapter ?? memberVmBoat),
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
-    boat: memberVmBoat,
-    instaBox: memberVmInstaBox,
+    exeDev: issueVmExeDev,
+    ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
+    boat: boatProvider,
+    requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
@@ -1670,14 +1699,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
+  // Member VM pools still use the exe.dev client. Only the lifecycle operations
+  // follow the installed adapter, without changing their settings or bootstrap.
+  const exeDevMemberProvider: VmProvider = exeDevVmAdapter
+    ? {
+        ...issueVmExeDev,
+        createVm: (name, size, request) =>
+          exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
+        deleteVm: exeDevVmAdapter.delete,
+      }
+    : issueVmExeDev;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
-    providers: [memberVmBoat, memberVmInstaBox],
-    ...(options?.memberVm
-      ? { exeDev: options.memberVm.exeDev, bootstrap: options.memberVm.bootstrap }
-      : {}),
+    providers: [boatProvider],
+    requireInboundBeforeBootstrap: boatAdapter ? new Set<VmProvider["id"]>(["boat"]) : undefined,
+    exeDev: exeDevMemberProvider,
+    ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -2007,18 +2046,39 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
-      doctor: () =>
-        realProbe(envSource, store, githubGitReader).then(
-          async (probe) =>
-            doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
+      doctor: async () => {
+        const pluginChecks =
+          plugins !== null && experimentalSettings(paths.home).pluginSystem
+            ? [
+                {
+                  name: "Built-in plugins",
+                  ok: true,
+                  detail:
+                    plugins
+                      .list()
+                      .map(
+                        ({ kind, name, implementationVersion }) =>
+                          `${kind}:${name}@${implementationVersion}`,
+                      )
+                      .join(", ") || "None installed",
+                },
+              ]
+            : [];
+        return realProbe(envSource, store, githubGitReader).then(
+          async (probe) => [
+            ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
+            ...pluginChecks,
+          ],
           (error: unknown) => [
             {
               name: "doctor",
               ok: false,
               detail: error instanceof Error ? error.message : String(error),
             },
+            ...pluginChecks,
           ],
-        ),
+        );
+      },
       vmProviderChecks: {
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
         nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
@@ -2125,7 +2185,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
         },
       },
-      slackSigningSecret: () => slackSigningSecret(paths.home, envSource),
       linearWebhook: linear?.webhook ?? (webhooks ? { store: inbox } : undefined),
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
@@ -2419,7 +2478,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
       });
       registerMemberVmDeleteJob(created.jobs, {
-        providers: [options?.memberVm?.exeDev ?? memberVmExeDev, memberVmBoat, memberVmInstaBox],
+        providers: [exeDevMemberProvider, boatProvider],
         stopTask: async (itemId) => {
           if (orchestrator === null) throw new Error("Paws is still starting. Retry the delete.");
           await submitCommand(store, orchestrator.bus, {
@@ -2443,88 +2502,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
         secrets: () => [...vmProviderKeys(), tailscaleAuthKey()],
       });
-      const chatSettings = homeSlackModel(paths.home, store);
-      const chatLane = slackChatLane({
-        chat: openSlackChat({ db: store, secretsDir: paths.secretsDir, settings: chatSettings }),
-        settings: chatSettings,
-        tools: taskConnectionTools(paths.home, store),
-      });
-      const slackThreads = createSlackThreads({
-        store,
-        readRepositoryConfig,
-        home: paths.home,
-        env: envSource,
-        origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
-        replies: async () => {
-          const coordinator = await runnerReady;
-          if (!coordinator) return null;
-          const { helpers } = coordinator;
-          return createSlackReplies({
-            store,
-            helpers,
-            placement: createRunnerPlacement({ store, ...signInChecks }),
-          });
-        },
-        profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
-        source: createGitHubSnapshotReader({
-          locate: (name) => {
-            const repository = repositoryBinding(name);
-            const binding =
-              repository && githubBinding(authProvider(runtime, repository, "read", resolveApp));
-            return binding ? { ...binding, owner: repository.owner, repo: repository.repo } : null;
-          },
-        }),
-        work: () => {
-          const linearTracker = linear?.tracker;
-          if (!linearTracker?.slackIssueTeam || !linearTracker.fileSlackIssue) return null;
-          return {
-            team: (key, signal) => linearTracker.slackIssueTeam!(key, { signal }),
-            issueId: slackIssueId,
-            file: (request, signal) => linearTracker.fileSlackIssue!(request, { signal }),
-            ...(linearTracker.createAgentIssue &&
-            linearTracker.updateAgentIssue &&
-            linearTracker.assignAgentIssue
-              ? {
-                  changes: {
-                    issueId: agentIssueId,
-                    create: (request, signal) =>
-                      linearTracker.createAgentIssue!(request, { signal }),
-                    update: (request, signal) =>
-                      linearTracker.updateAgentIssue!(request, { signal }),
-                    assign: (request, signal) =>
-                      linearTracker.assignAgentIssue!(request, { signal }),
-                  },
-                }
-              : {}),
-          };
-        },
-        answer: async (input) => (orchestrator ? orchestrator.answerFromPaws(input) : "rejected"),
-        stop: () => executionControls?.stopTask ?? null,
-        tools: [
-          slackLinearTools({
-            store,
-            tracker: () => linear?.tracker,
-            checkWrite: checkAgentIssueWrite,
-          }),
-          slackNotebookTools({ store }),
-          slackMcpTools({ store, home: paths.home }),
-        ],
-        channelReplies: () => chatLane,
-      });
-      created.jobs.register(SLACK_THREAD_JOB, (job, context) => slackThreads.handle(job, context));
-      created.outbox.setTargetHandler("slack", slackThreads.deliver);
-      created.jobs.register(SLACK_STATUS_JOB, () => slackThreads.reconcile());
-      await enqueueJobOnce(store, {
-        queue: SLACK_STATUS_JOB,
-        jobKey: SLACK_STATUS_JOB,
-        recurringEveryMs: SLACK_STATUS_EVERY_MS,
-        now: Date.now(),
-      });
-      created.jobs.register(SLACK_QUESTION_SWEEP_JOB, async () => {
-        const closed = await sweepAbandonedSlackQuestions(store, Date.now());
-        if (closed.length) journal(`slack: closed ${closed.length} abandoned chat question(s)`);
-      });
-      await enqueueSlackQuestionSweep(store, Date.now());
       const conversations = placeOnRunner
         ? runnerReady.then((coordinator) =>
             coordinator
@@ -2541,7 +2518,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         outbox: created.outbox,
         executes: components.worker,
         pawsRoot: paths.home,
-        connectionTools: taskConnectionTools(paths.home, store),
         linearSessionDetail: () =>
           linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
@@ -3162,10 +3138,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted, slack, workspaceId } = await readAlertSettings(store);
+        const { muted, workspaceId } = await readAlertSettings(store);
         await exportAlerts(store, telemetry, Date.now(), muted, {
-          settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
-          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+          workspaceId,
           agents: resolveAgentProfiles(loadSettings(paths.home)),
         });
       });
@@ -3558,26 +3533,6 @@ function pullCommentFilter(
   };
 }
 
-function taskConnectionTools(
-  home: string,
-  store: Db,
-): NonNullable<OrchestratorOptions["connectionTools"]> {
-  const enabled = async () => (await readSlackAgentGate(home)).enabled;
-  const connections = homeConnections(home, store);
-  const grants = openToolGrants({ db: store, connections, enabled });
-  const mcpEnabled = () => readCustomMcpConnections(home);
-  const sources = [
-    mcpToolSource({ store, connections, enabled: mcpEnabled }),
-    datadogToolSource({
-      store,
-      connections,
-      enabled: mcpEnabled,
-      federated: datadogFederatedSearch({ db: store, connections }),
-    }),
-  ];
-  return { grants, enabled, registry: openToolRegistry({ grants, connections, sources, enabled }) };
-}
-
 function ownerCap(home: string): number | null {
   try {
     return readQueueSettings(loadSettings(home)).maxRunningPerOwner;
@@ -3794,7 +3749,6 @@ const CLI_HELP = `usage: paws
 Commands:
   paws                          start Paws on 127.0.0.1:8787
   paws install secrets          print the public URL and the browser setup link
-  paws login slack              connect Slack
   paws setup-link               print the browser setup link
   paws runner <command>         enroll and run a remote runner
   paws storage backfill         copy this host's Linear and retro files to shared storage
@@ -3938,15 +3892,6 @@ async function withSecretStore<T>(
   }
 }
 
-async function withCommandStore<T>(settings: string, work: (store: Db) => Promise<T>): Promise<T> {
-  const database = (await openCommandStore(process.env, settings))!;
-  try {
-    return await work(database.store);
-  } finally {
-    await database.close();
-  }
-}
-
 if (import.meta.main || compiled()) {
   const argv = process.argv.slice(2);
   const command = argv[0];
@@ -3974,33 +3919,6 @@ if (import.meta.main || compiled()) {
   if (command === "storage" && argv[1] === "backfill")
     process.exit(await storageBackfillMain(argv.slice(2), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
-  if (command === "login" && argv[1] === "slack") {
-    try {
-      if (argv.length !== 2) throw new Error("usage: paws login slack");
-      const home = loadEnv(process.env).home;
-      ensureLayout(pawsPaths(home));
-      await withCommandStore("Integrations › Slack", (store) =>
-        loginSlack({
-          db: store,
-          home,
-          env: process.env,
-          onAuthorize(url) {
-            console.log(`Authorize Paws: ${url}`);
-          },
-        }),
-      );
-      console.log("Slack connected.");
-      process.exit(0);
-    } catch (error) {
-      journalCaught(error, "Slack authorization failed.", null);
-
-      process.exit(1);
-    }
-  }
-  if (command === "login") {
-    console.error("usage: paws login slack");
-    process.exit(1);
-  }
   const unknown = argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {
     console.error(`Unknown option ${unknown}.\n\n${CLI_HELP}`);

@@ -100,7 +100,7 @@ export type ExeDevPool = {
   status: string | null;
 };
 
-export type VmProviderId = "exe-dev" | "boat" | "instabox";
+export type VmProviderId = "exe-dev" | "boat";
 
 export type VmState =
   | "running"
@@ -123,19 +123,15 @@ export type VmProvider = {
   deleteVm(name: string): Promise<ExeDevDeleteResult>;
   execVm(name: string, command: string, options?: ExeDevExecOptions): Promise<ExeDevExecResult>;
   getVm(name: string): Promise<ProviderVm>;
+  closeInbound?(name: string): Promise<void>;
 };
 
 export type BoatProvider = VmProvider & {
   stopVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
   closeInbound(name: string): Promise<void>;
+  verifyInbound?(name: string): Promise<void>;
 };
-
-export function isBoatProvider(provider: VmProvider): provider is BoatProvider {
-  return (
-    provider.id === "boat" && typeof (provider as Partial<BoatProvider>).closeInbound === "function"
-  );
-}
 
 export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
   createVm(
