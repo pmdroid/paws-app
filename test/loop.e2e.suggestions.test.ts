@@ -24,9 +24,9 @@ test("a work run shows the latest tool call as one live line per window and skip
     liveLineMs: LIVE_LINE_MS,
     implement: (_run, worktree) => [
       ...Array.from({ length: 9 }, (_, index) => toolCall("read", `src/a/file${index}.ts`)),
-      toolCall("read", "src/slack/threads.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/slack/threads.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/slack/threads.ts", LIVE_LINE_MS * 2),
+      toolCall("read", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("edit", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("edit", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
       writeOk(worktree, "ok\n"),
       { type: "end" },
     ],
@@ -36,8 +36,8 @@ test("a work run shows the latest tool call as one live line per window and skip
     "Call post_update when a step of your plan completes or changes, when you find something that matters (a cause, a constraint, a failing or passing check), and when you are blocked.",
   );
   expect(result.live, result.detail).toEqual([
-    { action: "Reading", parameter: "slack/threads.ts" },
-    { action: "Editing", parameter: "slack/threads.ts" },
+    { action: "Reading", parameter: "linear/webhook.ts" },
+    { action: "Editing", parameter: "linear/webhook.ts" },
   ]);
   expect(JSON.stringify(result.activities)).not.toContain("private");
 }, 120_000);

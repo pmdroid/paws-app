@@ -111,8 +111,6 @@
         "test/server-drain.test.ts": 2,
         "test/session-scoped-flush.test.ts": 2,
         "test/shutdown-wip.test.ts": 1,
-        "test/slack-install.test.ts": 1,
-        "test/slack-threads.test.ts": 13,
         "test/startup-resume-stagger.test.ts": 4,
         "test/storage-usage.test.ts": 1,
         "test/verify-merge-faults.test.ts": 1,
