@@ -22,3 +22,35 @@ export type PluginDefinition = Readonly<{
 export function definePlugin<const T extends PluginDefinition>(definition: T): T {
   return definition;
 }
+
+// VM adapters describe provider operations, not scheduling, storage, or enrollment.
+export type VmCreateSpec = Readonly<{
+  cpu?: number;
+  memoryGb?: number;
+  diskGb?: number;
+  image?: string;
+  // Optional trusted runner release image selected by the host, not the repository.
+  runnerImage?: string;
+}>;
+
+export type ProviderVmRef = Readonly<{ name: string; id: string }>;
+export type ProviderVmState =
+  | "running"
+  | "starting"
+  | "stopped"
+  | "paused"
+  | "stopping"
+  | "error"
+  | "unknown"
+  | "missing";
+export type VmExecResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>;
+
+export interface VmAdapter {
+  // The host chooses both values. After an uncertain create, look up that same name.
+  create(name: string, spec: VmCreateSpec, operationId: string): Promise<ProviderVmRef>;
+  status(name: string): Promise<ProviderVmState>;
+  delete(name: string): Promise<"deleted" | "missing">;
+  sleep?(name: string): Promise<void>;
+  wake?(name: string): Promise<void>;
+  exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
+}
