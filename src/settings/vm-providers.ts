@@ -164,7 +164,6 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   const catalogue = options.pluginCatalogue?.() ?? null;
   return json({
     ...byId,
-    pluginsEnabled: catalogue !== null,
     plugins: (catalogue ?? []).map(({ operatorStatus, ...plugin }) => ({
       ...plugin,
       status: (isProviderKey(plugin.id) ? byId[plugin.id] : undefined) ?? {

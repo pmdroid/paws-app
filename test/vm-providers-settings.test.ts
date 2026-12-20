@@ -89,7 +89,6 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
     boat: empty,
     tailscale: { set: false, check: null },
     plugins: [],
-    pluginsEnabled: false,
     nextCheckAt: 5_000_000,
   });
   expect(
@@ -223,7 +222,6 @@ test("catalogue only exposes registered plugins and handles operator-managed sta
   ]);
   const body = await response.json();
   expect(body).toMatchObject({
-    pluginsEnabled: true,
     plugins: [
       { id: "exe-dev", status: { set: true, off: false } },
       { id: "hetzner", canPlace: false, status: { set: true, off: true, check: null } },

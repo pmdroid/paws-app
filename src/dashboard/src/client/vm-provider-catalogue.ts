@@ -26,7 +26,6 @@ export type VmPluginStatus = {
 };
 
 export type VmProviderStatus = {
-  pluginsEnabled: boolean;
   plugins: VmPluginStatus[];
   tailscale: VmProviderEntry;
   nextCheckAt: number | null;

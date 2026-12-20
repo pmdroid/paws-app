@@ -11,19 +11,16 @@ import {
   workspaceMemberUsable,
   type Db,
 } from "../db";
-import type { BoatVmBootstrap } from "../plugins";
 import {
   isBootstrapError,
   ProvisioningError,
-  type BoatProvider,
   type BootstrapClock,
-  type ExeDev,
   type ExeDevBootstrap,
   type ProviderVm,
 } from "../provisioning";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
+import { createBoatIssueVmDriver, createBoatIssueVms, type IssueBoatVmAdapter } from "./boat";
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
@@ -36,11 +33,8 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   store: Db;
-  exeDev: ExeDev;
-  exeDevVmAdapter?: IssueExeDevVmAdapter;
-  boat: BoatProvider;
-  requireBoatInboundBeforeBootstrap?: boolean;
-  boatVmBootstrap?: BoatVmBootstrap;
+  exeDevVmAdapter: IssueExeDevVmAdapter;
+  boatVmAdapter: IssueBoatVmAdapter;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
@@ -163,10 +157,7 @@ export function createCloudIssueVmDrivers(
     mintToken,
     now,
     onPhase: options.onPhase,
-    reportProviderProgress:
-      provider === "exe-dev"
-        ? options.exeDevVmAdapter !== undefined
-        : options.boatVmBootstrap !== undefined,
+    reportProviderProgress: true,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({
@@ -189,8 +180,7 @@ export function createCloudIssueVmDrivers(
       "exe-dev",
       createExeDevIssueVms({
         ...vms("exe-dev"),
-        exeDev: options.exeDev,
-        ...(options.exeDevVmAdapter ? { adapter: options.exeDevVmAdapter } : {}),
+        adapter: options.exeDevVmAdapter,
         loadBootstrap: () => options.bootstrap("exe-dev"),
         loadSettings: () =>
           store.run(function* (q) {
@@ -199,7 +189,6 @@ export function createCloudIssueVmDrivers(
           }),
       }),
       shared("exe-dev", async (name) => {
-        if (!options.exeDevVmAdapter) return options.exeDev.getVm(name);
         const vm = await options.exeDevVmAdapter.inspect(name);
         if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
         return { name, ...vm };
@@ -209,13 +198,15 @@ export function createCloudIssueVmDrivers(
       "boat",
       createBoatIssueVmDriver(
         createBoatIssueVms({
-          boat: options.boat,
-          requireInboundBeforeBootstrap: options.requireBoatInboundBeforeBootstrap,
-          vmBootstrap: options.boatVmBootstrap,
+          adapter: options.boatVmAdapter,
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
           ...vms("boat"),
         }),
-        shared("boat", (name) => options.boat.getVm(name)),
+        shared("boat", async (name) => {
+          const vm = await options.boatVmAdapter.inspect(name);
+          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+          return vm;
+        }),
       ),
     ),
   };

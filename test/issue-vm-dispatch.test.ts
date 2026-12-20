@@ -1,3 +1,4 @@
+import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
@@ -118,14 +119,22 @@ const hold = (blocker: string) => [
 const setState = (db: Db, state: string) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
 
-const cloud = (bootstrap = createFakeBootstrap()) => ({
-  exeDev: createFakeExeDev(),
-  boat: createFakeBoat(),
+const exeDevAdapter = (exeDev: ReturnType<typeof createExeDev>) =>
+  createExeDevVmPlugin(exeDev, (error) => isProvisioningError(error) && error.code === "missing")
+    .adapter;
 
-  readToken: () => "fake-key",
-  bootstrap: async () => bootstrap,
-  clock: { now: Date.now, sleep: async () => undefined },
-});
+function cloud(bootstrap = createFakeBootstrap(), boat = createFakeBoat()) {
+  const exeDev = createFakeExeDev();
+  return {
+    exeDev,
+    boat,
+    exeDevVmAdapter: exeDevAdapter(exeDev),
+    boatVmAdapter: fakeBoatAdapter(boat),
+    readToken: () => "fake-key",
+    bootstrap: async () => bootstrap,
+    clock: { now: Date.now, sleep: async () => undefined },
+  };
+}
 
 test("production startup builds the VM-host and all cloud drivers", async () => {
   const db = await world();
@@ -238,30 +247,8 @@ test.each([
     );
 });
 
-function withExeDevPlugin<
-  T extends
-    | ReturnType<typeof cloud>
-    | (Omit<ReturnType<typeof cloud>, "exeDev"> & { exeDev: ReturnType<typeof createExeDev> }),
->(options: T, plugin: boolean) {
-  return {
-    ...options,
-    ...(plugin
-      ? {
-          exeDevVmAdapter: createExeDevVmPlugin(
-            options.exeDev,
-            (error) => isProvisioningError(error) && error.code === "missing",
-          ).adapter,
-        }
-      : {}),
-  };
-}
-
 const imageCases = ["off", "enabled", "fallback", "install failure"] as const;
-test.each(
-  ([false, true] as const).flatMap((plugin) =>
-    imageCases.map((scenario) => [plugin, scenario] as const),
-  ),
-)("exe.dev plugin enabled=%s, runner image outcome=%s", async (plugin, scenario) => {
+test.each(imageCases)("exe.dev plugin runner image outcome=%s", async (scenario) => {
   const db = await world();
   await member(db);
   const standalone = scenario === "fallback";
@@ -271,7 +258,7 @@ test.each(
   );
   const release = "3.4.5";
   const bootstrap = createFakeBootstrap({ runnerVersion: release });
-  const options = withExeDevPlugin(cloud(bootstrap), plugin);
+  const options = cloud(bootstrap);
   const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -337,7 +324,10 @@ test("a standalone refusal fails issue VM creation without trying pool placement
     },
   });
   const drivers = {
-    "exe-dev": createIssueVmDrivers(db, undefined, { ...cloud(bootstrap), exeDev })["exe-dev"]!,
+    "exe-dev": createIssueVmDrivers(db, undefined, {
+      ...cloud(bootstrap),
+      exeDevVmAdapter: exeDevAdapter(exeDev),
+    })["exe-dev"]!,
   };
   await tick(db, drivers);
   await createIssueVmSweep(db, { drivers })();
@@ -352,79 +342,73 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   expect(bootstrap.calls).toEqual([]);
 });
 
-test.each([false, true])(
-  "exe.dev refusal still holds the provider with plugin enabled=%s",
-  async (plugin) => {
-    const db = await world();
-    await member(db);
-    const exeDev = createExeDev({
-      readToken: () => "fake-token",
-      fetch: async () => Response.json({ error: "fixture key rejected" }, { status: 401 }),
-    });
-    const drivers = {
-      "exe-dev": createIssueVmDrivers(
-        db,
-        undefined,
-        withExeDevPlugin({ ...cloud(), exeDev }, plugin),
-      )["exe-dev"]!,
-    };
-    await tick(db, drivers);
-    await createIssueVmSweep(db, { drivers })();
-    expect((await vms(db))[0]?.state).toBe("failed");
-    expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
-      expect.objectContaining({
-        id: "issue_vm_provider_refused:exe-dev",
-        title: "exe-dev refused to create issue VMs with HTTP 401",
-      }),
-    );
-  },
-);
+test("exe.dev plugin refusal holds the provider", async () => {
+  const db = await world();
+  await member(db);
+  const exeDev = createExeDev({
+    readToken: () => "fake-token",
+    fetch: async () => Response.json({ error: "fixture key rejected" }, { status: 401 }),
+  });
+  const drivers = {
+    "exe-dev": createIssueVmDrivers(db, undefined, {
+      ...cloud(),
+      exeDevVmAdapter: exeDevAdapter(exeDev),
+    })["exe-dev"]!,
+  };
+  await tick(db, drivers);
+  await createIssueVmSweep(db, { drivers })();
+  expect((await vms(db))[0]?.state).toBe("failed");
+  expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+    expect.objectContaining({
+      id: "issue_vm_provider_refused:exe-dev",
+      title: "exe-dev refused to create issue VMs with HTTP 401",
+    }),
+  );
+});
 
-test.each([false, true])(
-  "reconcile a lost exe.dev response across a plugin flag change (%s to reverse)",
-  async (plugin) => {
-    const db = await world();
-    await member(db);
-    const options = cloud();
-    const provider = options.exeDev;
-    const originalCreate = provider.createVm.bind(provider);
-    const persisted = Promise.withResolvers<string>();
-    const response = Promise.withResolvers<never>();
-    provider.createVm = async (...args) => {
-      const vm = await originalCreate(...args);
-      persisted.resolve(vm.name);
-      return response.promise;
-    };
-    let seen: string | undefined;
-    const originalGet = provider.getVm.bind(provider);
-    provider.getVm = async (name) => {
-      seen = name;
-      return originalGet(name);
-    };
-    const first = {
-      "exe-dev": createIssueVmDrivers(db, undefined, withExeDevPlugin(options, plugin))["exe-dev"]!,
-    };
-    await tick(db, first);
-    const before = createIssueVmLifecycle(db, { drivers: first });
-    const creating = before.sweep();
-    const name = await persisted.promise;
-    await before.stop();
-    response.reject(new ProvisioningError("createVm", "timeout", "fixture lost the response"));
-    await creating;
-    expect((await vms(db))[0]).toMatchObject({ state: "unknown", runnerId: null });
-    const after = {
-      "exe-dev": createIssueVmDrivers(db, undefined, withExeDevPlugin(options, !plugin))[
-        "exe-dev"
-      ]!,
-    };
-    await createIssueVmSweep(db, { drivers: after })();
-    expect(seen).toBe(name);
-    expect(provider.calls.filter((call) => call.operation === "createVm")).toHaveLength(1);
-    expect((await vms(db))[0]).toMatchObject({ state: "failed", runnerId: null });
-    const bootstrap = await options.bootstrap();
-    expect(bootstrap.calls).toEqual([]);
-  },
-);
+test("reconcile a lost exe.dev response after rebuilding the plugin driver", async () => {
+  const db = await world();
+  await member(db);
+  const options = cloud();
+  const provider = options.exeDev;
+  const originalCreate = provider.createVm.bind(provider);
+  const persisted = Promise.withResolvers<string>();
+  const response = Promise.withResolvers<never>();
+  provider.createVm = async (...args) => {
+    const vm = await originalCreate(...args);
+    persisted.resolve(vm.name);
+    return response.promise;
+  };
+  let seen: string | undefined;
+  const originalGet = provider.getVm.bind(provider);
+  provider.getVm = async (name) => {
+    seen = name;
+    return originalGet(name);
+  };
+  const first = {
+    "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]!,
+  };
+  await tick(db, first);
+  const before = createIssueVmLifecycle(db, { drivers: first });
+  const creating = before.sweep();
+  const name = await persisted.promise;
+  await before.stop();
+  response.reject(new ProvisioningError("createVm", "timeout", "fixture lost the response"));
+  await creating;
+  expect((await vms(db))[0]).toMatchObject({ state: "unknown", runnerId: null });
+  const after = {
+    "exe-dev": createIssueVmDrivers(db, undefined, {
+      ...options,
+      exeDevVmAdapter: exeDevAdapter(provider),
+    })["exe-dev"]!,
+  };
+  await createIssueVmSweep(db, { drivers: after })();
+  expect(seen).toBe(name);
+  expect(provider.calls.filter((call) => call.operation === "createVm")).toHaveLength(1);
+  expect((await vms(db))[0]).toMatchObject({ state: "failed", runnerId: null });
+  const bootstrap = await options.bootstrap();
+  expect(bootstrap.calls).toEqual([]);
+});
 
 test("exe.dev reports its 1000 GB disk limit for an oversized VM", async () => {
   const db = await world();
@@ -817,14 +801,14 @@ test("a refused create leaves no live VM, so the item can use a runner", async (
 test("a boat network refusal fails only the VM, not the provider", async () => {
   const db = await world();
   await member(db);
-  const options = {
-    ...cloud(),
-    boat: createFakeBoat({
+  const options = cloud(
+    createFakeBootstrap(),
+    createFakeBoat({
       closeInbound: () => {
         throw new ProvisioningError("closeInbound", "unauthorized", "no network.write", 403);
       },
     }),
-  };
+  );
   const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
   await tick(db, drivers);
   await createIssueVmSweep(db, { drivers })();

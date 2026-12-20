@@ -417,7 +417,6 @@ describe("member VM", () => {
     const loop = new JobLoop(f.db, f.clock, { leaseMs: LEASE_MS });
     registerMemberVmJob(loop, {
       provision: createMemberVmProvisioning({
-        readToken: () => null,
         publicUrl: "https://paws.example.invalid",
         installer: () => null,
         latestRelease: async () => null,

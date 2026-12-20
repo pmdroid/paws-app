@@ -169,7 +169,7 @@ export function createIssueVmSettings() {
         ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
         : "";
     const unavailable =
-      providers?.pluginsEnabled &&
+      providers !== null &&
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
         ? '<p class="settings-message err" data-spend-unavailable>No VM provider plugin is enabled for new cloud issue VMs.</p>'
         : "";

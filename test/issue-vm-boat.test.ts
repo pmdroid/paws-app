@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { BOAT_PREPARE_COMMAND, createBoatVmPlugin } from "../src/plugins/builtins/boat";
+import { BOAT_PREPARE_COMMAND } from "../src/plugins/builtins/boat";
+import { fakeBoatAdapter } from "./fake-boat-plugin";
 import {
   BoatIssueVmError,
   createBoatIssueVms,
@@ -19,9 +20,7 @@ function setup(
   boatOptions: FakeBoatOptions = {},
   startsPerMinute = 10,
   maxWaitMs?: number,
-  requireInboundBeforeBootstrap = false,
   verifyInbound?: (name: string) => Promise<void>,
-  usePlugin = false,
 ) {
   let now = 1_000_000;
   const clock = {
@@ -42,20 +41,8 @@ function setup(
     clock,
     ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
   });
-  const plugin = usePlugin
-    ? createBoatVmPlugin(
-        {
-          ...boat,
-          listVms: async () => [],
-          verifyInboundPolicy: async () => {},
-        },
-        (error) => error instanceof ProvisioningError && error.code === "missing",
-      )
-    : undefined;
   const vms = createBoatIssueVms({
-    boat: verifyInbound === undefined ? boat : { ...boat, verifyInbound },
-    requireInboundBeforeBootstrap,
-    vmBootstrap: plugin?.adapter.bootstrap,
+    adapter: fakeBoatAdapter(boat, verifyInbound),
     bootstrap,
     queue,
     readToken: () => "boat_fake-key",
@@ -97,43 +84,46 @@ describe("boat issue VMs", () => {
   test.each([
     null,
     "boat refused to close inbound access for pas-1-vm: the plan has no network controls.",
-  ])("create closes inbound access after starting the runner (refusal: %s)", async (refusal) => {
-    const seen: string[][] = [];
-    const { boat, bootstrap, create } = setup({
-      closeInbound: () => {
-        seen.push(bootstrap.calls.map((call) => call.step));
-        if (refusal !== null)
-          throw new ProvisioningError("closeInbound", "unauthorized", refusal, 403);
-      },
-    });
-    const created = await rejection(create("pas-1-vm"));
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.at(-1)).toBe("startRunner");
-    expect(boat.calls.filter((call) => call.operation === "closeInbound")).toEqual([
-      { operation: "closeInbound", vm: "pas-1-vm" },
-    ]);
-    if (refusal === null) expect(created).toBeNull();
-    else expect((created as Error).message).toBe(refusal);
-  });
+  ])(
+    "create closes inbound access before guest setup and after starting the runner (refusal: %s)",
+    async (refusal) => {
+      const seen: string[][] = [];
+      const { boat, bootstrap, create } = setup({
+        closeInbound: () => {
+          seen.push(bootstrap.calls.map((call) => call.step));
+          if (refusal !== null)
+            throw new ProvisioningError("closeInbound", "unauthorized", refusal, 403);
+        },
+      });
+      const created = await rejection(create("pas-1-vm"));
+      expect(seen[0]).toEqual([]);
+      const closeCalls = boat.calls.filter((call) => call.operation === "closeInbound");
+      if (refusal === null) {
+        expect(seen).toHaveLength(2);
+        expect(seen[1]?.at(-1)).toBe("startRunner");
+        expect(closeCalls).toHaveLength(2);
+      } else {
+        expect(seen).toHaveLength(1);
+        expect(closeCalls).toHaveLength(1);
+      }
+      if (refusal === null) expect(created).toBeNull();
+      else expect((created as Error).message).toBe(refusal);
+    },
+  );
 
   test("the plugin does not install or mint enrollment when inbound protection is refused", async () => {
-    const world = setup(
-      {
-        closeInbound: () => {
-          throw new ProvisioningError("closeInbound", "unauthorized", "Firewall denied.", 403);
-        },
+    const world = setup({
+      closeInbound: () => {
+        throw new ProvisioningError("closeInbound", "unauthorized", "Firewall denied.", 403);
       },
-      10,
-      undefined,
-      true,
-    );
+    });
     await expect(world.create("pas-1-vm")).rejects.toThrow("Firewall denied.");
     expect(world.bootstrap.calls).toEqual([]);
     expect(world.minted).toEqual([]);
   });
 
   test("the issue driver invokes the Boat plugin bootstrap with host-owned installer callbacks", async () => {
-    const world = setup({}, 10, undefined, true, undefined, true);
+    const world = setup();
     const stages: string[] = [];
     const result = await world.vms.create({
       name: "boat-plugin-issue",
@@ -278,12 +268,14 @@ describe("boat issue VMs", () => {
 
   test("a wake retry rechecks the network even when the sandbox is already running", async () => {
     const checks: string[] = [];
-    let inboundVerified = false;
-    const { boat, vms, create } = setup({}, 10, undefined, true, async (name) => {
+    let inboundVerified = true;
+    const { boat, vms, create } = setup({}, 10, undefined, async (name) => {
       checks.push(name);
       if (!inboundVerified) throw new Error("Inbound is not verified");
     });
     await create("pas-1-vm");
+    checks.length = 0;
+    inboundVerified = false;
     await expect(vms.wake("pas-1-vm")).rejects.toThrow("Inbound is not verified");
     const resumes = boat.calls.filter(({ operation }) => operation === "resumeVm").length;
     inboundVerified = true;

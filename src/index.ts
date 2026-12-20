@@ -1682,10 +1682,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return vm;
     },
     deleteVm: boatAdapter.delete,
-    execVm: (name, command, execOptions) =>
-      execOptions?.timeoutMs === undefined
-        ? memberVmBoat.execVm(name, command)
-        : boatAdapter.exec(name, command, { timeoutMs: execOptions.timeoutMs }),
+    execVm: boatAdapter.exec,
     stopVm: boatAdapter.sleep,
     resumeVm: boatAdapter.wake,
     closeInbound: boatAdapter.closeInbound,
@@ -1716,11 +1713,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         )
       : null;
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDev: issueVmExeDev,
     exeDevVmAdapter,
-    boat: boatProvider,
-    requireBoatInboundBeforeBootstrap: true,
-    boatVmBootstrap: boatAdapter.bootstrap,
+    boatVmAdapter: boatAdapter,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
@@ -1739,16 +1733,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
-  // Member VM pools still use the exe.dev client. Only the lifecycle operations
-  // follow the installed adapter, without changing their settings or bootstrap.
+  // Pool read/adopt routes use the exe.dev pool API. VM operations use the plugin.
   const exeDevMemberProvider: VmProvider = {
-    ...issueVmExeDev,
+    id: "exe-dev",
     createVm: (name, size, request) =>
       exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
+    async getVm(name) {
+      const vm = await exeDevVmAdapter.inspect(name);
+      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+      return { name, ...vm };
+    },
     deleteVm: exeDevVmAdapter.delete,
+    execVm: exeDevVmAdapter.exec,
   };
   const provisionMemberVm = createMemberVmProvisioning({
-    readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
     providers: [boatProvider],

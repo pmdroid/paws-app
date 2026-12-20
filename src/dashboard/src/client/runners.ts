@@ -1867,10 +1867,7 @@ export function createRunners() {
       issueVms = issueVmListing?.vms ?? issueVms;
       issueVmsNeedSetup =
         providers !== null &&
-        (!providers.pluginsEnabled ||
-          !providers.plugins?.some(
-            ({ canPlace, status }) => canPlace && status.set && !status.off,
-          ));
+        !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set && !status.off);
       allowance = hostListing?.grant?.limit ?? limits?.defaultLimit ?? allowance;
       if (identity.role === "admin")
         workspaceRepositories = await api<{ repositories: { repository: string }[] }>(

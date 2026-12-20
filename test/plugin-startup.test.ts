@@ -63,7 +63,6 @@ test.each([undefined, false])(
       try {
         expect(await doctor(paws.server)).toBeUndefined();
         expect(await vmCatalogue(paws.server)).toMatchObject({
-          pluginsEnabled: true,
           plugins: vmProviders,
         });
       } finally {
@@ -93,13 +92,11 @@ test("Doctor lists enabled plugins and hides them when the flag is turned off", 
         detail: "vm-provider:fixture-provider@0.1.0",
       });
       expect(await vmCatalogue(paws.server)).toMatchObject({
-        pluginsEnabled: true,
         plugins: vmProviders,
       });
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
       expect(await doctor(paws.server)).toBeUndefined();
       expect(await vmCatalogue(paws.server)).toMatchObject({
-        pluginsEnabled: true,
         plugins: vmProviders,
       });
     } finally {
@@ -152,7 +149,6 @@ test("the configured Hetzner driver stays visible after Experimental Plugins is 
     const source = { ...env, PAWS_HETZNER_ISSUE_VM };
     const expectInstalledWithoutKey = async (server: Bun.Server<undefined>) => {
       expect(await vmCatalogue(server)).toMatchObject({
-        pluginsEnabled: true,
         plugins: [
           vmProviders[0],
           vmProviders[1],

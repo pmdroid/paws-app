@@ -118,7 +118,7 @@ export function createExperimentalSettings() {
           {
             id: "plugin-system",
             label: "Plugin system",
-            hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers are always available in Runner VMs.",
+            hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
             on: flags.pluginSystem === true,
             save: flag("pluginSystem", "Plugin system"),
           },

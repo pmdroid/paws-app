@@ -1,3 +1,5 @@
+import { fakeBoatAdapter } from "../fake-boat-plugin";
+import { createExeDevVmPlugin } from "../../src/plugins";
 import { eq } from "drizzle-orm";
 import { boatTokenPath, exeDevTokenPath } from "../../src/config";
 import { FakeClock } from "../../src/core";
@@ -71,10 +73,10 @@ export default {
       yield* reportIssueVmPhaseSteps(q, itemId, at);
     };
     const drivers = createIssueVmDrivers(db, undefined, {
-      exeDev,
+      exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
       now: () => now,
       onPhase,
-      boat: createFakeBoat(),
+      boatVmAdapter: fakeBoatAdapter(createFakeBoat()),
 
       bootstrap: async () => ({
         ...bootstrap,

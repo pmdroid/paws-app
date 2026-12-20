@@ -69,11 +69,6 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
 }
 
 export { createExeDevVmPlugin, exeDevVmDefinition } from "./builtins/exe-dev";
-export {
-  BOAT_PREPARE_COMMAND,
-  createBoatVmPlugin,
-  boatVmDefinition,
-  type BoatVmBootstrap,
-} from "./builtins/boat";
+export { createBoatVmPlugin, boatVmDefinition, type BoatVmBootstrap } from "./builtins/boat";
 
 export { createHetznerVmPlugin, hetznerVmDefinition } from "./builtins/hetzner";

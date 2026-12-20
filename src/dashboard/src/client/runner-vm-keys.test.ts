@@ -103,7 +103,6 @@ async function mount(
     }
     return Response.json({
       ...status,
-      pluginsEnabled: options?.enabled ?? true,
       plugins: [
         ...(options?.ids ?? (["exe-dev", "boat"] as const)).map((id) => ({
           id,
@@ -274,7 +273,7 @@ test("only the registered plugin cards render; operator credentials are not edit
 });
 
 test("an empty catalogue has no cloud controls and keeps network settings visible", async () => {
-  const { root, card } = await mount(none(), undefined, { enabled: false, ids: [] });
+  const { root, card } = await mount(none(), undefined, { ids: [] });
   expect(root.textContent).toContain("No VM provider plugins are available.");
   expect(root.querySelector('[data-vm-provider="boat"]')).toBeNull();
   expect(card("tailscale").querySelector("[data-connect-open]")).not.toBeNull();

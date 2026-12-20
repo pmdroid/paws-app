@@ -1,6 +1,5 @@
 import type { MemberVmSize } from "../config";
 import {
-  createExeDev,
   createExeDevBootstrap,
   isTailnetUrl,
   PINNED_MISE,
@@ -8,7 +7,6 @@ import {
   type ExeDevBootstrap,
   type InstallStatus,
   type StartInstallResult,
-  type ExeDevTokenReader,
   type VmProvider,
   type VmProviderId,
 } from "../provisioning";
@@ -21,7 +19,6 @@ export type MemberVmRunnerControl = {
 };
 
 export type MemberVmProvisioningSource = {
-  readToken: ExeDevTokenReader;
   installer: () => string | null;
   publicUrl: string | null;
   runnerUrl?: string | null;
@@ -30,7 +27,7 @@ export type MemberVmProvisioningSource = {
   latestRelease: () => Promise<string | null>;
   /** Reads the `tailscale-authkey` key. Absent or null: the VM joins no tailnet. */
   tailscaleAuthKey?: () => string | null;
-  exeDev?: VmProvider;
+  exeDev: VmProvider;
   providers?: readonly VmProvider[];
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
@@ -47,9 +44,8 @@ export type MemberVmProvisioningSource = {
 export function createMemberVmProvisioning(
   source: MemberVmProvisioningSource,
 ): (provider: VmProviderId) => Promise<MemberVmProvisioning> {
-  const exeDev = source.exeDev ?? createExeDev({ readToken: source.readToken });
   return async (id) => {
-    const provider = providerFor([exeDev, ...(source.providers ?? [])], id);
+    const provider = providerFor([source.exeDev, ...(source.providers ?? [])], id);
     if (source.publicUrl === null)
       throw new Error("Create VM needs PAWS_PUBLIC_URL so the VM can reach this Paws.");
     const authKey = source.tailscaleAuthKey ?? (() => null);

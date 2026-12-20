@@ -621,7 +621,6 @@ async function mountSections(
     if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        pluginsEnabled: true,
         plugins: [{ id: "exe-dev", canPlace: true, status: { set: options.providerSet ?? false } }],
       });
     if (path === "/api/vm-hosts")

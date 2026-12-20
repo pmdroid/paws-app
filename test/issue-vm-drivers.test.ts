@@ -1,3 +1,4 @@
+import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +67,7 @@ function boatSubject(store: Db): Subject {
   const ids = new Map<string, string>();
   const boat = createFakeBoat({ now: clock.now, lookup: (name) => ids.get(name) ?? null });
   const vms = createBoatIssueVms({
-    boat,
+    adapter: fakeBoatAdapter(boat),
     bootstrap: createFakeBootstrap(),
     queue: createStartQueue({ startsPerMinute: 10, clock }),
     readToken: () => "boat_fake-key",

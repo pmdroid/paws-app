@@ -132,7 +132,7 @@ test("an admin sees every switch with its stored value and each sends its own PU
   });
 });
 
-test("legacy provider controls are absent and plugin shutdown explains cleanup", async () => {
+test("old provider controls are absent and experimental shutdown leaves VM cleanup running", async () => {
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "standalone-vms")).toBeNull();

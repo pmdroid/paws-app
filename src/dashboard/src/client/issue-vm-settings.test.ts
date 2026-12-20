@@ -110,7 +110,6 @@ beforeEach(() => {
     }
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        pluginsEnabled: true,
         plugins: [
           { id: "exe-dev", label: "exe.dev", canPlace: true, status: { set: providerKeySet } },
           { id: "boat", label: "boat", canPlace: true, status: { set: providerKeySet } },

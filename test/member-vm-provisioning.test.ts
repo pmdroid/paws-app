@@ -34,7 +34,6 @@ function source(overrides: Partial<MemberVmProvisioningSource> = {}) {
     },
   };
   const value: MemberVmProvisioningSource = {
-    readToken: () => null,
     installer: () => INSTALLER,
     publicUrl: "https://paws.example.invalid",
     runnerControl: async () => control,
