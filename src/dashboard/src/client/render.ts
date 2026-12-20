@@ -72,13 +72,20 @@ import {
 } from "./closeout";
 import { renderRuleResults } from "./rules";
 import { ciWaitLine } from "./closeout-activity";
+import { issueViewChecks } from "./issue-view-checks";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { resultsSection } from "./results";
 import { ciMinutes, failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
 import { reviewFindingsSection } from "./review-findings";
-import { evidenceSlot, renderEvidenceGallery, renderEvidencePage } from "./evidence";
+import {
+  evidencePageHref,
+  evidenceSlot,
+  renderEvidenceGallery,
+  renderEvidencePage,
+  runEvidence,
+} from "./evidence";
 import { PAGES } from "./navigation";
 import { renderMergeQueue } from "./merge-queue";
 import { renderPushOutages } from "./push-outage";
@@ -163,6 +170,7 @@ export function render(model: RenderModel): Rendered {
                               model.issue!,
                               model.closeout ?? emptyCloseoutView(),
                               model.engineUrl,
+                              model.issueViewMode,
                             )
                           : model.phase !== "loading" && model.issues && route.view === "issues"
                             ? viewIssues(model.issues, route.id, model.mergeQueue)
@@ -366,6 +374,7 @@ function issuePage(
   snapshot: IssueDetailResponse,
   closeout: CloseoutView,
   engineUrl: string | null,
+  mode?: RenderModel["issueViewMode"],
 ): string {
   const item = snapshot.issue;
   const activeCheck =
@@ -449,6 +458,80 @@ function issuePage(
       : openQuestion || waitingReview
         ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Waiting for your input</strong><p>${esc(plainTask(openQuestion?.title ?? now.reason))}</p><a href="${action}">Review request</a></div></aside>`
         : "";
+  if (mode) {
+    const detailed = mode === "detailed";
+    const section = verdict
+      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
+      : "";
+    const titleLink = item.pr && safeHref(item.pr.url);
+    const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
+    const needsPerson = asked.length > 0 || waitingReview;
+    const notice = needsPerson
+      ? ""
+      : closeoutBlocked
+        ? blocking
+        : ciWait
+          ? waitingCiPanel(ciWait, snapshot.generatedAt)
+          : failedCi.length && ciRound
+            ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
+            : current === now.reason || !now.reason
+              ? ""
+              : `<p class="issue-meta issue-mode-next">${esc(now.reason)}</p>`;
+    const asks = asked.length
+      ? `<section id="issue-questions" aria-label="Decisions needed">${asked
+          .map((question) =>
+            question.linkAsk
+              ? linkAskCard(question)
+              : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
+          )
+          .join("")}</section>`
+      : "";
+    const evidence = run ? runEvidence(snapshot, run.id) : [];
+    const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
+    const recent = latest.length
+      ? `<section class="issue-line-section issue-mode-recent" aria-label="Recent activity"><h2>Recent activity</h2>${latest
+          .map(([at, label]) => detailLine(`${timelineTime(at)}<span>${esc(label)}</span>`))
+          .join("")}</section>`
+      : "";
+    const direct =
+      detailed && (evidence.length || transcriptHref)
+        ? `<div class="row wrap issue-mode-links">${evidence
+            .map(
+              (entry) =>
+                `<a href="${esc(evidencePageHref(entry.id))}">${esc(entry.displayName)}</a>`,
+            )
+            .join(
+              "",
+            )}${transcriptHref ? `<a href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>` : ""}</div>`
+        : "";
+    return `${pageHeading("issues")}<article class="issue-page issue-page-focused" data-issue-view="${mode}">
+      <div class="issue-document issue-mode-document">
+        <header class="issue-heading"><div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${issueActions(item, linear)}</div>
+        <h1 class="issue-title">${esc(item.title)}</h1>
+        <div class="row wrap issue-mode-status">${detailGlyph(item.state)}<strong>${esc(current)}</strong>${titleLink ? `<a href="${esc(titleLink)}" target="_blank" rel="noopener noreferrer">PR #${item.pr!.number}</a>` : ""}
+        <button type="button" class="closeout-chip" data-action="issue-mode" data-mode="${detailed ? "simple" : "detailed"}">${detailed ? "Simple view" : "Detailed view"}</button></div></header>
+        <nav aria-label="Issue stages" class="issue-mode-stages row wrap">
+          ${(["Implementation", "Verification", "Merge"] as const)
+            .map((name, index) => {
+              const active = ["queued", "implementing", "fixing"].includes(now.step)
+                ? 0
+                : ["checking", "review"].includes(now.step)
+                  ? 1
+                  : 2;
+              return `<span${active === index ? ' aria-current="step"' : ""}>${index < active ? "✓ " : ""}${name}</span>`;
+            })
+            .join("")}</nav>
+        ${notice}${asks}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
+        <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
+        ${section}${detailed ? agentChecksSection(snapshot) : ""}
+        ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
+        ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
+        ${recent}${direct}
+        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
+        ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
+      </div></article>`;
+  }
   const closeoutHtml = closeoutSection(
     snapshot,
     item,

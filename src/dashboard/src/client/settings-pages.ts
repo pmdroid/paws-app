@@ -1,12 +1,19 @@
+import { renderIssueViewPreference } from "./issue-view-preference";
 import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Manage your sign-in and public GitHub credit.",
+    description: "Manage your sign-in, display preferences and public GitHub credit.",
 
-    sections: ["Linear account", "Sign out", "Linear updates", "GitHub credit"],
+    sections: [
+      "Issue detail view",
+      "Linear account",
+      "Sign out",
+      "Linear updates",
+      "GitHub credit",
+    ],
   },
   {
     id: "agent-accounts",
@@ -340,5 +347,7 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
   if (page === "overview")
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
+  if (page === "account")
+    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p>${renderIssueViewPreference()}</div>`;
   return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
 }
