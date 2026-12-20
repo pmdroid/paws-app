@@ -31,6 +31,22 @@ Set these environment variables on the Paws process before starting it. Values m
 
 For boat, set CPU and memory together or leave both unset. boat accepts these CPU and memory pairs in GB: 2/4, 4/8, 8/16 and 16/32. The variables apply to new VMs created through Create VM.
 
+## Run a real exe.dev plugin smoke test locally
+
+The ordinary adapter tests are offline. To exercise the **real exe.dev VM lifecycle** from a checkout, run:
+
+```sh
+bun --no-env-file scripts/verify-vm-provider-live.ts  # dry run: no provider requests
+PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
+  bun --no-env-file scripts/verify-vm-provider-live.ts --live --pool paws-smoke-local
+```
+
+Before the live command, use a separate test-only exe.dev account/team and an active dedicated [Work or Enterprise pool](https://exe.dev/docs/pools) whose name starts with `paws-smoke-` and whose provider VM limit is set to one (`--max-vms=1`). Configure your provider-side budget and plan limits first. The script requires the named pool, but cannot verify or enforce billing limits. Pools can accrue charges when empty; the smoke does not create or delete the pool. Do not use a production or shared team, and do not let another process create or rename VMs in the test team during this run. Supply a test token in `PAWS_VM_SMOKE_EXE_DEV_TOKEN` through your shell or secret manager, never as a command argument or in a checkout; it needs `pool list`, `new`, `ls`, `ssh`, `pause`, `resume` and `rm`. Explicitly set `PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm`.
+
+The smoke creates only one small VM (1 vCPU, 2 GB RAM and 25 GB disk), without standalone mode. It runs a harmless command before and after pause/resume, then verifies deletion through exact-name status and team inventory. The main lifecycle has a five-minute deadline to begin cleanup; in-flight requests and cleanup can take additional time. An uncertain create is never retried. If the create response is lost, it requires both targeted status and authenticated team inventory to find the same unique name that was absent before create, then verifies deletion. It exits nonzero when cleanup cannot be verified. The provider CLI does not consistently report pool identity per VM, so reconciling a lost response relies on the dedicated team, pre-create absence check, and random name. If interrupted or told cleanup is unverified, keep the printed name and verify its deletion in the provider dashboard; this matters even if a create response never arrived. This test uses real provider resources and may cost money.
+
+This is a provider lifecycle test, not proof that a Paws runner installed, enrolled or executed a scheduled issue. It does not yet support Boat or Hetzner.
+
 ## boat
 
 [boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
