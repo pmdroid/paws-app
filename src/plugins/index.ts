@@ -3,7 +3,15 @@ import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 
-export { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "./api";
+export {
+  PLUGIN_API_VERSION,
+  definePlugin,
+  type PluginDefinition,
+  type VmRunnerBootstrap,
+  type VmLifecycleReporter,
+  type VmLifecycleStage,
+  type VmLifecycleFailureCode,
+} from "./api";
 
 const metadata = z.object({
   kind: z.enum(PLUGIN_KINDS),
@@ -59,3 +67,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
     },
   });
 }
+
+export { createExeDevVmPlugin, exeDevVmDefinition } from "./builtins/exe-dev";
+export { createBoatVmPlugin, boatVmDefinition } from "./builtins/boat";
+
+export { createHetznerVmPlugin, hetznerVmDefinition } from "./builtins/hetzner";

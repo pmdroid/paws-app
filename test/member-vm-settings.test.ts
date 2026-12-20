@@ -7,7 +7,7 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const SEEDED =
-  '[vm_sizes]\nprovider = "boat"\noff_providers = ["instabox"]\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n';
+  '[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev"]\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n';
 const url = "http://127.0.0.1:8787/api/settings/vm-sizes";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -32,7 +32,7 @@ async function instance() {
 
 test("GET lists the providers turned off, without the retired provider or legacy sizing", async () => {
   const { read } = await instance();
-  expect(await read()).toEqual({ offProviders: ["instabox"] });
+  expect(await read()).toEqual({ offProviders: ["exe-dev"] });
 });
 
 test("PUT is refused and leaves the stored section as it was", async () => {
@@ -42,7 +42,7 @@ test("PUT is refused and leaves the stored section as it was", async () => {
     const request = new Request(url, {
       method,
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-      body: JSON.stringify({ offProviders: ["instabox", "boat"] }),
+      body: JSON.stringify({ offProviders: ["exe-dev", "boat"] }),
     });
     expect((await handleMemberVmSettingsRequest(request, options))!.status).toBe(405);
   }

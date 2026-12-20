@@ -1862,22 +1862,15 @@ async function verifyDashboard() {
           fact("key", "boat answered 401", "error"),
         ]),
       },
-      instabox: { set: false, off: false, vms: [], check: null },
       tailscale: {
         set: true,
         check: checked("working", "runner-1 joined.", [fact("join", "runner-1 joined at 09:12")]),
       },
       nextCheckAt: Date.now() + 3_600_000,
     };
-    const instabox = checked(
-      "limited",
-      "InstaBox accepted the key, but its plan allows only one size.",
-      [
-        fact("key", "InstaBox accepted the key"),
-        fact("sizes", "Only 2 vCPU / 4096 MiB", "warn"),
-        fact("vms", "0 machines, 0 not running"),
-      ],
-    );
+    const restoredBoat = checked("working", "boat accepted the key.", [
+      fact("key", "boat accepted the key"),
+    ]);
     await admin.route("**/api/settings/vm-providers**", async (route) => {
       const body = route.request().postDataJSON();
       if (route.request().url().endsWith("/check"))
@@ -1898,8 +1891,13 @@ async function verifyDashboard() {
       await route.fulfill({ json: providers });
     });
     await admin.route("**/api/settings/runner-vm-keys*", async (route) => {
-      providers = { ...providers, instabox: { set: true, off: false, vms: [], check: instabox } };
-      await route.fulfill({ json: { check: instabox } });
+      if (route.request().method() === "DELETE") {
+        providers = { ...providers, boat: { set: false, off: false, vms: [], check: null } };
+        await route.fulfill({ json: {} });
+        return;
+      }
+      providers = { ...providers, boat: { set: true, off: false, vms: [], check: restoredBoat } };
+      await route.fulfill({ json: { check: restoredBoat } });
     });
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
     await visit(admin, width, "runner-vms", "/dashboard/workspace/runner-vms", "Runner VMs");
@@ -1925,10 +1923,12 @@ async function verifyDashboard() {
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
       "○Off",
     );
-    await admin.locator('[data-connect-open="instabox"]').click();
-    await admin.locator("#runner-vm-instabox").fill("ibx-synthetic");
-    await admin.locator('[data-runner-vm-key="instabox"] button[type="submit"]').click();
-    await expect(admin.locator("[data-connect-result]")).toContainText("only one size");
+    await admin.locator('[data-vm-provider="boat"] details > summary').click();
+    await admin.locator('[data-clear="boat"]').click();
+    await admin.locator('[data-connect-open="boat"]').click();
+    await admin.locator("#runner-vm-boat").fill("boat-synthetic");
+    await admin.locator('[data-runner-vm-key="boat"] button[type="submit"]').click();
+    await expect(admin.locator("[data-connect-result]")).toContainText("boat accepted the key.");
     await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)

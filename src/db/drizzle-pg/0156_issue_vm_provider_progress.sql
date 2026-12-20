@@ -1,0 +1,1 @@
+ALTER TABLE "issue_vm" ADD COLUMN "provider_progress" jsonb;

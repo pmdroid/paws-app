@@ -13,19 +13,18 @@ import {
 } from "../db";
 import {
   isBootstrapError,
+  ProvisioningError,
   type BoatProvider,
   type BootstrapClock,
   type ExeDev,
   type ExeDevBootstrap,
-  type InstaBox,
   type ProviderVm,
 } from "../provisioning";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
-import { createExeDevIssueVms } from "./exe-dev";
+import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
-import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { createStartQueue } from "./start-queue";
@@ -37,8 +36,9 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 export type CloudIssueVmDriverOptions = {
   store: Db;
   exeDev: ExeDev;
+  exeDevVmAdapter?: IssueExeDevVmAdapter;
   boat: BoatProvider;
-  instaBox: Omit<InstaBox, "listVms" | "listSizes">;
+  requireBoatInboundBeforeBootstrap?: boolean;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
@@ -161,6 +161,7 @@ export function createCloudIssueVmDrivers(
     mintToken,
     now,
     onPhase: options.onPhase,
+    reportProviderProgress: provider === "exe-dev" && options.exeDevVmAdapter !== undefined,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({
@@ -184,6 +185,7 @@ export function createCloudIssueVmDrivers(
       createExeDevIssueVms({
         ...vms("exe-dev"),
         exeDev: options.exeDev,
+        ...(options.exeDevVmAdapter ? { adapter: options.exeDevVmAdapter } : {}),
         loadBootstrap: () => options.bootstrap("exe-dev"),
         loadSettings: () =>
           store.run(function* (q) {
@@ -191,28 +193,23 @@ export function createCloudIssueVmDrivers(
             return issueVmSettings(configFromSections(sections).issueVm);
           }),
       }),
-      shared("exe-dev", (name) => options.exeDev.getVm(name)),
+      shared("exe-dev", async (name) => {
+        if (!options.exeDevVmAdapter) return options.exeDev.getVm(name);
+        const vm = await options.exeDevVmAdapter.inspect(name);
+        if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+        return { name, ...vm };
+      }),
     ),
     boat: checked(
       "boat",
       createBoatIssueVmDriver(
         createBoatIssueVms({
           boat: options.boat,
+          requireInboundBeforeBootstrap: options.requireBoatInboundBeforeBootstrap,
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
           ...vms("boat"),
         }),
         shared("boat", (name) => options.boat.getVm(name)),
-      ),
-    ),
-    instabox: checked(
-      "instabox",
-      createInstaBoxIssueVmDriver(
-        createInstaBoxIssueVms({
-          instaBox: options.instaBox,
-          bootstrap: lazyBootstrap(() => options.bootstrap("instabox")),
-          ...vms("instabox"),
-        }),
-        shared("instabox", (name) => options.instaBox.getVm(name)),
       ),
     ),
   };

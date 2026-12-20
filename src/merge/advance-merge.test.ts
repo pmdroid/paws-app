@@ -16,6 +16,7 @@ import {
   listOutbox,
   listRebaseReturns,
   recordPullReview,
+  reserveHootWrite,
 } from "../db";
 import {
   CLOSEOUT_RECHECK_DIGEST,
@@ -302,6 +303,87 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
       return undefined;
     };
     expect(await h.pass("ENG-1")).toEqual({ kind: "obsolete" });
+    expect(h.github.merged).toEqual([]);
+  });
+});
+
+describe("Hoot review-only merge policy", () => {
+  test("pending CI is not ready; green CI waits for a human and observes their merge", async () => {
+    const h = await start();
+    const item = await h.addItem("ENG-1");
+    const linear = (await getWorkItem(h.db, item.id))!.linearIssueId;
+    expect(await reserveHootWrite(h.db, linear, "synthetic-payload-digest")).toBe(true);
+    h.state.ci = pendingCi;
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+    h.state.ci = () => undefined;
+    const saved = await h.pass("ENG-1");
+    const receipt = {
+      pullNumber: 1,
+      url: "https://github.com/acme/app/pull/1",
+      head: item.accepted,
+    };
+    expect(saved).toMatchObject({
+      kind: "wait",
+      reason: "review",
+      queued: true,
+      head: item.accepted,
+      message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
+      manualReview: receipt,
+    });
+    if (saved.kind !== "wait") throw new Error("Expected the manual merge wait.");
+    const jobId = await enqueueJob(h.db, {
+      queue: JOB_KIND.merge,
+      payload: { itemId: item.id, head: item.accepted },
+      now: h.clock.now(),
+    });
+    const job = (await claimNextJob(h.db, { now: h.clock.now(), queues: [JOB_KIND.merge] }))!;
+    expect(job.id).toBe(jobId);
+    expect(await parkMerge(h.db, job, h.clock.now(), saved)).toBe("parked");
+    expect((await getJob(h.db, jobId))?.payload).toMatchObject({
+      mergeWait: { manualReview: receipt },
+    });
+    expect(h.github.merged).toEqual([]);
+    await h.addItem("ENG-2");
+    expect(await h.pass("ENG-2")).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.number)).toEqual([2]);
+    h.state.handMerged.set(1, "manual-pull-merge");
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+    expect((await getConfirmedRemoteMerge(h.db, "ENG-1"))?.mergeSha).toBe("manual-pull-merge");
+  });
+
+  test("a Paws-generated split part inherits review-only and does not squash", async () => {
+    const h = await start();
+    await h.addItem("ENG-1");
+    const child = await h.addItem("ENG-2");
+    const parent = (await getWorkItem(h.db, "ENG-1"))!;
+    const part = (await getWorkItem(h.db, "ENG-2"))!;
+    await reserveHootWrite(h.db, parent.linearIssueId, "synthetic-parent");
+    await h.db.transaction(function* (q) {
+      yield* q.exec(
+        q.orm.insert(q.t.issueSplit).values({
+          id: "split",
+          itemId: parent.id,
+          parentIssueId: parent.linearIssueId,
+          parentIdentifier: parent.linearIdentifier,
+          drafts: [],
+          status: "filed",
+          createdAt: h.clock.now(),
+        }),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.issueSplitPart).values({
+          issueId: part.linearIssueId,
+          splitId: "split",
+          identifier: part.linearIdentifier,
+          position: 0,
+        }),
+      );
+    });
+    expect(await h.pass("ENG-2")).toMatchObject({
+      kind: "wait",
+      reason: "review",
+      head: child.accepted,
+    });
     expect(h.github.merged).toEqual([]);
   });
 });

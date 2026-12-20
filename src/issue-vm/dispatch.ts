@@ -7,7 +7,6 @@ import {
   hasLiveIssueVm,
   issueVmBuild,
   ISSUE_VM_KEEP_ITEM_STATES,
-  listIssueVmOversizeSteps,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
@@ -110,10 +109,6 @@ function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
   return `Waiting for an issue VM: ${whose} already has ${refusal.inUse} of ${refusal.limit}`;
 }
 
-function sameSize(a: Omit<IssueVmSpec, "packages">, b: IssueVmSpec) {
-  return a.vcpus === b.vcpus && a.memoryGb === b.memoryGb && a.diskGb === b.diskGb;
-}
-
 function* availableProvidersSteps(
   q: Q,
   workspaceId: string,
@@ -175,7 +170,6 @@ function* chosenProviderSteps(
   const boatSizes = ISSUE_VM_CATALOG.sizes.boat;
   const exeDevFits = exeDev && smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec) !== undefined;
   const boat = cloudProviders.includes("boat");
-  const instabox = cloudProviders.includes("instabox");
   const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
   const { workspaceId, now } = input;
   const write = input.create !== false;
@@ -191,7 +185,6 @@ function* chosenProviderSteps(
     !exeDevFits &&
     !boatFits &&
     fittingHosts.length === 0 &&
-    !instabox &&
     configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
     (exeDev || boat || configuredHosts.length > 0)
   ) {
@@ -227,22 +220,6 @@ function* chosenProviderSteps(
     return { provider: "exe-dev", hostRunnerId: null };
   if (boat && (repository === undefined || boatFits))
     return { provider: "boat", hostRunnerId: null };
-  if (instabox) {
-    const [held] =
-      typeof repository !== "string"
-        ? []
-        : yield* listIssueVmOversizeSteps(q, workspaceId, repository);
-    if (held && sameSize(held, spec))
-      return { wait: new IssueVmTooLargeError(spec, held.largest).message };
-    if (
-      fittingHosts.length === 0 ||
-      latest?.provider !== "instabox" ||
-      latest.state !== "deleted" ||
-      !latest.failure?.includes("is larger than any available issue VM") ||
-      !sameSize(latest.spec ?? DEFAULT_ISSUE_VM, spec)
-    )
-      return { provider: "instabox", hostRunnerId: null };
-  }
   return hostWait === null
     ? null
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };

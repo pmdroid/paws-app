@@ -17,6 +17,7 @@ const WORKSPACE_PAGE_IDS = [
   "runner-vms",
   "brief",
   "integrations",
+  "webhooks",
   "performance",
   "members",
   "audit",

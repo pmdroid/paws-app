@@ -1,7 +1,9 @@
-import { isProvisioningError, type ExeDev } from "../provisioning";
+import { isProvisioningError } from "../provisioning";
 import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
 
-export function exeDevKeyCheck(exeDev: Pick<ExeDev, "listVms">): VmProviderKeyCheck {
+export function exeDevKeyCheck(exeDev: {
+  listVms(): Promise<readonly { status: string }[]>;
+}): VmProviderKeyCheck {
   return async () => {
     try {
       const vms = await exeDev.listVms();

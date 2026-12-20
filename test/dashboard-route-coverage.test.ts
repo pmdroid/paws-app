@@ -29,6 +29,11 @@ const head = (pattern: string) => pattern.split("/")[1] ?? "";
 describe("dashboard route coverage", () => {
   test("every route the source names maps to an entry", () => {
     const unmapped = sourceRoutes(ROOT)
+      // Paws validates this destination, but only Hoot serves the callback.
+      .filter(
+        ({ file, path }) =>
+          file !== "src/server/hoot-integration.ts" || path !== "/auth/paws/callback",
+      )
       .filter(
         (route) =>
           !http.some(

@@ -23,6 +23,7 @@ export interface CloseoutView {
   attempt: Record<string, number>;
   /** Rows the reader opened or closed, by `checkKey`. Missing means the default. */
   open: Record<string, boolean>;
+  issueCheck?: Record<string, string>;
   /** Rows whose output wraps long lines, by `checkKey`. */
   wrap: Record<string, boolean>;
   expandedTail?: Record<string, boolean>;
@@ -249,6 +250,7 @@ export function checkBody(
   check: StatusCheck,
   view: CloseoutView,
   engineUrl: string | null,
+  inline = false,
 ): string {
   if (check.state === "pending")
     return `<p class="issue-meta">${esc(check.detail || "Pending")}</p>`;
@@ -307,7 +309,11 @@ export function checkBody(
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
   const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
   const command = check.kind === "review" ? "closeout review --independent" : check.command;
-  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary><div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}${tailOnly}${truncated}</div>${tools}${findings}</details>${failed}`;
+  const terminal = `<div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}</div>`;
+  const renderedLog = inline
+    ? terminal
+    : `<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary>${terminal}${tailOnly}${truncated}</details>`;
+  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}${renderedLog}${inline ? tailOnly + truncated : ""}${tools}${findings}${failed}`;
 }
 
 const FAILED_TESTS_SHOWN = 20;

@@ -1,16 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  createBoatIssueVms,
-  createExeDevIssueVms,
-  createInstaBoxIssueVms,
-  createStartQueue,
-} from "../src/issue-vm";
-import {
-  createFakeBoat,
-  createFakeBootstrap,
-  createFakeExeDev,
-  createFakeInstaBox,
-} from "../src/provisioning";
+import { createBoatIssueVms, createExeDevIssueVms, createStartQueue } from "../src/issue-vm";
+import { createFakeBoat, createFakeBootstrap, createFakeExeDev } from "../src/provisioning";
 
 const SIZE = { cpu: 4, memoryGb: 8 };
 const APT = /apt-get/;
@@ -73,25 +63,6 @@ const adapters: Record<string, () => Adapter> = {
     return {
       create: (input) => vms.create(input),
       commands: () => boat.calls.flatMap((call) => (call.command ? [call.command] : [])),
-    };
-  },
-  InstaBox: () => {
-    const time = clock();
-    const instaBox = createFakeInstaBox({ now: time.now });
-    const vms = createInstaBoxIssueVms({
-      instaBox,
-      bootstrap: createFakeBootstrap(),
-      queue: createStartQueue({ startsPerMinute: 10, clock: time }),
-      readToken: () => "ibk_fake-key",
-      remember: () => {},
-      clock: time,
-    });
-    return {
-      create: (input) => vms.create(input),
-      commands: () =>
-        instaBox.calls.flatMap((call) =>
-          call.operation === "execVm" && "command" in call ? [String(call.command)] : [],
-        ),
     };
   },
 };

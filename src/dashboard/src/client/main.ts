@@ -23,6 +23,7 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
+import { readIssueViewMode } from "./issue-view-preference";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
@@ -129,6 +130,7 @@ let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 let currentIssueId: string | undefined;
+let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
@@ -317,6 +319,8 @@ function readerChanged(): void {
   if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};
+  closeout.issueCheck = {};
+  temporaryIssueView = null;
   logRequests.clear();
   closeout.filing = {};
   improvementCount.resetCount();
@@ -390,6 +394,14 @@ function followIssueRedirect(): boolean {
   return true;
 }
 
+function issueMode() {
+  const id = openIssue(currentRoute());
+  if (id !== null && parseCheckHash(location.hash)) return "detailed";
+  return id !== null && temporaryIssueView?.issue === id
+    ? temporaryIssueView.mode
+    : readIssueViewMode();
+}
+
 function schedule(): void {
   stopPolling?.();
   stopPolling = null;
@@ -398,12 +410,29 @@ function schedule(): void {
   // Stored evidence does not change, and a repaint would interrupt the video.
   if (route.view === "evidence") return;
   const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
+  const stopLiveIssue = openIssue(route)
+    ? livePoll(() => {
+        if (issueMode() !== "detailed" || !openDetail({ route: currentRoute(), issue: page.issue }))
+          return;
+        if (
+          !page.issue?.verdicts.some((entry) =>
+            attemptsOf(entry)
+              .at(-1)
+              ?.checks.some((check) => check.state === "running"),
+          )
+        )
+          return;
+        void reload();
+        loadOpenLogs(true);
+      }, 2000)
+    : null;
   const stopClock =
     openIssue(route) || route.view === "mergeQueue"
       ? livePoll(() => tickCloseoutTimes(document), 1000)
       : null;
   stopPolling = () => {
     stopReload();
+    stopLiveIssue?.();
     stopClock?.();
   };
 }
@@ -593,6 +622,7 @@ function paint(): void {
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
     closeout,
+    issueViewMode: issueMode(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -880,6 +910,17 @@ function onClick(event: MouseEvent): void {
   if (stopFromLinkAsk(event, reload)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
+  if (action === "issue-mode") {
+    const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
+    const issue = openIssue(currentRoute());
+    if (issue && (mode === "simple" || mode === "detailed")) {
+      temporaryIssueView = { issue, mode };
+      if (mode === "simple" && parseCheckHash(location.hash))
+        history.replaceState(history.state, "", location.pathname + location.search);
+      paint();
+    }
+    return;
+  }
   if (action === "refresh") {
     void reload();
     if (currentRoute().view === "runners") void runnerPage.value?.refresh();
@@ -945,6 +986,12 @@ function onClick(event: MouseEvent): void {
     closeout.open[rounds] = closeout.open[rounds] !== true;
     paint();
   }
+  if (action === "issue-check-select") {
+    if (closeoutChecks(itemId, attempt).some((check) => check.id === checkId)) {
+      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = checkId;
+      paint();
+    }
+  }
   if (action === "toggle-check") {
     const check = closeoutChecks(itemId, attempt).find((entry) => entry.id === checkId);
     if (check) closeout.open[key] = !isOpen(closeout, itemId, attempt, check);
@@ -992,11 +1039,11 @@ function onClick(event: MouseEvent): void {
   if (action === "download-output") void downloadOutput(itemId, attempt, checkId);
 }
 
-function loadOpenLogs(): boolean {
+function loadOpenLogs(refreshLive = false): boolean {
   if (openIssue(currentRoute()) === null) return false;
   let started = false;
   const rows = document.querySelectorAll<HTMLElement>(
-    '#page-content [data-action="toggle-check"][aria-expanded="true"]',
+    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][aria-pressed="true"]',
   );
   for (const row of rows) {
     const itemId = row.dataset.item ?? "";
@@ -1005,11 +1052,18 @@ function loadOpenLogs(): boolean {
     const check = closeoutChecks(itemId, attempt).find((entry) => entry.id === checkId);
     // Evidence rows show no output, and a pending check has none yet.
     if (!check || check.kind === "evidence" || check.state === "pending") continue;
-    const revision = checkLogRevision(check.state, page.issue?.generatedAt);
+    const direct = row.dataset.action === "issue-check-select";
+    const live = check.state === "running";
+    const revision =
+      direct && live
+        ? checkLogRevision(check.state, String(Math.floor(Date.now() / 2000)))
+        : checkLogRevision(check.state, page.issue?.generatedAt);
     const key = checkKey(itemId, attempt, checkId);
     const previous = closeout.logs?.[key];
+    if (direct && live && check.liveTail) continue;
+    if (direct && live && previous?.checkState.startsWith("running:") && !refreshLive) continue;
     if (previous?.checkState === revision || logRequests.has(key)) continue;
-    if (check.state === "running") {
+    if (check.state === "running" && !direct) {
       const log = document.getElementById(`${row.id}-log`);
       if (!(log instanceof HTMLDetailsElement) || !log.open) continue;
       if (!previous)
@@ -1021,7 +1075,7 @@ function loadOpenLogs(): boolean {
       attempt,
       checkId,
       revision,
-      previous?.status === "loaded" && previous.full,
+      previous?.status === "loaded" && previous.full && !(direct && live),
     );
     started ||= closeout.logs?.[key]?.status === "loading";
   }
@@ -1087,12 +1141,15 @@ async function fetchLog(
   const response = await fetch(path, {
     headers: { Accept: "application/json" },
     cache: "no-store",
+    signal: AbortSignal.timeout(full ? 30_000 : 8_000),
   });
   if (!(await signedIn(response))) return null;
   if (!response.ok) throw new Error(await errorText(response));
   const parsed = parseIssueCheckLogResponse(await response.json());
   if (!parsed.ok) throw new Error(parsed.error);
-  return reader === workspaceReader() ? parsed.response : null;
+  return reader === workspaceReader() && issue === openIssue(currentRoute())
+    ? parsed.response
+    : null;
 }
 
 /** Closeout attempts and checks are only in the open issue page's detail, not in the list. */
@@ -1135,6 +1192,7 @@ function openLinkedCheck(): boolean {
   linkedHash = hash;
   closeout.attempt[itemId] = attempt.number;
   closeout.open[checkKey(itemId, attempt.number, check.id)] = true;
+  (closeout.issueCheck ??= {})[`${itemId}\n${attempt.number}`] = check.id;
   if (check.kind === "rule") closeout.open[`section\nrules:${itemId}`] = true;
   paint();
   document

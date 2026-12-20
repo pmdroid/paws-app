@@ -184,6 +184,17 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export {
+  hootItemState,
+  hootReviewOnlySteps,
+  markHootSplitSteps,
+  reserveHootWrite,
+  replaceHootGrantSteps,
+  pruneHootStatesSteps,
+  putHootStateSteps,
+  readHootStateSteps,
+  takeHootStateSteps,
+} from "./hoot-issues";
 export * from "./runner-results";
 export * from "./agent-usage";
 export * from "./model-prices";
@@ -223,3 +234,5 @@ export * from "./task-tool-requester";
 export * from "./tool-grants";
 export * from "./run-bundles";
 export * from "./connection-reads";
+
+export * from "./workspace-webhooks";

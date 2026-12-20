@@ -17,6 +17,7 @@ export default [
   "skills",
   "db",
   "workspace",
+  "workspace-webhooks",
   "deployment",
   "dashboard-links",
   "notebook",
@@ -24,4 +25,5 @@ export default [
   "metrics",
   "alerts",
   "costs",
+  "webhook-body",
 ];

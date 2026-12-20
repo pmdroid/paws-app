@@ -1,3 +1,4 @@
+import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { assetPath, buildVersion, compiled } from "./assets";
@@ -37,19 +38,21 @@ import {
   boatKeyCheck,
   createVmProviderChecks,
   exeDevKeyCheck,
-  instaBoxKeyCheck,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import {
   createBoat,
   createExeDev,
-  createInstaBox,
+  isProvisioningError,
+  ProvisioningError,
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
   type ExeDevBootstrap,
+  type VmProvider,
+  type BoatProvider,
 } from "./provisioning";
 import {
   envelopeSubkey,
@@ -407,7 +410,7 @@ import {
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
-import { startServer } from "./server";
+import { createHootIntegration, loadHootIntegration, startServer } from "./server";
 import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import {
   createLocalRetroArtifactObjects,
@@ -600,9 +603,6 @@ export type StartOptions = {
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
 
-// Only the host composition root can choose which built-ins ship with Paws.
-const BUILT_IN_PLUGIN_INSTALLATIONS: readonly PluginInstallation[] = [];
-
 const LOOPBACK = "127.0.0.1";
 const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
@@ -664,6 +664,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
+  const hootConfig = loadHootIntegration(envSource);
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -825,8 +826,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // plugin module, compile schemas, or inspect installations unless explicitly enabled.
   const plugins = await Promise.try(async () => {
     if (!experimentalSettings(paths.home).pluginSystem) return null;
-    const { createPluginRegistry } = await import("./plugins");
-    return createPluginRegistry(options?.pluginInstallations ?? BUILT_IN_PLUGIN_INSTALLATIONS);
+    const pluginModule = await import("./plugins");
+    // Only the host composition root chooses the preinstalled modules.
+    const registry = pluginModule.createPluginRegistry(
+      options?.pluginInstallations ?? [
+        { definition: pluginModule.exeDevVmDefinition },
+        { definition: pluginModule.boatVmDefinition },
+        { definition: pluginModule.hetznerVmDefinition },
+      ],
+    );
+    return {
+      ...registry,
+      createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
+      createBoatVmPlugin: pluginModule.createBoatVmPlugin,
+    };
   }).catch(async (error: unknown) => {
     savedSettings.release();
     try {
@@ -1626,23 +1639,57 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
-  const memberVmInstaBox = createInstaBox({
-    readToken: () => readVmProviderToken(paths.home, "instabox"),
-    lookup: providerVmId,
-  });
+  const boatAdapter = plugins?.resolveInstalled("vm-provider", "boat")
+    ? plugins.createBoatVmPlugin(
+        memberVmBoat,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
+  const boatProvider: BoatProvider = boatAdapter
+    ? {
+        id: "boat",
+        createVm: (name, size, request) =>
+          boatAdapter.create(
+            name,
+            { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
+            request?.key ?? name,
+          ),
+        async getVm(name) {
+          const vm = await boatAdapter.inspect(name);
+          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+          return vm;
+        },
+        deleteVm: boatAdapter.delete,
+        execVm: (name, command, execOptions) =>
+          execOptions?.timeoutMs === undefined
+            ? memberVmBoat.execVm(name, command)
+            : boatAdapter.exec(name, command, { timeoutMs: execOptions.timeoutMs }),
+        stopVm: boatAdapter.sleep,
+        resumeVm: boatAdapter.wake,
+        closeInbound: boatAdapter.closeInbound,
+        verifyInbound: boatAdapter.verifyInbound,
+      }
+    : memberVmBoat;
+  const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
+  const exeDevVmAdapter = plugins?.resolveInstalled("vm-provider", "exe-dev")
+    ? plugins.createExeDevVmPlugin(
+        issueVmExeDev,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
     checks: {
-      "exe-dev": exeDevKeyCheck(options?.memberVm?.exeDev ?? memberVmExeDev),
-      boat: boatKeyCheck(memberVmBoat),
-      instabox: instaBoxKeyCheck(memberVmInstaBox),
+      "exe-dev": exeDevKeyCheck(exeDevVmAdapter ?? issueVmExeDev),
+      boat: boatKeyCheck(boatAdapter ?? memberVmBoat),
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
-    boat: memberVmBoat,
-    instaBox: memberVmInstaBox,
+    exeDev: issueVmExeDev,
+    ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
+    boat: boatProvider,
+    requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
@@ -1657,14 +1704,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
+  // Member VM pools still use the exe.dev client. Only the lifecycle operations
+  // follow the installed adapter, without changing their settings or bootstrap.
+  const exeDevMemberProvider: VmProvider = exeDevVmAdapter
+    ? {
+        ...issueVmExeDev,
+        createVm: (name, size, request) =>
+          exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
+        deleteVm: exeDevVmAdapter.delete,
+      }
+    : issueVmExeDev;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
-    providers: [memberVmBoat, memberVmInstaBox],
-    ...(options?.memberVm
-      ? { exeDev: options.memberVm.exeDev, bootstrap: options.memberVm.bootstrap }
-      : {}),
+    providers: [boatProvider],
+    requireInboundBeforeBootstrap: boatAdapter ? new Set<VmProvider["id"]>(["boat"]) : undefined,
+    exeDev: exeDevMemberProvider,
+    ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -1986,6 +2043,54 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   try {
     server = startServer({
       healthOnly: !components.web,
+      ...(hootConfig
+        ? {
+            hootIntegration: createHootIntegration({
+              config: hootConfig,
+              tracker: linear.hootIssues,
+              store,
+              secretsDir: paths.secretsDir,
+              enabled: async () => !!workspace && !linearReconnect && !(await linearRevoked()),
+              member: async (scope, principal, signal) => {
+                if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
+                  return null;
+                const current = await workspace.access;
+                if (current.organizationId !== scope.organizationId) return null;
+                const load = () =>
+                  store.run(function* (q) {
+                    const row = yield* getWorkspaceSteps(q, principal.workspaceId);
+                    return row?.organizationId === scope.organizationId
+                      ? yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId)
+                      : null;
+                  });
+                const member = await load();
+                if (
+                  !member ||
+                  !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate")
+                    .allowed
+                )
+                  return null;
+                const identity = await linear.memberships.member(
+                  scope.organizationId,
+                  member.linearUserId,
+                  signal,
+                );
+                const latest = await load();
+                return latest?.linearUserId === member.linearUserId &&
+                  canAct(
+                    { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
+                    "delegate",
+                  ).allowed
+                  ? {
+                      workspaceId: latest.workspaceId,
+                      userId: latest.userId,
+                      linearUserId: latest.linearUserId,
+                    }
+                  : null;
+              },
+            }),
+          }
+        : {}),
       role: runtime.role,
       storageUsage,
       telemetry,
@@ -2339,6 +2444,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return value;
     },
     async prepare(created) {
+      created.outbox.setTargetHandler(
+        "webhook",
+        workspaceWebhookDeliverer({ store, secretsDir: paths.secretsDir }),
+      );
       // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(
         JOB_KIND.runnerTurn,
@@ -2413,7 +2522,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
       });
       registerMemberVmDeleteJob(created.jobs, {
-        providers: [options?.memberVm?.exeDev ?? memberVmExeDev, memberVmBoat, memberVmInstaBox],
+        providers: [exeDevMemberProvider, boatProvider],
         stopTask: async (itemId) => {
           if (orchestrator === null) throw new Error("Paws is still starting. Retry the delete.");
           await submitCommand(store, orchestrator.bus, {

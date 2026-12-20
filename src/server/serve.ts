@@ -1,3 +1,5 @@
+import { routeHootIntegration } from "./hoot-integration";
+import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
 import {
   COST_EXPORT_RUN_PATH,
   costExportPath,
@@ -40,6 +42,7 @@ import {
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
+  pawsPaths,
 } from "../config";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
@@ -310,6 +313,7 @@ export type ServerOptions = {
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
+  hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
@@ -420,6 +424,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
         current?.timeout(received, 0);
       const operation = (async () =>
+        (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
           health,
@@ -701,6 +706,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { error: "Workspace administration and a valid CSRF token are required." },
           { status: 403 },
         );
+      }
+      if (path === WORKSPACE_WEBHOOKS_PATH || path.startsWith(WORKSPACE_WEBHOOKS_PATH + "/")) {
+        const runtime = loadRuntime(secrets.statusEnv ?? process.env);
+        return manageWorkspaceWebhooks(request, {
+          store,
+          principal: access.principal,
+          secretsDir: pawsPaths(runtime.env.home).secretsDir,
+        });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
         const env = secrets.statusEnv ?? process.env;

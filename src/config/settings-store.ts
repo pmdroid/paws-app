@@ -162,7 +162,7 @@ export function knownConfigSection(section: string): boolean {
     /^(github_access|merge|queue|findings|agents|member_vm|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|splits|planning|experimental|linear_session)$/.test(
       section,
     ) ||
-    /^vm_sizes\.(exe-dev|boat|instabox)$/.test(section) ||
+    /^vm_sizes\.(exe-dev|boat)$/.test(section) ||
     /^(merge|checkout|skills|brief|time_limits)\./.test(section) ||
     /^agents\.(allowed|defaults|projects|presets)(\.|$)/.test(section)
   );

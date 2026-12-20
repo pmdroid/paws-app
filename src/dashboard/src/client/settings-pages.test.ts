@@ -172,9 +172,8 @@ test("a member can open Repositories and lands on Your account for admin pages",
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(account.name);
-    expect(doc.querySelector(".settings-body")?.innerHTML).toBe(
-      `<p class="sub">${account.description}</p>`,
-    );
+    expect(doc.querySelector(".settings-body > p")?.textContent).toBe(account.description);
+    expect(doc.querySelector("#issue-view-mode")).not.toBeNull();
   }
   const route = { view: "workspace", page: "merging" } as const;
   expect(render({ route, phase: "ready", error: null, engineUrl: ENGINE }).title).toBe(

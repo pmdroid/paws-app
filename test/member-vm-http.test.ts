@@ -138,7 +138,7 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
   let available = true;
   let provider: VmProviderId | undefined = options.choose ? undefined : "exe-dev";
   let off: VmProviderId[] = [];
-  let keys: VmProviderId[] = ["exe-dev", "boat", "instabox"];
+  let keys: VmProviderId[] = ["exe-dev", "boat"];
   const source = {
     store: db,
     keySaved: (id: VmProviderId) => keys.includes(id),
@@ -297,7 +297,7 @@ describe("member VM routes", () => {
     expect((await f.create(f.member)).status).toBe(200);
     const row = (await findMemberVm(f.db, f.member))!;
     expect(row.provider).toBe("boat");
-    f.setProvider("instabox");
+    f.setProvider("exe-dev");
     expect((await f.call(f.member, "GET")).status).toBe(200);
     expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
   });
@@ -641,7 +641,7 @@ describe("member VM routes", () => {
 describe("member VM provider choice", () => {
   test("exe.dev turned off and boat working: Create VM goes to boat", async () => {
     const f = await fixture({ choose: true });
-    f.setOff(["exe-dev", "instabox"]);
+    f.setOff(["exe-dev"]);
     await f.check("boat", "working");
     expect((await f.create(f.member)).status).toBe(200);
     expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");

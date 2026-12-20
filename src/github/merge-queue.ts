@@ -365,6 +365,7 @@ export type GitHubQueueMergeInput = {
     set(branch: string, found: boolean): void;
   };
   isCancelled?: () => Promise<boolean>;
+  beforeEnqueue?: () => Promise<void>;
   now?: () => Date;
   signal?: AbortSignal;
 };
@@ -458,6 +459,8 @@ export async function githubQueueMerge(
       return { outcome: "unreadable", message: readiness.message };
     return { outcome: readiness.outcome, message: readiness.message };
   }
+  if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
+  await input.beforeEnqueue?.();
   if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
   const queued = await enqueuePullRequest({
     ...base,

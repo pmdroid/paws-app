@@ -3132,3 +3132,57 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     flex-direction: column;
   }
 }
+
+.issue-page.issue-page-focused {
+  display: block;
+}
+.issue-mode-document {
+  max-width: 1040px;
+  margin-inline: auto;
+}
+.issue-mode-status,
+.issue-mode-next {
+  margin-block: var(--s-2);
+}
+.issue-mode-stages {
+  gap: var(--s-4);
+  border-block: 1px solid var(--g3);
+  padding-block: var(--s-2);
+  color: var(--g7);
+}
+.issue-mode-stages [aria-current="step"] {
+  color: var(--g9);
+  font-weight: 600;
+}
+.issue-line.issue-mode-check-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  gap: var(--s-2);
+  border-top: 1px solid var(--g3);
+  padding-block: var(--s-2);
+}
+.issue-mode-check-row > button {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  white-space: nowrap;
+}
+.issue-mode-recent > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.issue-mode-recent time {
+  white-space: nowrap;
+}
+.issue-mode-output {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  margin-block: var(--s-2);
+}
+.issue-mode-links a {
+  color: var(--accent);
+  text-decoration: underline;
+}

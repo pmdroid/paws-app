@@ -5,6 +5,7 @@ export default [
   "db",
   "intake",
   "journal",
+  "plugins",
   "provisioning",
   "repository-config",
   "settings",

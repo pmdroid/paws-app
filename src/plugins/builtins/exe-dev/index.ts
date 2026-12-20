@@ -1,0 +1,118 @@
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type ProviderVmRef,
+  type ProviderVmState,
+  type VmAdapter,
+  type VmCreateSpec,
+  type VmExecResult,
+  type VmLifecycleReporter,
+  type VmRunnerBootstrap,
+} from "../../api";
+
+/** The existing exe.dev client fits this narrow transport port. */
+type ExeDevTransport = {
+  createVm(
+    name: string,
+    size: Omit<VmCreateSpec, "runnerImage">,
+    request: { key: string; image?: string },
+  ): Promise<ProviderVmRef>;
+  getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing">; status: string }>;
+  listVms(): Promise<readonly { status: string }[]>;
+  deleteVm(name: string): Promise<"deleted" | "missing">;
+  pauseVm(name: string): Promise<void>;
+  resumeVm(name: string): Promise<void>;
+  execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
+};
+
+export const exeDevVmDefinition = definePlugin({
+  kind: "vm-provider",
+  name: "exe-dev",
+  apiVersion: PLUGIN_API_VERSION,
+  implementationVersion: "0.1.0",
+  needs: [],
+  configSchema: {
+    type: "object",
+    properties: {
+      exe_dev_image: { type: "boolean", default: false, title: "Runner image" },
+      exe_dev_standalone: { type: "boolean", default: false, title: "Standalone VMs" },
+    },
+    additionalProperties: false,
+  },
+});
+
+export function createExeDevVmPlugin(
+  client: ExeDevTransport,
+  isMissing: (error: unknown) => boolean,
+) {
+  async function inspect(name: string) {
+    try {
+      return await client.getVm(name);
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
+  const adapter = {
+    async create(name, { runnerImage, ...size }, operationId, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "allocating" });
+      const vm = await client.createVm(name, size, {
+        key: operationId,
+        ...(runnerImage === undefined ? {} : { image: runnerImage }),
+      });
+      return { name: vm.name, id: vm.id };
+    },
+    async status(name) {
+      return (await inspect(name))?.state ?? "missing";
+    },
+    async delete(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "removing" });
+      return client.deleteVm(name);
+    },
+    async sleep(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "sleeping" });
+      await client.pauseVm(name);
+    },
+    async wake(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "waking" });
+      await client.resumeVm(name);
+    },
+    exec: (name, command, options) => client.execVm(name, command, options),
+  } satisfies VmAdapter;
+
+  const bootstrap = {
+    kind: "remote-exec",
+    async install(context) {
+      const check = async () => {
+        if (context.now() >= context.deadlineAt)
+          throw new Error(`${context.name}: runner install timed out`);
+        await context.assertCurrent();
+        if (context.now() >= context.deadlineAt)
+          throw new Error(`${context.name}: runner install timed out`);
+      };
+      await check();
+      await context.reporter?.report({ stage: "installing_runner" });
+      await check();
+      let status = await context.begin();
+      while (status === "started" || status === "running") {
+        await context.wait(Math.min(1_000, Math.max(0, context.deadlineAt - context.now())));
+        await check();
+        status = await context.inspect();
+      }
+      await check();
+      if (status !== "succeeded") {
+        await context.reporter?.report({ stage: "failed", code: "install_failed" });
+        throw new Error(`${context.name}: runner install failed`);
+      }
+      await context.reporter?.report({ stage: "waiting_for_runner" });
+    },
+  } satisfies VmRunnerBootstrap;
+
+  return {
+    definition: exeDevVmDefinition,
+    secret: { name: "exe-dev", label: "exe.dev API token" } as const,
+    capabilities: { sleep: true, exec: true, snapshot: false } as const,
+    adapter: { ...adapter, bootstrap, inspect, listVms: () => client.listVms() },
+  };
+}

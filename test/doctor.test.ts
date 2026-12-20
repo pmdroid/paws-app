@@ -168,7 +168,7 @@ test("doctor checks the exe.dev key, and another provider's only when a VM names
       Object.assign(ready.facts, await vmProviderKeyFacts(home, db));
       return doctorChecks(ready)
         .map((item) => item.name)
-        .filter((name) => ["exe-dev", "boat", "instabox"].includes(name));
+        .filter((name) => ["exe-dev", "boat"].includes(name));
     };
     expect(await names()).toEqual(["exe-dev"]);
     await putWorkspaceUser(db, { id: "me", linearUserId: "me", name: "me", email: "me@x.invalid" });
@@ -187,11 +187,11 @@ test("doctor checks the exe.dev key, and another provider's only when a VM names
         userId: "me",
         vmName: "me-paws",
         pool: null,
-        provider: "instabox",
+        provider: "boat",
         now: 1,
       }),
     );
-    expect(await names()).toEqual(["exe-dev", "instabox"]);
+    expect(await names()).toEqual(["exe-dev", "boat"]);
     expect(await vmProviderKeyFacts(home, null)).toEqual({ exeDevToken: "absent" });
   } finally {
     await close();

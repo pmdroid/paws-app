@@ -24,6 +24,15 @@ export type IssueVmSpec = {
   probeAgent?: string;
 };
 
+export type IssueVmProviderProgress = {
+  generation: number;
+  operation: "create" | "sleep" | "wake" | "delete";
+  stage: string;
+  code?: string;
+  previousStage?: string;
+  at: number;
+};
+
 export const issueVm = pgTable(
   "issue_vm",
   {
@@ -49,6 +58,7 @@ export const issueVm = pgTable(
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),
     failure: text(),
+    providerProgress: jsonb("provider_progress").$type<IssueVmProviderProgress>(),
     unitRunning: boolean("unit_running"),
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
     sleepRefusal: text("sleep_refusal"),

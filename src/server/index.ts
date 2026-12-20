@@ -1,5 +1,6 @@
 export { serverStore, startServer } from "./serve";
 export type { ServerOptions } from "./serve";
+export { createHootIntegration, loadHootIntegration } from "./hoot-integration";
 export { createHostedGitHubConnect } from "./github-connect";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";
 export {

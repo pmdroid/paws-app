@@ -15,7 +15,7 @@ class CheckProcess extends EventEmitter {
   stderr = new EventEmitter();
 }
 
-test("the checks command journals growing output at 15-second intervals", async () => {
+test("the checks command journals growing output at two-second intervals", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-checks-output-"));
   const source = join(root, "source");
   const outputDirectory = join(root, "output");
@@ -53,7 +53,7 @@ test("the checks command journals growing output at 15-second intervals", async 
   const realClear = clearInterval;
   const interval = spyOn(globalThis, "setInterval").mockImplementation(
     Object.assign((callback: () => void, delay: number) => {
-      expect(delay).toBe(15_000);
+      expect(delay).toBe(2_000);
       const handle = realInterval(callback, 3_600_000);
       callbacks.set(handle, callback);
       return handle;
@@ -155,9 +155,9 @@ test("the checks command journals growing output at 15-second intervals", async 
     first.stdout.emit("data", Buffer.from(stdout));
     first.stderr.emit("data", Buffer.from("ghp_"));
     first.stderr.emit("data", Buffer.from(tokenBody + "\n"));
-    tick(14);
+    now = 1_000;
     expect(await output()).toHaveLength(0);
-    tick(15);
+    tick(2);
     const firstBytes = Buffer.byteLength(stdout) + 4 + tokenBody.length + 1;
     expect(await output()).toMatchObject([
       {
@@ -165,7 +165,7 @@ test("the checks command journals growing output at 15-second intervals", async 
         id: "fake-loud",
         tail: stdout + "[redacted]\n",
         bytes: firstBytes,
-        elapsedMs: 15_000,
+        elapsedMs: 2_000,
       },
     ]);
     expect(
@@ -176,9 +176,9 @@ test("the checks command journals growing output at 15-second intervals", async 
     ).toBe(false);
     const longLine = "é".repeat(CLOSEOUT_LIVE_OUTPUT_MAX_BYTES / 2);
     first.stdout.emit("data", Buffer.from(longLine));
-    tick(29);
+    now = 3_000;
     expect(await output()).toHaveLength(1);
-    tick(30);
+    tick(4);
     const latest = (await output()).at(-1);
     expect(latest?.tail === longLine).toBe(true);
     expect(
@@ -189,7 +189,7 @@ test("the checks command journals growing output at 15-second intervals", async 
     ).toBe(false);
     expect(latest).toMatchObject({
       bytes: firstBytes + CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
-      elapsedMs: 30_000,
+      elapsedMs: 4_000,
     });
     tick(40);
     first.stderr.emit("data", Buffer.from("last line\n"));

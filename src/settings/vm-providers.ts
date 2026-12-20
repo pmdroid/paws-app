@@ -36,7 +36,6 @@ export type VmProvidersSettingsOptions = {
 const KEY_FOR: Record<VmProviderKeyName, keyof typeof KEYS> = {
   "exe-dev": "exeDev",
   boat: "boat",
-  instabox: "instabox",
   tailscale: "tailscale",
 };
 

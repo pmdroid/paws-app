@@ -5,15 +5,15 @@ const upgrade = SETTINGS_CONVERSION.upgrade;
 
 test("startup drops the retired vm_sizes.provider and keeps the rest of the section", () => {
   const sections = {
-    vm_sizes: { provider: "boat", off_providers: ["instabox"], boat: { cpu: 4, memory_gb: 8 } },
+    vm_sizes: { provider: "boat", off_providers: ["boat"], boat: { cpu: 4, memory_gb: 8 } },
     queue: { start_timeout_hours: 12 },
   };
   const upgraded = upgrade(sections);
   expect(upgraded).toEqual({
-    vm_sizes: { off_providers: ["instabox"], boat: { cpu: 4, memory_gb: 8 } },
+    vm_sizes: { off_providers: ["boat"], boat: { cpu: 4, memory_gb: 8 } },
     queue: { start_timeout_hours: 12 },
   });
-  expect(configFromSections(upgraded).vmSizes).toEqual({ offProviders: ["instabox"] });
+  expect(configFromSections(upgraded).vmSizes).toEqual({ offProviders: ["boat"] });
   expect(upgrade(upgraded)).toEqual(upgraded);
 });
 

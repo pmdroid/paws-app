@@ -1,5 +1,5 @@
 import type { IssueVm, IssueVmSpec } from "../db";
-import { APT_DPKG_OPTIONS, type InstaBoxSpec } from "../provisioning";
+import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
@@ -20,18 +20,6 @@ function exeDevSize(vcpus: number, diskGb = EXE_DEV_DEFAULT_DISK_GB): CatalogSiz
   };
 }
 
-const instaboxDiskHourlyUsd = 0.00011;
-function instaboxSize(vcpus: number, memoryGb: number, diskGb = 20): CatalogSize {
-  const stoppedHourlyUsd = diskGb * instaboxDiskHourlyUsd;
-  return {
-    vcpus,
-    memoryGb,
-    diskGb,
-    stoppedHourlyUsd,
-    hourlyUsd: vcpus * 0.004 + memoryGb * 0.00225 + stoppedHourlyUsd,
-  };
-}
-
 export const ISSUE_VM_CATALOG = {
   checkedAt: "2026-12-06",
   sizes: {
@@ -42,7 +30,6 @@ export const ISSUE_VM_CATALOG = {
       { vcpus: 8, memoryGb: 16, diskGb: 111, hourlyUsd: 0.072, stoppedHourlyUsd: 0 },
       { vcpus: 16, memoryGb: 32, diskGb: 251, hourlyUsd: 0.2, stoppedHourlyUsd: 0 },
     ],
-    instabox: [2, 4, 8, 16, 32].map((vcpus) => instaboxSize(vcpus, vcpus * 2)),
   } satisfies Record<CloudProvider, readonly CatalogSize[]>,
 };
 
@@ -92,15 +79,6 @@ export function exeDevIssueVmSize(spec: IssueVmSpec) {
   );
 }
 
-export function instaBoxIssueVmSizes(allowed: readonly InstaBoxSpec[], diskGb: number | null) {
-  return ISSUE_VM_CATALOG.sizes.instabox.flatMap((size) => {
-    const plan = allowed.find((s) => s.vcpus === size.vcpus && s.memMiB === size.memoryGb * 1024);
-    if (!plan) return [];
-    const disk = diskGb === null ? (plan.persistentDiskGiB ?? size.diskGb) : Math.ceil(diskGb);
-    return [instaboxSize(size.vcpus, size.memoryGb, Math.max(size.diskGb, disk))];
-  });
-}
-
 export function issueVmHourlyUsd({
   provider,
   spec,
@@ -111,21 +89,10 @@ export function issueVmHourlyUsd({
   const sizes = ISSUE_VM_CATALOG.sizes[provider];
   if (!provisionedSize) {
     if (provider === "exe-dev") return exeDevIssueVmSize(requested)?.hourlyUsd ?? null;
-    if (provider === "instabox") {
-      const size = smallestIssueVmSize(sizes, { ...requested, diskGb: null });
-      return size
-        ? instaboxSize(
-            size.vcpus,
-            size.memoryGb,
-            Math.max(size.diskGb, Math.ceil(requested.diskGb ?? 0)),
-          ).hourlyUsd
-        : null;
-    }
     return smallestIssueVmSize(sizes, requested)?.hourlyUsd ?? null;
   }
-  const { vcpus, memoryGb, diskGb } = provisionedSize;
+  const { vcpus, diskGb } = provisionedSize;
   if (provider === "exe-dev") return exeDevSize(vcpus, diskGb).hourlyUsd;
-  if (provider === "instabox") return instaboxSize(vcpus, memoryGb, diskGb).hourlyUsd;
   return sizes.find((row) => compareSizes(row, provisionedSize) === 0)?.hourlyUsd ?? null;
 }
 

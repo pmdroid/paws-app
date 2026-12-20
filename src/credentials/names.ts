@@ -6,7 +6,6 @@ const OWNED_SECRET_NAMES = new Set([
   "github-app.pem",
   "github-browser-app.json",
   "github-webhook",
-  "instabox-token",
   "linear-browser-client.json",
   "linear-client.json",
   "linear-oauth.json",

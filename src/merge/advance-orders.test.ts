@@ -24,6 +24,7 @@ import {
   type CloseoutStepWrite,
   recordRebaseReturn,
   saveWorkItemLinearProject,
+  reserveHootWrite,
 } from "../db";
 import { createFakeMergeQueue } from "../github";
 import { findOpenQuestion } from "../questions";
@@ -1035,6 +1036,15 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
     head = () => h.remoteHead("ENG-1");
     return { h, queue };
   }
+
+  test("Hoot review-only work is never handed to GitHub's merge queue", async () => {
+    const { h, queue } = await githubQueue();
+    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId;
+    await reserveHootWrite(h.db, issue, "synthetic-payload-digest");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
+    expect(queue.enqueued).toEqual([]);
+    expect(h.github.merged).toEqual([]);
+  });
 
   test("Paws queues the accepted pull request, follows its place, and GitHub merges it", async () => {
     const { h, queue } = await githubQueue();
