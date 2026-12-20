@@ -15,19 +15,13 @@ export const MAX_CONFLICT_PRONE_DAYS = 30;
  * to the agent together: `quietSeconds` after the latest one, and never longer than
  * `maxWaitSeconds` after the first.
  */
-export type CommentWait = {
-  quietSeconds: number;
-  maxWaitSeconds: number;
-  reviewWaitMaxSeconds: number;
-};
-export type CommentWaitInput = Omit<CommentWait, "reviewWaitMaxSeconds"> & {
-  reviewWaitMaxSeconds?: number;
-};
-export const DEFAULT_COMMENT_WAIT: CommentWait = {
-  quietSeconds: 60,
-  maxWaitSeconds: 300,
-  reviewWaitMaxSeconds: 900,
-};
+export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
+export const DEFAULT_COMMENT_WAIT: CommentWait = { quietSeconds: 60, maxWaitSeconds: 300 };
+/**
+ * How long collected pull request feedback waits for review apps still checking the head, counted
+ * from the head's push.
+ */
+export const REVIEW_WAIT_MAX_SECONDS = 900;
 export const MAX_COMMENT_WAIT_SECONDS = 3600;
 
 /** `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI. */
@@ -77,7 +71,6 @@ export type StoredMerge = Partial<MergeChoice> & {
   conflictProneDays?: number;
   commentQuietSeconds?: number;
   commentMaxWaitSeconds?: number;
-  reviewWaitMaxSeconds?: number;
 };
 
 export const DEFAULT_MERGE_CHOICE: MergeChoice = { order: "queue", mainMoved: "ci" };
@@ -121,9 +114,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
     ...(config.commentMaxWaitSeconds === undefined
       ? {}
       : { commentMaxWaitSeconds: config.commentMaxWaitSeconds }),
-    ...(config.reviewWaitMaxSeconds === undefined
-      ? {}
-      : { reviewWaitMaxSeconds: config.reviewWaitMaxSeconds }),
   };
 }
 
@@ -182,21 +172,14 @@ function commentWait(stored: StoredMerge): CommentWait {
       bound(stored.commentMaxWaitSeconds, DEFAULT_COMMENT_WAIT.maxWaitSeconds),
       quietSeconds,
     ),
-    reviewWaitMaxSeconds: bound(
-      stored.reviewWaitMaxSeconds,
-      DEFAULT_COMMENT_WAIT.reviewWaitMaxSeconds,
-    ),
   };
 }
 
 /** The Merging settings body's `commentWait`: whole seconds, the longest wait at least the quiet time. */
-export function parseCommentWait(value: unknown): CommentWaitInput {
+export function parseCommentWait(value: unknown): CommentWait {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("commentWait must be an object");
-  const { quietSeconds, maxWaitSeconds, reviewWaitMaxSeconds, ...rest } = value as Record<
-    string,
-    unknown
-  >;
+  const { quietSeconds, maxWaitSeconds, ...rest } = value as Record<string, unknown>;
   if (Object.keys(rest).length > 0) throw new Error("commentWait has an unknown key");
   const seconds = (name: string, field: unknown) => {
     if (
@@ -213,9 +196,6 @@ export function parseCommentWait(value: unknown): CommentWaitInput {
   const wait = {
     quietSeconds: seconds("quietSeconds", quietSeconds),
     maxWaitSeconds: seconds("maxWaitSeconds", maxWaitSeconds),
-    ...(reviewWaitMaxSeconds === undefined
-      ? {}
-      : { reviewWaitMaxSeconds: seconds("reviewWaitMaxSeconds", reviewWaitMaxSeconds) }),
   };
   if (wait.maxWaitSeconds < wait.quietSeconds)
     throw new Error("commentWait.maxWaitSeconds must be at least the quiet time");
@@ -298,7 +278,6 @@ export function mergeSection(settings: StoredMerge): Record<string, unknown> | u
         : settings.conflictProneDays,
     comment_quiet_seconds: settings.commentQuietSeconds,
     comment_max_wait_seconds: settings.commentMaxWaitSeconds,
-    review_wait_max_seconds: settings.reviewWaitMaxSeconds,
   });
   return Object.keys(section).length ? section : undefined;
 }
@@ -312,7 +291,7 @@ export function writeMergePolicy(
   path: string,
   policy: MergePolicy,
   current: StoredMerge,
-  wait?: CommentWaitInput,
+  wait?: CommentWait,
 ): Promise<void> {
   return saveSettingsSection(
     path,
@@ -333,11 +312,6 @@ export function writeMergePolicy(
       ...(current.conflictProneDays === undefined
         ? {}
         : { conflictProneDays: current.conflictProneDays }),
-      ...(wait?.reviewWaitMaxSeconds !== undefined
-        ? { reviewWaitMaxSeconds: wait.reviewWaitMaxSeconds }
-        : current.reviewWaitMaxSeconds === undefined
-          ? {}
-          : { reviewWaitMaxSeconds: current.reviewWaitMaxSeconds }),
       ...(wait
         ? { commentQuietSeconds: wait.quietSeconds, commentMaxWaitSeconds: wait.maxWaitSeconds }
         : {

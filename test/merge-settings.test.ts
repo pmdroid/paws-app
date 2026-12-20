@@ -6,6 +6,7 @@ import {
   parseCommentWait,
   parseConfigToml,
   readMergeSettings,
+  REVIEW_WAIT_MAX_SECONDS,
   storedMerge,
   useMemorySettings,
   writeMergePolicy,
@@ -53,7 +54,7 @@ packages = ["apps/*", "packages/*"]
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     });
     expect(config.ignoredMergeOverrides).toBe(true);
     expect(parseConfigToml('[merge]\norder = "queue"\n').ignoredMergeOverrides).toBeUndefined();
@@ -145,33 +146,30 @@ packages = ["apps/*", "packages/*"]
     expect(readMergeSettings(parseConfigToml("")).commentWait).toEqual({
       quietSeconds: 60,
       maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 900,
     });
     expect(
       readMergeSettings(
         parseConfigToml("[merge]\ncomment_quiet_seconds = 120\ncomment_max_wait_seconds = 600\n"),
       ).commentWait,
-    ).toEqual({ quietSeconds: 120, maxWaitSeconds: 600, reviewWaitMaxSeconds: 900 });
+    ).toEqual({ quietSeconds: 120, maxWaitSeconds: 600 });
     // A longest wait below the quiet time waits the quiet time; values cap at an hour.
     expect(
       readMergeSettings(
         parseConfigToml("[merge]\ncomment_quiet_seconds = 9000\ncomment_max_wait_seconds = 30\n"),
       ).commentWait,
-    ).toEqual({ quietSeconds: 3600, maxWaitSeconds: 3600, reviewWaitMaxSeconds: 900 });
+    ).toEqual({ quietSeconds: 3600, maxWaitSeconds: 3600 });
     expect(parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0 })).toEqual({
       quietSeconds: 0,
       maxWaitSeconds: 0,
     });
+    // The retired review wait still loads, and is ignored: the review wait is always 900 seconds.
     expect(
-      readMergeSettings(parseConfigToml("[merge]\nreview_wait_max_seconds = 1200\n")).commentWait
-        .reviewWaitMaxSeconds,
-    ).toBe(1200);
-    expect(
-      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 }),
-    ).toEqual({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 });
+      readMergeSettings(parseConfigToml("[merge]\nreview_wait_max_seconds = 1200\n")).commentWait,
+    ).toEqual({ quietSeconds: 60, maxWaitSeconds: 300 });
+    expect(REVIEW_WAIT_MAX_SECONDS).toBe(900);
     expect(() =>
-      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 4000 }),
-    ).toThrow("reviewWaitMaxSeconds");
+      parseCommentWait({ quietSeconds: 0, maxWaitSeconds: 0, reviewWaitMaxSeconds: 600 }),
+    ).toThrow("unknown key");
     expect(() => parseCommentWait({ quietSeconds: 90, maxWaitSeconds: 60 })).toThrow(
       "at least the quiet time",
     );
@@ -221,7 +219,7 @@ describe("Merging settings API", () => {
       ciFixAttempts: 3,
       autoApproveHighRisk: false,
       overlapHold: true,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
       default: { order: "queue", mainMoved: "ci" },
       lanes: ["project", "person"],
       noProject: "own",
@@ -336,7 +334,7 @@ describe("Merging settings API", () => {
       autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
       lanes: ["project", "person"],
       noProject: "own",
       parallel: 1,
@@ -360,7 +358,7 @@ describe("Merging settings API", () => {
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
+      commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     });
     expect(audits).toEqual([
       [
@@ -431,11 +429,7 @@ describe("Merging settings API", () => {
           commentWait: unknown;
         }
       ).commentWait;
-    expect(await read()).toEqual({
-      quietSeconds: 60,
-      maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 900,
-    });
+    expect(await read()).toEqual({ quietSeconds: 60, maxWaitSeconds: 300 });
 
     const saved = await handleMergeSettingsRequest(
       request("PUT", { ...valid, commentWait: { quietSeconds: 120, maxWaitSeconds: 900 } }),
@@ -445,7 +439,6 @@ describe("Merging settings API", () => {
     expect(((await saved!.json()) as { commentWait: unknown }).commentWait).toEqual({
       quietSeconds: 120,
       maxWaitSeconds: 900,
-      reviewWaitMaxSeconds: 900,
     });
     const text = readConfigText(options.home);
     expect(text).toContain("comment_quiet_seconds = 120\ncomment_max_wait_seconds = 900");
@@ -455,29 +448,15 @@ describe("Merging settings API", () => {
     ]);
 
     expect((await handleMergeSettingsRequest(request("PUT", valid), options))?.status).toBe(200);
-    expect(await read()).toEqual({
-      quietSeconds: 120,
-      maxWaitSeconds: 900,
-      reviewWaitMaxSeconds: 900,
-    });
+    expect(await read()).toEqual({ quietSeconds: 120, maxWaitSeconds: 900 });
 
     const review = { quietSeconds: 120, maxWaitSeconds: 900, reviewWaitMaxSeconds: 1200 };
-    await handleMergeSettingsRequest(request("PUT", { ...valid, commentWait: review }), options);
-    expect(await read()).toEqual(review);
-    expect(readConfigText(options.home)).toContain("review_wait_max_seconds = 1200");
-    expect(audits).toContainEqual([
-      "settings.merging",
-      "Review check wait: 900s at most → 1200s at most",
-    ]);
-    await handleMergeSettingsRequest(
-      request("PUT", { ...valid, commentWait: { quietSeconds: 60, maxWaitSeconds: 300 } }),
+    const refused = await handleMergeSettingsRequest(
+      request("PUT", { ...valid, commentWait: review }),
       options,
     );
-    expect(await read()).toEqual({
-      quietSeconds: 60,
-      maxWaitSeconds: 300,
-      reviewWaitMaxSeconds: 1200,
-    });
+    expect(refused?.status).toBe(400);
+    expect(readConfigText(options.home)).not.toContain("review_wait_max_seconds");
 
     const invalid = await handleMergeSettingsRequest(
       request("PUT", { ...valid, commentWait: { quietSeconds: 600, maxWaitSeconds: 60 } }),

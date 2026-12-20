@@ -83,7 +83,6 @@ export type PawsConfigFile = {
   commentQuietSeconds?: number;
   /** `[merge] comment_max_wait_seconds`. Missing means the default of 300. */
   commentMaxWaitSeconds?: number;
-  reviewWaitMaxSeconds?: number;
   /** `[queue] start_timeout_hours`. Missing means the default of 24. */
   queueStartTimeoutHours?: number;
   /** `[queue] max_running_per_owner`. Missing means no cap. */
@@ -200,6 +199,8 @@ function assignConfig(
     return;
   }
   if (section === "merge") {
+    // Retired keys still load and are ignored; the startup settings upgrade drops them.
+    if (key === "review_wait_max_seconds") return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
     else if (key === "ci_fix_attempts") {
@@ -221,7 +222,6 @@ function assignConfig(
       );
     else if (key === "comment_quiet_seconds") config.commentQuietSeconds = asInt(value, at);
     else if (key === "comment_max_wait_seconds") config.commentMaxWaitSeconds = asInt(value, at);
-    else if (key === "review_wait_max_seconds") config.reviewWaitMaxSeconds = asInt(value, at);
     else if (key === "order") config.mergeOrder = oneOf(MERGE_ORDERS, value, at, "merge.order");
     else if (key === "main_moved")
       config.mainMoved = oneOf(MAIN_MOVED, value, at, "merge.main_moved");

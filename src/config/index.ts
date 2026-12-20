@@ -119,6 +119,7 @@ export {
   MAX_CONFLICT_PRONE_DAYS,
   DEFAULT_COMMENT_WAIT,
   DEFAULT_MERGE_CHOICE,
+  REVIEW_WAIT_MAX_SECONDS,
   MAIN_MOVED,
   MAX_CI_FIX_ATTEMPTS,
   MAX_MERGE_PARALLEL,
@@ -136,7 +137,6 @@ export {
 } from "./merge";
 export type {
   CommentWait,
-  CommentWaitInput,
   MainMoved,
   MergeChoice,
   MergeLaneSplit,

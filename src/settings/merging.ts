@@ -20,7 +20,6 @@ import {
   storedMerge,
   writeMergePolicy,
   type CommentWait,
-  type CommentWaitInput,
   type MergeChoice,
   type MergeLaneSplit,
   type MergeNoProject,
@@ -161,7 +160,7 @@ export async function handleMergeSettingsRequest(
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
   let policy: MergePolicy;
-  let commentWait: CommentWaitInput | undefined;
+  let commentWait: CommentWait | undefined;
   let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
   let lanes: MergeLaneSplit[] | undefined;
@@ -395,11 +394,6 @@ export async function handleMergeSettingsRequest(
     await options.audit?.(
       "settings.merging",
       `Pull request comment wait: ${waitBefore.quietSeconds}s quiet, ${waitBefore.maxWaitSeconds}s at most → ${waitAfter.quietSeconds}s quiet, ${waitAfter.maxWaitSeconds}s at most`,
-    );
-  if (waitAfter.reviewWaitMaxSeconds !== waitBefore.reviewWaitMaxSeconds)
-    await options.audit?.(
-      "settings.merging",
-      `Review check wait: ${waitBefore.reviewWaitMaxSeconds}s at most → ${waitAfter.reviewWaitMaxSeconds}s at most`,
     );
   let after: MergeSettings | null = null;
   try {
