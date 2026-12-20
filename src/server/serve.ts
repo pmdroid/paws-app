@@ -1,3 +1,4 @@
+import { routeHootIntegration } from "./hoot-integration";
 import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
 import {
   COST_EXPORT_RUN_PATH,
@@ -314,6 +315,7 @@ export type ServerOptions = {
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
+  hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
@@ -426,6 +428,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
         current?.timeout(received, 0);
       const operation = (async () =>
+        (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
           health,

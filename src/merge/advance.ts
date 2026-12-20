@@ -15,6 +15,7 @@ import {
   fixRoundsSteps,
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
+  hootReviewOnlySteps,
   ciRerunLimitReachedSteps,
   leaveMergeQueueSteps,
   MERGE_DENIED_REASON,
@@ -326,11 +327,12 @@ export async function advanceMerge(
   input: { itemId: string; payload: unknown; jobId: number },
   caps: MergeCapabilities,
 ): Promise<MergeStep> {
-  const { item, confirmed } = await store.run(function* (q) {
+  const { item, confirmed, reviewOnly } = await store.run(function* (q) {
     const current = yield* getWorkItemSteps(q, input.itemId);
     return {
       item: current,
       confirmed: current && (yield* getConfirmedRemoteMergeSteps(q, current.id)),
+      reviewOnly: current !== null && (yield* hootReviewOnlySteps(q, current)),
     };
   });
   if (
@@ -363,7 +365,7 @@ export async function advanceMerge(
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
-  const early = await reviewBeforePublish(merge, caps);
+  const early = reviewOnly ? null : await reviewBeforePublish(merge, caps);
   if (early) return early;
   const published = await caps.publish(item);
   if ("kind" in published) return published;
@@ -373,7 +375,7 @@ export async function advanceMerge(
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
   const githubQueue = mergeSettings.order === "github-queue";
-  if (githubQueue || (await baseHasMergeQueue(store, published, caps.now()))) {
+  if (!reviewOnly && (githubQueue || (await baseHasMergeQueue(store, published, caps.now())))) {
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, input.payload);
     if (refused) return refused;
@@ -394,7 +396,7 @@ export async function advanceMerge(
     }
     if (!githubQueue) forgetRequiredQueue(store, published);
   }
-  const queued = mergeSettings.order === "queue";
+  const queued = !reviewOnly && mergeSettings.order === "queue";
   if (queued) {
     const wait = await mergeQueueTurn(merge, repository, github, {
       number: pull.number,
@@ -458,6 +460,7 @@ export async function advanceMerge(
   let mainPolicy: PolicyRead | undefined;
   let mergedPolicyError: MergeResultPolicyError | undefined;
   let configError: string | undefined;
+  let manualReady: { base: string; head: string } | undefined;
   const turn = await laneTurn({
     read: () => readPullFacts(lane),
     facts: async (facts) => {
@@ -512,6 +515,10 @@ export async function advanceMerge(
           head,
           message: configError,
         };
+      if (reviewOnly) {
+        if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
+        return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
+      }
       const squashed = await squashPull(
         {
           ...lane,
@@ -556,6 +563,23 @@ export async function advanceMerge(
     },
   });
   if (mainPolicy && !("ok" in mainPolicy)) await caps.policyLoads?.(queueName(repository));
+  if (manualReady) {
+    if (await caps.stopped()) return { kind: "obsolete" };
+    return {
+      kind: "wait",
+      reason: "review",
+      queued: true, // Park without a CI deadline while the person reviews and merges on GitHub.
+      message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
+      manualReview: {
+        pullNumber: pull.number,
+        url:
+          pull.url ??
+          `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/pull/${pull.number}`,
+        head: manualReady.head,
+      },
+      ...manualReady,
+    };
+  }
   if (turn.kind === "stopped" && turn.result.outcome === "unknown") return pendingMergeOutcome();
   // A review recorded during the turn stopped the squash or rebase; it goes to the agent first.
   // A turn that already rebased goes on to re-verify the pushed head.

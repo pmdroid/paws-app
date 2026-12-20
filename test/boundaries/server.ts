@@ -25,4 +25,5 @@ export default [
   "metrics",
   "alerts",
   "costs",
+  "webhook-body",
 ];
