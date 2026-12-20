@@ -170,9 +170,9 @@ test("a cooldown that ends within the hour keeps the run and holds the item with
   ]);
 });
 
-test("with only Codex allowed the item waits on its run with a usage-limit hold", async () => {
+test("with only Codex in the settings the item waits on its run with a usage-limit hold", async () => {
   const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: codex, allowed: { agents: ["codex"] } });
+  await writeAgentSettings(f.root, { defaults: codex });
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(
     false,
   );
@@ -214,7 +214,7 @@ test("a cooling reviewer during Closeout is re-resolved while the implementer an
   expect(await thoughts(f.db)).toEqual([
     "Codex usage limit reached until Sun 13 Dec 04:00 UTC; continuing with Claude sonnet.",
   ]);
-  await writeAgentSettings(f.root, { defaults: codex, allowed: { agents: ["codex"] } });
+  await writeAgentSettings(f.root, { defaults: codex });
   expect(await f.internals.replaceCoolingReviewer(await f.item(), f.run.id, "codex", until)).toBe(
     false,
   );

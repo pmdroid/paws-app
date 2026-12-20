@@ -11,7 +11,7 @@ import { unmountReactRoots } from "./react-roots";
 
 const DEFAULTS: TimeLimitSettings = {
   configured: false,
-  default: { implementationMinutes: 180, fixesMinutes: 0, closeoutMinutes: 0 },
+  default: { implementationMinutes: 180 },
 };
 const view = (data: TimeLimitSettings) => ({
   draft: timeLimitDraft(data),
@@ -26,24 +26,18 @@ test("Settings › Queue and limits holds the Time limits section", () => {
   expect(renderSettingsPage("limits")).toContain('id="time-limit-settings"');
 });
 
-test("the section shows the defaults and the not-counted state", () => {
+test("the section shows the implementation default and no other stage", () => {
   const html = renderTimeLimitSettings(view(DEFAULTS));
   expect(html).toContain("<h2>Time limits</h2>");
   expect(html).toContain('name="time-default-implementation" type="number"');
   expect(html).toContain('value="180"');
-  for (const stage of ["fixes", "closeout"]) {
-    const select = html
-      .slice(html.indexOf(`name="time-default-${stage}-mode"`))
-      .split("</select>")[0]!;
-    expect(select).toContain('<option value="off" selected>Not counted</option>');
-    expect(html).not.toContain(`name="time-default-${stage}" `);
-  }
-  expect(html).toContain("Fix rounds");
+  for (const stage of ["fixes", "closeout"]) expect(html).not.toContain(`time-default-${stage}`);
+  expect(html).not.toContain("Fix rounds");
   expect(
     html
       .match(/data-value>[^]*?<\/span><\/summary>/g)
       ?.map((value) => value.replace(/<[^>]+>|data-value>/g, "")),
-  ).toEqual(["180 min · default", "Not counted · default", "Not counted · default"]);
+  ).toEqual(["180 min · default"]);
   expect(html).not.toContain(
     '<details id="time-default-implementation-edit" class="border-t border-border" open',
   );
@@ -96,8 +90,6 @@ test("editing and saving calls the Settings API with the right values", async ()
   createTimeLimitSettings().mount(root, "http://127.0.0.1:8787");
   await settle();
   setValue(root, "time-default-implementation", "240");
-  setValue(root, "time-default-closeout-mode", "limit");
-  setValue(root, "time-default-closeout", "30");
   const form = () => root.querySelector("#time-limit-form")!;
   form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await settle();
@@ -106,31 +98,25 @@ test("editing and saving calls the Settings API with the right values", async ()
   expect(put.init.method).toBe("PUT");
   expect((put.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("token-1");
   expect(JSON.parse(String(put.init.body))).toEqual({
-    default: { implementationMinutes: 240, fixesMinutes: 0, closeoutMinutes: 30 },
+    default: { implementationMinutes: 240 },
   });
   expect(root.innerHTML).toContain("Saved");
 });
 
-test("configured limits read as values, and choosing minutes for a stage reveals only its input", async () => {
+test("a configured limit reads as a value, and Not counted hides its input", async () => {
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     requests.push({ url: String(url), init });
-    return Response.json({
-      configured: true,
-      default: { implementationMinutes: 120, fixesMinutes: 0, closeoutMinutes: 0 },
-    });
+    return Response.json({ configured: true, default: { implementationMinutes: 120 } });
   }) as typeof fetch;
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(root as never);
   createTimeLimitSettings().mount(root, "http://127.0.0.1:8787");
   await settle();
   const values = () => [...root.querySelectorAll("[data-value]")].map((node) => node.textContent);
-  expect(values()).toEqual(["120 min", "Not counted", "Not counted"]);
-  root.querySelector<HTMLDetailsElement>("#time-default-fixes-edit")!.open = true;
-  setValue(root, "time-default-fixes-mode", "limit");
-  expect(root.querySelector<HTMLDetailsElement>("#time-default-fixes-edit")!.open).toBe(true);
-  expect(root.querySelector('[name="time-default-fixes"]')).not.toBeNull();
-  expect(root.querySelector('[name="time-default-closeout"]')).toBeNull();
-  expect(values()).toEqual(["120 min", "Not counted", "Not counted"]);
+  expect(values()).toEqual(["120 min"]);
+  root.querySelector<HTMLDetailsElement>("#time-default-implementation-edit")!.open = true;
+  setValue(root, "time-default-implementation-mode", "off");
+  expect(root.querySelector('[name="time-default-implementation"]')).toBeNull();
 });
 
 test("invalid minutes show the error next to the field and save nothing", async () => {

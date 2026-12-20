@@ -55,7 +55,7 @@ function saveTimeLimits(configPath: string, implementationMinutes: number) {
       method: "PUT",
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
       body: JSON.stringify({
-        default: { implementationMinutes, fixesMinutes: 0, closeoutMinutes: 0 },
+        default: { implementationMinutes },
       }),
     }),
     { home: configPath, csrfToken: "csrf", role: "admin", audit: async () => {} },

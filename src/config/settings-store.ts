@@ -26,7 +26,14 @@ export const SETTINGS_SECTIONS = [
   "linear_session",
 ] as const;
 
-export const SAVED_SETTINGS_SECTIONS = [...SETTINGS_SECTIONS, "member_vm"];
+/** Saved sections with no settings behind them any more: the startup upgrade deletes them. */
+export const RETIRED_SETTINGS_SECTIONS: readonly string[] = [];
+
+export const SAVED_SETTINGS_SECTIONS = [
+  ...SETTINGS_SECTIONS,
+  "member_vm",
+  ...RETIRED_SETTINGS_SECTIONS,
+];
 
 type SettingsSnapshot = {
   refresh(): Promise<void>;

@@ -169,7 +169,7 @@ const planningInstructions = [
 ];
 
 export function helperProfile(profile: AgentProfile): AgentProfile {
-  return { agent: profile.agent, model: profile.model, fast: false };
+  return { agent: profile.agent, model: profile.model };
 }
 
 export async function classifyTask(options: {

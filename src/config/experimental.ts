@@ -4,7 +4,6 @@ import { readSettingSections, type SettingSections } from "./settings-store";
 export type ExperimentalSettings = {
   prLabelTool: boolean;
   linkedPullRequests: boolean;
-  moveStoredSessions: boolean;
   pullRequestArtifacts: boolean;
   pluginSystem: boolean;
 };
@@ -12,7 +11,6 @@ export type ExperimentalSettings = {
 const KEYS = {
   prLabelTool: "pr_label_tool",
   linkedPullRequests: "linked_pull_requests",
-  moveStoredSessions: "move_stored_sessions",
   pullRequestArtifacts: "pull_request_artifacts",
   pluginSystem: "plugin_system",
 } as const;
@@ -33,7 +31,6 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
   return {
     prLabelTool: table[KEYS.prLabelTool] === true,
     linkedPullRequests: table[KEYS.linkedPullRequests] === true,
-    moveStoredSessions: table[KEYS.moveStoredSessions] === true,
     pullRequestArtifacts: table[KEYS.pullRequestArtifacts] === true,
     pluginSystem: table[KEYS.pluginSystem] === true,
   };
@@ -48,7 +45,7 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
     entries.some(([key, enabled]) => !Object.hasOwn(KEYS, key) || typeof enabled !== "boolean")
   )
     throw new Error(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts or pluginSystem, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, pullRequestArtifacts or pluginSystem, true or false",
     );
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
@@ -68,7 +65,6 @@ export async function writeExperimentalSettings(
         ...experimentalTable(stored),
         [KEYS.prLabelTool]: after.prLabelTool,
         [KEYS.linkedPullRequests]: after.linkedPullRequests,
-        [KEYS.moveStoredSessions]: after.moveStoredSessions,
         [KEYS.pullRequestArtifacts]: after.pullRequestArtifacts,
         [KEYS.pluginSystem]: after.pluginSystem,
       },

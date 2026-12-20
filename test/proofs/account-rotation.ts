@@ -200,9 +200,8 @@ items:
     );
     const purposes = proof.launches.map((launch) => launch.purpose);
     proof.expect(
-      "the classifier answers once with Fast off",
-      purposes.filter((purpose) => purpose === "classify").length === 1 &&
-        proof.launches.find((launch) => launch.purpose === "classify")?.profile?.fast === false,
+      "the classifier answers once",
+      purposes.filter((purpose) => purpose === "classify").length === 1,
       proof.launches.map(({ purpose, profile }) => ({ purpose, profile })),
     );
     const itemId = (await db.run((q) => q.all(q.orm.select().from(q.t.workItem))))[0]?.id;

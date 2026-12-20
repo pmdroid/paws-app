@@ -58,7 +58,6 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await read()).toEqual({
     prLabelTool: false,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
     planningSessions: false,
@@ -70,7 +69,6 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await read()).toEqual({
     prLabelTool: false,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
     planningSessions: false,
@@ -80,7 +78,6 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await (await call(put(path, { prLabelTool: true }), "admin")).json()).toEqual({
     prLabelTool: true,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
     planningSessions: false,
@@ -107,10 +104,7 @@ test("members read experimental switches, only admins change them, and planning 
     "settings.experimental: Set the pull request label tool (experimental) from on to off",
   ]);
   await call(put(path, { prLabelTool: true, linkedPullRequests: false }), "admin");
-  await call(put(path, { moveStoredSessions: true }), "admin");
-  expect(audits.at(-1)).toBe(
-    "settings.experimental: Set moving stored sessions to a free runner (experimental) from off to on",
-  );
+  expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
 
   await handlePlanningSettingsRequest(put("/api/settings/planning", { enabled: true }), {
     ...options("admin"),
@@ -124,7 +118,6 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await read()).toEqual({
     prLabelTool: true,
     linkedPullRequests: false,
-    moveStoredSessions: true,
     pullRequestArtifacts: false,
     pluginSystem: false,
     planningSessions: enabled,
@@ -206,7 +199,7 @@ test("the item spend budget and agent turn limit switches are gone from the API"
   ).not.toContainAnyKeys(["itemSpendBudget", "agentTurnLimit"]);
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: true })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts or pluginSystem, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, pullRequestArtifacts or pluginSystem, true or false",
     );
 });
 

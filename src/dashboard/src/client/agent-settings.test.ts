@@ -27,9 +27,7 @@ function view(data: AgentSettings | null = settings()) {
       agent: "claude",
       updatedAt: 1,
       efforts: [{ id: "high", name: "High" }],
-      models: [
-        { id: "sonnet", name: "Sonnet", fast: true, efforts: [{ id: "high", name: "High" }] },
-      ],
+      models: [{ id: "sonnet", name: "Sonnet", efforts: [{ id: "high", name: "High" }] }],
     },
     {
       agent: "codex",
@@ -49,13 +47,11 @@ function view(data: AgentSettings | null = settings()) {
 }
 
 describe("agent settings", () => {
-  test("members see the saved choice as read-only text", () => {
+  test("a member who is refused the agent settings sees nothing", () => {
     setSettingsAdmin(false);
-    const html = renderAgentSettings({ ...view(null), memberContext: "full" });
-    expect(html).toContain("Full conversation");
-    expect(html).toContain("Allowed agents and models");
-    expect(html).toContain("Workspace admins can view and edit this policy.");
-    expect(html).not.toMatch(/<(form|input|button|select)\b/);
+    expect(renderAgentSettings({ ...view(null), denied: true })).toBe("");
+    expect(renderAgentSettings(view())).not.toContain("When work moves to another agent");
+    expect(renderAgentSettings(view())).not.toContain("Allowed agents and models");
   });
 
   test("global defaults must have independent profiles", () => {
@@ -291,21 +287,6 @@ describe("agent settings", () => {
   });
 });
 
-test("Fast mode shows only for a model with fast support and keeps a hidden saved value", () => {
-  const implementer: AgentProfile = { agent: "claude", model: "sonnet" };
-  const data = withPreset(implementer, { agent: "grok", model: "grok-4", fast: true });
-  const markup = renderAgentSettings(view(data));
-  expect(markup).toContain('id="preset-0-implementer-fast"');
-  expect(markup).toMatch(
-    /id="preset-0-implementer-fast"[^>]*>Fast mode<\/label><small class="sub" id="preset-0-implementer-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
-  );
-  expect(markup).not.toContain("preset-0-reviewer-fast-hint");
-  expect(markup).not.toContain('id="preset-0-reviewer-fast"');
-  expect(markup).toContain("Fast mode isn't available for this model");
-  implementer.fast = true;
-  expect(renderAgentSettings(view(data))).toMatch(/id="preset-0-implementer-fast"[^>]*checked/);
-});
-
 async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise<void>) {
   const { Window } = await import("happy-dom");
   const win = new Window();
@@ -336,69 +317,11 @@ async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise
   }
 }
 
-test("admins save agent and model restrictions and see a rejected default by the allowlist", async () => {
-  await withSettingsDom(async (win) => {
-    const { createAgentSettings } = await import("./agent-settings");
-    const data: AgentSettings = { ...settings(), allowed: { models: { grok: ["saved-model"] } } };
-    const refusal = "The reviewer default is not allowed for this workspace";
-    let submitted: AgentSettings | undefined;
-    globalThis.fetch = (async (url, init) => {
-      if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
-      if (init?.method !== "PUT") return Response.json(data);
-      submitted = JSON.parse(String(init.body)) as AgentSettings;
-      if (!submitted.allowed?.models?.codex?.includes("gpt-5.4"))
-        return Response.json({ error: refusal }, { status: 400 });
-      return Response.json({ ...submitted, defaults: { ...data.defaults, ...submitted.defaults } });
-    }) as typeof fetch;
-    const root = win.document.createElement("div") as unknown as HTMLElement;
-    win.document.body.appendChild(root as never);
-    let completed = Promise.withResolvers<void>();
-    let saves = 0;
-    const controller = createAgentSettings(
-      () => completed.resolve(),
-      () => saves++,
-    );
-    const field = (id: string) => root.querySelector<HTMLInputElement>(`[id="${id}"]`)!;
-    const save = async () => {
-      completed = Promise.withResolvers<void>();
-      root
-        .querySelector("form")!
-        .dispatchEvent(new win.Event("submit", { bubbles: true }) as never);
-      await completed.promise;
-    };
-    try {
-      controller.mount(root, "http://localhost:8787");
-      await completed.promise;
-      expect(field("allowed-codex-all").checked).toBe(true);
-      field("allowed-opencode").click();
-      expect(field("allowed-opencode-all").disabled).toBe(true);
-      field("allowed-codex-all").click();
-      field("allowed-codex-pick-another-model").click();
-      await save();
-      expect(root.querySelector('#agent-allowlist [role="alert"]')?.textContent).toBe(refusal);
-      expect(field("allowed-codex-pick-another-model").checked).toBe(true);
-      expect(saves).toBe(0);
-
-      field("allowed-codex-pick-gpt-5.4").click();
-      await save();
-      expect(submitted?.allowed).toEqual({
-        agents: ["claude", "codex", "grok"],
-        models: { codex: ["gpt-5.4", "another-model"], grok: ["saved-model"] },
-      });
-      expect(root.querySelector('#agent-allowlist [role="alert"]')).toBeNull();
-      expect(saves).toBe(1);
-    } finally {
-      controller.mount(root, null);
-    }
-  });
-});
-
 test("preset rows render both roles, add, remove, save and show errors on the row", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
     const data = {
       ...settings(),
-      failoverContext: "recent",
       grok: { path: "/opt/grok", allowApiKey: true },
       opencode: { path: null },
       retiredSections: ["project_memory"],
@@ -429,13 +352,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     createAgentSettings(() => {}).mount(root, "http://localhost:8787");
     await settle();
     root.remove();
-    const choices = [...root.querySelectorAll<HTMLInputElement>('[name="failoverContext"]')];
-    expect(choices.map((choice) => [choice.value, choice.checked])).toEqual([
-      ["note", false],
-      ["recent", true],
-      ["full", false],
-    ]);
-    choices[2]!.click();
+    expect(root.querySelector('[name="failoverContext"]')).toBeNull();
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"] strong')?.textContent).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"]')?.textContent).toContain(
@@ -450,10 +367,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(root.querySelector<HTMLSelectElement>("#preset-0-reviewer-model")?.value).toBe(
       "gpt-5.4",
     );
-    expect(root.querySelector("#preset-0-reviewer-fast")).toBeNull();
-    const fast = root.querySelector<HTMLInputElement>("#preset-0-implementer-fast")!;
-    fast.checked = true;
-    fast.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
+    expect(root.querySelector("#preset-0-implementer-fast")).toBeNull();
     const click = (action: string) =>
       (root.querySelector(`[data-settings="${action}"]`) as HTMLElement).click();
     click("add-preset");
@@ -467,9 +381,9 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
         .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
     submit();
     await settle();
-    expect(body?.failoverContext).toBe("full");
+    expect(body).not.toHaveProperty("failoverContext");
     expect(body?.presets).toEqual({
-      Opus: { ...data.presets.Opus, implementer: { ...data.presets.Opus.implementer, fast: true } },
+      Opus: data.presets.Opus,
       Codex: { implementer: data.defaults.implementer, reviewer: data.defaults.reviewer },
     });
     expect(body).not.toHaveProperty("projects");

@@ -10,7 +10,6 @@ type Flags = {
   linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
   pluginSystem?: boolean;
-  moveStoredSessions: boolean;
 };
 type Note = { text: string; failed: boolean };
 type Switch = {
@@ -105,13 +104,6 @@ export function createExperimentalSettings() {
             hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
             on: flags.pluginSystem === true,
             save: flag("pluginSystem", "Plugin system"),
-          },
-          {
-            id: "move-stored-sessions",
-            label: "Move waiting work to a free runner",
-            hint: "When an item's runner is busy and its agent session is saved, move it to a free runner at once and restore the session there. The session shows whether the restore worked.",
-            on: flags.moveStoredSessions,
-            save: flag("moveStoredSessions", "Move waiting work to a free runner"),
           },
         ]
       : []),

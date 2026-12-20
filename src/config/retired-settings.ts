@@ -1,5 +1,5 @@
 import { upgradeSettingSections } from "./member-vm";
-import type { SettingSections } from "./settings-store";
+import { RETIRED_SETTINGS_SECTIONS, type SettingSections } from "./settings-store";
 
 type Table = Record<string, unknown>;
 
@@ -27,6 +27,39 @@ function retireAgentSettings(sections: SettingSections): SettingSections {
     return sections;
   const { reviewer_fallback: _fallback, helper: _helper, ...kept } = defaults;
   return withSection(sections, "agents", withSection(agents, "defaults", kept));
+}
+
+/** Fast mode is retired: drops `fast` from every saved default and preset profile. */
+function retireFastMode(sections: SettingSections): SettingSections {
+  const agents = sectionTable(sections, "agents");
+  if (!agents) return sections;
+  let changed = false;
+  const withoutFast = (profiles: Table | undefined) =>
+    profiles &&
+    Object.fromEntries(
+      Object.entries(profiles).map(([role, profile]) => {
+        if (!isTable(profile) || !("fast" in profile)) return [role, profile];
+        changed = true;
+        const { fast: _fast, ...rest } = profile;
+        return [role, rest];
+      }),
+    );
+  const defaults = withoutFast(sectionTable(agents, "defaults"));
+  const presetTable = sectionTable(agents, "presets");
+  const presets =
+    presetTable &&
+    Object.fromEntries(
+      Object.entries(presetTable).map(([name, preset]) => [
+        name,
+        isTable(preset) ? withoutFast(preset) : preset,
+      ]),
+    );
+  if (!changed) return sections;
+  return withSection(sections, "agents", {
+    ...agents,
+    ...(defaults ? { defaults } : {}),
+    ...(presets ? { presets } : {}),
+  });
 }
 
 const LIMIT_SWITCHES = [
@@ -74,10 +107,36 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
   return withSection(sections, "merge", next);
 }
 
+/** Saved keys with no setting behind them any more, by section. Matching ignores case. */
+const RETIRED_KEYS: Record<string, readonly string[]> = {
+  time_limits: ["fixes_minutes", "closeout_minutes"],
+  experimental: ["move_stored_sessions"],
+  agents: ["allowed", "failover_context"],
+};
+
+/** Drops the keys in `RETIRED_KEYS`, and every section in `RETIRED_SETTINGS_SECTIONS`. */
+function retireKeys(sections: SettingSections): SettingSections {
+  let next = sections;
+  for (const name of RETIRED_SETTINGS_SECTIONS)
+    if (name in next) next = withSection(next, name, {});
+  for (const [name, keys] of Object.entries(RETIRED_KEYS)) {
+    const table = sectionTable(next, name);
+    if (table === undefined) continue;
+    const kept = Object.entries(table).filter(([key]) => !keys.includes(key.toLowerCase()));
+    if (kept.length !== Object.keys(table).length)
+      next = withSection(next, name, Object.fromEntries(kept));
+  }
+  return next;
+}
+
 /** The startup settings upgrade: legacy member VM sections, then the retired settings. */
 export function upgradeStoredSettings(sections: SettingSections): SettingSections {
-  return [retireAgentSettings, retireLimitSwitches, retireVmSettings, retireMergeSettings].reduce(
-    (current, retire) => retire(current),
-    upgradeSettingSections(sections),
-  );
+  return [
+    retireAgentSettings,
+    retireFastMode,
+    retireLimitSwitches,
+    retireVmSettings,
+    retireMergeSettings,
+    retireKeys,
+  ].reduce((current, retire) => retire(current), upgradeSettingSections(sections));
 }

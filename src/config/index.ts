@@ -98,16 +98,16 @@ export {
   BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
   modelMatches,
-  workspaceProfileAllowed,
   readAgentSettings,
   ignoredAgentDefaults,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
+  withoutFast,
   profileSchema,
   versionedModel,
   writeAgentSettings,
 } from "./agents";
-export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";
+export type { AgentProfile, AgentProfiles, AgentSettings } from "./agents";
 
 export {
   DEFAULT_CI_FIX_ATTEMPTS,
@@ -151,7 +151,7 @@ export {
   resolveTimeLimits,
   writeTimeLimits,
 } from "./time-limits";
-export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
+export type { StoredTimeLimits, TimeLimitSettings } from "./time-limits";
 export {
   effectiveItemLimits,
   itemLimitsOn,

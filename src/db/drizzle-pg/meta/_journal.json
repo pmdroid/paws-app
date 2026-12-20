@@ -1114,6 +1114,13 @@
       "when": 1797796308571,
       "tag": "0158_hetzner_issue_vm_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1797808177045,
+      "tag": "0159_drop_admission_label",
+      "breakpoints": true
     }
   ]
 }

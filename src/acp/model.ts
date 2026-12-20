@@ -5,7 +5,6 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import type { AgentProfile, ImplementerName } from "../config";
-import { journal } from "../journal";
 
 export type SessionModelChoice = { id: string; name: string; description?: string };
 type ModelSelection = { model: string | null; models: SessionModelChoice[] };
@@ -58,30 +57,23 @@ function fastOn(option: SessionConfigOption): boolean {
   return option.type === "boolean" ? option.currentValue === true : option.currentValue === "on";
 }
 
-async function selectFast(
+/** Fast mode is retired: an agent that offers it runs with it off. Returns whether it offers it. */
+async function turnFastOff(
   ctx: ClientContext,
   sessionId: string,
   configOptions: SessionConfigOption[] | null | undefined,
-  profile: AgentProfile,
   model: string | null,
 ): Promise<boolean> {
   const option = fastOption(configOptions);
-  const wanted = profile.fast === true;
-  if (!option) {
-    if (wanted) journal(`fast mode unavailable for ${profile.agent} ${model ?? "default"}`);
-    return false;
-  }
-  if (fastOn(option) === wanted) return true;
+  if (!option) return false;
+  if (!fastOn(option)) return true;
   const response = await ctx.request(methods.agent.session.setConfigOption, {
     sessionId,
     configId: option.id,
-    ...(option.type === "boolean"
-      ? { type: "boolean" as const, value: wanted }
-      : { value: wanted ? "on" : "off" }),
+    ...(option.type === "boolean" ? { type: "boolean" as const, value: false } : { value: "off" }),
   });
   const confirmed = fastOption(response.configOptions);
-  if (!confirmed || fastOn(confirmed) !== wanted)
-    throw new Error(`Agent did not confirm fast mode ${wanted ? "on" : "off"}`);
+  if (!confirmed || fastOn(confirmed)) throw new Error("Agent did not confirm fast mode off");
   if (sessionModel(response).model !== model)
     throw new Error("Agent changed model while selecting fast mode");
   return true;
@@ -180,13 +172,7 @@ export async function selectSessionProfile(
     if (sessionModel(response).model !== model.model)
       throw new Error("Agent changed model while selecting effort");
   }
-  const fast = await selectFast(
-    ctx,
-    session.sessionId,
-    configuration.configOptions,
-    profile,
-    model.model,
-  );
+  const fast = await turnFastOff(ctx, session.sessionId, configuration.configOptions, model.model);
   return {
     ...model,
     effort: option?.type === "select" ? option.currentValue : null,

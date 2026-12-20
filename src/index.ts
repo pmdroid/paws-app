@@ -2045,8 +2045,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
-            failoverContext: () =>
-              loadSettings(paths.home).agentSettings?.failoverContext ?? "note",
             checkpointBot: repositoryAccess?.checkpointBot,
             ...(!githubMirrorsOn(loadSettings(paths.home))
               ? {
@@ -2806,17 +2804,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         readDescriptionConfig: readRepositoryConfig,
-        repositoryProfile: function* (q, itemId, role, profile, repository, allowed) {
+        repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
-            return yield* repositoryProfileSteps(
-              q,
-              placement,
-              itemId,
-              role,
-              profile,
-              repository,
-              allowed,
-            );
+            return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
           } catch (error) {
             journalCaught(error, "index.repositoryProfile", itemId);
             return "agent availability could not be checked";
@@ -3021,12 +3011,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await enqueueMissingSnapshots();
           return {
             ownerCap: ownerCap(paths.home),
-            ...(experimentalSettings(paths.home).moveStoredSessions
-              ? {
-                  storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
-                    storedSessionMoveSteps(q, store, input, signInChecks),
-                }
-              : {}),
+            storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
+              storedSessionMoveSteps(q, store, input, signInChecks),
           };
         },
         publicationReady: (

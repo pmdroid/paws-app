@@ -6,9 +6,7 @@ import {
   hasPublishedPullRequestSteps,
   itemSessionSteps,
   itemsForSessionSteps,
-  keptAdmissionLabelsSteps,
   type MissingAgentAccount,
-  type ProfileLabels,
   type ProfileRole,
 } from "./item-reads";
 import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
@@ -66,7 +64,6 @@ import {
   getItemRunCommitPolicySteps,
   getRunProfileSteps,
   insertRunProfileIfMissingSteps,
-  saveAdmissionLabelsSteps,
   saveRunProfileSteps,
   getRunCheckoutSteps,
   getLinearSessionGenerationSteps,
@@ -315,11 +312,8 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
-  workspaceProfileAllowed,
-  type AgentSettings,
   isImplementer,
   resolveBriefTemplate,
-  type AgentLabelProblem,
   type AgentProfile,
   type AgentProfiles,
   type LinearSessionDetail,
@@ -335,11 +329,7 @@ import {
   type RepositoryConfigReader,
   type RepositoryRoute,
 } from "../repository-config";
-import {
-  resolveModelFamily,
-  WORKSPACE_PROFILE_REFUSAL,
-  type AgentModelCatalog,
-} from "../runner-models";
+import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
@@ -1260,7 +1250,6 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-    allowed?: AgentSettings["allowed"],
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
@@ -1434,7 +1423,6 @@ export class Orchestrator {
   >();
   private readonly repositoryReads = new Set<string>();
   private readonly notedRunnerTests = new Set<string>();
-  private readonly admissionLabelReads = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
@@ -5287,7 +5275,7 @@ export class Orchestrator {
     if (!running) return false;
     item = running;
     const run = await this.ensureRun(item);
-    if (!(await this.checkProfileLabels(item, run.id))) return false;
+    if (!(await this.checkRunProfiles(item, run.id))) return false;
     if (!handoff) {
       if (classification?.mode !== "clarify") throw new Error("Task clarification is missing");
       return requestTaskClarification(this.planStepState(), item, run.id, classification.question);
@@ -5406,7 +5394,7 @@ export class Orchestrator {
     const { mode } = task;
     const projectPlan = mode === "plan" && task.planScope === "project";
     const run = await this.ensureRun(item, freshRun);
-    if (!(await this.checkProfileLabels(item, run.id))) return;
+    if (!(await this.checkRunProfiles(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profile = (await this.profileSnapshot(run.id)).implementer;
     const live = await this.beginLive(item.id, run.id);
@@ -5667,7 +5655,7 @@ export class Orchestrator {
       await this.store.run((q) => setItemBranchNameSteps(q, item.id, branch));
     }
     const run = await this.ensureRun(item, freshRun);
-    if (!(await this.checkProfileLabels(item, run.id))) return;
+    if (!(await this.checkRunProfiles(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
@@ -8006,15 +7994,9 @@ export class Orchestrator {
   ): Promise<boolean> {
     const snapshot = await this.readProfileSnapshot(runId);
     if (!snapshot) return false;
-    const labels = await this.readProfileLabels(
-      item,
-      snapshot.profileLabels,
-      snapshot.defaultRoles,
-    );
     const { profiles, sources } = await this.selectRunProfiles(
       item.id,
       loadSettings(this.options.pawsRoot),
-      labels,
       snapshot.repositoryConfig,
     );
     const next = profiles.reviewer;
@@ -8161,14 +8143,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (status) return status === "open" || status === "queued";
     const implemented =
       role === "reviewer" ? (yield* lastSuccessfulImplementationSteps(q, item.id))?.model : null;
-    const allowed = loadSettings(this.options.pawsRoot).agentSettings?.allowed;
     const options = alternatives
-      .filter(
-        (id) =>
-          [...id].length <= 80 &&
-          ![implemented, "auto", "default"].includes(id) &&
-          workspaceProfileAllowed({ agent: agent as AgentProfile["agent"], model: id }, allowed),
-      )
+      .filter((id) => [...id].length <= 80 && ![implemented, "auto", "default"].includes(id))
       .slice(0, 8);
     yield* askSteps(
       q,
@@ -12246,9 +12222,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 return null;
               const now = this.now();
               if (
-                (this.repositoryAdmission(q, item) === undefined ||
-                  (this.hasAdmissionPresets(config) &&
-                    !(yield* keptAdmissionLabelsSteps(q, item)))) &&
+                this.repositoryAdmission(q, item) === undefined &&
                 !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
               )
                 return yield* issueVm(q, itemId, now, { create: false });
@@ -12279,12 +12253,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               missingAccounts.delete(itemId);
               return readiness;
             },
-            onRunnerSetup: async (itemIds: readonly string[]) => {
-              const ready: string[] = [];
-              for (const id of itemIds)
-                if (!(await this.awaitsAdmissionLabels(id, config))) ready.push(id);
-              await this.noteRunnerSetup(ready, config, missingAccounts);
-            },
+            onRunnerSetup: (itemIds: readonly string[]) =>
+              this.noteRunnerSetup(itemIds, config, missingAccounts),
             ...(this.options.onRunnerHostRefusals
               ? { onRunnerHostRefusals: this.options.onRunnerHostRefusals }
               : {}),
@@ -12364,13 +12334,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         }
       }
     }
-    const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
-    const labels = await this.readProfileLabels(
-      item,
-      previous?.profileLabels,
-      previous?.defaultRoles,
-    );
-    await this.store.run((q) => saveAdmissionLabelsSteps(q, item.id, item.version, labels));
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -12410,18 +12373,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    const allowed = config.agentSettings?.allowed;
     const entry =
       item.state === "queued"
         ? this.repositoryAdmission(q, item)
         : this.repositoryAdmissions.get(item.id);
     if (item.state === "queued" && entry === undefined) return undefined;
-    const labels = yield* this.knownProfileLabelsSteps(q, item);
     const { profiles } = yield* this.selectRunProfileSteps(
       q,
       item.id,
       config,
-      labels,
       entry?.file,
       saved ?? undefined,
       entry?.repository ?? undefined,
@@ -12429,75 +12389,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer"] as const) {
       if (
         saved?.sources?.[role] === "override" ||
-        ((saved?.sources?.[role] === "repository" ||
-          (saved?.sources?.[role] === "route" && !saved.routeDisabled)) &&
-          workspaceProfileAllowed(saved.profiles[role], allowed))
+        saved?.sources?.[role] === "repository" ||
+        (saved?.sources?.[role] === "route" && !saved.routeDisabled)
       )
         profiles[role] = saved.profiles[role];
     }
     if (recoveryAgent && isImplementer(recoveryAgent))
       profiles.implementer = { agent: recoveryAgent, model: null };
     return yield* applyModelAnswersSteps(q, item.id, profiles);
-  }
-
-  /** The labels read for this queue entry, or else the ones the last run used. */
-  private *knownProfileLabelsSteps(q: Q, item: WorkItemRecord): Steps<ProfileLabels | undefined> {
-    const kept = yield* keptAdmissionLabelsSteps(q, item);
-    if (kept) return kept.labels;
-    if (!item.currentRunId) return undefined;
-    return (yield* this.profileSnapshotSteps(q, item.currentRunId))?.profileLabels;
-  }
-
-  private hasAdmissionPresets(config: ReturnType<typeof loadSettings>): boolean {
-    return Boolean(
-      this.tracker?.issueRepositoryHints &&
-      Object.keys(readAgentSettings(config).presets ?? {}).length,
-    );
-  }
-
-  /**
-   * Admission is synchronous and picks the agent before a run exists. An item about to be held
-   * for a runner may carry a label that names an agent its owner can use, so its labels are read
-   * once per queue entry, and the scheduler looks again. Returns whether that read is under way.
-   * Without presets a label can't change the agent, and nothing is read.
-   */
-  private async awaitsAdmissionLabels(
-    itemId: string,
-    config: ReturnType<typeof loadSettings>,
-  ): Promise<boolean> {
-    if (this.admissionLabelReads.has(itemId)) return true;
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (this.admissionLabelReads.has(itemId)) return true;
-    if (
-      !item ||
-      !this.hasAdmissionPresets(config) ||
-      (await this.store.run((q) => keptAdmissionLabelsSteps(q, item)))
-    )
-      return false;
-    this.admissionLabelReads.add(itemId);
-    void this.readAdmissionLabels(item);
-    return true;
-  }
-
-  private async readAdmissionLabels(item: WorkItemRecord): Promise<void> {
-    try {
-      const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
-      const labels = await this.forItem({ itemId: item.id }, () =>
-        this.readProfileLabels(item, previous?.profileLabels, previous?.defaultRoles),
-      );
-      await this.store.run((q) => saveAdmissionLabelsSteps(q, item.id, item.version, labels));
-      this.admissionLabelReads.delete(item.id);
-      if (!this.shuttingDown) await this.dispatch();
-    } catch (error) {
-      this.admissionLabelReads.delete(item.id);
-      journalCaught(
-        error,
-        "orchestrator.readAdmissionLabels",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-    }
   }
 
   /**
@@ -12590,15 +12489,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return false;
     const previous = await this.readProfileSnapshot(item.currentRunId);
     if (previous?.profiles.implementer.agent !== pause.agent) return false;
-    const labels = await this.readProfileLabels(
-      item,
-      previous.profileLabels,
-      previous.defaultRoles,
-    );
     const selection = await this.selectRunProfiles(
       item.id,
       loadSettings(this.options.pawsRoot),
-      labels,
       await this.readRunRepositoryConfig(item),
     );
     if (selection.profiles.implementer.agent === pause.agent) return false;
@@ -12641,18 +12534,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const config = loadSettings(this.options.pawsRoot);
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
-    const defaultRoles = previous?.defaultRoles;
     const payload = this.leasedJobs.get(item.id)?.payload;
     const retry =
       !fresh &&
       readString(payload, "reason") === "transient_failure" &&
       readString(payload, "runId") === item.currentRunId;
-    const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
     const refusals: string[] = [];
     const selection = await this.selectRunProfiles(
       item.id,
       config,
-      profileLabels,
       retry
         ? (previous?.repositoryConfig ?? (await this.readRunRepositoryConfig(item)))
         : await this.readRunRepositoryConfig(item),
@@ -12660,8 +12550,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       false,
       refusals,
     );
-    // Only an unannounced switch carries over, while it still changes the agent. A changed
-    // Implementer label that changes the agent is announced the same way.
+    // Only an unannounced switch carries over, while it still changes the agent.
     const recoveryAgent = readString(payload, "recoveryAgent");
     const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
     if (switched) {
@@ -12681,7 +12570,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       pending && pending.previousAgent !== selection.profiles.implementer.agent
         ? pending
         : previous &&
-            (retry || previous.profileLabels?.implementer !== profileLabels?.implementer) &&
+            retry &&
             previous.profiles.implementer.agent !== selection.profiles.implementer.agent
           ? { id: randomUUID(), previousAgent: previous.profiles.implementer.agent }
           : undefined;
@@ -12689,8 +12578,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const now = this.now();
     const snapshot: ProfileSnapshot = {
       ...selection,
-      profileLabels,
-      defaultRoles,
       settingsSwitch,
       basis: this.agentSettingsKey(),
       profilesAt: now,
@@ -12790,7 +12677,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private selectRunProfiles(
     itemId: string,
     config: ReturnType<typeof loadSettings>,
-    labels: ProfileLabels | undefined,
     repository: RepositoryConfig | undefined,
     previous?: ProfileSnapshot,
     keepRepository = false,
@@ -12801,7 +12687,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         q,
         itemId,
         config,
-        labels,
         repository,
         previous,
         undefined,
@@ -12815,7 +12700,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     itemId: string,
     config: ReturnType<typeof loadSettings>,
-    labels: ProfileLabels | undefined,
     repository: RepositoryConfig | undefined,
     previous?: ProfileSnapshot,
     binding?: RepositoryBinding,
@@ -12824,26 +12708,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<ProfileSnapshot> {
     refusals?.splice(0);
     let route: ProfileSnapshot["route"];
-    const { allowed, defaults } = readAgentSettings(config);
-    const resolved = resolveAgentProfiles(config, labels);
-    const problems = resolved.labelProblems?.length;
-    const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
-    const source = preset ? "label" : "workspace";
+    const { defaults } = readAgentSettings(config);
     const sources: NonNullable<ProfileSnapshot["sources"]> = {
-      implementer: source,
-      reviewer: source,
+      implementer: "workspace",
+      reviewer: "workspace",
     };
     const thoughts: string[] = [];
-    const requested = withoutLabelProblems(resolved);
+    const requested = resolveAgentProfiles(config);
     const roles = ["implementer", "reviewer"] as const;
     const matches = (a: AgentProfile, b: AgentProfile) =>
       a.agent === b.agent && a.model === b.model;
-    const useDefault = (role: ProfileRole) => {
-      requested[role] = defaults[role];
-      sources[role] = "workspace";
-    };
     const check = (role: ProfileRole, profile: AgentProfile) =>
-      this.options.repositoryProfile?.(q, itemId, role, profile, binding, allowed);
+      this.options.repositoryProfile?.(q, itemId, role, profile, binding);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
     const requests = (repository?.error === undefined ? repository?.agents : undefined) ?? {};
@@ -12851,46 +12727,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ["reviewerFallback", requests.reviewer_fallback],
       ["helper", requests.helper],
     ] as const) {
-      const repositoryProfile =
-        role === "reviewerFallback" && profile && !workspaceProfileAllowed(profile, allowed)
-          ? undefined
-          : profile;
-      const chosen = repositoryProfile ?? defaults[role];
+      const chosen = profile ?? defaults[role];
       if (!chosen) continue;
       requested[role] = chosen;
-      sources[role] = repositoryProfile ? "repository" : "environment";
+      sources[role] = profile ? "repository" : "environment";
     }
-    if (!problems) {
-      for (const role of roles) {
-        const labelProfile = requested[role];
-        if (preset && (allowed?.agents || allowed?.models?.[labelProfile.agent])) {
-          const validation = check(role, labelProfile);
-          const result = validation ? yield* validation : "no usable agent account";
-          if (typeof result === "string") {
-            useDefault(role);
-            thoughts.push(
-              `Linear preset asks for ${role} ${profileDescription(labelProfile)}; ${result}. Using ${profileDescription(defaults[role])}.`,
-            );
-          } else requested[role] = result;
-        }
-        const profile = requests[role];
-        if (!profile) continue;
-        const pinned =
-          previous?.sources?.[role] === "repository" ? previous.profiles[role] : undefined;
-        const validation = keepRepository ? undefined : check(role, profile);
-        const result = keepRepository
-          ? pinned && !workspaceProfileAllowed(pinned, allowed)
-            ? WORKSPACE_PROFILE_REFUSAL
-            : pinned
-          : validation
-            ? yield* validation
-            : "no usable agent account";
-        if (result === WORKSPACE_PROFILE_REFUSAL) useDefault(role);
-        checked[role] = result;
-        if (typeof result !== "string") accepted[role] = result;
-      }
-      if (allowed && preset && matches(requested.implementer, requested.reviewer))
-        for (const role of roles) useDefault(role);
+    for (const role of roles) {
+      const profile = requests[role];
+      if (!profile) continue;
+      const pinned =
+        previous?.sources?.[role] === "repository" ? previous.profiles[role] : undefined;
+      const validation = keepRepository ? undefined : check(role, profile);
+      const result = keepRepository
+        ? pinned
+        : validation
+          ? yield* validation
+          : "no usable agent account";
+      checked[role] = result;
+      if (result !== undefined && typeof result !== "string") accepted[role] = result;
     }
     const rules = repository?.error === undefined ? repository?.agents?.routing : undefined;
     const kept = previous?.sources?.implementer === "route" ? previous.profiles.implementer : null;
@@ -12910,9 +12764,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     } else if (keepRepository) {
       route = previous?.route;
-      if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
-      else if (kept) route = { none: WORKSPACE_PROFILE_REFUSAL };
-    } else if (!problems && rules?.length) {
+      if (kept) candidate = { profile: kept };
+    } else if (rules?.length) {
       const choice = yield* routeChoiceSteps(
         q,
         itemId,
@@ -12938,12 +12791,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         } else candidate = { profile: result, rule: choice.rule, reasons: choice.reasons };
       }
     }
-    const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
+    const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous);
     const base = selection.profiles;
-    if (
-      !problems &&
-      matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)
-    ) {
+    if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
       if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
         delete accepted.reviewer;
       else {
@@ -12961,7 +12811,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             itemId,
             { ...requested, implementer: candidate.profile },
             previous,
-            allowed,
           )
         : undefined;
       const profile = resolvedRoute?.profiles.implementer ?? candidate.profile;
@@ -12990,35 +12839,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           };
       }
     }
-    if (!problems) {
-      const overridden: string[] = [];
-      for (const role of roles) {
-        if (role === "implementer" && routed) continue;
-        const profile = requests[role];
-        const chosen = accepted[role];
-        if (chosen) {
-          selection.profiles[role] = chosen;
-          sources[role] = "repository";
-          delete selection.requestedModels?.[role];
-          if (preset) overridden.push(`${role} ${profileDescription(chosen)}`);
-        } else if (profile && (checked[role] || !keepRepository)) {
-          const result = checked[role];
-          const reason =
-            typeof result === "string"
-              ? result
-              : "implementer and reviewer must use different agents or models";
-          thoughts.push(
-            `\`.agents/paws.yaml\` asks for ${role} ${profileDescription(profile)}; ${reason}. Using ${profileDescription(base[role])}.`,
-          );
-          refusals?.push(
-            `repository profile refused item=${itemId} role=${role} requested=${JSON.stringify(profileDescription(profile))} reason=${JSON.stringify(reason)} using=${JSON.stringify(profileDescription(base[role]))}`,
-          );
-        }
-      }
-      if (overridden.length)
+    for (const role of roles) {
+      if (role === "implementer" && routed) continue;
+      const profile = requests[role];
+      const chosen = accepted[role];
+      if (chosen) {
+        selection.profiles[role] = chosen;
+        sources[role] = "repository";
+        delete selection.requestedModels?.[role];
+      } else if (profile && (checked[role] || !keepRepository)) {
+        const result = checked[role];
+        const reason =
+          typeof result === "string"
+            ? result
+            : "implementer and reviewer must use different agents or models";
         thoughts.push(
-          `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
+          `\`.agents/paws.yaml\` asks for ${role} ${profileDescription(profile)}; ${reason}. Using ${profileDescription(base[role])}.`,
         );
+        refusals?.push(
+          `repository profile refused item=${itemId} role=${role} requested=${JSON.stringify(profileDescription(profile))} reason=${JSON.stringify(reason)} using=${JSON.stringify(profileDescription(base[role]))}`,
+        );
+      }
     }
     if (
       exceeded &&
@@ -13027,10 +12868,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const restored = current?.snapshot?.profiles[role];
           return restored !== undefined && matches(restored, exceeded[role]);
         })) &&
-      !problems &&
-      !matches(exceeded.implementer, exceeded.reviewer) &&
-      workspaceProfileAllowed(exceeded.implementer, allowed) &&
-      workspaceProfileAllowed(exceeded.reviewer, allowed)
+      !matches(exceeded.implementer, exceeded.reviewer)
     )
       for (const role of roles) {
         selection.profiles[role] = exceeded[role];
@@ -13067,115 +12905,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /** The issue's Implementer and Reviewer labels now, or `fallback` when Linear can't say. */
-  private async readProfileLabels(
-    item: WorkItemRecord,
-    fallback: ProfileLabels | undefined,
-    defaultRoles: readonly ProfileRole[] = [],
-  ): Promise<ProfileLabels | undefined> {
-    let labels = fallback;
-    const tracker = this.tracker;
-    if (tracker?.issueRepositoryHints) {
-      const signal = await this.signalForItem(item.id);
-      signal?.throwIfAborted();
-      try {
-        const hints = await linearCaller("repository-hints", () =>
-          tracker.issueRepositoryHints!(item.linearIssueId, { signal }),
-        );
-        labels = hints.profileLabels;
-      } catch (error) {
-        await this.assertJobCurrent(item.id);
-        journalCaught(
-          error,
-          "orchestrator.readProfileLabels",
-          item.id,
-          "Linear is unavailable; using the previous run's labels, or none",
-          this.options.journal,
-        );
-      }
-      await this.assertJobCurrent(item.id);
-    }
-    if (labels === undefined) return undefined;
-    const kept = { ...labels };
-    for (const role of defaultRoles) delete kept[role];
-    return kept;
-  }
-
-  /**
-   * A run never starts on a guessed profile: an unusable label asks a person first. Returns
-   * whether the run may go on. "Use the default" drops that role's label for this item.
-   */
-  private async checkProfileLabels(item: WorkItemRecord, runId: string): Promise<boolean> {
+  /** Whether a run may go on with its saved profiles. Posts the profile notes once. */
+  private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
-    const config = loadSettings(this.options.pawsRoot);
-    let resolved = resolveAgentProfiles(config, saved.profileLabels);
-    let answered = false;
-    const question = saved.profileQuestion
-      ? await this.store.run((q) => getQuestionSteps(q, saved.profileQuestion!))
-      : null;
-    if (resolved.labelProblems?.length && question?.status === "answered") {
-      answered = true;
-      if (question.answer === USE_THE_DEFAULT) {
-        const roles = resolved.labelProblems.map((problem) => problem.role);
-        saved.defaultRoles = [...new Set([...(saved.defaultRoles ?? []), ...roles])];
-        for (const role of roles) delete saved.profileLabels?.[role];
-      } else {
-        saved.profileLabels = await this.readProfileLabels(
-          item,
-          saved.profileLabels,
-          saved.defaultRoles,
-        );
-      }
-      delete saved.profileQuestion;
-      resolved = resolveAgentProfiles(config, saved.profileLabels);
-    }
-    const problems = resolved.labelProblems ?? [];
-    const frozenRoute = saved.route;
-    if (answered || problems.length > 0) {
-      Object.assign(
-        saved,
-        await this.selectRunProfiles(
-          item.id,
-          config,
-          saved.profileLabels,
-          saved.repositoryConfig,
-          saved,
-        ),
-      );
-      saved.basis = this.agentSettingsKey();
-      saved.profilesAt = this.now();
-      if (saved.route && !Bun.deepEquals(saved.route, frozenRoute))
-        journal(routeLine(item.id, saved.route));
-    }
-    if (problems.length > 0) {
-      const body = profileLabelQuestion(
-        problems,
-        Object.keys(readAgentSettings(config).presets ?? {}),
-      );
-      const sessionId = this.activitySession(item);
-      if (sessionId === null) {
-        await this.fail(item, "profile_labels", body);
-        return false;
-      }
-      await this.assertJobCurrent(item.id);
-      const now = this.now();
-      saved.profileQuestion = await this.store.transaction(function* (q) {
-        const { question: asked } = yield* askSteps(
-          q,
-          { itemId: item.id, runId, sessionId },
-          "agent",
-          body,
-          { options: [USE_THE_DEFAULT, "I fixed the label"], now },
-        );
-        yield* closeActiveRunSteps(q, runId, now);
-        return asked.id;
-      });
-      await this.saveProfileSnapshot(runId, saved);
-      await this.flush();
-      return false;
-    }
-    if (answered) await this.saveProfileSnapshot(runId, saved);
     const { implementer, reviewer } = saved.profiles;
     if (
       saved.sources?.reviewer === "override" &&
@@ -13196,14 +12929,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         thought,
         `${item.id}:repository-profile:${createHash("sha256").update(thought).digest("hex")}`,
       );
-    const sources = Object.entries(saved.profileLabels ?? {})
-      .filter(([role]) => role !== "reviewer" || saved.sources?.reviewer !== "override")
-      .map(
-        ([role, label]) =>
-          `${role === "implementer" ? "Implementer" : "Reviewer"}: ${label} (label)`,
-      );
-    if (sources.length > 0)
-      await this.post(item, "thought", sources.join("\n"), `${runId}:profile-labels`);
     return true;
   }
 
@@ -15801,7 +15526,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     requested: AgentProfiles,
     saved?: ProfileSnapshot,
-    allowed?: AgentSettings["allowed"],
   ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
     const catalogs = (modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
@@ -15810,7 +15534,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
       const profile = requested[role];
       if (!profile) continue;
-      const resolved = resolveProfileModel(profile, catalogs, role, saved, allowed);
+      const resolved = resolveProfileModel(profile, catalogs, role, saved);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
         requestedModels[role] = profile.model;
@@ -15913,20 +15637,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
       const selection: ProfileSelection & Pick<ProfileSnapshot, "sources"> =
-        saved.repositoryConfig || this.options.readRepositoryConfig || config.agentSettings?.allowed
-          ? await this.selectRunProfiles(
-              run.itemId,
-              config,
-              saved.profileLabels,
-              saved.repositoryConfig,
-              saved,
-              true,
-            )
-          : await this.resolveProfileModels(
-              run.itemId,
-              withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
-              saved,
-            );
+        saved.repositoryConfig || this.options.readRepositoryConfig
+          ? await this.selectRunProfiles(run.itemId, config, saved.repositoryConfig, saved, true)
+          : await this.resolveProfileModels(run.itemId, resolveAgentProfiles(config), saved);
       if (saved.sources?.implementer === "override") {
         selection.sources = {
           implementer: "override",
@@ -15981,7 +15694,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const posted = await this.post(
       item,
       "thought",
-      `Switched to ${profile.agent} ${model ?? profile.model ?? "agent default"} ${saved.profileLabels?.implementer ? `from the Implementer label ${saved.profileLabels.implementer}` : "as set in Settings"}.`,
+      `Switched to ${profile.agent} ${model ?? profile.model ?? "agent default"} as set in Settings.`,
       `settings-agent-switch:${saved.settingsSwitch.id}`,
     );
     if (posted === undefined) return;
@@ -17271,7 +16984,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       repositoryAdmissions: this.repositoryAdmissions,
       now: () => this.now(),
       admissionProfilesSteps: (q, item, config) => this.admissionProfilesSteps(q, item, config),
-      hasAdmissionPresets: (config) => this.hasAdmissionPresets(config),
       readRepositoryAdmission: (item) => this.readRepositoryAdmission(item),
       noteRunnerSetup: (itemIds, config, missing) => this.noteRunnerSetup(itemIds, config, missing),
     };
@@ -17493,7 +17205,6 @@ function resolveProfileModel(
   catalogs: readonly ProfileModelCatalog[],
   role: keyof AgentProfiles,
   snapshot?: ProfileSelection | null,
-  allowed?: AgentSettings["allowed"],
 ): AgentProfile {
   if (profile.model === null) {
     if (role !== "reviewer" && role !== "reviewerFallback") return profile;
@@ -17501,15 +17212,10 @@ function resolveProfileModel(
     return model ? { ...profile, model } : profile;
   }
   const saved = snapshot?.profiles[role];
-  if (
-    saved?.agent === profile.agent &&
-    snapshot?.requestedModels?.[role] === profile.model &&
-    workspaceProfileAllowed(saved, allowed)
-  )
+  if (saved?.agent === profile.agent && snapshot?.requestedModels?.[role] === profile.model)
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
-  const eligible = ids?.filter((model) => workspaceProfileAllowed({ ...profile, model }, allowed));
-  return eligible ? { ...profile, model: resolveModelFamily(profile.model, eligible) } : profile;
+  return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
 }
 
 function defaultModel(
@@ -17546,6 +17252,7 @@ function profileDescription(profile: AgentProfile): string {
     .join(" ");
 }
 
+/** `label` is a source saved before label presets were retired. */
 type RouteSource = "label" | "repository" | "workspace" | "override" | "route";
 
 type MatchedRoute = RepositoryRoute & {
@@ -17575,44 +17282,11 @@ type ProfileSnapshot = ProfileSelection & {
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;
 
-  profileLabels?: ProfileLabels;
-  profileQuestion?: string;
-  defaultRoles?: ProfileRole[];
   candidate?: AgentIdentity;
   settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
   basis?: string | null;
   profilesAt?: number;
 };
-
-const USE_THE_DEFAULT = "Use the default";
-
-/** Label problems decide whether a run starts; they are not part of its saved profiles. */
-function withoutLabelProblems(
-  resolved: AgentProfiles & { labelProblems?: unknown },
-): AgentProfiles {
-  const { labelProblems: _problems, ...profiles } = resolved;
-  return profiles;
-}
-
-function profileLabelQuestion(
-  problems: readonly AgentLabelProblem[],
-  presets: readonly string[],
-): string {
-  const lines = problems.map((problem) => {
-    const role = problem.role === "implementer" ? "Implementer" : "Reviewer";
-    const reason =
-      problem.reason === "unknown_preset"
-        ? "no preset has this name"
-        : "another label on this issue names a different preset";
-    return `- ${role} label "${problem.label}": ${reason}.`;
-  });
-  return [
-    "The agent profile labels on this issue can't be used, so the run hasn't started:",
-    ...lines,
-    `Available presets: ${presets.length > 0 ? presets.join(", ") : "none"}.`,
-    "Use the default profile for this item, or fix the label in Linear and say so.",
-  ].join("\n");
-}
 
 function repositoryRefusedIn(error: unknown): RunnerRepositoryRefused | null {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {

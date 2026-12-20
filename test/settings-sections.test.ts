@@ -175,7 +175,7 @@ test("saving through a settings route writes only its section row", async () => 
       method: "PUT",
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
       body: JSON.stringify({
-        default: { implementationMinutes: 30, fixesMinutes: 0, closeoutMinutes: 0 },
+        default: { implementationMinutes: 30 },
       }),
     }),
     { home: configPath, csrfToken: "csrf", role: "admin", audit: async () => {} },

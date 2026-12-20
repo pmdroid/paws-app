@@ -11,7 +11,6 @@ import {
   insertQueuedItem,
   listJobs,
 } from "../db";
-import { startFreshBudgetSteps } from "./time-budget";
 import { tempStore } from "../../test/pglite";
 
 const MINUTE = 60_000;
@@ -62,21 +61,13 @@ test("3 h of implementation and 2 h of CI fixes reach only the implementation li
   expect(await question()).toContain("Counted: implementation 3 h. Not counted: fixes 2 h.");
 });
 
-test("with fixes_minutes = 60, the second hour of fixes asks and names the fixes stage", async () => {
-  const { db, id, work, question } = await harness("[time_limits]\nfixes_minutes = 60\n");
-  expect((await work(30 * MINUTE)).asked).toBeUndefined();
-  expect((await work(59 * MINUTE, "review")).asked).toBeUndefined();
-  expect((await work(MINUTE)).asked).toBe(true);
-  expect(await question()).toStartWith("The fixes stage reached its 1 h limit; continue or stop?");
-
-  await db.transaction((q) =>
-    startFreshBudgetSteps(q, { itemId: id, sessionId: null, key: "q", stage: "fixes", now: 0 }),
+test("a saved fixes_minutes or closeout_minutes no longer limits anything", async () => {
+  const { limits, work } = await harness(
+    "[time_limits]\nfixes_minutes = 60\ncloseout_minutes = 30\n",
   );
-  expect(await getWorkItem(db, id)).toMatchObject({
-    implementMs: 30 * MINUTE,
-    fixMs: 0,
-    maxFixMs: HOUR,
-  });
+  expect(limits).toEqual({ implementation: DEFAULT_MAX_AWAKE_MS, fixes: 0, closeout: 0 });
+  expect((await work(30 * MINUTE)).asked).toBeUndefined();
+  expect((await work(2 * HOUR, "review")).asked).toBeUndefined();
 });
 
 test("Closeout time does not count by default", async () => {

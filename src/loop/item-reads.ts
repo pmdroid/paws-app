@@ -1,7 +1,6 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
   activateLinearItemSteps,
-  getAdmissionLabelsSteps,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
   listItemIdsSteps,
@@ -21,7 +20,6 @@ export type MissingAgentAccount = Extract<
   RunnerSetupNeed,
   { reason: "no-agent-account" | "sign-in-expired" }
 >;
-export type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 export function activitySession(item: WorkItemRecord): string | null {
   const session = item.sessionKey;
@@ -56,15 +54,6 @@ export function* missingAgentAccountSteps(
   )
     return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
   return null;
-}
-
-export function* keptAdmissionLabelsSteps(
-  q: Q,
-  item: WorkItemRecord,
-): Steps<{ labels?: ProfileLabels } | null> {
-  const kept = yield* getAdmissionLabelsSteps(q, item.id);
-  if (!kept || kept.version !== item.version) return null;
-  return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
 }
 
 export function* hasPublishedPullRequestSteps(q: Q, sessionId: string): Steps<boolean> {
