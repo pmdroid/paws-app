@@ -29,7 +29,10 @@ type BoatOperation = Extract<
 
 export type BoatSandbox = { id: string; state: VmState };
 
-export type Boat = BoatProvider & { listVms(): Promise<BoatSandbox[]> };
+export type Boat = BoatProvider & {
+  listVms(): Promise<BoatSandbox[]>;
+  verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
+};
 
 const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   createVm: 120_000,
@@ -317,6 +320,43 @@ export function createBoat(options: BoatOptions): Boat {
         { method: "POST", path: `/sandboxes/${id}/resume`, body: {} },
         timeout.resumeVm,
       );
+    },
+
+    async verifyInboundPolicy(name, requireEnforced) {
+      const vm = assertVmName("closeInbound", name);
+      const id = await sandbox("closeInbound", vm);
+      const deadline = now() + INBOUND_WAIT_MS;
+      for (;;) {
+        // Boat omits the actual allowlist unless explicitly requested.
+        const { status, body } = await call(
+          "closeInbound",
+          vm,
+          { method: "GET", path: `/sandboxes/${id}/network?include=inboundAllow` },
+          Math.max(1, Math.min(timeout.closeInbound, deadline - now())),
+        );
+        const policy = record(record(body)?.["network"]);
+        if (
+          policy?.["inbound"] !== "boat-only" ||
+          !Array.isArray(policy["inboundAllow"]) ||
+          policy["inboundAllow"].length !== 0
+        ) {
+          throw new ProvisioningError(
+            "closeInbound",
+            "invalid_response",
+            `boat did not confirm an empty inbound allowlist for ${vm}.`,
+            status,
+          );
+        }
+        if (!requireEnforced || policy["status"] === "enforced") return;
+        if (now() + INBOUND_POLL_MS > deadline)
+          throw new ProvisioningError(
+            "closeInbound",
+            "timeout",
+            `boat did not verify inbound enforcement for ${vm} within 60 s.`,
+            status,
+          );
+        await sleep(INBOUND_POLL_MS);
+      }
     },
 
     async closeInbound(name) {

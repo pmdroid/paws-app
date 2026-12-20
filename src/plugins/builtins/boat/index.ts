@@ -22,6 +22,7 @@ type BoatTransport = {
   stopVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
   closeInbound(name: string): Promise<void>;
+  verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
   execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 };
 
@@ -67,9 +68,16 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
     delete: (name) => client.deleteVm(name),
     sleep: (name) => client.stopVm(name),
-    wake: (name) => client.resumeVm(name),
+    async wake(name) {
+      await client.verifyInboundPolicy(name, false);
+      await client.resumeVm(name);
+      await client.verifyInboundPolicy(name, true);
+    },
     exec: (name, command, options) => client.execVm(name, command, options),
-    closeInbound: (name: string) => client.closeInbound(name),
+    async closeInbound(name: string) {
+      await client.closeInbound(name);
+      await client.verifyInboundPolicy(name, true);
+    },
   } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
 
   return {
@@ -82,6 +90,11 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       closeInbound: true,
       inbound: "provider-only",
     } as const,
-    adapter: { ...adapter, inspect, listVms: () => client.listVms() },
+    adapter: {
+      ...adapter,
+      inspect,
+      listVms: () => client.listVms(),
+      verifyInbound: (name: string) => client.verifyInboundPolicy(name, true),
+    },
   };
 }

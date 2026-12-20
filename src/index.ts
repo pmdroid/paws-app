@@ -1661,6 +1661,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         stopVm: boatAdapter.sleep,
         resumeVm: boatAdapter.wake,
         closeInbound: boatAdapter.closeInbound,
+        verifyInbound: boatAdapter.verifyInbound,
       }
     : memberVmBoat;
   const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;

@@ -130,6 +130,7 @@ export type BoatProvider = VmProvider & {
   stopVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
   closeInbound(name: string): Promise<void>;
+  verifyInbound?(name: string): Promise<void>;
 };
 
 export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
