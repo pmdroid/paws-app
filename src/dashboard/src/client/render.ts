@@ -37,6 +37,7 @@ import type {
   StatusItem,
   StatusItemEvent,
   StatusLink,
+  StatusQuestion,
   StatusRun,
   StatusRunSetup,
   StatusUsagePause,
@@ -102,6 +103,7 @@ import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
+import { SPLIT_ANCHOR, splitCard } from "./issue-split";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -426,16 +428,40 @@ function issuePage(
   );
   const linear = issueLinearUrl(item);
   const delegated = item.stateTimes?.since;
+  const split = snapshot.split;
+  const splitQuestion =
+    split?.questionId == null
+      ? undefined
+      : asked.find((question) => question.id === split.questionId);
+  const splitHtml = split
+    ? splitCard({
+        split,
+        identifier: item.id,
+        ...(split.status === "asked" && !split.stale && splitQuestion
+          ? { question: splitQuestion }
+          : {}),
+        linear: linear !== null,
+      })
+    : "";
+  const askCard = (question: StatusQuestion, generic: (question: StatusQuestion) => string) =>
+    question === splitQuestion && splitHtml
+      ? splitHtml
+      : question.linkAsk
+        ? linkAskCard(question)
+        : generic(question);
+  const looseSplit = splitQuestion ? "" : splitHtml;
   const openQuestion = asked[0];
   const waitingReview =
     item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
   const action = openQuestion?.linkAsk
     ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
-    : openQuestion
-      ? "#issue-questions"
-      : waitingReview
-        ? "#issue-visual-review"
-        : "#issue-closeout";
+    : openQuestion && openQuestion === splitQuestion
+      ? `#${SPLIT_ANCHOR}`
+      : openQuestion
+        ? "#issue-questions"
+        : waitingReview
+          ? "#issue-visual-review"
+          : "#issue-closeout";
   const closeoutBlocked =
     verdict &&
     (verdict.decision === "blocked" || verdict.decision === "exhausted") &&
@@ -485,12 +511,14 @@ function issuePage(
     const asks = asked.length
       ? `<section id="issue-questions" aria-label="Decisions needed">${asked
           .map((question) =>
-            question.linkAsk
-              ? linkAskCard(question)
-              : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
+            askCard(
+              question,
+              (entry) =>
+                `<section class="issue-line-section"><h2>${esc(entry.title)}</h2><p>${esc(plainTask(entry.body))}</p><div class="row wrap">${linkList(entry.links)}</div></section>`,
+            ),
           )
-          .join("")}</section>`
-      : "";
+          .join("")}</section>${looseSplit}`
+      : looseSplit;
     const evidence = run ? runEvidence(snapshot, run.id) : [];
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
@@ -607,12 +635,14 @@ function issuePage(
       asked.length
         ? `<div id="issue-questions">${asked
             .map((question) =>
-              question.linkAsk
-                ? linkAskCard(question)
-                : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
+              askCard(
+                question,
+                (entry) =>
+                  `<section class="issue-line-section"><h2>${esc(entry.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(entry.body))}</span>`)}<div class="row wrap">${linkList(entry.links)}</div></section>`,
+              ),
             )
-            .join("")}</div>`
-        : ""
+            .join("")}</div>${looseSplit}`
+        : looseSplit
     }
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}

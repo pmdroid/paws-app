@@ -64,6 +64,7 @@ import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -935,6 +936,15 @@ function onClick(event: MouseEvent): void {
       temporaryIssueView = { issue, mode };
       if (mode === "simple" && parseCheckHash(location.hash))
         history.replaceState(history.state, "", location.pathname + location.search);
+      paint();
+    }
+    return;
+  }
+  if (action === "split-draft") {
+    const button = target.closest<HTMLElement>("[data-split-id]");
+    const splitId = button?.dataset["splitId"];
+    if (splitId) {
+      selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
     }
     return;

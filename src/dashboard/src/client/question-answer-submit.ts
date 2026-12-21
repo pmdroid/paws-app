@@ -1,5 +1,6 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
+import { splitDecisionWord } from "./issue-split";
 import {
   questionAnswerLocked,
   setQuestionAnswerDraft,
@@ -41,7 +42,14 @@ export function submitQuestionAnswer(event: SubmitEvent, reload: () => Promise<v
     ""
   ).trim();
   if (answer === "") {
-    show("Write an answer.", false);
+    show(
+      form.dataset["splitFeedback"] === undefined ? "Write an answer." : "Write feedback.",
+      false,
+    );
+    return true;
+  }
+  if (form.dataset["splitFeedback"] !== undefined && option === null && splitDecisionWord(answer)) {
+    show("Use the buttons to decide. Feedback is a note for the agent.", false);
     return true;
   }
   setControls(form, true);
