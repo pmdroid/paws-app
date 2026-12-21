@@ -12,6 +12,7 @@ export const routes: readonly string[] = `
 /setup
 /webhooks
 /webhooks/github
+/webhooks/issues/*
 /webhooks/linear
 `
   .trim()

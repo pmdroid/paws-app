@@ -196,7 +196,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       );
     const added = await commit(instance, result.events, "webhook", result.deliveryId);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
-    if (added > 0) void wake();
+    if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     return Response.json({ ok: true, events: result.events.length, added });
   }
 
@@ -212,16 +212,21 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     await options.db.transaction((q) =>
       setIssueProviderCursorSteps(q, instance, result.cursor, now()),
     );
-    if (added > 0) void wake();
+    if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     return added;
   }
 
   function schedulePoll(entry: IssueProviderInstance, delayMs: number) {
     if (stopped) return;
     const timer = setTimeout(() => {
-      void pollOnce(entry.instance)
-        .catch((error: unknown) => journalCaught(error, "issueIntake.poll", null))
-        .finally(() => schedulePoll(entry, entry.pollIntervalMs ?? DEFAULT_ISSUE_POLL_MS));
+      const poll = async () => {
+        try {
+          await pollOnce(entry.instance);
+        } finally {
+          schedulePoll(entry, entry.pollIntervalMs ?? DEFAULT_ISSUE_POLL_MS);
+        }
+      };
+      poll().catch((error: unknown) => journalCaught(error, "issueIntake.poll", null));
     }, delayMs);
     timer.unref?.();
     timers.set(entry.instance, timer);
@@ -373,7 +378,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     start() {
       stopped = false;
       for (const entry of instances.values()) schedulePoll(entry, 0);
-      void wake();
+      wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     },
     async stop() {
       stopped = true;
