@@ -2478,10 +2478,16 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
 }
 
+div:has(> #content .notebooks-page) {
+  gap: 0;
+  padding-top: var(--s-4);
+}
 .notebooks-page {
   container: settings / inline-size;
   max-width: 1016px;
-  padding-block: var(--s-1) var(--s-5);
+}
+.notebook {
+  gap: 0;
 }
 .notebooks-page > h1 {
   font-size: var(--t-title);
@@ -2501,11 +2507,18 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .notebook .ds-fold-value {
   max-width: none;
 }
-.notebook textarea {
+.notebook .ds-fold-value {
+  font-weight: 400;
+}
+.notebook .ds-controls textarea {
   field-sizing: content;
+  resize: none;
   min-height: 132px;
   max-height: 60vh;
   line-height: 20px;
+}
+.notebook textarea::placeholder {
+  color: var(--g7);
 }
 .notebook .notebook-none {
   padding-block: 10px;
@@ -2548,6 +2561,9 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   min-width: 0;
   color: var(--g7);
   font-size: var(--t-meta);
+}
+#page-chrome [form="notebooks-form"][type="reset"] {
+  color: var(--g8);
 }
 .notebook-keys {
   display: flex;

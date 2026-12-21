@@ -138,7 +138,7 @@ export default [
     async act(at) {
       const notes = at.getByLabel("Notes", { exact: true });
       await notes.press("Control+End");
-      await notes.pressSequentially("\n\nMara Lind owns the search rollout until March.");
+      await notes.pressSequentially("\n\nMara Lind owns search quality until March.");
     },
   },
   {
