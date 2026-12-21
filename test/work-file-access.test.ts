@@ -75,7 +75,7 @@ async function setup(): Promise<{ db: Db; storage: WorkFileStorage }> {
           member("other", "eve", "member"),
         ]),
   );
-  return { db, storage: { root, objects: () => null } };
+  return { db, storage: { root, objects: () => null, secrets: async () => false } };
 }
 
 const work = (userId: string, key: string) => ({

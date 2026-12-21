@@ -11,7 +11,16 @@ export const WORK_FILE_INPUT_LIMITS = { files: 10, bytes: 15 * 1024 * 1024 };
 export const WORK_FILE_OUTPUT_LIMIT = 50;
 
 export type WorkFileRefusal = {
-  reason: "empty" | "name" | "size" | "type" | "count" | "unavailable" | "not_allowed";
+  reason:
+    | "empty"
+    | "name"
+    | "size"
+    | "type"
+    | "count"
+    | "unavailable"
+    | "not_allowed"
+    | "secret"
+    | "secret_check";
   message: string;
 };
 
@@ -21,6 +30,12 @@ const TEXT_TYPES: Record<string, string> = {
   ".csv": "text/csv",
   ".json": "application/json",
 };
+
+const TEXT_MEDIA_TYPES = new Set(["text/plain", ...Object.values(TEXT_TYPES)]);
+
+export function isWorkFileText(mediaType: string): boolean {
+  return TEXT_MEDIA_TYPES.has(mediaType);
+}
 
 /** The only types Paws stores a work item file as, each with the extension it downloads with. */
 const STORED_TYPES: Record<string, { extension: string; matches: readonly string[] }> = {
