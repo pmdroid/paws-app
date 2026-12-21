@@ -1,0 +1,96 @@
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import type { Q, Steps } from "./db";
+import { readSettingSectionsSteps } from "./settings";
+
+export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
+
+export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
+  (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
+
+export type SessionActivityEntry = {
+  id: number;
+  sessionId: string;
+  itemId: string | null;
+  kind: SessionActivityKind;
+  body: string;
+  /** What recorded it: an outbox row, a person's action from Paws, and so on. */
+  sourceKey: string;
+  createdAt: number;
+};
+
+/** Records one entry of the Paws session. A second entry with the same source key is ignored. */
+export function* recordSessionActivitySteps(
+  q: Q,
+  entry: {
+    sessionId: string;
+    itemId: string | null;
+    kind: SessionActivityKind;
+    body: string;
+    sourceKey: string;
+    now: number;
+  },
+): Steps<void> {
+  if (entry.body.trim() === "") return;
+  yield* q.exec(
+    q.orm
+      .insert(q.t.sessionActivity)
+      .values({
+        sessionId: entry.sessionId,
+        itemId: entry.itemId,
+        kind: entry.kind,
+        body: entry.body,
+        sourceKey: entry.sourceKey,
+        createdAt: entry.now,
+      })
+      .onConflictDoNothing(),
+  );
+}
+
+/** The most entries one read of a session returns: the newest ones. */
+export const SESSION_ACTIVITY_LIMIT = 500;
+
+/**
+ * The entries of an item's session, oldest first: those that name the item, and those posted to
+ * its session without naming an item. Only the newest `SESSION_ACTIVITY_LIMIT` are returned.
+ */
+export function* sessionActivitySteps(
+  q: Q,
+  input: { itemId: string; sessionIds: readonly string[] },
+): Steps<SessionActivityEntry[]> {
+  const { sessionActivity } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(sessionActivity)
+      .where(
+        input.sessionIds.length === 0
+          ? eq(sessionActivity.itemId, input.itemId)
+          : or(
+              eq(sessionActivity.itemId, input.itemId),
+              and(
+                inArray(sessionActivity.sessionId, [...input.sessionIds]),
+                isNull(sessionActivity.itemId),
+              ),
+            ),
+      )
+      .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
+      .limit(SESSION_ACTIVITY_LIMIT),
+  );
+  return rows
+    .toReversed()
+    .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
+}
+
+/**
+ * Whether questions are mirrored to the Linear agent session: the `mirror_questions` field of the
+ * saved `linear_session` settings. On unless an admin turned it off.
+ */
+export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
+  const section = (yield* readSettingSectionsSteps(q, ["linear_session"]))["linear_session"];
+  return !(
+    typeof section === "object" &&
+    section !== null &&
+    (section as Record<string, unknown>)["mirror_questions"] === false
+  );
+}

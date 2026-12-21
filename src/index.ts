@@ -369,10 +369,16 @@ import {
 } from "./probe-collector";
 import {
   handleLinkAskAnswer,
+  handleSessionTimeline,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
   runQueuedAnswer,
 } from "./questions";
+import {
+  handleSessionMessage,
+  runQueuedSessionMessage,
+  SESSION_MESSAGE_JOB,
+} from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
 import {
@@ -2462,6 +2468,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           sessionIds,
           submit: async (input) => (orchestrator ? orchestrator.decideLinkAsk(input) : "rejected"),
         }),
+      sessionTimeline: (request, principal, sessionIds) =>
+        handleSessionTimeline(request, { store, principal, sessionIds }),
+      sessionMessages: (request, principal, sessionIds) =>
+        handleSessionMessage(request, {
+          store,
+          principal,
+          sessionIds,
+          send: async (input) => (orchestrator ? orchestrator.sendFromPaws(input) : "rejected"),
+          queue: !roleRunsJobs(runtime.role),
+        }),
       questionAnswers: (request, principal, sessionIds) =>
         handleQuestionAnswer(request, {
           store,
@@ -3182,6 +3198,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(QUESTION_ANSWER_JOB, async (job) => {
         await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
+      });
+      created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
+        await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
       });
       if (workspace && linear?.tracker && linear.issueLifecycle) {
         reconciler = createItemReconciler({

@@ -16,11 +16,21 @@ While the agent works, the session shows what it is doing now, such as the file 
 
 When Paws needs your decision, it asks in the session. Reply there or open the question in the dashboard. Include the guidance the agent needs to continue. Questions about repository access or verification may need an administrator or the person who delegated the issue.
 
+Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** under Linear updates in Settings › Account: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
+
 After opening a pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
+
+## Send a message from Paws
+
+The Session section of an issue page has a message box. A message there does what the same prompt does in the Linear agent session: it reaches the agent while it works, answers an open question, or starts a conversation about finished work. Sending one needs the same permission as prompting the session in Linear. On work that has no Linear issue, a message reaches the agent only while it runs.
+
+**Start fresh**, next to **Send** on finished or stopped work, begins the issue again on a new branch without the earlier conversation. It needs the permission to delegate. Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
+
+Each message, Start fresh, Stop, Pause and Resume from Paws is listed in the Session section with the name of the person who did it.
 
 ## Stop work
 
-Use Stop in Paws or stop the agent session in Linear. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
+Use Stop in Paws or stop the agent session in Linear. Stop in Paws also works on work that has no Linear issue, and any workspace member may use it there. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
 
 ## When work is waiting
 

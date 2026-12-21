@@ -9,8 +9,10 @@ const levels = {
 } as const;
 
 type Level = keyof typeof levels;
-type Settings = { detail: Level | null; workspaceDefault: Level };
+type Settings = { detail: Level | null; workspaceDefault: Level; mirrorQuestions?: boolean };
 const workspaceLabel = (level: Level) => `Use workspace default (${levels[level][0]})`;
+const MIRROR_OFF_NOTE =
+  "Questions are not posted to the Linear session. Answer them on the item's Paws session.";
 
 function radio(value: string, label: string, hint: string, checked: boolean): string {
   const id = `linear-updates-${value}`;
@@ -70,6 +72,15 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, a
             </select></div></div>`
               : ""
           }
+          ${
+            admin
+              ? `<div class="ds-setting"><div><span id="linear-updates-mirror-label">Mirror questions to Linear</span></div>
+            <div class="ds-controls"><label class="ds-choice"><input id="linear-updates-mirror" type="checkbox" role="switch" aria-labelledby="linear-updates-mirror-label" aria-describedby="linear-updates-mirror-hint"${settings.mirrorQuestions === false ? "" : " checked"}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">Post questions, reminders and answers given in Paws to the Linear session</span></label>
+            <p class="ds-hint" id="linear-updates-mirror-hint">Questions can always be answered on the item's Paws session.</p></div></div>`
+              : settings.mirrorQuestions === false
+                ? `<p class="ds-hint" data-linear-mirror-off>${MIRROR_OFF_NOTE}</p>`
+                : ""
+          }
           <div class="row"><button class="btn" type="submit">Save Linear updates</button>
             <p class="empty:hidden" role="status"></p></div>
         </fieldset></form>`,
@@ -78,6 +89,7 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, a
     const fields = form.querySelector("fieldset")!;
     const feedback = form.querySelector('[role="status"]')!;
     const workspace = form.querySelector<HTMLSelectElement>("select");
+    const mirror = form.querySelector<HTMLInputElement>("#linear-updates-mirror");
     form.addEventListener("change", () => {
       feedback.textContent = "";
     });
@@ -91,6 +103,8 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, a
       if (detail !== settings.detail) changes.detail = detail;
       if (workspaceDefault && workspaceDefault !== settings.workspaceDefault)
         changes.workspaceDefault = workspaceDefault;
+      if (mirror && mirror.checked !== (settings.mirrorQuestions !== false))
+        changes.mirrorQuestions = mirror.checked;
       if (Object.keys(changes).length === 0) return;
       fields.disabled = true;
       feedback.textContent = "Saving…";
@@ -98,6 +112,7 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, a
         .then((saved) => {
           settings = saved;
           if (workspace) workspace.value = saved.workspaceDefault;
+          if (mirror) mirror.checked = saved.mirrorQuestions !== false;
           form.querySelector("#linear-updates-default-label")!.textContent = workspaceLabel(
             saved.workspaceDefault,
           );

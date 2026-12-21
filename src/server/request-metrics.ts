@@ -26,6 +26,7 @@ import { routes as reviewFindingsRoutes } from "./request-routes/review-findings
 import { routes as runnerEnrollmentsRoutes } from "./request-routes/runner-enrollments";
 import { routes as runnersRoutes } from "./request-routes/runners";
 import { routes as runsRoutes } from "./request-routes/runs";
+import { routes as sessionRoutes } from "./request-routes/session";
 import { routes as settingsRoutes } from "./request-routes/settings";
 import { routes as setupRoutes } from "./request-routes/setup";
 import { routes as statusRoutes } from "./request-routes/status";
@@ -60,6 +61,7 @@ const ROUTES = [
   ...runnerEnrollmentsRoutes,
   ...runnersRoutes,
   ...runsRoutes,
+  ...sessionRoutes,
   ...settingsRoutes,
   ...setupRoutes,
   ...statusRoutes,

@@ -318,3 +318,20 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
   );
   return rows.map((row) => row.repository);
 }
+
+/**
+ * Each member's Paws id, Linear user id and name, to name who answered a question. Every
+ * workspace's users when `workspaceId` is null.
+ */
+export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
+  const { workspaceMember: m, workspaceUser: u } = q.t;
+  const columns = { id: u.id, linearUserId: u.linearUserId, name: u.name };
+  if (workspaceId === null) return yield* q.all(q.orm.select(columns).from(u));
+  return yield* q.all(
+    q.orm
+      .select(columns)
+      .from(m)
+      .innerJoin(u, eq(u.id, m.userId))
+      .where(eq(m.workspaceId, workspaceId)),
+  );
+}

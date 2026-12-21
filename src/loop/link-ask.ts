@@ -51,6 +51,7 @@ import {
   linkAskHandoff,
   linkAskReminderBody,
   openLinkAskSteps,
+  pawsOnlySession,
   removeLinkAskUrlSteps,
   shortCommit,
   type StoredQuestion,
@@ -241,6 +242,8 @@ export async function decideLinkAsk(
     answeredBy: string;
     eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
+    /** The person is a workspace admin; admins decide on work with no source. */
+    workspaceAdmin?: boolean;
     /** Screenshots a person drew on to request changes on a visual review. */
     marks?: readonly VisualReviewMark[];
     now: number;
@@ -259,7 +262,11 @@ export async function decideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
     if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
+    if (
+      !linkAskAnswerAllowed(linkAsk, input.answeredBy) &&
+      !(input.workspaceAdmin === true && pawsOnlySession(item))
+    )
+      return "forbidden";
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
