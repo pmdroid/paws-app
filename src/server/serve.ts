@@ -25,7 +25,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
 import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
-import { createLiveRuntimeReader } from "../mcp";
+import { createLiveRuntimeReader, createLiveWorkWriter } from "../mcp";
 import {
   createMcpEndpoint,
   handleMcpConnectionsRequest,
@@ -422,6 +422,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       mcpEndpoint = createMcpEndpoint({
         store,
         origin: () => access.origin,
+        writer: createLiveWorkWriter({ store }),
         reader: createLiveRuntimeReader({
           store,
           linearClientId: () => access.clientId(),

@@ -62,6 +62,7 @@ export interface ConsentPageInput {
   clientHost: string;
   redirectHost: string;
   repositories: readonly string[];
+  askedWrite?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;
   error?: string;
@@ -85,7 +86,7 @@ export function consentPage(input: ConsentPageInput): Response {
           .join("");
   const body = `
 <h1>Let ${escapeHtml(input.clientName)} read your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It can't start, stop, answer or change anything.</p>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${input.askedWrite ? "It can't start, stop or answer anything, and changes work only if you allow it below." : "It can't start, stop, answer or change anything."}</p>
 <p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
@@ -100,6 +101,7 @@ ${hidden}
 <label><input type="radio" name="access" value="selected"> Only the ones I pick</label>
 ${repositories}
 </fieldset>
+${input.askedWrite ? `<fieldset><legend>Changing work</legend><label><input type="checkbox" name="allow_write" value="yes"> Also let the app set which work items wait for others, on work you added or started</label></fieldset>` : ""}
 <div class="actions"><button type="submit" name="decision" value="allow">Allow reading</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
   return htmlResponse(page("Connect an app to Paws", body));

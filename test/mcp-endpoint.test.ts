@@ -23,9 +23,11 @@ import {
 import {
   fakeRuntimeReader,
   MCP_PATH,
+  MCP_SCOPES,
   repositoryOf,
   RUNTIME_READ_SCOPE,
   RUNTIME_TOOL_NAMES,
+  WORK_WRITE_SCOPE,
   type FakeRuntimeReader,
 } from "../src/mcp";
 import { createMcpEndpoint, type FetchClientMetadata, type McpEndpoint } from "../src/mcp-oauth";
@@ -234,6 +236,7 @@ async function connect(
     clientId?: string;
     redirectUri?: string;
     extra?: [string, string][];
+    scope?: string;
   } = {},
 ): Promise<Tokens & { verifier: string; clientId: string }> {
   const clientId = options.clientId ?? CLIENT_ID;
@@ -242,6 +245,7 @@ async function connect(
   const params = authorizeParams(world, challenge, {
     client_id: clientId,
     redirect_uri: redirectUri,
+    ...(options.scope === undefined ? {} : { scope: options.scope }),
   });
   const allowed = await postAuthorize(world, params, options.extra);
   expect(allowed.status).toBe(302);
@@ -353,7 +357,7 @@ describe("MCP endpoint over direct requests", () => {
         expect(await response.json()).toEqual({
           resource: `${ORIGIN}/mcp`,
           authorization_servers: [ORIGIN],
-          scopes_supported: [RUNTIME_READ_SCOPE],
+          scopes_supported: [...MCP_SCOPES],
           bearer_methods_supported: ["header"],
           resource_name: "Paws",
         });
@@ -371,7 +375,7 @@ describe("MCP endpoint over direct requests", () => {
         token_endpoint: `${ORIGIN}/oauth/token`,
         revocation_endpoint: `${ORIGIN}/oauth/revoke`,
         registration_endpoint: `${ORIGIN}/oauth/register`,
-        scopes_supported: [RUNTIME_READ_SCOPE],
+        scopes_supported: [...MCP_SCOPES],
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -673,6 +677,20 @@ describe("MCP endpoint over direct requests", () => {
         authorizeParams(world, challenge, { response_type: "token" }),
       );
       expect(location(token).searchParams.get("error")).toBe("unsupported_response_type");
+    });
+
+    test("the work write scope is granted only when the member ticks it on the consent page", async () => {
+      const both = `${RUNTIME_READ_SCOPE} ${WORK_WRITE_SCOPE}`;
+      const { challenge } = pkce();
+      const asked = await getAuthorize(world, authorizeParams(world, challenge, { scope: both }));
+      expect(await asked.text()).toContain('name="allow_write"');
+      const readOnly = await getAuthorize(world, authorizeParams(world, challenge));
+      expect(await readOnly.text()).not.toContain('name="allow_write"');
+      expect((await connect(world, { scope: both })).scope).toBe(RUNTIME_READ_SCOPE);
+      const allowed = await connect(world, { scope: both, extra: [["allow_write", "yes"]] });
+      expect(allowed.scope).toBe(both);
+      const ignored = await connect(world, { extra: [["allow_write", "yes"]] });
+      expect(ignored.scope).toBe(RUNTIME_READ_SCOPE);
     });
 
     test("a code issued for this endpoint can't be redeemed for another resource", async () => {
