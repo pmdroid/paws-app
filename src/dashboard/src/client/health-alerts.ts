@@ -81,7 +81,7 @@ function row(alert: HealthAlert, now: string): string {
   const [state, label] = SEVERITY[alert.severity];
   return `<div role="listitem" data-severity="${alert.severity}" data-alert="${esc(alert.id)}">${settingsRow(
     { label: alert.title, hint: facts },
-    `${settingsStatus(state, label)}<p class="whitespace-pre-wrap">${esc(alert.detail)}</p>`,
+    `${settingsStatus(state, label)}<div class="whitespace-pre-wrap">${esc(alert.detail)}</div>`,
   )}</div>`;
 }
 
