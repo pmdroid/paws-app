@@ -1,7 +1,23 @@
+import { paintSettingsActions, settingsTag } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
-const PAWS_YAML_NOTE =
-  '<p class="sub text-muted-foreground">VM size, Rulecheck mode and description are set in each repository\'s <code>.agents/paws.yaml</code>.</p>';
+const PAWS_YAML = `<span class="mono">.agents/paws.yaml</span>`;
+const KEYS = [
+  ["Description", "Agents see this when they choose which repository to read.", "description"],
+  [
+    "VM size",
+    "What the repository asks for, its cap and its pin, when an issue gets an issue VM.",
+    "vm",
+  ],
+  ["Rulecheck mode", "Report findings only, or let Rulecheck gate Closeout.", "rulecheck.mode"],
+] as const;
+
+function repositoryMarkup(): string {
+  return `${settingsSection("What the file sets")}${KEYS.map(([label, hint, key]) =>
+    settingsRow({ label, hint }, `<p><span class="mono">${key}</span> in ${PAWS_YAML}</p>`),
+  ).join("")}`;
+}
 
 export function clearRepositorySettings(): void {
   const root = document.querySelector<HTMLElement>("#repositories-settings");
@@ -18,5 +34,6 @@ export function mountRepositorySettings(_engine: string | null): void {
   const root = document.querySelector<HTMLElement>("#repositories-settings");
   if (!root || root.dataset.mounted) return;
   root.dataset.mounted = "true";
-  renderMarkup(root, PAWS_YAML_NOTE);
+  renderMarkup(root, repositoryMarkup());
+  paintSettingsActions(settingsTag("From the repository"));
 }

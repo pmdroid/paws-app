@@ -82,16 +82,16 @@ const ControllerRegions = memo(function ControllerRegions() {
   );
 });
 
-const MERGING_SHORTCUTS = [
-  ["/", "Search settings"],
-  ["⌘S", "Save"],
-  ["esc", "Discard changes"],
+const SETTINGS_SHORTCUTS = [
+  ["/", "search settings"],
+  ["⌘S", "save"],
+  ["esc", "discard"],
 ] as const;
 
 const SETTINGS_OVERVIEW_SHORTCUTS = [
   ["j k", "move"],
   ["↵", "open"],
-  ["/", "search settings"],
+  SETTINGS_SHORTCUTS[0],
 ] as const;
 
 const KBD = "rounded border border-border px-1";
@@ -101,7 +101,7 @@ function ShortcutsHelp({
   onOpenChange,
   overview,
   issues,
-  merging,
+  settings,
   agentAccounts,
   settingsOverview,
 }: {
@@ -111,16 +111,16 @@ function ShortcutsHelp({
   agentAccounts: boolean;
   onOpenChange(next: boolean): void;
   issues: boolean;
-  merging: boolean;
+  settings: boolean;
 }) {
   const rows = [
     ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
-    ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS : []),
+    ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS.slice(0, 2) : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
-    ...(merging ? MERGING_SHORTCUTS : []),
+    ...(settings ? SETTINGS_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
   ];
   return (
@@ -326,8 +326,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
-    const merging = shownSettingsPage(route) === "merging";
-    const settingsOverview = shownSettingsPage(route) === "overview";
+    const settingsPage = shownSettingsPage(route);
+    const settings = settingsPage !== null;
+    const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
     const overview = authenticated && route.view === "overview";
@@ -364,7 +365,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       return shortcuts.dispose;
     }, [authenticated, agentAccounts]);
     useEffect(() => {
-      if (!authenticated || !merging) return;
+      if (!authenticated || !settings) return;
       const search = (event: KeyboardEvent) => {
         if (
           event.key !== "/" ||
@@ -382,7 +383,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       };
       window.addEventListener("keydown", search);
       return () => window.removeEventListener("keydown", search);
-    }, [authenticated, merging]);
+    }, [authenticated, settings]);
+    useEffect(() => {
+      const scroller = document.querySelector(".settings-scroll");
+      if (scroller) scroller.scrollTop = 0;
+    }, [settingsPage]);
     useEffect(() => {
       const media = window.matchMedia("(min-width: 768px)");
       const close = () => {
@@ -429,7 +434,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </Sidebar>
         )}
         <div
-          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : overview ? " h-dvh" : ""}`}
+          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -459,7 +464,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                     side="left"
                     className="w-72 max-w-[calc(100%-2rem)] gap-0 bg-secondary-background p-0"
                     initialFocus={() =>
-                      (merging &&
+                      (settings &&
                         document.querySelector<HTMLElement>(
                           '[role="dialog"] [data-settings-search]',
                         )) ||
@@ -506,11 +511,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                   : authenticated
                     ? issueDetail
                       ? "issue-content flex w-full flex-1 flex-col"
-                      : merging
-                        ? "merging-scroll"
-                        : agentAccounts
-                          ? "w-full"
-                          : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                      : settings
+                        ? agentAccounts
+                          ? "settings-scroll"
+                          : "settings-scroll settings-page"
+                        : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
                     : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
@@ -525,12 +530,12 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                     ? ISSUE_LIST_SHORTCUTS
                     : issueDetail
                       ? ISSUE_SHORTCUTS
-                      : merging
-                        ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
-                        : agentAccounts
-                          ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
-                          : settingsOverview
-                            ? [...SETTINGS_OVERVIEW_SHORTCUTS, ["?", "all shortcuts"]]
+                      : agentAccounts
+                        ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
+                        : settingsOverview
+                          ? [...SETTINGS_OVERVIEW_SHORTCUTS, ["?", "all shortcuts"]]
+                          : settings
+                            ? [...SETTINGS_SHORTCUTS, ["?", "all shortcuts"]]
                             : [
                                 ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
                                 ["g i", "Issues"],
@@ -548,7 +553,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               onOpenChange={setHelp}
               overview={overview}
               issues={issueList}
-              merging={merging}
+              settings={settings}
               agentAccounts={agentAccounts}
               settingsOverview={settingsOverview}
             />

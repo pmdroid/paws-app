@@ -14,6 +14,7 @@ import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
 import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
+import { dropStaleSaveBar } from "./settings-save-bar";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
@@ -53,6 +54,7 @@ export function createSettingsMounts(paint: () => void) {
 
   return {
     mount(engine: string) {
+      dropStaleSaveBar();
       mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
       mountRepositorySettings(engine);
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);

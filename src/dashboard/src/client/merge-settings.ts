@@ -1,5 +1,6 @@
 import { journalCaught } from "../journal";
 import { MERGE_QUEUE_API_PATH, parseMergeQueueResponse } from "../contract";
+import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import type {
   HotFile,
@@ -14,13 +15,7 @@ import { esc } from "./format";
 import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
-import {
-  saveBar,
-  settingsChoice,
-  settingsFold,
-  settingsRow,
-  settingsSection,
-} from "./ui/design-markup";
+import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 const ORDERS: Record<MergeOrder, string> = {
   queue: "Merge queue: one pull request at a time, in order",
@@ -188,21 +183,17 @@ export function renderMergeSettings(view: View): string {
     </fieldset></form>`;
 }
 
-function mergeFeedback(view: View): string {
-  return view.error
-    ? `<p class="merge-error" role="alert">${esc(view.field && CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field) ? "Merging settings were not saved. Fix the field marked under Conflict-prone files." : view.error)}</p>`
-    : view.saved
-      ? '<p role="status">Merging settings saved. Items that start from now on use them.</p>'
-      : "";
-}
-
-export function renderMergeChrome(view: View): string {
-  if (!view.data) return "";
-  const feedback = mergeFeedback(view);
-  const disabled = view.busy ? " disabled" : "";
-  return saveBar(
-    `<button class="btn primary" id="merge-save" type="submit" form="merge-settings-form"${disabled}>Save</button><button class="btn" data-variant="ghost" id="merge-discard" type="reset" form="merge-settings-form"${disabled}>Discard changes</button><div id="merge-feedback">${view.busy ? `<p role="status">${esc(view.busy)}</p>` : feedback}</div>`,
-  );
+export function mergeSaveBar(view: View): SaveBarState | null {
+  if (!view.data) return null;
+  const marked = CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field);
+  return {
+    busy: view.busy,
+    error:
+      view.error && marked
+        ? "Merging settings were not saved. Fix the field marked under Conflict-prone files."
+        : view.error,
+    saved: view.saved ? "Merging settings saved. Items that start from now on use them." : null,
+  };
 }
 
 const HOT_FILES_SHOWN = 10;
@@ -450,8 +441,7 @@ export function createMergeSettings(invalidate: () => void): {
   const paint = (preserveEdits = true) => {
     if (!root) return;
     renderMarkup(root, renderMergeSettings(view), { preserveEdits });
-    const chrome = document.querySelector("#page-chrome");
-    if (chrome) renderMarkup(chrome, renderMergeChrome(view));
+    paintSaveBar("merge", mergeSaveBar(view));
   };
   const draft = () => {
     const form = root?.querySelector("form");
@@ -601,36 +591,6 @@ export function createMergeSettings(invalidate: () => void): {
     event.preventDefault();
     if (!view.busy && engine) void load();
   };
-  const shortcut = (event: KeyboardEvent) => {
-    const form = root?.querySelector("form");
-    if (
-      !form?.isConnected ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      document.querySelector('dialog[open], [role="dialog"]')
-    )
-      return;
-    if (
-      event.key.toLowerCase() === "s" &&
-      (event.metaKey || event.ctrlKey) &&
-      !event.altKey &&
-      !event.shiftKey
-    ) {
-      event.preventDefault();
-      if (!view.busy && !event.repeat) form.requestSubmit();
-    } else if (
-      event.key === "Escape" &&
-      !document.activeElement?.matches("[data-settings-search]") &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      !event.repeat
-    ) {
-      event.preventDefault();
-      form.reset();
-    }
-  };
   return {
     mount(next, nextEngine) {
       if (root === next && engine === nextEngine) return;
@@ -638,7 +598,6 @@ export function createMergeSettings(invalidate: () => void): {
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("change", change);
       root?.removeEventListener("reset", reset);
-      document.removeEventListener("keydown", shortcut);
       if (engine !== nextEngine) {
         generation += 1;
         view = { data: null, busy: null, error: null, saved: false };
@@ -646,11 +605,9 @@ export function createMergeSettings(invalidate: () => void): {
       root = next;
       engine = nextEngine;
       if (!root) {
-        const chrome = document.querySelector("#page-chrome");
-        if (chrome?.querySelector('[form="merge-settings-form"]')) renderMarkup(chrome, "");
+        paintSaveBar("merge", null);
         return;
       }
-      document.addEventListener("keydown", shortcut);
       root.addEventListener("reset", reset);
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);

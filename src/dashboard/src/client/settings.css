@@ -1,0 +1,190 @@
+/* Settings and Workspace pages: one column, one header, hairline rows. */
+.settings-page > main {
+  container: settings / inline-size;
+  max-width: 1080px;
+  margin: 0;
+  padding: var(--s-4) var(--s-6) var(--s-5);
+}
+.settings-page > main > * {
+  margin: 0;
+}
+.settings-page :is(#page-content, #workspace-access) > div {
+  gap: 0;
+}
+.settings-page > #banner:not(:empty) {
+  max-width: 1080px;
+  padding: var(--s-4) var(--s-6) 0;
+}
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding-bottom: var(--s-2);
+}
+.settings-head h1 {
+  font-size: var(--t-title);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.settings-head .settings-lede {
+  max-width: 840px;
+  margin-top: var(--s-1);
+  color: var(--g8);
+  font-size: var(--t-body);
+  line-height: 20px;
+}
+#settings-head-actions {
+  flex: none;
+}
+#settings-head-actions > div {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-2);
+}
+.settings-tag {
+  display: inline-block;
+  padding-inline: var(--s-2);
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-s);
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+/* Save and discard keys only work while a page shows its save bar. */
+.settings-shell
+  #page-chrome:not(:has([data-save-bar]))
+  + .ds-keyboard-footer
+  > :is([data-key="⌘S"], [data-key="esc"]) {
+  display: none;
+}
+.settings-save-feedback {
+  color: var(--g7);
+}
+.settings-save-feedback p {
+  font-size: var(--t-meta);
+}
+.settings-save-feedback .settings-save-error {
+  color: var(--bad-text);
+}
+
+.settings-facts {
+  display: grid;
+  gap: var(--s-2);
+  width: 100%;
+  font-size: var(--t-body);
+}
+.settings-facts > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--s-4);
+}
+.settings-facts dt {
+  color: var(--g7);
+}
+.settings-facts dd {
+  min-width: 0;
+  color: var(--g9);
+  overflow-wrap: anywhere;
+}
+
+.settings-number {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ds-controls .settings-number input[type="number"] {
+  width: 96px;
+}
+.settings-unit {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+
+.settings-usage {
+  display: grid;
+  gap: var(--s-2);
+  width: 100%;
+  max-width: 420px;
+  font-size: var(--t-meta);
+}
+.settings-usage > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-4);
+  color: var(--g7);
+}
+.settings-usage strong {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-usage svg {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-s);
+}
+.settings-usage-track {
+  fill: var(--g3);
+}
+.settings-usage-fill {
+  fill: var(--accent);
+}
+
+.ds-controls:has(.settings-table) {
+  max-width: none;
+}
+.settings-table {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+}
+.settings-table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.settings-table table {
+  width: 100%;
+  overflow-wrap: normal;
+  font-size: var(--t-body);
+}
+.settings-table :is(th, td) {
+  height: 32px;
+  padding: var(--s-1) 12px;
+  text-align: start;
+  white-space: nowrap;
+}
+.settings-table th {
+  background: var(--g1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.settings-table td {
+  border-top: 1px solid var(--g3);
+  color: var(--g8);
+}
+.settings-table .settings-cell-end {
+  text-align: end;
+}
+.settings-empty {
+  color: var(--g7);
+  font-size: var(--t-body);
+}
+
+@media (max-width: 767px) {
+  .settings-page > main {
+    padding-inline: var(--s-4);
+  }
+  .settings-page > #banner:not(:empty) {
+    padding-inline: var(--s-4);
+  }
+}
+@container settings (width < 704px) {
+  .settings-head {
+    flex-wrap: wrap;
+  }
+}

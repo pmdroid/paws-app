@@ -5,8 +5,9 @@ import {
   mergeSettingsBody,
   mergeSettingsRequest,
   renderMergeSettings,
-  renderMergeChrome,
+  mergeSaveBar,
 } from "./merge-settings";
+import { saveBarMarkup } from "./settings-save-bar";
 import { parseRoute } from "./route";
 import { WORKSPACE_PAGES } from "./settings-pages";
 
@@ -166,7 +167,10 @@ describe("Settings → Merging", () => {
     expect(sent!).toEqual({ default: data().default });
     const json = JSON.stringify(sent);
     for (const key of REPOSITORY_KEYS) expect(json).not.toContain(`"${key}"`);
-    const chrome = renderMergeChrome({ data: view, busy: null, error: null, saved: true });
+    const chrome = saveBarMarkup(
+      "merge",
+      mergeSaveBar({ data: view, busy: null, error: null, saved: true })!,
+    );
     expect(chrome).toContain("Merging settings saved.");
     expect(chrome).toContain('type="submit" form="merge-settings-form"');
     expect(chrome).toContain('type="reset" form="merge-settings-form"');
@@ -351,13 +355,13 @@ describe("Conflict-prone files", () => {
       );
       expect(html).not.toContain(`id="${other}-error"`);
       expect(
-        renderMergeChrome({
+        mergeSaveBar({
           data: { ...data(), ...rule, ...view },
           busy: null,
           error: problem!.error,
           field,
           saved: false,
-        }),
+        })?.error,
       ).toContain("Fix the field marked under Conflict-prone files.");
     }
   });
