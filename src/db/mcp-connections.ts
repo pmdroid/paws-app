@@ -453,6 +453,29 @@ export function* rotateMcpRefreshSteps(
   });
 }
 
+export const MCP_TOKEN_LOOKUP_LIMIT = 20;
+
+export type McpTokenOwner = { grantId: string; workspaceId: string; userId: string };
+
+export function* liveMcpGrantsForTokensSteps(
+  q: Q,
+  tokenHashes: readonly string[],
+  now: number,
+): Steps<McpTokenOwner[]> {
+  const hashes = [...new Set(tokenHashes)].slice(0, MCP_TOKEN_LOOKUP_LIMIT);
+  if (hashes.length === 0) return [];
+  const t = q.t.mcpToken;
+  const g = q.t.mcpGrant;
+  return yield* q.all(
+    q.orm
+      .selectDistinct({ grantId: g.id, workspaceId: g.workspaceId, userId: g.userId })
+      .from(t)
+      .innerJoin(g, eq(g.id, t.grantId))
+      .where(and(inArray(t.tokenHash, hashes), isNull(g.revokedAt), gt(g.expiresAt, now)))
+      .orderBy(g.id),
+  );
+}
+
 /** RFC 7009 revocation. Revoking a refresh token also revokes the grant's access tokens. */
 export function* revokeMcpTokenSteps(q: Q, tokenHash: string, now: number): Steps<void> {
   yield* q.transaction(function* (tx) {
