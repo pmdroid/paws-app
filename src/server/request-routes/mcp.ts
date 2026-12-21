@@ -3,6 +3,8 @@ export const routes: readonly string[] = `
 /.well-known/oauth-protected-resource
 /.well-known/oauth-protected-resource/mcp
 /api/mcp-connections
+/api/mcp-connections/file-requests
+/api/mcp-connections/file-requests/decide
 /api/mcp-connections/revoke
 /api/mcp-connections/start-repositories
 /api/mcp-connections/start-requests
