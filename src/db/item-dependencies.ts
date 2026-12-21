@@ -423,28 +423,6 @@ export function* listManagedBlockerItemsSteps(
   }));
 }
 
-export function* listDelegationExternalEvidenceSteps(
-  q: Q,
-  workspaceId: string,
-  delegationId: string,
-) {
-  const { itemDependencySnapshot, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ evidence: itemDependencySnapshot.externalEvidence })
-      .from(itemDependencySnapshot)
-      .innerJoin(workItem, eq(workItem.id, itemDependencySnapshot.itemId))
-      .where(
-        and(
-          eq(itemDependencySnapshot.workspaceId, workspaceId),
-          eq(workItem.delegationId, delegationId),
-        ),
-      )
-      .orderBy(asc(itemDependencySnapshot.generation), asc(workItem.position), asc(workItem.id)),
-  );
-  return rows.map((row) => JSON.stringify(row.evidence));
-}
-
 export function* missingSnapshotTargetsSteps(q: Q) {
   const { workItem, linearSession, workspace: w, workItemSpecification: spec } = q.t;
   const { itemDependencySnapshot: snapshot } = q.t;
