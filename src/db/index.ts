@@ -190,6 +190,8 @@ export * from "./work-start";
 export {
   hootItemState,
   hootReviewOnlySteps,
+  hootWorkSteps,
+  markHootWorkSteps,
   markHootSplitSteps,
   reserveHootWrite,
   replaceHootGrantSteps,

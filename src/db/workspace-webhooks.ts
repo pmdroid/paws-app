@@ -212,9 +212,10 @@ export type WebhookItemScopeInput = {
  *
  * Work from a Linear issue belongs to the workspace of its Linear session's organization, and its
  * project counts when the workspace has seen it on the session's team. Work with no issue belongs
- * to the workspace its owner, the person who started it, is a usable member of; when that is not
- * exactly one workspace the item has none and sends nothing. Its project is its own plain field,
- * so it counts whenever it is set.
+ * to the workspace it was saved in through the start command. Older work with no start record
+ * belongs to the workspace its owner, the person who started it, is a usable member of; when that
+ * is not exactly one workspace the item has none and sends nothing. Its project is its own plain
+ * field, so it counts whenever it is set.
  */
 export function* webhookItemScopeSteps(
   q: Q,
@@ -258,9 +259,20 @@ export function* webhookItemScopeSteps(
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
 }
 
-/** The one workspace the item's owner may use, or null when there is none or more than one. */
+/**
+ * The workspace of work with no issue: the one its start record names, for work saved through the
+ * start command. Older work with no start record falls back to the one workspace its owner may
+ * use, or null when there is none or more than one.
+ */
 function* ownerWorkspaceSteps(q: Q, itemId: string): Steps<string | null> {
-  const { workItem, workspaceMember } = q.t;
+  const { workItem, workspaceMember, workStart } = q.t;
+  const started = yield* q.one(
+    q.orm
+      .select({ workspaceId: workStart.workspaceId })
+      .from(workStart)
+      .where(eq(workStart.itemId, itemId)),
+  );
+  if (started) return started.workspaceId;
   const rows = yield* q.all(
     q.orm
       .select({ workspaceId: workspaceMember.workspaceId })

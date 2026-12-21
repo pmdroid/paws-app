@@ -20,6 +20,7 @@ export default [
   "workspace-webhooks",
   "deployment",
   "dashboard-links",
+  "work-start",
   "notebook",
   "vm-hosts",
   "metrics",

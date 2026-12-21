@@ -15,7 +15,5 @@
   "src/rulecheck-shadow/compare.ts": "Used by scripts/rulecheck-shadow.ts",
   "src/rulecheck-shadow/index.ts": "Used by scripts/rulecheck-shadow.ts",
   "src/rulecheck-shadow/receipt.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/report.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/work-start/index.ts": "PAS-4215: called by the New work form and MCP add_work (PAS-4228) once they land",
-  "src/work-start/start.ts": "PAS-4215: called by the New work form and MCP add_work (PAS-4228) once they land"
+  "src/rulecheck-shadow/report.ts": "Used by scripts/rulecheck-shadow.ts"
 }

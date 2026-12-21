@@ -260,7 +260,7 @@ All service calls use `Authorization: Bearer <token>` over HTTPS:
 
 | Method and path                                     | Behavior                                                                                                                                                                                                               |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/integrations/hoot/v1/connection`          | Verifies the configured Paws app can see the project in the chosen team.                                                                                                                                               |
+| `GET /api/integrations/hoot/v1/connection`          | Verifies the configured Paws app can see the project in the chosen team. Returns `creates`: `linear_issue`, or `paws_work` when Hoot starts Paws work instead (see below).                                             |
 | `POST /api/integrations/hoot/v1/links/start`        | Starts a ten-minute browser authorization with `state` and `code_challenge` (S256).                                                                                                                                    |
 | `POST /api/integrations/hoot/v1/links/exchange`     | Trades a single-use `code` and `code_verifier` for `user_grant` and `expires_at` (Unix milliseconds).                                                                                                                  |
 | `POST /api/integrations/hoot/v1/links/revoke`       | Revokes the grant in `X-Paws-User-Grant`.                                                                                                                                                                              |
@@ -286,3 +286,48 @@ create attributes the issue and the delegation to the intended user, creates
 an agent session, and reaches Paws intake with the user's normal account
 and permission gates. The local tests exercise the protocol with synthetic
 Linear responses, not a live workspace.
+
+### Hoot with no Linear connected
+
+Hoot can also start work in Paws itself, with no issue. Paws then starts the
+work as the linked Paws member, who owns it, and Hoot gets the work's key
+and its page in Paws. Leave every Linear value above unset and set:
+
+- `PAWS_PUBLIC_URL` and `PAWS_HOOT_CALLBACK_URL`, as above.
+- `PAWS_HOOT_WORKSPACE_ID`: the Paws workspace Hoot starts work in. Only its
+  members can link, and Hoot can read the status only of work it started there.
+- `PAWS_HOOT_TOKEN_SHA256`: the verifier of a fresh service bearer, bound to
+  that workspace:
+
+```sh
+token=$(openssl rand -hex 32)
+printf '%s\0%s\0%s\0%s' paws-hoot-token-v3 "$workspace" "$callback" "$token" \
+  | openssl dgst -sha256 -r
+```
+
+A user links from Hoot, signs in to Paws if needed and allows Hoot to start
+work as them. There is no Linear step, and the link carries no Linear token.
+Paws checks the member again on every write, and a member who leaves the
+workspace can no longer start work through Hoot.
+
+With Linear connected, `PAWS_HOOT_CREATES` chooses what Hoot creates:
+`linear_issue`, the default, or `paws_work`. With `paws_work`, the bearer and
+the Linear member check stay as above, links skip the Linear authorization,
+and Hoot uses the work routes below. The issue routes then answer 409, as the
+work routes do while Hoot files Linear issues.
+
+| Method and path                                | Behavior                                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/integrations/hoot/v1/work`          | Requires `X-Paws-User-Grant`. Starts the work through Paws's start command and returns `item_id`, `key`, `status` and `url`, the full address of the work's page in Paws. |
+| `GET /api/integrations/hoot/v1/work/{item_id}` | Returns the same fields for work Hoot started in this workspace. Other work returns 404.                                                                                  |
+
+The request takes `request_id`, `title` (1–200 characters) and `description`
+as for an issue, and an optional `repository` as `owner/repo`, which must be
+a repository the workspace connected. Leave it out to choose the repository
+later. The same request ID from the same member returns the same work, and a
+reused ID with different content returns 409. Paws never merges work Hoot
+started on its own: a person merges it.
+
+Hoot receives the work's events through [workspace webhooks](workspace-webhooks.md).
+Work with no issue names `item_id` and no issue fields, so match events by
+`item_id`.
