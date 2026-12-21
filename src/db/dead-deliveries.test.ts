@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "bun:test";
 import { eq, inArray, is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { FakeClock, JOB_KIND } from "../core";
@@ -62,7 +62,8 @@ afterEach(() => restore());
 
 async function harness() {
   const clock = new FakeClock(5_000);
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  onTestFinished(close);
   const dispatcher = new OutboxDispatcher(db, clock, { backoffBaseMs: 1_000 });
   return { clock, db, dispatcher };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   accrueAwake,
@@ -92,7 +92,8 @@ async function verifyingJob(db: Db, itemId: string, now: number) {
 
 async function acceptedItem(maxAwakeMs: number) {
   const clock = new FakeClock(20_000);
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  onTestFinished(close);
   const item = await insertQueuedItem(db, {
     id: "eng-7",
     sessionKey: "ses",
@@ -364,7 +365,8 @@ describe("awake-time cap after Closeout accepted the work", () => {
 
   test("without an accepted candidate or a session the cap fails and says how the time was spent", async () => {
     const clock = new FakeClock(20_000);
-    const db = (await tempStore()).db;
+    const { db, close } = await tempStore();
+    onTestFinished(close);
     const item = await insertQueuedItem(db, { maxAwakeMs: 30 * MINUTE, now: 0 });
     await updateItem(db, item.id, { sessionKey: null });
     await beginImplementRun(db, item.id, clock.now());
