@@ -288,7 +288,7 @@ export type ServerOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
   /**
-   * Webhook routes. Default follows `LINEAR_WEBHOOKS` via `webhookChecksNeeded`.
+   * Webhook routes. Default follows `PAWS_WEBHOOKS` via `webhookChecksNeeded`.
    * Off, every `/webhooks/*` path is 404.
    */
   webhooks?: boolean;

@@ -134,7 +134,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     LINEAR_CLIENT_SECRET: "client-secret-marker",
     LINEAR_ACCESS_TOKEN: "fixture-access",
     LINEAR_APP_USER_ID: "app",
-    LINEAR_WEBHOOKS: "false",
+    PAWS_WEBHOOKS: "false",
     PAWS_PUBLIC_DASHBOARD: "1",
     PAWS_PUBLIC_URL: "https://localhost",
     PAWS_TLS_KEY_PATH: keyPath,

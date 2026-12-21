@@ -20,7 +20,7 @@ const paws = await startPaws({
   LINEAR_MODE: "agent-session",
   LINEAR_CLIENT_ID: "client",
   LINEAR_CLIENT_SECRET: "fake-secret",
-  LINEAR_WEBHOOKS: "true",
+  PAWS_WEBHOOKS: "true",
   LINEAR_WEBHOOK_SECRET: "fake-webhook-secret",
 });
 const body = JSON.stringify({

@@ -144,7 +144,7 @@ function readRole(value: string | null): PawsRole {
 }
 
 function resolveWebhooks(source: EnvSource): boolean {
-  const flagged = optional(source, "LINEAR_WEBHOOKS");
+  const flagged = optional(source, "PAWS_WEBHOOKS");
   return flagged === "1" || flagged === "true";
 }
 
