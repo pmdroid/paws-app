@@ -62,6 +62,7 @@ export interface RuntimeReadScope {
   repositories: readonly string[];
   /** Optional narrowing to named sessions (work groups) the grant was made for. */
   sessions: readonly string[] | null;
+  scopes?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -375,3 +376,88 @@ export const RuntimeErrorSchema = z.object({
   code: z.enum(RUNTIME_ERROR_CODES),
   message: Text,
 });
+
+export const WORK_CONTROL_SCOPE = "paws:work:control";
+
+export const WORK_CONTROL_TOOLS = {
+  pause_work: "pause",
+  resume_work: "resume",
+  stop_work: "stop",
+} as const;
+export type WorkControlToolName = keyof typeof WORK_CONTROL_TOOLS;
+export type WorkControlAction = (typeof WORK_CONTROL_TOOLS)[WorkControlToolName];
+export const WORK_CONTROL_ACTIONS = Object.values(WORK_CONTROL_TOOLS) as WorkControlAction[];
+
+export const WorkControlInput = z.object({
+  work_id: WorkId,
+  expected_version: z
+    .number()
+    .int()
+    .min(0)
+    .describe("The engine version get_work returned. A newer version refuses the call."),
+  idempotency_key: z
+    .string()
+    .min(8)
+    .max(200)
+    .describe(
+      "A key you choose for this request. The same key returns the same receipt and acts once.",
+    ),
+});
+export const StopWorkInput = WorkControlInput.extend({
+  confirm: z
+    .unknown()
+    .optional()
+    .describe("Must be true. Stop ends the work for good and may close its pull request."),
+});
+
+export const WORK_CONTROL_STATUSES = ["requested", "queued", "applied", "refused"] as const;
+export type WorkControlStatus = (typeof WORK_CONTROL_STATUSES)[number];
+
+export const WorkControlReceiptSchema = z.object({
+  receiptId: z.string(),
+  status: z.enum(WORK_CONTROL_STATUSES),
+  reason: Text.nullable(),
+  action: z.enum(["pause", "resume", "stop"]),
+  workId: z.string(),
+  target: z
+    .object({
+      repository: z.string().nullable(),
+      state: z.string(),
+      version: z.number().int(),
+      runId: z.string().nullable(),
+    })
+    .nullable(),
+  effects: z.array(Text).max(5),
+  preApproved: z.boolean(),
+  requestedAt: Iso,
+  decidedAt: Iso.nullable(),
+});
+export type WorkControlReceipt = z.infer<typeof WorkControlReceiptSchema>;
+export const WorkControlOutput = z.object({ receipt: WorkControlReceiptSchema });
+
+export const WORK_CONTROL_ERROR_CODES = [
+  "not_found",
+  "version_conflict",
+  "not_available",
+  "confirm_required",
+  "insufficient_scope",
+  "unavailable",
+] as const;
+export type WorkControlErrorCode = (typeof WORK_CONTROL_ERROR_CODES)[number];
+
+export interface WorkControlCall {
+  action: WorkControlAction;
+  workId: string;
+  expectedVersion: number;
+  idempotencyKey: string;
+}
+
+export interface WorkControl {
+  request(scope: RuntimeReadScope, call: WorkControlCall): Promise<WorkControlReceipt>;
+}
+
+export const WORK_CONTROL_EFFECTS: Record<WorkControlAction, readonly string[]> = {
+  pause: ["The agent's current turn stops.", "The work waits, paused, until someone resumes it."],
+  resume: ["The paused work goes back to its agent."],
+  stop: ["The work ends for good and can't be resumed.", "Paws may close its pull request."],
+};

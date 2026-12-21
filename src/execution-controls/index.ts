@@ -426,7 +426,7 @@ export function createExecutionControls(input: {
     if (!found) return null;
     return { ...found, actions: (await actionsFor(found.item, principal)).actions };
   }
-  async function control(request: ControlRequest): Promise<ControlOutcome> {
+  async function controlItem(request: ControlRequest): Promise<ControlOutcome> {
     const target = await inspect(request.workItemId, request.principal, request.sessionIds);
     if (!target) return "not_found";
     const { item, actions, sessionGeneration } = target;
@@ -451,7 +451,7 @@ export function createExecutionControls(input: {
     applyQueued,
     runQueued,
     inspect,
-    control,
+    control: controlItem,
     async handle(
       request: Request,
       principal: WorkspacePrincipal,

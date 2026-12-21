@@ -8,6 +8,21 @@ export const MCP_CONNECTIONS_ROUTES: RouteEntry[] = [
   api("POST", "/api/mcp-connections/revoke", "canonical", "src/mcp-oauth", {
     sample: "/api/mcp-connections/revoke",
   }),
+  api("GET", "/api/mcp-requests", "canonical", "src/mcp-writes", {
+    sample: "/api/mcp-requests",
+  }),
+  api("POST", "/api/mcp-requests/approve", "canonical", "src/mcp-writes", {
+    sample: "/api/mcp-requests/approve",
+  }),
+  api("POST", "/api/mcp-requests/refuse", "canonical", "src/mcp-writes", {
+    sample: "/api/mcp-requests/refuse",
+  }),
+  api("GET POST", "/api/mcp-pre-approvals", "canonical", "src/mcp-writes", {
+    sample: "/api/mcp-pre-approvals",
+  }),
+  api("POST", "/api/mcp-pre-approvals/remove", "canonical", "src/mcp-writes", {
+    sample: "/api/mcp-pre-approvals/remove",
+  }),
 ];
 
 const MCP_PUBLIC = "the MCP endpoint and its OAuth sign-in; tools need a bearer token";

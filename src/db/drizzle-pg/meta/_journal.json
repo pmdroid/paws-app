@@ -1170,6 +1170,13 @@
       "when": 1797868010101,
       "tag": "0166_mcp_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1797871575434,
+      "tag": "0167_mcp_write_requests",
+      "breakpoints": true
     }
   ]
 }
