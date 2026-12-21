@@ -302,13 +302,6 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     note: "Tests the Linear module directly; it isn't reached through the plugin.",
   },
   {
-    id: "improvement-issues",
-    feature: "Paws files improvements as Linear issues.",
-    home: "linear-extra",
-    checkedBy: ["src/linear/improvement-issues.test.ts"],
-    note: "Tests the Linear module directly; it isn't reached through the plugin.",
-  },
-  {
     id: "repository-suggestions",
     feature: "Linear's repository suggestions pick the repository when nothing else does.",
     home: "linear-extra",

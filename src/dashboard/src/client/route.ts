@@ -16,14 +16,11 @@ export type Route =
   | { view: "mergeQueue" }
   | { view: "costs" }
   | { view: "findings" }
-  | { view: "improvements"; tab: ImprovementTab; id: string | null }
   | { view: "evidence"; id: string | null }
   | { view: "questions"; id: string | null }
   | { view: "notebooks" }
   | { view: "settings"; page?: UserSettingsPage }
   | { view: "workspace"; page?: WorkspacePage };
-
-export type ImprovementTab = "review";
 
 export function routerBase(pathname: string): string {
   return isDashboardPath(pathname) ? DASHBOARD_PATH : "";
@@ -62,10 +59,6 @@ export function matchRoute(path: string): Route | null {
       return parts.length === 1 ? { view: "costs" } : null;
     case "findings":
       return { view: "findings" };
-    case "improvements":
-      return improvementRoute(parts.slice(1));
-    case "retros":
-      return parts.length <= 2 ? { view: "improvements", tab: "review", id: null } : null;
     case "evidence":
       return { view: "evidence", id };
     case "questions":
@@ -90,9 +83,6 @@ export function routePath(route: Route): string {
   if (route.view === "costs") return "/costs";
   if (route.view === "findings") return "/findings";
   if (route.view === "notebooks") return "/notebooks";
-  if (route.view === "improvements") {
-    return route.id === null ? "/improvements" : `/improvements/${encodeURIComponent(route.id)}`;
-  }
   if (route.view === "alias") return `/${route.kind}/${encodeURIComponent(route.id)}`;
   return route.id ? `/${route.view}/${encodeURIComponent(route.id)}` : `/${route.view}`;
 }
@@ -132,30 +122,6 @@ export function issueListRedirect(path: string): string | null {
     .split("/")
     .filter((part) => part.length > 0);
   return parts.length === 1 && isAliasKind(parts[0]) ? "/issues" : null;
-}
-
-function improvementRoute(rest: string[]): Route | null {
-  const [first, second] = rest;
-  if (first === undefined) return { view: "improvements", tab: "review", id: null };
-  // Retro history, reports and settings are gone; their old addresses open the inbox.
-  if (rest.length === 1 && (first === "history" || first === "settings"))
-    return { view: "improvements", tab: "review", id: null };
-  if (first === "reports")
-    return second !== undefined && rest.length === 2
-      ? { view: "improvements", tab: "review", id: null }
-      : null;
-  return rest.length === 1 ? { view: "improvements", tab: "review", id: first } : null;
-}
-
-export function retroRedirect(path: string): string | null {
-  const parts = path
-    .replace(/^#/, "")
-    .split("/")
-    .filter((part) => part.length > 0);
-  if (parts[0] === "improvements" && ["history", "settings", "reports"].includes(parts[1] ?? ""))
-    return matchRoute(path) === null ? null : "/improvements?source=weekly";
-  if (parts[0] !== "retros") return null;
-  return matchRoute(path) === null ? null : "/improvements?source=weekly";
 }
 
 function decodePart(part: string): string {

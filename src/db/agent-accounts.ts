@@ -34,7 +34,7 @@ import {
   type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonField, jsonText } from "./json-text";
+import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { ulid } from "../core";
@@ -961,22 +961,9 @@ export function* accountSlotsInUseSteps(
   at: number,
   exceptCommandId: string | null = null,
 ) {
-  const { retroDispatch: d, runnerCommandAccount: a, runnerExecutionUsage: u } = q.t;
+  const { runnerCommandAccount: a, runnerExecutionUsage: u } = q.t;
   const { runnerHelper: h, runnerCommand: c } = q.t;
   const w = aliasedTable(q.t.runnerWork, "w");
-  const retros = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(d)
-      .innerJoin(a, eq(a.commandId, d.commandId))
-      .where(
-        and(
-          eq(a.accountId, accountId),
-          exceptCommandId === null ? undefined : ne(d.commandId, exceptCommandId),
-          isNull(d.releasedAt),
-        ),
-      ),
-  );
   const usage = yield* q.one(
     q.orm
       .select({ count: count() })
@@ -1025,7 +1012,7 @@ export function* accountSlotsInUseSteps(
         ),
       ),
   );
-  return retros!.count + usage!.count + helpers!.count;
+  return usage!.count + helpers!.count;
 }
 
 export async function accountSlotsInUse(
@@ -1122,7 +1109,6 @@ export function* activeAccountRunnerWorkSteps(
     agentAccountBinding: b,
     agentAccount: a,
     runnerCommand: command,
-    retroDispatch: retro,
     runnerHealthResult: health,
   } = q.t;
   return (
@@ -1139,7 +1125,6 @@ export function* activeAccountRunnerWorkSteps(
         .leftJoin(w, eq(w.commandId, c.commandId))
         .leftJoin(command, eq(command.id, c.commandId))
         .leftJoin(h, eq(h.id, c.commandId))
-        .leftJoin(retro, eq(retro.commandId, c.commandId))
         .leftJoin(health, eq(health.commandId, c.commandId))
         .where(
           and(
@@ -1181,17 +1166,6 @@ export function* activeAccountRunnerWorkSteps(
                     or(eq(command.kind, "probe"), eq(command.kind, "login_check")),
                     gt(command.expiresAt, now),
                     isNull(health.commandId),
-                  ),
-              commandId === undefined
-                ? undefined
-                : and(
-                    eq(retro.runnerId, r.id),
-                    eq(retro.workspaceId, r.workspaceId),
-                    eq(retro.runnerFence, r.fence),
-                    isNull(retro.releasedAt),
-                    isNull(retro.resultAt),
-                    isNull(retro.cancelRequestedAt),
-                    sql`coalesce(${retro.acknowledgedAt} + ${jsonField(retro.command, "executionLimit", "activeMinutes")}::bigint * 60000, ${retro.expiresAt}) > ${now}`,
                   ),
             ),
           ),
