@@ -5,10 +5,7 @@ import {
   connectedRepositorySteps,
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
-  mcpClientSteps,
   mcpWorkOriginSteps,
-  recordWorkItemOriginSteps,
-  requestWorkItemStartSteps,
   mcpStartRequestSteps,
   openMcpStartRequestSteps,
   resolveMcpStartRequestSteps,
@@ -166,17 +163,6 @@ function* addSteps(
     requestDigest: digest,
     createdAt: now,
   });
-  // Who added the work and through which client, for the work item page and the list.
-  const client = yield* mcpClientSteps(q, scope.workspaceId, scope.clientId);
-  yield* recordWorkItemOriginSteps(q, {
-    itemId: saved.item.id,
-    workspaceId: scope.workspaceId,
-    via: "mcp",
-    grantId: scope.grantId,
-    clientName: client?.name ?? scope.clientId,
-    proposedBy: scope.userId,
-    now,
-  });
   return { item: saved.item, start: saved.start, replayed: false };
 }
 
@@ -246,7 +232,6 @@ function* startSteps(
         version: start.version,
         requestedAt: now,
       });
-      yield* requestWorkItemStartSteps(q, start.itemId, now);
       return {
         id: item.key,
         status: "requested",
