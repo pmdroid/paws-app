@@ -12,12 +12,17 @@ import {
   getRiskFixSteps,
   getWorkItemSteps,
   listLinkAsksSteps,
+  mcpWorkOriginSteps,
   openLinkAsksSteps,
   saveCheckpointSteps,
   saveRiskFixSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  workStartSteps,
   type CandidateRisk,
   type Db,
   type LinkAsk,
+  type McpWorkOrigin,
   type Q,
   type RiskFix,
   type Steps,
@@ -26,6 +31,7 @@ import {
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
 import { LINK_ASK_REPLY, shortCommit } from "../questions";
+import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
 
 /** Why Settings › Merging shows the risk gate as off on a Paws without an https dashboard link. */
@@ -55,6 +61,10 @@ export type FixRisk = { changed: string[]; paths: string[] };
  * and policy can also satisfy the gate. That evidence never carries over to another head.
  * A Linear reply never approves, so only `approve` decisions count for manual approvals.
  *
+ * Work an external agent added through MCP has no such shortcuts: whatever its tier and whether
+ * or not the gate is on, S merges only once a person approved S itself. No automatic approval,
+ * same patch or fix carries over to it.
+ *
  * A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when
  * none of the files the fix itself changed since the approved head is a high-risk path. A fix
  * is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The
@@ -81,7 +91,6 @@ export async function riskApprovalFor(
     now?: number;
   },
 ): Promise<RiskApproval> {
-  if (!riskGateOn(input.publicUrl)) return "not_required";
   const humanApproved = (head: string, kind: "exact" | "same_patch" | "fix") => {
     try {
       input.onHumanApproval?.(head, kind);
@@ -95,6 +104,13 @@ export async function riskApprovalFor(
       );
     }
   };
+  if ((await store.run((q) => mcpWorkOriginSteps(q, input.itemId))) !== null) {
+    const approvals = await store.run((q) => riskApprovalsSteps(q, input.itemId));
+    if (!approvals.some((ask) => ask.headCommit === input.head)) return "missing";
+    humanApproved(input.head, "exact");
+    return "approved";
+  }
+  if (!riskGateOn(input.publicUrl)) return "not_required";
   const risk = await store.run((q) => getCandidateRiskSteps(q, input.itemId, input.head));
   if (risk?.tier === "normal") return "not_required";
   const approvals = (await store.run((q) => listLinkAsksSteps(q, input.itemId))).filter(
@@ -211,6 +227,38 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
 }
 
 /**
+ * The ask for work an external agent added through MCP. The client name is the connection's own
+ * untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters.
+ */
+export function mcpRiskAskDetail(clientName: string | null, head: string): string {
+  const name = (clientName ?? "")
+    .replace(/[\p{Cc}\p{Cf}\u201c\u201d]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  const through = name === "" ? "" : ` through “${name}”`;
+  return `This work was added by an external agent${through}. A person has to approve commit ${shortCommit(head)} before it merges.`;
+}
+
+/**
+ * Who may decide the risk ask of work added through MCP: the person who started the item and the
+ * workspace's admins, signed in to the item's workspace. No MCP connection decides.
+ */
+export function* mayDecideMcpRiskSteps(
+  q: Q,
+  origin: McpWorkOrigin,
+  actor: { workspaceId: string; userId: string },
+): Steps<boolean> {
+  if (actor.workspaceId !== origin.workspaceId) return false;
+  const member = yield* workspaceMemberSteps(q, origin.workspaceId, actor.userId);
+  if (!workspaceMemberUsable(member)) return false;
+  if (isWorkspaceAdmin(member.role)) return true;
+  const start = yield* workStartSteps(q, origin.itemId);
+  return start?.startedBy != null && start.startedBy === actor.userId;
+}
+
+/**
  * Holds high-risk head S out of the merge queue and asks the delegator or the project lead to
  * approve it on the item page: one elicitation with a Markdown body and no options, the link on
  * the session while it is open, and one reminder after 24 hours. Asks bound to other heads close.
@@ -227,22 +275,37 @@ export async function askRiskApproval(
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
-  if (!riskGateOn(input.publicUrl) || item.sessionKey === null) return "unavailable";
+  const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
+  if ((origin === null && !riskGateOn(input.publicUrl)) || item.sessionKey === null)
+    return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
   const fix = await store.run((q) => getRiskFixSteps(q, item.id, input.head));
   const broken = risk ? await input.configError?.(risk.base) : undefined;
+  const why = broken
+    ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
+    : riskAskDetail(risk, fix);
   await store.transaction((q) =>
     askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
       head: input.head,
-      detail: broken
-        ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
-        : riskAskDetail(risk, fix),
+      // A normal-tier head of MCP-added work has no risk detail to add.
+      detail: origin
+        ? [
+            mcpRiskAskDetail(origin.clientName, input.head),
+            ...(risk?.tier === "normal" ? [] : [why]),
+          ].join("\n\n")
+        : why,
       publicUrl: input.publicUrl,
+      ...(origin
+        ? {
+            title: `Commit ${shortCommit(input.head)} needs a person's approval before it merges.`,
+            linkOptional: true,
+          }
+        : {}),
       now: input.now,
     }),
   );

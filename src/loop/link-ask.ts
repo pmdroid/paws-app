@@ -20,6 +20,7 @@ import {
   itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
+  mcpWorkOriginSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   openFixRecordsSteps,
@@ -59,6 +60,7 @@ import { BYPASS_REPLY } from "./closeout-recovery";
 import { worktreeBranch } from "./sources";
 import {
   approveRiskSteps,
+  mayDecideMcpRiskSteps,
   postRiskActivitySteps,
   riskDecidedNote,
   riskReplyHandoff,
@@ -111,13 +113,15 @@ type AskWithLink = {
   findings?: string;
   failedChecks?: readonly string[];
   spend?: LinkAskSpend;
+  /** Ask even without an https dashboard link: the ask shows on the item page only. */
+  linkOptional?: boolean;
 };
 
 export function* askWithLinkSteps(
   q: Q,
   input: AskWithLink,
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend")
+  if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend" && !input.linkOptional)
     throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
   if (item.sessionKey === null) throw new Error("Question owner is stale");
@@ -259,7 +263,17 @@ export async function decideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
     if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
+    // On the item page, the risk ask of work added through MCP goes by who started it.
+    const origin =
+      linkAsk.kind === "risk" && input.eventKey === undefined
+        ? yield* mcpWorkOriginSteps(q, item.id)
+        : null;
+    if (
+      origin
+        ? !(yield* mayDecideMcpRiskSteps(q, origin, input.actor))
+        : !linkAskAnswerAllowed(linkAsk, input.answeredBy)
+    )
+      return "forbidden";
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
