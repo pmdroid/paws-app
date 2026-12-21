@@ -580,6 +580,58 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
   }
 });
 
+for (const otherOwner of ["owner", "pool"] as const)
+  test(`a failed issue VM that still runs refuses an item of ${otherOwner === "owner" ? "the same" : "another"} owner until it is deleted`, async () => {
+    const placed = await placeItem();
+    try {
+      const { db } = placed;
+      await setIsolation(db, "pool", "issue_vm");
+      await setIsolation(db, "pool-two", "issue_vm");
+      const otherOwnerId = placed[otherOwner];
+      await insertQueuedItem(db, { id: "other", now: Date.now(), sessionKey: "other-session" });
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ ownerUserId: otherOwnerId })
+          .where(eq(q.t.workItem.id, "other")),
+      );
+      const vm = (itemId: string, memberUserId: string, runnerId: string) =>
+        db.run(function* (q) {
+          const id = yield* recordIssueVmSteps(q, {
+            workspaceId: placed.workspaceId,
+            itemId,
+            memberUserId,
+            provider: "boat",
+            now: Date.now(),
+          });
+          yield* setIssueVmRunnerSteps(q, { id, runnerId });
+          return id;
+        });
+      const setVm = (id: string, values: { state: "awake" | "failed"; deletedAt?: number }) =>
+        seed(db, (q) => q.orm.update(q.t.issueVm).set(values).where(eq(q.t.issueVm.id, id)));
+      const otherVm = await vm("other", otherOwnerId, "pool");
+      await setVm(otherVm, { state: "awake" });
+      await setVm(otherVm, { state: "failed" });
+      const rejected: string[] = [];
+      const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
+        rejected.push(`${runnerId}: ${detail}`);
+      expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
+      expect(rejected).toContain("pool: the issue VM of another item");
+
+      const ownVm = await vm("item", placed.owner, "pool-two");
+      await setVm(ownVm, { state: "awake" });
+      rejected.length = 0;
+      expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
+      expect(rejected).toContain("pool: the item runs only in its own issue VM");
+
+      await setVm(ownVm, { state: "failed", deletedAt: Date.now() });
+      await setVm(otherVm, { state: "failed", deletedAt: Date.now() });
+      expect(await placed.ids()).toEqual(["own", "second", "pool", "pool-two"]);
+    } finally {
+      await placed.close();
+    }
+  });
+
 test("a continuing task lands on the runner of its last session, or elsewhere after the grace period", async () => {
   const placed = await placeItem();
   try {

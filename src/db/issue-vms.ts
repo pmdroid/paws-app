@@ -951,13 +951,23 @@ export function* liveIssueVmItemsSteps(q: Q) {
   return rows.map((row) => ({ vm: row.vm as IssueVm, itemState: row.itemState }));
 }
 
+/**
+ * The runner of every issue VM that may still be running, with the item that owns it ("" once
+ * released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its
+ * machine is awake and its runner still connected.
+ */
 export function* issueVmRunnersSteps(q: Q) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ itemId: v.itemId, runnerId: v.runnerId, releasedAt: v.releasedAt })
       .from(v)
-      .where(and(notInArray(v.state, ENDED_STATES), isNotNull(v.runnerId))),
+      .where(
+        and(
+          or(notInArray(v.state, ENDED_STATES), and(eq(v.state, "failed"), isNull(v.deletedAt))),
+          isNotNull(v.runnerId),
+        ),
+      ),
   );
   return rows.map(({ itemId, runnerId, releasedAt }) => ({
     itemId: releasedAt === null ? itemId : "",
