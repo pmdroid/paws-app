@@ -12,7 +12,7 @@ import {
 } from "./notebook";
 
 export const NOTEBOOK_TOOL_DESCRIPTION =
-  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source, ideally in 200–400 characters. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
+  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
 
 type NotebookToolKind = Exclude<NotebookScopeKind, "channel">;
 
@@ -29,11 +29,11 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   operations:
     "Omit to read the current notebook. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
   action:
-    "`add`: create an entry; exact duplicates are ignored. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
+    "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
-    "Required for add and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain.",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
   old_text:
-    "Required for patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. It selects the whole entry to replace or delete.",
+    "Required for edit, patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. For patch and remove it selects the whole entry to replace or delete. For edit it is the exact passage to replace and must occur only once in that entry.",
   marks:
     "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
 } as const;
@@ -45,7 +45,7 @@ export const NOTEBOOK_TITLES: Record<NotebookScopeKind, string> = {
   user: "Your notebook",
 };
 
-const ACTIONS = ["add", "patch", "remove"] as const;
+const ACTIONS = ["add", "edit", "patch", "remove"] as const;
 
 export type NotebookToolScope = { kind: NotebookToolKind; id: string | null; absent?: string };
 
@@ -140,8 +140,16 @@ function operation(raw: unknown, index: number): NotebookOperation {
   if (action === "add") return { action, content: text(args["content"]) };
   if (action === "patch")
     return { action, old_text: text(args["old_text"]), content: text(args["content"]) };
+  if (action === "edit") {
+    const content = args["content"];
+    return {
+      action,
+      old_text: text(args["old_text"]),
+      ...(typeof content === "string" && { content }),
+    };
+  }
   if (action === "remove") return { action, old_text: text(args["old_text"]) };
-  throw new Error(`operation ${index + 1}: action must be add, patch or remove`);
+  throw new Error(`operation ${index + 1}: action must be add, edit, patch or remove`);
 }
 
 export function notebookHostTool(input: {

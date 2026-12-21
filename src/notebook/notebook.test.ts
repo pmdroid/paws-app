@@ -176,3 +176,147 @@ test("stored text has secrets removed", async () => {
   expect(body).toBe("push with [redacted]");
   expect(JSON.stringify(await notebookChanges(db, repo))).not.toContain(token);
 });
+
+const entry = "Closeout runs lint first. Tests use PGlite. Merges squash.";
+
+test("edit replaces one passage and keeps the rest of the entry", async () => {
+  await edit([{ action: "add", content: entry }]);
+  const result = await edit([
+    { action: "edit", old_text: "Tests use PGlite.", content: "Tests use PGlite or Postgres." },
+  ]);
+  expect(result).toMatchObject({ ok: true, applied: [{ action: "edit", duplicate: false }] });
+  expect(await bodies()).toEqual([
+    "Closeout runs lint first. Tests use PGlite or Postgres. Merges squash.",
+  ]);
+});
+
+test("edit with empty content deletes the passage", async () => {
+  await edit([{ action: "add", content: entry }]);
+  expect(
+    await edit([{ action: "edit", old_text: " Tests use PGlite.", content: "" }]),
+  ).toMatchObject({ ok: true });
+  expect(await bodies()).toEqual(["Closeout runs lint first. Merges squash."]);
+});
+
+test("edit without content is refused", async () => {
+  await edit([{ action: "add", content: entry }]);
+  expect(await edit([{ action: "edit", old_text: "Tests use PGlite." }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: content is required; use an empty string to delete the passage",
+  });
+  expect(await bodies()).toEqual([entry]);
+});
+
+test("edit whose old_text occurs twice in the entry writes nothing", async () => {
+  await edit([{ action: "add", content: entry }]);
+  const result = await edit([
+    { action: "add", content: "another note" },
+    { action: "edit", old_text: "s ", content: "S " },
+  ]);
+  expect(result).toMatchObject({
+    ok: false,
+    operation: 1,
+    reason: "operation 2: old_text occurs 3 times in the entry; give a longer passage",
+  });
+  expect(await bodies()).toEqual([entry]);
+  expect(await notebookChanges(db, repo)).toHaveLength(1);
+});
+
+test("edit whose old_text is in two entries is refused", async () => {
+  await edit([
+    { action: "add", content: "deploy on friday" },
+    { action: "add", content: "never deploy on monday" },
+  ]);
+  expect(await edit([{ action: "edit", old_text: "deploy", content: "ship" }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: old_text matches 2 entries",
+  });
+});
+
+test("edit that would empty the entry or change nothing is refused", async () => {
+  await edit([{ action: "add", content: "short" }]);
+  expect(await edit([{ action: "edit", old_text: "short", content: "  " }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: the entry would be empty; use remove",
+  });
+  expect(await edit([{ action: "edit", old_text: "short", content: "short" }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: the edit changes nothing",
+  });
+  expect(await bodies()).toEqual(["short"]);
+});
+
+test("edit whose result is over 1,000 characters is refused", async () => {
+  await edit([{ action: "add", content: `${"a".repeat(900)} tail` }]);
+  const result = await edit([{ action: "edit", old_text: "tail", content: "b".repeat(200) }]);
+  expect(result).toMatchObject({ ok: false, operation: 0 });
+  if (!result.ok) expect(result.reason).toContain("over the 1000 limit");
+  expect(await bodies()).toEqual([`${"a".repeat(900)} tail`]);
+});
+
+test("edit stores dollar patterns in content literally", async () => {
+  await edit([{ action: "add", content: entry }]);
+  await edit([{ action: "edit", old_text: "PGlite", content: "$& and $1 and $$" }]);
+  expect(await bodies()).toEqual([
+    "Closeout runs lint first. Tests use $& and $1 and $$. Merges squash.",
+  ]);
+});
+
+test("edit is stored as a whole-entry patch that undo restores", async () => {
+  await edit([{ action: "add", content: entry }]);
+  await edit([{ action: "edit", old_text: "Merges squash.", content: "Merges rebase." }]);
+  const [change] = await notebookChanges(db, repo);
+  expect(change).toMatchObject({
+    action: "patch",
+    before: entry,
+    after: "Closeout runs lint first. Tests use PGlite. Merges rebase.",
+  });
+  expect(await undoNotebookChange(db, repo, change!.id, actor())).toMatchObject({ ok: true });
+  expect(await bodies()).toEqual([entry]);
+});
+
+test("an add and an edit in one call apply together or not at all", async () => {
+  await edit([{ action: "add", content: entry }], project);
+  const together = await edit(
+    [
+      { action: "add", content: "a second note" },
+      { action: "edit", old_text: "lint", content: "oxlint" },
+    ],
+    project,
+  );
+  expect(together).toMatchObject({ ok: true, revision: 2 });
+  expect(await bodies(project)).toEqual([
+    "Closeout runs oxlint first. Tests use PGlite. Merges squash.",
+    "a second note",
+  ]);
+  await edit(
+    [..."abc"].map((l) => ({ action: "add" as const, content: l.repeat(1_000) })),
+    project,
+  );
+  const over = await edit(
+    [
+      { action: "add", content: "x".repeat(100) },
+      { action: "edit", old_text: "oxlint", content: "y".repeat(900) },
+    ],
+    project,
+  );
+  expect(over).toMatchObject({ ok: false });
+  if (!over.ok) expect(over.reason).toContain("over its 4000 limit");
+  expect((await bodies(project)).slice(0, 2)).toEqual([
+    "Closeout runs oxlint first. Tests use PGlite. Merges squash.",
+    "a second note",
+  ]);
+  expect(await bodies(project)).toHaveLength(5);
+});
+
+test("edit may not target an entry added by the same call", async () => {
+  expect(
+    await edit([
+      { action: "add", content: "fresh note" },
+      { action: "edit", old_text: "fresh", content: "new" },
+    ]),
+  ).toMatchObject({
+    ok: false,
+    reason: "operation 2: old_text matches an entry added by this call",
+  });
+});

@@ -29,6 +29,7 @@ const OPERATIONS = 8;
 export type NotebookOperation =
   | { readonly action: "add"; readonly content: string }
   | { readonly action: "patch"; readonly old_text: string; readonly content: string }
+  | { readonly action: "edit"; readonly old_text: string; readonly content?: string }
   | { readonly action: "remove"; readonly old_text: string };
 
 export type Notebook = {
@@ -106,6 +107,20 @@ function matching<T extends Draft>(entries: readonly T[], oldText: string): T {
   return found[0]!;
 }
 
+function edited(before: string, oldText: string, content: string | undefined): string {
+  if (content === undefined)
+    throw new Error("content is required; use an empty string to delete the passage");
+  const count = before.split(oldText).length - 1;
+  if (count > 1)
+    throw new Error(`old_text occurs ${count} times in the entry; give a longer passage`);
+  const at = before.indexOf(oldText);
+  const next = before.slice(0, at) + content + before.slice(at + oldText.length);
+  if (collapsed(next) === "") throw new Error("the entry would be empty; use remove");
+  const body = cleaned(next);
+  if (body === before) throw new Error("the edit changes nothing");
+  return body;
+}
+
 function duplicateOf(entries: readonly Draft[], body: string) {
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
@@ -147,7 +162,10 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
         entries.splice(entries.indexOf(entry), 1);
         continue;
       }
-      const body = cleaned(operation.content);
+      const body =
+        operation.action === "edit"
+          ? edited(entry.body, operation.old_text, operation.content)
+          : cleaned(operation.content);
       writes.push({ action: "patch", entryId: entry.id, before: entry.body, body });
       entry.body = body;
     } catch (error) {
