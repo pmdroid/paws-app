@@ -1,25 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { expect, test } from "bun:test";
 import { standaloneTeamId, type Db } from "../src/db";
 import { createPublicationGate } from "../src/intake";
 import { createAdmission, workspaceAdmitsStarts } from "../src/scheduler";
 import { saveAndStartWorkSteps } from "../src/work-start";
-import { throwawayEnvironment } from "../scripts/throwaway-environment";
-import { runProof } from "./proofs/harness";
-import nativeWorkMerged from "./proofs/native-work-merged";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const WORKSPACE = "01JZSTANDALONE00000000000W";
 const ADMIN = "01JZSTANDALONE00000000000U";
-
-const saved = { ...process.env };
-const roots: string[] = [];
-afterEach(() => {
-  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
-  Object.assign(process.env, saved);
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 /** A workspace that a GitHub sign-in claims: no Linear organization, one admin, one repository. */
 async function standaloneWorkspace(db: Db) {
@@ -205,12 +193,3 @@ test("a Linear item never counts as ready while Linear is not reconciling", asyn
     await close();
   }
 });
-
-test("work started in Paws with GitHub sign-in and no Linear is pushed, merged and done", async () => {
-  const { root, env } = throwawayEnvironment();
-  roots.push(root);
-  const { PATH: _path, ...rest } = env;
-  Object.assign(process.env, rest);
-  const result = await runProof("native-work-merged", nativeWorkMerged, root);
-  expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
-}, 240_000);
