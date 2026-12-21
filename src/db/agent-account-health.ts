@@ -318,7 +318,7 @@ export function* accountAttemptsInFlightSteps(
   since: number,
   scope: "account" | "binding",
 ) {
-  const { agentAccountBinding: b, retroDispatch: d, runnerCommandAccount: c } = q.t;
+  const { agentAccountBinding: b, runnerCommandAccount: c } = q.t;
   const u = q.t.runnerExecutionUsage;
   const owned =
     typeof binding !== "string"
@@ -333,14 +333,7 @@ export function* accountAttemptsInFlightSteps(
       .innerJoin(c, eq(c.commandId, u.commandId))
       .where(and(isNull(u.endedAt), gte(u.startedAt, since), owned)),
   );
-  const retros = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(d)
-      .innerJoin(c, eq(c.commandId, d.commandId))
-      .where(and(isNull(d.releasedAt), gte(d.createdAt, since), owned)),
-  );
-  return (usage?.count ?? 0) + (retros?.count ?? 0);
+  return usage?.count ?? 0;
 }
 
 export function* resumeAccountHealthNowSteps(

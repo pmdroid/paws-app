@@ -980,8 +980,9 @@ test("resumable candidates add no runner occupancy reads to an admission pass", 
     }
     const seen = await queriesDuring(db, () => pass());
     return {
-      occupancy: seen.filter((query) => /retro_dispatch|runner_reservation|fix_slots/.test(query))
-        .length,
+      occupancy: seen.filter((query) =>
+        /count\(\*\) FROM runner_work w|runner_reservation|fix_slots/.test(query),
+      ).length,
       holds: (await listItemHolds(db)).length,
     };
   };

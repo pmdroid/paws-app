@@ -5,12 +5,12 @@ import {
   pendingMcpFileWritesSteps,
   pendingMcpStartRequestsSteps,
   mcpGrantSteps,
+  memberRepositoriesSteps,
   revokeMcpGrantSteps,
   setMcpGrantStartRepositoriesSteps,
   type Db,
   type McpGrantRow,
 } from "../db";
-import { memberRepositoriesSteps } from "../improvements";
 import {
   decideMcpFileWrite,
   decideMcpStart,
