@@ -15,6 +15,7 @@ import {
   GitHubHttpError,
   NothingToPublishError,
   ClosedPullAtHeadError,
+  ForeignPullError,
   MergedPullAtHeadError,
   type GitExec,
   type GitHubClient,
@@ -109,6 +110,11 @@ export async function openPullRequest(
     member?: PullRequestMember;
     head?: string;
     storedPull?: number;
+    /**
+     * The pull requests that are this item's own. When set, an open pull request already on the
+     * branch is adopted only when it is one of them; any other throws ForeignPullError.
+     */
+    ownPulls?: readonly number[];
     client: GitHubClient;
     publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
@@ -219,6 +225,8 @@ export async function openPullRequest(
   if (created.status === 422) {
     const existing = await findOpenPull(input, token, branch);
     if (!existing) throw new Error("pull request already exists but could not be read");
+    if (input.ownPulls && !input.ownPulls.includes(existing.number))
+      throw new ForeignPullError(branch, existing.number, existing.url);
     return update(existing.number);
   }
   throw new Error(`opening the pull request failed with status ${created.status}`);
@@ -379,7 +387,7 @@ async function findOpenPull(
   input: { owner: string; repo: string; client: GitHubClient },
   token: string,
   branch: string,
-): Promise<{ number: number } | null> {
+): Promise<{ number: number; url: string | null } | null> {
   const listed = await input.client.request({
     method: "GET",
     path: `${repoApiPath(input.owner, input.repo, "/pulls")}?head=${encodeURIComponent(`${input.owner}:${branch}`)}&state=open`,
@@ -388,7 +396,7 @@ async function findOpenPull(
   if (listed.status !== 200 || !Array.isArray(listed.body)) return null;
   const first = listed.body[0];
   if (!isRecord(first) || typeof first.number !== "number") return null;
-  return { number: first.number };
+  return { number: first.number, url: typeof first.html_url === "string" ? first.html_url : null };
 }
 
 function pullFrom(body: unknown, fallbackBody: string): OpenedPull {
@@ -423,6 +431,7 @@ export async function publishAccepted(
     branchKey?: string;
     branch?: string;
     linkedPull?: number;
+    ownPulls?: readonly number[];
     owner: string;
     repo: string;
     title?: string;

@@ -158,6 +158,23 @@ export class ClosedPullAtHeadError extends NothingToPublishError {
   }
 }
 
+/**
+ * An open pull request on the item's branch that is not the item's own, as when a reused key gives
+ * a new item an older item's branch. Paws neither pushes to the branch nor changes the pull request.
+ */
+export class ForeignPullError extends Error {
+  constructor(
+    readonly branch: string,
+    readonly pullNumber: number,
+    readonly url: string | null = null,
+  ) {
+    super(
+      `Branch ${branch} already has open pull request #${pullNumber}${url ? ` (${url})` : ""}, which belongs to other work. Paws did not push to the branch or change the pull request.`,
+    );
+    this.name = "ForeignPullError";
+  }
+}
+
 export class MergedPullAtHeadError extends Error {
   constructor(
     readonly pullNumber: number,
