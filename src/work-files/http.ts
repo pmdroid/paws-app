@@ -163,8 +163,9 @@ export async function readFormFiles(
 }
 
 /**
- * Stores files a person attaches to an item: all of them, or none when one is refused. Null when
- * they were stored, else why not, written for that person.
+ * Stores files a person attaches to an item: all of them, or none when one is refused. Each file
+ * is a millisecond after the one before, so they list in the order attached. Null when they were
+ * stored, else why not, written for that person.
  */
 export async function storeWorkFormFiles(
   store: Db,
@@ -178,7 +179,8 @@ export async function storeWorkFormFiles(
 ): Promise<string | null> {
   const checked = await checkWorkFileInputs(store, input.itemId, input.files);
   if (!checked.ok) return checked.refusal.message;
-  for (const file of checked.files) {
+  const at = input.now ?? Date.now();
+  for (const [index, file] of checked.files.entries()) {
     const result = await addWorkItemFile(store, storage, {
       itemId: input.itemId,
       direction: "input",
@@ -186,7 +188,7 @@ export async function storeWorkFormFiles(
       filename: file.filename,
       bytes: file.bytes,
       addedBy: input.userId,
-      ...(input.now !== undefined ? { now: input.now } : {}),
+      now: at + index,
     });
     if (!result.ok) return result.refusal.message;
   }
