@@ -25,7 +25,7 @@ function setState(db: Db, id: string, state: string, project?: { id: string; nam
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ state, linearProjectId: project?.id, linearProjectName: project?.name })
+        .set({ state, projectId: project?.id, projectName: project?.name })
         .where(eq(q.t.workItem.id, id)),
     );
   });

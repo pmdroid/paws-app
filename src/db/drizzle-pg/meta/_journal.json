@@ -1177,6 +1177,13 @@
       "when": 1797846721016,
       "tag": "0191_follow_ups_in_paws",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1797846722016,
+      "tag": "0192_work_item_project_and_labels",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@ import {
   insertQueuedItem,
   listWorkItemFacts,
   putWorkspaceUser,
-  saveWorkItemLinearProject,
+  saveWorkItemProject,
   type Db,
 } from "../src/db";
 import { eq } from "drizzle-orm";
@@ -33,7 +33,7 @@ test("lists each item's owner, Linear project, and creation time", async () => {
     email: "ada@example.test",
   });
   await owner(db, userId, newer.id);
-  await saveWorkItemLinearProject(db, newer.id, {
+  await saveWorkItemProject(db, newer.id, {
     id: "linear-project",
     name: "Exports",
   });

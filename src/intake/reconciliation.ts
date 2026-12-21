@@ -14,7 +14,7 @@ import {
   type RunningDeploy,
 } from "./dependencies";
 import { ulid } from "../core";
-import { snapshotProject } from "./project";
+import { snapshotLabels, snapshotProject } from "./project";
 import { delegatedSubIssues } from "./scope";
 import {
   clearDelegationDependencyScopesSteps,
@@ -39,7 +39,8 @@ import {
   requestItemReconciliationSteps,
   saveItemReconciliationEffectSteps,
   saveItemSpecificationSteps,
-  saveWorkItemLinearProjectSteps,
+  saveWorkItemLabelsSteps,
+  saveWorkItemProjectSteps,
   updateReconciledWorkItemSteps,
   getTaskModeSteps,
   readDelegationScopeSteps,
@@ -314,7 +315,9 @@ export function createItemReconciler(input: {
         }
         yield* saveItemSpecificationSteps(q, id, hash);
         const project = snapshotProject(issue);
-        if (project !== undefined) yield* saveWorkItemLinearProjectSteps(q, id, project);
+        if (project !== undefined) yield* saveWorkItemProjectSteps(q, id, project);
+        const labels = snapshotLabels(issue);
+        if (labels !== undefined) yield* saveWorkItemLabelsSteps(q, id, labels);
         change.issues.push({ itemId: id, issue });
         if (change.parentCanceled || statuses.get(issue.linearIssueId) === "canceled")
           change.canceledItemIds.push(id);

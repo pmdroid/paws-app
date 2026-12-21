@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { isBlockerSatisfied, isTerminalWorkItemState } from "../core";
+import { blockerLabelHold, isBlockerSatisfied, isTerminalWorkItemState } from "../core";
 import {
   delegationHasItemWithoutSnapshot,
   delegationHasReconciliationWork,
@@ -37,9 +37,6 @@ import {
   managedBlockerSatisfiedSteps,
   type BlockerEvidence,
 } from "./blocker-policy";
-
-const RELEASE_LABEL = "needs runner release";
-const DEPLOY_LABEL = "needs deploy";
 
 export type RunningDeploy = (mergeSha: string, signal?: AbortSignal) => Promise<boolean | string>;
 
@@ -418,15 +415,14 @@ export async function syncItemDependencies(
       throw new Error("Linear returned another dependency issue");
     states.set(id, issue.stateType);
     identifiers.set(id, issue.identifier ?? id);
-    const labelled = (name: string) =>
-      issue.stateType !== "canceled" && issue.labels?.some((label) => label.toLowerCase() === name);
-    if (labelled(RELEASE_LABEL)) {
+    const hold = issue.stateType === "canceled" ? null : blockerLabelHold(issue.labels ?? []);
+    if (hold === "runner_release") {
       const merge = await store.run((q) => blockerMergeSteps(q, target, initial, id));
       const release =
         merge && releases ? await releases(merge.repository, merge.mergeSha, signal) : null;
       const reason = `waiting for a runner release with ${identifiers.get(id)}`;
       evidence[id] = { satisfied: release !== null, reason, checkedAt: Date.now(), release };
-    } else if (labelled(DEPLOY_LABEL)) {
+    } else if (hold === "deploy") {
       const merge = await store.run((q) => blockerMergeSteps(q, target, initial, id));
       const found = !merge
         ? "the merge commit is unknown"

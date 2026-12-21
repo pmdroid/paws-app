@@ -31,8 +31,8 @@ export function* listWorkItemFactsSteps(q: Q, itemIds?: readonly string[]) {
         itemId: workItem.id,
         owner: workspaceUser.name,
         ownerId: workItem.ownerUserId,
-        projectId: workItem.linearProjectId,
-        projectName: workItem.linearProjectName,
+        projectId: workItem.projectId,
+        projectName: workItem.projectName,
         createdAt: workItem.createdAt,
       })
       .from(workItem)

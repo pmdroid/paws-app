@@ -175,7 +175,7 @@ export async function hootItemState(
         .where(
           and(
             eq(workItem.linearIssueId, scope.id),
-            eq(workItem.linearProjectId, scope.projectId),
+            eq(workItem.projectId, scope.projectId),
             eq(linearSession.organizationId, scope.organizationId),
             eq(linearSession.teamId, scope.teamId),
           ),
