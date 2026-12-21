@@ -7,6 +7,8 @@ export type LinearSchedulingMetadata = {
   projectName?: string | null;
   assigneeId?: string | null;
   priority?: number;
+  /** The issue's label names, when the read included them. */
+  labels?: string[];
 };
 
 export type LinearSubIssue = LinearSchedulingMetadata & {

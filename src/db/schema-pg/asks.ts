@@ -112,7 +112,7 @@ export const planProposal = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    parentIssueId: text("parent_issue_id").notNull(),
+    parentIssueId: text("parent_issue_id"),
     repository: text(),
     drafts: jsonb().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),

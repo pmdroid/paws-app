@@ -334,6 +334,37 @@ describe("live status provider", () => {
     ]);
   });
 
+  test("a question about work with no issue has no Linear link or Linear session", async () => {
+    const db = await database();
+    const item = await insertQueuedItem(db, { id: "native", sessionKey: "native-session" });
+    await updateItem(db, item.id, {
+      linearIssueId: null,
+      linearIdentifier: null,
+      pawsKey: "PAWS-3",
+    });
+    await seedQuestion(db, item.id, "native-session");
+    // Even a stored Linear address is not offered for work that did not come from Linear.
+    await inboxEvent(db, {
+      dedupeKey: "native-session",
+      sessionId: "native-session",
+      payload: { agentSession: { url: "https://linear.app/paws/issue/ENG-9/other" } },
+    });
+    const provider = createLiveStatusProvider(db);
+    const questions = (await provider.questions()).questions;
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.links).toEqual([]);
+    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/questions"), {
+      store: db,
+      env: {},
+    });
+    const text = await response!.text();
+    expect(text).not.toContain("linear.app");
+    expect(text).not.toContain("Answer in Linear");
+    const page = await provider.issue("PAWS-3");
+    expect(page?.issue.id).toBe("PAWS-3");
+    expect(page?.issue).not.toHaveProperty("session");
+  });
+
   test("visual review rounds carry the reviewer's name, feedback and the screenshots' commit", async () => {
     const db = await database();
     const item = await insertQueuedItem(db, { id: "ENG-9", sessionKey: "session", now: 1_000 });
@@ -975,6 +1006,92 @@ describe("live status provider", () => {
     });
   });
 
+  test("a turn-limit ask carries its turns and the decisions the route takes", async () => {
+    const db = await database();
+    const now = 1_700_000_000_000;
+    const item = await insertQueuedItem(db, { id: "ENG-7", sessionKey: "ses_1", now });
+    await beginImplementRun(db, item.id, now);
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    await seedQuestion(db, item.id, "ses_1", {
+      ...{ id: "q-turns", kind: "link", body: "Turns", options: null, createdAt: now },
+    });
+    await insertLinkAsk(db, {
+      ...{ questionId: "q-turns", itemId: item.id, kind: "spend", headCommit: "", link: "" },
+      ...{ title: "This item reached its agent turn limit.", detail: "", answerers: [] },
+      createdAt: now,
+      spend: {
+        ...{ spentUsd: 12.25, runs: 1, budgetUsd: 60, stepUsd: 60, grantedUsd: 0 },
+        underBudget: true,
+        turns: { count: 40, limit: 40, step: 10, granted: 0 },
+        held: { reason: "answer", handoff: "", payload: {} },
+      },
+    });
+    const detail = (await createLiveStatusProvider(db).issue("ENG-7"))!;
+    const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const ask = parsed.response.questions[0]!.linkAsk!;
+    expect(ask.spend).toMatchObject({
+      underBudget: true,
+      turns: { count: 40, limit: 40, step: 10 },
+    });
+    expect(ask.spend).not.toHaveProperty("turns.granted");
+    expect(ask.decisions).toEqual(["continue", "stop"]);
+    expect(parsed.response.questions[0]!.links).toEqual([
+      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-7" },
+    ]);
+  });
+
+  test("a rounds ask carries its split option and why Paws recommends it", async () => {
+    const db = await database();
+    const now = 1_700_000_000_000;
+    const head = "4b317d5aa1b2c3";
+    const item = await insertQueuedItem(db, { id: "ENG-8", sessionKey: "ses_1", now });
+    await beginImplementRun(db, item.id, now);
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    await seedQuestion(db, item.id, "ses_1", {
+      ...{ id: "q-rounds", kind: "link", body: "Rounds", options: null, createdAt: now },
+    });
+    await insertLinkAsk(db, {
+      ...{ questionId: "q-rounds", itemId: item.id, kind: "rounds", headCommit: head },
+      link: "https://paws.example/dashboard/issues/ENG-8#review-rounds",
+      ...{ title: "Review rounds ran out on 4b317d5.", detail: "", answerers: [] },
+      createdAt: now,
+      rounds: {
+        rounds: [{ head, findings: 2 }],
+        open: [],
+        bugClass: "unchecked null",
+        limit: 3,
+        handoff: "",
+        split: 2,
+        recommendSplit: "The findings sit in two modules.",
+      },
+    });
+    const detail = (await createLiveStatusProvider(db).issue("ENG-8"))!;
+    const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const ask = parsed.response.questions[0]!.linkAsk!;
+    expect(ask.rounds).toMatchObject({
+      split: true,
+      recommendSplit: "The findings sit in two modules.",
+      limit: 3,
+    });
+    expect(ask.decisions).toEqual(["rethink", "continue", "split", "stop"]);
+  });
+
+  test("a question on work with no Linear issue or session links to no Linear answer", async () => {
+    const db = await database();
+    const now = 1_700_000_000_000;
+    const item = await insertQueuedItem(db, { id: "local-1", sessionKey: "ses_1", now });
+    await updateItem(db, item.id, { linearIssueId: null, linearIdentifier: null });
+    await beginImplementRun(db, item.id, now);
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    await seedQuestion(db, item.id, "ses_1", { id: "q-local", kind: "agent", createdAt: now });
+    const detail = (await createLiveStatusProvider(db).issue("local-1"))!;
+    const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.response.questions[0]).toMatchObject({ id: "q-local", links: [] });
+  });
+
   test("a risk ask after an approval lists only the fix's high-risk paths", async () => {
     const db = await database();
     const now = 1_700_000_000_000;
@@ -1544,7 +1661,8 @@ describe("live status provider", () => {
       repository: "acme/widgets",
       path: "src/legacy.ts",
       lines: "3",
-      linearIssueId: "issue-uuid",
+      sourceKind: "linear",
+      sourceRef: "issue-uuid",
       identifier: "PAS-123",
       url: "https://linear.app/kyku/issue/PAS-123",
       itemId: "ENG-other",
@@ -1596,8 +1714,8 @@ describe("live status provider", () => {
     await insertQueuedItem(db, { id: "ENG-10", sessionKey: "ses_other", now });
     await saveTaskBlocks(
       db,
-      [blocked.linearIssueId],
-      [{ blockerLinearIssueId: item.linearIssueId, blockedLinearIssueId: blocked.linearIssueId }],
+      [blocked.linearIssueId!],
+      [{ blockerLinearIssueId: item.linearIssueId!, blockedLinearIssueId: blocked.linearIssueId! }],
     );
     await beginImplementRun(db, item.id, now);
     await enterMergeQueue(db, item.id, {
@@ -2220,11 +2338,11 @@ describe("live status provider", () => {
         });
       await saveTaskBlocks(
         db,
-        [blocked.linearIssueId],
+        [blocked.linearIssueId!],
         [
           {
-            blockerLinearIssueId: blocker.linearIssueId,
-            blockedLinearIssueId: blocked.linearIssueId,
+            blockerLinearIssueId: blocker.linearIssueId!,
+            blockedLinearIssueId: blocked.linearIssueId!,
           },
         ],
       );
@@ -2242,21 +2360,21 @@ describe("live status provider", () => {
     const blocked = await insertQueuedItem(db, { id: "blocked", title: "Blocked", now: 30 });
     await updateItem(db, older.id, { state: "completed", linearIdentifier: "ENG-OLD" });
     await updateItem(db, newer.id, {
-      linearIssueId: older.linearIssueId,
+      linearIssueId: older.linearIssueId!,
       linearIdentifier: "ENG-NEW",
     });
     await updateItem(db, blocked.id, { linearIdentifier: "ENG-BLOCK" });
     await saveTaskBlocks(
       db,
-      [blocked.linearIssueId],
+      [blocked.linearIssueId!],
       [
         {
-          blockerLinearIssueId: older.linearIssueId,
-          blockedLinearIssueId: blocked.linearIssueId,
+          blockerLinearIssueId: older.linearIssueId!,
+          blockedLinearIssueId: blocked.linearIssueId!,
         },
         {
           blockerLinearIssueId: "lin-missing",
-          blockedLinearIssueId: blocked.linearIssueId,
+          blockedLinearIssueId: blocked.linearIssueId!,
         },
       ],
     );

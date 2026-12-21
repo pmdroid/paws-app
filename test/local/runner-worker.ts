@@ -545,7 +545,7 @@ export async function probeRunnerWorker(
   assert.deepEqual(fake.updates, [
     { ok: true, text: "Posted." },
     { ok: true, text: "Too soon. The next update is allowed in 60 seconds." },
-    { ok: true, text: "Posted in the Linear conversation." },
+    { ok: true, text: "Posted in the conversation." },
   ]);
   assert.equal(readRunnerAnswer(spool, first.executionId, randomUUID()), null);
   observe(

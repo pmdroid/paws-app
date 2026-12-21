@@ -239,14 +239,14 @@ test("host credentials reach real host clone and fetch without reaching reposito
         {
           ...installation,
           sessionId: item.sessionKey!,
-          issueId: item.linearIssueId,
+          issueId: item.linearIssueId!,
           teamId: "team",
         },
       ],
       teams: ["team"],
     });
     const lifecycle = createFakeLinearIssueLifecycle({
-      id: item.linearIssueId,
+      id: item.linearIssueId!,
       teamId: "team",
       stateType: "completed",
       delegateId: "app",

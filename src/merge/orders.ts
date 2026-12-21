@@ -453,7 +453,7 @@ export async function mergeQueueTurn(
   // A busy task ahead keeps its place but does not hold the lane: the first ready task moves.
   const nextId = place.nextItemId;
   const next = nextId ? await store.run((q) => getWorkItemSteps(q, nextId)) : null;
-  const first = `${next?.linearIdentifier ?? "The task ahead"} merges first.`;
+  const first = `${next?.key ?? "The task ahead"} merges first.`;
   if (
     place.notifiedPosition !== place.position &&
     (place.position > 1 || place.notifiedPosition !== null)
@@ -547,7 +547,7 @@ export async function waitConflict(
   if ((await caps.stopped()) || base === null) return null;
   if (await store.run((q) => rebaseReturnedForSteps(q, item.id, read.head, base))) return null;
   const conflict: RebaseConflict = { base, files: null };
-  const found = `item ${item.linearIdentifier} pull request #${prNumber} at ${read.head.slice(0, 7)} conflicts with main while it waits for ${waiting.for}`;
+  const found = `item ${item.key} pull request #${prNumber} at ${read.head.slice(0, 7)} conflicts with main while it waits for ${waiting.for}`;
   if (
     await sendBack(
       merge,

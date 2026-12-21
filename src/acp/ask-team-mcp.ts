@@ -103,12 +103,12 @@ const ARTIFACT_TOOL = {
       attachToIssue: {
         type: "boolean",
         description:
-          "Add a persistent file attachment card to the current Linear issue when requested by the user.",
+          "Add a persistent file attachment card to the current issue when requested by the user.",
       },
       checkId: {
         type: "string",
         description:
-          "Closeout check id from list_checks that a WebM or MP4 video or a PNG, JPEG or WebP screenshot proves. Paws keeps the file as evidence for that check, up to 200 MB for a video and 20 MB for a screenshot, and posts a Paws link to Linear instead of uploading the file.",
+          "Closeout check id from list_checks that a WebM or MP4 video or a PNG, JPEG or WebP screenshot proves. Paws keeps the file as evidence for that check, up to 200 MB for a video and 20 MB for a screenshot, and posts a Paws link instead of uploading the file.",
       },
     },
     required: ["path"],
@@ -204,7 +204,7 @@ const PULL_REQUEST_TOOL = {
 const POST_UPDATE_TOOL = {
   name: "post_update",
   description:
-    "Post progress to the Linear session when a plan step completes or changes, you find something consequential, or you are blocked. Use reply for answers to a person. At most one update per minute; an early call posts nothing and returns the next allowed time.",
+    "Post progress to the session when a plan step completes or changes, you find something consequential, or you are blocked. Use reply for answers to a person. At most one update per minute; an early call posts nothing and returns the next allowed time.",
   inputSchema: {
     type: "object",
     properties: {
@@ -224,7 +224,7 @@ const POST_UPDATE_TOOL = {
 const REPLY_TOOL = {
   name: "reply",
   description:
-    "Answer a person where they wrote in the Linear conversation. Use post_update for progress. At most 5 replies per turn; combine related points into one reply.",
+    "Answer a person where they wrote in the conversation. Use post_update for progress. At most 5 replies per turn; combine related points into one reply.",
   inputSchema: {
     type: "object",
     properties: {
@@ -314,7 +314,7 @@ const RERUN_CI_TOOL = {
 const REMEMBER_TOOL = {
   name: "remember",
   description:
-    "Save a durable fact about this Linear project for future Paws sessions. Saved entries are shown to later agents working on the same project as background, so keep each entry short and high-signal. Save only what would change how a future agent works on this project: a convention, a constraint, a pitfall, or an open question nobody has answered. Skip anything that's in the code, the issue or the docs; task progress; and what you changed (that goes in the pull request). You cannot save decisions; Paws records those when a person answers ask_team.",
+    "Save a durable fact about this project for future Paws sessions. Saved entries are shown to later agents working on the same project as background, so keep each entry short and high-signal. Save only what would change how a future agent works on this project: a convention, a constraint, a pitfall, or an open question nobody has answered. Skip anything that's in the code, the issue or the docs; task progress; and what you changed (that goes in the pull request). You cannot save decisions; Paws records those when a person answers ask_team.",
   inputSchema: {
     type: "object",
     properties: {
@@ -354,7 +354,7 @@ const REMEMBER_TOOL = {
 const RECALL_TOOL = {
   name: "recall",
   description:
-    "Look up this Linear project's saved memory: facts, open questions and decisions that earlier Paws sessions, people's answers and the project's Linear documents left. Pass query to search, or id to read one entry from the memory index in your brief. Use it when the index mentions something relevant to your task; don't call it for things the issue already says.",
+    "Look up this project's saved memory: facts, open questions and decisions that earlier Paws sessions, people's answers and the project's documents left. Pass query to search, or id to read one entry from the memory index in your brief. Use it when the index mentions something relevant to your task; don't call it for things the issue already says.",
   inputSchema: {
     type: "object",
     properties: {

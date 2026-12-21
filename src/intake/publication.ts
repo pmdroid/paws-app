@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import { JOB_KIND } from "../core";
 import {
   dependencySnapshotGenerationSteps,
+  itemFromLinearSteps,
   leasedJobsForItemSteps,
   readPublicationIdentitySteps,
   type Db,
@@ -88,4 +89,30 @@ export function createPublicationReadiness(input: {
   }
 
   return { publicationReady };
+}
+
+type PublicationReady = ReturnType<typeof createPublicationReadiness>["publicationReady"];
+
+/**
+ * The publication check for every item. An item from Linear waits until its Linear changes have
+ * synced, which needs Linear's readiness; with no Linear connected, it never counts as ready. An
+ * item with no Linear issue and no Linear session has no Linear changes to wait for, so it is
+ * ready whenever it may merge, with or without Linear connected.
+ */
+export function createPublicationGate(input: {
+  store: Db;
+  /** Linear's publication readiness, once Linear is connected and reconciling. */
+  linear: () => { publicationReady: PublicationReady } | null;
+  canMerge: (itemId: string) => Promise<boolean>;
+}): { publicationReady: PublicationReady } {
+  return {
+    async publicationReady(itemId, phase, signal, candidate) {
+      signal?.throwIfAborted();
+      const fromLinear = await input.store.run((q) => itemFromLinearSteps(q, itemId));
+      if (fromLinear === null) return false;
+      if (fromLinear)
+        return (await input.linear()?.publicationReady(itemId, phase, signal, candidate)) ?? false;
+      return await input.canMerge(itemId);
+    },
+  };
 }

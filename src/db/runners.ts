@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   aliasedTable,
   and,
@@ -214,7 +215,7 @@ function* listRunnerSessionsSteps(
       .select({
         runnerId: work.runnerId,
         runId: work.runId,
-        identifier: item.linearIdentifier,
+        identifier: itemKeySql(item),
         title: item.title,
         phase: sql<RunnerSessionPhase>`CASE
           WHEN ${item.state}='verifying' OR ${stage}='verifying' THEN 'closeout'
@@ -1775,7 +1776,7 @@ export function* verifyingItemsSteps(q: Q) {
   const { workItem: w } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: w.id, identifier: w.linearIdentifier })
+      .select({ id: w.id, identifier: itemKeySql(w) })
       .from(w)
       .where(eq(w.state, "verifying"))
       .orderBy(w.linearIdentifier),

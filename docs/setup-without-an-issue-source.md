@@ -1,0 +1,82 @@
+# Set up Paws with no issue source
+
+Paws can run without Linear. People sign in with GitHub, only the people an admin invited get in, and work starts from the **New work** form in the dashboard. To use Linear instead, follow [workspace access](workspace-access.md).
+
+## Create or change the GitHub App
+
+Create the App as [GitHub App](github-app.md#create-the-app) describes, with the same permissions and webhook events. Register three callback URLs on your Paws HTTPS origin:
+
+- `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
+- `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
+- `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
+
+An App you already use with Paws needs only the sign-in callback added.
+
+## Configure Paws
+
+Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Settings › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
+
+Then start Paws with the public dashboard and `PAWS_SIGN_IN=github`:
+
+```sh
+PAWS_PUBLIC_DASHBOARD=1 \
+PAWS_SIGN_IN=github \
+PAWS_PUBLIC_URL=https://paws.example.com:8787 \
+PAWS_HOST=0.0.0.0 \
+PAWS_PORT=8787 \
+PAWS_TLS_KEY_PATH=/etc/paws/tls.key \
+PAWS_TLS_CERT_PATH=/etc/paws/tls.crt \
+bun run paws
+```
+
+`PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. With `github`, Paws starts without Linear credentials and offers no Linear sign-in. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). Local-address use without the public dashboard is unchanged.
+
+With `PAWS_SIGN_IN=github` in the env file, `bun run paws install secrets` leaves Linear out and prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
+
+## The address
+
+Sign-in sends the browser to GitHub and back to `/auth/github/callback`, so the address only has to be reachable from the browsers of the people who sign in. An address that only your tailnet reaches is enough.
+
+GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet.
+
+## First sign-in
+
+Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the link it prints. Select **Sign in with GitHub**. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
+
+## Invites
+
+Only people an admin invited can sign in. A GitHub account without an invite is refused, even when it can write to a connected repository.
+
+Admins manage invites on `/api/workspaces/invites` from a signed-in dashboard session:
+
+- `POST {"login": "octocat", "role": "member"}` invites a GitHub login as `member` or `admin`.
+- `GET` lists open invites.
+- `PUT {"inviteId": "…", "revoked": true}` withdraws one.
+
+An invited person opens the dashboard and selects **Sign in with GitHub**. Their first sign-in uses up the invite. After that, Paws knows them by their GitHub account, even if they change their login.
+
+Admins change roles, revoke access and restore it on Workspace › Members, as described in [workspace access](workspace-access.md). A revoked member is refused until an admin restores them.
+
+## Repositories
+
+Open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
+
+## Pair a runner
+
+Work runs on a runner. Add a VM host or a cloud provider in Settings › Issue VMs so each piece of work gets a VM of its own ([Issue VMs](create-vm.md#issue-vms)), or pair a runner of your own ([Enroll a remote Linux runner](runner-enrollment.md)). Add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
+
+## Start the first work item
+
+Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Pick a mode, then select **Start work**. Paws gives the item a Paws key and opens its page.
+
+The person who started an item and the workspace's admins decide on its questions; other members cannot.
+
+## Check the setup
+
+Workspace › Integrations shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
+
+## Connect Linear later
+
+Connecting Linear to a workspace that signs in with GitHub is not available yet, and neither is linking a Linear account to a member who signs in with GitHub. To take work from Linear issues, set up Paws with Linear sign-in as [workspace access](workspace-access.md) describes.
+
+Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link).

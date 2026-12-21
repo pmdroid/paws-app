@@ -24,12 +24,12 @@ const descriptions = {
   },
   post_update: {
     description:
-      "Post progress to the Linear session when a plan step completes or changes, you find something consequential, or you are blocked. Use reply for answers to a person. At most one update per minute; an early call posts nothing and returns the next allowed time.",
+      "Post progress to the session when a plan step completes or changes, you find something consequential, or you are blocked. Use reply for answers to a person. At most one update per minute; an early call posts nothing and returns the next allowed time.",
     text: "At most 500 characters: what changed or what is blocked, why it matters, and the next step.",
   },
   reply: {
     description:
-      "Answer a person where they wrote in the Linear conversation. Use post_update for progress. At most 5 replies per turn; combine related points into one reply.",
+      "Answer a person where they wrote in the conversation. Use post_update for progress. At most 5 replies per turn; combine related points into one reply.",
     text: "The answer in Markdown, including the context needed to understand it.",
   },
   list_checks: {

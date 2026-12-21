@@ -32,17 +32,18 @@ export function createWorkspaceMemberSync(
       if (yield* workspaceLinearMemberSteps(q, workspaceId, linearUserId))
         return yield* getWorkspaceSteps(q, workspaceId);
     });
-    if (!workspace) return;
+    if (!workspace?.organizationId) return;
+    const organizationId = workspace.organizationId;
     signal.throwIfAborted();
     const observedAt = now();
     let identity;
     try {
       identity = await memberships.member(
-        workspace.organizationId,
+        organizationId,
         linearUserId,
         AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       );
-      if (identity.userId !== linearUserId || identity.organizationId !== workspace.organizationId)
+      if (identity.userId !== linearUserId || identity.organizationId !== organizationId)
         throw new Error("Linear returned another member.");
     } catch (error) {
       signal.throwIfAborted();

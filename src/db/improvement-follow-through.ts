@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -526,7 +527,7 @@ function issueWorkQuery(q: Q, join: "bound" | "any", where: SQL | undefined) {
     .select({
       id: w.id,
       state: w.state,
-      identifier: w.linearIdentifier,
+      identifier: itemKeySql(w),
       createdAt: w.createdAt,
       acceptedHead: w.acceptedHead,
       owner: r.owner,

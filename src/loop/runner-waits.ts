@@ -211,7 +211,7 @@ export function helperRunner(
   purpose: "classify" | "select_repository",
 ): typeof runAgent | undefined {
   if (!state.options.remoteExecution) return undefined;
-  if (!item.sessionKey) throw new Error("Remote helper requires a Linear session");
+  if (!item.sessionKey) throw new Error("Remote helper requires a session");
   const { remoteExecution } = state.options;
   const sessionId = item.sessionKey;
   return async (input) => {

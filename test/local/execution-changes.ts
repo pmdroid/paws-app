@@ -271,9 +271,12 @@ export async function probeExecutionChanges(
     await seed("blocker", ["queued", "queued"]);
     await db.run((q) =>
       q.exec(
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "blocker-0", blockedLinearIssueId: "blocker-1" }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "blocker-0",
+          blockedKind: "linear",
+          blockedRef: "blocker-1",
+        }),
       ),
     );
     await orchestrator.applyDelegationChanges(

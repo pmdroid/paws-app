@@ -122,8 +122,8 @@ export function* recordAgentUsageSteps(
           q.orm
             .select({
               ownerUserId: workItem.ownerUserId,
-              linearProjectId: workItem.linearProjectId,
-              linearProjectName: workItem.linearProjectName,
+              linearProjectId: workItem.projectId,
+              linearProjectName: workItem.projectName,
             })
             .from(workItem)
             .where(eq(workItem.id, turn.itemId)),
@@ -241,6 +241,85 @@ export function* itemAgentTurnsSteps(q: Q, itemId: string): Steps<number> {
   return row?.turns ?? 0;
 }
 
+/**
+ * Every agent usage record of the given items, oldest first, for the issue page's time and cost
+ * read model. `estimateMicros` prices a record that reported tokens but no cost at the
+ * workspace's model price, as the costs page does; `turn` marks an agent turn as
+ * `itemAgentTurnsSteps` counts them.
+ */
+export type ItemAgentUsageRow = {
+  id: string;
+  itemId: string;
+  workspaceId: string;
+  commandId: string;
+  observedAt: number;
+  costMicros: number | null;
+  currency: string | null;
+  estimateMicros: number | null;
+  estimable: boolean;
+  turn: boolean;
+};
+
+export function* listItemAgentUsageSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<ItemAgentUsageRow[]> {
+  if (itemIds.length === 0) return [];
+  const { agentUsage: u, modelPrice: price, runnerCommand: c } = q.t;
+  const { canEstimate, estimate } = agentEstimate(u, price);
+  const other = q.orm
+    .select({ id: c.id })
+    .from(c)
+    .where(and(eq(c.id, u.commandId), ne(c.kind, "run")));
+  return yield* q.all(
+    q.orm
+      .select({
+        id: u.id,
+        itemId: sql<string>`${u.itemId}`,
+        workspaceId: u.workspaceId,
+        commandId: u.commandId,
+        observedAt: u.observedAt,
+        costMicros: sql<number | null>`${u.costMicros}`.mapWith((value) =>
+          value === null ? null : Number(value),
+        ),
+        currency: u.currency,
+        estimateMicros: sql<number | null>`round(${estimate})`.mapWith((value) =>
+          value === null ? null : Number(value),
+        ),
+        estimable: sql`${canEstimate}`.mapWith(Boolean),
+        turn: sql`(${u.generation} is not null and ${u.review} is not true and not exists (${other}))`.mapWith(
+          Boolean,
+        ),
+      })
+      .from(u)
+      .leftJoin(
+        price,
+        and(
+          eq(price.workspaceId, u.workspaceId),
+          eq(price.agent, u.agent),
+          eq(price.model, u.model),
+        ),
+      )
+      .where(inArray(u.itemId, [...itemIds]))
+      .orderBy(u.observedAt, u.id),
+  );
+}
+
+function agentEstimate(
+  u: Q["t"]["agentUsage"],
+  price: Q["t"]["modelPrice"],
+): { canEstimate: SQLWrapper; estimate: SQLWrapper } {
+  const canEstimate = sql`${u.costMicros} is null and ${price.inputMicros} is not null
+    and num_nonnulls(${u.inputTokens}, ${u.cachedReadTokens}, ${u.cachedWriteTokens}, ${u.outputTokens}) > 0`;
+  const estimate = sql`case when ${canEstimate} then (
+      coalesce(${u.inputTokens}, 0)::numeric * ${price.inputMicros}
+      + coalesce(${u.cachedReadTokens}, 0)::numeric * ${price.cachedReadMicros}
+      + coalesce(${u.cachedWriteTokens}, 0)::numeric * coalesce(${price.cachedWriteMicros}, ${price.inputMicros})
+      + coalesce(${u.outputTokens}, 0)::numeric * ${price.outputMicros}
+    ) / 1000000 end`;
+  return { canEstimate, estimate };
+}
+
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,
@@ -277,14 +356,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
     item: query.group === "item" ? costItemLabel(q) : noCostDimension,
   };
   const label = labels[query.group] ?? noCostDimension;
-  const canEstimate = sql`${u.costMicros} is null and ${price.inputMicros} is not null
-    and num_nonnulls(${u.inputTokens}, ${u.cachedReadTokens}, ${u.cachedWriteTokens}, ${u.outputTokens}) > 0`;
-  const estimate = sql`case when ${canEstimate} then (
-      coalesce(${u.inputTokens}, 0)::numeric * ${price.inputMicros}
-      + coalesce(${u.cachedReadTokens}, 0)::numeric * ${price.cachedReadMicros}
-      + coalesce(${u.cachedWriteTokens}, 0)::numeric * coalesce(${price.cachedWriteMicros}, ${price.inputMicros})
-      + coalesce(${u.outputTokens}, 0)::numeric * ${price.outputMicros}
-    ) / 1000000 end`;
+  const { canEstimate, estimate } = agentEstimate(u, price);
   const amount = sql`coalesce(${u.costMicros}, ${estimate})`;
   const paid = inArray(u.billing, ["extra_usage", "pay_per_use"]);
   const micros = sql`round(sum(${amount}))`;

@@ -519,6 +519,7 @@ describe("postgres", () => {
       await insertJob(db, { queue: JOB_KIND.merge, payload: { itemId: "m" } });
 
       const seen: string[] = [];
+      const kept: string[] = [];
       const merged = await db.transaction((q) =>
         completeMergedItemSteps(q, {
           itemId: "m",
@@ -527,10 +528,16 @@ describe("postgres", () => {
             syncSteps(() => {
               seen.push(current.state);
             }),
+          keepLeftForLater: (_q, current) =>
+            syncSteps(() => {
+              kept.push(current.id);
+            }),
         }),
       );
       expect(merged).toMatchObject({ state: "merged" });
       expect(seen).toEqual(["merge_queue"]);
+      // Work from Linear files its remaining issues there; Paws keeps none of them.
+      expect(kept).toEqual([]);
       expect((await db.run((q) => getRunSteps(q, "m-run")))?.status).toBe("ended");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "merged" });
       const rows = await outbox(db);

@@ -3,7 +3,7 @@ import type { Route } from "./route";
 export const PAGES = {
   overview: {
     title: "Overview",
-    description: "Work delegated in Linear, verified and delivered by Paws.",
+    description: "Work delegated to Paws, verified and delivered.",
   },
   issues: {
     title: "Issues",
@@ -32,7 +32,7 @@ export const PAGES = {
   },
   questions: {
     title: "Questions",
-    description: "Review blocked work and answer questions in Linear.",
+    description: "Review blocked work and answer questions.",
   },
   notebooks: {
     title: "Notebooks",
@@ -41,7 +41,7 @@ export const PAGES = {
   },
   runners: {
     title: "Runners",
-    description: "Manage the runners that execute work delegated in Linear.",
+    description: "Manage the runners that execute work for Paws.",
   },
   settings: {
     title: "Settings",

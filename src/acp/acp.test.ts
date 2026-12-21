@@ -792,7 +792,7 @@ test("reply posts the trimmed text through its hook and refuses empty text", asy
     "run_check",
   ]);
   expect(trace.updates).toEqual([
-    { ok: true, text: "Posted in the Linear conversation." },
+    { ok: true, text: "Posted in the conversation." },
     { ok: true, text: "Not posted: at most 1 replies per turn" },
     { ok: false, error: "reply needs text of 1 to 4000 characters" },
   ]);

@@ -64,9 +64,12 @@ export async function probeSchedulerRuntime(
   }
   await db.run((q) =>
     q.exec(
-      q.orm
-        .insert(q.t.taskBlock)
-        .values({ blockerLinearIssueId: "blocker", blockedLinearIssueId: "original" }),
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "linear",
+        blockerRef: "blocker",
+        blockedKind: "linear",
+        blockedRef: "original",
+      }),
     ),
   );
   await ensureLinearSession(db, {

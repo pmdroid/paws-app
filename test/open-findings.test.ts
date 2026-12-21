@@ -89,7 +89,9 @@ test("mentions, links, HTML, references and bare URLs in finding text come out i
 });
 
 test("the Paws link needs a public URL", () => {
-  const item = { id: "item", linearIdentifier: "PAS-1" } as Parameters<typeof pawsIssueUrl>[1];
+  const item = { id: "item", key: "PAS-1", linearIdentifier: "PAS-1" } as Parameters<
+    typeof pawsIssueUrl
+  >[1];
   expect(pawsIssueUrl("https://paws.example//", item)).toBe(LINK);
   expect(pawsIssueUrl(null, item)).toBeNull();
   expect(pawsIssueUrl("  ", item)).toBeNull();

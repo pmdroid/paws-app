@@ -299,7 +299,7 @@ async function capacity(mixed: boolean) {
         if (command.type === "run") {
           const identifier = (await listWorkItems(db)).find(
             (item) => item.currentRunId === command.runId,
-          )!.linearIdentifier;
+          )!.key;
           started.add(identifier);
           if (identifier === "ENG-5") fifthStarted.resolve();
         }

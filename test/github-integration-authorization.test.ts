@@ -123,11 +123,11 @@ test("real LinearTaskAccess distinguishes revoked installation from unavailable 
   });
   const reads = createFakeLinearAccessReads({
     installation: scope,
-    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId }],
+    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId! }],
     teams: ["team"],
   });
   const lifecycle = createFakeLinearIssueLifecycle({
-    id: item.linearIssueId,
+    id: item.linearIssueId!,
     teamId: "team",
     assigneeId: "human",
     delegateId: "app",
@@ -307,7 +307,7 @@ test("an item whose repository Paws cannot work out stops with that reason", asy
     "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.";
   try {
     const item = (await getWorkItem(db, "unbound"))!;
-    expect(await host.authorize!(item, signal)).toEqual({ denied: true, reason });
+    expect(await host.authorize!(item, signal, { fresh: false })).toEqual({ denied: true, reason });
     expect(await auth.ensure(item, "initial", signal)).toBe(false);
     expect((await getWorkItem(db, "unbound"))?.state).toBe("cancelled");
     const responses = (await listOutbox(db))

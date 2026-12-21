@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -24,7 +25,7 @@ import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 export type SchedulerItem = {
   id: string;
   delegationId: string;
-  issueId: string;
+  issueId: string | null;
   identifier: string | null;
   position: number;
   absent: number;
@@ -221,7 +222,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         id: i.id,
         delegationId: i.delegationId,
         issueId: i.linearIssueId,
-        identifier: i.linearIdentifier,
+        identifier: itemKeySql(i),
         position: i.position,
         absent: num(
           sql`EXISTS(SELECT 1 FROM work_item_specification f WHERE f.item_id=i.id AND f.present=0)`,
