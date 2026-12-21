@@ -201,9 +201,25 @@ form.settings-stack {
   min-height: var(--control);
   padding-block: 0;
   border-radius: var(--radius-s);
+  font-size: var(--t-body);
 }
 .settings-table .settings-buttons {
-  column-gap: var(--s-4);
+  gap: 0 var(--s-4);
+}
+.settings-table .ds-choice {
+  align-items: center;
+}
+.settings-table .ds-choice-mark {
+  margin-top: 0;
+}
+.ds-controls input[type="file"] {
+  padding-block: 4px;
+  line-height: 18px;
+}
+.ds-controls input[type="file"]::file-selector-button {
+  margin-inline-end: var(--s-2);
+  font: inherit;
+  font-weight: 500;
 }
 .settings-checks {
   display: flex;
