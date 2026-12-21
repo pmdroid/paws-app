@@ -17,6 +17,9 @@ import {
   ListWorkOutput,
   RUNTIME_LIMITS,
   RUNTIME_READ_SCOPE,
+  SetDependenciesInput,
+  SetDependenciesOutput,
+  WORK_WRITE_SCOPE,
   type GetCapacityResult,
   type GetWorkChecksResult,
   type GetWorkEventsResult,
@@ -35,6 +38,7 @@ import {
   waitOf,
 } from "./projection";
 import type { RuntimeReader, WorkFacts } from "./reader";
+import type { WorkWriter } from "./writer";
 
 const SERVER_INFO = { name: "paws", version: "1" } as const;
 const FINISHED = new Set(["merged", "completed", "stopped"]);
@@ -50,6 +54,7 @@ const READ_ONLY = {
 
 export interface RuntimeServerOptions {
   reader: RuntimeReader;
+  writer?: WorkWriter;
   now?: () => Date;
 }
 
@@ -68,6 +73,14 @@ function fail(code: RuntimeErrorCode, message: string): ToolResult {
 }
 
 const NOT_FOUND = "No work item with that id is visible to this connection.";
+
+const WRITE_ERRORS = {
+  not_found:
+    "No work item with that key is visible to this connection, or it is not yours to change.",
+  work_finished: "The work item has finished, so its dependencies can't change.",
+  dependency_cycle: "These dependencies would make a work item wait for itself.",
+  too_many_dependencies: "A work item can wait for at most 20 others.",
+} as const;
 
 function bytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
@@ -132,13 +145,45 @@ function fitPage<T>(build: (items: T[]) => Record<string, unknown>, items: T[]) 
 export function createRuntimeMcpServer(
   scope: RuntimeReadScope,
   options: RuntimeServerOptions,
+  granted: readonly string[] = [RUNTIME_READ_SCOPE],
 ): McpServer {
-  const { reader } = options;
+  const { reader, writer } = options;
   const clock = options.now ?? (() => new Date());
   const server = new McpServer(SERVER_INFO, {
-    instructions:
-      "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work.",
+    instructions: writer
+      ? "The Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. set_dependencies changes which work items yours waits for."
+      : "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work.",
   });
+
+  if (writer)
+    server.registerTool(
+      "set_dependencies",
+      {
+        title: "Set dependencies",
+        description:
+          "Replace the work items that one work item you added or started waits for. An empty depends_on clears them. Refuses a set that would make a cycle.",
+        inputSchema: SetDependenciesInput,
+        outputSchema: SetDependenciesOutput,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (input) => {
+        if (!granted.includes(WORK_WRITE_SCOPE)) {
+          await writer.refuse(scope, "set_dependencies", "insufficient_scope");
+          return fail("insufficient_scope", "This connection can't change work.");
+        }
+        const result = await writer.setDependencies(scope, {
+          key: input.key,
+          dependsOn: input.depends_on,
+        });
+        if (!result.ok) return fail(result.reason, WRITE_ERRORS[result.reason]);
+        return ok({ key: input.key, blockers: result.blockers });
+      },
+    );
 
   server.registerTool(
     "list_work",
@@ -318,11 +363,15 @@ export function createRuntimeMcpServer(
 /** Key in `AuthInfo.extra` under which the HTTP layer passes the authorized scope. */
 export const RUNTIME_SCOPE_KEY = "pawsRuntimeScope";
 
-export function runtimeAuthInfo(scope: RuntimeReadScope, expiresAt: Date): AuthInfo {
+export function runtimeAuthInfo(
+  scope: RuntimeReadScope,
+  expiresAt: Date,
+  scopes: readonly string[] = [RUNTIME_READ_SCOPE],
+): AuthInfo {
   return {
     token: "",
     clientId: scope.clientId,
-    scopes: [RUNTIME_READ_SCOPE],
+    scopes: [...scopes],
     expiresAt: Math.floor(expiresAt.getTime() / 1000),
     extra: { [RUNTIME_SCOPE_KEY]: scope },
   };
@@ -345,7 +394,7 @@ export function createRuntimeMcpHandler(options: RuntimeServerOptions): McpHttpH
     (context) => {
       const scope = scopeFrom(context.authInfo);
       if (scope === null) return new McpServer(SERVER_INFO);
-      return createRuntimeMcpServer(scope, options);
+      return createRuntimeMcpServer(scope, options, context.authInfo?.scopes);
     },
     { legacy: "stateless", maxRequestBodySize: 64 * 1024 },
   );

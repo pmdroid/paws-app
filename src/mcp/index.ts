@@ -19,3 +19,5 @@ export {
 export type { RuntimeServerOptions } from "./server";
 export { createLiveRuntimeReader } from "./live-reader";
 export type { LiveRuntimeReaderOptions } from "./live-reader";
+export { createLiveWorkWriter } from "./writer";
+export type { WorkWriter } from "./writer";
