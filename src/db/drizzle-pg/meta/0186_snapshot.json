@@ -9337,7 +9337,7 @@
         },
         "work_item_check_1": {
           "name": "work_item_check_1",
-          "value": "state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )"
+          "value": "state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )"
         }
       },
       "isRLSEnabled": false
@@ -25626,6 +25626,186 @@
         "session_activity_kind": {
           "name": "session_activity_kind",
           "value": "kind IN ('thought', 'action', 'response', 'error')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.work_start": {
+      "name": "work_start",
+      "schema": "",
+      "columns": {
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "repository": {
+          "name": "repository",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "needs_approval": {
+          "name": "needs_approval",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "proposed_by": {
+          "name": "proposed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "proposed_at": {
+          "name": "proposed_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_version": {
+          "name": "approved_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_by": {
+          "name": "started_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "work_start_key": {
+          "name": "work_start_key",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "work_start_item_id_work_item_id_fk": {
+          "name": "work_start_item_id_work_item_id_fk",
+          "tableFrom": "work_start",
+          "tableTo": "work_item",
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "work_start_workspace_id_workspace_id_fk": {
+          "name": "work_start_workspace_id_workspace_id_fk",
+          "tableFrom": "work_start",
+          "tableTo": "workspace",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "work_start_proposed_by_workspace_user_id_fk": {
+          "name": "work_start_proposed_by_workspace_user_id_fk",
+          "tableFrom": "work_start",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["proposed_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "work_start_approved_by_workspace_user_id_fk": {
+          "name": "work_start_approved_by_workspace_user_id_fk",
+          "tableFrom": "work_start",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["approved_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "work_start_started_by_workspace_user_id_fk": {
+          "name": "work_start_started_by_workspace_user_id_fk",
+          "tableFrom": "work_start",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["started_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "work_start_mode": {
+          "name": "work_start_mode",
+          "value": "mode IN ('code', 'answer', 'artifact', 'plan')"
+        },
+        "work_start_needs_approval": {
+          "name": "work_start_needs_approval",
+          "value": "needs_approval IN (0,1)"
+        },
+        "work_start_started": {
+          "name": "work_start_started",
+          "value": "(started_by IS NULL) = (started_at IS NULL)"
         }
       },
       "isRLSEnabled": false
