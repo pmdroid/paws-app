@@ -43,7 +43,7 @@ async function inspect(page, name) {
     await page.locator(".live-bar").waitFor();
     assert.equal(await page.locator("#side .nav").count(), 2);
     const issues = await page.evaluate(async () => (await fetch("/api/issues")).json());
-    const views = ["issues", "questions", "merge-queue", "findings", "improvements"];
+    const views = ["issues", "questions", "merge-queue", "findings"];
     for (const view of views) {
       const link = page.locator(`${navigation} a[href="/dashboard/${view}"]`);
       await link.click();

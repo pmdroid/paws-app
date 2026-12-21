@@ -22,10 +22,6 @@ export const PAGES = {
     title: "Findings",
     description: "Review findings that did not block a merge and are still open, across issues.",
   },
-  improvements: {
-    title: "Improvements",
-    description: "Daily review findings: review, file or link, delegate and verify.",
-  },
   evidence: {
     title: "Evidence",
     description: "A Closeout video or screenshot the agent published for an issue.",
@@ -56,15 +52,7 @@ export const PAGES = {
 export const NAVIGATION = [
   {
     label: "Work",
-    views: [
-      "overview",
-      "issues",
-      "questions",
-      "notebooks",
-      "mergeQueue",
-      "findings",
-      "improvements",
-    ],
+    views: ["overview", "issues", "questions", "notebooks", "mergeQueue", "findings"],
   },
   { label: "Manage", views: ["costs", "runners"] },
 ] as const;
