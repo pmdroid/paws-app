@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -42,6 +41,7 @@ import {
   WorkspaceAccessRevoked,
   issueWorkspaceBootstrap,
   requestWorkspaceSession,
+  sameSecret,
   validWorkspaceCsrf,
   workspaceId,
   workspaceSessionCookie,
@@ -858,12 +858,6 @@ function json(body: unknown, status = 200): Response {
       "referrer-policy": "no-referrer",
     },
   });
-}
-
-function sameSecret(received: string | null, expected: string): boolean {
-  const a = Buffer.from(received ?? "");
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function notFound(): Response {
