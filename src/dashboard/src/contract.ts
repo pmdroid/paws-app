@@ -989,6 +989,55 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  /** The latest split Paws stored for this item, read from its split decision. */
+  split?: StatusSplit;
+}
+
+export const SPLIT_STATUSES = ["asked", "approved", "auto", "rejected", "edited"] as const;
+export type SplitStatus = (typeof SPLIT_STATUSES)[number];
+
+/**
+ * A split proposal and its decision. `asked` waits on `questionId`; `stale` marks an `asked`
+ * split whose question is no longer open or whose item no longer waits for it. `approved` and
+ * `auto` file `drafts` once; `children` holds what was filed, by draft position.
+ */
+export interface StatusSplit {
+  id: string;
+  status: SplitStatus;
+  questionId: string | null;
+  stale: boolean;
+  /** 1 for the first proposal on this item; higher after feedback asked for a revision. */
+  revision: number;
+  proposedAt: string;
+  filedAt: string | null;
+  closedAt: string | null;
+  drafts: StatusSplitDraft[];
+  children: StatusSplitChild[];
+}
+
+/** One proposed sub-issue. Sections absent from the stored description are left out. */
+export interface StatusSplitDraft {
+  title: string;
+  problem?: string;
+  evidence?: string;
+  change?: string[];
+  hardCases?: string;
+  leaveAlone?: string;
+  sizeBudget?: number;
+  other?: string;
+  acceptance: string[];
+  /** Positions of earlier drafts that must merge first. */
+  waitsFor: number[];
+}
+
+export interface StatusSplitChild {
+  position: number;
+  identifier: string;
+  url: string | null;
+  merged: boolean;
+  /** Present when the viewer can open the child's own item. */
+  path?: string;
+  state?: ItemState;
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1204,6 +1253,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -2012,6 +2062,65 @@ function readPullCiAndSize(
 }
 
 const CI_STATES = ["pending", "passed", "failed"] as const;
+
+function readSplit(input: unknown, path: string): StatusSplit {
+  const body = object(input, path);
+  const drafts = array(body, "drafts", path).map((entry, index) =>
+    readSplitDraft(entry, `${path}.drafts[${index}]`),
+  );
+  return {
+    id: text(body, "id", path),
+    status: oneOf(string(body, "status", path), SPLIT_STATUSES, `${path}.status`),
+    questionId: nullableText(body, "questionId", path),
+    stale: boolean(body, "stale", path),
+    revision: positiveInteger(body, "revision", path),
+    proposedAt: dateString(body, "proposedAt", path),
+    filedAt: nullableDate(body, "filedAt", path),
+    closedAt: nullableDate(body, "closedAt", path),
+    drafts,
+    children: array(body, "children", path).map((entry, index) =>
+      readSplitChild(entry, `${path}.children[${index}]`),
+    ),
+  };
+}
+
+function readSplitDraft(input: unknown, path: string): StatusSplitDraft {
+  const body = object(input, path);
+  const optional = (key: "problem" | "evidence" | "hardCases" | "leaveAlone" | "other") =>
+    body[key] === undefined ? {} : { [key]: text(body, key, path) };
+  return {
+    title: text(body, "title", path),
+    ...optional("problem"),
+    ...optional("evidence"),
+    ...(body.change === undefined ? {} : { change: stringArray(body, "change", path) }),
+    ...optional("hardCases"),
+    ...optional("leaveAlone"),
+    ...(body.sizeBudget === undefined
+      ? {}
+      : { sizeBudget: positiveInteger(body, "sizeBudget", path) }),
+    ...optional("other"),
+    acceptance: stringArray(body, "acceptance", path),
+    waitsFor: array(body, "waitsFor", path).map((entry, index) => {
+      if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 0)
+        throw new DashboardContractError(`${path}.waitsFor[${index}] must be an integer >= 0`);
+      return entry;
+    }),
+  };
+}
+
+function readSplitChild(input: unknown, path: string): StatusSplitChild {
+  const body = object(input, path);
+  return {
+    position: count(body, "position", path),
+    identifier: text(body, "identifier", path),
+    url: body.url === null ? null : text(body, "url", path),
+    merged: boolean(body, "merged", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    ...(body.state === undefined
+      ? {}
+      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+  };
+}
 
 function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const body = object(input, path);

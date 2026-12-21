@@ -102,6 +102,7 @@ import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
+import { SPLIT_ANCHOR, splitCard } from "./issue-split";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -428,16 +429,34 @@ function issuePage(
   );
   const linear = issueLinearUrl(item);
   const delegated = item.stateTimes?.since;
+  const split = snapshot.split;
+  const splitQuestion =
+    split?.questionId == null
+      ? undefined
+      : asked.find((question) => question.id === split.questionId);
+  const splitHtml = split
+    ? splitCard({
+        split,
+        identifier: item.id,
+        ...(split.status === "asked" && !split.stale && splitQuestion
+          ? { question: splitQuestion }
+          : {}),
+        linear: linear !== null,
+      })
+    : "";
+  const looseSplit = splitQuestion ? "" : splitHtml;
   const openQuestion = asked[0];
   const waitingReview =
     item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
   const action = openQuestion?.linkAsk
     ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
-    : openQuestion
-      ? "#issue-questions"
-      : waitingReview
-        ? "#issue-visual-review"
-        : "#issue-closeout";
+    : openQuestion && openQuestion === splitQuestion
+      ? `#${SPLIT_ANCHOR}`
+      : openQuestion
+        ? "#issue-questions"
+        : waitingReview
+          ? "#issue-visual-review"
+          : "#issue-closeout";
   const closeoutBlocked =
     verdict &&
     (verdict.decision === "blocked" || verdict.decision === "exhausted") &&
@@ -484,7 +503,12 @@ function issuePage(
     const checks = verdict
       ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
       : "";
-    const asks = issueQuestions(item.id, asked, { linear: linear !== null, open: itemQuestions });
+    const splitInline = splitQuestion && splitHtml ? splitHtml : "";
+    const asks = `${issueQuestions(
+      item.id,
+      asked.filter((question) => !(splitInline && question === splitQuestion)),
+      { linear: linear !== null, open: itemQuestions },
+    )}${splitInline}${looseSplit}`;
     const evidence = run ? runEvidence(snapshot, run.id) : [];
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
@@ -597,7 +621,11 @@ function issuePage(
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
-    ${issueQuestions(item.id, asked, { linear: linear !== null, open: itemQuestions })}
+    ${issueQuestions(
+      item.id,
+      asked.filter((question) => !(splitQuestion && splitHtml && question === splitQuestion)),
+      { linear: linear !== null, open: itemQuestions },
+    )}${splitQuestion && splitHtml ? splitHtml : ""}${looseSplit}
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}

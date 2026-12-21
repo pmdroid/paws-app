@@ -136,6 +136,7 @@ import {
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
+import { splitFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -192,6 +193,7 @@ import {
   type StatusQuestion,
   type StatusSpendAsk,
   type LinkAskDecisionName,
+  type StatusSplit,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -372,7 +374,7 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "split"
   > & {
     id: string;
     issue: StatusItem;
@@ -623,6 +625,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
+    ...(detail.split === undefined ? {} : { split: detail.split }),
   };
 }
 
@@ -745,6 +748,7 @@ async function readItemDetail(
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
+    ...(await splitProps(store, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -2517,6 +2521,16 @@ export async function questionsFor(
   return questions;
 }
 
+async function splitProps(
+  store: Db,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ split?: StatusSplit }> {
+  const split = await splitFor(store, record, visible, facts);
+  return split === undefined ? {} : { split };
+}
+
 const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "agent",
   "clarification",
@@ -2526,6 +2540,7 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "closeout-help",
   "ci-help",
   "plan-approval",
+  "split",
   "push-outage",
   "policy-outage",
 ]);

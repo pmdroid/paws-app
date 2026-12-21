@@ -119,3 +119,20 @@ test("the controls stay disabled while the request is pending, so nothing submit
   respond(Response.json({ ok: true }));
   await settle();
 });
+
+test("split feedback that reads as a decision is held back; buttons and notes go through", async () => {
+  const { form, submit } = card("Q-split");
+  form.setAttribute("data-split-feedback", "");
+  form.querySelector("textarea")!.value = "approve";
+  submit(form.querySelector("[data-free]")!);
+  expect(requests).toHaveLength(0);
+  expect(questionAnswerMessage("Q-split")).toBe(
+    "Use the buttons to decide. Feedback is a note for the agent.",
+  );
+  form.querySelector("textarea")!.value = "Fold the writer into the reader";
+  submit(form.querySelector("[data-free]")!);
+  expect(JSON.parse(requests[0]!.init.body as string)).toEqual({
+    questionId: "Q-split",
+    answer: "Fold the writer into the reader",
+  });
+});
