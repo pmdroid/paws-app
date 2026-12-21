@@ -11,7 +11,6 @@ import { routes as executionControlsRoutes } from "./request-routes/execution-co
 import { routes as findingGroupsRoutes } from "./request-routes/finding-groups";
 import { routes as findingsRoutes } from "./request-routes/findings";
 import { routes as fixRecordsRoutes } from "./request-routes/fix-records";
-import { routes as improvementsRoutes } from "./request-routes/improvements";
 import { routes as issuesRoutes } from "./request-routes/issues";
 import { routes as linearRoutes } from "./request-routes/linear";
 import { routes as linkAsksRoutes } from "./request-routes/link-asks";
@@ -50,7 +49,6 @@ const ROUTES = [
   ...findingGroupsRoutes,
   ...findingsRoutes,
   ...fixRecordsRoutes,
-  ...improvementsRoutes,
   ...issuesRoutes,
   ...linearRoutes,
   ...linkAsksRoutes,

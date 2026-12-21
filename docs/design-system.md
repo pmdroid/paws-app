@@ -361,7 +361,7 @@ const G = (s) => {
   return `<svg class="g" viewBox="0 0 14 14" style="color:${c}">${body}</svg>`;
 };
 const LABEL = { queued: "Queued", running: "Running", verifying: "Closeout", awaiting: "Needs input", mq: "Merge queue", merged: "Merged", human: "Needs a person", stopped: "Stopped" };
-const NAV = [["WORK", [["overview", "Overview", "/overview"], ["issues", "Issues", "/issues"], ["questions", "Questions", "/questions", "4", 1], ["notebooks", "Notebooks", ""], ["merge", "Merge queue", "/merge-queue", "3"], ["findings", "Findings", ""], ["improve", "Improvements", "", "2"]]], ["MANAGE", [["runners", "Runners", ""], ["ws", "Workspace", "/merging"], ["gear", "Settings", "/agent-accounts"]]]];
+const NAV = [["WORK", [["overview", "Overview", "/overview"], ["issues", "Issues", "/issues"], ["questions", "Questions", "/questions", "4", 1], ["notebooks", "Notebooks", ""], ["merge", "Merge queue", "/merge-queue", "3"], ["findings", "Findings", ""]]], ["MANAGE", [["runners", "Runners", ""], ["ws", "Workspace", "/merging"], ["gear", "Settings", "/agent-accounts"]]]];
 const WS_NAV = [["agents","Agents"],["merging","Merging"],["repositories","Repositories"],["closeout","Closeout"],["storage","Storage"],["limits","Queue and limits"],["telemetry","Telemetry"],["issue-vms","Issue VMs"],["runner-vms","Runner VMs"]];
 const SET_NAV = [["account","Your account"],["agent-accounts","Agent accounts"]];
 function shell(page, crumbs, body, keys, sub, chrome) {
