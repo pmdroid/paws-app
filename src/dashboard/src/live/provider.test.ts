@@ -1082,7 +1082,7 @@ describe("live status provider", () => {
     const db = await database();
     const now = 1_700_000_000_000;
     const item = await insertQueuedItem(db, { id: "local-1", sessionKey: "ses_1", now });
-    await updateItem(db, item.id, { linearIdentifier: "" });
+    await updateItem(db, item.id, { linearIssueId: null, linearIdentifier: null });
     await beginImplementRun(db, item.id, now);
     await applyWorkItemEvent(db, item.id, "blocking_question");
     await seedQuestion(db, item.id, "ses_1", { id: "q-local", kind: "agent", createdAt: now });

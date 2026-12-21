@@ -297,6 +297,13 @@ test("a member who may answer is refused a bypass, and the refusal is recorded",
   try {
     await workspace(db, ["user-1"]);
     const item = await runningPawsOnlyItem(db, "native-5");
+    // Work with no issue is decided by its starter and the admins (PAS-4250): Pat started it.
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ ownerUserId: PAT.userId })
+        .where(eq(q.t.workItem.id, item.id)),
+    );
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const orchestrator = orchestratorFor(db);
     const question = await openQuestionPg(db, {
@@ -322,6 +329,10 @@ test("a member who may answer is refused a bypass, and the refusal is recorded",
     );
     expect(answered?.status).toBe(200);
 
+    // Sam started the work now, so Pat is a member with no say on it and is refused the bypass.
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ ownerUserId: "user-1" }).where(eq(q.t.workItem.id, item.id)),
+    );
     const { question: bypass } = await openLinkAskPg(db, {
       asker: { itemId: item.id, runId: null, sessionId: item.sessionId },
       kind: "bypass",
