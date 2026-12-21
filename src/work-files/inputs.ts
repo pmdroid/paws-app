@@ -6,7 +6,8 @@ import { excludeInputs, LINEAR_INPUT_DIRECTORY, type AgentInputFile } from "../a
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import { mib } from "./limits";
-import { listWorkItemFiles, readWorkItemFile, type WorkFileStorage } from "./store";
+import { agentWorkFiles } from "./agent-files";
+import { readWorkItemFile, type WorkFileStorage } from "./store";
 
 /**
  * Where the files a person attached to work with no issue go in the workspace. It sits inside
@@ -18,7 +19,7 @@ export const WORK_FILE_INPUT_DIRECTORY = `${LINEAR_INPUT_DIRECTORY}/files`;
 type Request = { workspace: string; prompt: string; signal: AbortSignal };
 
 /**
- * Gives the agent every file a person attached to the item: each goes into the workspace under
+ * Gives the agent the files people attached to the item that `agentWorkFiles` lets through: each goes into the workspace under
  * `.paws-linear-inputs/files/`, kept out of Git, and the prompt names them. On a remote runner the files
  * travel with the turn's inputs; the coordinator writes them only where the workspace is its own.
  */
@@ -29,7 +30,7 @@ export function createWorkFileInputLoader(options: {
 }) {
   return async (request: Request): Promise<{ prompt: string; inputFiles: AgentInputFile[] }> => {
     request.signal.throwIfAborted();
-    const stored = await listWorkItemFiles(options.store, options.itemId, "input");
+    const stored = await agentWorkFiles(options.store, options.itemId);
     if (stored.length === 0) return { prompt: request.prompt, inputFiles: [] };
     const local = await localWorkspace(request.workspace);
     const root = local ?? request.workspace;
