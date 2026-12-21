@@ -46,15 +46,6 @@ export function* getCandidatePathsSteps(q: Q, itemId: string, head: string) {
   return paths as string[];
 }
 
-/** Exact-head changed paths. Unknown paths must never be mistaken for an empty change. */
-export async function getCandidatePaths(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<string[] | null> {
-  return store.run((q) => getCandidatePathsSteps(q, itemId, head));
-}
-
 /** Same-millisecond candidates of an item are told apart by head, the table's natural key. */
 export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
   const { candidateRisk } = q.t;

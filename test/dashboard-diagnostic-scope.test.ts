@@ -3,7 +3,7 @@ import {
   putWorkspaceUser,
   recordPushOutage,
   revokeLinearInstallation,
-  sessionRepositoriesAllowed,
+  sessionRepositoriesAllowedSteps,
   syncWorkspaceMember,
   workspaceSessionIds,
 } from "../src/db";
@@ -88,7 +88,7 @@ async function seed() {
 test("diagnostics follow the team repository policy of the authorized sessions", async () => {
   const { db, close } = await seed();
   const allowed = async (sessions: string[]) => [
-    ...(await sessionRepositoriesAllowed(db, sessions, REPOSITORIES)),
+    ...(await db.run((q) => sessionRepositoriesAllowedSteps(q, sessions, REPOSITORIES))),
   ];
   expect(await allowed([])).toEqual([]);
   expect(await allowed(["session-a"])).toEqual(["fixture/team-a"]);

@@ -85,16 +85,8 @@ export function* taskRequiresRepositorySteps(q: Q, itemId: string) {
   return (yield* taskColumnSteps(q, itemId, "repositoryContext")) === 1;
 }
 
-export async function taskRequiresRepository(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => taskRequiresRepositorySteps(q, itemId));
-}
-
 export function* getTaskModeGenerationSteps(q: Q, itemId: string) {
   return (yield* taskColumnSteps(q, itemId, "generation")) ?? 0;
-}
-
-export async function getTaskModeGeneration(store: Db, itemId: string): Promise<number> {
-  return store.run((q) => getTaskModeGenerationSteps(q, itemId));
 }
 
 export function* selectTaskModeForTurnSteps(
@@ -125,18 +117,6 @@ export function* selectTaskModeForTurnSteps(
       .where(eq(task.itemId, itemId)),
   );
   return mode;
-}
-
-export async function selectTaskModeForTurn(
-  store: Db,
-  itemId: string,
-  mode: TaskMode,
-  generation: number,
-  repository = false,
-): Promise<TaskMode> {
-  return store.transaction((q) =>
-    selectTaskModeForTurnSteps(q, itemId, mode, generation, repository),
-  );
 }
 
 export type ResultFinish = { runId?: string; announce?: (q: Q) => Steps<void> };
@@ -191,16 +171,6 @@ export function* completeArtifactTaskSteps(
   )
     throw new Error("Artifact completion requires a successfully uploaded deliverable");
   yield* completeResultTaskSteps(q, itemId, response, "artifact", now, finish);
-}
-
-export async function completeArtifactTask(
-  store: Db,
-  itemId: string,
-  response: string,
-  now = Date.now(),
-  finish: ResultFinish = {},
-): Promise<void> {
-  await store.transaction((q) => completeArtifactTaskSteps(q, itemId, response, now, finish));
 }
 
 /** Work with no source: no Linear issue and no Linear session, only its Paws session. */

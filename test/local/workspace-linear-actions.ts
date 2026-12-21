@@ -21,7 +21,7 @@ import {
   ensureLinearSession,
   recordLinearInstallation,
   listPendingLinearTurns,
-  saveDependencySnapshot,
+  saveDependencySnapshotSteps,
 } from "../../src/db";
 import {
   createWorkspaceAccess,
@@ -779,14 +779,16 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
     await until(async () => (await getWorkItem(db, allowed.item.id))?.state === "failed");
     const permittedStop = await task("new-member", "stop");
     // A real item has its Linear snapshot, so the scheduler's sweep does not reconcile it mid-stop.
-    await saveDependencySnapshot(db, {
-      itemId: permittedStop.item.id,
-      workspaceId: "workspace",
-      generation: 1,
-      scope: "[]",
-      blockerStates: "{}",
-      blockerKeys: "{}",
-    });
+    await db.run((q) =>
+      saveDependencySnapshotSteps(q, {
+        itemId: permittedStop.item.id,
+        workspaceId: "workspace",
+        generation: 1,
+        scope: "[]",
+        blockerStates: "{}",
+        blockerKeys: "{}",
+      }),
+    );
     polled = [permittedStop.activity];
     await paws.catchUp();
     observe(

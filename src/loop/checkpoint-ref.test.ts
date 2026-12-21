@@ -5,7 +5,7 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
-  endedCheckpointRefItems,
+  endedCheckpointRefItemsSteps,
   insertQueuedItem,
   listJobs,
   type Db,
@@ -37,7 +37,7 @@ async function setup() {
     removed.push({ repository, ref });
     return true;
   };
-  const ended = () => endedCheckpointRefItems(db);
+  const ended = () => db.run((q) => endedCheckpointRefItemsSteps(q));
   return { db, item, removed, remove, ended };
 }
 

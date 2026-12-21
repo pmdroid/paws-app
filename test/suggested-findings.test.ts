@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
-  getSuggestionTurn,
+  getSuggestionTurnSteps,
   suggestedFindings,
   getWorkItem,
   insertQueuedItem,
@@ -73,7 +73,7 @@ test("own_turn starts exactly one suggestion restart from merge_queue, and none 
     expect(
       await startTurn(db, { itemId: "acme-1", head: "b".repeat(40), suggestions: 2, now: 9 }),
     ).toBe("none");
-    expect(await getSuggestionTurn(db, "acme-1")).toMatchObject({
+    expect(await db.run((q) => getSuggestionTurnSteps(q, "acme-1"))).toMatchObject({
       outcome: "started",
       head: "a".repeat(40),
     });
@@ -88,7 +88,7 @@ test("own_turn starts nothing without suggestions or when another restart is alr
     expect(
       await startTurn(db, { itemId: "acme-2", head: "a".repeat(40), suggestions: 0, now: 5 }),
     ).toBe("none");
-    expect(await getSuggestionTurn(db, "acme-2")).toBeNull();
+    expect(await db.run((q) => getSuggestionTurnSteps(q, "acme-2"))).toBeNull();
     await recordPullComment(db, {
       itemId: "acme-2",
       pullNumber: 7,
@@ -118,7 +118,7 @@ test("own_turn skips the suggestion restart under 45 minutes of awake budget and
       await startTurn(db, { itemId: "acme-3", head: "a".repeat(40), suggestions: 1, now: 5 }),
     ).toBe("skipped");
     expect((await getWorkItem(db, "acme-3"))?.state).toBe("merge_queue");
-    expect(await getSuggestionTurn(db, "acme-3")).toMatchObject({
+    expect(await db.run((q) => getSuggestionTurnSteps(q, "acme-3"))).toMatchObject({
       outcome: "skipped",
       reason: expect.stringContaining("44 minutes of the awake budget remain, under 45"),
     });

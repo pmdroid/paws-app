@@ -481,18 +481,6 @@ export type AcceptedCloseoutReviews = {
   reviews: Array<Pick<CloseoutStepRecord, "id" | "attempt" | "failOn" | "preExisting">>;
 };
 
-/**
- * The latest applicable Closeout run, only if accepted. Prefer `head` when recorded;
- * otherwise a head rebased after acceptance can carry the latest run.
- */
-export async function acceptedCloseoutReviews(
-  store: Db,
-  itemId: string,
-  head: string | null,
-): Promise<AcceptedCloseoutReviews | null> {
-  return store.run((q) => acceptedCloseoutReviewsSteps(q, itemId, head));
-}
-
 export function* acceptedCloseoutReviewsSteps(
   q: Q,
   itemId: string,
@@ -538,14 +526,6 @@ function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutRevi
     failOn: step.failOn as CloseoutStepRecord["failOn"],
     preExisting: indexes(step.preExisting),
   }));
-}
-
-/** When Closeout first evaluated each head of the item, by head. */
-export async function closeoutHeadsStarted(
-  store: Db,
-  itemId: string,
-): Promise<Map<string, number>> {
-  return store.run((q) => closeoutHeadsStartedSteps(q, itemId));
 }
 
 export function* closeoutHeadsStartedSteps(q: Q, itemId: string) {

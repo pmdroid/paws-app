@@ -207,14 +207,6 @@ export function* beginArtifactAttemptSteps(q: Q, itemId: string, identityHash: s
   return row!.version;
 }
 
-export async function beginArtifactAttempt(
-  store: Db,
-  itemId: string,
-  identityHash: string,
-): Promise<number> {
-  return store.run((q) => beginArtifactAttemptSteps(q, itemId, identityHash));
-}
-
 export function* completeArtifactAttemptSteps(
   q: Q,
   itemId: string,
@@ -231,15 +223,6 @@ export function* completeArtifactAttemptSteps(
       })
       .where(attempt(q, itemId, identityHash)),
   );
-}
-
-export async function completeArtifactAttempt(
-  store: Db,
-  itemId: string,
-  identityHash: string,
-  version: number,
-): Promise<void> {
-  await store.run((q) => completeArtifactAttemptSteps(q, itemId, identityHash, version));
 }
 
 export function* artifactPublicationReadySteps(q: Q, itemId: string) {

@@ -331,14 +331,6 @@ export function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
   return id;
 }
 
-/**
- * True for a dead final Stop delivery. Its session is stopped by design, so retrying it must
- * not require a running session, unlike every other retry.
- */
-export async function deadDeliveryIsFinalStop(store: Db, ref: DeadDeliveryRef): Promise<boolean> {
-  return store.run((q) => deadDeliveryIsFinalStopSteps(q, ref));
-}
-
 export function* deadDeliveryIsFinalStopSteps(q: Q, ref: DeadDeliveryRef) {
   if (ref.kind !== "outbox") return false;
   const { outbox } = q.t;
@@ -351,18 +343,6 @@ export function* deadDeliveryIsFinalStopSteps(q: Q, ref: DeadDeliveryRef) {
       ),
   );
   return row !== undefined;
-}
-
-/**
- * Remember which question a re-ask job produced, so a death of that question counts against
- * the same lineage instead of starting a new allowance.
- */
-export async function recordQuestionReask(
-  store: Db,
-  jobId: number,
-  questionId: string,
-): Promise<void> {
-  await store.run((q) => recordQuestionReaskSteps(q, jobId, questionId));
 }
 
 export function* recordQuestionReaskSteps(q: Q, jobId: number, questionId: string) {

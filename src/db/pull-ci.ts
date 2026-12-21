@@ -133,14 +133,6 @@ export function* getPullCiFailureSteps(q: Q, itemId: string, head: string) {
   return row === undefined ? null : mapRow(q, row);
 }
 
-export async function getPullCiFailure(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<PullCiFailureRecord | null> {
-  return store.run((q) => getPullCiFailureSteps(q, itemId, head));
-}
-
 export function* settlePullCiFailuresSteps(
   q: Q,
   failures: readonly Pick<PullCiFailureRecord, "itemId" | "head">[],
@@ -242,12 +234,4 @@ export function* resetOtherLaneCiFailuresSteps(q: Q, itemId: string, head: strin
       .set({ laneFirstFailureAt: null })
       .where(and(eq(t.itemId, itemId), ne(t.head, head))),
   );
-}
-
-export async function resetOtherLaneCiFailures(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<void> {
-  await store.run((q) => resetOtherLaneCiFailuresSteps(q, itemId, head));
 }

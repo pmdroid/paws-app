@@ -74,10 +74,6 @@ export function* listOverlapHoldAgesSteps(q: Q) {
   return new Map(rows.map((row) => [row.itemId, row.since!]));
 }
 
-export async function listOverlapHoldAges(store: Db): Promise<Map<string, number>> {
-  return store.run((q) => listOverlapHoldAgesSteps(q));
-}
-
 export function* stuckOverlapHoldersSteps(q: Q, before: number) {
   const { itemHoldInterval: i, workItem: w, run: r, closeoutProgress: c, workItemEvent: e } = q.t;
   return yield* q.all(

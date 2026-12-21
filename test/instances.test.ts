@@ -5,7 +5,7 @@ import {
   enqueueOutbox,
   heartbeatInstance,
   INSTANCE_DEAD_MS,
-  liveInstances,
+  liveInstancesSteps,
   openPawsStore,
   registerInstance,
   startLoops,
@@ -96,9 +96,11 @@ describe("instances", () => {
         expect(killed.stopped_at).toBeNull();
         const killedAt = killed.heartbeat_at;
         expect(
-          (await liveInstances(db, killedAt + INSTANCE_DEAD_MS - 1)).map((row) => row.id),
+          (await db.run((q) => liveInstancesSteps(q, killedAt + INSTANCE_DEAD_MS - 1))).map(
+            (row) => row.id,
+          ),
         ).toEqual([secondHealth.instance]);
-        expect(await liveInstances(db, killedAt + INSTANCE_DEAD_MS)).toEqual([]);
+        expect(await db.run((q) => liveInstancesSteps(q, killedAt + INSTANCE_DEAD_MS))).toEqual([]);
       }
     } finally {
       first.kill("SIGKILL");
@@ -125,8 +127,12 @@ describe("instances", () => {
         now: 0,
       });
       expect(await heartbeatInstance(acme, a.id, 50_000)).toBe(true);
-      expect((await liveInstances(other.store, 59_999)).map((row) => row.id)).toEqual([a.id, b.id]);
-      expect((await liveInstances(other.store, 60_000)).map((row) => row.id)).toEqual([a.id]);
+      expect(
+        (await other.store.run((q) => liveInstancesSteps(q, 59_999))).map((row) => row.id),
+      ).toEqual([a.id, b.id]);
+      expect(
+        (await other.store.run((q) => liveInstancesSteps(q, 60_000))).map((row) => row.id),
+      ).toEqual([a.id]);
       expect(await heartbeatInstance(acme, "01JACMEGONE00000000000000", 60_000)).toBe(false);
     } finally {
       await other.close();

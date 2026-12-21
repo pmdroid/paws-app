@@ -292,7 +292,3 @@ export function* agentCatalogSummarySteps(q: Q) {
   }
   return [...byAgent.values()];
 }
-
-export async function agentCatalogSummary(store: Db): Promise<AgentCatalogSummary[]> {
-  return store.run((q) => agentCatalogSummarySteps(q));
-}

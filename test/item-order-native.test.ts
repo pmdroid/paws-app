@@ -13,7 +13,7 @@ import {
   pgSchema,
   postgresDb,
   readItemDependencyTargetSteps,
-  saveItemDependencies,
+  saveItemDependenciesSteps,
   listWorkGroupChildren,
   setWorkGroupParent,
   type Db,
@@ -63,7 +63,9 @@ test("two work items with no outside issue run in order", async () => {
   const db = await openStore();
   await native(db, "first");
   await native(db, "second");
-  await saveItemDependencies(db, "second", [{ kind: "item", ref: "first" }]);
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, "second", [{ kind: "item", ref: "first" }]),
+  );
 
   expect(await itemReadiness(db, "first", "start")).toBeNull();
   expect(await itemReadiness(db, "second", "start")).toBe("blocked");
@@ -89,7 +91,9 @@ test("a cancelled blocker keeps holding its dependent", async () => {
   const db = await openStore();
   await native(db, "first");
   await native(db, "second");
-  await saveItemDependencies(db, "second", [{ kind: "item", ref: "first" }]);
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, "second", [{ kind: "item", ref: "first" }]),
+  );
   await setState(db, "first", "cancelled");
   expect(await itemReadiness(db, "second", "start")).toBe("blocked");
 });
@@ -99,11 +103,17 @@ test("saving a dependency refuses a cycle, a self edge and an unknown item", asy
   await native(db, "a");
   await native(db, "b");
   await native(db, "c");
-  await saveItemDependencies(db, "b", [{ kind: "item", ref: "a" }]);
-  await saveItemDependencies(db, "c", [{ kind: "item", ref: "b" }]);
-  await expect(saveItemDependencies(db, "a", [{ kind: "item", ref: "c" }])).rejects.toThrow();
-  await expect(saveItemDependencies(db, "a", [{ kind: "item", ref: "a" }])).rejects.toThrow();
-  await expect(saveItemDependencies(db, "a", [{ kind: "item", ref: "missing" }])).rejects.toThrow();
+  await db.transaction((q) => saveItemDependenciesSteps(q, "b", [{ kind: "item", ref: "a" }]));
+  await db.transaction((q) => saveItemDependenciesSteps(q, "c", [{ kind: "item", ref: "b" }]));
+  await expect(
+    db.transaction((q) => saveItemDependenciesSteps(q, "a", [{ kind: "item", ref: "c" }])),
+  ).rejects.toThrow();
+  await expect(
+    db.transaction((q) => saveItemDependenciesSteps(q, "a", [{ kind: "item", ref: "a" }])),
+  ).rejects.toThrow();
+  await expect(
+    db.transaction((q) => saveItemDependenciesSteps(q, "a", [{ kind: "item", ref: "missing" }])),
+  ).rejects.toThrow();
   expect(await itemReadiness(db, "a", "start")).toBeNull();
 });
 
@@ -111,10 +121,12 @@ test("saving replaces an item's blockers and keeps an outside issue as a blocker
   const db = await openStore();
   await native(db, "a");
   await native(db, "b");
-  await saveItemDependencies(db, "b", [
-    { kind: "item", ref: "a" },
-    { kind: "github", ref: "issue-7" },
-  ]);
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, "b", [
+      { kind: "item", ref: "a" },
+      { kind: "github", ref: "issue-7" },
+    ]),
+  );
   const target = (await db.run((q) => readItemDependencyTargetSteps(q, "b")))!;
   expect(await db.run((q) => listItemBlockerNodesSteps(q, target))).toEqual([
     { kind: "github", ref: "issue-7" },
@@ -122,7 +134,7 @@ test("saving replaces an item's blockers and keeps an outside issue as a blocker
   ]);
   expect(await db.run((q) => blockingIssuesSteps(q, "b"))).toEqual(["issue-7", "a"]);
 
-  await saveItemDependencies(db, "b", []);
+  await db.transaction((q) => saveItemDependenciesSteps(q, "b", []));
   expect(await db.run((q) => listItemBlockerNodesSteps(q, target))).toEqual([]);
   expect(await itemReadiness(db, "b", "start")).toBeNull();
 });

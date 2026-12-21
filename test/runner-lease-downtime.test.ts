@@ -15,7 +15,7 @@ import {
   getWorkItem,
   heartbeatInstance,
   insertQueuedItem,
-  lastInstanceHeartbeat,
+  lastInstanceHeartbeatSteps,
   listJobs,
   PAWS_ALIVE_LEASE_SKEW_MS,
   prepareShutdown,
@@ -518,7 +518,7 @@ test("heartbeats recover after the wall clock moves backward", async () => {
     });
     await heartbeatInstance(db, id, 4 * 60 * MINUTE);
     await heartbeatInstance(db, id, 3 * 60 * MINUTE);
-    expect(await lastInstanceHeartbeat(db)).toBe(3 * 60 * MINUTE);
+    expect(await db.run((q) => lastInstanceHeartbeatSteps(q))).toBe(3 * 60 * MINUTE);
   } finally {
     await close();
   }

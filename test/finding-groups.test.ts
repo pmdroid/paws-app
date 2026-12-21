@@ -7,7 +7,7 @@ import {
   listFindingGroups,
   lastFindingGroupRun,
   markReviewFindingFiled,
-  setFindingGrouping,
+  setFindingGroupingSteps,
   putWorkspaceUser,
   syncWorkspaceMember,
   JobLoop,
@@ -1099,7 +1099,7 @@ test("a preempted turn consumes the daily allowance and retries on the next UTC 
 test("a workspace with grouping off spends no turn and cannot run now", async () => {
   const f = await seed();
   try {
-    await setFindingGrouping(f.db, "ws", false);
+    await f.db.run((q) => setFindingGroupingSteps(q, "ws", false));
     await f.grouping.run("ws", new AbortController().signal);
     expect(f.helper.calls).toHaveLength(0);
     expect(f.issues.reads).toHaveLength(0);
@@ -1110,7 +1110,7 @@ test("a workspace with grouping off spends no turn and cannot run now", async ()
       { store: f.db, principal: { workspaceId: "ws", userId: "ada" } },
     );
     expect(await listing!.json()).toMatchObject({ canRun: false, enabled: false });
-    await setFindingGrouping(f.db, "ws", true);
+    await f.db.run((q) => setFindingGroupingSteps(q, "ws", true));
     await f.grouping.run("ws", new AbortController().signal);
     expect(f.helper.calls).toHaveLength(1);
   } finally {

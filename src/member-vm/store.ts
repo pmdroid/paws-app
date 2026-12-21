@@ -6,7 +6,7 @@ import {
   insertMemberVmSteps,
   lockMemberVmsSteps,
   memberVmByIdSteps,
-  memberVmForMember,
+  memberVmForMemberSteps,
   memberVmsForMemberSteps,
   memberVmNameTakenSteps,
   openMemberVmJobSteps,
@@ -42,7 +42,7 @@ export function getMemberVm(store: Db, id: string): Promise<MemberVm | null> {
 }
 
 export async function findMemberVm(store: Db, member: MemberRef): Promise<MemberVm | null> {
-  return await memberVmForMember(store, member.workspaceId, member.userId);
+  return await store.run((q) => memberVmForMemberSteps(q, member.workspaceId, member.userId));
 }
 
 const MEMBER_VM_LIMIT = 5;
