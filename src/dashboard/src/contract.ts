@@ -436,6 +436,17 @@ export const LINK_ASK_KINDS = [
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
+export const LINK_ASK_DECISION_NAMES = [
+  "approve",
+  "changes",
+  "answer",
+  "rethink",
+  "continue",
+  "split",
+  "stop",
+] as const;
+export type LinkAskDecisionName = (typeof LINK_ASK_DECISION_NAMES)[number];
+
 /** A decision a signed-in person makes on the item page. Linear carries its `link`. */
 export interface StatusLinkAsk {
   kind: LinkAskKind;
@@ -454,6 +465,11 @@ export interface StatusLinkAsk {
   /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
   spend?: StatusSpendAsk;
+  /**
+   * The decisions the server takes for this ask, Split only when it is offered. Absent from older
+   * servers; the card then shows the kind's usual choices.
+   */
+  decisions?: LinkAskDecisionName[];
 }
 
 export interface StatusSpendAsk {
@@ -463,6 +479,13 @@ export interface StatusSpendAsk {
   runs: number;
   diff?: { lines: number; files: number };
   split: boolean;
+  /**
+   * Set when the item reached its agent turn limit: the turns it had, the limit, and how many
+   * more turns Keep going allows.
+   */
+  turns?: { count: number; limit: number; step: number };
+  /** True when spend stayed under the budget, so only the turn limit stopped the work. */
+  underBudget?: boolean;
 }
 
 /**
@@ -519,6 +542,10 @@ export interface StatusReviewRounds {
   bugClass: string | null;
   /** How many more rounds Keep going grants, when the policy says. */
   limit: number | null;
+  /** Whether Split the issue is offered. */
+  split?: boolean;
+  /** Why Paws recommends splitting; Split leads the choices when set. */
+  recommendSplit?: string;
 }
 
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
@@ -2488,7 +2515,8 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
 function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
   const kind = oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`);
-  const loose = kind === "spend" ? string : text;
+  // A spend ask and a question asked before the first commit have no head.
+  const loose = kind === "spend" || kind === "question" ? string : text;
   return {
     kind,
     head: loose(body, "head", path),
@@ -2501,6 +2529,15 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
     ...(body.spend === undefined ? {} : { spend: readSpendAsk(body.spend, `${path}.spend`) }),
+    ...(body.decisions === undefined
+      ? {}
+      : {
+          // A decision this dashboard does not know is left out rather than failing the page.
+          decisions: stringArray(body, "decisions", path).filter(
+            (decision): decision is LinkAskDecisionName =>
+              (LINK_ASK_DECISION_NAMES as readonly string[]).includes(decision),
+          ),
+        }),
   };
 }
 
@@ -2513,6 +2550,7 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
     return value;
   };
   const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
+  const turns = body.turns === undefined ? undefined : object(body.turns, `${path}.turns`);
   return {
     ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
     runs: count(body, "runs", path),
@@ -2525,6 +2563,16 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
         }
       : {}),
     split: optionalBoolean(body, "split"),
+    ...(turns
+      ? {
+          turns: {
+            count: count(turns, "count", `${path}.turns`),
+            limit: count(turns, "limit", `${path}.turns`),
+            step: count(turns, "step", `${path}.turns`),
+          },
+        }
+      : {}),
+    ...(body.underBudget === true ? { underBudget: true } : {}),
   };
 }
 
@@ -2592,6 +2640,10 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),
     limit: optionalCount(body, "limit", path),
+    ...(body.split === true ? { split: true } : {}),
+    ...(typeof body.recommendSplit === "string" && body.recommendSplit.trim()
+      ? { recommendSplit: body.recommendSplit }
+      : {}),
   };
 }
 

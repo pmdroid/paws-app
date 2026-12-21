@@ -62,7 +62,12 @@ import { createSessionStart } from "./session-start";
 import { createImprovementCount } from "./improvement-count";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
-import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
+import {
+  dismissClosedQuestionClick,
+  rememberLinkAskDraft,
+  stopFromLinkAsk,
+  submitLinkAsk,
+} from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
@@ -925,6 +930,7 @@ function onClick(event: MouseEvent): void {
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
+  if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   if (action === "issue-mode") {

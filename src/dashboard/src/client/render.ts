@@ -49,7 +49,6 @@ import {
   esc,
   linkButtons,
   safeHref,
-  linkList,
   queueHeading,
   capLine,
   heldLine,
@@ -58,7 +57,7 @@ import {
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, parseEngineUrl } from "./format";
+import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
 import {
   attemptsOf,
@@ -97,7 +96,8 @@ import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
-import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
+import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
+import { issueQuestions, uniqueQuestions } from "./issue-questions";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
@@ -418,11 +418,13 @@ function issuePage(
   const failedCi =
     ciRound?.next === "agent" ? ciRound.checks.filter((check) => check.state === "failed") : [];
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
-  const asked = snapshot.questions.filter(
-    (question) =>
-      question.itemId === item.id &&
-      (run === undefined || question.runId === null || inRun(run, question.runId)) &&
-      !item.visualReviews?.some((review) => review.questionId === question.id),
+  const itemQuestions = snapshot.questions.filter((question) => question.itemId === item.id);
+  const asked = uniqueQuestions(
+    itemQuestions.filter(
+      (question) =>
+        (run === undefined || question.runId === null || inRun(run, question.runId)) &&
+        !item.visualReviews?.some((review) => review.questionId === question.id),
+    ),
   );
   const linear = issueLinearUrl(item);
   const delegated = item.stateTimes?.since;
@@ -482,15 +484,7 @@ function issuePage(
     const checks = verdict
       ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
       : "";
-    const asks = asked.length
-      ? `<section id="issue-questions" aria-label="Decisions needed">${asked
-          .map((question) =>
-            question.linkAsk
-              ? linkAskCard(question)
-              : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
-          )
-          .join("")}</section>`
-      : "";
+    const asks = issueQuestions(item.id, asked, { linear: linear !== null, open: itemQuestions });
     const evidence = run ? runEvidence(snapshot, run.id) : [];
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
@@ -603,17 +597,7 @@ function issuePage(
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
-    ${
-      asked.length
-        ? `<div id="issue-questions">${asked
-            .map((question) =>
-              question.linkAsk
-                ? linkAskCard(question)
-                : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
-            )
-            .join("")}</div>`
-        : ""
-    }
+    ${issueQuestions(item.id, asked, { linear: linear !== null, open: itemQuestions })}
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}
@@ -1099,11 +1083,6 @@ function attemptVerdict(
 
 function inRun(run: StatusRun, id: string): boolean {
   return run.id === id || (run.attempts?.includes(id) ?? false);
-}
-
-/** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
-export function plainTask(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
 }
 
 const HOOK_EVENTS: Record<string, string> = {

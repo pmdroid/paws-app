@@ -209,7 +209,7 @@ test("the spend card offers Keep going with the step, Split when available, and 
   const page = render(model({ snapshot: withSpend("4b317d5aa1", true), route: issue })).content;
   expect(page).toContain('id="spend-budget"');
   expect(page).toContain("Agent spend budget");
-  expect(page).toContain("<b>Keep going</b> raises the budget by $60 to $120.");
+  expect(page).toContain("<b>Keep going</b> raises the spend budget by $60 to $120.");
   expect(page).toContain('value="continue">Keep going (+$60)</button>');
   expect(page).toContain('value="split">Split the issue</button>');
   expect(page).toContain('value="stop">Stop</button>');

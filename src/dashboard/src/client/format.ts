@@ -237,3 +237,8 @@ export function parseEngineUrl(input: string): string | null {
 export function waitingLabel(tasks: number, runner: string): string {
   return `Waiting for ${tasks} running ${tasks === 1 ? "item" : "items"} on ${runner}`;
 }
+
+/** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
+export function plainTask(text: string): string {
+  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
+}

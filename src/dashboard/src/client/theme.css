@@ -627,6 +627,42 @@ a.evidence-thumb:focus-visible {
   padding-left: 1.25rem;
   list-style: disc;
 }
+.link-ask-limits {
+  margin: var(--s-2) 0;
+  border-top: 1px solid var(--g3);
+}
+.link-ask-limits > div {
+  display: grid;
+  grid-template-columns: minmax(0, 140px) minmax(0, 1fr);
+  gap: var(--s-3);
+  border-bottom: 1px solid var(--g3);
+  padding: var(--s-1) 0;
+  font-size: var(--t-body);
+}
+.link-ask-limits dt {
+  color: var(--g7);
+}
+.link-ask-limits dd {
+  min-width: 0;
+  color: var(--g9);
+}
+.link-ask-recommend {
+  margin: var(--s-2) 0;
+}
+.issue-question-draft {
+  margin: var(--s-2) 0;
+  border-left: 2px solid var(--g4);
+  padding-left: var(--s-3);
+  color: var(--g8);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .link-ask-limits > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
 .link-ask .review-rounds {
   padding-left: 0;
   list-style: none;

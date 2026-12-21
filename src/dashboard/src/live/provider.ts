@@ -130,6 +130,7 @@ import {
   type CloseoutStepRecord,
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
+  type LinkAsk,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
 } from "../../../db";
@@ -190,6 +191,7 @@ import {
   type StatusPullRequest,
   type StatusQuestion,
   type StatusSpendAsk,
+  type LinkAskDecisionName,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -446,9 +448,20 @@ async function readQuestionList(
 }
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
-  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  const { spentUsd, budgetUsd, stepUsd, runs, diff, turns } = spend;
   const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
+  return {
+    ...{ spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split },
+    ...(turns ? { turns: { count: turns.count, limit: turns.limit, step: turns.step } } : {}),
+    ...(spend.underBudget ? { underBudget: true } : {}),
+  };
+}
+
+/** The decisions the link ask route takes for this ask, Split only where the ask offers it. */
+function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
+  const split =
+    ask.kind === "rounds" ? !!ask.rounds?.split : ask.kind === "spend" ? !!ask.spend?.split : true;
+  return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {
@@ -2424,12 +2437,12 @@ export async function questionsFor(
       waiting: commentsWaiting,
     };
   });
-  const links = (session: string, identifier: string): StatusQuestion["links"] => [
-    {
-      label: "Answer in Linear",
-      href: linearConversationUrl(reads.sources.get(session) ?? null, identifier),
-    },
-  ];
+  // An item with no Linear session or issue (standalone work) has nowhere in Linear to answer.
+  const links = (session: string, identifier: string): StatusQuestion["links"] => {
+    const source = reads.sources.get(session) ?? null;
+    if (source === null && !identifier.trim()) return [];
+    return [{ label: "Answer in Linear", href: linearConversationUrl(source, identifier) }];
+  };
   const questions: StatusQuestion[] = [];
   for (const { question, record } of asked) {
     const parsed = parseQuestion(question.body);
@@ -2460,9 +2473,14 @@ export async function questionsFor(
                       open: linkAsk.rounds.open,
                       bugClass: linkAsk.rounds.bugClass,
                       limit: linkAsk.rounds.limit,
+                      ...(linkAsk.rounds.split ? { split: true } : {}),
+                      ...(linkAsk.rounds.split && linkAsk.rounds.recommendSplit
+                        ? { recommendSplit: linkAsk.rounds.recommendSplit }
+                        : {}),
                     },
                   }),
               ...(linkAsk.spend === null ? {} : { spend: spendAsk(linkAsk.spend) }),
+              decisions: linkAskDecisions(linkAsk),
             },
           }
         : {}),
