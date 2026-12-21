@@ -35,6 +35,7 @@ import {
   waitOf,
 } from "./projection";
 import type { RuntimeReader, WorkFacts } from "./reader";
+import { registerWriteTools, type WriteToolOptions } from "./write-tools";
 
 const SERVER_INFO = { name: "paws", version: "1" } as const;
 const FINISHED = new Set(["merged", "completed", "stopped"]);
@@ -51,6 +52,8 @@ const READ_ONLY = {
 export interface RuntimeServerOptions {
   reader: RuntimeReader;
   now?: () => Date;
+  /** Serve the write tools too, saving through this store. Left out: read tools only. */
+  writes?: Omit<WriteToolOptions, "now">;
 }
 
 type ToolResult = {
@@ -137,7 +140,9 @@ export function createRuntimeMcpServer(
   const clock = options.now ?? (() => new Date());
   const server = new McpServer(SERVER_INFO, {
     instructions:
-      "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work.",
+      options.writes === undefined
+        ? "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work."
+        : "The Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. add_work proposes new work and start_work asks for its start; a person approves every start in the dashboard.",
   });
 
   server.registerTool(
@@ -312,17 +317,30 @@ export function createRuntimeMcpServer(
     },
   );
 
+  if (options.writes !== undefined)
+    registerWriteTools(server, scope, { ...options.writes, now: clock });
   return server;
 }
 
 /** Key in `AuthInfo.extra` under which the HTTP layer passes the authorized scope. */
 export const RUNTIME_SCOPE_KEY = "pawsRuntimeScope";
 
-export function runtimeAuthInfo(scope: RuntimeReadScope, expiresAt: Date): AuthInfo {
+/**
+ * The auth info the HTTP layer hands the SDK. `scopes` are the grant's own scopes, which per-tool
+ * scope challenges read; `resourceMetadataUrl` goes into their `WWW-Authenticate` header.
+ */
+export function runtimeAuthInfo(
+  scope: RuntimeReadScope,
+  expiresAt: Date,
+  grant: { scopes?: readonly string[]; resourceMetadataUrl?: string } = {},
+): AuthInfo {
   return {
     token: "",
     clientId: scope.clientId,
-    scopes: [RUNTIME_READ_SCOPE],
+    scopes: [...(grant.scopes ?? [RUNTIME_READ_SCOPE])],
+    ...(grant.resourceMetadataUrl === undefined
+      ? {}
+      : { resourceMetadataUrl: grant.resourceMetadataUrl }),
     expiresAt: Math.floor(expiresAt.getTime() / 1000),
     extra: { [RUNTIME_SCOPE_KEY]: scope },
   };

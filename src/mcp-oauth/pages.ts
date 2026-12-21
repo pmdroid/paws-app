@@ -62,6 +62,8 @@ export interface ConsentPageInput {
   clientHost: string;
   redirectHost: string;
   repositories: readonly string[];
+  /** The app also asks to add work and ask for starts (`paws:work:write`). */
+  canWrite?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;
   error?: string;
@@ -84,8 +86,13 @@ export function consentPage(input: ConsentPageInput): Response {
           )
           .join("");
   const body = `
-<h1>Let ${escapeHtml(input.clientName)} read your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It can't start, stop, answer or change anything.</p>
+${
+  input.canWrite
+    ? `<h1>Let ${escapeHtml(input.clientName)} read and add Paws work?</h1>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It also wants to add work as you and ask for its start. Added work waits until a person starts it in the dashboard. It can't stop, answer or merge anything.</p>`
+    : `<h1>Let ${escapeHtml(input.clientName)} read your Paws work?</h1>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It can't start, stop, answer or change anything.</p>`
+}
 <p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
@@ -100,7 +107,7 @@ ${hidden}
 <label><input type="radio" name="access" value="selected"> Only the ones I pick</label>
 ${repositories}
 </fieldset>
-<div class="actions"><button type="submit" name="decision" value="allow">Allow reading</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
+<div class="actions"><button type="submit" name="decision" value="allow">${input.canWrite ? "Allow" : "Allow reading"}</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
   return htmlResponse(page("Connect an app to Paws", body));
 }

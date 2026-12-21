@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { TASK_MODES } from "../core";
 
 /**
  * The runtime-visibility contract of Paws' MCP endpoint: tool names, limits, the scope a
  * connection grant carries, and the schemas of every tool's input and structured output.
  *
- * Every tool here is read-only. A tool answers from facts Paws already stored: it never
+ * Every read tool here is read-only. A read tool answers from facts Paws already stored: it never
  * dispatches a run, takes a runner slot, spends model quota, reconciles, or calls a tracker,
  * GitHub or a runner to fill a gap. What it cannot see it reports as `unknown`, `stale` or
  * `partial`, never as running.
@@ -15,6 +16,15 @@ export const MCP_PATH = "/mcp";
 
 /** Scope a connection grant needs for every tool in this file. */
 export const RUNTIME_READ_SCOPE = "paws:runtime:read";
+
+/**
+ * Scope a connection grant needs for the write tools. Only a member's fresh consent grants it: a
+ * connection made before write tools existed keeps the scopes it had.
+ */
+export const WORK_WRITE_SCOPE = "paws:work:write";
+
+/** Every scope a client may ask for. The read scope is always part of a grant. */
+export const MCP_SCOPES = [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE] as const;
 
 /** Protocol revisions the endpoint serves. Legacy revisions are served statelessly. */
 export const MCP_PROTOCOL_VERSIONS = {
@@ -375,3 +385,76 @@ export const RuntimeErrorSchema = z.object({
   code: z.enum(RUNTIME_ERROR_CODES),
   message: Text,
 });
+
+// ---------------------------------------------------------------------------
+// Write tools. They go through one write core: the write scope, the connection's request limit,
+// one audit record per call, and one `not_found` for a target the connection can't reach.
+
+export const WRITE_TOOL_NAMES = ["add_work", "start_work"] as const;
+export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
+
+export const WRITE_LIMITS = {
+  maxTitleChars: 200,
+  maxBriefChars: 20_000,
+  maxCriteriaChars: 5_000,
+  maxKeyChars: 120,
+} as const;
+
+export const AddWorkInput = z.object({
+  title: z.string().trim().min(1).max(WRITE_LIMITS.maxTitleChars),
+  brief: z
+    .string()
+    .trim()
+    .min(1)
+    .max(WRITE_LIMITS.maxBriefChars)
+    .describe("What the work is about."),
+  acceptanceCriteria: z.string().max(WRITE_LIMITS.maxCriteriaChars).optional(),
+  repository: z
+    .string()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+    .max(200)
+    .optional()
+    .describe(
+      "owner/repo of a repository this connection can see. Leave it out to pick one later.",
+    ),
+  mode: z.enum(TASK_MODES).default("code"),
+  idempotencyKey: z
+    .string()
+    .min(1)
+    .max(WRITE_LIMITS.maxKeyChars)
+    .describe("The same key returns the work item the first call added."),
+});
+export type AddWorkRequest = z.infer<typeof AddWorkInput>;
+
+export const AddWorkOutput = z.object({
+  key: z.string(),
+  /** The work item's page in the dashboard. */
+  address: z.string(),
+  /** `proposed` for new work: it waits until a person starts it in the dashboard. */
+  state: z.string(),
+  /** True when the idempotency key returned an item an earlier call added. */
+  replayed: z.boolean(),
+});
+export type AddWorkResult = z.infer<typeof AddWorkOutput>;
+
+export const StartWorkInput = z.object({ id: WorkId });
+export const StartWorkOutput = z.object({
+  key: z.string(),
+  address: z.string(),
+  /** `requested`: the start waits for a person to approve it in the dashboard. */
+  start: z.literal("requested"),
+});
+export type StartWorkResult = z.infer<typeof StartWorkOutput>;
+
+/**
+ * Errors a write tool returns in its result. `not_found` covers a missing target and one the
+ * connection can't reach, and names no id. Every message is the fixed string below.
+ */
+export const WRITE_ERRORS = {
+  not_found: "No work item or repository by that name is reachable through this connection.",
+  not_allowed: "The member behind this connection can't add or start work.",
+  not_proposed: "This work item is not waiting to start.",
+  invalid_input: "The input is not valid for this tool.",
+  unavailable: "Paws could not finish the call. Try again.",
+} as const;
+export type WriteErrorCode = keyof typeof WRITE_ERRORS;

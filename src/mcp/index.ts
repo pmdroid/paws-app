@@ -19,3 +19,7 @@ export {
 export type { RuntimeServerOptions } from "./server";
 export { createLiveRuntimeReader } from "./live-reader";
 export type { LiveRuntimeReaderOptions } from "./live-reader";
+export { addMcpWork, addWorkRequestDigest } from "./add-work";
+export type { AddWorkDigestInput } from "./add-work";
+export { startMcpWork } from "./start-work";
+export type { WriteOptions, WriteOutcome } from "./write";

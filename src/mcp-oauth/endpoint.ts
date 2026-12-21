@@ -22,8 +22,10 @@ import {
   authorizeRuntimeRead,
   createRuntimeMcpHandler,
   MCP_PATH,
+  MCP_SCOPES,
   RUNTIME_READ_SCOPE,
   runtimeAuthInfo,
+  WORK_WRITE_SCOPE,
   type McpGrant,
   type RuntimeReader,
 } from "../mcp";
@@ -149,7 +151,11 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const now = options.now ?? Date.now;
   const fetchMetadata = options.fetchClientMetadata ?? fetchClientMetadataDocument;
   const callTimeoutMs = options.callTimeoutMs ?? 15_000;
-  const handler = createRuntimeMcpHandler({ reader: options.reader, now: () => new Date(now()) });
+  const handler = createRuntimeMcpHandler({
+    reader: options.reader,
+    now: () => new Date(now()),
+    writes: { store, origin: options.origin },
+  });
   const limits: Limits = {
     authorize: createRateLimiter({ name: "mcp-authorize", limit: 60, windowMs: MINUTE_MS }, now),
     token: createRateLimiter({ name: "mcp-token", limit: 60, windowMs: MINUTE_MS }, now),
@@ -174,7 +180,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       {
         resource: resourceOf(origin),
         authorization_servers: [origin],
-        scopes_supported: [RUNTIME_READ_SCOPE],
+        scopes_supported: [...MCP_SCOPES],
         bearer_methods_supported: ["header"],
         resource_name: "Paws",
       },
@@ -191,7 +197,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
         token_endpoint: `${origin}${MCP_OAUTH_PATHS.token}`,
         revocation_endpoint: `${origin}${MCP_OAUTH_PATHS.revoke}`,
         registration_endpoint: `${origin}${MCP_OAUTH_PATHS.register}`,
-        scopes_supported: [RUNTIME_READ_SCOPE],
+        scopes_supported: [...MCP_SCOPES],
         response_types_supported: ["code"],
         response_modes_supported: ["query"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -232,6 +238,8 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     state: string | null;
     codeChallenge: string;
     resource: string;
+    /** The scopes the member is asked for: always the read scope, and the write scope if asked. */
+    scopes: string[];
   };
 
   function redirectWith(
@@ -280,21 +288,21 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)
     )
       return fail("invalid_request", "PKCE with S256 is required.");
-    const scope = params.get("scope");
-    if (
-      scope !== null &&
-      scope.trim() !== "" &&
-      scope
-        .trim()
-        .split(/\s+/)
-        .some((name) => name !== RUNTIME_READ_SCOPE)
-    )
-      return fail("invalid_scope", `Only ${RUNTIME_READ_SCOPE} is available.`);
+    const asked = (params.get("scope") ?? "").trim().split(/\s+/).filter(Boolean);
+    if (asked.some((name) => !(MCP_SCOPES as readonly string[]).includes(name)))
+      return fail("invalid_scope", `Only ${MCP_SCOPES.join(" and ")} are available.`);
+    const scopes = asked.includes(WORK_WRITE_SCOPE)
+      ? [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE]
+      : [RUNTIME_READ_SCOPE];
     const resource = params.get("resource") ?? resourceOf(origin);
     if (resource !== resourceOf(origin))
       return fail("invalid_target", "The resource must be this Paws MCP endpoint.");
     if (state !== null && state.length > 1024) return fail("invalid_request", "state is too long.");
-    return { ok: true, value: { clientId, redirectUri, state, codeChallenge, resource }, client };
+    return {
+      ok: true,
+      value: { clientId, redirectUri, state, codeChallenge, resource, scopes },
+      client,
+    };
   }
 
   async function authorize(request: Request, origin: string, ip: string | null) {
@@ -335,7 +343,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       code_challenge: value.codeChallenge,
       code_challenge_method: "S256",
       resource: value.resource,
-      scope: RUNTIME_READ_SCOPE,
+      scope: value.scopes.join(" "),
       ...(value.state === null ? {} : { state: value.state }),
     };
     const consent = (error?: string) =>
@@ -345,6 +353,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
           client.kind === "cimd" ? new URL(client.clientId).host : "a dynamically registered app",
         redirectHost: new URL(value.redirectUri).host,
         repositories: visible,
+        canWrite: value.scopes.includes(WORK_WRITE_SCOPE),
         hidden,
         csrfToken: session.csrfToken,
         ...(error === undefined ? {} : { error }),
@@ -386,7 +395,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
           userId: principal.userId,
           clientId: client.clientId,
           label,
-          scopes: [RUNTIME_READ_SCOPE],
+          scopes: value.scopes,
           repositories: chosen,
           expiresAt: at + days * DAY_MS,
           now: at,
@@ -433,16 +442,22 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
         });
       }),
     );
-    return tokenResponse(access, refresh, accessExpiresAt, at);
+    return tokenResponse(grant, access, refresh, accessExpiresAt, at);
   }
 
-  function tokenResponse(access: string, refresh: string, accessExpiresAt: number, at: number) {
+  function tokenResponse(
+    grant: McpGrantRow,
+    access: string,
+    refresh: string,
+    accessExpiresAt: number,
+    at: number,
+  ) {
     return json({
       access_token: access,
       token_type: "Bearer",
       expires_in: Math.max(1, Math.floor((accessExpiresAt - at) / 1000)),
       refresh_token: refresh,
-      scope: RUNTIME_READ_SCOPE,
+      scope: grant.scopes.join(" "),
     });
   }
 
@@ -524,7 +539,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       }
       if (rotated.kind === "invalid")
         return oauthError("invalid_grant", "The connection ended or the refresh token expired.");
-      return tokenResponse(access, refresh, accessExpiresAt, at);
+      return tokenResponse(grant, access, refresh, accessExpiresAt, at);
     }
     return oauthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
   }
@@ -592,7 +607,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
-        scope: RUNTIME_READ_SCOPE,
+        scope: MCP_SCOPES.join(" "),
       },
       201,
     );
@@ -675,7 +690,10 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     await store.run((q) => touchMcpGrantSteps(q, decision.scope.grantId, at));
     const timeout = AbortSignal.timeout(callTimeoutMs);
     const call = handler.fetch(request, {
-      authInfo: runtimeAuthInfo(decision.scope, new Date(found.expiresAt)),
+      authInfo: runtimeAuthInfo(decision.scope, new Date(found.expiresAt), {
+        scopes: facts?.grant.scopes ?? [],
+        resourceMetadataUrl: resourceMetadataUrl(origin),
+      }),
     });
     const expired = new Promise<Response>((resolve) => {
       timeout.addEventListener("abort", () =>

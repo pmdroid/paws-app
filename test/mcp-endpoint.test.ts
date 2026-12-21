@@ -23,9 +23,11 @@ import {
 import {
   fakeRuntimeReader,
   MCP_PATH,
+  MCP_SCOPES,
   repositoryOf,
   RUNTIME_READ_SCOPE,
   RUNTIME_TOOL_NAMES,
+  WRITE_TOOL_NAMES,
   type FakeRuntimeReader,
 } from "../src/mcp";
 import { createMcpEndpoint, type FetchClientMetadata, type McpEndpoint } from "../src/mcp-oauth";
@@ -261,6 +263,8 @@ async function connect(
 }
 
 const PROTOCOL = "2026-07-28";
+/** Every connection that can read lists the read and the write tools. */
+const ALL_TOOLS = [...RUNTIME_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort();
 
 function toolsListBody(): string {
   return JSON.stringify({
@@ -353,7 +357,7 @@ describe("MCP endpoint over direct requests", () => {
         expect(await response.json()).toEqual({
           resource: `${ORIGIN}/mcp`,
           authorization_servers: [ORIGIN],
-          scopes_supported: [RUNTIME_READ_SCOPE],
+          scopes_supported: [...MCP_SCOPES],
           bearer_methods_supported: ["header"],
           resource_name: "Paws",
         });
@@ -371,7 +375,7 @@ describe("MCP endpoint over direct requests", () => {
         token_endpoint: `${ORIGIN}/oauth/token`,
         revocation_endpoint: `${ORIGIN}/oauth/revoke`,
         registration_endpoint: `${ORIGIN}/oauth/register`,
-        scopes_supported: [RUNTIME_READ_SCOPE],
+        scopes_supported: [...MCP_SCOPES],
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -525,7 +529,7 @@ describe("MCP endpoint over direct requests", () => {
       const client = await sdkClient(world, tokens.access_token);
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+        expect(tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS);
         const result = await client.callTool({ name: "get_work", arguments: { id: "PAS-2" } });
         expect(result.isError).toBeFalsy();
         expect(JSON.stringify(result.structuredContent)).toContain("PAS-2");
@@ -1023,7 +1027,7 @@ describe("MCP endpoint over direct requests", () => {
       const tokens = await connect(world);
       const client = await sdkClient(world, tokens.access_token);
       try {
-        expect((await client.listTools()).tools).toHaveLength(RUNTIME_TOOL_NAMES.length);
+        expect((await client.listTools()).tools).toHaveLength(ALL_TOOLS.length);
         await client.callTool({ name: "list_work", arguments: { state: "all" } });
         const grant = await onlyGrant(world);
         const revoked = await world.db.run((q) =>
@@ -1359,7 +1363,7 @@ describe("MCP endpoint over HTTP", () => {
     await client.connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }));
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+      expect(tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS);
       const result = await client.callTool({ name: "get_capacity", arguments: {} });
       expect(result.isError).toBeFalsy();
     } finally {
@@ -1378,7 +1382,7 @@ describe("MCP endpoint over HTTP", () => {
     );
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+      expect(tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS);
       const result = await client.callTool({ name: "list_work", arguments: { state: "open" } });
       expect(result.isError).toBeFalsy();
     } finally {
