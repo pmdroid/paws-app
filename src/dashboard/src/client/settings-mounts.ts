@@ -72,8 +72,7 @@ export function createSettingsMounts(paint: () => void) {
       if (queueRoot) queueSettings.mount(queueRoot, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
-      const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
-      if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
+      notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");
       if (storageRoot) storageSettings.mount(storageRoot, engine);
       const alertRoot = document.querySelector<HTMLElement>("#alert-settings");

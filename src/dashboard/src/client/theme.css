@@ -2478,6 +2478,112 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
 }
 
+.notebooks-page {
+  container: settings / inline-size;
+  max-width: 1016px;
+  padding-block: var(--s-1) var(--s-5);
+}
+.notebooks-page > h1 {
+  font-size: var(--t-title);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.notebooks-page > .notebooks-lede {
+  margin-block: var(--s-1) var(--s-4);
+  color: var(--g8);
+  font-size: var(--t-body);
+}
+.notebook .ds-settings-section {
+  margin-top: var(--s-3);
+}
+.notebook .ds-controls,
+.notebook .ds-fold-value {
+  max-width: none;
+}
+.notebook textarea {
+  field-sizing: content;
+  min-height: 132px;
+  max-height: 60vh;
+  line-height: 20px;
+}
+.notebook .notebook-none {
+  padding-block: 10px;
+  border-top: 1px solid var(--g3);
+}
+.notebook-changes {
+  width: 100%;
+}
+.notebook-changes > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 56px;
+  gap: var(--s-3);
+  align-items: start;
+  padding-block: var(--s-2);
+  border-top: 1px solid var(--g3);
+}
+.notebook-changes > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.notebook-changes .mono {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+}
+.notebook-changes time {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.notebook-changes button {
+  margin-block: -4px;
+}
+.notebook-error {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+}
+.notebook-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.notebook-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.notebook-keys .ds-key:not(:first-child) {
+  margin-inline-start: var(--s-2);
+}
+div:has(> #page-chrome .notebook-status) {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+}
+@media (max-width: 767px) {
+  .notebook .ds-tab,
+  .notebook button,
+  .notebook .ds-fold > summary {
+    min-height: var(--spacing-control);
+  }
+  .notebook .ds-tab {
+    padding-inline: var(--s-2);
+  }
+  .notebook-changes > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .notebook-changes > li > div {
+    grid-column: 1 / -1;
+  }
+  .notebook-keys {
+    display: none;
+  }
+}
+
 .acct-header {
   display: flex;
   justify-content: space-between;

@@ -2713,28 +2713,33 @@ async function verifyDashboard() {
             notebook,
           },
         });
+      if (path.includes("/user/"))
+        return route.fulfill({
+          json: { kind: "user", id: "u1", size: 0, limit: 4_000, entries: [], changes: [] },
+        });
       return route.fulfill({ json: notebook });
     });
     await follow(member, "/dashboard/workspace/notebook", "/dashboard/notebooks", "Your notebook");
     if (width > 390) await expect(member.getByRole("link", { name: "Notebooks" })).toBeVisible();
     await visit(member, width, "notebook-list", "/dashboard/notebooks", "Notebooks");
-    await expect(member.locator("#notebooks-page h2")).toHaveText([
-      "Your notebook",
-      "Projects",
-      "Repositories",
+    await expect(member.locator("[data-notebook-tab]")).toHaveText([
+      "Yours",
+      "Projects 1",
+      "Repositories 1",
     ]);
-    await expect(member.locator("#notebooks-page")).toContainText(
-      "Only you can see this notebook.",
-    );
-    await member.getByRole("button", { name: "acme/app" }).click();
+    await expect(member.locator("#notebooks-page")).toContainText("Only you can see it.");
+    await expect(member.locator("#notebooks-page")).toContainText("No changes yet.");
+    await member.getByRole("button", { name: "Repositories 1" }).click();
+    await member.locator("#notebooks-page summary").filter({ hasText: "acme/app" }).click();
     await expect(member.locator("#content")).toContainText("11,890 of 12,000 characters");
-    await member.getByRole("button", { name: "Remove" }).first().click();
-    await expect(member.locator("#content")).toContainText("Remove this entry?");
-    await member.getByLabel("New entry").fill("Tailscale serves the live preview.");
-    await member.getByRole("button", { name: "Add", exact: true }).click();
+    const notes = member.getByLabel("Notes", { exact: true });
+    await notes.fill(`${await notes.inputValue()}\n\nTailscale serves the live preview.`);
+    await expect(member.locator("#page-chrome")).toContainText("Unsaved changes in acme/app");
+    await notes.press("Control+s");
     await expect(member.getByRole("alert")).toHaveText(
-      "This notebook is full. Remove or shorten an entry first.",
+      "This notebook is full. Remove or shorten a note first.",
     );
+    await expect(notes).toHaveValue(/Tailscale serves the live preview\.$/);
     if (width <= 390)
       for (const control of await member.locator("#notebooks-page button, textarea").all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);

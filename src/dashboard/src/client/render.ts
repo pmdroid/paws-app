@@ -126,7 +126,7 @@ import {
 /** The Findings page loads its own data into this root. */
 const FINDINGS_ROOT = `${pageHeading("findings")}<div id="findings-page"></div>`;
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
-  notebooks: `<h1>${PAGES.notebooks.title}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${PAGES.notebooks.description}</p><div id="notebooks-page" class="agent-settings"></div></div>`,
+  notebooks: `<div class="notebooks-page"><h1>${PAGES.notebooks.title}</h1><p class="notebooks-lede">${PAGES.notebooks.description}</p><div id="notebooks-page"></div></div>`,
 };
 
 export function render(model: RenderModel): Rendered {
