@@ -14,7 +14,10 @@ export interface Screen {
   name: string;
   /** Address under `/dashboard`, such as `/merge-queue`. */
   path: string;
-  /** What each GET address answers. The fixture server answers every address not listed. */
+  /**
+   * What each GET address answers, with its query or, for every query, without. The fixture server
+   * answers every address not listed.
+   */
   api?: Record<string, unknown>;
   /** The time the page thinks it is. */
   now?: string;

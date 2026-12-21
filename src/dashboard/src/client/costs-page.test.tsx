@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { Window, type HTMLInputElement, type HTMLSelectElement } from "happy-dom";
+import { Window, type HTMLInputElement } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { CostsPage } from "./costs-page";
-import type { CostRow } from "./costs";
+import { chartScale, costSums, type CostRow } from "./costs";
 
 const total = {
   agent: { costs: [], totalTokens: 0, turns: 0, unreported: 0 },
@@ -40,8 +40,21 @@ async function withCostsPage(
   }
 }
 
+const button = (window: Window, group: string, name: string) =>
+  [...window.document.querySelectorAll(`[aria-label="${group}"] button`)].find(
+    ({ textContent }) => textContent === name,
+  )!;
+
+const paidChip = ({ document }: Window) => document.querySelector(".ds-chip")!;
+
+const press = (window: Window, element: ReturnType<typeof button>) =>
+  act(async () => {
+    element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  });
+
 async function checkRows(
   group: string,
+  name: string,
   entries: CostRow[],
   check: (rows: ReturnType<Window["document"]["querySelectorAll"]>) => void,
 ) {
@@ -52,13 +65,7 @@ async function checkRows(
       return Response.json({ total, entries: params.get("group") === group ? entries : [] });
     },
     async (window) => {
-      const select = window.document.querySelector<HTMLSelectElement>(
-        'select[aria-label="Group by"]',
-      );
-      await act(async () => {
-        select!.value = group;
-        select!.dispatchEvent(new window.Event("change", { bubbles: true }));
-      });
+      await press(window, button(window, "Group by", name));
       check(window.document.querySelectorAll('th[scope="row"]'));
     },
   );
@@ -67,6 +74,7 @@ async function checkRows(
 test("member costs use labels and keys, with System after Unassigned even at the highest cost", async () => {
   await checkRows(
     "member",
+    "Member",
     [
       { ...total, key: "system", runner: { micros: 100 } },
       { ...total, key: "member-1", label: "Ada", runner: { micros: 10 } },
@@ -84,7 +92,7 @@ test("member costs use labels and keys, with System after Unassigned even at the
 });
 
 test("issue costs show the key and title and link the key to the issue", async () => {
-  await checkRows("item", [{ ...total, key: "PAS-1", label: "Fix it" }], ([row]) => {
+  await checkRows("item", "Issue", [{ ...total, key: "PAS-1", label: "Fix it" }], ([row]) => {
     expect(row?.textContent).toBe("PAS-1 · Fix it");
     const link = row?.querySelector("a");
     expect(link?.textContent).toBe("PAS-1");
@@ -105,12 +113,14 @@ test("the total and affected model show the combined amount and estimated portio
   ];
   await withCostsPage(
     false,
-    async () =>
+    async (url) =>
       Response.json({
         total: { ...total, agent: { ...agent, costs: [{ ...cost, micros: 8_250_000 }] } },
-        entries,
+        entries: url.includes("group=agent") ? entries : [],
       }),
-    async ({ document }) => {
+    async (window) => {
+      const { document } = window;
+      await press(window, button(window, "Group by", "Agent"));
       const tooltip = "Includes $1.25 estimated from token counts and model prices";
       const [estimated, reported] = document.querySelectorAll("tbody tr");
       expect(estimated?.querySelector("td")?.textContent).toBe("$5.25 estimated");
@@ -137,8 +147,9 @@ test("the Costs page defaults to all usage and saves the paid-only filter in the
     },
     async (window) => {
       const { document } = window;
-      const select = document.querySelector<HTMLSelectElement>('select[aria-label="Billing"]')!;
-      expect(select.value).toBe("all");
+      const paid = paidChip(window);
+      expect(paid.textContent).toBe("Paid usage only");
+      expect(paid.getAttribute("aria-pressed")).toBe("false");
       expect(requests).toEqual([null]);
       for (const selector of ['[aria-label="Cost totals"] dd', "tbody td"]) {
         const amount = document.querySelector(selector);
@@ -146,19 +157,14 @@ test("the Costs page defaults to all usage and saves the paid-only filter in the
         expect(amount?.querySelector(unknown)?.textContent).toBe("billing unknown");
       }
 
-      await act(async () => {
-        select.value = "paid";
-        select.dispatchEvent(new window.Event("change", { bubbles: true }));
-      });
+      await press(window, paid);
+      expect(paid.getAttribute("aria-pressed")).toBe("true");
       expect(requests).toEqual([null, "paid"]);
       expect(window.location.search).toBe("?view=costs&billing=paid");
       expect(document.querySelector('[aria-label="Cost totals"] dd')?.textContent).toBe("$5.00");
       expect(document.querySelector("tbody td")?.textContent).toBe("$5.00");
 
-      await act(async () => {
-        select.value = "all";
-        select.dispatchEvent(new window.Event("change", { bubbles: true }));
-      });
+      await press(window, paid);
       expect(requests).toEqual([null, "paid", null]);
       expect(window.location.search).toBe("?view=costs");
       expect(document.querySelectorAll(unknown)).toHaveLength(2);
@@ -175,14 +181,144 @@ test("a link to paid usage requests paid costs on mount", async () => {
       requests.push(new URL(url, "http://localhost").searchParams.get("billing"));
       return Response.json({ total, entries: [] });
     },
-    async ({ document }) => {
-      expect(document.querySelector<HTMLSelectElement>('select[aria-label="Billing"]')?.value).toBe(
-        "paid",
-      );
+    async (window) => {
+      expect(paidChip(window).getAttribute("aria-pressed")).toBe("true");
       expect(requests).toEqual(["paid"]);
     },
     "?billing=paid",
   );
+});
+
+test("the total, the chart and the rows add agent, runner and VM cost", async () => {
+  const today = Date.now();
+  const key = (offset: number) => new Date(today - offset * 86_400_000).toISOString().slice(0, 10);
+  const spent = (micros: number) => ({
+    ...total,
+    agent: { ...total.agent, costs: [{ currency: "USD", micros }] },
+    runner: { micros: 1_000_000 },
+    vm: { micros: 500_000 },
+  });
+  await withCostsPage(
+    false,
+    async () =>
+      Response.json({
+        total: spent(12_000_000),
+        entries: [
+          { ...spent(8_500_000), key: key(1) },
+          { ...spent(3_500_000), key: key(0) },
+        ],
+      }),
+    async (window) => {
+      const { document } = window;
+      expect(document.querySelector(".costs-sum")?.textContent).toBe("$13.50total");
+      const label = new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      });
+      expect(document.querySelector(".costs-chart-head")?.textContent).toBe(
+        `Daily costsHighest $10.00 on ${label.format(today - 86_400_000)}`,
+      );
+      const rows = [...document.querySelectorAll("tbody tr")];
+      expect(rows.map((row) => row.querySelector("td:last-child")?.textContent)).toEqual([
+        "$5.00",
+        "$10.00",
+      ]);
+      expect(
+        rows.map((row) => row.querySelector(".costs-bar span")?.getAttribute("style")),
+      ).toEqual(["width: 50%;", "width: 100%;"]);
+      const bars = document.querySelectorAll(".costs-bars > div");
+      expect(bars).toHaveLength(30);
+      expect(document.querySelector(".costs-tip")).toBeNull();
+      await act(async () => {
+        bars[28]!.dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }));
+      });
+      expect(document.querySelector(".costs-tip strong")?.textContent).toBe("$10.00");
+      expect(document.querySelector(".costs-tip dl")?.textContent).toBe(
+        "Agent$8.50Runner$1.00VM$0.50",
+      );
+    },
+  );
+});
+
+test("the numbers stay on the page, dimmed, while another grouping loads", async () => {
+  const waiting = Promise.withResolvers<Response>();
+  const entries = [{ ...total, key: "gpt-6.2-sol", runner: { micros: 2_000_000 } }];
+  await withCostsPage(
+    false,
+    async (url) =>
+      new URL(url, "http://localhost").searchParams.get("group") === "model"
+        ? waiting.promise
+        : Response.json({ total, entries: [] }),
+    async (window) => {
+      const { document } = window;
+      await press(window, button(window, "Group by", "Model"));
+      expect(document.querySelector('[role="status"]')?.textContent).toBe("Loading costs…");
+      expect(
+        document.querySelector('[aria-busy="true"] [aria-label="Cost totals"]'),
+      ).not.toBeNull();
+      await act(async () => waiting.resolve(Response.json({ total, entries })));
+      expect(document.querySelector('[role="status"]')).toBeNull();
+      expect(document.querySelector('tbody th[scope="row"]')?.textContent).toBe("gpt-6.2-sol");
+    },
+  );
+});
+
+test("a failed request offers Retry, which loads the costs", async () => {
+  let fail = true;
+  await withCostsPage(
+    false,
+    async () =>
+      fail ? new Response(null, { status: 500 }) : Response.json({ total, entries: [] }),
+    async (window) => {
+      const alert = window.document.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toBe("Could not load costs.Retry");
+      fail = false;
+      await press(window, alert.querySelector("button")!);
+      expect(window.document.querySelector('[role="alert"]')).toBeNull();
+      expect(window.document.body.textContent).toContain("No costs for this date range.");
+    },
+  );
+});
+
+test("members don't get the groupings that need an admin", async () => {
+  const names = async (admin: boolean) => {
+    let found: string[] = [];
+    await withCostsPage(
+      admin,
+      async () => Response.json({ total, entries: [] }),
+      async ({ document }) => {
+        found = [...document.querySelectorAll('[aria-label="Group by"] button')].map(
+          ({ textContent }) => textContent,
+        );
+      },
+    );
+    return found;
+  };
+  const member = ["Day", "Project", "Repository", "Agent", "Model", "Issue", "Kind"];
+  expect(await names(false)).toEqual(member);
+  expect(await names(true)).toEqual([...member, "Member", "Account", "Runner"]);
+});
+
+test("cost sums keep currencies apart", () => {
+  const costs = [
+    { currency: "EUR", micros: 2 },
+    { currency: "USD", micros: 3 },
+  ];
+  const machines = { runner: { micros: 4 }, vm: { micros: 5 } };
+  expect(costSums(total)).toEqual({ USD: 0 });
+  expect(costSums({ agent: { ...total.agent, costs }, ...machines })).toEqual({ EUR: 2, USD: 12 });
+  expect(costSums({ ...total, agent: { ...total.agent, costs: costs.slice(0, 1) } })).toEqual({
+    EUR: 2,
+  });
+});
+
+test("the chart axis uses round amounts above the highest bar", () => {
+  expect(chartScale(0)).toEqual({ top: 10_000, ticks: [0, 10_000] });
+  expect(chartScale(73_000_000)).toEqual({
+    top: 80_000_000,
+    ticks: [0, 20_000_000, 40_000_000, 60_000_000, 80_000_000],
+  });
 });
 
 const model = { agent: "codex", model: "gpt-6.2-sol" };
