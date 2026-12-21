@@ -5,6 +5,35 @@ export function newSecret(): string {
   return randomBytes(32).toString("base64url");
 }
 
+const TOKEN_PREFIX = { access: "pawsat_", refresh: "pawsrt_" } as const;
+const CHECKSUM_LENGTH = 6;
+const TOKEN_SHAPE = /^paws(?:at|rt)_[A-Za-z0-9_-]{49}$/;
+
+function tokenChecksum(head: string): string {
+  return createHash("sha256").update(head).digest().subarray(0, 4).toString("base64url");
+}
+
+export function newPawsToken(kind: keyof typeof TOKEN_PREFIX): string {
+  const head = `${TOKEN_PREFIX[kind]}${randomBytes(32).toString("base64url")}`;
+  return `${head}${tokenChecksum(head)}`;
+}
+
+export function isPawsToken(value: string): boolean {
+  if (!TOKEN_SHAPE.test(value)) return false;
+  const head = value.slice(0, -CHECKSUM_LENGTH);
+  return value.slice(-CHECKSUM_LENGTH) === tokenChecksum(head);
+}
+
+export function pawsTokensIn(text: string): string[] {
+  const candidates = /paws(?:at|rt)_[A-Za-z0-9_-]{49}/g;
+  const found = new Set<string>();
+  for (let match = candidates.exec(text); match !== null; match = candidates.exec(text)) {
+    if (isPawsToken(match[0])) found.add(match[0]);
+    else candidates.lastIndex = match.index + 1;
+  }
+  return [...found];
+}
+
 export function secretHash(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
 }

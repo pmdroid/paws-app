@@ -28,7 +28,12 @@ import {
   RUNTIME_TOOL_NAMES,
   type FakeRuntimeReader,
 } from "../src/mcp";
-import { createMcpEndpoint, type FetchClientMetadata, type McpEndpoint } from "../src/mcp-oauth";
+import {
+  createMcpEndpoint,
+  isPawsToken,
+  type FetchClientMetadata,
+  type McpEndpoint,
+} from "../src/mcp-oauth";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../src/workspace";
 import { ALL_ITEMS, CHECK_DETAILS, NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
@@ -519,8 +524,10 @@ describe("MCP endpoint over direct requests", () => {
         expires_in: 3600,
         scope: RUNTIME_READ_SCOPE,
       });
-      expect(tokens.access_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      expect(tokens.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(tokens.access_token).toMatch(/^pawsat_[A-Za-z0-9_-]{49}$/);
+      expect(tokens.refresh_token).toMatch(/^pawsrt_[A-Za-z0-9_-]{49}$/);
+      expect(isPawsToken(tokens.access_token)).toBe(true);
+      expect(isPawsToken(tokens.refresh_token)).toBe(true);
 
       const client = await sdkClient(world, tokens.access_token);
       try {

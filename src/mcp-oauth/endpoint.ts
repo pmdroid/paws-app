@@ -39,6 +39,7 @@ import {
 } from "./clients";
 import { consentPage, messagePage, signInPage } from "./pages";
 import {
+  newPawsToken,
   newSecret,
   pkceMatches,
   readRegisteredClient,
@@ -412,8 +413,8 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   }
 
   async function issueTokens(grant: McpGrantRow, at: number) {
-    const access = newSecret();
-    const refresh = newSecret();
+    const access = newPawsToken("access");
+    const refresh = newPawsToken("refresh");
     const accessExpiresAt = Math.min(at + ACCESS_MS, grant.expiresAt);
     await store.run((q) =>
       q.transaction(function* (tx) {
@@ -502,8 +503,8 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       const resource = form.get("resource");
       if (resource !== null && resource !== resourceOf(origin))
         return oauthError("invalid_target", "The resource must be this Paws MCP endpoint.");
-      const access = newSecret();
-      const refresh = newSecret();
+      const access = newPawsToken("access");
+      const refresh = newPawsToken("refresh");
       const accessExpiresAt = Math.min(at + ACCESS_MS, grant.expiresAt);
       const rotated = await store.run((q) =>
         rotateMcpRefreshSteps(q, {
@@ -617,7 +618,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     if (Number(request.headers.get("content-length") ?? "0") > MCP_BODY_LIMIT)
       return json({ error: "too_large", error_description: "The request is too large." }, 413);
     const header = request.headers.get("authorization") ?? "";
-    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(header);
+    const match = /^Bearer ([A-Za-z0-9_-]{43}|paws(?:at|rt)_[A-Za-z0-9_-]{49})$/.exec(header);
     const unauthenticated = (description: string, error?: string) => {
       limits.unauthenticated.record(ip ?? "unknown");
       return challenge(origin, 401, error, description);
