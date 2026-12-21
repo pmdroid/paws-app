@@ -2,6 +2,7 @@ export type { IssueBrief, WorkBrief } from "./brief";
 export { LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
+  PAWS_KEY_MAX,
   PAWS_KEY_PREFIX,
   pawsKey,
   pawsKeyPrefixCandidates,
