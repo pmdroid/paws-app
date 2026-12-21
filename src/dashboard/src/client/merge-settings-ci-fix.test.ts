@@ -76,7 +76,9 @@ test("Merging displays the host CI fix count and saves only editable settings", 
   expect(checks.querySelector("[data-env-source] .ds-hint")?.textContent).toBe(
     "Set by PAWS_DEFAULT_CI_FIX_ATTEMPTS. Change it in the service environment.",
   );
-  expect(checks.textContent).toContain("limits.ci_fix_attempts in paws.yaml overrides it.");
+  expect(checks.textContent).toContain(
+    "limits.ci_fix_attempts in a repository's .agents/paws.yaml overrides it.",
+  );
   expect(checks.querySelector("input, select, textarea, button")).toBeNull();
 
   setValue(root, "default-main", "green");
@@ -126,7 +128,7 @@ test("drafts survive server validation, and the saved body leaves repository set
   await settle();
   expect(root.querySelector("textarea")).toBeNull();
   expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
-    "Repository merge settings, including how long Paws collects pull request comments, live in merge: in each repository's .agents/paws.yaml.",
+    "Set for each repository, under merge: in its .agents/paws.yaml.",
   );
   expect(root.querySelector("#project-lane-0")).toBeNull();
   setValue(root, "default-main", "green");

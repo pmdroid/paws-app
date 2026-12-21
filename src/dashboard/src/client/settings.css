@@ -175,6 +175,72 @@
   font-size: var(--t-body);
 }
 
+/* Merging */
+.settings-merging {
+  display: block;
+}
+.settings-merging .ds-fold-value {
+  max-width: none;
+}
+.settings-options {
+  display: grid;
+  gap: var(--s-2);
+}
+.settings-field-error {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
+.settings-retry {
+  align-self: flex-start;
+}
+.ds-controls:has(.settings-files) {
+  max-width: none;
+}
+.settings-files > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--s-4);
+  padding-block: var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
+.settings-files > li:first-child {
+  padding-top: 0;
+}
+.settings-files > li + li,
+.settings-files-more > .settings-files {
+  border-top: 1px solid var(--g3);
+}
+.settings-files-more > .settings-files > li:first-child {
+  padding-top: var(--s-2);
+}
+.settings-files > li > p {
+  grid-column: 1 / -1;
+}
+.settings-files :is(code, .mono) {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+}
+.settings-files a {
+  color: var(--accent-fg);
+}
+.settings-files a:hover {
+  text-decoration: underline;
+}
+.settings-files code {
+  color: var(--g9);
+  overflow-wrap: anywhere;
+}
+.settings-files-more > summary {
+  padding-block: var(--s-2);
+  color: var(--accent-fg);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
 @media (max-width: 767px) {
   .settings-page > main {
     padding-inline: var(--s-4);

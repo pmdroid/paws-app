@@ -110,7 +110,7 @@ test("the lanes are fixed and only the merges at once are a control", async () =
   expect(root.querySelector('[name="lane-no-project"]')).toBeNull();
   expect(field<HTMLSelectElement>(root, '[name="merge-parallel"]').value).toBe("3");
   expect(root.querySelector('[name="merge-batch-check"]')).toBeNull();
-  for (const text of ["Merge lanes", "Linear project and person", "merges on its own"])
+  for (const text of ["Merge lanes", "Person who delegated the issue", "merges on its own"])
     expect(section.textContent).toContain(text);
 });
 
@@ -162,7 +162,7 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   expect(window.innerWidth).toBe(375);
   const section = field<HTMLElement>(root, "#merge-lanes");
   expect(section.innerHTML).not.toMatch(/nowrap|w-\[|min-w-\[|overflow-x/);
-  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(2);
+  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(3);
   expect(field(root, "#merge-lanes-preview").classList.contains("ds-hint")).toBe(true);
 });
 

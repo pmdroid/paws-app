@@ -123,7 +123,7 @@ try {
     };
     await page.goto(merging);
     await expect(page.locator("#merge-repository-settings")).toHaveText(
-      "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+      "Set for each repository, under merge: in its .agents/paws.yaml.",
     );
     const { group, section } = await open();
     await expect(section).toContainText("src/dashboard/src/live/provider.ts");
@@ -160,7 +160,7 @@ try {
       const { section: fresh } = await open();
       await fresh.getByLabel("Hold work that changes conflict-prone files").setChecked(hold);
       await fresh.getByLabel("Conflicts before a file holds work").fill(after);
-      await fresh.getByLabel("Counted over the last (days)").fill(days);
+      await fresh.getByLabel("Counted over the last").fill(days);
       saves.length = 0;
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByText("Merging settings saved.")).toBeVisible();

@@ -50,6 +50,7 @@ type View = {
 };
 
 const PARALLEL = [1, 3, 5];
+const LANE_PARTS = ["Repository", "Linear project", "Person who delegated the issue"];
 
 /**
  * The lane each queued item merges in: its repository, Linear project and the person who
@@ -79,23 +80,21 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
-      label: "Lanes",
-      hint: "Each repository, Linear project and person who delegated the issue has its own lane, and an issue without a project merges on its own. Pull requests in one lane merge in order. Lanes don't wait for each other.",
+      label: "Each lane has its own",
+      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
     },
-    `<small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
-  )}
-    ${settingsRow(
-      {
-        label: "Merges at once in a lane",
-        controlId: "merge-parallel",
-        hint:
-          data.parallel === undefined
-            ? "This Paws merges one pull request of a lane at a time."
-            : "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
-      },
-      `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
-    )}
-  </section>`;
+    `<div data-design-primitive><ul class="settings-options">${LANE_PARTS.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
+  )}${settingsRow(
+    { label: "Issues without a project" },
+    "<div data-design-primitive><span>Each issue merges on its own</span></div>",
+  )}${settingsRow(
+    {
+      label: "Merges at once in a lane",
+      controlId: "merge-parallel",
+      hint: "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
+    },
+    `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint">${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
+  )}</section>`;
 }
 
 function options<T extends string>(names: Partial<Record<T, string>>, selected: T): string {
@@ -152,35 +151,35 @@ function tally(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function group(
-  id: string,
-  title: string,
-  summary: string,
-  open: boolean,
-  body: string,
-  headingId?: string,
-): string {
-  return settingsFold({ id: `${id}-group`, open, headingId, label: title, value: summary }, body);
-}
-
 export function renderMergeSettings(view: View): string {
   if (view.denied) return "";
   if (!view.data)
-    return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
+    return view.error
+      ? `<p class="settings-empty" role="alert">${esc(view.error)}</p><button class="btn settings-retry" type="button" data-merge="reload">Try again</button>`
+      : '<p class="settings-empty" role="status">Loading merging settings…</p>';
   const data = view.data;
   const repos = { upToDate: data.upToDateRule ?? [] };
   return `<form id="merge-settings-form">
-    <fieldset class="merge-fields" ${view.busy ? "disabled" : ""}>
+    <fieldset class="settings-merging" ${view.busy ? "disabled" : ""}>
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
-      <p class="ds-hint" id="merge-repository-settings">Repository merge settings, including how long Paws collects pull request comments, live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
       ${settingsSection("More")}
       ${checksSection(data)}
       ${sessionSection(data, view)}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
-
+      ${repositoryRow()}
     </fieldset></form>`;
+}
+
+function repositoryRow(): string {
+  return settingsRow(
+    {
+      label: "Repository settings",
+      hint: "High-risk paths, ignored comments, review apps, and how long Paws collects pull request comments.",
+    },
+    '<p class="ds-hint" id="merge-repository-settings">Set for each repository, under <span class="mono">merge:</span> in its <span class="mono">.agents/paws.yaml</span>.</p>',
+  );
 }
 
 export function mergeSaveBar(view: View): SaveBarState | null {
@@ -199,7 +198,7 @@ export function mergeSaveBar(view: View): SaveBarState | null {
 const HOT_FILES_SHOWN = 10;
 
 function issueLink(id: string): string {
-  return `<a class="lin-id" href="${esc(routeHref({ view: "issues", id }))}">${esc(id)}</a>`;
+  return `<a class="mono" href="${esc(routeHref({ view: "issues", id }))}">${esc(id)}</a>`;
 }
 
 const MIGRATION_META = /^src\/db\/drizzle[^/]*\/meta\/[^/]+$/;
@@ -209,15 +208,15 @@ const CONFLICT_PRONE_FIELDS = [
     key: "conflictProneAfter",
     id: "merge-conflict-prone-after",
     title: "Conflicts before a file holds work",
+    unit: "conflicts",
     max: 20,
-    fallback: 2,
   },
   {
     key: "conflictProneDays",
     id: "merge-conflict-prone-days",
-    title: "Counted over the last (days)",
+    title: "Counted over the last",
+    unit: "days",
     max: 30,
-    fallback: 7,
   },
 ] as const;
 
@@ -232,26 +231,55 @@ export function conflictProneProblem(
   return null;
 }
 
+/** A row with a narrow whole-number input, its unit, and what is wrong with the value. */
+function numberRow(field: {
+  id: string;
+  name: string;
+  label: string;
+  hint: string;
+  unit: string;
+  max: number;
+  value: number;
+  problem?: string | null;
+}): string {
+  const { id, problem } = field;
+  return settingsRow(
+    { label: field.label, controlId: id, hint: field.hint },
+    `<div class="settings-number"><input id="${id}" name="${field.name}" type="number" inputmode="numeric" min="1" max="${field.max}" step="1" required value="${Number.isFinite(field.value) ? field.value : ""}" aria-describedby="${id}-hint${problem ? ` ${id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}><span class="settings-unit">${field.unit}</span></div>${problem ? `<div data-design-primitive><p class="settings-field-error" id="${id}-error" role="alert">${esc(problem)}</p></div>` : ""}`,
+  );
+}
+
 function conflictProneFields(data: MergeSettingsView, view: View): string {
   return CONFLICT_PRONE_FIELDS.map((rule) => {
     const value = data[rule.key];
     if (value === undefined) return "";
-    const problem = view.error && view.field === rule.key ? fieldProblem(view.error) : null;
-    return `<div class="settings-field"><label for="${rule.id}">${rule.title}</label><input id="${rule.id}" name="${rule.id}" type="number" inputmode="numeric" min="1" max="${rule.max}" step="1" required value="${Number.isFinite(value) ? value : ""}" aria-describedby="${rule.id}-help${problem ? ` ${rule.id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}><small class="sub" id="${rule.id}-help">From 1 to ${rule.max}.</small>${problem ? `<small class="err" id="${rule.id}-error" role="alert">${esc(problem)}</small>` : ""}</div>`;
+    return numberRow({
+      id: rule.id,
+      name: rule.id,
+      label: rule.title,
+      hint: `From 1 to ${rule.max}.`,
+      unit: rule.unit,
+      max: rule.max,
+      value,
+      problem: view.error && view.field === rule.key ? fieldProblem(view.error) : null,
+    });
   }).join("");
 }
 
 function hotFileRow(file: HotFile, days: number): string {
   const held = file.held !== false;
-  const holds = held
-    ? (file.holds ?? [])
-        .map(
-          (hold) => `<p>Holding ${issueLink(hold.held)} until ${issueLink(hold.holder)} merges</p>`,
+  const sentBack = file.items.length ? `, sent back ${file.items.map(issueLink).join(", ")}` : "";
+  const notes = [
+    ...(held
+      ? (file.holds ?? []).map(
+          (hold) => `Holding ${issueLink(hold.held)} until ${issueLink(hold.holder)} merges`,
         )
-        .join("")
-    : "";
-  const notes = `${held ? "" : '<span class="sub">Not held</span>'}${MIGRATION_META.test(file.path) ? '<p class="sub">Migrations made side by side need a manual rebase</p>' : ""}`;
-  return `<li class="hot-file${held ? "" : " opacity-60"}"><code>${esc(file.path)}</code><span class="sub">${esc(file.repository)} · ${file.conflicts} ${file.conflicts === 1 ? "conflict" : "conflicts"} in ${days} days</span><span class="row wrap">${file.items.map(issueLink).join("")}</span>${notes}${holds}</li>`;
+      : ['Not held: the repository lists it in <span class="mono">parallel_files</span>']),
+    ...(MIGRATION_META.test(file.path)
+      ? ["Migrations made side by side need a manual rebase"]
+      : []),
+  ];
+  return `<li><code>${esc(file.path)}</code><span>${file.conflicts} ${file.conflicts === 1 ? "conflict" : "conflicts"} in ${days} days</span><p>${esc(file.repository)}${sentBack}</p>${notes.map((note) => `<p>${note}</p>`).join("")}</li>`;
 }
 
 function hotFileSection(data: MergeSettingsView, view: View): string {
@@ -263,41 +291,64 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
       right.conflicts - left.conflicts,
   );
   const rows = (list: readonly HotFile[]) =>
-    `<ul class="risk-file">${list.map((file) => hotFileRow(file, days)).join("")}</ul>`;
+    `<ul class="settings-files">${list.map((file) => hotFileRow(file, days)).join("")}</ul>`;
   const rest = sorted.slice(HOT_FILES_SHOWN);
-  const body = !data.hotFiles
-    ? '<p class="sub">The conflict-prone files could not be listed. Reload to try again.</p>'
+  const files = !data.hotFiles
+    ? '<p class="settings-empty">The conflict-prone files could not be listed. Reload to try again.</p>'
     : sorted.length
-      ? `${rows(sorted.slice(0, HOT_FILES_SHOWN))}${rest.length ? `<details><summary>Show all ${sorted.length}</summary>${rows(rest)}</details>` : ""}`
-      : `<p class="sub">No file reached ${after} ${after === 1 ? "conflict" : "conflicts"} in the last ${days} days, so nothing is held back.</p>`;
+      ? `<div data-design-primitive>${rows(sorted.slice(0, HOT_FILES_SHOWN))}${rest.length ? `<details class="settings-files-more"><summary>Show all ${sorted.length}</summary>${rows(rest)}</details>` : ""}</div>`
+      : `<p class="settings-empty">No file reached ${after} ${after === 1 ? "conflict" : "conflicts"} in the last ${days} days, so nothing is held back.</p>`;
   const hold =
     data.overlapHold === undefined
       ? ""
-      : `<label><input type="checkbox" name="overlap-hold" aria-describedby="merge-overlap-hold-help"${data.overlapHold ? " checked" : ""}> Hold work that changes conflict-prone files</label><small class="sub" id="merge-overlap-hold-help">On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.</small>`;
-  const fields = conflictProneFields(data, view);
+      : settingsRow(
+          { label: "Hold work" },
+          settingsChoice({
+            kind: "checkbox",
+            name: "overlap-hold",
+            defaultChecked: data.overlapHold,
+            label: "Hold work that changes conflict-prone files",
+            "aria-describedby": "merge-overlap-hold-help",
+          }) +
+            '<small class="ds-hint" id="merge-overlap-hold-help">On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.</small>',
+        );
   const holding = sorted.filter((file) => file.held !== false && file.holds?.length).length;
-  return group(
-    "merge-hot-files",
-    "Conflict-prone files",
-    data.hotFiles
-      ? `${tally(sorted.length, "file", "files")}${holding ? `, ${holding} holding work` : ""}${data.overlapHold === false ? ", not held" : ""}`
-      : data.overlapHold === false
-        ? "Not held"
-        : "",
-    CONFLICT_PRONE_FIELDS.some((rule) => view.error && view.field === rule.key),
-    `<section class="settings-section" id="merge-hot-files"><div class="settings-label"><p class="sub">These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.</p></div><div class="col min-w-0">${hold}${fields ? `<div class="settings-controls">${fields}</div>` : ""}${body}</div></section>`,
+  return settingsFold(
+    {
+      id: "merge-hot-files-group",
+      open: CONFLICT_PRONE_FIELDS.some((rule) => view.error && view.field === rule.key),
+      label: "Conflict-prone files",
+      value: data.hotFiles
+        ? `${tally(sorted.length, "file", "files")}${holding ? `, ${holding} holding work` : ""}${data.overlapHold === false ? ", not held" : ""}`
+        : data.overlapHold === false
+          ? "Not held"
+          : "",
+    },
+    `<div id="merge-hot-files">${hold}${conflictProneFields(data, view)}${settingsRow(
+      {
+        label: "Files now",
+        hint: `These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.`,
+      },
+      files,
+    )}</div>`,
   );
 }
 
 function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
   if (ciFixAttempts === undefined) return "";
-  const label = `<div class="settings-label"><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
-  return group(
-    "merge-pull-request-checks",
-    "Pull request checks",
-    tally(ciFixAttempts, "CI fix attempt", "CI fix attempts"),
-    false,
-    `<section class="settings-section" id="merge-pull-request-checks">${label}${source?.source === "environment" ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p></div>` : ""}</section>`,
+  return settingsFold(
+    {
+      id: "merge-pull-request-checks-group",
+      label: "Pull request checks",
+      value: `${tally(ciFixAttempts, "CI fix attempt", "CI fix attempts")}${source ? "" : " (default)"}`,
+    },
+    `<div id="merge-pull-request-checks">${settingsRow(
+      {
+        label: "CI fix attempts",
+        hint: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.",
+      },
+      `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
+    )}</div>`,
   );
 }
 
@@ -308,38 +359,55 @@ function sessionSection(data: MergeSettingsView, view: View): string {
     ci_green: "When CI is green",
     settled: "When CI is green and the pull request has been quiet",
   };
+  const settled = data.sessionDone === "settled";
   const quiet = data.sessionQuietMinutes ?? 10;
-  return group(
-    "merge-session",
-    "When Paws finishes the Linear session",
-    data.sessionDone === "settled" && Number.isFinite(quiet)
-      ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
-      : choices[data.sessionDone],
-    Boolean(
-      view.error &&
-      data.sessionDone === "settled" &&
-      !(Number.isInteger(quiet) && quiet >= 1 && quiet <= 120),
-    ),
-    `<section class="settings-section" id="merge-session"><div class="col"><div class="col" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${Object.entries(
-      choices,
-    )
-      .map(
-        ([value, label]) =>
-          `<label><input type="radio" name="session-done" value="${value}"${data.sessionDone === value ? " checked" : ""}> ${label}</label>`,
-      )
-      .join(
-        "",
-      )}</div><p class="sub" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</p>${data.sessionDone === "settled" ? `<div class="settings-field"><label for="merge-session-quiet">Quiet for, minutes</label><input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}"></div>` : ""}</div></section>`,
-    "merge-session-title",
+  const radios = Object.entries(choices).map(([value, label]) =>
+    settingsChoice({
+      kind: "radio",
+      name: "session-done",
+      value,
+      defaultChecked: data.sessionDone === value,
+      label,
+    }),
+  );
+  return settingsFold(
+    {
+      id: "merge-session-group",
+      headingId: "merge-session-title",
+      open: Boolean(view.error && settled && !validQuiet(quiet)),
+      label: "When Paws finishes the Linear session",
+      value:
+        settled && Number.isFinite(quiet)
+          ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
+          : choices[data.sessionDone],
+    },
+    `<div id="merge-session">${settingsRow(
+      { label: "Finish the session" },
+      `<div class="settings-options" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${radios.join("")}</div><small class="ds-hint" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</small>`,
+    )}${
+      settled
+        ? numberRow({
+            id: "merge-session-quiet",
+            name: "session-quiet",
+            label: "Quiet for",
+            hint: "From 1 to 120.",
+            unit: "minutes",
+            max: 120,
+            value: quiet,
+          })
+        : ""
+    }</div>`,
   );
 }
+
+const validQuiet = (minutes: number) => Number.isInteger(minutes) && minutes >= 1 && minutes <= 120;
 
 function riskApprovalSection(data: MergeSettingsView): string {
   const { riskGate: gate, autoApproveHighRisk: auto } = data;
   if (!gate && auto === undefined) return "";
   const on = gate?.on === true;
   const effective = on
-    ? `A pull request that changes a high-risk path waits for an approval on its issue page in Paws before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.`
+    ? `A pull request that changes a high-risk path waits for an approval on its issue page before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.`
     : (gate?.reason ?? (gate ? "The risk gate is off." : undefined));
   const toggle =
     auto === undefined
@@ -536,13 +604,8 @@ export function createMergeSettings(invalidate: () => void): {
     event.preventDefault();
     if (view.busy || !view.data || !engine) return;
     draft();
-    if (
-      view.data.sessionDone === "settled" &&
-      (!Number.isInteger(view.data.sessionQuietMinutes ?? 10) ||
-        (view.data.sessionQuietMinutes ?? 10) < 1 ||
-        (view.data.sessionQuietMinutes ?? 10) > 120)
-    ) {
-      view.error = "Quiet for, minutes must be a whole number from 1 to 120.";
+    if (view.data.sessionDone === "settled" && !validQuiet(view.data.sessionQuietMinutes ?? 10)) {
+      view.error = "Quiet for must be a whole number of minutes from 1 to 120.";
       paint();
       return;
     }
