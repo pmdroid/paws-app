@@ -1,6 +1,6 @@
 {
-  "id": "746d416c-dfd1-4ef7-b9a6-2adebc9a9180",
-  "prevId": "41685a64-b5ba-460e-97d5-e69f47aa2ffc",
+  "id": "a0494631-be29-4290-8a4e-feb751d2213c",
+  "prevId": "30b8a9ac-e2c6-49e0-b144-6b8cb574ebde",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1555,6 +1555,12 @@
         "stopped_at": {
           "name": "stopped_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "migration_count": {
+          "name": "migration_count",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         }
@@ -8295,36 +8301,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.paws_key_counter": {
-      "name": "paws_key_counter",
-      "schema": "",
-      "columns": {
-        "prefix": {
-          "name": "prefix",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "last": {
-          "name": "last",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "paws_key_counter_last": {
-          "name": "paws_key_counter_last",
-          "value": "last > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.queue_position": {
       "name": "queue_position",
       "schema": "",
@@ -9056,12 +9032,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "paws_key": {
-          "name": "paws_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "title": {
           "name": "title",
           "type": "text",
@@ -9298,22 +9268,6 @@
           ],
           "isUnique": true,
           "where": "issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "work_item_paws_key": {
-          "name": "work_item_paws_key",
-          "columns": [
-            {
-              "expression": "paws_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "paws_key IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -1,6 +1,6 @@
 {
-  "id": "ea90282d-249d-4921-9bd0-0d885a0594c7",
-  "prevId": "746d416c-dfd1-4ef7-b9a6-2adebc9a9180",
+  "id": "89e98c50-a3f9-4319-9c32-b7ecfc0e0997",
+  "prevId": "a0494631-be29-4290-8a4e-feb751d2213c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1555,6 +1555,12 @@
         "stopped_at": {
           "name": "stopped_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "migration_count": {
+          "name": "migration_count",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         }
@@ -25719,138 +25725,6 @@
         "work_start_started": {
           "name": "work_start_started",
           "value": "(started_by IS NULL) = (started_at IS NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.session_activity": {
-      "name": "session_activity",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigint",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "byDefault",
-            "name": "session_activity_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_key": {
-          "name": "source_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "session_activity_session": {
-          "name": "session_activity_session",
-          "columns": [
-            {
-              "expression": "session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "session_activity_item": {
-          "name": "session_activity_item",
-          "columns": [
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "session_activity_source_key_unique": {
-          "name": "session_activity_source_key_unique",
-          "nullsNotDistinct": false,
-          "columns": ["source_key"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "session_activity_kind": {
-          "name": "session_activity_kind",
-          "value": "kind IN ('thought', 'action', 'response', 'error')"
         }
       },
       "isRLSEnabled": false

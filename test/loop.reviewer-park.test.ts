@@ -7,11 +7,15 @@ import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spe
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   enqueueJob,
+  insertIssueVmSteps,
   JobLoop,
+  latestItemIssueVmSteps,
   listJobs,
+  listOutbox,
   listRuns,
   listWorkItems,
   OutboxDispatcher,
+  updateLiveIssueVmStateSteps,
   wakeRunnerSlotWaits,
   type ItemRunnerVerdicts,
   type PlacementRefusalCode,
@@ -19,6 +23,7 @@ import {
   listOpenQuestions,
   fixRoundsSteps,
 } from "../src/db";
+import { issueVmPlacementSteps } from "../src/issue-vm";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
@@ -136,7 +141,9 @@ async function verified(
     db,
   );
   const offered: { refusal: Refusal } = { refusal: null };
-  const attach = (itemRunners: boolean) =>
+  const owner = { workspaceId: "ws", memberUserId: "owner" };
+  const vm = { requests: 0, providers: ["boat"] as ("boat" | "host")[] };
+  const attach = (itemRunners: boolean, issueVms = false) =>
     attachOrchestrator({
       ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
@@ -152,6 +159,14 @@ async function verified(
               const box = { id: "box", name: "box", rejection, code, hostConfig: null };
               const runners = offered.refusal === "empty" ? [] : [box];
               return { repository: null, agent: profile.agent, runners };
+            },
+          }
+        : {}),
+      ...(issueVms
+        ? {
+            issueVm(q, itemId, now) {
+              vm.requests++;
+              return issueVmPlacementSteps(q, { ...owner, itemId, providers: vm.providers, now });
             },
           }
         : {}),
@@ -175,6 +190,33 @@ async function verified(
       return Bun.file(path.join(layout.pawsRoot, "runs", task, "closeout-verdict.json")).json();
     },
     offered,
+    vm,
+    async issueVm() {
+      const { id } = await state();
+      return db.run((q) => latestItemIssueVmSteps(q, id));
+    },
+    async asleepIssueVm() {
+      const [itemId, now] = [(await state()).id, clock.now()];
+      await db.run(function* (q) {
+        const id = yield* insertIssueVmSteps(q, { ...owner, itemId, provider: "boat", now });
+        yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now });
+        yield* q.exec(q.orm.update(q.t.issueVm).set({ want: "asleep" }));
+      });
+    },
+    async reverifyWithIssueVms(refusal: Refusal) {
+      offered.refusal = refusal;
+      await this.reattach(true);
+      await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "verifying" })));
+      const jobId = await this.enqueueReverify();
+      await this.drainReverify();
+      return (await this.reverifyJobs()).find((job) => job.id === jobId)!;
+    },
+    async thoughts() {
+      return (await listOutbox(db, created.sessionId)).flatMap(({ payload }) => {
+        const { kind, body } = payload as { kind?: string; body?: string };
+        return kind === "thought" && body ? [body] : [];
+      });
+    },
     now: clock.now,
     advance: (ms: number) => (elapsed += ms),
     state,
@@ -196,9 +238,9 @@ async function verified(
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);
     },
     applySettings: () => orchestrator.applyAgentSettingsToWaiting(),
-    async reattach() {
+    async reattach(issueVms = false) {
       await orchestrator.shutdown();
-      orchestrator = attach(true);
+      orchestrator = attach(true, issueVms);
     },
     reviewWith: (model: string) => (settings = reviewWith(model)),
     async [Symbol.asyncDispose]() {
@@ -277,6 +319,57 @@ test("a reviewer asks when its runner has been upgrading for 30 minutes", async 
   expect(questions).toHaveLength(1);
   expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
   expect(JSON.stringify(questions)).toContain("box: no: upgrading");
+});
+
+test("a recheck with no runner and no issue VM asks for the item's issue VM", async () => {
+  await using f = await verified();
+  const parked = await f.reverifyWithIssueVms("empty");
+  expect(await f.issueVm()).toMatchObject({ state: "creating", want: "awake" });
+  expect(parked).toMatchObject({
+    status: "pending",
+    payload: { verificationWaitReason: "offline" },
+  });
+  expect(await f.thoughts()).toContain("Requested an issue VM on boat.");
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+});
+
+test("a recheck with no runner wakes the item's sleeping issue VM", async () => {
+  await using f = await verified();
+  await f.asleepIssueVm();
+  await f.reverifyWithIssueVms("empty");
+  expect(await f.issueVm()).toMatchObject({ state: "asleep", want: "awake" });
+});
+
+test("a recheck a connected runner can review asks for no issue VM", async () => {
+  await using f = await verified();
+  const before = await f.rechecks();
+  expect((await f.reverifyWithIssueVms(null)).status).toBe("done");
+  expect([await f.rechecks(), f.vm.requests, await f.issueVm()]).toEqual([before + 1, 0, null]);
+});
+
+test("a recheck no issue VM can serve asks once after 20 minutes", async () => {
+  await using f = await verified();
+  f.vm.providers = [];
+  await f.reverifyWithIssueVms("empty");
+  f.advance(19 * 60_000);
+  await f.drainReverify();
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  for (let poll = 0; poll < 3; poll++) {
+    f.advance(5 * 60_000);
+    await f.drainReverify();
+  }
+  const questions = await listOpenQuestions(f.db);
+  expect(questions).toHaveLength(1);
+  expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
+  expect(JSON.stringify(questions)).toContain("No runner is available for this item's Closeout");
+  expect(await f.issueVm()).toBeNull();
+});
+
+test("a recheck waiting for a reviewer's usage limit asks for no issue VM", async () => {
+  await using f = await verified();
+  const parked = await f.reverifyWithIssueVms("quota_cooldown");
+  expect(parked.payload).toMatchObject({ verificationWaitReason: "quota_cooldown" });
+  expect([f.vm.requests, await f.issueVm()]).toEqual([0, null]);
 });
 
 test("a reverify job parked for an old head or policy ends without a recheck", async () => {
