@@ -195,7 +195,8 @@ describe("the runner card lists running issues", () => {
     expect(html).toContain(
       '<a class="work-title" href="/issues/PAS-367"><span class="lin-id">PAS-367</span> Parse &lt;config&gt; files</a>',
     );
-    expect(html).toContain('<span class="st running">Working</span>');
+    expect(html).toContain('<span data-issue-glyph="running"></span>');
+    expect(html).toContain("<span>Working</span>");
     expect(html).toContain(">12m</span>");
   });
 
