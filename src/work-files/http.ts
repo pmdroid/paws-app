@@ -24,6 +24,12 @@ import {
 } from "./limits";
 import { WORK_FILES_API_PATH, workFilePath } from "./publisher";
 import { addWorkItemFile, checkWorkFileInputs, type WorkFileStorage } from "./store";
+import {
+  TOO_MANY_UPLOADS,
+  uploadLimits,
+  type UploadLimits,
+  type UploadMember,
+} from "./upload-limits";
 
 /** One file as the work item page shows it. */
 export type WorkFileView = {
@@ -53,6 +59,8 @@ export type WorkFilesRequestOptions = {
   storage: WorkFileStorage | undefined;
   principal: WorkspacePrincipal | undefined;
   now?: () => number;
+  /** The shared upload limits unless a test passes its own. */
+  uploads?: UploadLimits;
 };
 
 const PRIVATE = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
@@ -69,6 +77,12 @@ export function isWorkFilesPath(path: string): boolean {
 /**
  * The files of work that has no issue. Work that came from Linear keeps its files in Linear, so
  * these routes answer 404 for it. Any other path returns null.
+ *
+ * `POST /api/work/files?item=<id>` answers 429 with `retry-after` in seconds and
+ * `{ error: "Too many uploads. Try again later." }` once the member uploaded 120 files in the
+ * past hour, counting the New work form too. It answers 429 with `retry-after: 5` and
+ * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
+ * read. Neither reads the body.
  */
 export async function handleWorkFilesRequest(
   request: Request,
@@ -140,23 +154,39 @@ async function listOrAdd(
       { error: "Paws has no place to keep files." },
       { status: 503, headers: PRIVATE },
     );
-  const files = await formFiles(request);
-  if (typeof files === "string")
-    return Response.json(
-      { error: files },
-      { status: files === TOO_LARGE ? 413 : 400, headers: PRIVATE },
-    );
-  const stored = await storeWorkFormFiles(options.store, options.storage, {
-    itemId,
-    userId: principal.userId,
-    files,
-    ...(options.now ? { now: options.now() } : {}),
-  });
-  if (stored !== null) return Response.json({ error: stored }, { status: 400, headers: PRIVATE });
-  return Response.json(await filesResponse(options, principal, seen), {
-    status: 201,
-    headers: PRIVATE,
-  });
+  const uploads = options.uploads ?? uploadLimits;
+  const admitted = uploads.admit(request, principal, MAX_UPLOAD);
+  if (!admitted.ok) return tooManyUploads(admitted.error, admitted.retryAfterSeconds);
+  try {
+    const files = await formFiles(request);
+    if (typeof files === "string")
+      return Response.json(
+        { error: files },
+        { status: files === TOO_LARGE ? 413 : 400, headers: PRIVATE },
+      );
+    const wait = uploads.take(principal, files.length);
+    if (wait !== null) return tooManyUploads(TOO_MANY_UPLOADS, wait);
+    const stored = await storeWorkFormFiles(options.store, options.storage, {
+      itemId,
+      userId: principal.userId,
+      files,
+      ...(options.now ? { now: options.now() } : {}),
+    });
+    if (stored !== null) return Response.json({ error: stored }, { status: 400, headers: PRIVATE });
+    return Response.json(await filesResponse(options, principal, seen), {
+      status: 201,
+      headers: PRIVATE,
+    });
+  } finally {
+    admitted.release();
+  }
+}
+
+function tooManyUploads(error: string, retryAfterSeconds: number): Response {
+  return Response.json(
+    { error },
+    { status: 429, headers: { ...PRIVATE, "retry-after": String(retryAfterSeconds) } },
+  );
 }
 
 const TOO_LARGE = "The files are too large to send at once.";
@@ -303,15 +333,26 @@ function disposition(name: string, inline: boolean): string {
 }
 
 /**
- * The New work form's files: `check` reads and checks the form's `file` fields before the work is
- * saved, and its `keep` stores them on the saved item before the work starts.
+ * The New work form's files: `admit` takes a shared upload slot before the form is read, `check`
+ * counts and checks the form's `file` fields before the work is saved, and its `keep` stores them
+ * on the saved item before the work starts.
  */
-export function workFormFiles(store: Db, storage: WorkFileStorage) {
+export function workFormFiles(
+  store: Db,
+  storage: WorkFileStorage,
+  uploads: UploadLimits = uploadLimits,
+) {
   return {
-    async check(form: Awaited<ReturnType<Request["formData"]>>) {
+    admit(request: Request, member: UploadMember, maxBytes: number) {
+      return uploads.admit(request, member, maxBytes);
+    },
+    async check(form: Awaited<ReturnType<Request["formData"]>>, member: UploadMember) {
       if (form.getAll("file").length === 0) return { ok: true as const, keep: async () => null };
       const files = await readFormFiles(form);
       if (typeof files === "string") return { ok: false as const, error: files };
+      const wait = uploads.take(member, files.length);
+      if (wait !== null)
+        return { ok: false as const, error: TOO_MANY_UPLOADS, retryAfterSeconds: wait };
       const checked = await checkWorkFileInputs(store, null, files);
       if (!checked.ok) return { ok: false as const, error: checked.refusal.message };
       return {
