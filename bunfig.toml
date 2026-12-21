@@ -5,4 +5,5 @@ preload = [
   "./test/quiet-journal.ts",
   "./test/test-progress.ts",
   "./test/memory-settings.ts",
+  "./test/base-ui-effects.ts",
 ]

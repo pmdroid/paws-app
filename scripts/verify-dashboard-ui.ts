@@ -1600,7 +1600,9 @@ async function verifyDashboard() {
     await page.keyboard.press("Control+k");
     await page.getByRole("combobox", { name: "Jump to" }).fill("fixture");
     await expect(page.getByRole("option", { name: /PAS-1\s*Fixture PAS-1/ })).toBeVisible();
-    await expect(page.getByRole("option", { name: /^#\d+ Fixture PAS-\d/ }).first()).toBeVisible();
+    await expect(
+      page.getByRole("option", { name: /^#\d+\s*Fixture PAS-\d/ }).first(),
+    ).toBeVisible();
     await page.screenshot({ path: join(out, `palette-search-${width}.png`) });
     const searched = resources(requests.slice(opened)).filter((resource) =>
       /^\/api\/(issues|merge-queue)$/.test(resource),

@@ -88,6 +88,7 @@
   --ok-text: #227749;
   --bad-text: #b82e2e;
   --overlay: rgb(0 0 0 / 40%);
+  --scrim: rgb(10 10 15 / 18%);
   --background: var(--g0);
   --secondary-background: var(--g1);
   --main: var(--accent);
@@ -2094,6 +2095,125 @@ a.visual-review-frame:focus-visible {
   .ds-jump {
     min-width: 240px;
   }
+}
+
+.palette-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--scrim);
+}
+.palette {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100% - 2 * var(--s-4));
+  max-height: calc(100dvh - 96px - var(--s-4));
+  overflow: hidden;
+  transform: translateX(-50%);
+  border-radius: var(--radius-m);
+  outline: none;
+  background: var(--g0);
+  box-shadow: var(--pop-shadow);
+  color: var(--g9);
+  font-size: var(--t-body);
+}
+.palette-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+  height: 44px;
+  padding-inline: var(--s-3);
+  border-bottom: 1px solid var(--g3);
+}
+.palette-field svg {
+  flex: none;
+  color: var(--g6);
+}
+.palette-field input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  background: transparent;
+  caret-color: var(--accent);
+}
+.palette-field input::placeholder {
+  color: var(--g7);
+}
+.palette-results {
+  max-height: 480px;
+  overflow-y: auto;
+  outline: none;
+}
+.palette-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: var(--control);
+  padding-inline: var(--s-3);
+  border-bottom: 1px solid var(--g3);
+  background: var(--g1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 500;
+}
+.palette-row {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  padding-inline: var(--s-3);
+  scroll-margin-top: var(--control);
+  cursor: pointer;
+}
+.palette-results > :last-child > .palette-row:last-child {
+  border-bottom: 0;
+}
+.palette-results[data-codes] .palette-row {
+  grid-template-columns: 16px 64px minmax(0, 1fr) auto;
+}
+.palette-results:not([data-codes]) .palette-code {
+  display: none;
+}
+.palette-icon {
+  color: var(--g7);
+}
+.palette-code,
+.palette-detail {
+  overflow: hidden;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-code {
+  margin-right: calc(-1 * var(--s-2));
+  font-family: var(--font-mono);
+}
+.palette-detail {
+  max-width: 220px;
+}
+.palette-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-title b {
+  font-weight: 600;
+}
+.palette-empty {
+  padding: var(--s-3);
+  color: var(--g7);
+}
+.palette .ds-keyboard-footer {
+  min-height: var(--control);
+  height: var(--control);
+  overflow: hidden;
+  padding-inline: var(--s-3);
+  background: var(--g1);
 }
 
 .ds-topbar [data-slot="button"] {

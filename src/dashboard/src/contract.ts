@@ -908,7 +908,13 @@ export type IssueListItem = Pick<
   | "ownerId"
   | "currentPhase"
   | "origin"
-> & { agent?: string; finishedAt?: string; pullNumber?: number };
+> & {
+  agent?: string;
+  finishedAt?: string;
+  pullNumber?: number;
+  /** The issue's session in Linear. Absent for work that did not come from Linear. */
+  linearUrl?: string;
+};
 
 const LIST_STATE_MIN_MS = 60_000;
 
@@ -929,6 +935,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ownerId,
     currentPhase,
     origin,
+    session,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -945,6 +952,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(held === undefined ? {} : { held }),
     ...(currentPhase === undefined ? {} : { currentPhase }),
     ...(origin === undefined ? {} : { origin }),
+    ...(session === undefined ? {} : { linearUrl: session.url }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -1550,6 +1558,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
     ...optional("origin", readOrigin),
+    ...(body.linearUrl === undefined ? {} : { linearUrl: text(body, "linearUrl", path) }),
   };
 }
 

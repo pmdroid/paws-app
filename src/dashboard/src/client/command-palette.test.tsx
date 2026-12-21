@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router";
 import { fullStatusFixture, issueList, mergeQueueOf } from "../../test/fixtures";
 import { setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
@@ -34,8 +35,7 @@ function installWindow(): Window {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-function fakeFetch(): string[] {
-  const full = fullStatusFixture();
+function fakeFetch(full = fullStatusFixture()): string[] {
   const bodies: Record<string, unknown> = {
     "/api/issues": issueList(full),
     "/api/merge-queue": mergeQueueOf(full),
@@ -48,7 +48,7 @@ function fakeFetch(): string[] {
   return requests;
 }
 
-async function mountPalette(window: Window) {
+async function mountPalette(window: Window, path = "/") {
   const container = window.document.createElement("div");
   const content = window.document.createElement("main");
   content.id = "content";
@@ -57,7 +57,22 @@ async function mountPalette(window: Window) {
   const root = createRoot(container as unknown as HTMLElement);
   const paths: string[] = [];
   const { CommandPalette } = await import("./command-palette");
-  await act(async () => root.render(<CommandPalette onNavigate={(path) => paths.push(path)} />));
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <CommandPalette onNavigate={(to) => paths.push(to)} />
+      </MemoryRouter>,
+    ),
+  );
+  const type = async (value: string) => {
+    const field = window.document.querySelector('input[role="combobox"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!;
+      setter.call(field, value);
+      field.dispatchEvent(new window.KeyboardEvent("keyup", { bubbles: true }) as never);
+      await settle();
+    });
+  };
   const press = async (target: unknown, key: string, ctrlKey = false) => {
     const event = new window.KeyboardEvent("keydown", {
       key,
@@ -71,8 +86,14 @@ async function mountPalette(window: Window) {
     });
     return event;
   };
-  return { container, content, root, paths, press };
+  return { container, content, root, paths, press, type };
 }
+
+const dialogOf = (window: Window) => window.document.querySelector('[role="dialog"]');
+const rowsOf = (window: Window) =>
+  [...window.document.querySelectorAll('.palette-group, [role="option"]')].map((row) =>
+    row.getAttribute("role") === "option" ? row.textContent : `[${row.textContent}]`,
+  );
 
 test("a page name matches its item and a typed issue id comes first", async () => {
   installWindow();
@@ -81,7 +102,7 @@ test("a page name matches its item and a typed issue id comes first", async () =
     ["Pages", "Merge queue", "/merge-queue"],
   ]);
   const [first] = paletteItems("pas-7");
-  expect(first).toEqual({
+  expect(first).toMatchObject({
     group: "Issues",
     title: "Open issue",
     path: "/issues/PAS-7",
@@ -174,54 +195,53 @@ test("Ctrl K opens the palette, Down then Enter opens the second item and Escape
   await act(async () => root.unmount());
 });
 
-test("a query shows grouped settings, issue and PR rows, and arrows then Enter open the chosen one", async () => {
+test("a query shows grouped settings, issue and pull request rows, and arrows then Enter open the chosen one", async () => {
   const window = installWindow();
   const requests = fakeFetch();
-  const { root, paths, press } = await mountPalette(window);
+  const { root, paths, press, type } = await mountPalette(window);
   await press(window, "k", true);
-  const combobox = () => window.document.querySelector('input[role="combobox"]')!;
-  const input = combobox();
-  const type = async (value: string) => {
-    const field = combobox();
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!;
-      setter.call(field, value);
-      field.dispatchEvent(new window.KeyboardEvent("keyup", { bubbles: true }) as never);
-      await settle();
-    });
-  };
-  const rows = () =>
-    [...window.document.querySelectorAll('[role="listbox"] > li')].map((row) =>
-      row.getAttribute("role") === "option" ? row.textContent : `[${row.textContent}]`,
-    );
+  const input = window.document.querySelector('input[role="combobox"]')!;
+  const rows = () => rowsOf(window);
 
   await type("audit");
   expect(rows()).toEqual([
     "[Settings]",
-    "Workspace · Audit history",
+    "Workspace · Audit historySetting",
     "[Issues]",
     "ENG-104Admin export UIQueued",
     "ENG-103Signed URL deliveryAwaiting input",
     "ENG-101Export job workerIn merge queue",
     "ENG-100Retention policy enforcement jobAwaiting input",
     "ENG-99Audit event schema v2Merged",
-    "[PRs]",
-    "#474 Audit event schema v2acme/platform",
+    "[Pull requests]",
+    "#474Audit event schema v2acme/platform",
+  ]);
+  expect(
+    [...window.document.querySelectorAll('[role="option"] b')].map((match) => match.textContent),
+  ).toEqual(["Audit", "Audit", "Audit"]);
+  await type("schema");
+  expect(rows()).toEqual([
+    "[Issues]",
+    "ENG-99Audit event schema v2Merged",
+    "[Pull requests]",
+    "#474Audit event schema v2acme/platform",
   ]);
   await type("acme/platform");
   expect(rows()).toEqual([
-    "[PRs]",
-    "#479 Export job workeracme/platform",
-    "#474 Audit event schema v2acme/platform",
+    "[Pull requests]",
+    "#479Export job workeracme/platform",
+    "#474Audit event schema v2acme/platform",
   ]);
   await type("#479");
-  expect(rows()).toEqual(["[PRs]", "#479 Export job workeracme/platform"]);
+  expect(rows()).toEqual(["[Pull requests]", "#479Export job workeracme/platform"]);
   await type("needs attention");
   expect(rows()).toEqual([
     "[Issues]",
     "ENG-103Signed URL deliveryAwaiting input",
     "ENG-100Retention policy enforcement jobAwaiting input",
   ]);
+  await type("merge order");
+  expect(rows()).toEqual(["[Settings]", "Workspace · Merging · Merge orderSetting"]);
 
   await type("audit");
   for (const key of ["ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp"])
@@ -231,7 +251,146 @@ test("a query shows grouped settings, issue and PR rows, and arrows then Enter o
 
   await press(window, "k", true);
   await type("zzz no match");
-  expect(rows()).toEqual(["[No settings, issues or pull requests match.]"]);
+  expect(rows()).toEqual([]);
+  expect(window.document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
+    "No pages, settings, issues or pull requests match.",
+  );
   expect(requests).toEqual(["/api/issues", "/api/merge-queue", "/api/issues", "/api/merge-queue"]);
+  await act(async () => root.unmount());
+});
+
+test("j and k move from the list, type in the field, and / returns to the field", async () => {
+  const window = installWindow();
+  fakeFetch();
+  const { root, press } = await mountPalette(window);
+  await press(window, "k", true);
+  const input = window.document.querySelector('input[role="combobox"]')!;
+  const list = window.document.querySelector('[role="listbox"]') as unknown as HTMLElement;
+  const selected = () =>
+    [...window.document.querySelectorAll('[role="option"]')].findIndex(
+      (row) => row.getAttribute("aria-selected") === "true",
+    );
+  expect((await press(input, "j")).defaultPrevented).toBe(false);
+  expect(selected()).toBe(0);
+  list.focus();
+  await press(list, "j");
+  await press(list, "j");
+  await press(list, "k");
+  expect(selected()).toBe(1);
+  await press(list, "/");
+  expect(window.document.activeElement).toBe(input);
+  await act(async () => root.unmount());
+});
+
+test("/ opens the palette unless the page has its own filter or a field has the focus", async () => {
+  const window = installWindow();
+  fakeFetch();
+  const overview = await mountPalette(window);
+  const field = window.document.createElement("textarea");
+  window.document.body.append(field);
+  await overview.press(field, "/");
+  expect(dialogOf(window)).toBeNull();
+  const label = window.document.createElement("label");
+  label.className = "ds-filter-field";
+  const filter = window.document.createElement("input");
+  label.append(filter);
+  window.document.body.append(label);
+  await overview.press(window.document.body, "/");
+  expect(dialogOf(window)).toBeNull();
+  filter.disabled = true;
+  expect((await overview.press(window.document.body, "/")).defaultPrevented).toBe(true);
+  expect(dialogOf(window)).not.toBeNull();
+  await act(async () => overview.root.unmount());
+
+  const settings = await mountPalette(window, "/workspace/merging");
+  await settings.press(window.document.body, "/");
+  expect(dialogOf(window)).toBeNull();
+  await act(async () => settings.root.unmount());
+});
+
+test("issues opened before are listed first, without the one on the page or any that is gone", async () => {
+  const window = installWindow();
+  fakeFetch();
+  window.localStorage.setItem("paws.recentIssues", JSON.stringify(["ENG-103", "ENG-1", "ENG-99"]));
+  const { root, press, type } = await mountPalette(window, "/issues/ENG-101");
+  expect(JSON.parse(window.localStorage.getItem("paws.recentIssues")!)).toEqual([
+    "ENG-101",
+    "ENG-103",
+    "ENG-1",
+    "ENG-99",
+  ]);
+  await press(window, "k", true);
+  expect(rowsOf(window).slice(0, 5)).toEqual([
+    "[Recent]",
+    "ENG-103Signed URL deliveryAwaiting input",
+    "ENG-99Audit event schema v2Merged",
+    "[Pages]",
+    "Overviewg o",
+  ]);
+  await type("schema");
+  expect(rowsOf(window)).not.toContain("[Recent]");
+  await act(async () => root.unmount());
+});
+
+test("Ctrl Enter opens the Linear session of an issue that has one, and Paws for the rest", async () => {
+  const window = installWindow();
+  const full = fullStatusFixture();
+  full.items.find((item) => item.id === "ENG-99")!.session = {
+    id: "session-99",
+    url: "https://linear.app/issue/ENG-99",
+    shared: [],
+  };
+  fakeFetch(full);
+  const opened: unknown[] = [];
+  Reflect.set(globalThis.window, "open", (href: string) => opened.push(href));
+  const { root, paths, press, type } = await mountPalette(window);
+  const keys = () => window.document.querySelector('[role="dialog"] footer')!.textContent;
+  const input = () => window.document.querySelector('input[role="combobox"]');
+  await press(window, "k", true);
+  await type("ENG-99");
+  expect(keys()).toContain("open in Linear");
+  await press(input(), "Enter", true);
+  expect(opened).toEqual(["https://linear.app/issue/ENG-99"]);
+  expect(paths).toEqual([]);
+  expect(dialogOf(window)).toBeNull();
+
+  await press(window, "k", true);
+  await type("ENG-100");
+  expect(keys()).not.toContain("Linear");
+  await press(input(), "Enter", true);
+  expect(paths).toEqual(["/issues/ENG-100"]);
+  expect(opened).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test("New work and Sign out appear when the page offers them and run after the palette closes", async () => {
+  const window = installWindow();
+  fakeFetch();
+  const { root, paths, press, type } = await mountPalette(window);
+  const input = () => window.document.querySelector('input[role="combobox"]');
+  await press(window, "k", true);
+  expect(rowsOf(window)).not.toContain("[Actions]");
+  await press(input(), "Escape");
+
+  const page = window.document.createElement("div");
+  page.innerHTML =
+    '<section id="new-work"><details><summary>New work</summary><input name="title"></details></section><button id="workspace-signout">Sign out</button>';
+  window.document.body.append(page);
+  let signedOut = 0;
+  page.querySelector("button")!.addEventListener("click", () => signedOut++);
+  await press(window, "k", true);
+  await type("new work");
+  expect(rowsOf(window)).toEqual(["[Actions]", "New work"]);
+  await press(input(), "Enter");
+  expect(paths).toEqual(["/issues"]);
+  expect(page.querySelector("details")!.hasAttribute("open")).toBe(true);
+  expect(window.document.activeElement).toBe(page.querySelector("input"));
+
+  await press(window, "k", true);
+  await type("sign out");
+  expect(signedOut).toBe(0);
+  expect(rowsOf(window)[1]).toBe("Sign out");
+  await press(input(), "Enter");
+  expect(signedOut).toBe(1);
   await act(async () => root.unmount());
 });

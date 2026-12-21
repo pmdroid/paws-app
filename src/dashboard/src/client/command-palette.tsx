@@ -1,75 +1,163 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Search } from "lucide-react";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import {
+  BookOpen,
+  Bug,
+  Building2,
+  ChartColumn,
+  CircleHelp,
+  GitPullRequestArrow,
+  LayoutDashboard,
+  ListTodo,
+  LogOut,
+  Plus,
+  Search,
+  Server,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { useLocation } from "react-router";
 import {
   ISSUES_API_PATH,
   MERGE_QUEUE_API_PATH,
   parseIssueListResponse,
   parseMergeQueueResponse,
   type IssueListItem,
+  type ItemState,
   type MergeQueueResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
-import { itemLabel } from "./format";
+import { itemLabel, safeHref } from "./format";
 import { NAVIGATION, PAGES } from "./navigation";
 import { issueSearchText } from "./issue-filter";
-import { routePath, type Route } from "./route";
+import { parseRoute, routePath, type Route } from "./route";
 import {
   userSettingsPages,
   workspacePages,
   settingsAreEditable,
   settingsPageRoute,
 } from "./settings-pages";
-import { cn } from "./ui/utils";
+import { PAGE_SHORTCUTS, typing } from "./shortcuts";
+import { GridRow, KeyboardFooter, StatusGlyph } from "./ui/design";
 
-export type PaletteGroup = "Pages" | "Settings" | "Issues" | "PRs";
+export type PaletteGroup = "Recent" | "Issues" | "Pull requests" | "Pages" | "Actions" | "Settings";
 
 export type PaletteItem = {
   group: PaletteGroup;
   title: string;
   path: string;
   issue: string | null;
+  /** What the identifier column shows, such as an issue id or a pull request number. */
+  code?: string;
+  state?: ItemState;
+  icon?: LucideIcon;
   detail?: string;
+  shortcut?: string;
+  linearUrl?: string;
+  /** Runs once the palette has closed on the page at `path`. */
+  run?(): void;
 };
 
 export type PaletteData = { issues: IssueListItem[]; queue: MergeQueueResponse | null };
 
 const ISSUE_ID = /^[a-z]+-\d+$/i;
 const GROUP_LIMIT = 8;
+const RECENT_LIMIT = 5;
+const RECENT_STORAGE = "paws.recentIssues";
 
-const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map((view) => ({
-  group: "Pages",
-  title: PAGES[view].title,
-  path: routePath({ view, id: null } as Route),
-  issue: null,
-}));
+const PAGE_ICONS = {
+  overview: LayoutDashboard,
+  issues: ListTodo,
+  mergeQueue: GitPullRequestArrow,
+  findings: Bug,
+  questions: CircleHelp,
+  runners: Server,
+  notebooks: BookOpen,
+  costs: ChartColumn,
+};
+
+const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map((view) => {
+  const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
+  return {
+    group: "Pages",
+    title: PAGES[view].title,
+    path: routePath({ view, id: null } as Route),
+    issue: null,
+    icon: PAGE_ICONS[view],
+    ...(shortcut === undefined ? {} : { shortcut }),
+  };
+});
+
+const settingsPages = () => [
+  ...userSettingsPages(),
+  ...(settingsAreEditable() ? workspacePages() : []),
+];
 
 function settingsItems(needle: string): PaletteItem[] {
-  return [...userSettingsPages(), ...(settingsAreEditable() ? workspacePages() : [])]
-    .map((page) => {
-      const route = settingsPageRoute(page.id);
-      const title = `${PAGES[route.view].title} · ${page.name}`;
-      const item: PaletteItem = { group: "Settings", title, path: routePath(route), issue: null };
-      return { item, text: `${title} ${page.description}` };
-    })
-    .filter(({ text }) => text.toLowerCase().includes(needle))
-    .map(({ item }) => item);
+  const has = (text: string) => text.toLowerCase().includes(needle);
+  return settingsPages().flatMap((page) => {
+    const route = settingsPageRoute(page.id);
+    const title = `${PAGES[route.view].title} · ${page.name}`;
+    const section = has(title) ? undefined : (page.sections as readonly string[]).find(has);
+    if (!has(title) && !has(page.description) && section === undefined) return [];
+    return [
+      {
+        group: "Settings" as const,
+        title: section === undefined ? title : `${title} · ${section}`,
+        path: `${routePath(route)}${section === undefined ? "" : `?q=${encodeURIComponent(section)}`}`,
+        issue: null,
+        icon: route.view === "workspace" ? Building2 : Settings,
+        detail: "Setting",
+      },
+    ];
+  });
 }
 
 const matches = (needle: string, fields: Array<string | number | null | undefined>) =>
   fields.some((field) => field != null && String(field).toLowerCase().includes(needle));
 
+function issueItem(issue: IssueListItem, group: PaletteGroup): PaletteItem {
+  return {
+    group,
+    title: issue.title,
+    path: routePath({ view: "issues", id: issue.id }),
+    issue: issue.id,
+    code: issue.id,
+    state: issue.state,
+    detail: itemLabel(issue.state),
+    ...(issue.linearUrl === undefined ? {} : { linearUrl: issue.linearUrl }),
+  };
+}
+
 function issueItems(needle: string, issues: IssueListItem[]): PaletteItem[] {
   return issues
     .filter((issue) => issueSearchText(issue).includes(needle))
     .slice(0, GROUP_LIMIT)
-    .map((issue) => ({
-      group: "Issues",
-      title: issue.title,
-      path: routePath({ view: "issues", id: issue.id }),
-      issue: issue.id,
-      detail: itemLabel(issue.state),
-    }));
+    .map((issue) => issueItem(issue, "Issues"));
+}
+
+/** The issues opened last in this browser. Before the list has loaded only their ids are known. */
+function recentItems(ids: string[], issues: IssueListItem[] | null): PaletteItem[] {
+  return ids.flatMap((id) => {
+    if (issues === null)
+      return [
+        {
+          group: "Recent" as const,
+          title: "",
+          path: routePath({ view: "issues", id }),
+          issue: id,
+          code: id,
+        },
+      ];
+    const issue = issues.find((entry) => entry.id === id);
+    return issue ? [issueItem(issue, "Recent")] : [];
+  });
 }
 
 function pullItems(needle: string, queue: MergeQueueResponse | null): PaletteItem[] {
@@ -91,23 +179,56 @@ function pullItems(needle: string, queue: MergeQueueResponse | null): PaletteIte
     )
     .slice(0, GROUP_LIMIT)
     .map(({ issue, pr, repo }) => ({
-      group: "PRs",
-      title: `#${pr.number} ${pr.title ?? issue.title}`,
+      group: "Pull requests",
+      title: pr.title ?? issue.title,
       path: routePath({ view: "issues", id: issue.id }),
       issue: issue.id,
+      code: `#${pr.number}`,
+      icon: GitPullRequestArrow,
       detail: [repo, pr.head].filter(Boolean).join(" · "),
     }));
+}
+
+/** What the signed-in person can do from any page. */
+function actionItems(): PaletteItem[] {
+  const items: PaletteItem[] = [];
+  if (document.querySelector("#new-work details"))
+    items.push({
+      group: "Actions",
+      title: "New work",
+      path: routePath({ view: "issues", id: null }),
+      issue: null,
+      icon: Plus,
+      run: () => {
+        const form = document.querySelector<HTMLDetailsElement>("#new-work details");
+        if (!form) return;
+        form.open = true;
+        form.querySelector<HTMLElement>("input, textarea")?.focus();
+      },
+    });
+  if (document.querySelector("#workspace-signout"))
+    items.push({
+      group: "Actions",
+      title: "Sign out",
+      path: routePath({ view: "settings", page: "account" }),
+      issue: null,
+      icon: LogOut,
+      run: () => document.querySelector<HTMLElement>("#workspace-signout")?.click(),
+    });
+  return items;
 }
 
 export function paletteItems(
   query: string,
   data: PaletteData = { issues: [], queue: null },
+  actions: PaletteItem[] = [],
 ): PaletteItem[] {
   const text = query.trim();
   const needle = text.toLowerCase();
   const pages = VIEW_ITEMS.filter((item) => item.title.toLowerCase().includes(needle));
   const settings = settingsItems(needle);
-  if (!needle) return [...pages, ...settings];
+  const run = actions.filter((item) => item.title.toLowerCase().includes(needle));
+  if (!needle) return [...pages, ...run, ...settings];
   const issues = issueItems(needle, data.issues);
   const id = text.toUpperCase();
   const typed: PaletteItem[] =
@@ -118,10 +239,38 @@ export function paletteItems(
             title: "Open issue",
             path: routePath({ view: "issues", id }),
             issue: id,
+            code: id,
+            icon: ListTodo,
           },
         ]
       : [];
-  return [...pages, ...settings, ...typed, ...issues, ...pullItems(needle, data.queue)];
+  const work = [...typed, ...issues, ...pullItems(needle, data.queue)];
+  const named = [
+    ...VIEW_ITEMS.map((item) => item.title),
+    ...settingsPages().map((page) => page.name),
+  ];
+  return named.some((name) => name.toLowerCase().startsWith(needle))
+    ? [...pages, ...settings, ...work, ...run]
+    : [...work, ...pages, ...run, ...settings];
+}
+
+function readRecentIssues(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(RECENT_STORAGE) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch (error) {
+    journalCaught(error, "command-palette.readRecentIssues", null);
+    return [];
+  }
+}
+
+function rememberIssue(id: string): void {
+  const ids = [id, ...readRecentIssues().filter((entry) => entry !== id)];
+  try {
+    localStorage.setItem(RECENT_STORAGE, JSON.stringify(ids.slice(0, RECENT_LIMIT + 1)));
+  } catch (error) {
+    journalCaught(error, "command-palette.rememberIssue", null);
+  }
 }
 
 async function readList<T>(
@@ -142,10 +291,39 @@ async function readList<T>(
   }
 }
 
-export function shortcutLabel(): string {
+function modifier(key: string): string {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? "⌘K"
-    : "Ctrl K";
+    ? `⌘${key}`
+    : `Ctrl ${key}`;
+}
+
+export function shortcutLabel(): string {
+  return modifier("K");
+}
+
+/** Whether `/` already belongs to the page: its own filter, or the settings search. */
+function pageHasFilter(route: Route): boolean {
+  return (
+    route.view === "settings" ||
+    route.view === "workspace" ||
+    [
+      ...document.querySelectorAll<HTMLInputElement>(
+        ".ds-filter-field input, input[data-merge-search]",
+      ),
+    ].some((field) => !field.disabled && field.getClientRects().length > 0)
+  );
+}
+
+function Title({ text, needle }: { text: string; needle: string }) {
+  const at = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (at < 0) return <span className="palette-title">{text}</span>;
+  return (
+    <span className="palette-title">
+      {text.slice(0, at)}
+      <b>{text.slice(at, at + needle.length)}</b>
+      {text.slice(at + needle.length)}
+    </span>
+  );
 }
 
 export function CommandPalette({ onNavigate }: { onNavigate(path: string): void }) {
@@ -154,27 +332,61 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const navigated = useRef(false);
+  const pending = useRef<PaletteItem["run"]>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const listbox = useId();
   const [data, setData] = useState<PaletteData | null>(null);
-  const items = paletteItems(query, data ?? undefined);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [actions, setActions] = useState<PaletteItem[]>([]);
+  const { pathname } = useLocation();
+  const needle = query.trim().toLowerCase();
+  const items = [
+    ...(needle ? [] : recentItems(recent, data?.issues ?? null)),
+    ...paletteItems(query, data ?? undefined, actions),
+  ];
   const current = Math.min(active, items.length - 1);
+  const groups = [...new Set(items.map((item) => item.group))];
+
+  useEffect(() => {
+    const route = parseRoute(pathname);
+    if (route.view === "issues" && route.id !== null) rememberIssue(route.id);
+  }, [pathname]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey)) return;
+      const modified = event.metaKey || event.ctrlKey;
+      if (event.key === "/") {
+        if (
+          modified ||
+          event.altKey ||
+          event.defaultPrevented ||
+          typing(event.target) ||
+          document.querySelector('[role="dialog"], dialog[open], .issue-picker:popover-open') ||
+          pageHasFilter(parseRoute(pathname))
+        )
+          return;
+      } else if (event.key.toLowerCase() !== "k" || !modified) return;
       event.preventDefault();
       setOpen(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     if (!open) return;
     navigated.current = false;
+    pending.current = undefined;
     setQuery("");
     setActive(0);
+    const route = parseRoute(pathname);
+    const shown = route.view === "issues" ? route.id : null;
+    setRecent(
+      readRecentIssues()
+        .filter((id) => id !== shown)
+        .slice(0, RECENT_LIMIT),
+    );
+    setActions(actionItems());
     let live = true;
     void Promise.all([
       readList(ISSUES_API_PATH, parseIssueListResponse),
@@ -193,15 +405,52 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
       document.getElementById(`${listbox}-${current}`)?.scrollIntoView?.({ block: "nearest" });
   }, [open, listbox, current]);
 
-  const choose = (item: PaletteItem | undefined) => {
+  const choose = (item: PaletteItem | undefined, inLinear = false) => {
     if (!item) return;
+    if (inLinear && item.linearUrl) {
+      setOpen(false);
+      const href = safeHref(item.linearUrl);
+      if (href) window.open(href, "_blank", "noopener,noreferrer");
+      return;
+    }
     navigated.current = true;
+    pending.current = item.run;
     setOpen(false);
     onNavigate(item.path);
   };
 
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    const modified = event.metaKey || event.ctrlKey;
+    const letter = event.target === input.current || modified ? "" : event.key;
+    const step =
+      event.key === "ArrowDown" || letter === "j"
+        ? 1
+        : event.key === "ArrowUp" || letter === "k"
+          ? -1
+          : 0;
+    if (step !== 0) {
+      event.preventDefault();
+      if (items.length > 0) setActive((current + step + items.length) % items.length);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      choose(items[current], modified);
+    } else if (letter === "/") {
+      event.preventDefault();
+      input.current?.focus();
+    }
+  };
+
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(shown) => {
+        // The dialog and the new page move the focus first; an action has the last word.
+        if (!shown && pending.current) setTimeout(pending.current);
+        pending.current = undefined;
+      }}
+    >
       <Dialog.Trigger
         render={<button ref={trigger} type="button" className="ds-jump" aria-label="Jump to…" />}
       >
@@ -210,17 +459,18 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
         <kbd className="ds-key hidden sm:inline">{shortcutLabel()}</kbd>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-overlay" />
+        <Dialog.Backdrop className="palette-scrim" />
         <Dialog.Popup
           initialFocus={input}
           finalFocus={() =>
             navigated.current ? document.querySelector<HTMLElement>("#content") : trigger.current
           }
-          className="fixed left-1/2 top-[15vh] z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 flex-col overflow-hidden rounded-base border border-border bg-secondary-background text-foreground outline-none"
+          className="palette"
+          onKeyDown={onKeyDown}
         >
           <Dialog.Title className="sr-only">Jump to</Dialog.Title>
-          <div className="flex items-center gap-2 border-b border-border px-3">
-            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="palette-field">
+            <Search size={14} strokeWidth={1.6} aria-hidden="true" />
             <input
               ref={input}
               role="combobox"
@@ -232,70 +482,76 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
               placeholder="Search pages, settings, issues and pull requests…"
               autoComplete="off"
               spellCheck={false}
-              className="min-h-control w-full bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
                 setActive(0);
               }}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  const step = event.key === "ArrowDown" ? 1 : -1;
-                  if (items.length > 0) setActive((current + step + items.length) % items.length);
-                } else if (event.key === "Enter") {
-                  event.preventDefault();
-                  choose(items[current]);
-                }
-              }}
             />
+            <kbd className="ds-key" aria-hidden="true">
+              esc
+            </kbd>
           </div>
-          <ul
+          <div
             id={listbox}
             role="listbox"
             aria-label="Results"
-            className="max-h-80 overflow-y-auto py-1"
+            aria-activedescendant={current >= 0 ? `${listbox}-${current}` : undefined}
+            tabIndex={0}
+            className="palette-results"
+            data-codes={items.some((item) => item.code) || undefined}
           >
-            {items.map((item, index) => (
-              <Fragment key={`${item.group}:${item.path}`}>
-                {item.group !== items[index - 1]?.group && (
-                  <li
-                    role="presentation"
-                    className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground"
-                  >
-                    {item.group}
-                  </li>
+            {groups.map((group) => (
+              <div key={group} role="group" aria-labelledby={`${listbox}-${group}`}>
+                <div id={`${listbox}-${group}`} className="palette-group">
+                  {group}
+                </div>
+                {items.map(
+                  (item, index) =>
+                    item.group === group && (
+                      <GridRow
+                        key={`${item.path}:${item.title}`}
+                        id={`${listbox}-${index}`}
+                        role="option"
+                        aria-selected={index === current}
+                        selected={index === current}
+                        className="palette-row"
+                        onMouseMove={() => setActive(index)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => choose(item, event.metaKey || event.ctrlKey)}
+                      >
+                        <span className="palette-icon" aria-hidden="true">
+                          {item.state ? (
+                            <StatusGlyph state={item.state} glyphOnly />
+                          ) : (
+                            item.icon && <item.icon size={16} strokeWidth={1.6} />
+                          )}
+                        </span>
+                        <span className="palette-code">{item.code}</span>
+                        <Title text={item.title} needle={needle} />
+                        {item.shortcut ? (
+                          <kbd className="ds-key">{item.shortcut}</kbd>
+                        ) : (
+                          <span className="palette-detail">{item.detail}</span>
+                        )}
+                      </GridRow>
+                    ),
                 )}
-                <li
-                  id={`${listbox}-${index}`}
-                  role="option"
-                  aria-selected={index === current}
-                  className={cn(
-                    "flex cursor-pointer items-baseline gap-2 px-3 py-2 text-sm",
-                    index === current && "bg-accent",
-                  )}
-                  onMouseMove={() => setActive(index)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(item)}
-                >
-                  {item.group === "Issues" && item.issue && (
-                    <span className="shrink-0 font-mono text-xs">{item.issue}</span>
-                  )}
-                  <span className="min-w-0 truncate">{item.title}</span>
-                  {item.detail && (
-                    <span className="ml-auto shrink-0 truncate text-xs text-muted-foreground">
-                      {item.detail}
-                    </span>
-                  )}
-                </li>
-              </Fragment>
+              </div>
             ))}
-            {items.length === 0 && (
-              <li className="px-3 py-2 text-sm text-muted-foreground">
-                {data ? "No settings, issues or pull requests match." : "Searching…"}
-              </li>
-            )}
-          </ul>
+          </div>
+          {items.length === 0 && (
+            <p role="status" className="palette-empty">
+              {data ? "No pages, settings, issues or pull requests match." : "Searching…"}
+            </p>
+          )}
+          <KeyboardFooter
+            shortcuts={[
+              ["↑↓", "move"],
+              ["↵", "open"],
+              ...(items[current]?.linearUrl ? ([[modifier("↵"), "open in Linear"]] as const) : []),
+            ]}
+          />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
