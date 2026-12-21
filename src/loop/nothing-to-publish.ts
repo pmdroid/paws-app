@@ -71,7 +71,7 @@ export function* completeWithoutPullSteps(
       payload: {
         itemId,
         completed: true,
-        comment: `Closed without merging, as asked: ${item.linearIdentifier} needs no change.`,
+        comment: `Closed without merging, as asked: ${item.key} needs no change.`,
       },
       now,
     });

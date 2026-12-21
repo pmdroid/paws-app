@@ -170,7 +170,7 @@ export function startKeepalive(
           return [
             sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
             sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-            `Working on ${item.linearIdentifier}.`,
+            `Working on ${item.key}.`,
           ];
         })
           .then((allowed) => (allowed ? state.flush() : undefined))
