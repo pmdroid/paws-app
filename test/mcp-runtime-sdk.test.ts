@@ -73,7 +73,7 @@ type Structured = Record<string, unknown> & { items?: { id: string }[] };
 
 for (const [label, options] of Object.entries(MODES)) {
   describe(`official SDK client on ${label}`, () => {
-    test("lists exactly the five read-only tools", async () => {
+    test("lists exactly the read-only tools", async () => {
       const client = await connect(options);
       try {
         const { tools } = await client.listTools();

@@ -24,6 +24,7 @@ import {
   MCP_PATH,
   RUNTIME_READ_SCOPE,
   runtimeAuthInfo,
+  type AttachmentStore,
   type McpGrant,
   type RuntimeReader,
 } from "../mcp";
@@ -41,6 +42,7 @@ import { consentPage, messagePage, signInPage } from "./pages";
 import {
   newPawsToken,
   newSecret,
+  pawsTokensIn,
   pkceMatches,
   readRegisteredClient,
   sameSecret,
@@ -74,6 +76,7 @@ export interface McpEndpointOptions {
   /** The configured https origin, or null when Paws runs without workspace sign-in. */
   origin: () => string | null;
   reader: RuntimeReader;
+  files?: AttachmentStore;
   /** Key for signing dynamically registered client ids. */
   registrationKey: Buffer;
   now?: () => number;
@@ -150,7 +153,15 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const now = options.now ?? Date.now;
   const fetchMetadata = options.fetchClientMetadata ?? fetchClientMetadataDocument;
   const callTimeoutMs = options.callTimeoutMs ?? 15_000;
-  const handler = createRuntimeMcpHandler({ reader: options.reader, now: () => new Date(now()) });
+  const handler = createRuntimeMcpHandler({
+    reader: options.reader,
+    now: () => new Date(now()),
+    ...(options.files === undefined
+      ? {}
+      : {
+          attachments: { store: options.files, origin: options.origin, secretsIn: pawsTokensIn },
+        }),
+  });
   const limits: Limits = {
     authorize: createRateLimiter({ name: "mcp-authorize", limit: 60, windowMs: MINUTE_MS }, now),
     token: createRateLimiter({ name: "mcp-token", limit: 60, windowMs: MINUTE_MS }, now),

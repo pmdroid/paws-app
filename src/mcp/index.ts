@@ -19,3 +19,10 @@ export {
 export type { RuntimeServerOptions } from "./server";
 export { createLiveRuntimeReader } from "./live-reader";
 export type { LiveRuntimeReaderOptions } from "./live-reader";
+export { ATTACHMENT_DENIED_ACTION, createLiveAttachmentStore } from "./attachments";
+export type {
+  AttachmentFile,
+  AttachmentStore,
+  AttachmentWork,
+  RuntimeAttachments,
+} from "./attachments";
