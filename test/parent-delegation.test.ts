@@ -385,6 +385,44 @@ test("stopping the parent session stops its adoption so the parent can be delega
   }
 });
 
+test("a sub-issue session keeps the parent owner as its actor after the parent is stopped", async () => {
+  const fixture = await createParentFixturePg();
+  const { db, parents, orchestrator, jobs } = fixture;
+  try {
+    publish(fixture.tracker, parent);
+    await ensureLinearSession(db, {
+      sessionId: "parent-session",
+      issueId: "parent",
+      organizationId: "org",
+      creatorId: "lead",
+      now: fixture.clock.now(),
+    });
+    await orchestrator.intakeLinearTask("parent", "parent-session", "parent-task");
+    await parents.register(jobs);
+    await jobs.tick();
+    expect(fixture.started).toContain("child-a");
+    await orchestrator.onLinearEvent({
+      dedupeKey: "activity:parent-stop",
+      deliveryId: null,
+      source: "webhook",
+      action: "prompted",
+      sessionId: "parent-session",
+      issueId: "parent",
+      activityId: "parent-stop",
+      body: null,
+      signal: "stop",
+      updatedAtMs: fixture.clock.now(),
+      payload: "{}",
+    });
+    const released = (await delegatedIssues(db)).find((issue) => issue.issueId === "child-a");
+    expect(released).toMatchObject({ sessionId: "session-child-a" });
+    expect(released?.releasedAt).not.toBeNull();
+    expect(await db.run((q) => parents.actorSteps(q, "session-child-a"))).toBe("lead");
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a message on an adopted parent session is answered instead of failing intake", async () => {
   const fixture = await createParentFixturePg();
   try {

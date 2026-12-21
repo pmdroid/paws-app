@@ -1,5 +1,5 @@
 {
-  "id": "93ba5fcb-5007-43da-a7be-77559d83464e",
+  "id": "dee5c05f-f0e8-400b-8860-2d92f5a06e19",
   "prevId": "8a75cc65-4dbf-4dcd-91c9-f8302d54fd74",
   "version": "7",
   "dialect": "postgresql",
@@ -1555,6 +1555,12 @@
         "stopped_at": {
           "name": "stopped_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "migration_count": {
+          "name": "migration_count",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         }
@@ -8988,43 +8994,13 @@
           "name": "linear_issue_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "linear_identifier": {
           "name": "linear_identifier",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
           "notNull": true
-        },
-        "issue_provider": {
-          "name": "issue_provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "issue_external_id": {
-          "name": "issue_external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "issue_key": {
-          "name": "issue_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "issue_url": {
-          "name": "issue_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "title": {
           "name": "title",
@@ -9244,43 +9220,6 @@
           "method": "btree",
           "with": {}
         },
-        "work_item_active_issue_ref": {
-          "name": "work_item_active_issue_ref",
-          "columns": [
-            {
-              "expression": "issue_provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "issue_external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "work_item_session": {
-          "name": "work_item_session",
-          "columns": [
-            {
-              "expression": "session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "work_item_delegation_position": {
           "name": "work_item_delegation_position",
           "columns": [
@@ -9324,10 +9263,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "work_item_issue_ref": {
-          "name": "work_item_issue_ref",
-          "value": "(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)"
-        },
         "work_item_check_1": {
           "name": "work_item_check_1",
           "value": "state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )"
