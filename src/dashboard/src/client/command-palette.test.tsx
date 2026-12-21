@@ -255,6 +255,7 @@ test("a query shows grouped settings, issue and pull request rows, and arrows th
   expect(window.document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
     "No pages, settings, issues or pull requests match.",
   );
+  expect(window.document.querySelector('[role="dialog"] .ds-keyboard-footer')).toBeNull();
   expect(requests).toEqual(["/api/issues", "/api/merge-queue", "/api/issues", "/api/merge-queue"]);
   await act(async () => root.unmount());
 });
@@ -278,7 +279,7 @@ test("j and k move from the list, type in the field, and / returns to the field"
   await press(list, "k");
   expect(selected()).toBe(1);
   await press(list, "/");
-  expect(window.document.activeElement).toBe(input);
+  expect(window.document.activeElement === input).toBe(true);
   await act(async () => root.unmount());
 });
 
@@ -384,7 +385,7 @@ test("New work and Sign out appear when the page offers them and run after the p
   await press(input(), "Enter");
   expect(paths).toEqual(["/issues"]);
   expect(page.querySelector("details")!.hasAttribute("open")).toBe(true);
-  expect(window.document.activeElement).toBe(page.querySelector("input"));
+  expect(window.document.activeElement === page.querySelector("input")).toBe(true);
 
   await press(window, "k", true);
   await type("sign out");

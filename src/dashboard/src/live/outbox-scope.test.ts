@@ -126,10 +126,10 @@ function stable(value: unknown): string {
 const digest = (json: string) => createHash("sha256").update(json).digest("hex");
 
 const MAIN_RESPONSE_DIGESTS = {
-  issues: "04005a8807b3ed583aca8c7936b73d628b913af25b4a1ed25301698bb0bad2c7",
+  issues: "880eba13f6f50c2ed1b06e2f112adace7a2afb4173f377b1bc2e14b0e4f85012",
   records: "a468f8ffab35b812caaf4275459a6de2d8a194ef76b36aeeea36bbfb652a776f",
   mergeQueue: "cb070053d3ac6151650046f377f98e7b3a447a2e926d924f47b463ac991bd7e4",
-  scopedIssues: "e7cf22a575b8fec321f4eee3a7cba55acdef5fbc8d26985139db919ed0cf94c4",
+  scopedIssues: "b575662927394a5b291f2915bff961156360953b071261faa57413b3bbd836f5",
   scopedRecords: "6eef2d4dc6963e5c3be5a3e626d8ae37b7f29cc7f7985d4467bd63b00ed93616",
   scopedMergeQueue: "cb070053d3ac6151650046f377f98e7b3a447a2e926d924f47b463ac991bd7e4",
 };

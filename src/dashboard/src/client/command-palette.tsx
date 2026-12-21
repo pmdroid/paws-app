@@ -545,13 +545,17 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
               {data ? "No pages, settings, issues or pull requests match." : "Searching…"}
             </p>
           )}
-          <KeyboardFooter
-            shortcuts={[
-              ["↑↓", "move"],
-              ["↵", "open"],
-              ...(items[current]?.linearUrl ? ([[modifier("↵"), "open in Linear"]] as const) : []),
-            ]}
-          />
+          {items.length > 0 && (
+            <KeyboardFooter
+              shortcuts={[
+                ["↑↓", "move"],
+                ["↵", "open"],
+                ...(items[current]?.linearUrl
+                  ? ([[modifier("↵"), "open in Linear"]] as const)
+                  : []),
+              ]}
+            />
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
