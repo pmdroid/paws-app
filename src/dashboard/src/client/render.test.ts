@@ -879,9 +879,9 @@ describe("status views", () => {
     question.answerable = true;
     const html = render(model({ snapshot, route: { view: "questions", id: question.id } })).content;
     expect(html).toContain(`data-question-answer="${question.id}"`);
-    expect(html.match(/<button class="opt btn[^"]*" type="submit" name="option"/g)).toHaveLength(
-      question.options.length,
-    );
+    expect(
+      html.match(/<button class="questions-option" type="submit" name="option"/g),
+    ).toHaveLength(question.options.length);
     for (const option of question.options) expect(html).toContain(`value="${esc(option)}"`);
     expect(html).toContain("Or write an answer");
     expect(html).toContain('<textarea name="answer"');
@@ -911,9 +911,10 @@ describe("status views", () => {
     expect(html).not.toContain('name="option"');
     expect(html).not.toContain('<textarea name="answer"');
     question.options.forEach((option, index) =>
-      expect(html).toContain(`<span class="mono dim">${index + 1}</span>${esc(option)}`),
+      expect(html).toContain(
+        `<div class="questions-option"><span class="questions-number">${index + 1}</span><span>${esc(option)}</span>`,
+      ),
     );
-    expect(html).toContain('<div class="opt static');
     expect(html).toContain("Answer in the source conversation to continue.");
     expect(html).not.toContain("Answering here also posts your answer in Linear.");
   });

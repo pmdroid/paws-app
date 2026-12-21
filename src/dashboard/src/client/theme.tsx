@@ -911,7 +911,7 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "flex flex-wrap items-center gap-2 rounded-base border border-border bg-secondary-background p-3 text-sm leading-relaxed",
     );
-  if (has("empty", "decision", "settings-message"))
+  if (has("empty", "decision", "ctx", "settings-message"))
     return styled(
       "rounded-base border border-border bg-secondary-background p-4 text-sm leading-relaxed break-words",
     );
