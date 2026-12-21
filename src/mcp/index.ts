@@ -7,6 +7,7 @@ export type {
   CapacityFacts,
   FakeRuntimeReader,
   IssueDetail,
+  QuestionFacts,
   RuntimeReader,
   WorkFacts,
 } from "./reader";

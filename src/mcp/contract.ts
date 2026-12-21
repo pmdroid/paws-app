@@ -29,6 +29,7 @@ export const RUNTIME_TOOL_NAMES = [
   "get_work_events",
   "get_work_checks",
   "get_capacity",
+  "list_questions",
 ] as const;
 export type RuntimeToolName = (typeof RUNTIME_TOOL_NAMES)[number];
 
@@ -358,6 +359,33 @@ export const GetCapacityOutput = z.object({
   waiting: z.object({ slot: z.number().int(), quota: z.number().int(), runner: z.number().int() }),
 });
 export type GetCapacityResult = z.infer<typeof GetCapacityOutput>;
+
+export const QUESTION_URGENCIES = ["blocking", "normal"] as const;
+export const MAX_QUESTION_OPTIONS = 20;
+
+export const QuestionSchema = z.object({
+  id: z.string(),
+  work_id: z.string(),
+  untrusted_title: Text,
+  untrusted_body: Text,
+  untrusted_options: z.array(Text).max(MAX_QUESTION_OPTIONS),
+  urgency: z.enum(QUESTION_URGENCIES),
+  asked_at: Iso,
+  url: z.string(),
+});
+export type QuestionSummary = z.infer<typeof QuestionSchema>;
+
+export const ListQuestionsInput = z.object({
+  work_id: WorkId.optional(),
+  ...Page,
+});
+export const ListQuestionsOutput = z.object({
+  ...Envelope,
+  questions: z.array(QuestionSchema).max(RUNTIME_LIMITS.maxPageItems),
+  nextCursor: z.string().nullable(),
+  truncated: z.boolean(),
+});
+export type ListQuestionsResult = z.infer<typeof ListQuestionsOutput>;
 
 /**
  * Errors a tool returns in its result (`isError`). `not_found` also covers work outside the

@@ -16,6 +16,16 @@ export type StatusVerdictFacts = IssueDetailResponse["verdicts"][number];
 export type StatusCheckFacts = StatusVerdictFacts["checks"][number];
 export type StatusEventFacts = NonNullable<StatusItem["timeline"]>[number];
 
+export interface QuestionFacts {
+  id: string;
+  itemId: string;
+  title: string;
+  body: string;
+  options: string[];
+  urgency: "blocking" | "normal";
+  askedAt: string;
+}
+
 /** Aggregate capacity a scope's work can use. No other member's work or names appear here. */
 export interface CapacityFacts {
   observedAt: string | null;
@@ -38,10 +48,17 @@ export interface RuntimeReader {
   listWork(scope: RuntimeReadScope): Promise<{ generatedAt: string; items: WorkFacts[] }>;
   getWork(scope: RuntimeReadScope, id: string): Promise<IssueDetail | null>;
   capacity(scope: RuntimeReadScope): Promise<CapacityFacts>;
+  listQuestions(
+    scope: RuntimeReadScope,
+  ): Promise<{ generatedAt: string; questions: QuestionFacts[] }>;
 }
 
 export interface FakeRuntimeReader extends RuntimeReader {
-  calls: { method: "listWork" | "getWork" | "capacity"; scope: RuntimeReadScope; id?: string }[];
+  calls: {
+    method: "listWork" | "getWork" | "capacity" | "listQuestions";
+    scope: RuntimeReadScope;
+    id?: string;
+  }[];
 }
 
 /**
@@ -52,6 +69,7 @@ export function fakeRuntimeReader(options: {
   items?: WorkFacts[];
   details?: Record<string, Omit<IssueDetail, "issue">>;
   capacity?: CapacityFacts;
+  questions?: QuestionFacts[];
   now?: () => Date;
   repositoryOf: (item: WorkFacts) => string | null;
 }): FakeRuntimeReader {
@@ -81,6 +99,14 @@ export function fakeRuntimeReader(options: {
     async capacity(scope) {
       calls.push({ method: "capacity", scope });
       return options.capacity ?? { observedAt: null, slots: null, runners: null, accounts: [] };
+    },
+    async listQuestions(scope) {
+      calls.push({ method: "listQuestions", scope });
+      const shown = new Set(items.filter((item) => visible(scope, item)).map((item) => item.id));
+      return {
+        generatedAt: now().toISOString(),
+        questions: (options.questions ?? []).filter((question) => shown.has(question.itemId)),
+      };
     },
   };
 }

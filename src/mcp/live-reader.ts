@@ -17,7 +17,13 @@ import {
   type Steps,
 } from "../db";
 import type { RuntimeReadScope } from "./contract";
-import type { CapacityFacts, IssueDetail, RuntimeReader, WorkFacts } from "./reader";
+import type {
+  CapacityFacts,
+  IssueDetail,
+  QuestionFacts,
+  RuntimeReader,
+  WorkFacts,
+} from "./reader";
 
 type AccountState = CapacityFacts["accounts"][number]["state"];
 
@@ -148,6 +154,24 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     capacity(scope) {
       const at = now().getTime();
       return store.run((q) => capacitySteps(q, scope, at));
+    },
+
+    async listQuestions(scope) {
+      const generatedAt = now().toISOString();
+      if (scope.repositories.length === 0) return { generatedAt, questions: [] };
+      const sessionIds = await sessionsOf(scope);
+      if (sessionIds.length === 0) return { generatedAt, questions: [] };
+      const [list, bindings] = await Promise.all([
+        provider(sessionIds).questions(),
+        bindingsOf(sessionIds),
+      ]);
+      const questions: QuestionFacts[] = [];
+      for (const question of list.questions) {
+        if (!inScope(scope, bindings.get(question.itemId))) continue;
+        const { id, itemId, title, body, options, urgency, askedAt } = question;
+        questions.push({ id, itemId, title, body, options, urgency, askedAt });
+      }
+      return { generatedAt: list.generatedAt, questions };
     },
   };
 }
