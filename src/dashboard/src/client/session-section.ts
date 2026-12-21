@@ -52,8 +52,14 @@ function mirrorNote(session: StatusSessionTimeline): string {
   return "";
 }
 
-/** The item's Paws session: its questions and answers, and what the agent posted there. */
-export function sessionSection(session: StatusSessionTimeline | undefined): string {
+/**
+ * The item's Paws session: its questions and answers, and what the agent posted there. `form`
+ * false leaves out the message box, when the issue page's steer form already takes the message.
+ */
+export function sessionSection(
+  session: StatusSessionTimeline | undefined,
+  { form: withForm = true }: { form?: boolean } = {},
+): string {
   if (!session) return "";
   const { activities } = session;
   const entries: Entry[] = [
@@ -69,9 +75,10 @@ export function sessionSection(session: StatusSessionTimeline | undefined): stri
     })),
   ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
   const note = mirrorNote(session);
-  const form = session.messageItemId
-    ? sessionMessageForm(session.messageItemId, session.startFresh === true)
-    : "";
+  const form =
+    withForm && session.messageItemId
+      ? sessionMessageForm(session.messageItemId, session.startFresh === true)
+      : "";
   if (!entries.length && !note && !form) return "";
   const shown = entries.slice(-SESSION_SECTION_LIMIT);
   const hidden = entries.length - shown.length;

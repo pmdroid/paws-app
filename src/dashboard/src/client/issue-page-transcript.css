@@ -1,1 +1,275 @@
 /* Issue page: Agent transcript and the steering form. */
+
+/*
+ * The feed. The issue page and the full transcript page both draw it. Values that no token
+ * gives are the mockup's: the 20px entry gap, the 9px line offset and the 19x20 icon box.
+ */
+.issue-feed {
+  margin-top: var(--s-3);
+  min-width: 0;
+}
+.issue-feed-entry {
+  position: relative;
+  min-width: 0;
+  padding: 0 0 20px var(--s-6);
+  color: var(--g9);
+}
+.issue-feed-entry::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 20px;
+  bottom: 0;
+  border-left: 1px solid var(--g4);
+}
+.issue-feed-entry:last-child::before {
+  display: none;
+}
+.issue-feed-entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-s);
+}
+.issue-feed-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 19px;
+  height: 20px;
+  padding: 1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--g7);
+}
+.issue-feed-icon .issue-feed-fill {
+  fill: currentColor;
+}
+.issue-feed-icon .issue-feed-tick {
+  stroke: var(--g0);
+}
+.issue-feed-icon:is([data-feed-icon="agent"], [data-feed-icon="running"]) {
+  color: var(--accent);
+}
+.issue-feed-icon[data-feed-icon="pass"] {
+  color: var(--ok);
+}
+.issue-feed-icon[data-feed-icon="input"] {
+  color: var(--wait);
+}
+.issue-feed-icon[data-feed-icon="error"] {
+  color: var(--bad);
+}
+.issue-feed-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: 20px;
+}
+.issue-feed-head b {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.issue-feed-head time {
+  margin-left: var(--s-1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.issue-feed-text,
+.issue-feed-more {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-feed-more {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+}
+
+/* Folds: output, diffs and the rest of a long update. */
+.issue-feed-fold {
+  margin-top: var(--s-2);
+  border-block: 1px solid var(--g3);
+}
+.issue-feed-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--row);
+  cursor: pointer;
+  list-style: none;
+}
+.issue-feed-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.issue-feed-fold > summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 3px 4px;
+  border: solid var(--g7);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.issue-feed-fold[open] > summary::after {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+.issue-feed-fold > summary:hover {
+  background: var(--g2);
+}
+.issue-feed-fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-feed-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.issue-feed-detail {
+  margin-left: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.issue-feed-fold pre {
+  margin: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+  color: var(--g8);
+  font: var(--t-meta) / 1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-feed-diff {
+  display: block;
+}
+.issue-feed-diff[data-diff="add"] {
+  color: var(--ok-text);
+}
+.issue-feed-diff[data-diff="del"] {
+  color: var(--bad-text);
+}
+.issue-feed-cut,
+.issue-feed-meta {
+  margin: var(--s-1) 0 0;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-feed-meta {
+  margin-top: var(--s-2);
+}
+.issue-feed-cut {
+  padding: 0 var(--s-3) var(--s-2);
+  background: var(--g1);
+}
+.issue-feed-cut a {
+  color: var(--accent);
+}
+
+/* The steer form above the transcript. */
+.issue-steer {
+  margin-bottom: 20px;
+}
+.issue-steer-prompt {
+  display: block;
+  color: var(--g9);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-steer-reason {
+  margin: var(--s-1) 0 var(--s-2);
+  color: var(--g8);
+}
+.issue-steer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  padding: var(--s-2);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-m);
+  background: var(--g0);
+}
+.issue-steer-box:focus-within {
+  border-color: var(--accent);
+}
+.issue-steer-box textarea {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s-1);
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-steer-box textarea::placeholder {
+  color: var(--g7);
+}
+.issue-steer-send {
+  height: var(--control);
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: var(--accent);
+  color: #fff;
+  font: 500 var(--t-body) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.issue-steer-send:hover {
+  background: var(--accent-hover);
+}
+.issue-steer-send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.issue-steer-send:disabled {
+  background: var(--g2);
+  color: var(--g7);
+  cursor: default;
+}
+.issue-steer-notice {
+  display: block;
+  margin-top: var(--s-1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-steer-notice:empty {
+  display: none;
+}
+
+@media (max-width: 850px) {
+  .issue-feed-entry {
+    padding-left: 26px;
+  }
+  .issue-feed-head,
+  .issue-feed-fold > summary {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 540px) {
+  .issue-steer-box {
+    flex-wrap: wrap;
+  }
+  .issue-steer-box textarea {
+    flex-basis: 100%;
+  }
+  .issue-steer-send {
+    margin-left: auto;
+  }
+}

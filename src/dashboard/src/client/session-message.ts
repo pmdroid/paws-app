@@ -11,6 +11,8 @@ export function setSessionMessageDraft(itemId: string, message: string | null): 
 }
 
 export const sessionMessageSending = (itemId: string): boolean => sending.has(itemId);
+export const sessionMessageDraft = (itemId: string): string => drafts.get(itemId) ?? "";
+export const sessionMessageStatus = (itemId: string): string => statuses.get(itemId) ?? "";
 
 /** The status line, and whether the message is still on its way. */
 export function setSessionMessageStatus(itemId: string, message: string, busy: boolean): void {

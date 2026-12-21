@@ -3,7 +3,12 @@ import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { TranscriptEntry } from "../contract";
-import { entryKind, parseTranscript, TranscriptSessions, transcriptRunId } from "./transcript";
+import {
+  parseTranscript,
+  transcriptFeedKind,
+  TranscriptSessions,
+  transcriptRunId,
+} from "./transcript";
 
 test("the transcript page reads its run from the engine path", () => {
   expect(transcriptRunId("/dashboard/runs/run_01-abc/transcript")).toBe("run_01-abc");
@@ -21,7 +26,7 @@ test("the transcript page accepts only well-formed entries", () => {
   expect(parseTranscript({ entries: [entry] })).toBeNull();
 });
 
-test("each transcript line kind renders its label in the decided color", async () => {
+test("each transcript line is a feed entry with the issue page's icon, title and fold", async () => {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/runs/run_1/transcript" });
   const names = ["window", "document", "navigator", "Node", "Element", "HTMLElement", "Event"];
   const saved = names.map((name) => [name, (globalThis as Record<string, unknown>)[name]] as const);
@@ -56,22 +61,31 @@ test("each transcript line kind renders its label in the decided color", async (
         }),
       ),
     );
-    const labels = [...container.querySelectorAll("[data-kind]")].map((label) => [
-      label.textContent,
-      label.className.split(" ").find((name) => name.startsWith("text-")),
+    const icons = [...container.querySelectorAll("[data-feed-icon]")].map((icon) =>
+      icon.getAttribute("data-feed-icon"),
+    );
+    expect(icons).toEqual([
+      "agent",
+      "pass",
+      "note",
+      "running",
+      "error",
+      "terminal",
+      "agent",
+      "terminal",
+      "input",
     ]);
-    expect(labels).toEqual([
-      ["agent", "text-state-running"],
-      ["result", "text-state-ok"],
-      ["handoff", "text-state-recovering"],
-      ["turn", "text-state-verifying"],
-      ["error", "text-state-failed"],
-      ["tool", "text-muted-foreground"],
-      ["thought", "text-muted-foreground"],
-      ["action", "text-muted-foreground"],
-      ["question", "text-muted-foreground"],
-    ]);
-    expect(entryKind(line("system", "Agent turn ended: cancelled")).label).toBe("turn");
+    const entries = [...container.querySelectorAll("article.issue-feed-entry")];
+    expect(entries).toHaveLength(9);
+    expect(entries[0]!.querySelector("b")?.textContent).toBe("Agent");
+    expect(entries[0]!.querySelector("p.issue-feed-text")?.textContent).toBe(
+      "I'll fix the renewal window.",
+    );
+    expect(entries[5]!.querySelector("b")?.textContent).toBe("Read · completed");
+    expect(container.querySelector(".issue-feed")?.getAttribute("role")).toBe("log");
+    expect(transcriptFeedKind(line("system", "Agent turn ended: cancelled")).icon).toBe("running");
+    const diff = transcriptFeedKind(line("tool", "Edit\n@@ -1 +1 @@\n-a\n+b"));
+    expect(diff).toMatchObject({ icon: "edit", rest: "Diff preview", diff: true });
     await act(async () => root.unmount());
   } finally {
     for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;

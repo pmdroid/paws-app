@@ -7,6 +7,7 @@ import { initializeAppearance } from "./appearance";
 import { ansiToHtml } from "./ansi";
 import { Button } from "./ui/button";
 import { cn } from "./ui/utils";
+import { feedIcon, feedKind, type FeedKind } from "./issue-feed";
 import { dashboardPath } from "../../../dashboard-links";
 
 const POLL_MS = 3000;
@@ -16,31 +17,6 @@ type Load =
   | { state: "loading" }
   | { state: "ready"; entries: TranscriptEntry[] }
   | { state: "failed"; message: string; entries: TranscriptEntry[] | null };
-
-const KIND_LABEL: Partial<Record<StatusActivity["kind"], string>> = {
-  system: "agent",
-  ok: "result",
-  err: "error",
-  elicitation: "question",
-  prompt: "handoff",
-};
-
-const KIND_COLOR: Partial<Record<string, string>> = {
-  agent: "text-state-running",
-  result: "text-state-ok",
-  handoff: "text-state-recovering",
-  turn: "text-state-verifying",
-  error: "text-state-failed",
-};
-
-/** The short label and color class of a transcript line. */
-export function entryKind(entry: StatusActivity): { label: string; color: string } {
-  const label =
-    entry.kind === "system" && entry.text.startsWith("Agent turn ended")
-      ? "turn"
-      : (KIND_LABEL[entry.kind] ?? entry.kind);
-  return { label, color: KIND_COLOR[label] ?? "text-muted-foreground" };
-}
 
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -115,40 +91,57 @@ function scrollToBottom(smooth: boolean): void {
   });
 }
 
+const DIFF = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
+
+/** How a transcript line reads in the feed. Here agent messages arrive as `system` lines. */
+export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: boolean } {
+  const turn = entry.kind === "system" && entry.text.startsWith("Agent turn ended");
+  const kind = turn
+    ? { icon: "running" as const, title: null, rest: "Details" }
+    : feedKind(entry.kind, true);
+  const diff = DIFF.test(entry.text);
+  return {
+    ...kind,
+    icon: diff ? "edit" : kind.icon,
+    rest: diff ? "Diff preview" : kind.rest,
+    diff,
+  };
+}
+
 function Entry({ entry }: { entry: StatusActivity }) {
-  const code = entry.kind === "tool" || entry.kind === "err";
+  const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
-  const title = code && split > 0 ? entry.text.slice(0, split) : code ? entry.text : null;
-  const body = title === null ? entry.text : entry.text.slice(title.length + 1);
-  const kind = entryKind(entry);
+  const title = kind.title === null ? (split < 0 ? entry.text : entry.text.slice(0, split)) : null;
+  const body = title === null ? entry.text : split < 0 ? "" : entry.text.slice(split + 1);
+  const count = body ? body.split("\n").length : 0;
   return (
-    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-1.5 font-mono text-[13px] leading-relaxed sm:grid-cols-[auto_4.5rem_minmax(0,1fr)] sm:px-4">
-      <time dateTime={entry.at} className="tabular-nums text-muted-foreground">
-        {Number.isNaN(Date.parse(entry.at)) ? "" : time.format(new Date(entry.at))}
-      </time>
-      <span data-kind={kind.label} className={cn("truncate", kind.color)}>
-        {kind.label}
-      </span>
-      <div className="col-span-full flex min-w-0 flex-col gap-1 sm:col-span-1">
-        {title !== null && (
-          <div
-            className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
-            dangerouslySetInnerHTML={{ __html: ansiToHtml(title) }}
-          />
+    <article className="issue-feed-entry" data-feed-kind={entry.kind} tabIndex={-1}>
+      <span dangerouslySetInnerHTML={{ __html: feedIcon(kind.icon) }} />
+      <div className="issue-feed-head">
+        {title === null ? (
+          <b>{kind.title}</b>
+        ) : (
+          <b dangerouslySetInnerHTML={{ __html: ansiToHtml(title) }} />
         )}
-        {body && (
-          <div
-            className={cn(
-              "min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
-              code
-                ? "rounded-md border border-border bg-background p-2 text-muted-foreground"
-                : "max-w-[96ch]",
-            )}
-            dangerouslySetInnerHTML={{ __html: ansiToHtml(body) }}
-          />
-        )}
+        <time dateTime={entry.at}>
+          {Number.isNaN(Date.parse(entry.at)) ? "" : time.format(new Date(entry.at))}
+        </time>
       </div>
-    </li>
+      {body && title === null && (
+        <p className="issue-feed-text" dangerouslySetInnerHTML={{ __html: ansiToHtml(body) }} />
+      )}
+      {body && title !== null && (
+        <details className="issue-feed-fold" open={kind.diff || undefined}>
+          <summary>
+            <span className="issue-feed-label">{kind.rest}</span>
+            <small className="issue-feed-detail">
+              {count} {count === 1 ? "line" : "lines"}
+            </small>
+          </summary>
+          <pre dangerouslySetInnerHTML={{ __html: ansiToHtml(body) }} />
+        </details>
+      )}
+    </article>
   );
 }
 
@@ -160,15 +153,15 @@ function Session({ session, latest }: { session: TranscriptSession; latest: bool
         Session {session.session}
         {Number.isNaN(Date.parse(at)) ? "" : `, started ${startTime.format(new Date(at))}`}
       </h2>
-      <ol
+      <div
         role={latest ? "log" : undefined}
         aria-label={latest ? "Agent transcript" : `Session ${session.session} transcript`}
-        className="m-0 list-none rounded-md border border-border bg-card py-2"
+        className="issue-feed"
       >
         {session.entries.map((entry, index) => (
           <Entry key={index} entry={entry} />
         ))}
-      </ol>
+      </div>
     </section>
   );
 }
@@ -306,7 +299,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-background">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-2 px-3 py-3 sm:px-4">
+        <div className="mx-auto flex w-full max-w-[820px] flex-col gap-2 px-3 py-3 sm:px-4">
           <h1 className="text-base font-heading tracking-tight">Agent transcript</h1>
           {runId && (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -332,7 +325,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
           )}
         </div>
       </header>
-      <main className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-3 pb-20 pt-3 sm:px-4 sm:pt-4">
+      <main className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-3 pb-20 pt-3 sm:px-4 sm:pt-4">
         {!runId && (
           <Notice>This link does not name a run. Open the transcript from a run in Paws.</Notice>
         )}

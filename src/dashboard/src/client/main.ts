@@ -75,7 +75,11 @@ import {
   submitLinkAsk,
 } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
-import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
+import {
+  rememberSessionMessageDraft,
+  steerShortcut,
+  submitSessionMessage,
+} from "./session-message-submit";
 import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
@@ -183,6 +187,7 @@ document.addEventListener("input", (event) => {
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
+  if (steerShortcut(event)) return;
   if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""))
