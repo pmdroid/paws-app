@@ -34,7 +34,7 @@ export async function requestTaskClarification(
   body: string,
 ): Promise<false> {
   const sessionId = activitySession(item);
-  if (!sessionId) throw new Error("Task clarification requires a Linear session");
+  if (!sessionId) throw new Error("Task clarification requires a session");
   const now = state.now;
   await state.store.transaction((q) =>
     requestTaskClarificationSteps(q, item, runId, sessionId, body, now),
@@ -105,7 +105,7 @@ export async function proposePlan(
     return;
   }
   const sessionId = activitySession(item);
-  if (!sessionId) throw new Error("A plan proposal requires a Linear session");
+  if (!sessionId) throw new Error("A plan proposal requires a session");
   // Work with no Linear issue keeps its steps in Paws, so its plan has no parent issue.
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));

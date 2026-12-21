@@ -310,7 +310,7 @@ export function questionEffects(
         q,
         item,
         "review",
-        `Stopped after the fix rounds were spent, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+        `Stopped after the fix rounds were spent, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
         input.now,
         { stoppedByAnswer: true },
       );
@@ -328,7 +328,7 @@ export function questionEffects(
         q,
         item,
         "review",
-        `Stopped, as asked in Linear, instead of building on someone else's commits. Paws doesn't force-push over them: reset \`${item.branchName || worktreeBranch(item)}\` to ${head ? `\`${head.slice(0, 12)}\`` : "Paws's last head"} on GitHub, then restart the task.`,
+        `Stopped, as asked, instead of building on someone else's commits. Paws doesn't force-push over them: reset \`${item.branchName || worktreeBranch(item)}\` to ${head ? `\`${head.slice(0, 12)}\`` : "Paws's last head"} on GitHub, then restart the task.`,
         input.now,
         { stoppedByAnswer: true },
       );
@@ -399,7 +399,7 @@ export function questionEffects(
       q,
       item,
       question.reason === SLOW_CI_REASON ? "merge" : "cap:time",
-      `${question.reason === SLOW_CI_REASON ? "Stopped while GitHub CI was pending" : "Stopped at the time limit"}, as asked in Linear. The ${item.acceptedHead === null ? "work" : "accepted work"} is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+      `${question.reason === SLOW_CI_REASON ? "Stopped while GitHub CI was pending" : "Stopped at the time limit"}, as asked. The ${item.acceptedHead === null ? "work" : "accepted work"} is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
       input.now,
       { stoppedByAnswer: true },
     );
@@ -569,7 +569,7 @@ export function questionEffects(
       q,
       item,
       "run_error",
-      `Stopped after ${cause}, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+      `Stopped after ${cause}, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
       input.now,
       { stoppedByAnswer: true },
     );
@@ -648,7 +648,7 @@ export function questionEffects(
             q,
             item,
             "reverify",
-            `Stopped because the reviewer model matched the implementation model, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+            `Stopped because the reviewer model matched the implementation model, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
             input.now,
             { stoppedByAnswer: true },
           );

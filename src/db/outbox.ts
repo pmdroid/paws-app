@@ -1150,7 +1150,7 @@ function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   return question && !(yield* linearQuestionMirrorSteps(q));
 }
 
-export const NO_LINEAR_SESSION = "This work has no Linear agent session.";
+export const NO_LINEAR_SESSION = "This work has no source to post to.";
 
 /**
  * A Linear row for work with no source: the item has no Linear issue and no Linear session, so the

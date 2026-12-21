@@ -168,11 +168,11 @@ const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "Linear changes are still syncing",
-  snapshot: "reading its dependencies from Linear",
+  reconciling: "issue changes are still syncing",
+  snapshot: "reading its dependencies",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
-  workspace: "no Linear workspace",
+  workspace: "its workspace is not ready",
   overlap: "waiting for other work that changes the same files to merge",
   paused: "new starts in its repository are paused",
 };

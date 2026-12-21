@@ -953,7 +953,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === FINDING_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     const home = secrets.agentSettings?.home;
     return (await handleFindingSettingsRequest(request, {
       store,
@@ -975,7 +975,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === CLOSEOUT_SUMMARY_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return (await handleCloseoutSummaryRequest(request, {
       store,
       workspaceId,
@@ -1024,7 +1024,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     );
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return secrets.probeCollection(request, {
       csrfToken,
       workspaceId,
@@ -1179,7 +1179,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   ) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return (await handleRunnerPackagesSettingsRequest(request, {
       store,
       workspaceId,

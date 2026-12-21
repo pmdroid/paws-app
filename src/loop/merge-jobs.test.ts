@@ -1005,7 +1005,7 @@ describe("slow CI question", () => {
     expect((await listOutbox(db)).at(-1)?.payload).toMatchObject({
       kind: "error",
       body: expect.stringMatching(
-        /^Stopped while GitHub CI was pending, as asked in Linear\. The accepted work is on branch `.+`\.$/,
+        /^Stopped while GitHub CI was pending, as asked\. The accepted work is on branch `.+`\.$/,
       ),
     });
     expect((await listJobs(db)).some((job) => job.status === "pending")).toBe(false);
