@@ -56,7 +56,6 @@ export {
   findOpenQuestionSteps,
   getQuestion,
   getQuestionSteps,
-  itemQuestionsSteps,
   openQuestionSteps,
   questionReplyConsumedSteps,
   type QuestionKind,
@@ -100,14 +99,6 @@ export {
   type VisualReviewShown,
   type VisualReviewOutcome,
 } from "./visual-review";
-export {
-  handleSessionTimeline,
-  SESSION_TIMELINE_PATH,
-  type SessionTimeline,
-  type SessionTimelineActivity,
-  type SessionTimelineOptions,
-  type SessionTimelineQuestion,
-} from "./session-route";
 export {
   handleNeedsInput,
   NEEDS_INPUT_PATH,
