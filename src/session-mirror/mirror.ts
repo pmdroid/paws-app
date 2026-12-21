@@ -406,14 +406,17 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         now(),
       ),
     );
-    if (added.length > 0 && works && !stopped) void inbound.wake();
+    if (added.length > 0 && works && !stopped)
+      inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
     return added.length;
   }
 
   function schedule(delayMs: number) {
     if (stopped) return;
     timer = setTimeout(() => {
-      void Promise.all([outbound.wake(), inbound.wake()]).finally(() => schedule(delayMs));
+      Promise.all([outbound.wake(), inbound.wake()])
+        .catch((error: unknown) => journalCaught(error, "sessionMirror.poll", null))
+        .finally(() => schedule(delayMs));
     }, delayMs);
     timer.unref?.();
   }
@@ -435,10 +438,16 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       stopped = false;
       await sync();
       if (!works || instances.size === 0) return;
-      unsubscribe = onSessionMirrorEvent(() => void outbound.wake());
+      unsubscribe = onSessionMirrorEvent(() => {
+        outbound
+          .wake()
+          .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+      });
       schedule(options.pollMs ?? DEFAULT_POLL_MS);
-      void outbound.wake();
-      void inbound.wake();
+      outbound
+        .wake()
+        .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+      inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
     },
     async stop() {
       stopped = true;
