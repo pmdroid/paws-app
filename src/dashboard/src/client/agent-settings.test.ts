@@ -48,9 +48,11 @@ function view(data: AgentSettings | null = settings()) {
 }
 
 describe("agent settings", () => {
-  test("a member who is refused the agent settings sees nothing", () => {
+  test("a member who is refused the agent settings is told who can open them", () => {
     setSettingsAdmin(false);
-    expect(renderAgentSettings({ ...view(null), denied: true })).toBe("");
+    const denied = renderAgentSettings({ ...view(null), denied: true });
+    expect(denied).toContain("Only workspace admins can view and change agent settings.");
+    expect(denied).not.toMatch(/<(form|input|select|button)/);
     expect(renderAgentSettings(view())).not.toContain("When work moves to another agent");
     expect(renderAgentSettings(view())).not.toContain("Allowed agents and models");
   });
@@ -108,15 +110,16 @@ describe("agent settings", () => {
     expect(html).not.toContain("Project overrides");
     expect(html).not.toContain("Use global default");
     expect(html).not.toContain('id="settings-repo"');
-    expect(html).toContain('class="settings-roles"');
     expect(html).not.toContain("Where model choices come from");
     expect(html).not.toContain("Test connection");
     expect(html).not.toContain("API key");
-    expect(html).toContain("claude · opus · medium");
-    expect(html).toContain("codex · gpt-5.4 · Agent default effort");
-    expect(html).toContain("Set by <code>FIXTURE_IMPLEMENTER_*</code> on the Paws host.");
-    expect(html).toContain("Set by <code>FIXTURE_REVIEWER_*</code> on the Paws host.");
-    expect(html).toContain("A repository's <code>.agents/paws.yaml</code> can override it.");
+    expect(html).toContain('type="text" readonly value="Claude Code · opus · medium effort"');
+    expect(html).toContain('type="text" readonly value="Codex · GPT 5.4 · Agent default effort"');
+    expect(html).toContain("Set <code>FIXTURE_IMPLEMENTER_*</code> on the Paws host to change it.");
+    expect(html).toContain("Set <code>FIXTURE_REVIEWER_*</code> on the Paws host to change it.");
+    expect(html).toContain(
+      "Used by every issue unless a repository&#x27;s .agents/paws.yaml chooses",
+    );
     expect(html).not.toMatch(/(?:id|name)="defaults-(implementer|reviewer)-/);
     expect(html).not.toContain("Also switch runs that are waiting");
   });
@@ -124,10 +127,10 @@ describe("agent settings", () => {
   test("reviewer fallback and helper render read-only with the variables that set them", () => {
     const unset = renderAgentSettings(view());
     expect(unset).toContain(
-      '<div class="row" data-default="reviewerFallback"><div><h3>Reviewer fallback</h3><p>None</p>',
+      '<input id="default-reviewerFallback" type="text" readonly value="None"',
     );
     expect(unset).toContain(
-      '<div class="row" data-default="helper"><div><h3>Helper</h3><p>Same as implementer</p>',
+      '<input id="default-helper" type="text" readonly value="Same as implementer"',
     );
     expect(unset).toContain(
       "Set <code>PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT</code> on the Paws host to choose one.",
@@ -148,8 +151,12 @@ describe("agent settings", () => {
       source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
     };
     const set = renderAgentSettings(view(data));
-    expect(set).toContain("<h3>Reviewer fallback</h3><p>Claude Code · Sonnet · High effort</p>");
-    expect(set).toContain("<h3>Helper</h3><p>Codex · GPT 5.4 · Agent default effort</p>");
+    expect(set).toContain(
+      'id="default-reviewerFallback" type="text" readonly value="Claude Code · Sonnet · High effort"',
+    );
+    expect(set).toContain(
+      'id="default-helper" type="text" readonly value="Codex · GPT 5.4 · Agent default effort"',
+    );
     expect(set).toContain("Set by <code>PAWS_DEFAULT_REVIEWER_FALLBACK_*</code> on the Paws host.");
     expect(set).toContain("Set by <code>PAWS_DEFAULT_HELPER_*</code> on the Paws host.");
     expect(set).not.toContain('id="defaults-');
@@ -219,7 +226,7 @@ describe("agent settings", () => {
       'id="preset-0-implementer-model" name="preset-0-implementer-model" aria-describedby="preset-0-implementer-model-hint"',
     );
     expect(long).toMatch(
-      /<div class="settings-field"><label for="preset-0-implementer-model">Model<\/label><select[^]*?<\/select><small class="sub" id="preset-0-implementer-model-hint">1M context uses more of your Claude usage\.<\/small><\/div>/,
+      /<label for="preset-0-implementer-model">Model<\/label><select[^]*?<\/select><small class="ds-hint" id="preset-0-implementer-model-hint">1M context uses more of your Claude usage\.<\/small>/,
     );
     expect(withLongContext(null)).not.toContain(hint);
   });
@@ -246,16 +253,14 @@ describe("agent settings", () => {
       'Couldn\'t load model choices.</span><button class="btn" type="button" data-settings="models">Retry</button>',
     );
     expect(renderAgentSettings({ ...view(), busy: "Saving agent settings…" })).toContain(
-      'class="settings-fields" disabled',
+      'class="settings-agents" disabled',
     );
-    expect(renderAgentSettings({ ...view(), saved: true })).toContain("Agent settings saved");
     const warned = renderAgentSettings({
       ...view(),
       saved: true,
       warnings: ["No active runner has codex signed in and ready to review: <box>."],
     });
-    expect(warned).toContain("Agent settings saved");
-    expect(warned).toContain("ready to review: &lt;box&gt;.");
+    expect(warned).toContain("ready to review: &lt;box&gt;. Closeout");
   });
 
   test("requests use the selected engine and protect mutations with CSRF", async () => {
@@ -405,14 +410,15 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
       return Response.json(data);
     }) as typeof fetch;
     const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    win.document.body.innerHTML = '<div id="page-chrome"></div>';
+    const bar = () => document.querySelector("#agent-feedback");
     const root = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(root as never);
     createAgentSettings(() => {}).mount(root, "http://localhost:8787");
     await settle();
-    root.remove();
     expect(root.querySelector('[name="failoverContext"]')).toBeNull();
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Opus");
-    expect(root.querySelector('[data-preset-row="0"] strong')?.textContent).toBe("Opus");
+    expect(root.querySelector('[data-preset-row="0"] h3')?.textContent).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"]')?.textContent).toContain(
       "Implementer: Claude Code · Sonnet · High effort",
     );
@@ -439,6 +445,9 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
         .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
     submit();
     await settle();
+    expect(bar()?.querySelector('[role="status"]')?.textContent).toBe(
+      "Agent settings saved. New work will use these profiles.",
+    );
     expect(body).not.toHaveProperty("failoverContext");
     expect(body?.presets).toEqual({
       Opus: data.presets.Opus,
@@ -460,7 +469,13 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     );
     expect(alert?.previousElementSibling?.querySelector("#preset-0-reviewer-agent")).not.toBeNull();
     expect(opened()).toContain("preset-0-editor");
-    expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    const requests = methods.length;
+    submit();
+    expect(methods).toHaveLength(requests);
+    expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Agent settings were not saved. Fix the marked preset.",
+    );
+    expect(document.activeElement).toBe(root.querySelector("#preset-0-error"));
     const back = root.querySelector<HTMLSelectElement>("#preset-0-reviewer-agent")!;
     back.value = "codex";
     back.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
@@ -475,12 +490,15 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     error = JSON.stringify([{ path: ["presets", "opus"], message: "Invalid key in record" }]);
     submit();
     await settle();
-    expect(root.querySelector('[data-preset-row="0"] [role="alert"]')?.textContent).toBe(error);
+    expect(root.querySelector('[data-preset-row="0"] [role="alert"]')?.textContent).toBe(
+      "Use 1 to 40 letters, digits, spaces, dots, underscores or hyphens.",
+    );
+    expect(bar()?.textContent).toBe("Agent settings were not saved. Fix the marked preset.");
     expect(methods).not.toContain("DELETE");
   });
 });
 
-test("a rejected save keeps the draft and focuses the server's error", async () => {
+test("a rejected save keeps the draft and shows the server's error in the save bar", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
     const data = withPreset(
@@ -503,6 +521,7 @@ test("a rejected save keeps the draft and focuses the server's error", async () 
       });
       return Response.json({ error: refusal }, { status: 400 });
     }) as typeof fetch;
+    win.document.body.innerHTML = '<div id="page-chrome"></div>';
     const root = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(root as never);
     let completed = Promise.withResolvers<void>();
@@ -522,9 +541,7 @@ test("a rejected save keeps the draft and focuses the server's error", async () 
       expect(loads).toBe(1);
       expect(saves).toBe(1);
       expect(field().value).toBe("another-model");
-      const error = root.querySelector('#settings-feedback [role="alert"]');
-      expect(error?.textContent).toBe(refusal);
-      expect(document.activeElement).toBe(error);
+      expect(document.querySelector('#agent-feedback [role="alert"]')?.textContent).toBe(refusal);
     } finally {
       controller.mount(root, null);
     }
@@ -563,7 +580,7 @@ test("a save never sends the environment's reviewer fallback or helper", async (
     try {
       controller.mount(root, "http://localhost:8787");
       await completed.promise;
-      expect(root.querySelector('[data-default="helper"]')?.textContent).toContain(
+      expect(root.querySelector<HTMLInputElement>("#default-helper")?.value).toContain(
         "Codex · GPT 5.4",
       );
       completed = Promise.withResolvers<void>();
@@ -574,7 +591,7 @@ test("a save never sends the environment's reviewer fallback or helper", async (
       expect(submitted?.defaults).toEqual({});
       expect(submitted).not.toHaveProperty("applyToWaiting");
       expect(saves).toBe(1);
-      expect(root.querySelector('[data-default="reviewerFallback"]')?.textContent).toContain(
+      expect(root.querySelector<HTMLInputElement>("#default-reviewerFallback")?.value).toContain(
         "Claude Code · Sonnet",
       );
     } finally {
@@ -597,8 +614,9 @@ test("an environment-set reviewer model shows as text with its variable while pr
     model: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_MODEL" },
   };
   const html = renderAgentSettings(view(data));
+  expect(html).toContain('id="default-reviewer" type="text" readonly value="Codex · GPT 5.4 ·');
   expect(html).toContain(
-    '<div class="mt-2" data-env-source="model"><dt class="text-sm text-muted-foreground">Model</dt><dd class="m-0 text-sm">gpt-5.4<p class="ds-hint">Set by <code>PAWS_DEFAULT_REVIEWER_MODEL</code>. Change it in the service environment.</p></dd></div>',
+    'Set by <code data-env-source="model">PAWS_DEFAULT_REVIEWER_MODEL</code> on the Paws host.',
   );
   expect(html.match(/data-env-source=/g)).toHaveLength(1);
   expect(html).not.toMatch(/(?:id|name)="defaults-(implementer|reviewer)-/);
@@ -621,6 +639,7 @@ test("a 409 on save shows the API's message and reloads the settings", async () 
       };
       return Response.json({ error: message }, { status: 409 });
     }) as typeof fetch;
+    win.document.body.innerHTML = '<div id="page-chrome"></div>';
     const root = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(root as never);
     let completed = Promise.withResolvers<void>();
@@ -634,10 +653,58 @@ test("a 409 on save shows the API's message and reloads the settings", async () 
         .dispatchEvent(new win.Event("submit", { bubbles: true }) as never);
       await completed.promise;
       expect(methods).toEqual(["GET", "PUT", "GET"]);
-      expect(root.querySelector('#settings-feedback [role="alert"]')?.textContent).toBe(message);
+      expect(document.querySelector('#agent-feedback [role="alert"]')?.textContent).toBe(message);
       expect(root.querySelector('[data-env-source="model"]')?.textContent).toContain(
         "PAWS_DEFAULT_REVIEWER_MODEL",
       );
+    } finally {
+      controller.mount(root, null);
+    }
+  });
+});
+
+test("Discard reloads the saved presets, drops typed edits and leaves no bar on the next page", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const { dropStaleSaveBar } = await import("./settings-save-bar");
+    const data = withPreset({ agent: "claude", model: null }, { agent: "codex", model: "gpt-5.4" });
+    globalThis.fetch = (async (url) =>
+      Response.json(
+        String(url).endsWith("/models") ? { catalogs: view().catalogs } : data,
+      )) as typeof fetch;
+    win.document.body.innerHTML = '<div id="page-chrome"></div>';
+    const root = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(root as never);
+    let completed = Promise.withResolvers<void>();
+    const controller = createAgentSettings(() => completed.resolve());
+    const name = () => root.querySelector<HTMLInputElement>("#preset-0-name")!;
+    const reset = () =>
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("reset", { bubbles: true, cancelable: true }) as never);
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await completed.promise;
+      expect(document.querySelector("#agent-save")?.getAttribute("form")).toBe(
+        "agent-settings-form",
+      );
+      name().value = "Typed";
+      name().dispatchEvent(new win.Event("input", { bubbles: true }) as never);
+      root.querySelector<HTMLButtonElement>("#add-preset")!.click();
+      expect(name().value).toBe("Typed");
+      expect(root.querySelectorAll("[data-preset-row]")).toHaveLength(2);
+      completed = Promise.withResolvers<void>();
+      reset();
+      await completed.promise;
+      expect(name().value).toBe("Preset");
+      expect(root.querySelectorAll("[data-preset-row]")).toHaveLength(1);
+
+      completed = Promise.withResolvers<void>();
+      reset();
+      root.remove();
+      dropStaleSaveBar();
+      await completed.promise;
+      expect(document.querySelector("#agent-save")).toBeNull();
     } finally {
       controller.mount(root, null);
     }

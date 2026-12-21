@@ -175,6 +175,54 @@
   font-size: var(--t-body);
 }
 
+/* Agents: defaults the Paws host sets, and one fold row per preset. */
+.settings-agents {
+  display: block;
+}
+.settings-agents input[readonly] {
+  background: var(--g1);
+  color: var(--g8);
+  text-overflow: ellipsis;
+}
+.settings-agents .ds-fold summary {
+  align-items: start;
+  padding-block: 10px;
+}
+.settings-agents .ds-fold-value {
+  max-width: none;
+  line-height: 20px;
+  white-space: pre-line;
+}
+.settings-agents-profile {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+}
+.settings-agents-profile > label {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.settings-agents-profile > .ds-hint {
+  grid-column: 2;
+  margin-top: 0;
+}
+.settings-agents-error {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
+.settings-agents-warning .ds-status {
+  align-items: flex-start;
+  line-height: 18px;
+}
+.settings-agents-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 @media (max-width: 767px) {
   .settings-page > main {
     padding-inline: var(--s-4);

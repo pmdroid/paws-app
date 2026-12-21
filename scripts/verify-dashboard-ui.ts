@@ -2568,7 +2568,7 @@ async function verifyDashboard() {
     await expect(admin.locator("#preset-0-name")).toHaveValue("Opus");
     await expect(admin.locator("#preset-1-name")).toHaveValue("Codex");
     if (width === 1440) {
-      await expect(admin.getByText("Edit implementer", { exact: true })).toBeInViewport();
+      await expect(admin.getByLabel("Implementer", { exact: true }).first()).toBeInViewport();
       await expect(admin.getByRole("button", { name: "Add preset", exact: true })).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-agents-summary-${width}.png`) });
@@ -2608,7 +2608,7 @@ async function verifyDashboard() {
       expect(body).not.toHaveProperty("opencode");
       await route.fulfill({ json: body });
     });
-    await admin.getByRole("button", { name: "Save settings", exact: true }).click();
+    await admin.locator("#agent-save").click();
     await expect(
       admin.getByText("Agent settings saved. New work will use these profiles."),
     ).toBeVisible();

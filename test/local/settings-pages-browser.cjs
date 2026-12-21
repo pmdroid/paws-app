@@ -85,7 +85,7 @@ const errors = [];
   try {
     const { page, context } = await account("owner");
     await settings(page, "Agents");
-    await page.getByRole("button", { name: "Save settings", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Agent settings saved. New work will use these profiles.").waitFor();
     await settings(page, "Integrations");
     const github = page.locator("#workspace-github-integration");
