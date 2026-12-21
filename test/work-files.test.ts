@@ -359,6 +359,24 @@ describe("files route", () => {
     expect(picture!.headers.get("content-disposition")).toContain('filename="notes.txt.png"');
   });
 
+  test("files sent together keep the order they were attached in", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const files = Array.from({ length: 6 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      bytes: text(`note ${index}`),
+    }));
+    const response = await handleWorkFilesRequest(upload(itemId, files), {
+      store: db,
+      storage,
+      principal: ADA,
+      now: () => 5_000,
+    });
+    expect(response!.status).toBe(201);
+    const stored = await listWorkItemFiles(db, itemId, "input");
+    expect(stored.map((file) => file.filename)).toEqual(files.map((file) => file.name));
+  });
+
   test("work from Linear, another workspace's work and a signed-out person get no files", async () => {
     const { db, storage } = await setup();
     const itemId = await start(db, storage, [{ name: "a.txt", bytes: text("a") }]);
