@@ -158,7 +158,11 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   ): Promise<void> {
     const member = await memberOf(workspaceKey, userId);
     const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
-    if (member === null || workspace === null || workspace.organizationId !== (installed?.id ?? null))
+    if (
+      member === null ||
+      workspace === null ||
+      workspace.organizationId !== (installed?.id ?? null)
+    )
       throw new Error("This workspace is not installed.");
     const observedAt = now();
     if (permitted && member.revokedAt !== null)
@@ -401,8 +405,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     return sessionRoutes(request, url, path);
   }
   async function callback(request: Request): Promise<Response> {
-    if (installed === null || memberships === undefined)
-      return json({ error: GITHUB_ONLY }, 404);
+    if (installed === null || memberships === undefined) return json({ error: GITHUB_ONLY }, 404);
     try {
       const result = await completeWorkspaceOAuth(options.store, request, {
         clientId: await clientId(),
@@ -684,7 +687,11 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     if (access === null)
       return json(
         signIn === "github"
-          ? { error: "Sign in to Paws.", signIn, configured: options.githubAttributionClient !== undefined }
+          ? {
+              error: "Sign in to Paws.",
+              signIn,
+              configured: options.githubAttributionClient !== undefined,
+            }
           : { error: "Sign in to Paws." },
         401,
       );

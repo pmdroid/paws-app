@@ -51,7 +51,10 @@ export async function handleWorkspaceInvites(
     return reply({ invites: await listWorkspaceInvites(store, principal.workspaceId) });
   if (request.method !== "POST" && request.method !== "PUT")
     return reply({ error: "Method not allowed" }, 405);
-  if (request.headers.get("origin") !== options.origin || !validWorkspaceCsrf(request, options.session))
+  if (
+    request.headers.get("origin") !== options.origin ||
+    !validWorkspaceCsrf(request, options.session)
+  )
     return reply({ error: "CSRF token required." }, 403);
   let body: unknown;
   try {
