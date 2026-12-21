@@ -334,6 +334,37 @@ describe("live status provider", () => {
     ]);
   });
 
+  test("a question about work with no issue has no Linear link or Linear session", async () => {
+    const db = await database();
+    const item = await insertQueuedItem(db, { id: "native", sessionKey: "native-session" });
+    await updateItem(db, item.id, {
+      linearIssueId: null,
+      linearIdentifier: null,
+      pawsKey: "PAWS-3",
+    });
+    await seedQuestion(db, item.id, "native-session");
+    // Even a stored Linear address is not offered for work that did not come from Linear.
+    await inboxEvent(db, {
+      dedupeKey: "native-session",
+      sessionId: "native-session",
+      payload: { agentSession: { url: "https://linear.app/paws/issue/ENG-9/other" } },
+    });
+    const provider = createLiveStatusProvider(db);
+    const questions = (await provider.questions()).questions;
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.links).toEqual([]);
+    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/questions"), {
+      store: db,
+      env: {},
+    });
+    const text = await response!.text();
+    expect(text).not.toContain("linear.app");
+    expect(text).not.toContain("Answer in Linear");
+    const page = await provider.issue("PAWS-3");
+    expect(page?.issue.id).toBe("PAWS-3");
+    expect(page?.issue).not.toHaveProperty("session");
+  });
+
   test("visual review rounds carry the reviewer's name, feedback and the screenshots' commit", async () => {
     const db = await database();
     const item = await insertQueuedItem(db, { id: "ENG-9", sessionKey: "session", now: 1_000 });

@@ -57,6 +57,7 @@ import {
   itemActivityFactsForItemsSteps,
   latestCandidateRisksSteps,
   latestRiskFixesSteps,
+  itemFromLinear,
   linearConversationUrl,
   listBlockedConversationsSteps,
   listCiRerunsForItemsSteps,
@@ -1492,8 +1493,9 @@ function sessionAttempt(
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Pick<StatusItem, "session" | "endedAt"> {
   const sessionId = record.sessionKey;
+  // Work that did not come from Linear has no Linear session to show.
   const session =
-    sessionId === null
+    sessionId === null || !itemFromLinear(record)
       ? {}
       : {
           session: {
@@ -2434,12 +2436,16 @@ export async function questionsFor(
       waiting: commentsWaiting,
     };
   });
-  const links = (session: string, identifier: string): StatusQuestion["links"] => [
-    {
-      label: "Answer in Linear",
-      href: linearConversationUrl(reads.sources.get(session) ?? null, identifier),
-    },
-  ];
+  // Work that did not come from Linear is answered in Paws, so it has no Linear link.
+  const links = (session: string, record: WorkItemRecord): StatusQuestion["links"] =>
+    itemFromLinear(record)
+      ? [
+          {
+            label: "Answer in Linear",
+            href: linearConversationUrl(reads.sources.get(session) ?? null, record.key),
+          },
+        ]
+      : [];
   const questions: StatusQuestion[] = [];
   for (const { question, record } of asked) {
     const parsed = parseQuestion(question.body);
@@ -2482,7 +2488,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(question.createdAt),
       claimedBy: null,
-      links: links(question.sessionId, record.key),
+      links: links(question.sessionId, record),
       answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
     });
   }
@@ -2502,7 +2508,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(row.createdAt),
       claimedBy: null,
-      links: links(session, record.key),
+      links: links(session, record),
       answerable: false,
     });
   }
