@@ -1666,11 +1666,6 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", vmRunners);
     await admin.route("**/api/settings/issue-vm", async (route) => {
       const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
-      if (body && body.workspaceMax > 500) {
-        const error = "issue_vm.workspace_max must be a whole number from 1 to 500";
-        await route.fulfill({ status: 400, json: { error } });
-        return;
-      }
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
     });
@@ -1696,50 +1691,43 @@ async function verifyDashboard() {
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
-    await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
+    await expect(admin.locator("#issue-vm-deleteAfterHours")).toHaveValue("1");
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
     await expect(admin.locator("#issue-vm-settings [role=switch]")).toHaveCount(0);
-    await admin.locator("#issue-vm-limits-edit > summary").click();
-    await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
-      "max",
-      "1440",
-    );
-    await admin.locator("#issue-vm-workspaceMax").fill("900");
-    await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.locator('[data-note="limits"]')).toContainText("from 1 to 500");
+    const saveVms = async () => {
+      await admin.locator("#issue-vm-save").click();
+      await expect(admin.locator("#issue-vm-feedback")).toHaveText("Issue VM settings saved.");
+    };
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
       ["deleteAfterHours", "14"],
-    ])
-      await admin.locator(`#issue-vm-${key}`).fill(value);
-    await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("Limits saved.");
+    ] as const)
+      await admin.locator(`#issue-vm-${key}`).selectOption(value);
+    await saveVms();
     expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
     await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin
       .locator("#issue-vm-grant-ends")
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
-    await admin.getByRole("button", { name: "Add grant", exact: true }).click();
+    await admin.getByRole("button", { name: "Give grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
     await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
     await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
-    await admin.getByRole("button", { name: "Save VM size", exact: true }).click();
-    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
-      "3 slots, limited by vCPUs",
+    await saveVms();
+    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toContainText(
+      "3 slots, limited by vCPU",
     );
-    const snapshots = admin.locator("#vm-sizes");
-    await expect(snapshots.locator("[data-vm-size], select")).toHaveCount(0);
-    await expect(snapshots.locator("#issue-vm-snapshots-edit")).toHaveCount(1);
+    await expect(admin.locator("#vm-sizes :is(select, input, button)")).toHaveCount(0);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
     await expect(admin.locator("#vm-sizes")).toBeInViewport();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
-    await admin.getByRole("button", { name: "Revoke", exact: true }).click();
+    await admin.locator("[data-revoke]").click();
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
-    await expect(admin.getByRole("button", { name: "Revoke", exact: true })).toHaveCount(0);
+    await expect(admin.locator("[data-revoke]")).toHaveCount(0);
     await admin.unroute("**/api/runners", vmRunners);
     let splits = { enabled: true, maxSubIssues: 2, approvalsBeforeAuto: 2 };
     const splitRoute = async (route: Route) => {
@@ -3015,7 +3003,7 @@ async function verifyDashboard() {
       fullPage: true,
     });
     await visit(page, width, "issue-vms-member", "/dashboard/workspace/issue-vms", "Issue VMs");
-    await expect(page.locator("#issue-vm-settings tbody tr")).toHaveCount(1);
+    await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
     await admin.route("**/api/workspaces/github-connect", (route) =>
       route.fulfill({

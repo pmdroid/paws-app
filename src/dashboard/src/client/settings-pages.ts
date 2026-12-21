@@ -140,9 +140,15 @@ export const WORKSPACE_PAGES = [
     id: "issue-vms",
     name: "Issue VMs",
     description:
-      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them and what they may cost. Manage cloud providers in Runner VMs.",
-
-    sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
+      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after it has slept for the time set below.",
+    sections: [
+      "Who may use them",
+      "Cost",
+      "Issue VMs in use",
+      "Extra usage",
+      "VM hosts",
+      "Cloud providers",
+    ],
   },
   {
     id: "debug",
@@ -354,7 +360,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   "item-limits": () => mountPoint("item-limit-settings", "skill-settings"),
   telemetry: () => mountPoint("telemetry-settings", "agent-settings"),
   alerts: () => mountPoint("alert-settings", "agent-settings"),
-  "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
+  "issue-vms": () => mountPoint("issue-vm-settings", "settings-vms"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
   experimental: () => mountPoint("experimental-settings", "skill-settings"),
   performance: () => mountPoint("performance-settings"),

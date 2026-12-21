@@ -188,3 +188,119 @@
     flex-wrap: wrap;
   }
 }
+
+/* Issue VMs: limits, cost, machines in use, grants, hosts and cloud providers. */
+.settings-vms > div {
+  gap: 0;
+}
+.settings-vms form {
+  display: block;
+}
+.settings-vms .ds-controls {
+  max-width: none;
+}
+.settings-vms [data-slot="native-select-wrapper"] {
+  width: 100%;
+  max-width: 400px;
+}
+.settings-vms :is(details, summary) {
+  margin: 0;
+}
+.settings-vms a {
+  font-weight: 500;
+  text-decoration-color: var(--g4);
+}
+.settings-vms .ds-controls label {
+  display: block;
+  margin-bottom: var(--s-1);
+  font-size: var(--t-meta);
+  font-weight: 500;
+}
+.settings-defaulted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.settings-defaulted > [data-slot="native-select-wrapper"] {
+  flex: 0 1 400px;
+}
+.settings-defaulted > .settings-number + .settings-unit {
+  margin-inline-start: var(--s-2);
+}
+.settings-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 22px;
+}
+.settings-lines strong {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.settings-grants {
+  width: 100%;
+  max-width: 400px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-grants li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-block: 2px;
+}
+.settings-vm-fields {
+  display: grid;
+  gap: var(--s-3);
+  width: 100%;
+  max-width: 400px;
+  margin-top: var(--s-3);
+}
+.settings-vm-pairs {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.settings-vm-list {
+  width: 100%;
+  min-width: 0;
+}
+.settings-vm-list table {
+  min-width: 600px;
+}
+.settings-vm-list td {
+  font-size: var(--t-meta);
+}
+.settings-vm-list td:nth-child(3) {
+  width: 100%;
+  max-width: 0;
+  color: var(--g9);
+  font-size: var(--t-body);
+}
+.settings-vm-list td:nth-child(3) :is(span, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-vm-list small {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.settings-vm-list a {
+  color: var(--g7);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+.settings-vm-list a:hover {
+  color: var(--g9);
+  text-decoration: underline;
+}
