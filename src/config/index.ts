@@ -44,7 +44,9 @@ export {
 export type { ExperimentalSettings } from "./experimental";
 export {
   isLinearSessionDetail,
+  linearQuestionMirror,
   linearSessionDetail,
+  writeLinearQuestionMirror,
   writeLinearSessionDetail,
 } from "./linear-session";
 export type { LinearSessionDetail } from "./linear-session";

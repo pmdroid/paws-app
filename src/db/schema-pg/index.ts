@@ -38,3 +38,4 @@ export * from "./run-bundles";
 export * from "./connection-reads";
 export * from "./untrusted-feedback";
 export * from "./work-start";
+export * from "./session-activity";
