@@ -16,6 +16,8 @@ export interface Screen {
   path: string;
   /** What each GET address answers. The fixture server answers every address not listed. */
   api?: Record<string, unknown>;
+  /** The status a listed GET address answers with instead of 200, such as 401 for a signed-out reader. */
+  status?: Record<string, number>;
   /** The time the page thinks it is. */
   now?: string;
   /** Viewport widths; every width is 900 pixels high. */

@@ -198,7 +198,7 @@ describe("question cards", () => {
     );
     expect(empty).not.toContain("Oldest first");
     expect(renderQuestions(view({ error: "Engine responded 500" }))).toContain(
-      "Questions unavailable",
+      "Questions did not load.",
     );
   });
 });

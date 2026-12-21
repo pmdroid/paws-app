@@ -83,7 +83,7 @@ export function initializeGitHubRepositorySetup(
     }
     renderMarkup(
       actions,
-      `${requiresSignIn ? '<a class="btn primary" href="/auth/linear" data-signin>Sign in again</a>' : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="/auth/${linear ? "linear" : "github"}" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;
@@ -188,7 +188,7 @@ export function initializeGitHubRepositorySetup(
         .slice(page * 25, page * 25 + 25)
         .map(
           (repo) =>
-            `<tr><td><strong>${esc(repo.repository)}</strong><p class="sub">${repo.private ? "Private" : "Public"}</p></td><td><fieldset class="flex flex-wrap gap-3"><legend class="sr-only">${linear ? "Linear teams" : "Members"} for ${esc(repo.repository)}</legend>${(catalog!.teams ?? []).map((team) => `<label class="flex items-center gap-2"><input type="checkbox" name="mapping" data-repository="${esc(repo.repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repo.repository)} to ${esc(team.name)}"${selection.some((entry) => entry.repository === repo.repository && entry.teamId === team.id) ? " checked" : ""} /><span>${linear ? `${esc(team.name)} (${esc(team.key)})` : "Every member"}</span></label>`).join("")}</fieldset></td></tr>`,
+            `<tr><td>${esc(repo.repository)} <span class="muted">${repo.private ? "Private" : "Public"}</span></td><td><fieldset class="flex flex-wrap gap-3"><legend class="sr-only">${linear ? "Linear teams" : "Members"} for ${esc(repo.repository)}</legend>${(catalog!.teams ?? []).map((team) => `<label class="flex items-center gap-2"><input type="checkbox" name="mapping" data-repository="${esc(repo.repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repo.repository)} to ${esc(team.name)}"${selection.some((entry) => entry.repository === repo.repository && entry.teamId === team.id) ? " checked" : ""} /><span>${linear ? `${esc(team.name)} (${esc(team.key)})` : "Every member"}</span></label>`).join("")}</fieldset></td></tr>`,
         )
         .join("")}</tbody></table>`,
     );
@@ -301,6 +301,7 @@ export function initializeGitHubRepositorySetup(
               : "Choose the repositories Paws can work on."
             : "Sign in with GitHub to choose your repositories.";
         paintEditor();
+        if (catalog.signedIn) root.dispatchEvent(new Event("paws:github-signed-in"));
       }
       paintActions();
     } catch (error) {

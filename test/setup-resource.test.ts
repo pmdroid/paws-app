@@ -127,6 +127,7 @@ test("setup facts say whether the workspace is connected to Linear", async () =>
     );
     const facts = await db.run((q) => viewerSetupFactsSteps(q, workspaceId, "admin", true));
     expect(facts.linear).toBe(false);
+    expect(facts.workspace).toBe("Paws");
   } finally {
     await close();
   }

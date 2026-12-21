@@ -34,7 +34,7 @@ test("the overview reader asks with the last ETag, keeps the body on 304 and for
   resources.clear();
   const third = await reader.read();
   expect(third.kind === "response" && third.response.status).toBe(401);
-  await expect(reader.read()).rejects.toThrow("overview.issues must be an array");
+  await expect(reader.read()).rejects.toThrow("The response was not what the dashboard expected");
   expect(sent).toEqual([
     { path: OVERVIEW_API_PATH, etag: null },
     { path: OVERVIEW_API_PATH, etag: 'W/"one"' },

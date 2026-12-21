@@ -77,7 +77,7 @@ async function capture(
         return await route.fulfill({ path: join(build, "assets", basename(url.pathname)) });
       const answer = screen.api?.[url.pathname];
       if (answer !== undefined && route.request().method() === "GET")
-        return await route.fulfill({ json: answer });
+        return await route.fulfill({ status: screen.status?.[url.pathname] ?? 200, json: answer });
       if (url.pathname !== "/api/auth/session") return await route.continue();
       const response = await route.fetch();
       return await route.fulfill({

@@ -10,6 +10,7 @@ import type {
 import { ago, avatar, esc, linkList } from "./format";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { PAGES } from "./navigation";
+import { errorBanner } from "./page-states";
 import {
   questionAnswerDraft,
   questionAnswerLocked,
@@ -84,7 +85,7 @@ export function needsInputSection(list: NeedsInputResponse | null, now: string):
 
 function pending(error: string | null): string {
   if (error !== null)
-    return `<div class="empty"><div>Questions unavailable</div>${esc(error)}<div><button class="btn primary" type="button" data-action="refresh">Retry</button></div></div>`;
+    return errorBanner("Questions did not load.", `${error}.`, 'data-action="refresh"');
   return '<div class="empty" role="status">Loading questions…</div>';
 }
 

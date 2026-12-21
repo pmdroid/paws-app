@@ -10,6 +10,7 @@ import type {
 import { esc } from "./format";
 import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
+import { errorBanner } from "./page-states";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
@@ -88,7 +89,7 @@ export function loadDetail(error: unknown): string {
 }
 
 export function loadFailed(resource: string, retry: string, detail: string): string {
-  return `<div class="settings-load" role="alert"><span>Couldn't load ${esc(resource)}.${detail ? ` ${esc(detail)}` : ""}</span><button class="btn" type="button" ${retry}>Retry</button></div>`;
+  return errorBanner(`Couldn't load ${resource}.`, detail, retry);
 }
 
 export function valueRow(id: string, label: string, value: string, body: string, open = false) {

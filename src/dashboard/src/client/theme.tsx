@@ -796,10 +796,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
     );
-  if (has("settings-load"))
-    return styled(
-      "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-state-failed [&>button]:text-foreground",
-    );
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))
@@ -832,7 +828,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         ? "flex flex-col items-start gap-3 self-start [&:not([open])]:gap-0"
         : "my-2 space-y-4",
     );
-  if (has("card", "q", "runner-section", "login-panel"))
+  if (has("card", "q", "runner-section"))
     return (
       <Card
         {...props}
@@ -913,11 +909,8 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (name === "ul" && has("overview-work"))
     return styled("m-0 list-none divide-y divide-border p-0");
   if (name === "li" || has("it", "act", "qe")) return styled("py-3");
-  if (has("err-bar"))
-    return styled(
-      "flex flex-wrap items-center gap-2 rounded-base border border-border bg-secondary-background p-3 text-sm leading-relaxed",
-    );
-  if (has("empty", "decision", "ctx", "settings-message"))
+  if (has("empty", "page-error", "setup", "login-panel")) return styled("");
+  if (has("decision", "ctx", "settings-message"))
     return styled(
       "rounded-base border border-border bg-secondary-background p-4 text-sm leading-relaxed break-words",
     );

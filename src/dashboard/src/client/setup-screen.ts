@@ -1,3 +1,5 @@
+import { errorBanner, setupStep, type SetupStepState } from "./page-states";
+import { esc } from "./format";
 import { settingsPageShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { initializeWorkspaceGitHub } from "./workspace-github";
@@ -8,47 +10,65 @@ export const TWO_ROLE_REQUIREMENT =
 const GITHUB_REQUIREMENT =
   "Paws's GitHub App must be installed on the organization or account whose repositories it will work on. Installing it needs an owner of that organization; connecting it here needs only read access to those repositories.";
 
-const STANDALONE_STEPS = [
-  ["done", "Signed in with GitHub", "You are the first admin of this Paws workspace."],
-  ["next", "Connect GitHub", GITHUB_REQUIREMENT],
-  ["todo", "Choose repositories", "Every member can start work on every repository you choose."],
-] as const;
-
-const STEPS = [
-  ["done", "Linear connected", "Paws takes work from issues you delegate to it in Linear."],
-  ["next", "Connect GitHub", GITHUB_REQUIREMENT],
-  ["todo", "Choose repositories", "Match each repository to the Linear teams that can use it."],
-] as const;
+function setupSteps(linear: boolean, workspace: string, connected: boolean): string {
+  const github: SetupStepState = connected ? "done" : "next";
+  const steps = [
+    linear
+      ? setupStep({
+          state: "done",
+          title: "Connect Linear",
+          side: workspace ? `Connected as ${esc(workspace)}` : "Connected",
+        })
+      : setupStep({
+          state: "done",
+          title: "Sign in with GitHub",
+          side: "You are the first admin",
+        }),
+    setupStep({
+      state: github,
+      title: "Connect the GitHub App",
+      ...(connected ? { side: "Connected" } : { hint: GITHUB_REQUIREMENT }),
+    }),
+    setupStep({
+      state: connected ? "next" : "todo",
+      title: "Choose repositories",
+      hint: linear
+        ? "Match each repository to the Linear teams that can use it."
+        : "Every member can start work on every repository you choose.",
+    }),
+  ];
+  return `<ol role="list">${steps.join("")}</ol>`;
+}
 
 export function renderSetupScreen(
   content: HTMLElement,
-  options: { admin: boolean; csrfToken: string; linear?: boolean; signOut(): Promise<void> },
+  options: {
+    admin: boolean;
+    csrfToken: string;
+    linear?: boolean;
+    workspace?: string;
+    signOut(): Promise<void>;
+  },
 ): void {
   const signOut =
-    '<p data-setup-feedback role="alert" class="empty:hidden"></p><button class="btn self-start" type="button" data-setup-signout>Sign out</button>';
+    '<div data-setup-feedback ></div><button class="btn self-start" type="button" data-setup-signout>Sign out</button>';
   if (!options.admin) {
     renderMarkup(
       content,
-      `<section class="login-panel" data-setup-screen="member"><h1>Paws is being set up</h1><p>An admin is still setting up Paws. You'll be able to use it once GitHub is connected.</p>${signOut}</section>`,
+      `<section class="login-panel" data-setup-screen="member"><h1>Paws is being set up</h1><p class="setup-lede">An admin is still setting up Paws. You'll be able to use it once GitHub is connected.</p>${signOut}</section>`,
     );
   } else {
     const linear = options.linear !== false;
-    const steps = (linear ? STEPS : STANDALONE_STEPS)
-      .map(
-        ([state, title, help], index) =>
-          `<li class="flex gap-3 border-t border-border py-3 first:border-t-0" data-setup-step="${state}"${state === "next" ? ' aria-current="step"' : ""}><span class="grid size-6 shrink-0 place-items-center rounded-full border border-current font-mono text-xs" aria-hidden="true">${state === "done" ? "✓" : index + 1}</span><div class="flex min-w-0 flex-col gap-1"><b>${title}</b><span class="muted text-sm">${help}</span></div></li>`,
-      )
-      .join("");
+    const steps = (connected: boolean) => setupSteps(linear, options.workspace ?? "", connected);
     renderMarkup(
       content,
-      `<section class="flex min-w-0 flex-col gap-6" data-setup-screen="admin"><div><h1>Set up Paws</h1><p class="muted">Connect GitHub and choose repositories before Paws can take work.</p></div><ol class="flex flex-col" role="list">${steps}</ol><div data-setup-github class="flex min-w-0 flex-col gap-8"></div>${signOut}</section>`,
+      `<section class="setup" data-setup-screen="admin"><h1>Finish setting up Paws</h1><p class="setup-lede">Connect GitHub and choose repositories before Paws can take work.</p><div data-setup-steps></div><div data-setup-github></div>${signOut}</section>`,
     );
-    initializeWorkspaceGitHub(
-      content.querySelector<HTMLElement>("[data-setup-github]")!,
-      options.csrfToken,
-      true,
-      linear,
-    );
+    const list = content.querySelector<HTMLElement>("[data-setup-steps]")!;
+    renderMarkup(list, steps(false));
+    const github = content.querySelector<HTMLElement>("[data-setup-github]")!;
+    github.addEventListener("paws:github-signed-in", () => renderMarkup(list, steps(true)));
+    initializeWorkspaceGitHub(github, options.csrfToken, true, linear);
     document.addEventListener("paws:github-access-changed", () => location.reload(), {
       once: true,
     });
@@ -56,9 +76,12 @@ export function renderSetupScreen(
   }
   const feedback = content.querySelector<HTMLElement>("[data-setup-feedback]")!;
   content.querySelector("[data-setup-signout]")!.addEventListener("click", () => {
-    feedback.textContent = "";
+    renderMarkup(feedback, "");
     void options.signOut().catch((error: unknown) => {
-      feedback.textContent = error instanceof Error ? error.message : "Sign-out failed.";
+      renderMarkup(
+        feedback,
+        errorBanner(error instanceof Error ? error.message : "Sign-out failed."),
+      );
     });
   });
 }

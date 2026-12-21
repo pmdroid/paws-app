@@ -383,7 +383,7 @@ describe("status views", () => {
     const html = render(first).content;
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
-    expect(html).toContain("Set up Paws");
+    expect(html).toContain("Finish setting up Paws");
     expect(html).toContain('href="/runners"');
     expect(html).not.toContain('href="/settings/integrations"');
     expect(html).toContain(

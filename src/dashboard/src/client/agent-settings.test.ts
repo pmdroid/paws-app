@@ -237,13 +237,13 @@ describe("agent settings", () => {
 
   test("load errors give retry and a busy form cannot be edited", () => {
     const failed = renderAgentSettings({ ...view(null), error: "" });
-    expect(failed).toContain("Couldn't load agent settings.</span>");
+    expect(failed).toContain("<b>Couldn&#39;t load agent settings.</b></span>");
     expect(failed).toContain('data-settings="reload">Retry</button>');
     expect(renderAgentSettings({ ...view(null), error: "Engine unavailable" })).toContain(
-      "Couldn't load agent settings. Engine unavailable",
+      "<b>Couldn&#39;t load agent settings.</b> Engine unavailable",
     );
     expect(renderAgentSettings({ ...view(), catalogError: "x" })).toContain(
-      'Couldn\'t load model choices.</span><button class="btn" type="button" data-settings="models">Retry</button>',
+      'Couldn&#39;t load model choices.</b></span><button class="btn" type="button" data-settings="models">Retry</button>',
     );
     expect(renderAgentSettings({ ...view(), busy: "Saving agent settings…" })).toContain(
       'class="settings-fields" disabled',
