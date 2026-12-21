@@ -1,0 +1,147 @@
+name: dashboard screenshots
+
+on:
+  pull_request:
+    paths:
+      - "src/dashboard/**"
+      - "landing/public/fonts/**"
+      - "test/dashboard-fixture.ts"
+      - "test/dashboard-screens/**"
+      - "scripts/dashboard-screenshots.ts"
+      - ".github/workflows/dashboard-screenshots.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-screenshots-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Capture the pages before this pull request
+        continue-on-error: true
+        env:
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: |
+          git worktree add ../base HEAD^1
+          ln -s "$PWD/node_modules" ../base/node_modules
+          (cd ../base && bun run build:dashboard)
+          mv ../base/src/dashboard/dist src/dashboard/dist
+          bun scripts/dashboard-screenshots.ts shots/before --lenient
+      - run: bun run build:dashboard
+      - name: Capture the pages after this pull request
+        env:
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: bun scripts/dashboard-screenshots.ts shots/after
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: dashboard-screenshots
+          path: shots
+          retention-days: 14
+
+  # Writes to the repository, so it runs no code from the pull request. A fork's token is read-only.
+  publish:
+    needs: capture
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Download the pictures
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name dashboard-screenshots --dir shots
+      - name: Keep the pictures that changed
+        run: |
+          mkdir -p changed shots/before shots/after
+          for picture in shots/after/*.png; do
+            name=$(basename "$picture")
+            [[ "$name" =~ ^[a-z0-9-]+-(light|dark)\.png$ ]] || continue
+            [ "$(file --brief --mime-type "$picture")" = image/png ] || continue
+            cmp --silent "$picture" "shots/before/$name" && continue
+            cp "$picture" "changed/$name"
+            if [ -f "shots/before/$name" ] && [ "$(file --brief --mime-type "shots/before/$name")" = image/png ]; then
+              cp "shots/before/$name" "changed/before-$name"
+            fi
+          done
+          ls changed
+      - name: Store them on the dashboard-screenshots branch
+        run: |
+          git init --quiet store
+          cd store
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if git fetch --quiet --depth 1 origin dashboard-screenshots; then
+              git checkout --quiet --force -B dashboard-screenshots FETCH_HEAD
+            else
+              git checkout --quiet --orphan dashboard-screenshots 2>/dev/null || true
+            fi
+            rm -rf "pr-$PR"
+            mkdir "pr-$PR"
+            cp ../changed/*.png "pr-$PR/" 2>/dev/null || true
+            git add --all
+            git diff --cached --quiet && break
+            git commit --quiet --message "Pictures of #$PR at $HEAD_SHA"
+            git push --quiet origin dashboard-screenshots && break
+            [ "$attempt" = 8 ] && exit 1
+            sleep $((RANDOM % 10 + attempt))
+          done
+          echo "STORED=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Comment on the pull request
+        run: |
+          marker="<!-- dashboard-screenshots -->"
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$STORED/pr-$PR"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "$marker"
+            echo "### Dashboard screenshots"
+            echo
+            echo "Fixture data, at ${HEAD_SHA:0:8}. Only pages that look different from the base branch are shown. [All pictures]($run)"
+            screens=$(cd changed && ls | grep -v '^before-' | sed -E 's/-[0-9]+-(light|dark)\.png$//' | sort -u || true)
+            [ -z "$screens" ] && printf '\nNo page looks different.\n'
+            for screen in $screens; do
+              printf '\n<details><summary><b>%s</b></summary>\n\n' "$screen"
+              for picture in $(cd changed && ls | grep -E "^$screen-[0-9]+-(light|dark)\.png$" | sort -t- -k1,1 -r); do
+                before="no picture"
+                [ -f "changed/before-$picture" ] && before="[before]($base/before-$picture)"
+                label=${picture#"$screen"-}
+                case "$picture" in
+                  *-1440-light.png)
+                    if [ -f "changed/before-$picture" ]; then
+                      printf '| Before | After |\n| --- | --- |\n| ![before](%s) | ![after](%s) |\n\n' "$base/before-$picture" "$base/$picture"
+                    else
+                      printf '![%s](%s)\n\n' "$screen" "$base/$picture"
+                    fi ;;
+                  *) printf -- '- %s: [after](%s), %s\n' "${label%.png}" "$base/$picture" "$before" ;;
+                esac
+              done
+              printf '\n</details>\n'
+            done
+          } > comment.md
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")
+          if [ -n "$id" ]; then
+            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" --field body=@comment.md
+          else
+            gh api --silent --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --field body=@comment.md
+          fi
