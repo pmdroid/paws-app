@@ -14,12 +14,7 @@ import {
   type AccountObservation,
   type Db,
 } from "../src/db";
-import {
-  describePglite,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
 import { seedRunner } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
