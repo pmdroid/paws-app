@@ -75,7 +75,7 @@ async function fixture(db: Db) {
         q.orm.insert(q.t.parentDelegationIssue).values({
           parentDelegationId: "parent-delegation",
           workspaceId: base.workspace.id,
-          issueId: item.linearIssueId,
+          issueId: item.linearIssueId!,
           identifier: "PAR-2",
           title: "Child",
           position: 0,
