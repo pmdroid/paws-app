@@ -1,6 +1,9 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
+import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+
+export * from "./time-cost-contract";
 /**
  * Dashboard resource responses served by the local Paws engine. Each page reads its own
  * resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`,
@@ -962,6 +965,8 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  /** Time by state, VM runtime, agent turns and separate costs. Absent from older servers. */
+  timeCost?: StatusTimeCost;
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1177,11 +1182,19 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...timeCostOf(body.timeCost),
       };
     },
     "contract.parseIssueDetailResponse",
     "Invalid issue detail",
   );
+}
+
+function timeCostOf(input: unknown): { timeCost?: StatusTimeCost } {
+  const timeCost = readTimeCost(input, "issue.timeCost", (error) =>
+    journalCaught(error, "contract.readTimeCost", null),
+  );
+  return timeCost === undefined ? {} : { timeCost };
 }
 
 export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseResult {

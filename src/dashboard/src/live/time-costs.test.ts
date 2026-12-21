@@ -1,0 +1,463 @@
+import { describe, expect, test } from "bun:test";
+import type { ItemAgentUsageRow, ItemInfraCostRow, ItemIssueVmRuntime } from "../../../db";
+import { issueVmRate } from "./time-cost-reads";
+import { TIME_COST_INTERVAL_LIMIT, timeCostFor, type TimeCostSubject } from "./time-costs";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const T0 = Date.UTC(2026, 11, 1, 10);
+
+type Change = TimeCostSubject["events"][number];
+
+function change(at: number, fromState: string, toState: string, extra: Partial<Change> = {}) {
+  return {
+    at,
+    fromState,
+    toState,
+    event: "dispatched",
+    kind: "transition",
+    reason: null,
+    ...extra,
+  } as Change;
+}
+
+function subject(
+  events: Change[],
+  extra: Partial<TimeCostSubject> = {},
+  id = "item-1",
+): TimeCostSubject {
+  return {
+    workItemId: id,
+    role: "issue",
+    key: id,
+    title: `Task ${id}`,
+    state: (events.at(-1)?.toState ?? "queued") as TimeCostSubject["state"],
+    createdAt: T0,
+    events,
+    ...extra,
+  };
+}
+
+function usage(id: string, at: number, extra: Partial<ItemAgentUsageRow> = {}): ItemAgentUsageRow {
+  return {
+    id,
+    itemId: "item-1",
+    workspaceId: "workspace",
+    commandId: `command-${id}`,
+    observedAt: at,
+    costMicros: 1_000_000,
+    currency: "USD",
+    estimateMicros: null,
+    estimable: false,
+    turn: true,
+    ...extra,
+  };
+}
+
+function vm(
+  id: string,
+  awake: ItemIssueVmRuntime["awake"],
+  extra: Partial<ItemIssueVmRuntime> = {},
+): ItemIssueVmRuntime {
+  return {
+    id,
+    itemId: "item-1",
+    workspaceId: "workspace",
+    provider: "boat",
+    state: "asleep",
+    createdAt: awake[0]?.startedAt ?? T0,
+    stateAt: T0,
+    deletedAt: null,
+    spec: null,
+    provisionedSize: null,
+    awake,
+    ...extra,
+  };
+}
+
+const none = { agent: [], vms: [], ledger: [], ledgerDays: [] };
+
+describe("state intervals", () => {
+  test("a state entered again, a retry and a pause each get their own interval", () => {
+    const model = timeCostFor(
+      [
+        subject([
+          change(T0 + 5 * MIN, "queued", "running", { event: "dispatched" }),
+          change(T0 + 20 * MIN, "running", "verifying", { event: "turn_ended" }),
+          change(T0 + 25 * MIN, "verifying", "running", {
+            event: "restart",
+            kind: "restart",
+            reason: "findings",
+          }),
+          change(T0 + 35 * MIN, "running", "paused", { event: "pause" }),
+          change(T0 + 50 * MIN, "paused", "running", { event: "resume" }),
+          change(T0 + 60 * MIN, "running", "merged", { event: "merge_accepted" }),
+        ]),
+      ],
+      none,
+      T0 + 10 * HOUR,
+      issueVmRate,
+    );
+    const item = model.items[0]!;
+    expect(item.intervals.map(({ state, ms, entry }) => [state, ms / MIN, entry])).toEqual([
+      ["queued", 5, 1],
+      ["running", 15, 1],
+      ["verifying", 5, 1],
+      ["running", 10, 2],
+      ["paused", 15, 1],
+      ["running", 10, 3],
+      ["merged", 0, 1],
+    ]);
+    const retry = item.intervals[3]!;
+    expect([retry.kind, retry.reason, retry.event]).toEqual(["restart", "findings", "restart"]);
+    expect(item.intervals[0]!.event).toBeNull();
+    expect(item.states.find((entry) => entry.state === "running")).toMatchObject({
+      ms: 35 * MIN,
+      entries: 3,
+    });
+    expect(item.states.reduce((sum, entry) => sum + entry.ms, 0)).toBe(60 * MIN);
+  });
+
+  test("a finished item's figures stop at its terminal state, however late it is read", () => {
+    const events = [
+      change(T0 + 5 * MIN, "queued", "running"),
+      change(T0 + 30 * MIN, "running", "cancelled"),
+    ];
+    const early = timeCostFor([subject(events)], none, T0 + HOUR, issueVmRate);
+    const late = timeCostFor([subject(events)], none, T0 + 30 * DAY, issueVmRate);
+    expect(late.issue.elapsed).toEqual(early.issue.elapsed);
+    expect(late.issue.elapsed).toMatchObject({ ms: 30 * MIN, open: false });
+    expect(late.items[0]!.intervals.at(-1)).toMatchObject({
+      state: "cancelled",
+      ms: 0,
+      endedAt: new Date(T0 + 30 * MIN).toISOString(),
+    });
+  });
+
+  test("an open item counts up to the read time and its current interval has no end", () => {
+    const model = timeCostFor(
+      [subject([change(T0 + 5 * MIN, "queued", "running")])],
+      none,
+      T0 + 45 * MIN,
+      issueVmRate,
+    );
+    expect(model.issue.elapsed).toMatchObject({ ms: 45 * MIN, open: true });
+    expect(model.items[0]!.intervals.at(-1)).toMatchObject({ state: "running", endedAt: null });
+    expect(model.asOf).toBe(new Date(T0 + 45 * MIN).toISOString());
+  });
+
+  test("an item with no history spends its whole life in its current state", () => {
+    const model = timeCostFor([subject([])], none, T0 + 10 * MIN, issueVmRate);
+    expect(model.items[0]!.intervals).toMatchObject([{ state: "queued", ms: 10 * MIN }]);
+    expect(model.issue.agent).toMatchObject({ records: 0, status: "none", amounts: [] });
+    expect(model.issue.vm).toMatchObject({ runtimeMs: 0, status: "none", amounts: [] });
+    expect(model.issue.runner.status).toBe("none");
+    expect(model.issue.combined).toEqual({ amounts: [], complete: true });
+  });
+
+  test("lists only the newest intervals but totals every one", () => {
+    const events: Change[] = [];
+    for (let index = 0; index < TIME_COST_INTERVAL_LIMIT + 10; index += 1)
+      events.push(
+        change(
+          T0 + (index + 1) * MIN,
+          index % 2 === 0 ? "queued" : "running",
+          index % 2 === 0 ? "running" : "queued",
+        ),
+      );
+    const item = timeCostFor([subject(events)], none, T0 + DAY, issueVmRate).items[0]!;
+    expect(item.intervals).toHaveLength(TIME_COST_INTERVAL_LIMIT);
+    expect(item.intervalsOmitted).toBe(11);
+    expect(item.states.reduce((sum, entry) => sum + entry.entries, 0)).toBe(
+      TIME_COST_INTERVAL_LIMIT + 11,
+    );
+  });
+});
+
+describe("issue VM runtime", () => {
+  const events = [
+    change(T0 + 10 * MIN, "queued", "running"),
+    change(T0 + 70 * MIN, "running", "awaiting_input", { kind: "ask", reason: "question" }),
+    change(T0 + 130 * MIN, "awaiting_input", "running"),
+    change(T0 + 190 * MIN, "running", "merged"),
+  ];
+
+  test("comes from awake intervals: waiting before creation, sleep, wake and replacement", () => {
+    const vms = [
+      vm("vm-1", [
+        { id: "a1", startedAt: T0 + 20 * MIN, endedAt: T0 + 80 * MIN, hourlyUsd: 1 },
+        { id: "a2", startedAt: T0 + 130 * MIN, endedAt: T0 + 140 * MIN, hourlyUsd: 1 },
+      ]),
+      // The replacement boots while the first is still shutting down; that overlap counts once.
+      vm("vm-2", [{ id: "b1", startedAt: T0 + 135 * MIN, endedAt: T0 + 200 * MIN, hourlyUsd: 2 }]),
+    ];
+    const model = timeCostFor([subject(events)], { ...none, vms }, T0 + DAY, issueVmRate);
+    const item = model.items[0]!;
+    expect(model.issue.vm.runtimeMs).toBe((60 + 70) * MIN);
+    expect(model.issue.vm.vms).toBe(2);
+    expect(item.intervals.map(({ state, vmMs }) => [state, vmMs / MIN])).toEqual([
+      ["queued", 0],
+      ["running", 50],
+      ["awaiting_input", 10],
+      ["running", 60],
+      // The VM kept running for 10 minutes after the merge; the terminal snapshot holds it.
+      ["merged", 10],
+    ]);
+    expect(item.intervals.reduce((sum, entry) => sum + entry.vmMs, 0)).toBe(
+      model.issue.vm.runtimeMs,
+    );
+    // Each VM is charged for its own time: 70 min at $1 plus 65 min at $2, all estimated.
+    const micros = Math.round((70 / 60) * 1_000_000) + Math.round((65 / 60) * 2_000_000);
+    expect(model.issue.vm.amounts).toEqual([{ currency: "USD", micros, estimatedMicros: micros }]);
+    expect(model.issue.vm.status).toBe("estimated");
+  });
+
+  test("an open awake interval counts to the read time only while the VM is live", () => {
+    const awake = [{ id: "a", startedAt: T0 + 20 * MIN, endedAt: null, hourlyUsd: 1 }];
+    const live = timeCostFor(
+      [subject(events.slice(0, 1))],
+      { ...none, vms: [vm("vm", awake, { state: "awake" })] },
+      T0 + 50 * MIN,
+      issueVmRate,
+    );
+    expect(live.issue.vm.runtimeMs).toBe(30 * MIN);
+    const gone = timeCostFor(
+      [subject(events.slice(0, 1))],
+      { ...none, vms: [vm("vm", awake, { state: "deleted", deletedAt: T0 + 40 * MIN })] },
+      T0 + 5 * HOUR,
+      issueVmRate,
+    );
+    expect(gone.issue.vm.runtimeMs).toBe(20 * MIN);
+  });
+
+  test("ledger days replace estimates; later time is estimated and flagged", () => {
+    const start = Date.UTC(2026, 11, 1, 22);
+    const vms = [
+      vm("vm", [{ id: "a", startedAt: start, endedAt: start + 4 * HOUR, hourlyUsd: 1 }]),
+    ];
+    const ledger: ItemInfraCostRow[] = [
+      {
+        day: "2026-12-01",
+        kind: "issue_vm",
+        sourceId: "vm",
+        itemId: "item-1",
+        seconds: 7200,
+        micros: 2_000_000,
+        currency: "USD",
+      },
+    ];
+    const model = timeCostFor(
+      [subject([], { createdAt: start })],
+      { ...none, vms, ledger, ledgerDays: ["2026-12-01"] },
+      start + DAY,
+      issueVmRate,
+    );
+    expect(model.ledgerThrough).toBe("2026-12-01");
+    expect(model.issue.vm.amounts).toEqual([
+      { currency: "USD", micros: 4_000_000, estimatedMicros: 2_000_000 },
+    ]);
+    expect(model.issue.vm.status).toBe("estimated");
+    const priced = timeCostFor(
+      [subject([], { createdAt: start })],
+      { ...none, vms, ledger, ledgerDays: ["2026-12-01", "2026-12-02"] },
+      start + DAY,
+      issueVmRate,
+    );
+    expect(priced.issue.vm.amounts).toEqual([
+      { currency: "USD", micros: 2_000_000, estimatedMicros: 0 },
+    ]);
+    expect(priced.issue.vm.status).toBe("reported");
+  });
+
+  test("time Paws can't price is unreported, never zero; host time is a runner charge", () => {
+    const awake = [{ id: "a", startedAt: T0, endedAt: T0 + HOUR, hourlyUsd: null }];
+    const hetzner = timeCostFor(
+      [subject([])],
+      { ...none, vms: [vm("vm", awake, { provider: "hetzner" })] },
+      T0 + 2 * HOUR,
+      issueVmRate,
+    );
+    expect(hetzner.issue.vm).toMatchObject({
+      runtimeMs: HOUR,
+      unpricedMs: HOUR,
+      amounts: [],
+      status: "unreported",
+    });
+    expect(hetzner.issue.combined.complete).toBe(false);
+    const host = timeCostFor(
+      [subject([])],
+      {
+        ...none,
+        vms: [vm("vm", awake, { provider: "host" })],
+        ledger: [
+          {
+            day: "2026-12-01",
+            kind: "runner",
+            sourceId: "runner",
+            itemId: "item-1",
+            seconds: 3600,
+            micros: 500_000,
+            currency: "USD",
+          },
+        ],
+      },
+      T0 + 2 * HOUR,
+      issueVmRate,
+    );
+    expect(host.issue.vm).toMatchObject({ runtimeMs: HOUR, unpricedMs: 0, status: "none" });
+    expect(host.issue.runner).toEqual({
+      amounts: [{ currency: "USD", micros: 500_000, estimatedMicros: 0 }],
+      ms: HOUR,
+      status: "reported",
+    });
+    expect(host.issue.combined.amounts).toEqual([]);
+  });
+});
+
+describe("agent spend", () => {
+  const events = [
+    change(T0 + 10 * MIN, "queued", "running"),
+    change(T0 + 40 * MIN, "running", "verifying"),
+  ];
+
+  test("turns and amounts follow the state they were observed in", () => {
+    const rows = [
+      usage("u1", T0 + 15 * MIN),
+      // A second record of the same turn is one turn.
+      usage("u1b", T0 + 16 * MIN, { commandId: "command-u1", costMicros: 500_000 }),
+      usage("u2", T0 + 45 * MIN, { turn: false, costMicros: 250_000 }),
+    ];
+    const item = timeCostFor([subject(events)], { ...none, agent: rows }, T0 + HOUR, issueVmRate)
+      .items[0]!;
+    expect(item.totals.agent).toEqual({
+      turns: 1,
+      records: 3,
+      unreported: 0,
+      amounts: [{ currency: "USD", micros: 1_750_000, estimatedMicros: 0 }],
+      status: "reported",
+    });
+    expect(item.states.map(({ state, turns, agent }) => [state, turns, agent])).toEqual([
+      ["queued", 0, []],
+      ["running", 1, [{ currency: "USD", micros: 1_500_000, estimatedMicros: 0 }]],
+      ["verifying", 0, [{ currency: "USD", micros: 250_000, estimatedMicros: 0 }]],
+    ]);
+  });
+
+  test("tells a reported zero, an estimate and an unreported amount apart", () => {
+    const read = (rows: ItemAgentUsageRow[]) =>
+      timeCostFor([subject(events)], { ...none, agent: rows }, T0 + HOUR, issueVmRate).issue.agent;
+    expect(read([usage("zero", T0, { costMicros: 0 })])).toMatchObject({
+      status: "reported",
+      amounts: [{ currency: "USD", micros: 0, estimatedMicros: 0 }],
+    });
+    const estimated = { costMicros: null, currency: null, estimable: true, estimateMicros: 300 };
+    expect(read([usage("e", T0, estimated)])).toMatchObject({
+      status: "estimated",
+      amounts: [{ currency: "USD", micros: 300, estimatedMicros: 300 }],
+    });
+    const unreported = { costMicros: null, currency: null };
+    expect(read([usage("n", T0, unreported)])).toMatchObject({
+      status: "unreported",
+      unreported: 1,
+      amounts: [],
+    });
+    expect(read([usage("n", T0, unreported), usage("r", T0)])).toMatchObject({
+      status: "partial",
+      unreported: 1,
+    });
+  });
+
+  test("never sums different currencies, and combined adds only agent and VM spend", () => {
+    const rows = [usage("usd", T0), usage("eur", T0, { currency: "EUR", costMicros: 2_000_000 })];
+    const vms = [vm("vm", [{ id: "a", startedAt: T0, endedAt: T0 + HOUR, hourlyUsd: 1 }])];
+    const ledger: ItemInfraCostRow[] = [
+      {
+        day: "2026-12-01",
+        kind: "runner",
+        sourceId: "runner",
+        itemId: "item-1",
+        seconds: 60,
+        micros: 9_000_000,
+        currency: "USD",
+      },
+    ];
+    const model = timeCostFor(
+      [subject(events)],
+      { agent: rows, vms, ledger, ledgerDays: [] },
+      T0 + HOUR,
+      issueVmRate,
+    );
+    expect(model.issue.agent.amounts).toEqual([
+      { currency: "EUR", micros: 2_000_000, estimatedMicros: 0 },
+      { currency: "USD", micros: 1_000_000, estimatedMicros: 0 },
+    ]);
+    expect(model.issue.combined).toEqual({
+      amounts: [
+        { currency: "EUR", micros: 2_000_000, estimatedMicros: 0 },
+        { currency: "USD", micros: 2_000_000, estimatedMicros: 1_000_000 },
+      ],
+      complete: true,
+    });
+    expect(model.issue.runner.amounts).toEqual([
+      { currency: "USD", micros: 9_000_000, estimatedMicros: 0 },
+    ]);
+  });
+});
+
+describe("scope", () => {
+  test("earlier sessions and siblings: wall time once, shared records once", () => {
+    const current = subject([change(T0 + HOUR, "queued", "running")], {
+      createdAt: T0 + 30 * MIN,
+    });
+    const earlier = subject(
+      [change(T0 + 10 * MIN, "queued", "running"), change(T0 + 40 * MIN, "running", "cancelled")],
+      { role: "earlier", workItemId: "item-0", key: "item-1" },
+      "item-0",
+    );
+    const sibling = subject([change(T0 + 50 * MIN, "queued", "running")], {
+      role: "sibling",
+      workItemId: "item-2",
+      key: "item-2",
+      createdAt: T0 + 20 * MIN,
+    });
+    const shared = usage("shared", T0 + 70 * MIN);
+    const model = timeCostFor(
+      [current, earlier, sibling],
+      {
+        agent: [
+          shared,
+          shared,
+          usage("old", T0 + 20 * MIN, { itemId: "item-0" }),
+          usage("sib", T0 + 60 * MIN, { itemId: "item-2" }),
+          // A record for an item outside the scope never counts.
+          usage("foreign", T0 + 60 * MIN, { itemId: "other-workspace-item" }),
+        ],
+        vms: [],
+        ledger: [],
+        ledgerDays: [],
+      },
+      T0 + 2 * HOUR,
+      issueVmRate,
+    );
+    expect(model.issue.elapsed).toMatchObject({ ms: 2 * HOUR, open: true });
+    expect(model.issue.agent).toMatchObject({ records: 2, turns: 2 });
+    expect(model.group?.agent).toMatchObject({ records: 3, turns: 3 });
+    // The sibling ran alongside the issue; its time adds nothing to the group's wall time.
+    expect(model.group?.elapsed?.ms).toBe(2 * HOUR);
+    const sum = model.items.reduce((total, item) => total + item.totals.elapsed!.ms, 0);
+    expect(sum).toBeGreaterThan(model.group!.elapsed!.ms);
+    expect(
+      model.items.map((item) => [item.workItemId, item.role, item.totals.agent.records]),
+    ).toEqual([
+      ["item-1", "issue", 1],
+      ["item-0", "earlier", 1],
+      ["item-2", "sibling", 1],
+    ]);
+  });
+
+  test("leaves the group out when nothing was delegated with the issue", () => {
+    const model = timeCostFor([subject([])], none, T0 + MIN, issueVmRate);
+    expect(model.group).toBeUndefined();
+  });
+});

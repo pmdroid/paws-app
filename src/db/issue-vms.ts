@@ -1009,3 +1009,74 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
       .orderBy(v.id),
   );
 }
+
+/** One issue VM of an item with its awake intervals, for the issue page's runtime read model. */
+export type ItemIssueVmRuntime = {
+  id: string;
+  itemId: string;
+  workspaceId: string;
+  provider: string;
+  state: string;
+  createdAt: number;
+  stateAt: number;
+  deletedAt: number | null;
+  spec: IssueVmSpec | null;
+  provisionedSize: (Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }) | null;
+  awake: { id: string; startedAt: number; endedAt: number | null; hourlyUsd: number | null }[];
+};
+
+/**
+ * Every issue VM the given items ever had, replaced and deleted ones included, with the
+ * intervals each was awake, oldest first. Runtime comes from these records, not the item state.
+ */
+export function* listItemIssueVmRuntimeSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<ItemIssueVmRuntime[]> {
+  if (itemIds.length === 0) return [];
+  const { issueVm: vm, issueVmAwake: awake } = q.t;
+  const vms = yield* q.all(
+    q.orm
+      .select({
+        id: vm.id,
+        itemId: vm.itemId,
+        workspaceId: vm.workspaceId,
+        provider: vm.provider,
+        state: vm.state,
+        createdAt: vm.createdAt,
+        stateAt: vm.stateAt,
+        deletedAt: vm.deletedAt,
+        spec: vm.spec,
+        provisionedSize: vm.provisionedSize,
+      })
+      .from(vm)
+      .where(inArray(vm.itemId, [...itemIds]))
+      .orderBy(vm.createdAt, vm.id),
+  );
+  if (vms.length === 0) return [];
+  const intervals = yield* q.all(
+    q.orm
+      .select({
+        id: awake.id,
+        issueVmId: awake.issueVmId,
+        startedAt: awake.startedAt,
+        endedAt: awake.endedAt,
+        hourlyUsd: awake.hourlyUsd,
+      })
+      .from(awake)
+      .where(
+        inArray(
+          awake.issueVmId,
+          vms.map((row) => row.id),
+        ),
+      )
+      .orderBy(awake.startedAt, awake.id),
+  );
+  const byVm = Map.groupBy(intervals, (row) => row.issueVmId);
+  return vms.map((row) => ({
+    ...row,
+    spec: row.spec ?? null,
+    provisionedSize: row.provisionedSize ?? null,
+    awake: (byVm.get(row.id) ?? []).map(({ issueVmId: _, ...interval }) => interval),
+  }));
+}
