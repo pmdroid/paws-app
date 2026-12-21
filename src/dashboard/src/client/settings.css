@@ -176,7 +176,9 @@
 }
 
 /* Agents: defaults the Paws host sets, and one fold row per preset. */
+/* Relative, so screen-reader text below the fold stays in the page's own scroller. */
 .settings-agents {
+  position: relative;
   display: block;
 }
 .settings-agents input[readonly] {
