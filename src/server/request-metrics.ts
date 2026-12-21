@@ -16,6 +16,7 @@ import { routes as issuesRoutes } from "./request-routes/issues";
 import { routes as linearRoutes } from "./request-routes/linear";
 import { routes as linkAsksRoutes } from "./request-routes/link-asks";
 import { routes as mergeQueueRoutes } from "./request-routes/merge-queue";
+import { routes as mcpRoutes } from "./request-routes/mcp";
 import { routes as metricsRoutes } from "./request-routes/metrics";
 import { routes as notebooksRoutes } from "./request-routes/notebooks";
 import { routes as otherRoutes } from "./request-routes/other";
@@ -53,6 +54,7 @@ const ROUTES = [
   ...linearRoutes,
   ...linkAsksRoutes,
   ...mergeQueueRoutes,
+  ...mcpRoutes,
   ...metricsRoutes,
   ...notebooksRoutes,
   ...otherRoutes,

@@ -115,4 +115,30 @@ describe("New work form", () => {
     );
     expect(await submit(fields)).toEqual({ ok: false, error: "Could not reach Paws. Try again." });
   });
+
+  test("attached files go as a multipart form with the fields in work", async () => {
+    const { sent, send } = stubFetch([json({ itemId: "01J", key: "PAWS-1", created: true }, 201)]);
+    const submit = createNewWorkSubmit(
+      send,
+      () => "csrf",
+      () => "token-1",
+    );
+    const file = new File(["# Q3"], "report.md", { type: "text/markdown" });
+    expect(await submit({ ...fields, files: [file] })).toEqual({ ok: true, key: "PAWS-1" });
+    const init = sent[0]!.init;
+    expect(init.headers as Record<string, string>).toEqual({ "x-paws-csrf": "csrf" });
+    const body = init.body as FormData;
+    expect(JSON.parse(body.get("work") as string)).toMatchObject({
+      clientToken: "token-1",
+      title: "Sort widgets",
+    });
+    const sentFile = body.get("file") as File;
+    expect(sentFile.name).toBe("report.md");
+    expect(await sentFile.text()).toBe("# Q3");
+  });
+
+  test("offers a file field that takes several files", () => {
+    const html = renderNewWork({ repositories: [], modes: ["code"] });
+    expect(html).toContain('<input type="file" name="file" multiple');
+  });
 });

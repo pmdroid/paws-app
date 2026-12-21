@@ -13,6 +13,8 @@ export type NewWorkFields = {
   acceptanceCriteria: string;
   repository: string;
   mode: string;
+  /** Files to attach to the work. They are sent with the form and kept before it starts. */
+  files?: readonly File[];
 };
 
 const MODE_LABELS: Record<string, string> = {
@@ -52,9 +54,15 @@ export function renderNewWork(options: NewWorkOptions): string {
     <label class="field"><span>Repository</span><select name="repository" aria-describedby="new-work-repository-hint"><option value=""${only ? "" : " selected"}>Choose later</option>${only ? repositories.replace("<option ", "<option selected ") : repositories}</select></label>
     <p class="muted" id="new-work-repository-hint">Leave it on Choose later and Paws asks which repository to use.</p>
     <label class="field"><span>Mode</span><select name="mode">${modes}</select></label>
+    <label class="field"><span>Files (optional)</span><input type="file" name="file" multiple aria-describedby="new-work-files-hint" /></label>
+    <p class="muted" id="new-work-files-hint">${esc(NEW_WORK_FILES_HINT)}</p>
     <button type="submit" class="btn primary">Start work</button></form>
     <p data-new-work-status role="status" aria-live="polite"></p></details>`;
 }
+
+/** What the New work form says about the files it takes. */
+const NEW_WORK_FILES_HINT =
+  "Up to 10 files, 10 MiB each and 15 MiB in all: text, Markdown, CSV, JSON, PDF, images and Office files. The agent can read them.";
 
 /** The request body for one submit. The client token makes a repeated submit start one item. */
 export function newWorkBody(fields: NewWorkFields, clientToken: string) {
@@ -91,11 +99,10 @@ export function createNewWorkSubmit(
     const body = newWorkBody(fields, clientToken);
     pending = (async () => {
       try {
-        const response = await send(NEW_WORK_API_PATH, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-paws-csrf": csrf() },
-          body: JSON.stringify(body),
-        });
+        const response = await send(
+          NEW_WORK_API_PATH,
+          newWorkRequest(body, fields.files ?? [], csrf()),
+        );
         const answer: unknown = await response.json().catch(() => null);
         const record =
           typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
@@ -118,6 +125,27 @@ export function createNewWorkSubmit(
     })();
     return pending;
   };
+}
+
+/**
+ * The submit request: JSON, or with files a multipart form whose `work` field holds the same JSON.
+ * The browser sets the multipart boundary, so the form sets no content type.
+ */
+function newWorkRequest(
+  body: ReturnType<typeof newWorkBody>,
+  files: readonly File[],
+  csrf: string,
+): RequestInit {
+  if (files.length === 0)
+    return {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": csrf },
+      body: JSON.stringify(body),
+    };
+  const form = new FormData();
+  form.set("work", JSON.stringify(body));
+  for (const file of files) form.append("file", file, file.name);
+  return { method: "POST", headers: { "x-paws-csrf": csrf }, body: form };
 }
 
 /** The New work control beside Start Linear session, for members who may start work. */
@@ -185,6 +213,9 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       acceptanceCriteria: text("acceptanceCriteria"),
       repository: text("repository"),
       mode: text("mode"),
+      files: data
+        .getAll("file")
+        .filter((value): value is File => typeof value !== "string" && value.size > 0),
     });
     button.disabled = false;
     button.textContent = "Start work";

@@ -30,4 +30,7 @@ export default [
   "issue-intake",
   "issue-sources",
   "work-start",
+  "work-files",
+  "mcp",
+  "mcp-oauth",
 ];

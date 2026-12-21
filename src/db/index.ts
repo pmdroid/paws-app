@@ -95,6 +95,7 @@ export * from "./linear-context";
 export * from "./linear-sessions";
 export * from "./session-activity";
 export * from "./session-mirror";
+export * from "./work-item-files";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
@@ -244,6 +245,9 @@ export * from "./run-bundles";
 export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
+export * from "./mcp-connections";
+export * from "./mcp-start-requests";
+export * from "./mcp-file-writes";
 export * from "./item-key";
 export * from "./issue-provider-events";
 export * from "./issue-sources";

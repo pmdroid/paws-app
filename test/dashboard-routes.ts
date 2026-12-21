@@ -35,6 +35,7 @@ import { VM_HOSTS_ROUTES } from "./dashboard-routes/vm-hosts";
 import { RUNNER_ENROLLMENTS_ROUTES } from "./dashboard-routes/runner-enrollments";
 import { AUTH_ROUTES } from "./dashboard-routes/auth";
 import { WORKSPACES_ROUTES } from "./dashboard-routes/workspaces";
+import { MCP_CONNECTIONS_ROUTES, MCP_ENDPOINT_ROUTES } from "./dashboard-routes/mcp-connections";
 import type { RouteEntry } from "./dashboard-routes/entry";
 
 export type { RouteEntry } from "./dashboard-routes/entry";
@@ -75,6 +76,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...RUNNER_ENROLLMENTS_ROUTES,
   ...AUTH_ROUTES,
   ...WORKSPACES_ROUTES,
+  ...MCP_CONNECTIONS_ROUTES,
+  ...MCP_ENDPOINT_ROUTES,
 ];
 
 const ROUTE_ROOTS = "api|webhooks|auth|onboard|setup|oauth|health|dashboard|status|evidence";

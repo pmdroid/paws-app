@@ -30,4 +30,5 @@ export default [
   "metrics",
   "run-files",
   "follow-ups",
+  "work-files",
 ];

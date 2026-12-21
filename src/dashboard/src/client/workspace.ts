@@ -6,6 +6,7 @@ import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeLinearSettings } from "./linear-settings";
+import { initializeMcpConnections } from "./mcp-connections-settings";
 import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -238,6 +239,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   // Linear updates, the Linear connection and its secrets only apply while Linear is connected.
   if (linear) initializeLinearSettings(root, session.csrfToken, session.role === "admin");
   initializeWorkspaceAttribution(root, session.csrfToken);
+  initializeMcpConnections(root, session.csrfToken);
   if (session.role === "admin") {
     if (linear) initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, true, linear);

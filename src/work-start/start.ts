@@ -93,6 +93,8 @@ function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null>
   const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
   if (member === null)
     return { reason: "actor", message: "Only members of this Paws workspace can start work." };
+  if (member.role !== "admin" && member.role !== "member")
+    return { reason: "actor", message: "Only admins and members can add or start work." };
   const eligibility = canAct({ id: member.linearUserId ?? member.userId, member }, "delegate");
   return eligibility.allowed ? null : { reason: "actor", message: eligibility.reason };
 }

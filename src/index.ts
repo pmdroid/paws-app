@@ -1,4 +1,5 @@
 import { openHetznerUiProfile } from "./issue-vm";
+import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
@@ -1748,6 +1749,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     root: join(paths.home, "closeout", "evidence"),
     objects: evidenceObjects,
   };
+  const workFiles = { root: join(paths.home, "work-files"), objects: evidenceObjects };
   useEvidenceRecordObjects(closeoutRecordObjects(store, closeoutEvidence));
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),
@@ -2716,6 +2718,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       evidenceDir: paths.evidenceDir,
       evidenceObjects,
       closeoutEvidence,
+      workFiles,
       visualReviewChanges: async (input) =>
         orchestrator ? orchestrator.requestVisualReviewChanges(input) : "rejected",
       linkAsks: (request, principal, sessionIds) =>
@@ -3404,6 +3407,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearArtifactObjects,
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
+        workFiles,
+        mcpConnectionLive: mcpConnectionLive(store),
         evidence: runtime.publicUrl
           ? {
               publicUrl: runtime.publicUrl,

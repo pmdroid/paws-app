@@ -29,6 +29,7 @@ import { readIssueViewMode } from "./issue-view-preference";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
+import { createWorkFiles } from "./work-files";
 import { readCsrfToken } from "./csrf";
 import {
   issueFilterFromSearch,
@@ -85,6 +86,7 @@ const shell = mountShell(issueShortcut);
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
+const workFiles = createWorkFiles();
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
 const newWork = createNewWork(async (key) => {
@@ -733,6 +735,13 @@ function paint(): void {
       ? (model.issue.costItemId ?? model.issue.issue.id)
       : null,
     workspaceReader(),
+  );
+  const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
+  workFiles.mount(
+    workFilesRoot,
+    openDetail(model) && model.issue?.source === "live"
+      ? (workFilesRoot?.dataset.item ?? null)
+      : null,
   );
   evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
