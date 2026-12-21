@@ -108,6 +108,7 @@ test("Overview keeps setup, push outages and intake notices without health alert
     alerts: ALERTS,
     setup: {
       role: "admin",
+      linear: true,
       github: true,
       issueVms: false,
       ownRunner: false,

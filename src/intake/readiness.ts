@@ -10,6 +10,11 @@ import {
   type ReadinessInputs,
 } from "../db";
 import { canAdvanceItemSteps, itemBlockersSteps, readyItemsSteps } from "./dependencies";
+import {
+  itemOrderBlockersSteps,
+  itemOrderReadinessSteps,
+  itemOrderTargetSteps,
+} from "./item-order";
 
 export type ReadinessPhase = "start" | "merge";
 export type ReadinessHold = "reconciling" | "snapshot" | "cancelled" | "blocked" | "paused";
@@ -46,8 +51,15 @@ export function* itemReadinessSteps(
 ): Steps<ReadinessHold | null> {
   const item = inputs?.items.get(itemId) ?? (yield* readItemDelegationSteps(q, itemId));
   if (!item || item.cancelRequested) return "cancelled";
+  const own = item.issueId === null ? yield* itemOrderTargetSteps(q, { itemId, inputs }) : null;
+  if (own) {
+    const order = yield* itemOrderReadinessSteps(q, own, phase === "merge");
+    return order.readyItemIds.includes(itemId) ? null : "blocked";
+  }
   const workspaceId = yield* workspaceSteps(q, item.delegationId, inputs);
   if (workspaceId === undefined) return "blocked";
+  // Work with no Linear issue has no Linear blockers to wait for.
+  if (item.issueId === null) return null;
   const target = { itemId, workspaceId, inputs };
   try {
     const ready =
@@ -71,6 +83,8 @@ export function* blockingIssuesSteps(
   inputs?: ReadinessInputs,
 ): Steps<string[]> {
   const item = inputs?.items.get(itemId) ?? (yield* readItemDelegationSteps(q, itemId));
+  const own = item?.issueId === null ? yield* itemOrderTargetSteps(q, { itemId, inputs }) : null;
+  if (own) return (yield* itemOrderBlockersSteps(q, own)).map((blocker) => blocker.key);
   const workspaceId = item ? yield* workspaceSteps(q, item.delegationId, inputs) : undefined;
   if (workspaceId === undefined) return [];
   try {

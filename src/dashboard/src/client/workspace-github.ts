@@ -29,12 +29,13 @@ export function initializeWorkspaceGitHub(
   root: HTMLElement,
   csrfToken: string,
   canEditRepositories = false,
+  linear = true,
 ): void {
   loadWhenShown(
     "integrations",
     () =>
       void initializeGitHubAppSetup(root, csrfToken, (sources) =>
-        initializeConfiguredWorkspaceGitHub(root, csrfToken, canEditRepositories, sources),
+        initializeConfiguredWorkspaceGitHub(root, csrfToken, canEditRepositories, linear, sources),
       ),
   );
 }
@@ -43,10 +44,11 @@ function initializeConfiguredWorkspaceGitHub(
   root: HTMLElement,
   csrfToken: string,
   canEditRepositories: boolean,
+  linear: boolean,
   sources?: FieldSources,
 ) {
   if (canEditRepositories) {
-    initializeGitHubRepositorySetup(root, csrfToken);
+    initializeGitHubRepositorySetup(root, csrfToken, linear);
     const variable = envVariable(sources, "webhookSecret");
     const account = root.matches("[data-setup-github]")
       ? null
@@ -70,7 +72,7 @@ function initializeConfiguredWorkspaceGitHub(
   section.className = "settings-section";
   renderMarkup(
     section,
-    '<div><h2>GitHub</h2><p class="sub">Open pull requests for work delegated in Linear.</p></div><div class="settings-account"><div data-github-status role="status" aria-live="polite"><span>Checking connection…</span></div><p data-github-description></p><ul data-github-repositories class="empty:hidden" aria-label="Mapped repositories"></ul><p data-github-feedback role="alert"></p><div data-github-actions class="row"></div></div>',
+    `<div><h2>GitHub</h2><p class="sub">${linear ? "Open pull requests for work delegated in Linear." : "Open pull requests for work started in Paws."}</p></div><div class="settings-account"><div data-github-status role="status" aria-live="polite"><span>Checking connection…</span></div><p data-github-description></p><ul data-github-repositories class="empty:hidden" aria-label="Mapped repositories"></ul><p data-github-feedback role="alert"></p><div data-github-actions class="row"></div></div>`,
   );
   root.append(section);
   const status = section.querySelector<HTMLElement>("[data-github-status]")!;
@@ -110,7 +112,9 @@ function initializeConfiguredWorkspaceGitHub(
           ? "Ask your Paws operator to finish GitHub setup."
           : data.status === "needs_repositories"
             ? canEditRepositories
-              ? "Add the repositories Paws can work on for your Linear teams."
+              ? linear
+                ? "Add the repositories Paws can work on for your Linear teams."
+                : "Add the repositories Paws can work on."
               : "Ask a workspace admin to add repositories in Integrations."
             : !data.canManage
               ? "Ask a workspace admin to install and connect the GitHub App."

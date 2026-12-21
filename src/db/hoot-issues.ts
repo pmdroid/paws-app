@@ -116,11 +116,11 @@ export function* markHootSplitSteps(
 /** The originating Hoot issue and its Paws rows share review-only provenance. */
 export function* hootReviewOnlySteps(
   q: Q,
-  item: { linearIssueId: string; sessionKey: string | null },
+  item: { linearIssueId: string | null; sessionKey: string | null },
 ): Steps<boolean> {
   const { issueSplit, issueSplitPart, linearSession, parentDelegationIssue, parentDelegation } =
     q.t;
-  const issues = [item.linearIssueId];
+  const issues = item.linearIssueId === null ? [] : [item.linearIssueId];
   if (item.sessionKey) {
     const session = yield* q.one(
       q.orm
@@ -175,7 +175,7 @@ export async function hootItemState(
         .where(
           and(
             eq(workItem.linearIssueId, scope.id),
-            eq(workItem.linearProjectId, scope.projectId),
+            eq(workItem.projectId, scope.projectId),
             eq(linearSession.organizationId, scope.organizationId),
             eq(linearSession.teamId, scope.teamId),
           ),

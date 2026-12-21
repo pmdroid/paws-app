@@ -6,6 +6,8 @@ import { mountShell } from "./shell";
 
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
   type IssueCheckLogResponse,
@@ -59,11 +61,13 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
+import { createNewWork } from "./new-work";
 import { createImprovementCount } from "./improvement-count";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -83,6 +87,9 @@ const router = shell.router;
 const issueCosts = createIssueCosts();
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+const newWork = createNewWork(async (key) => {
+  await router.navigate(routePath({ view: "issues", id: key }));
+});
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const improvementCount = createImprovementCount((total) =>
   shell.setCounts({ improvements: total }),
@@ -139,7 +146,12 @@ document.addEventListener(
   true,
 );
 document.addEventListener("submit", (event) => {
-  if (submitVisualReviewAsk(event, reload) || submitQuestionAnswer(event, reload)) return;
+  if (
+    submitVisualReviewAsk(event, reload) ||
+    submitQuestionAnswer(event, reload) ||
+    submitSessionMessage(event, reload)
+  )
+    return;
   submitLinkAsk(event, reload);
 });
 document.addEventListener("input", (event) => {
@@ -152,6 +164,7 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -478,6 +491,47 @@ async function fileFindingIssue(
   paint();
 }
 
+/**
+ * Starts or dismisses follow-up work Paws keeps, then reloads the issue. A refusal shows its
+ * reason beside the buttons.
+ */
+async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
+  const itemId = button.dataset["followUpItem"] ?? "";
+  const version = Number(button.dataset["followUpVersion"] ?? "");
+  const row = button.closest("[data-follow-up]");
+  const buttons = row
+    ? [...row.querySelectorAll<HTMLButtonElement>("button[data-follow-up-item]")]
+    : [button];
+  for (const each of buttons) each.disabled = true;
+  row?.querySelector("[data-follow-up-error]")?.remove();
+  try {
+    const response = await fetch(start ? FOLLOW_UP_START_PATH : FOLLOW_UP_DISMISS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(start ? { itemId, version } : { itemId }),
+    });
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null);
+      const problem =
+        typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
+      throw new Error(
+        typeof problem === "string" ? problem : "Paws could not save that. Try again.",
+      );
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.decideFollowUp.fetch", itemId);
+    for (const each of buttons) each.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["followUpError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
+}
+
 function mergeSearch(): { filter: LaneFilter; query: string } {
   const params = new URLSearchParams(router.state.location.search);
   return { filter: params.get("lanes") === "mine" ? "mine" : "all", query: params.get("q") ?? "" };
@@ -695,6 +749,14 @@ function paint(): void {
   if (sessionRoot)
     sessionStart.mount(
       sessionRoot,
+      currentEngine(),
+      source(),
+      model.route.view === "issues" && model.route.id === null,
+    );
+  const newWorkRoot = document.querySelector<HTMLElement>("#new-work");
+  if (newWorkRoot)
+    newWork.mount(
+      newWorkRoot,
       currentEngine(),
       source(),
       model.route.view === "issues" && model.route.id === null,
@@ -949,6 +1011,11 @@ function onClick(event: MouseEvent): void {
   if (action === "evidence-copy") {
     const button = target.closest<HTMLButtonElement>("button[data-evidence]");
     if (button) evidencePage.value?.copyLink(button.dataset.evidence ?? "", button);
+  }
+  if (action === "follow-up-start" || action === "follow-up-dismiss") {
+    const button = target.closest<HTMLButtonElement>("button[data-follow-up-item]");
+    if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
+    return;
   }
   const holder = target.closest("[data-item]");
   const itemId = holder?.getAttribute("data-item") ?? "";

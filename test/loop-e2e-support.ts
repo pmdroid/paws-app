@@ -550,7 +550,12 @@ export async function runCiFix(options: {
       const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-94")!;
       await db.run((q) =>
         recordItemFiledIssueSteps(q, {
-          ...{ ...filed, itemId: item.id, linearIssueId: `lin-${filed.identifier}` },
+          ...{
+            ...filed,
+            itemId: item.id,
+            sourceKind: "linear",
+            sourceRef: `lin-${filed.identifier}`,
+          },
           ...{ runId: "run", filedAt: Date.now() },
         }),
       );

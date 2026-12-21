@@ -6,6 +6,8 @@ import { SETUP_ROUTES } from "./dashboard-routes/setup";
 import { OVERVIEW_ROUTES } from "./dashboard-routes/overview";
 import { ISSUES_ROUTES } from "./dashboard-routes/issues";
 import { QUESTIONS_ROUTES } from "./dashboard-routes/questions";
+import { SESSION_ROUTES } from "./dashboard-routes/session";
+import { WORK_ROUTES } from "./dashboard-routes/work";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
@@ -21,6 +23,7 @@ import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
 import { FINDINGS_ROUTES } from "./dashboard-routes/findings";
 import { FINDING_GROUPS_ROUTES } from "./dashboard-routes/finding-groups";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
+import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
 import { VISUAL_REVIEW_CHANGES_ROUTES } from "./dashboard-routes/visual-review-changes";
 import { SETTINGS_ROUTES } from "./dashboard-routes/settings";
 import { METRICS_ROUTES } from "./dashboard-routes/metrics";
@@ -43,6 +46,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...OVERVIEW_ROUTES,
   ...ISSUES_ROUTES,
   ...QUESTIONS_ROUTES,
+  ...SESSION_ROUTES,
+  ...WORK_ROUTES,
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
   ...NOTEBOOKS_ROUTES,
@@ -58,6 +63,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...FINDINGS_ROUTES,
   ...FINDING_GROUPS_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
+  ...FOLLOW_UPS_ROUTES,
   ...VISUAL_REVIEW_CHANGES_ROUTES,
   ...SETTINGS_ROUTES,
   ...METRICS_ROUTES,

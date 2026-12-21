@@ -28,7 +28,7 @@ export async function restartForPushConflict(
       if (!item.sessionKey) return false;
       yield* askSteps(
         q,
-        { itemId, runId: item.currentRunId, sessionId: item.sessionKey, version: item.version },
+        { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },
         "ci-help",
         `${budget.message} Reply with guidance to resolve the conflicts on \`${input.branch}\` and continue, or stop the task.`,
         { now: input.now, reason: "rebase_budget_spent" },

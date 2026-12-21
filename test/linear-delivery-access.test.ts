@@ -50,11 +50,11 @@ async function fixture() {
   });
   const access = createFakeLinearAccessReads({
     installation: scope,
-    sessions: [{ ...scope, sessionId: "session", issueId: item.linearIssueId, teamId: "team" }],
+    sessions: [{ ...scope, sessionId: "session", issueId: item.linearIssueId!, teamId: "team" }],
     teams: ["team"],
   });
   const lifecycle = createFakeLinearIssueLifecycle({
-    id: item.linearIssueId,
+    id: item.linearIssueId!,
     teamId: "team",
     assigneeId: "human",
     delegateId: "app",
@@ -62,7 +62,7 @@ async function fixture() {
   });
   await requireLinearTaskDelegation(db, {
     itemId: item.id,
-    issueId: item.linearIssueId,
+    issueId: item.linearIssueId!,
     teamId: "team",
     appUserId: "app",
     humanActorId: "human",
@@ -324,7 +324,7 @@ test("a merge with two remaining parts files both sub-issues after the Merged ac
     await f.outbox.idle();
     expect(postedBeforeFiling).toHaveLength(1);
     expect(postedBeforeFiling[0]).toStartWith("Merged #7");
-    expect((f.tracker.subIssues.get(f.item.linearIssueId) ?? []).length).toBe(2);
+    expect((f.tracker.subIssues.get(f.item.linearIssueId!) ?? []).length).toBe(2);
     expect(await outboxStatuses(f.db)).toEqual(["sent", "sent"]);
   } finally {
     await f.close();
@@ -340,7 +340,7 @@ test("a remaining-issues row keyed by the issue id resolves its session from the
     await f.outbox.idle();
     await f.outbox.tick();
     await f.outbox.idle();
-    expect((f.tracker.subIssues.get(f.item.linearIssueId) ?? []).length).toBe(2);
+    expect((f.tracker.subIssues.get(f.item.linearIssueId!) ?? []).length).toBe(2);
   } finally {
     await f.close();
   }

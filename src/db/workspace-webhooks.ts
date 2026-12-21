@@ -110,8 +110,8 @@ export function* webhookProjectOptionsSteps(q: Q, workspaceId: string) {
   const named = yield* q.all(
     q.orm
       .selectDistinct({
-        id: workItem.linearProjectId,
-        name: workItem.linearProjectName,
+        id: workItem.projectId,
+        name: workItem.projectName,
       })
       .from(workItem)
       .innerJoin(linearSession, eq(workItem.sessionKey, linearSession.sessionId))
@@ -177,7 +177,7 @@ const pull = (source: { url: string; pullNumber: number }) =>
  */
 export function* webhookItemScopeSteps(
   q: Q,
-  item: { sessionKey: string; linearIssueId: string; linearProjectId: string | null },
+  item: { sessionKey: string; linearIssueId: string; projectId: string | null },
 ): Steps<{ workspaceId: string; mapped: boolean } | null> {
   const { linearSession, workspace, linearProjectTeam } = q.t;
   const owner = yield* q.one(
@@ -193,7 +193,7 @@ export function* webhookItemScopeSteps(
       ),
   );
   if (!owner) return null;
-  if (!item.linearProjectId || owner.teamId === null)
+  if (!item.projectId || owner.teamId === null)
     return { workspaceId: owner.workspaceId, mapped: false };
   const mapping = yield* q.one(
     q.orm
@@ -202,7 +202,7 @@ export function* webhookItemScopeSteps(
       .where(
         and(
           eq(linearProjectTeam.workspaceId, owner.workspaceId),
-          eq(linearProjectTeam.projectId, item.linearProjectId),
+          eq(linearProjectTeam.projectId, item.projectId),
           eq(linearProjectTeam.teamId, owner.teamId),
         ),
       )
@@ -222,24 +222,29 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   const item = yield* getWorkItemSteps(q, source.itemId);
   // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
+  const issueKey = item?.linearIdentifier ?? null;
+  const issueId = item?.linearIssueId ?? null;
+  // Only an item from a Linear issue has the issue this envelope names.
   if (
     !item?.sessionKey ||
+    issueKey === null ||
+    issueId === null ||
     (!ended && (item.cancelRequested || item.state === "cancelled")) ||
-    !identifier.test(item.linearIdentifier) ||
-    !uuid.test(item.linearIssueId) ||
-    (!!item.linearProjectId && !uuid.test(item.linearProjectId))
+    !identifier.test(issueKey) ||
+    !uuid.test(issueId) ||
+    (!!item.projectId && !uuid.test(item.projectId))
   )
     return;
-  const projectId = item.linearProjectId || null;
+  const projectId = item.projectId || null;
   const scope = yield* webhookItemScopeSteps(q, {
     sessionKey: item.sessionKey,
-    linearIssueId: item.linearIssueId,
-    linearProjectId: projectId,
+    linearIssueId: issueId,
+    projectId,
   });
   if (!scope) return;
   const { workspaceId } = scope;
-  const issue = { issue_id: item.linearIssueId, issue_key: item.linearIdentifier };
-  const linearUrl = `https://linear.app/issue/${item.linearIdentifier}`;
+  const issue = { issue_id: issueId, issue_key: issueKey };
+  const linearUrl = `https://linear.app/issue/${issueKey}`;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {

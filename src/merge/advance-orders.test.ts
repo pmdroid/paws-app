@@ -23,7 +23,7 @@ import {
   upsertCloseoutStepSteps,
   type CloseoutStepWrite,
   recordRebaseReturn,
-  saveWorkItemLinearProject,
+  saveWorkItemProject,
   reserveHootWrite,
 } from "../db";
 import { createFakeMergeQueue } from "../github";
@@ -367,7 +367,7 @@ describe("advanceMerge in the repository merge queue", () => {
     };
     for (const [id, [lane, name]] of Object.entries(lanes)) {
       h.state.lanes.set(id, lane);
-      await saveWorkItemLinearProject(h.db, id, { id: lane, name });
+      await saveWorkItemProject(h.db, id, { id: lane, name });
     }
     h.state.ci = pendingCi;
     for (const id of ids) {
@@ -407,7 +407,7 @@ describe("advanceMerge in the repository merge queue", () => {
     const owners: Record<string, string> = { "ENG-181": "ann", "ENG-182": "bob" };
     for (const [id, owner] of Object.entries(owners)) {
       await h.addItem(id);
-      await saveWorkItemLinearProject(h.db, id, { id: "project-a", name: "Billing" });
+      await saveWorkItemProject(h.db, id, { id: "project-a", name: "Billing" });
       h.state.lanes.set(id, `project-a:${owner}`);
     }
     h.state.ci = pendingCi;
@@ -1039,7 +1039,7 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
 
   test("Hoot review-only work is never handed to GitHub's merge queue", async () => {
     const { h, queue } = await githubQueue();
-    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId;
+    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId!;
     await reserveHootWrite(h.db, issue, "synthetic-payload-digest");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
     expect(queue.enqueued).toEqual([]);

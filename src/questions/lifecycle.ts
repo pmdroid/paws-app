@@ -1,4 +1,4 @@
-import { enqueueWorkspaceWebhookSteps } from "../db";
+import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps } from "../db";
 import {
   activeItemQuestionsSteps,
   amendQuestionRowSteps,
@@ -10,6 +10,7 @@ import {
   getWorkItemSteps,
   journal,
   latestCloseoutIdentitySteps,
+  linearSessionForQuestionSteps,
   listCloseoutRecoveriesSteps,
   markQuestionAnsweredSteps,
   promoteQuestionRowSteps,
@@ -19,6 +20,7 @@ import {
   type WorkItemRecord,
   type LinkAskKind,
 } from "../db";
+import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
 import { addLinkAskUrlSteps, removeLinkAskUrlSteps } from "./link-ask";
 import { elicitationBody } from "./note";
@@ -187,6 +189,14 @@ export function* answerQuestionSteps(
       questionId: answered.id,
       now,
     });
+  if (answered !== null && answered.kind !== "github-auth")
+    yield* emitSessionMirrorEventSteps(q, {
+      itemId: answered.itemId,
+      kind: "question_answered",
+      eventId: `question:${answered.id}:answered`,
+      payload: { questionId: answered.id, answer: input.answer, answeredBy: input.answeredBy },
+      now,
+    });
   if (answered !== null) yield* promoteNextSteps(q, answered.sessionId, now);
   return answered;
 }
@@ -288,7 +298,8 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  if (item.sessionKey !== question.sessionId && item.linearIssueId !== question.sessionId)
+  // Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
+  if (item.sessionId !== question.sessionId && item.linearIssueId !== question.sessionId)
     return "its session moved";
   if (question.kind === "closeout-help")
     return yield* closeoutCandidateMovedSteps(q, question, item);
@@ -318,6 +329,19 @@ function* closeoutCandidateMovedSteps(
 
 function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   if (question.kind === "github-auth") return;
+  yield* emitSessionMirrorEventSteps(q, {
+    itemId: question.itemId,
+    kind: "question_opened",
+    eventId: `question:${question.id}:opened`,
+    payload: {
+      questionId: question.id,
+      questionKind: question.kind,
+      body: question.body,
+      options: question.options,
+      answerable: isPawsAnswerKind(question.kind),
+    },
+    now,
+  });
   if (question.kind === "agent" || question.kind === "clarification") {
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.opened",
@@ -327,15 +351,18 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     });
   }
   if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
+  // The question lives under the Paws session; Linear shows it in the item's agent session.
+  const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
+  if (linearSessionId === null) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "elicitation",
-    orderingKey: question.sessionId,
+    orderingKey: linearSessionId,
     delivery: "ordered",
     idempotencyKey: `question:${question.id}`,
     payload: {
       id: question.id,
-      sessionId: question.sessionId,
+      sessionId: linearSessionId,
       questionId: question.id,
       options: question.options,
       ...(question.kind === "visual-review"

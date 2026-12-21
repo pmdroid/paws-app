@@ -542,7 +542,7 @@ test.each(["imported", "refused", "cancelled", "spent"])(
         ref,
         expected: recorded.sha,
         ci: true,
-        issue: item.linearIdentifier,
+        issue: item.linearIdentifier!,
         branchKey: itemPathId(item).toLowerCase(),
         owner: repository.owner,
         repo: repository.repo,

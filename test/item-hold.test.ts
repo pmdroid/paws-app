@@ -32,9 +32,11 @@ function item(db: Db, id: string, state = "queued", position = 0) {
 
 function block(db: Db, blocker: string, blocked: string) {
   return seed(db, (q) =>
-    q.orm.insert(q.t.taskBlock).values({
-      blockerLinearIssueId: `issue-${blocker}`,
-      blockedLinearIssueId: `issue-${blocked}`,
+    q.orm.insert(q.t.workDependency).values({
+      blockerKind: "linear",
+      blockerRef: `issue-${blocker}`,
+      blockedKind: "linear",
+      blockedRef: `issue-${blocked}`,
     }),
   );
 }

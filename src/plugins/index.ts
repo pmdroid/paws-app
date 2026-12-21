@@ -6,12 +6,44 @@ import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition
 export {
   PLUGIN_API_VERSION,
   definePlugin,
+  type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
   type VmSettingsDescription,
+  type IssueLifecycleEvent,
+  type IssuePollResult,
+  type IssueProvider,
+  type IssueProviderActor,
+  type IssueProviderBrief,
+  type IssueProviderConnection,
+  type IssueProviderEvent,
+  type IssueProviderHealthRow,
+  type IssueProviderInstance,
+  type IssueProviderStatus,
+  type IssuePullRequestLink,
+  type IssueRequestOptions,
+  type IssueSource,
+  type IssueSourceAccount,
+  type IssueSourceBudget,
+  type IssueSourceCallback,
+  type IssueSourceConnected,
+  type IssueSourceConnectRequest,
+  type IssueSourceConnectStart,
+  type IssueSourceContext,
+  type IssueSourceIdentities,
+  type IssueSourceSpend,
+  type IssueSourceState,
+  type IssueWebhookRequest,
+  type IssueWebhookResult,
+  type ResolvedIssueActor,
+  type SessionMirror,
+  type SessionMirrorEvent,
+  type SessionMirrorEventKind,
+  type SessionMirrorInboundEvent,
+  type SessionMirrorPlanStep,
 } from "./api";
 
 const metadata = z.object({
@@ -84,3 +116,29 @@ export {
   hetznerVmProfileSettings,
   hetznerVmPlacementSettings,
 } from "./builtins/hetzner";
+
+export {
+  createFakeIssueProvider,
+  fakeIssueProviderDefinition,
+  FAKE_DELIVERY_HEADER,
+  FAKE_SIGNATURE_HEADER,
+  type FakeIssueProvider,
+  type FakeSessionMirror,
+} from "./fake-issue-provider";
+export {
+  createFakeIssueSource,
+  fakeIssueSourceDefinition,
+  type FakeIssueSource,
+  type FakeIssueSourceGrant,
+} from "./fake-issue-source";
+export {
+  runSessionMirrorContract,
+  sessionMirrorContractEvents,
+  sessionMirrorInboundProblem,
+  type SessionMirrorContractFixture,
+} from "./session-mirror-contract";
+export {
+  runIssueProviderContract,
+  type IssueProviderContractCheck,
+  type IssueProviderContractFixture,
+} from "./issue-provider-contract";

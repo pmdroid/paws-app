@@ -23,14 +23,17 @@ import { routes as overviewRoutes } from "./request-routes/overview";
 import { routes as pagesRoutes } from "./request-routes/pages";
 import { routes as questionsRoutes } from "./request-routes/questions";
 import { routes as reviewFindingsRoutes } from "./request-routes/review-findings";
+import { routes as followUpsRoutes } from "./request-routes/follow-ups";
 import { routes as runnerEnrollmentsRoutes } from "./request-routes/runner-enrollments";
 import { routes as runnersRoutes } from "./request-routes/runners";
 import { routes as runsRoutes } from "./request-routes/runs";
+import { routes as sessionRoutes } from "./request-routes/session";
 import { routes as settingsRoutes } from "./request-routes/settings";
 import { routes as setupRoutes } from "./request-routes/setup";
 import { routes as statusRoutes } from "./request-routes/status";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
+import { routes as workRoutes } from "./request-routes/work";
 import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
 const ROUTES = [
@@ -57,14 +60,17 @@ const ROUTES = [
   ...pagesRoutes,
   ...questionsRoutes,
   ...reviewFindingsRoutes,
+  ...followUpsRoutes,
   ...runnerEnrollmentsRoutes,
   ...runnersRoutes,
   ...runsRoutes,
+  ...sessionRoutes,
   ...settingsRoutes,
   ...setupRoutes,
   ...statusRoutes,
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
+  ...workRoutes,
   ...workspacesRoutes,
 ].map((pattern) => ({ pattern, parts: pattern.split("/") }));
 

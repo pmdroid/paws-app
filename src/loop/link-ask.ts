@@ -25,6 +25,7 @@ import {
   openFixRecordsSteps,
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
+  sourcelessItemDeciderSteps,
   recordLinkAskDecisionSteps,
   reopenAskedFixRecordsSteps,
   saveCheckpointSteps,
@@ -51,6 +52,7 @@ import {
   linkAskHandoff,
   linkAskReminderBody,
   openLinkAskSteps,
+  pawsOnlySession,
   removeLinkAskUrlSteps,
   shortCommit,
   type StoredQuestion,
@@ -85,7 +87,7 @@ export function linkAskAvailable(publicUrl: string | null | undefined): publicUr
 
 /** `https://paws.example/dashboard/issues/PAS-633#closeout` */
 export function linkAskUrl(publicUrl: string, item: WorkItemRecord, kind: LinkAskKind): string {
-  const issue = dashboardIssuePath(item.linearIdentifier ?? item.id);
+  const issue = dashboardIssuePath(item.key);
   return `${publicUrl.replace(/\/+$/, "")}${issue}#${LINK_ASK_ANCHORS[kind]}`;
 }
 
@@ -136,7 +138,7 @@ export function* askWithLinkSteps(
         },
         ...rest,
       ),
-    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
+    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionId },
     kind: input.kind,
     head: input.head,
     link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
@@ -226,7 +228,8 @@ export function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): bool
 
 /**
  * A signed-in person decided on the item page. Checks `canAnswer` against the
- * delegator and the project lead, writes the Audit history row, closes the
+ * delegator and the project lead (or, for an item with no source, the person
+ * who started it and the workspace's admins), writes the Audit history row, closes the
  * ask, posts what was decided, and hands the item on. `stop` is Stop on the
  * Risk card: the item stops and its pull request stays open.
  */
@@ -241,6 +244,8 @@ export async function decideLinkAsk(
     answeredBy: string;
     eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
+    /** The person is a workspace admin; admins decide on work with no source. */
+    workspaceAdmin?: boolean;
     /** Screenshots a person drew on to request changes on a visual review. */
     marks?: readonly VisualReviewMark[];
     now: number;
@@ -257,9 +262,19 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (input.eventKey && (item.sessionKey !== question.sessionId || item.state === "paused"))
+    if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
+    const allowed =
+      linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
+      (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+      (item.issue === null &&
+        input.eventKey === undefined &&
+        (yield* sourcelessItemDeciderSteps(q, {
+          itemId: item.id,
+          workspaceId: input.actor.workspaceId,
+          userId: input.actor.userId,
+        })));
+    if (!allowed) return "forbidden";
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
@@ -594,7 +609,7 @@ export async function guideLinkAsk(
         now,
       });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
-    if (item.sessionKey === question.sessionId)
+    if (item.sessionId === question.sessionId)
       yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     if (linkAsk.kind === "risk") {
       yield* postRiskActivitySteps(q, {

@@ -25,6 +25,8 @@ export {
   runQueuedAnswer,
   isPawsAnswerKind,
   pawsAnswerNote,
+  pawsAnswererId,
+  pawsOnlySession,
   QUESTION_ANSWER_PATH,
   type QuestionAnswer,
 } from "./answer-route";
@@ -54,6 +56,7 @@ export {
   findOpenQuestionSteps,
   getQuestion,
   getQuestionSteps,
+  itemQuestionsSteps,
   openQuestionSteps,
   questionReplyConsumedSteps,
   type QuestionKind,
@@ -97,3 +100,11 @@ export {
   type VisualReviewShown,
   type VisualReviewOutcome,
 } from "./visual-review";
+export {
+  handleSessionTimeline,
+  SESSION_TIMELINE_PATH,
+  type SessionTimeline,
+  type SessionTimelineActivity,
+  type SessionTimelineOptions,
+  type SessionTimelineQuestion,
+} from "./session-route";

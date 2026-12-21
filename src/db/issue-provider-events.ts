@@ -1,0 +1,339 @@
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Q, Steps } from "./db";
+import type { issueProviderEvent } from "./schema-pg";
+
+/** What core did with a provider event. */
+export type IssueProviderEventOutcome =
+  /** Core acted on it. */
+  | "handled"
+  /** Core refused it: the actor isn't allowed, the provider isn't connected, or similar. */
+  | "refused"
+  /** An event for the same issue that happened later was already handled. */
+  | "stale"
+  /** It kept failing and core stopped trying. */
+  | "failed";
+
+export type IssueProviderEventRecord = {
+  dedupeKey: string;
+  instance: string;
+  eventId: string;
+  externalId: string;
+  key: string | null;
+  event: "start_requested" | "issue_changed" | "issue_closed";
+  actorId: string | null;
+  closeOutcome: "completed" | "cancelled" | null;
+  source: "webhook" | "poll";
+  deliveryId: string | null;
+  occurredAtMs: number;
+  receivedAt: number;
+  attempts: number;
+  outcome: IssueProviderEventOutcome | null;
+  lastError: string | null;
+};
+
+export type IssueProviderEventInsert = {
+  instance: string;
+  eventId: string;
+  externalId: string;
+  key: string | null;
+  event: IssueProviderEventRecord["event"];
+  actorId: string | null;
+  closeOutcome?: "completed" | "cancelled" | null;
+  occurredAtMs: number;
+};
+
+/** The de-duplication key of a provider event: one row per instance and event id. */
+export function issueProviderEventKey(instance: string, eventId: string): string {
+  return `${instance}:${eventId}`;
+}
+
+function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEventRecord {
+  return {
+    dedupeKey: row.dedupeKey,
+    instance: row.instance,
+    eventId: row.eventId,
+    externalId: row.externalId,
+    key: row.issueKey,
+    event: row.event as IssueProviderEventRecord["event"],
+    actorId: row.actorId,
+    closeOutcome: row.closeOutcome as IssueProviderEventRecord["closeOutcome"],
+    source: row.source as IssueProviderEventRecord["source"],
+    deliveryId: row.deliveryId,
+    occurredAtMs: row.occurredAtMs,
+    receivedAt: row.receivedAt,
+    attempts: row.attempts,
+    outcome: row.outcome as IssueProviderEventOutcome | null,
+    lastError: row.lastError,
+  };
+}
+
+/**
+ * Store verified provider events. An event already stored under the same instance and event id is
+ * left as it is; the result lists only the keys this call added.
+ */
+export function* commitIssueProviderEventsSteps(
+  q: Q,
+  events: readonly IssueProviderEventInsert[],
+  input: { source: "webhook" | "poll"; deliveryId: string | null; now: number },
+): Steps<string[]> {
+  if (events.length === 0) return [];
+  const table = q.t.issueProviderEvent;
+  const rows = yield* q.all(
+    q.orm
+      .insert(table)
+      .values(
+        events.map((event) => ({
+          dedupeKey: issueProviderEventKey(event.instance, event.eventId),
+          instance: event.instance,
+          eventId: event.eventId,
+          externalId: event.externalId,
+          issueKey: event.key,
+          event: event.event,
+          actorId: event.actorId,
+          closeOutcome: event.closeOutcome ?? null,
+          source: input.source,
+          deliveryId: input.deliveryId,
+          occurredAtMs: event.occurredAtMs,
+          receivedAt: input.now,
+        })),
+      )
+      .onConflictDoNothing({ target: table.dedupeKey })
+      .returning({ dedupeKey: table.dedupeKey }),
+  );
+  return rows.map((row) => row.dedupeKey);
+}
+
+export function* issueProviderEventSteps(
+  q: Q,
+  dedupeKey: string,
+): Steps<IssueProviderEventRecord | null> {
+  const table = q.t.issueProviderEvent;
+  const row = yield* q.one(q.orm.select().from(table).where(eq(table.dedupeKey, dedupeKey)));
+  return row ? recordOf(row) : null;
+}
+
+/**
+ * Claim the next unhandled event. Events of one issue are claimed one at a time, oldest first, so a
+ * close never overtakes the start it follows.
+ */
+export function* claimNextIssueProviderEventSteps(
+  q: Q,
+  claim: { owner: string; now: number; leaseMs: number },
+): Steps<IssueProviderEventRecord | null> {
+  const table = q.t.issueProviderEvent;
+  const candidate = alias(table, "candidate");
+  const earlier = alias(table, "earlier");
+  const head = q.orm
+    .select({ dedupeKey: candidate.dedupeKey })
+    .from(candidate)
+    .where(
+      and(
+        isNull(candidate.handledAt),
+        or(isNull(candidate.claimExpiresAt), lte(candidate.claimExpiresAt, claim.now)),
+        or(isNull(candidate.nextAttemptAt), lte(candidate.nextAttemptAt, claim.now)),
+        notExists(
+          q.orm
+            .select({ one: sql`1` })
+            .from(earlier)
+            .where(
+              and(
+                isNull(earlier.handledAt),
+                eq(earlier.instance, candidate.instance),
+                eq(earlier.externalId, candidate.externalId),
+                or(
+                  lt(earlier.occurredAtMs, candidate.occurredAtMs),
+                  and(
+                    eq(earlier.occurredAtMs, candidate.occurredAtMs),
+                    lt(earlier.dedupeKey, candidate.dedupeKey),
+                  ),
+                ),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(candidate.receivedAt, candidate.dedupeKey)
+    .limit(1);
+  const row = yield* q.one(
+    q.orm
+      .update(table)
+      .set({ claimedBy: claim.owner, claimExpiresAt: claim.now + claim.leaseMs })
+      .where(
+        and(
+          inArray(table.dedupeKey, head),
+          isNull(table.handledAt),
+          or(isNull(table.claimExpiresAt), lte(table.claimExpiresAt, claim.now)),
+        ),
+      )
+      .returning(),
+  );
+  return row ? recordOf(row) : null;
+}
+
+/**
+ * Whether a later event of the same issue already supersedes this one: a later close, or a later
+ * event of the same kind. A later edit never makes an earlier start request stale.
+ */
+export function* newerIssueProviderEventHandledSteps(
+  q: Q,
+  record: Pick<
+    IssueProviderEventRecord,
+    "instance" | "externalId" | "occurredAtMs" | "dedupeKey" | "event"
+  >,
+): Steps<boolean> {
+  const table = q.t.issueProviderEvent;
+  const row = yield* q.one(
+    q.orm
+      .select({ dedupeKey: table.dedupeKey })
+      .from(table)
+      .where(
+        and(
+          eq(table.instance, record.instance),
+          eq(table.externalId, record.externalId),
+          isNotNull(table.handledAt),
+          eq(table.outcome, "handled"),
+          gt(table.occurredAtMs, record.occurredAtMs),
+          inArray(table.event, [...new Set(["issue_closed", record.event])]),
+        ),
+      )
+      .orderBy(desc(table.occurredAtMs))
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+/** Record what core did with a claimed event. Only the claim's owner can settle it. */
+export function* settleIssueProviderEventSteps(
+  q: Q,
+  dedupeKey: string,
+  input: { owner: string; outcome: IssueProviderEventOutcome; now: number; error?: string },
+): Steps<boolean> {
+  const table = q.t.issueProviderEvent;
+  const rows = yield* q.all(
+    q.orm
+      .update(table)
+      .set({
+        outcome: input.outcome,
+        handledAt: input.now,
+        claimedBy: null,
+        claimExpiresAt: null,
+        ...(input.error === undefined ? {} : { lastError: input.error }),
+      })
+      .where(
+        and(
+          eq(table.dedupeKey, dedupeKey),
+          eq(table.claimedBy, input.owner),
+          isNull(table.handledAt),
+        ),
+      )
+      .returning({ dedupeKey: table.dedupeKey }),
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Count a failed attempt. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the
+ * limit the event is settled as failed. Returns the outcome, or null when the caller lost the claim.
+ */
+export function* retryIssueProviderEventSteps(
+  q: Q,
+  dedupeKey: string,
+  input: { owner: string; error: string; nextAttemptAt: number; maxAttempts: number; now: number },
+): Steps<"retry" | "failed" | null> {
+  const table = q.t.issueProviderEvent;
+  const current = yield* q.one(
+    q.orm
+      .select({ attempts: table.attempts })
+      .from(table)
+      .where(
+        and(
+          eq(table.dedupeKey, dedupeKey),
+          eq(table.claimedBy, input.owner),
+          isNull(table.handledAt),
+        ),
+      ),
+  );
+  if (current === undefined) return null;
+  const attempts = current.attempts + 1;
+  const failed = attempts >= input.maxAttempts;
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({
+        attempts,
+        lastError: input.error,
+        nextAttemptAt: failed ? null : input.nextAttemptAt,
+        claimedBy: null,
+        claimExpiresAt: null,
+        ...(failed ? { outcome: "failed", handledAt: input.now } : {}),
+      })
+      .where(and(eq(table.dedupeKey, dedupeKey), eq(table.claimedBy, input.owner))),
+  );
+  return failed ? "failed" : "retry";
+}
+
+export function* issueProviderCursorSteps(
+  q: Q,
+  instance: string,
+): Steps<{ cursor: string | null; polledAt: number } | null> {
+  const table = q.t.issueProviderCursor;
+  const row = yield* q.one(q.orm.select().from(table).where(eq(table.instance, instance)));
+  return row ? { cursor: row.cursor, polledAt: row.polledAt } : null;
+}
+
+export function* setIssueProviderCursorSteps(
+  q: Q,
+  instance: string,
+  cursor: string | null,
+  now: number,
+): Steps<void> {
+  const table = q.t.issueProviderCursor;
+  yield* q.exec(
+    q.orm
+      .insert(table)
+      .values({ instance, cursor, polledAt: now })
+      .onConflictDoUpdate({ target: table.instance, set: { cursor, polledAt: now } }),
+  );
+}
+
+/** The active member of a workspace with this email address, matched without case. */
+export function* activeWorkspaceMemberByEmailSteps(
+  q: Q,
+  email: string,
+): Steps<{ workspaceId: string; userId: string; role: string } | null> {
+  const { workspaceMember, workspaceUser } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        workspaceId: workspaceMember.workspaceId,
+        userId: workspaceMember.userId,
+        role: workspaceMember.role,
+      })
+      .from(workspaceMember)
+      .innerJoin(workspaceUser, eq(workspaceUser.id, workspaceMember.userId))
+      .where(
+        and(
+          sql`lower(${workspaceUser.email}) = lower(${email})`,
+          eq(workspaceMember.active, 1),
+          isNull(workspaceMember.revokedAt),
+        ),
+      )
+      .orderBy(workspaceMember.workspaceId)
+      .limit(1),
+  );
+  return row ?? null;
+}

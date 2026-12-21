@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { JOB_KIND } from "../core";
+import { closesIssue, JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
   beginMergeCallSteps,
@@ -243,7 +243,7 @@ async function rerunCiForMerge(
   const result = await rerunItemCi({
     store,
     itemId: item.id,
-    label: item.linearIdentifier,
+    label: item.key,
     reason: proof ? proven : CANCELLED_CI_RERUN,
     github: {
       ...github,
@@ -290,7 +290,7 @@ async function rerunInfrastructureFailure(
   const result = await rerunItemCi({
     store,
     itemId: item.id,
-    label: item.linearIdentifier,
+    label: item.key,
     reason: "CI failed before running repository code",
     github: { ...request, candidate: { head, runs: runIds } },
     now: caps.now,
@@ -420,7 +420,8 @@ export async function advanceMerge(
     worktree: published.worktree,
     ...(published.ref ? { ref: published.ref } : {}),
     ...(published.storedCandidate ? { storedCandidate: true } : {}),
-    issue: item.linearIdentifier,
+    issue: item.key,
+    ...(closesIssue(item) ? {} : { closes: false }),
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),
     owner: repository.owner,

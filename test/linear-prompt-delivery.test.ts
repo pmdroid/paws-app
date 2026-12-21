@@ -45,7 +45,7 @@ async function fixture(
 ) {
   const { db, close } = await tempStore();
   const item = await insertQueuedItem(db);
-  const issueId = item.linearIssueId;
+  const issueId = item.linearIssueId!;
   await ensureLinearSession(db, { sessionId: "session", issueId });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "human" });
   await recordLinearInstallation(db, {
@@ -233,7 +233,7 @@ test("a prompt delivered while an access reconcile is in flight restarts the ite
       }
       return inspect(issueId, options);
     };
-    const reconcile = f.gate.reconcile(f.item.linearIssueId);
+    const reconcile = f.gate.reconcile(f.item.linearIssueId!);
     await entered.promise;
     await f.deliver("Keep the old name");
     held.resolve();

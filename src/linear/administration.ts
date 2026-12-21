@@ -260,6 +260,42 @@ export function parseLinearIssueProjectChange(
   return { issueId, organizationId, project: { id: projectId, name: name?.trim() || null } };
 }
 
+/** A webhook that changed an issue's labels, with the label names it now has. */
+export type LinearIssueLabelsChange = {
+  issueId: string;
+  organizationId: string;
+  labels: string[];
+};
+
+/**
+ * Reads only what the event delivered: an issue update whose `updatedFrom` names `labelIds`. The
+ * names come from the payload's `labels`; without them the change is not read, so the stored
+ * labels stay until intake reads the issue again.
+ */
+export function parseLinearIssueLabelsChange(
+  event: AcceptedLinearEvent,
+): LinearIssueLabelsChange | null {
+  const payload = verifiedPayload(event);
+  if (payload === null || readString(payload, "type") !== "Issue") return null;
+  if (readString(payload, "action") !== "update") return null;
+  const data = child(payload, "data");
+  const previous = child(payload, "updatedFrom");
+  const organizationId = id(payload, "organizationId");
+  const issueId = data === null ? null : id(data, "id");
+  if (data === null || previous === null || organizationId === null || issueId === null)
+    return null;
+  if (!("labelIds" in previous)) return null;
+  const labels = data["labels"];
+  if (!Array.isArray(labels)) return null;
+  const names: string[] = [];
+  for (const label of labels) {
+    const name = isRecord(label) ? readString(label, "name")?.trim() : null;
+    if (!name) return null;
+    names.push(name);
+  }
+  return { issueId, organizationId, labels: names };
+}
+
 function polledIssueClosed(event: AcceptedLinearEvent): LinearIssueClosed | null {
   if (event.issueId === null) return null;
   let payload: unknown;

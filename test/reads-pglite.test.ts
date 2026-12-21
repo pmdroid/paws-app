@@ -30,7 +30,7 @@ describePglite((connect) => {
       (q) =>
         q.orm
           .update(q.t.workItem)
-          .set({ ownerUserId: "u", linearProjectId: "p", linearProjectName: "Paws" })
+          .set({ ownerUserId: "u", projectId: "p", projectName: "Paws" })
           .where(eq(q.t.workItem.id, "A")),
     );
     expect(await db.run(listWorkItemFactsSteps)).toEqual([

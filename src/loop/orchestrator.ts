@@ -28,6 +28,7 @@ import {
   workspaceForOrganizationSteps,
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
+  pawsSessionForLinearSessionSteps,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -465,6 +466,8 @@ import {
   transientRetryDelayMs,
   RunnerCommandRejectedError,
   UserFacingError,
+  closesIssue,
+  pullRequestTitleFor,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -486,7 +489,8 @@ import {
   getConfirmedRemoteMergeSteps,
   getLinearSessionContextSteps,
   getLinearTaskDelegationSteps,
-  getWorkItemLinearProjectIdSteps,
+  getWorkItemProjectIdSteps,
+  getWorkItemScopeSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
   latestHumanTurnSteps,
@@ -768,6 +772,7 @@ import {
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
   pawsAnswerNote,
+  pawsOnlySession,
   getVisualReviewSteps,
   parseVisualReviewAnswer,
   markVisualReviewStaleSteps,
@@ -1513,6 +1518,63 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * A message written on the Paws session page. On work with a Linear agent session it travels
+   * the path a prompt in that session takes: it reaches a running agent, answers an open
+   * question, or starts the conversation helper or a follow-up turn on idle work. Paws already
+   * checked who sent it, so the Linear actor check is not run again. Work with no Linear session
+   * takes a message only while its agent runs.
+   */
+  async sendFromPaws(input: {
+    itemId: string;
+    body: string;
+    key: string;
+    /** The sender's Linear user id, or `paws:<user>` on work with no Linear session. */
+    actorId: string;
+    startFresh?: boolean;
+    requestedAt?: number;
+  }): Promise<"sent" | "not_running" | "rejected"> {
+    if (this.shuttingDown) return "rejected";
+    const body = input.body.trim();
+    const item = await this.store.run((q) => getWorkItemSteps(q, input.itemId));
+    if (item === null || body === "") return "rejected";
+    if (pawsOnlySession(item)) {
+      if (input.startFresh) return "rejected";
+      return (await this.followUpRunningAgent(item.id, body)) ? "sent" : "not_running";
+    }
+    const sessionId = item.sessionKey;
+    if (sessionId === null) return "rejected";
+    const at = input.requestedAt ?? this.now();
+    const admitted = await this.track(
+      this.receiveLinearEvent(
+        {
+          dedupeKey: `${PAWS_MESSAGE_KEY}${input.key}`,
+          deliveryId: null,
+          source: "webhook",
+          action: "prompted",
+          sessionId,
+          issueId:
+            (await this.store.run((q) => getLinearSessionSteps(q, sessionId)))?.issueId ??
+            item.linearIssueId,
+          activityId: null,
+          actorId: input.actorId,
+          activityCreatedAtMs: at,
+          body,
+          signal: null,
+          updatedAtMs: at,
+          payload: JSON.stringify({
+            pawsMessage: input.key,
+            ...(input.startFresh ? { startFresh: true } : {}),
+          }),
+        },
+        true,
+        undefined,
+        true,
+      ),
+    );
+    return admitted === false ? "rejected" : "sent";
+  }
+
   requestExecution(): void {
     if (this.shuttingDown) return;
     if (this.executionPass !== null) {
@@ -1541,10 +1603,14 @@ export class Orchestrator {
     event: AcceptedLinearEvent,
     awaitAdmission: boolean,
     enriched?: true,
+    /** Sent from the Paws session page, where Paws already checked the sender. */
+    fromPaws?: true,
   ): Promise<void | boolean> {
-    const comment = linearCommentOf(event);
+    const comment = fromPaws ? null : linearCommentOf(event);
     if (comment !== null) return this.receiveLinearComment(comment);
-    const decision = await this.options.authorizeLinearEvent?.(event, enriched === true);
+    const decision = fromPaws
+      ? undefined
+      : await this.options.authorizeLinearEvent?.(event, enriched === true);
     if (!this.admitLinearEvent(event, decision)) return false;
     if (event.signal === "stop") {
       const receiptKey = JSON.stringify(
@@ -1571,7 +1637,12 @@ export class Orchestrator {
         ? { sessionId: event.sessionId, body: event.body.trim() }
         : null;
     const openQuestion = prompt
-      ? await this.store.run((q) => findOpenQuestionSteps(q, prompt.sessionId))
+      ? await this.store.run(function* (q) {
+          return yield* findOpenQuestionSteps(
+            q,
+            yield* pawsSessionForLinearSessionSteps(q, prompt.sessionId),
+          );
+        })
       : null;
     const beforeStop =
       prompt !== null &&
@@ -1640,7 +1711,7 @@ export class Orchestrator {
       })
       .then(async () => {
         const current =
-          (await this.options.recheckLinearEvent?.(event)) === false
+          !fromPaws && (await this.options.recheckLinearEvent?.(event)) === false
             ? LINEAR_ACCESS_CHANGED
             : decision;
         if (!this.admitLinearEvent(event, current, true)) {
@@ -1652,7 +1723,12 @@ export class Orchestrator {
           return false;
         }
         const open = event.sessionId
-          ? await this.store.run((q) => findOpenQuestionSteps(q, event.sessionId!))
+          ? await this.store.run(function* (q) {
+              return yield* findOpenQuestionSteps(
+                q,
+                yield* pawsSessionForLinearSessionSteps(q, event.sessionId!),
+              );
+            })
           : null;
         const questionDelegationId = open
           ? (await this.store.run((q) => getWorkItemSteps(q, open.itemId)))?.delegationId
@@ -1880,7 +1956,12 @@ export class Orchestrator {
     if (event.action === "prompted") {
       const question =
         event.sessionId && !(await this.sessionPaused(event.sessionId))
-          ? await this.store.run((q) => findOpenQuestionSteps(q, event.sessionId!))
+          ? await this.store.run(function* (q) {
+              return yield* findOpenQuestionSteps(
+                q,
+                yield* pawsSessionForLinearSessionSteps(q, event.sessionId!),
+              );
+            })
           : null;
       const questionItem = question
         ? await this.store.run((q) => getWorkItemSteps(q, question.itemId))
@@ -2565,8 +2646,8 @@ export class Orchestrator {
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     if (item) {
       if (this.itemIdentifiers.size >= 1_000) this.itemIdentifiers.clear();
-      this.itemIdentifiers.set(item.id, item.linearIdentifier);
-      return linearItem(item.linearIdentifier, run, item.id);
+      this.itemIdentifiers.set(item.id, item.key);
+      return linearItem(item.key, run, item.id);
     }
     // A write for a session that has no item yet, such as a first delegation's sign-in action.
     const identifier = readString(payload, "linearIdentifier");
@@ -3181,7 +3262,7 @@ export class Orchestrator {
     if (!item || count === 0) return false;
     const message = error instanceof Error ? error.message : String(error);
     const body =
-      unchangingErrorQuestion(error, item.linearIdentifier) ??
+      unchangingErrorQuestion(error, item.key) ??
       (count >= MERGE_FAILURE_ASK_AFTER
         ? `${item.linearIdentifier} can't merge: the merge attempt failed ${count} times in a row with the same error: ${message} Waiting won't change this. Fix it and choose ${RETRY_MERGE}, or reply with guidance to send the task back to its agent.`
         : null);
@@ -3732,7 +3813,7 @@ export class Orchestrator {
           now - since > DATABASE_UNAVAILABLE_ASK_MS &&
           (await this.askUnchangingError(
             item,
-            databaseUnavailableQuestion(item.linearIdentifier, withPostgresReason(error)),
+            databaseUnavailableQuestion(item.key, withPostgresReason(error)),
           ))
         ) {
           journalCaught(
@@ -4107,16 +4188,13 @@ export class Orchestrator {
   }
 
   private async askAboutUnchangingError(item: WorkItemRecord, error: unknown): Promise<boolean> {
-    if (!unchangingErrorQuestion(error, item.linearIdentifier)) return false;
+    if (!unchangingErrorQuestion(error, item.key)) return false;
     const owner = await this.store.run(function* (q) {
       const scope = yield* itemOwnerScopeSteps(q, item.id);
       if (scope)
         return (yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId))?.name;
     });
-    return this.askUnchangingError(
-      item,
-      unchangingErrorQuestion(error, item.linearIdentifier, owner)!,
-    );
+    return this.askUnchangingError(item, unchangingErrorQuestion(error, item.key, owner)!);
   }
 
   private async askUnchangingError(
@@ -4166,7 +4244,7 @@ export class Orchestrator {
         typeof fault === "string"
           ? fault
           : recoveryBudgetQuestion(
-              current.linearIdentifier,
+              current.key,
               fault,
               current.checkpoint?.wipCommit ?? null,
               current.branchName || worktreeBranch(current),
@@ -4449,8 +4527,7 @@ export class Orchestrator {
     if (loaded.state === "awaiting_input" || loaded.state === "paused") return;
     if (
       loaded.state === "queued" &&
-      loaded.sessionKey &&
-      (await this.store.run((q) => findOpenQuestionSteps(q, loaded.sessionKey!)))?.itemId ===
+      (await this.store.run((q) => findOpenQuestionSteps(q, loaded.sessionId)))?.itemId ===
         loaded.id
     )
       return;
@@ -4584,10 +4661,7 @@ export class Orchestrator {
         fallback = await placeIssueVm(item);
       }
       if (fallback === false) return;
-      if (
-        !fallback ||
-        ("runnerId" in fallback && unchangingErrorQuestion(error, item.linearIdentifier))
-      )
+      if (!fallback || ("runnerId" in fallback && unchangingErrorQuestion(error, item.key)))
         throw error;
       await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
@@ -4969,7 +5043,9 @@ export class Orchestrator {
       this.options.repositories ?? [],
     );
     if (candidates.length === 1) return candidates[0]!;
-    if (candidates.length === 0 || !this.tracker?.issueRepositoryHints) return null;
+    const linearIssueId = item.linearIssueId;
+    if (candidates.length === 0 || !this.tracker?.issueRepositoryHints || linearIssueId === null)
+      return null;
     const chosen = await this.store.run(function* (q) {
       const remembered = yield* getWorkItemRepositoryChoiceSteps(q, item.id);
       if (remembered) return remembered;
@@ -4983,7 +5059,7 @@ export class Orchestrator {
     const hints =
       kept ??
       (await linearCaller("repository-hints", () =>
-        this.tracker!.issueRepositoryHints!(item.linearIssueId, {
+        this.tracker!.issueRepositoryHints!(linearIssueId, {
           signal: this.authRecoveryController.signal,
         }),
       ));
@@ -5004,7 +5080,7 @@ export class Orchestrator {
         client: github.client,
         owner: repository.owner,
         repo: repository.repo,
-        prefix: `paws/${item.linearIdentifier.toLowerCase()}-`,
+        prefix: `paws/${item.key.toLowerCase()}-`,
         ...this.gitHubCredentials(github),
         signal: AbortSignal.any([this.authRecoveryController.signal, AbortSignal.timeout(10_000)]),
       });
@@ -5592,7 +5668,7 @@ export class Orchestrator {
       const route = await this.closeoutRoute(item.id);
       const draft = await this.savedDraft(item.id);
       let prompt = implementPrompt({
-        identifier: item.linearIdentifier,
+        identifier: item.key,
         title: item.title,
         brief: await this.workContext(item, true),
         hiddenPaths: checkout.agent,
@@ -5620,8 +5696,7 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
-        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.linearIdentifier))
-          throw error;
+        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.key)) throw error;
         if (
           repositoryRefusedIn(error) ||
           usageResetAt(error) !== null ||
@@ -5724,7 +5799,7 @@ export class Orchestrator {
         )
           throw new AgentServiceError(message);
         const body = signedOutQuestion(
-          finished.linearIdentifier,
+          finished.key,
           runnerAgentName(profiles.implementer.agent),
           message,
         );
@@ -5890,7 +5965,7 @@ export class Orchestrator {
           worktree: at.repo,
           ref: head,
           expected: lease.expected,
-          issue: item.linearIdentifier,
+          issue: item.key,
           branchKey: taskBranchKey(item),
           ...linkedBranch(finished),
           owner: repository.owner,
@@ -6033,7 +6108,7 @@ export class Orchestrator {
           if (
             !(await this.askUnchangingError(
               current,
-              savedWorkQuestion(notOnBranch, current.linearIdentifier),
+              savedWorkQuestion(notOnBranch, current.key),
               `${SAVED_WORK_REASON}:${notOnBranch.tip}`,
               [CONTINUE_FROM_TIP, UNCHANGING_ERROR_STOP],
             ))
@@ -6044,7 +6119,7 @@ export class Orchestrator {
           await this.askPreparationHelp(current, rewrittenSummary(rewritten));
         } else if (
           this.preparationFailures.has(error as object) &&
-          !unchangingErrorQuestion(error, current.linearIdentifier)
+          !unchangingErrorQuestion(error, current.key)
         ) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
@@ -6642,8 +6717,7 @@ export class Orchestrator {
             !current.cancelRequested &&
             (["verifying", "running"].includes(current.state) ||
               (current.state === "awaiting_input" &&
-                current.sessionKey !== null &&
-                (yield* findOpenQuestionSteps(q, current.sessionKey))?.kind === "runner-wait")) &&
+                (yield* findOpenQuestionSteps(q, current.sessionId))?.kind === "runner-wait")) &&
             (yield* getRunSteps(q, runId))?.status === "active"
           );
         });
@@ -7226,7 +7300,7 @@ export class Orchestrator {
     const route = await this.closeoutRoute(item.id);
     const request = {
       taskId: itemPathId(item),
-      taskLabel: item.linearIdentifier,
+      taskLabel: item.key,
       worktree,
       ...(mirror ? { mirror } : {}),
       baseSha: base,
@@ -8427,7 +8501,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private rulecheckItemUrl(item: WorkItemRecord): string {
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl;
-    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.linearIdentifier ?? item.id);
+    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.key);
   }
 
   private *restartWithStoredFeedbackSteps(
@@ -9419,7 +9493,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return rerunItemCi({
       store: this.store,
       itemId: item.id,
-      label: item.linearIdentifier,
+      label: item.key,
       reason,
       limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
       github: {
@@ -9698,7 +9772,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           client: github.client,
           owner: repository.owner,
           repo: repository.repo,
-          issue: item.linearIdentifier,
+          issue: item.key,
           files,
           signal: live.controller.signal,
           ...this.gitHubCredentials(github),
@@ -9719,7 +9793,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       findings: openFindingsSection(open),
     };
     const evidence = closeoutEvidence(report);
-    const title = draft?.title ?? item.title;
+    const title = pullRequestTitleFor(item, draft?.title ?? item.title);
+    const closes = closesIssue(item);
     const member =
       facts.pull || item.linkedPull
         ? null
@@ -9741,7 +9816,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       expected: lease.expected,
       ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
       head: candidateHead,
-      issue: item.linearIdentifier,
+      issue: item.key,
+      closes,
       branchKey: taskBranchKey(item),
       ...linkedBranch(item),
       ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
@@ -9829,7 +9905,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             signal: live.controller.signal,
           },
           itemId: item.id,
-          issue: item.linearIdentifier,
+          issue: item.key,
+          closes,
           head: published.head,
           title,
           ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
@@ -9874,7 +9951,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           {
             title,
             body: publishedPullRequestBody({
-              issue: item.linearIdentifier,
+              issue: item.key,
+              closes,
               ...(description === undefined ? {} : { description }),
               evidence: shown,
             }),
@@ -9971,7 +10049,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...linkedBranch(item),
       summary,
       commit: {
-        title: `${draft?.title ?? item.title} (#${published.pull.number})`,
+        title: `${pullRequestTitleFor(item, draft?.title ?? item.title)} (#${published.pull.number})`,
         ...(policy
           ? {
               message: commitPolicyMessage(summary, policy),
@@ -10237,7 +10315,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
           expected,
           ci: true,
-          issue: item.linearIdentifier,
+          issue: item.key,
           branchKey: taskBranchKey(item),
           owner: ci.repository.owner,
           repo: ci.repository.repo,
@@ -10476,7 +10554,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           await this.store.run(function* (q) {
             return {
               id: item.id,
-              project: yield* getWorkItemLinearProjectIdSteps(q, item.id),
+              project: yield* getWorkItemProjectIdSteps(q, item.id),
               owner: yield* itemOwnerUserIdSteps(q, item.id),
             };
           }),
@@ -10684,8 +10762,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * Settings → Merging for this task: the workspace default, kept with the task together with the
-   * issue's Linear project and labels once Linear answers. A failed Linear read tries again next
-   * time.
+   * issue's Linear project and labels once Linear answers, or the item's own project and labels
+   * when Linear is not connected. A failed Linear read tries again next time.
    */
   private async mergeSettingsFor(
     item: WorkItemRecord,
@@ -10696,7 +10774,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (kept) return kept;
     const policy = readPolicy();
     let context: LinearMergeContext | null = { projectId: null, labels: [] };
-    if (this.tracker?.issueMergeContext) {
+    if (!this.tracker?.issueMergeContext || item.linearIssueId === null) {
+      // Without Linear, the item's own project and labels are what the settings match on.
+      const stored = await this.store.run((q) => getWorkItemScopeSteps(q, item.id));
+      context = { projectId: stored?.project?.id ?? null, labels: stored?.labels ?? [] };
+    } else {
       try {
         context = await this.tracker.issueMergeContext(
           item.linearIssueId,
@@ -11052,9 +11134,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = event.sessionId;
     let answer = event.body?.trim() ?? "";
     if (sessionId === null || answer === "") return "rejected";
-    if (await this.store.run((q) => questionReplyConsumedSteps(q, sessionId, event.dedupeKey)))
+    const pawsSession = await this.store.run((q) => pawsSessionForLinearSessionSteps(q, sessionId));
+    if (await this.store.run((q) => questionReplyConsumedSteps(q, pawsSession, event.dedupeKey)))
       return "rejected";
-    const open = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
+    const open = await this.store.run((q) => findOpenQuestionSteps(q, pawsSession));
     if (open === null) return "rejected";
     const createdAt =
       event.activityCreatedAtMs === undefined ? event.updatedAtMs : event.activityCreatedAtMs;
@@ -11165,7 +11248,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (open.kind === "ci-help" && open.reason === MERGE_REVIEW_REASON)
     ) {
       const outcome = await this.answerInStore(
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: this.now() },
+        {
+          sessionId: pawsSession,
+          deliveryId: event.dedupeKey,
+          body: answer,
+          answeredBy,
+          now: this.now(),
+        },
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11185,7 +11274,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       )
         return "rejected";
       const outcome = await this.answerInStore(
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: this.now() },
+        {
+          sessionId: pawsSession,
+          deliveryId: event.dedupeKey,
+          body: answer,
+          answeredBy,
+          now: this.now(),
+        },
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11230,7 +11325,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const answered = yield* answerSteps(
         q,
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: now() },
+        {
+          sessionId: pawsSession,
+          deliveryId: event.dedupeKey,
+          body: answer,
+          answeredBy,
+          now: now(),
+        },
         questionEffects(store, {
           maxAwakeMs: caps?.maxAwakeMs,
           timeLimits: caps?.limits,
@@ -11529,11 +11630,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             commandInstance(this.store),
             { ready: false },
           );
-          const dependents = yield* openTaskDependentsSteps(
-            q,
-            changes.delegationId,
-            item.linearIssueId,
-          );
+          const dependents =
+            item.linearIssueId === null
+              ? []
+              : yield* openTaskDependentsSteps(q, changes.delegationId, item.linearIssueId);
           if (dependents.length)
             yield* enqueueOutboxOnceSteps(q, {
               target: "linear",
@@ -11965,6 +12065,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *dependencyHandoffSteps(q: Q, itemId: string): Steps<string | undefined> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
+    if (item.linearIssueId === null) return undefined;
     const blockers = yield* landedTaskBlockersSteps(q, item.delegationId, item.linearIssueId);
     const active = new Set(
       (yield* listPresentDelegationItemsSteps(q, item.delegationId)).map((present) => present.id),
@@ -12963,7 +13064,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const applied = await applyPullRequestDraft({
           store: this.store,
           itemId: item.id,
-          issue: item.linearIdentifier,
+          issue: item.key,
           draft: description,
           previous,
           stopped: () => this.stopped(item.id),
@@ -13130,6 +13231,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     stateType: "started" | "completed" | "canceled",
     issueId = item.linearIssueId,
   ): Steps<void> {
+    if (issueId === null) return;
     if (
       this.taskAccess() &&
       !(yield* getLinearTaskDelegationSteps(q, item.id, issueId))?.humanActorId
@@ -13611,9 +13713,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (!turns.length) return;
       }
       const keys = turns.map((turn) => turn.eventKey);
+      // Start fresh from the Paws session page: a new branch, without the earlier conversation.
+      const startFresh = turns.some((turn) => asksPawsFreshStart(turn.payload));
       const result = await this.intakeLinearTask(session.issueId, sessionId, `turn:${keys[0]}`, {
         followupBodies: turns.map((turn) => turn.body),
-        conversation,
+        ...(startFresh ? { startFresh: true } : { conversation }),
       }).catch(async (error: unknown) => {
         if (!(error instanceof LinearIntakeRefusedError) || !error.response) throw error;
         await this.enqueueSessionProgress(
@@ -14384,9 +14488,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.mergeSettingsFor(item, signal);
       return;
     }
-    if (!tracker?.projectOverview) return;
+    const linearIssueId = item.linearIssueId;
+    if (!tracker?.projectOverview || linearIssueId === null) return;
     try {
-      const read = await tracker.projectOverview(item.linearIssueId, { signal });
+      const read = await tracker.projectOverview(linearIssueId, { signal });
       await this.store.run((q) =>
         this.keepProjectReadSteps(
           q,
@@ -14473,7 +14578,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const tracker = this.options.tracker;
     if (
       (stored && this.now() - stored.readAt < PROJECT_OVERVIEW_FRESH_MS) ||
-      !tracker?.projectOverview
+      !tracker?.projectOverview ||
+      item.linearIssueId === null
     )
       return stored
         ? typeof stored.value === "string"
@@ -14538,7 +14644,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               ? { objects: this.options.linearArtifactObjects }
               : {}),
             itemId: item.id,
-            issueId: item.linearIssueId,
+            ...(item.linearIssueId === null ? {} : { issueId: item.linearIssueId }),
             sessionId,
             now: () => this.now(),
           })
@@ -14834,6 +14940,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (current === null) return false;
         const { open, item } = current;
         const dedupeKey = `paws-answer:${open.id}`;
+        // Work with no source has no Linear session to prompt: the answer lands in the store.
+        if (pawsOnlySession(item)) {
+          const now = this.now();
+          const outcome = await this.answerInStore(
+            {
+              sessionId: open.sessionId,
+              deliveryId: dedupeKey,
+              body: input.answer,
+              answeredBy: input.answeredBy,
+              now,
+            },
+            questionEffects(this.store, { now, maxAwakeMs: this.options.caps?.maxAwakeMs }),
+          );
+          if (outcome.status !== "answered") return false;
+          await this.reconcileExecution();
+          await this.flush();
+          return true;
+        }
         await this.store.run((q) =>
           deleteCancelledLinearTurnSteps(q, { sessionId: open.sessionId, eventKey: dedupeKey }),
         );
@@ -15822,7 +15946,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               return rerunItemCi({
                 store: this.store,
                 itemId: item.id,
-                label: item.linearIdentifier,
+                label: item.key,
                 agentTurnVersion: current.version,
                 limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
                 reason,
@@ -16228,7 +16352,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         {
           itemId: current.id,
           runId: current.currentRunId,
-          sessionId: current.sessionKey,
+          sessionId: current.sessionId,
           version: current.version,
         },
         "ci-help",
@@ -16594,7 +16718,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
       candidates.sort((left, right) => recency(left) - recency(right));
       let hinted: ReturnType<typeof hintedRepository> = null;
-      if (this.tracker?.issueRepositoryHints) {
+      const linearIssueId = item.linearIssueId;
+      if (this.tracker?.issueRepositoryHints && linearIssueId !== null) {
         try {
           const kept = (await this.store.run((q) =>
             getTaskLinearReadSteps(q, item.id, "repository_hints"),
@@ -16602,7 +16727,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const hints =
             kept ??
             (await linearCaller("repository-hints", () =>
-              this.tracker!.issueRepositoryHints!(item.linearIssueId, {
+              this.tracker!.issueRepositoryHints!(linearIssueId, {
                 signal: controller.signal,
               }),
             ));
@@ -16639,6 +16764,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const attempts =
         !reuseSuggestions &&
         !(hinted && "bind" in hinted) &&
+        linearIssueId !== null &&
         this.tracker?.issueRepositorySuggestions
           ? 3
           : 0;
@@ -16648,7 +16774,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const read = await linearCaller("repository-hints", () =>
             this.tracker!.issueRepositorySuggestions!(
               {
-                issueId: item.linearIssueId,
+                issueId: linearIssueId!,
                 candidateRepositories: pool.map((candidate) => ({
                   hostname: "github.com",
                   repositoryFullName: `${candidate.owner}/${candidate.repo}`,
@@ -16859,6 +16985,24 @@ const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
 const PROMPT_REFUSED_KEY = "prompt-refused:";
+
+/** The event key of a message sent from the Paws session page. */
+const PAWS_MESSAGE_KEY = "paws-message:";
+
+/** A turn sent with Start fresh on the Paws session page. */
+function asksPawsFreshStart(payload: string): boolean {
+  try {
+    const value: unknown = JSON.parse(payload);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      (value as Record<string, unknown>)["startFresh"] === true &&
+      typeof (value as Record<string, unknown>)["pawsMessage"] === "string"
+    );
+  } catch {
+    return false;
+  }
+}
 const PROMPT_REFUSED =
   "Paws couldn't deliver this message: the session was stopped. Send it again or resume the item.";
 const FIRST_ACTIVITY_HOLD_MS = 5_000;

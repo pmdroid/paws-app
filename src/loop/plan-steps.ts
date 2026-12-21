@@ -106,6 +106,7 @@ export async function proposePlan(
   }
   const sessionId = activitySession(item);
   if (!sessionId) throw new Error("A plan proposal requires a Linear session");
+  // Work with no Linear issue keeps its steps in Paws, so its plan has no parent issue.
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   const now = state.now;
@@ -120,25 +121,28 @@ export function* proposePlanSteps(
   item: WorkItemRecord,
   runId: string,
   sessionId: string,
-  parentIssueId: string,
+  parentIssueId: string | null,
   repository: RepositoryBinding | null,
-  plan: ReturnType<typeof parsePlanResult>,
+  proposed: ReturnType<typeof parsePlanResult>,
   now: () => number,
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
   if (current?.state !== "running" || current.cancelRequested || current.currentRunId !== runId)
     throw new Error("The task changed before its plan could be proposed");
+  const inPaws = parentIssueId === null;
+  // A Linear project needs a Linear team, so work in Paws keeps only the steps.
+  const plan = inPaws ? { summary: proposed.summary, drafts: proposed.drafts } : proposed;
   const asked = yield* askSteps(
     q,
     { itemId: item.id, runId, sessionId, version: current.version },
     "plan-approval",
-    planProposalBody(item.linearIdentifier, plan),
+    planProposalBody(item.key, plan, inPaws),
     { options: planOptions(plan.drafts.length, plan.project !== undefined), now: now() },
   );
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
     itemId: item.id,
-    parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
+    parentIssueId: (plan.project ? item.linearIssueId : null) ?? parentIssueId,
     repository: repository ? `${repository.owner}/${repository.repo}` : null,
     drafts: plan.drafts,
     project: plan.project ?? null,

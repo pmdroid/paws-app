@@ -1,3 +1,5 @@
+import { itemVisibleSql } from "./visible-items";
+import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
@@ -27,6 +29,7 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
+import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
@@ -60,6 +63,7 @@ import {
   type WorkItemEventKind,
   type WorkItemState,
   type WorkBrief,
+  type IssueRef,
   type RunnerCapacityWait,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
@@ -86,8 +90,20 @@ export type WorkItemRecord = {
   id: string;
   taskKey?: string | null;
   delegationId: string;
-  linearIssueId: string;
-  linearIdentifier: string;
+  /** The Paws session id, the key of the item's questions and conversation. */
+  sessionId: string;
+  /** The outside issue behind the item, or `null` for work that has no issue. */
+  issue: IssueRef | null;
+  /**
+   * The item's readable key: its Paws key for work that has no issue, else its issue's key, else
+   * its id. Branch names, folders, the dashboard address and log lines use it.
+   */
+  key: string;
+  /** The key Paws gave work that has no issue, such as `PAWS-12`. */
+  pawsKey: string | null;
+  /** The Linear issue id, for items that came from Linear. */
+  linearIssueId: string | null;
+  linearIdentifier: string | null;
   title: string;
   state: WorkItemState;
   branchName: string;
@@ -106,7 +122,8 @@ export type WorkItemRecord = {
   maxAwakeMs: number;
   maxFixMs: number;
   maxCloseoutMs: number;
-  linearProjectId?: string | null;
+  /** The project the item belongs to, from its source or set when work starts. */
+  projectId?: string | null;
   /** The head Closeout last accepted. Cleared when a later verdict on that work retires it. */
   acceptedHead: string | null;
   agentMs: number;
@@ -185,7 +202,7 @@ export function* listWorkItemsByStatesSteps(
       .where(
         and(
           inArray(workItem.state, [...states]),
-          sessionKeys === undefined ? undefined : inArray(workItem.sessionKey, [...sessionKeys]),
+          sessionKeys === undefined ? undefined : itemVisibleSql(workItem, sessionKeys),
         ),
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
@@ -351,6 +368,15 @@ export function* applyWorkItemEventSteps(
       itemId: id,
       now: record.now ?? Date.now(),
     });
+  if (next.issue !== null && next.state !== current.state)
+    yield* emitSessionMirrorTransitionSteps(q, {
+      itemId: id,
+      from: current.state,
+      to: next.state,
+      event,
+      version: next.version,
+      now: record.now ?? Date.now(),
+    });
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;
@@ -363,7 +389,7 @@ export function* applyWorkItemEventSteps(
         .where(eq(workItem.id, id)),
     );
     const repository = where?.owner && where.repo ? `${where.owner}/${where.repo}` : null;
-    const { linearIdentifier: issue, version } = next;
+    const { key: issue, version } = next;
     const done = { issue, itemId: id, from: current.state, event, to: next.state, version };
     afterCommit(q, () => {
       try {
@@ -515,7 +541,10 @@ export function* configureWorkItemSteps(
   const { workItem } = q.t;
   if (patch.sessionKey !== undefined)
     yield* q.exec(
-      q.orm.update(workItem).set({ sessionKey: patch.sessionKey }).where(eq(workItem.id, id)),
+      q.orm
+        .update(workItem)
+        .set({ sessionKey: patch.sessionKey, sessionId: pawsSessionIdOf(patch.sessionKey) })
+        .where(eq(workItem.id, id)),
     );
   const limits = { implementation: patch.maxAwakeMs, ...patch.limits };
   for (const stage of ["implementation", "fixes", "closeout"] as const) {
@@ -1459,13 +1488,13 @@ export function* completeMergedItemSteps(
       body: yield* withOpenFindingsSteps(
         q,
         current.id,
-        `Merged #${fact.pullNumber} into main at ${fact.mergeSha ?? "unknown commit"}. ${current.linearIdentifier} is Done.`,
+        `Merged #${fact.pullNumber} into main at ${fact.mergeSha ?? "unknown commit"}. ${current.key} is Done.`,
       ),
     },
     now: input.now,
   });
   const remaining = (yield* getPullRequestDraftSteps(q, current.id))?.remaining;
-  if (remaining?.length)
+  if (remaining?.length && current.linearIssueId !== null)
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "linear.remaining_issues",
@@ -1483,7 +1512,8 @@ export function* completeMergedItemSteps(
       },
       now: input.now,
     });
-  yield* closeSplitParentSteps(q, current.linearIssueId, input.now);
+  if (current.linearIssueId !== null)
+    yield* closeSplitParentSteps(q, current.linearIssueId, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
@@ -1918,6 +1948,36 @@ export function linkedPullOf(row: LinkedColumns): LinkedPull | null {
   return number !== null && headBranch && headSha ? { number, headBranch, headSha } : null;
 }
 
+/** The issue reference stored on a work item row, or `null` when the item has no issue. */
+export function issueRefOf(row: {
+  issueProvider: string | null;
+  issueExternalId: string | null;
+  issueKey: string | null;
+  issueUrl: string | null;
+}): IssueRef | null {
+  if (row.issueProvider === null || row.issueExternalId === null || row.issueKey === null)
+    return null;
+  return {
+    provider: row.issueProvider,
+    externalId: row.issueExternalId,
+    key: row.issueKey,
+    ...(row.issueUrl === null ? {} : { url: row.issueUrl }),
+  };
+}
+
+/**
+ * The readable key of a work item row: its Paws key, its issue key, its Linear identifier, else
+ * its id. A Paws key comes first so work that started in Paws keeps its key if a source files it.
+ */
+export function itemKeyOf(row: {
+  id: string;
+  pawsKey: string | null;
+  issueKey: string | null;
+  linearIdentifier: string | null;
+}): string {
+  return row.pawsKey ?? row.issueKey ?? row.linearIdentifier ?? row.id;
+}
+
 function mapItem({
   item: row,
   continuesItemId,
@@ -1928,6 +1988,10 @@ function mapItem({
     id: row.id,
     taskKey: row.taskKey,
     delegationId: row.delegationId,
+    sessionId: row.sessionId,
+    issue: issueRefOf(row),
+    key: itemKeyOf(row),
+    pawsKey: row.pawsKey,
     linearIssueId: row.linearIssueId,
     linearIdentifier: row.linearIdentifier,
     title: row.title,
@@ -1946,7 +2010,7 @@ function mapItem({
     maxAwakeMs: row.maxAwakeMs,
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
-    linearProjectId: row.linearProjectId ?? null,
+    projectId: row.projectId ?? null,
     acceptedHead: row.acceptedHead ?? null,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,
@@ -1972,7 +2036,10 @@ export function* itemDelegationIdSteps(q: Q, itemId: string) {
 export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
-    q.orm.select({ name: workItem.linearIdentifier }).from(workItem).where(eq(workItem.id, itemId)),
+    q.orm
+      .select({ name: itemKeySql(workItem) })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
   );
   return row?.name ?? null;
 }

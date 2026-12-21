@@ -58,7 +58,7 @@ import {
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, parseEngineUrl } from "./format";
+import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
 import {
   attemptsOf,
@@ -92,7 +92,7 @@ import { renderPushOutages } from "./push-outage";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { phaseCellHtml, phaseLine } from "./current-phase";
-import { journey, journeyStepper } from "./journey";
+import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -100,6 +100,7 @@ import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
+import { sessionSection } from "./session-section";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -481,7 +482,7 @@ function issuePage(
       ? `<section id="issue-questions" aria-label="Decisions needed">${asked
           .map((question) =>
             question.linkAsk
-              ? linkAskCard(question)
+              ? linkAskCard(question, sourcelessItem(item))
               : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
           )
           .join("")}</section>`
@@ -527,7 +528,7 @@ function issuePage(
         ${section}${detailed ? agentChecksSection(snapshot) : ""}
         ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}
+        ${recent}${direct}${sessionSection(snapshot.session)}
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
         ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
       </div></article>`;
@@ -575,7 +576,7 @@ function issuePage(
         ? `<div id="issue-questions">${asked
             .map((question) =>
               question.linkAsk
-                ? linkAskCard(question)
+                ? linkAskCard(question, sourcelessItem(item))
                 : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
             )
             .join("")}</div>`
@@ -586,6 +587,7 @@ function issuePage(
     ${resultsSection(snapshot, item)}
     ${verdict ? "" : verification}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
+    ${sessionSection(snapshot.session)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
@@ -1061,10 +1063,6 @@ function inRun(run: StatusRun, id: string): boolean {
 }
 
 /** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
-export function plainTask(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
-}
-
 const HOOK_EVENTS: Record<string, string> = {
   after_edit: "After a file edit",
   before_shell: "Before a shell command",

@@ -132,9 +132,11 @@ import {
   type CloseoutOutputPointer,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
+  itemVisibleWith,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
+import { sessionTimelineSteps } from "./session";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -370,7 +372,7 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "session"
   > & {
     id: string;
     issue: StatusItem;
@@ -529,10 +531,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
 }
 
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
-  return (
-    options.sessionIds === undefined ||
-    (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey))
-  );
+  return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
 
 async function readEvidenceList(
@@ -610,6 +609,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
+    ...(detail.session === undefined ? {} : { session: detail.session }),
   };
 }
 
@@ -708,6 +708,7 @@ async function readItemDetail(
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
+    session: await store.run((q) => sessionTimelineSteps(q, current.record)),
     untrustedFeedback: (
       await store.run((q) =>
         listUntrustedFeedbackSteps(
@@ -1511,7 +1512,7 @@ function sessionAttempt(
             ],
           },
         };
-  if (itemsByIssue.get(record.linearIssueId) === record) return session;
+  if (itemsByIssue.get(issueGroupKey(record)) === record) return session;
   const last = storedRuns.get(record.id)?.at(-1);
   const endedAt = last?.updatedAt ?? facts.get(record.id)?.createdAt;
   return endedAt === undefined ? session : { ...session, endedAt: iso(endedAt) };
@@ -1620,7 +1621,7 @@ function* itemReadsSteps(
   const questions = [...reviews.values()].flat().map((review) => review.questionId);
   const edges = yield* listTaskBlockersForIssuesSteps(
     q,
-    records.map((record) => record.linearIssueId),
+    records.flatMap((record) => record.linearIssueId ?? []),
   );
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
   const running = records.flatMap((record) => record.currentRunId ?? []);
@@ -2195,6 +2196,7 @@ async function blockedBy(
   for (const record of visible)
     if (
       publicId(record) !== only &&
+      record.linearIssueId !== null &&
       blocked.has(record.linearIssueId) &&
       !blocks.includes(publicId(record))
     )
@@ -2213,7 +2215,9 @@ export function blockersFrom(
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
-  for (const issueId of reads.edges.get(record.linearIssueId) ?? []) {
+  for (const issueId of record.linearIssueId === null
+    ? []
+    : (reads.edges.get(record.linearIssueId) ?? [])) {
     const blocker = reads.items.get(issueId);
     if (blocker === undefined) continue;
     const mode = reads.modes.get(blocker.id) ?? null;
@@ -2225,15 +2229,21 @@ export function blockersFrom(
   return ids;
 }
 
+/** The key that groups an item's attempts: its Linear issue, or the item itself when it has none. */
+function issueGroupKey(record: Pick<WorkItemRecord, "id" | "linearIssueId">): string {
+  return record.linearIssueId ?? record.id;
+}
+
 export function latestByLinearIssue(
   records: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Map<string, WorkItemRecord> {
   const itemsByIssue = new Map<string, WorkItemRecord>();
   for (const record of records) {
-    const current = itemsByIssue.get(record.linearIssueId);
+    const key = issueGroupKey(record);
+    const current = itemsByIssue.get(key);
     if (current === undefined || newerItem(record, current, facts)) {
-      itemsByIssue.set(record.linearIssueId, record);
+      itemsByIssue.set(key, record);
     }
   }
   return itemsByIssue;
@@ -2472,7 +2482,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(question.createdAt),
       claimedBy: null,
-      links: links(question.sessionId, record.linearIdentifier),
+      links: links(question.sessionId, record.key),
       answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
     });
   }
@@ -2492,7 +2502,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(row.createdAt),
       claimedBy: null,
-      links: links(session, record.linearIdentifier),
+      links: links(session, record.key),
       answerable: false,
     });
   }
@@ -3363,9 +3373,7 @@ function concerns(row: OutboxRow, record: WorkItemRecord, runId: string): boolea
   if (key.startsWith(`cap:${record.id}:`) || key.startsWith(`fail:${record.id}:`)) return true;
   const body = readString(row.payload, "body") ?? "";
   return (
-    record.sessionKey !== null &&
-    row.orderingKey === record.sessionKey &&
-    body.includes(record.linearIdentifier)
+    record.sessionKey !== null && row.orderingKey === record.sessionKey && body.includes(record.key)
   );
 }
 
@@ -3404,7 +3412,7 @@ function projectOf(
 function teamFrom(records: readonly WorkItemRecord[]): string {
   const counts = new Map<string, number>();
   for (const record of records) {
-    const [prefix, rest] = record.linearIdentifier.split("-");
+    const [prefix, rest] = record.key.split("-");
     if (!prefix || rest === undefined || !prefix.trim()) continue;
     counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
   }
@@ -3422,6 +3430,8 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
 export function itemState(state: WorkItemRecord["state"]): ItemState {
   switch (state) {
     case "planning":
+    // Saved but not started. The dashboard has no state of its own for it yet.
+    case "proposed":
       return "planning";
     case "queued":
       return "queued";
@@ -3475,7 +3485,7 @@ function sessionRunId(runId: string | null, runs: readonly StatusRun[]): string 
 }
 
 export function publicId(record: WorkItemRecord): string {
-  return textOr(record.linearIdentifier, record.id);
+  return textOr(record.key, record.id);
 }
 
 function agentName(agent: string): string {

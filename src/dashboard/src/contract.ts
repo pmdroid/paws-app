@@ -670,6 +670,12 @@ export interface StatusFiledIssue {
 /** `POST` `{ itemId, reviewId, location, explanation }`: file a pre-existing finding in Linear. */
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
+/** `POST` `{ itemId, version }`: start a follow-up kept in Paws. */
+export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
+
+/** `POST` `{ itemId }`: dismiss a follow-up kept in Paws before it starts. */
+export const FOLLOW_UP_DISMISS_PATH = "/api/follow-ups/dismiss";
+
 /** One Closeout run of a candidate (head and policy), oldest first in `StatusVerdict.attempts`. */
 export interface StatusCloseoutAttempt {
   number: number;
@@ -962,6 +968,32 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  /** The item's Paws session: its activity and every question with who answered it. */
+  session?: StatusSessionTimeline;
+}
+
+const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
+
+export interface StatusSessionTimeline {
+  /** The session lives in Paws alone: nothing is posted to Linear. */
+  pawsOnly: boolean;
+  /** Questions also go to the Linear agent session. */
+  mirrorQuestions: boolean;
+  /** The item a message from the session page goes to; absent when none can be sent. */
+  messageItemId?: string | null;
+  /** The work finished or stopped and has a Linear session, so it can start fresh. */
+  startFresh?: boolean;
+  activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
+  questions: {
+    id: string;
+    body: string;
+    status: (typeof SESSION_QUESTION_STATUSES)[number];
+    answer: string | null;
+    answeredByName: string | null;
+    askedAt: string;
+    answeredAt: string | null;
+  }[];
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -986,6 +1018,10 @@ export interface StatusFollowUp {
   title?: string;
   url?: string | null;
   started?: boolean;
+  /** Follow-up work kept in Paws that nobody has started: what Start and Dismiss send. */
+  proposed?: { itemId: string; version: number };
+  /** Follow-up work kept in Paws that a person dismissed before it started. */
+  dismissed?: boolean;
   state?: ItemState;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
@@ -1177,6 +1213,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...(body.session === undefined
+          ? {}
+          : { session: readSessionTimeline(body.session, `${path}.session`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -1208,6 +1247,8 @@ export const SETUP_API_PATH = "/api/setup";
 
 export interface SetupResponse {
   role: "admin" | "member";
+  /** The workspace is connected to a Linear organization. */
+  linear: boolean;
   github: boolean;
   issueVms: boolean;
   ownRunner: boolean;
@@ -1222,6 +1263,7 @@ export function parseSetupResponse(input: unknown) {
       const body = object(input, path);
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
+        linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         github: boolean(body, "github", path),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),
@@ -1946,7 +1988,22 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
+    ...(body.proposed === undefined
+      ? {}
+      : { proposed: readFollowUpProposal(body.proposed, `${path}.proposed`) }),
+    ...(body.dismissed === true ? { dismissed: true } : {}),
   };
+}
+
+function readFollowUpProposal(
+  input: unknown,
+  path: string,
+): NonNullable<StatusFollowUp["proposed"]> {
+  const body = object(input, path);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
+    throw new DashboardContractError(`${path}.version must be an integer >= 0`);
+  return { itemId: text(body, "itemId", path), version };
 }
 
 function readFollowUpPull(input: unknown, path: string): NonNullable<StatusFollowUp["pull"]> {
@@ -1991,6 +2048,38 @@ function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const identifier = text(body, "identifier", path);
   if (body.title === undefined) return { identifier };
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
+}
+
+function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
+  const body = object(input, path);
+  return {
+    pawsOnly: boolean(body, "pawsOnly", path),
+    mirrorQuestions: boolean(body, "mirrorQuestions", path),
+    messageItemId: optionalText(body, "messageItemId"),
+    startFresh: optionalBoolean(body, "startFresh"),
+    activities: array(body, "activities", path).map((entry, index) => {
+      const at = `${path}.activities.${index}`;
+      const activity = object(entry, at);
+      return {
+        kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
+        body: string(activity, "body", at),
+        at: dateString(activity, "at", at),
+      };
+    }),
+    questions: array(body, "questions", path).map((entry, index) => {
+      const at = `${path}.questions.${index}`;
+      const question = object(entry, at);
+      return {
+        id: text(question, "id", at),
+        body: string(question, "body", at),
+        status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
+        answer: nullableText(question, "answer", at),
+        answeredByName: nullableText(question, "answeredByName", at),
+        askedAt: dateString(question, "askedAt", at),
+        answeredAt: nullableDate(question, "answeredAt", at),
+      };
+    }),
+  };
 }
 
 function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFeedback {

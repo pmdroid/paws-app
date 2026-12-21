@@ -201,8 +201,7 @@ export function* carryVisualReviewSteps(q: Q, input: CarryInput): Steps<StoredVi
 type PendingReview = { question: StoredQuestion; review: StoredVisualReview } | null;
 
 export function* pendingVisualReviewSteps(q: Q, item: WorkItemRecord): Steps<PendingReview> {
-  if (item.sessionKey === null) return null;
-  const question = yield* findOpenQuestionSteps(q, item.sessionKey);
+  const question = yield* findOpenQuestionSteps(q, item.sessionId);
   if (question?.itemId !== item.id) return null;
   if (question.kind !== "visual-review" && question.kind !== "link") return null;
   const review = yield* getVisualReviewSteps(q, question.id);
@@ -562,7 +561,7 @@ export async function visualReviewPullRequestNote(
   );
   if (accepted.length === 0) return "";
   const evidence = await store.run((q) => listEvidenceSteps(q, item.id));
-  const question = await linearConversationUrlAsync(store, item.sessionKey, item.linearIdentifier);
+  const question = await linearConversationUrlAsync(store, item.sessionKey, item.key);
   const linkAsked = new Set<string>();
   for (const review of accepted)
     if (

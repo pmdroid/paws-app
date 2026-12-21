@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import {
@@ -471,7 +472,7 @@ export function* readRetroActivitySteps(
     q.orm
       .select({
         itemId: w.id,
-        identifier: w.linearIdentifier,
+        identifier: itemKeySql(w),
         state: w.state,
         createdAt: w.createdAt,
       })

@@ -1,6 +1,7 @@
 import {
   enqueueOutboxOnceSteps,
   getLinkAskSteps,
+  getWorkItemSteps,
   insertLinkAskSteps,
   type Q,
   type Steps,
@@ -12,6 +13,7 @@ import {
 } from "../db";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { getQuestionSteps, type StoredQuestion } from "./store";
+import { pawsOnlySession } from "./answer-route";
 
 /** The button on the overview's Needs you list and the session link label. */
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
@@ -423,7 +425,7 @@ export function* openLinkAskSteps(
 /** Adds the ask's link to the session while it is open. */
 export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   const shown = linkAskShown(question);
-  if (shown === null) return;
+  if (shown === null || (yield* noLinearSessionSteps(q, question.itemId))) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.session.links",
@@ -440,6 +442,7 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
   const ask = yield* getLinkAskSteps(q, questionId);
   const sessionId = (yield* getQuestionSteps(q, questionId))?.sessionId;
   if (ask === null || !ask.link || sessionId === undefined) return;
+  if (yield* noLinearSessionSteps(q, ask.itemId)) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.session.links",
@@ -449,6 +452,12 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
     payload: { sessionId, removedExternalUrls: [ask.link] },
     now,
   });
+}
+
+/** Work with no source has no Linear agent session to show a link on. */
+function* noLinearSessionSteps(q: Q, itemId: string): Steps<boolean> {
+  const item = yield* getWorkItemSteps(q, itemId);
+  return item !== null && pawsOnlySession(item);
 }
 
 function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {

@@ -4,8 +4,7 @@ import { linkedBranch, taskBranchKey, worktreeBranch, worktreeStartRef } from ".
 const item = {
   id: "01ITEM",
   taskKey: "initial:ACME-7",
-  linearIssueId: "issue",
-  linearIdentifier: "ACME-7",
+  key: "ACME-7",
   continuesBranch: null,
 };
 
@@ -24,4 +23,9 @@ test("a linked pull request gives the item its head branch and starting commit",
   expect(worktreeStartRef(linked)).toBe("c".repeat(40));
   expect(linkedBranch(linked)).toEqual({ branch: "feature/shelves" });
   expect(taskBranchKey(linked)).toBe("acme-7");
+});
+
+test("an item with no outside issue names its branch after its own id", () => {
+  const native = { id: "01NATIVE", taskKey: null, key: "01NATIVE", continuesBranch: null };
+  expect(worktreeBranch(native)).toBe("paws/01native");
 });

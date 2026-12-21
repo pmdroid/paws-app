@@ -16,12 +16,36 @@ While the agent works, the session shows what it is doing now, such as the file 
 
 When Paws needs your decision, it asks in the session. Reply there or open the question in the dashboard. Include the guidance the agent needs to continue. Questions about repository access or verification may need an administrator or the person who delegated the issue.
 
+Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** under Linear updates in Settings › Account: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
+
 After opening a pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
+
+## Send a message from Paws
+
+The Session section of an issue page has a message box. A message there does what the same prompt does in the Linear agent session: it reaches the agent while it works, answers an open question, or starts a conversation about finished work. Sending one needs the same permission as prompting the session in Linear. On work that has no Linear issue, a message reaches the agent only while it runs.
+
+**Start fresh**, next to **Send** on finished or stopped work, begins the issue again on a new branch without the earlier conversation. It needs the permission to delegate. Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
+
+Each message, Start fresh, Stop, Pause and Resume from Paws is listed in the Session section with the name of the person who did it.
 
 ## Stop work
 
-Use Stop in Paws or stop the agent session in Linear. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
+Use Stop in Paws or stop the agent session in Linear. Stop in Paws also works on work that has no Linear issue, and any workspace member may use it there. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
 
 ## When work is waiting
 
 Check the issue page for the reason. It may need a dependency to finish, a runner with repository access, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
+
+## Move Linear to the Linear plugin
+
+Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts; it is not behind **Settings → Experimental → Plugin system**. The plugin uses the Linear connection the workspace already has, so moving to it needs no new Linear sign-in, no reconnect and no new webhook address: Linear keeps sending to `/webhooks/linear`, and Paws hands each delivery to the path the workspace is on.
+
+Every workspace follows one default path, and a workspace admin can give their workspace its own. Both are read and changed at `GET` and `PUT /api/settings/linear-path`. A path is one of:
+
+- `builtin`: the built-in code takes every delivery. This is the default until the installation's default is changed.
+- `watch`: the built-in code still takes every delivery, and Paws records what the plugin would have done with each one beside what the built-in code did. `GET` shows how many matched over the last seven days and the newest differences.
+- `plugin`: the Linear plugin takes new deliveries and starts the work itself. Paws refuses this path until the Linear plugin is loaded and connected for the workspace. Switching copies the workspace's Linear state into the plugin's storage again first.
+
+`PUT` with `{"mode": …}` sets this workspace's own path, and `{"mode": "default"}` drops it so the workspace follows the default again. `PUT` with `{"default": …}` changes the default for every workspace without a path of its own; setting it to `plugin` copies each such workspace's Linear state first. `GET` returns the path in use (`mode`), the workspace's own path (`override`, or `null`), the `default`, and `rollbackUntil`: two weeks after the last change, during which the built-in code is kept so a workspace can go back with `{"mode": "builtin"}`. Each change is recorded in the audit log.
+
+A delivery Linear sends again goes to the path that took it the first time, and every delivery of a Linear agent session goes to the path that took the session's start, so a session that started before a switch finishes where it started.

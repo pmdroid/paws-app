@@ -12,11 +12,14 @@ import { markRunSteps } from "./runs";
 import { jsonText } from "./json-text";
 import { getTaskModeSteps } from "./tasks";
 
-/** The sub-issues one plan run proposed, keyed by the question that asks to file them. */
+/**
+ * The sub-issues one plan run proposed, keyed by the question that asks to file them.
+ * `parentIssueId` is null for work with no Linear issue: its steps become work items in Paws.
+ */
 export type PlanProposal = {
   questionId: string;
   itemId: string;
-  parentIssueId: string;
+  parentIssueId: string | null;
   repository: string | null;
   drafts: SubIssueDraft[];
   createdAt: number;
@@ -29,7 +32,7 @@ export type PlanProposal = {
 type PlanProposalInput = {
   questionId: string;
   itemId: string;
-  parentIssueId: string;
+  parentIssueId: string | null;
   repository: string | null;
   drafts: readonly SubIssueDraft[];
   project?: PlanProject | null;

@@ -35,6 +35,30 @@ Paws has two workspace roles: `admin` and `member`. Admins assign roles on Works
 
 You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners; they must pair them again. Ask an administrator to change members or roles.
 
+## Sign in with GitHub, without Linear
+
+Paws can run with no Linear installation. People then sign in with GitHub, and only people a workspace admin invited get in. Set the GitHub App credentials from [GitHub App](github-app.md) on the server, including its client ID and secret, and add `<PAWS_PUBLIC_URL>/auth/github/callback` to the App's callback URLs. Then start Paws with `PAWS_SIGN_IN=github` beside the public dashboard settings above:
+
+```sh
+PAWS_PUBLIC_DASHBOARD=1 \
+PAWS_SIGN_IN=github \
+PAWS_PUBLIC_URL=https://paws.example.com:8787 \
+bun run paws
+```
+
+`PAWS_SIGN_IN` is `linear` by default, which keeps the Linear sign-in described above. With `github`, Paws starts without Linear credentials, offers no Linear sign-in, and the dashboard shows **Sign in with GitHub**. Local-address use without the public dashboard is unchanged. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
+
+1. Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the link.
+2. Sign in with GitHub. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
+3. Invite people on the API at `/api/workspaces/invites` with a GitHub login (`POST {"login": "octocat", "role": "member"}`); `GET` lists open invites and `PUT {"inviteId": "…", "revoked": true}` withdraws one. Only admins can invite.
+4. An invited person selects **Sign in with GitHub**. Their first sign-in uses up the invite; after that Paws knows them by their GitHub account, even if they change their login.
+
+A GitHub account without an invite is refused, even when it can write to a connected repository. A member an admin revoked on Workspace > Members is refused until restored. Every invited member works on every connected repository: repositories added in Integrations are not split by team.
+
+On a work item with no source issue, the person who started it and the workspace's admins can decide on its questions; other members cannot.
+
+Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link). Linking a Linear account to a member who signs in with GitHub is not available yet.
+
 ## Admission
 
 There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.

@@ -4,6 +4,7 @@ import {
   getWorkItemSteps,
   type Q,
   type Db,
+  itemVisibleWith,
 } from "../db";
 import { openEvidenceFile, type EvidenceObjects } from "./objects";
 import { ULID_PATTERN } from "../core";
@@ -44,7 +45,7 @@ export async function handleEvidenceRequest(
   });
   if (evidence === null) return notFound();
   const item = await store.run((q) => getWorkItemSteps(q, evidence.itemId));
-  if (item?.sessionKey == null || !options.sessionIds.includes(item.sessionKey)) return notFound();
+  if (item === null || !itemVisibleWith(item, options.sessionIds)) return notFound();
   const size = evidence.sizeBytes;
   const headers: Record<string, string> = {
     ...PRIVATE,

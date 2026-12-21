@@ -87,6 +87,21 @@ function checkLinearTimestamp(timestampMs: number | null, now: number): Signatur
   return { ok: true };
 }
 
+/** The signature and time-window check of a Linear delivery, for callers that read the body. */
+export function verifyLinearDelivery(input: {
+  signature: string | null;
+  secret: string | null;
+  rawBody: Uint8Array;
+  now: number;
+}): SignatureCheck {
+  const signed = checkLinearHmac(input);
+  if (!signed.ok) return signed;
+  return checkLinearTimestamp(
+    readTimestamp(Buffer.from(input.rawBody).toString("utf8")),
+    input.now,
+  );
+}
+
 /**
  * Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited,
  * so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and

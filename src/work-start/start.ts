@@ -1,0 +1,389 @@
+import {
+  isTerminalWorkItemState,
+  TASK_MODES,
+  ulid,
+  type IssueRef,
+  type RepositoryBinding,
+  type TaskMode,
+  type WorkBrief,
+} from "../core";
+import {
+  applyWorkItemEventSteps,
+  approveProposedWorkSteps,
+  bindWorkItemRepositorySteps,
+  connectedRepositorySteps,
+  getWorkItemSteps,
+  insertProposedWorkSteps,
+  markWorkStartedSteps,
+  reviseProposedWorkSteps,
+  saveTaskModeSteps,
+  workspaceMemberSteps,
+  workStartForKeySteps,
+  workStartSteps,
+  WorkStartKeyTakenError,
+  type Db,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+  type WorkStartRecord,
+} from "../db";
+import { canAct } from "../workspace";
+
+/** Why the start command refused a call. `message` is written for the person who asked. */
+export type StartRefusal = {
+  reason:
+    | "invalid"
+    | "actor"
+    | "repository"
+    | "not_found"
+    | "not_proposed"
+    | "approval"
+    | "changed";
+  message: string;
+};
+
+/** The verified person acting, and the workspace they act in. */
+export type StartActor = { workspaceId: string; userId: string };
+
+export type SaveWorkInput = {
+  actor: StartActor;
+  title: string;
+  /** What the work is about, in the asker's words. */
+  brief: string;
+  acceptanceCriteria?: string | null;
+  /** `owner/repo` of a repository the workspace connected. Leave it out to choose one later. */
+  repository?: string | null;
+  mode: TaskMode;
+  /** The outside issue the work came from, when it came from one. */
+  source?: IssueRef | null;
+  /** The same key in the same workspace returns the same work item. */
+  idempotencyKey: string;
+  /** The start waits for an approval of the saved request. */
+  needsApproval?: boolean;
+  now?: number;
+};
+
+export type SavedWork = { item: WorkItemRecord; start: WorkStartRecord };
+
+export type SaveWorkResult =
+  | ({ ok: true; created: boolean } & SavedWork)
+  | { ok: false; refusal: StartRefusal };
+
+export type StartWorkInput = {
+  actor: StartActor;
+  itemId: string;
+  /** The request version the caller saw. A start of a changed request runs nothing. */
+  expectedVersion?: number;
+  now?: number;
+};
+
+export type StartWorkResult =
+  | ({ ok: true; started: boolean } & SavedWork)
+  | { ok: false; refusal: StartRefusal };
+
+const MAX_TITLE = 200;
+const MAX_KEY = 200;
+const REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
+
+const refuse = (reason: StartRefusal["reason"], message: string) =>
+  ({ ok: false, refusal: { reason, message } }) as const;
+
+/** The actor's membership, checked with the rule Paws uses for a delegation. */
+function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
+  const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
+  if (member === null)
+    return { reason: "actor", message: "Only members of this Paws workspace can start work." };
+  const eligibility = canAct({ id: member.linearUserId ?? member.userId, member }, "delegate");
+  return eligibility.allowed ? null : { reason: "actor", message: eligibility.reason };
+}
+
+function* repositoryCheckSteps(
+  q: Q,
+  workspaceId: string,
+  repository: string | null,
+): Steps<{ ok: true; binding: RepositoryBinding | null } | { ok: false; refusal: StartRefusal }> {
+  if (repository === null) return { ok: true, binding: null };
+  const binding = yield* connectedRepositorySteps(q, workspaceId, repository);
+  return binding === null
+    ? refuse("repository", `${repository} is not a repository this workspace has connected.`)
+    : { ok: true, binding };
+}
+
+function workBrief(
+  itemId: string,
+  input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source">,
+): WorkBrief {
+  return {
+    issue: {
+      source: input.source?.provider ?? null,
+      issueId: input.source?.externalId ?? itemId,
+      identifier: input.source?.key ?? itemId,
+      title: input.title.trim(),
+      description: input.brief.trim(),
+      acceptanceCriteria: input.acceptanceCriteria?.trim() || null,
+    },
+    epic: null,
+  };
+}
+
+function invalidSave(input: SaveWorkInput): StartRefusal | null {
+  if (input.title.trim().length === 0) return { reason: "invalid", message: "Add a title." };
+  if (input.title.trim().length > MAX_TITLE)
+    return { reason: "invalid", message: `Keep the title under ${MAX_TITLE} characters.` };
+  if (input.brief.trim().length === 0)
+    return { reason: "invalid", message: "Describe the work in the brief." };
+  if (input.idempotencyKey.length === 0 || input.idempotencyKey.length > MAX_KEY)
+    return { reason: "invalid", message: "The request has no usable idempotency key." };
+  if (!(TASK_MODES as readonly string[]).includes(input.mode))
+    return { reason: "invalid", message: `Paws has no ${input.mode} mode.` };
+  if (input.repository && !REPOSITORY.test(input.repository))
+    return { reason: "invalid", message: "Name the repository as owner/repo." };
+  return null;
+}
+
+/**
+ * Save a proposed work item: its id, key and brief, with no session and nothing queued. The same
+ * idempotency key in the same workspace returns the item the first call saved.
+ */
+export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult> {
+  const invalid = invalidSave(input);
+  if (invalid) return { ok: false, refusal: invalid };
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const existing = yield* workStartForKeySteps(q, input.actor.workspaceId, input.idempotencyKey);
+  if (existing) {
+    const item = yield* getWorkItemSteps(q, existing.itemId);
+    if (item) return { ok: true, created: false, item, start: existing };
+  }
+  const repository = input.repository ?? null;
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, repository);
+  if (!checked.ok) return checked;
+  const now = input.now ?? Date.now();
+  const itemId = ulid(now);
+  const saved = yield* insertProposedWorkSteps(q, {
+    itemId,
+    workspaceId: input.actor.workspaceId,
+    idempotencyKey: input.idempotencyKey,
+    title: input.title.trim(),
+    brief: workBrief(itemId, input),
+    mode: input.mode,
+    repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
+    issue: input.source ?? null,
+    needsApproval: input.needsApproval === true,
+    proposedBy: input.actor.userId,
+    now,
+  });
+  return { ok: true, created: true, ...saved };
+}
+
+/** The saved item and its request, when the item belongs to the actor's workspace. */
+function* savedWorkSteps(q: Q, workspaceId: string, itemId: string): Steps<SavedWork | null> {
+  const start = yield* workStartSteps(q, itemId);
+  if (start === null || start.workspaceId !== workspaceId) return null;
+  const item = yield* getWorkItemSteps(q, itemId);
+  return item ? { item, start } : null;
+}
+
+/**
+ * Start a proposed work item: check the caller, the approval where one is needed, the repository,
+ * and that the request did not change since it was approved. Then give the item its session,
+ * make the caller its owner and queue it, exactly once. A second start returns the started item.
+ */
+export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
+  const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+  if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
+  if (saved.start.startedAt !== null) return { ok: true, started: false, ...saved };
+  if (saved.item.state !== "proposed")
+    return refuse(
+      "not_proposed",
+      isTerminalWorkItemState(saved.item.state)
+        ? "This work was closed before it started."
+        : "This work is not waiting to start.",
+    );
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const { start } = saved;
+  if (input.expectedVersion !== undefined && input.expectedVersion !== start.version)
+    return refuse("changed", "The work changed after you looked at it. Check it again first.");
+  if (start.needsApproval) {
+    if (start.approvedVersion === null)
+      return refuse("approval", "This work waits for an approval before it starts.");
+    if (start.approvedVersion !== start.version)
+      return refuse("changed", "The work changed after it was approved. It needs a new approval.");
+  }
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
+  if (!checked.ok) return checked;
+  const now = input.now ?? Date.now();
+  const marked = yield* markWorkStartedSteps(q, {
+    itemId: start.itemId,
+    version: start.version,
+    startedBy: input.actor.userId,
+    sessionId: ulid(now),
+    now,
+  });
+  if (!marked) {
+    const latest = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+    if (latest?.start.startedAt != null) return { ok: true, started: false, ...latest };
+    return refuse("changed", "The work changed while it was being started. Check it again.");
+  }
+  if (checked.binding) yield* bindWorkItemRepositorySteps(q, start.itemId, checked.binding);
+  yield* saveTaskModeSteps(q, start.itemId, start.mode, 0, checked.binding !== null);
+  const item = yield* applyWorkItemEventSteps(q, start.itemId, "work_started", { now });
+
+  return { ok: true, started: true, item, start: (yield* workStartSteps(q, start.itemId))! };
+}
+
+/** Save and start in one step, as the New work form and a source delegation do. */
+export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartWorkResult> {
+  const saved = yield* saveWorkSteps(q, { ...input, needsApproval: false });
+  if (!saved.ok) return saved;
+  return yield* startWorkSteps(q, {
+    actor: input.actor,
+    itemId: saved.item.id,
+    expectedVersion: saved.start.version,
+    ...(input.now !== undefined ? { now: input.now } : {}),
+  });
+}
+
+export type ReviseWorkInput = {
+  actor: StartActor;
+  itemId: string;
+  title?: string;
+  brief?: string;
+  acceptanceCriteria?: string | null;
+  repository?: string | null;
+  mode?: TaskMode;
+};
+
+/**
+ * Change a proposed item before it starts. Each change is a new version of the request, so an
+ * approval given before it no longer lets the item start.
+ */
+export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkResult> {
+  const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+  if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
+  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+    return refuse("not_proposed", "Only work that has not started can change.");
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const current = saved.item.brief?.issue;
+  const next = {
+    title: input.title ?? saved.item.title,
+    brief: input.brief ?? current?.description ?? "",
+    acceptanceCriteria:
+      input.acceptanceCriteria !== undefined
+        ? input.acceptanceCriteria
+        : (current?.acceptanceCriteria ?? null),
+    repository: input.repository !== undefined ? input.repository : saved.start.repository,
+    mode: input.mode ?? saved.start.mode,
+    source: saved.item.issue,
+    idempotencyKey: saved.start.idempotencyKey,
+    actor: input.actor,
+  };
+  const invalid = invalidSave(next);
+  if (invalid) return { ok: false, refusal: invalid };
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, next.repository ?? null);
+  if (!checked.ok) return checked;
+  const changed = yield* reviseProposedWorkSteps(q, input.itemId, {
+    title: next.title.trim(),
+    brief: workBrief(input.itemId, next),
+    repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
+    mode: next.mode,
+  });
+  if (!changed) return refuse("not_proposed", "Only work that has not started can change.");
+  const latest = (yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId))!;
+  return { ok: true, started: false, ...latest };
+}
+
+/** Approve one version of a proposed item's request. A later change needs a new approval. */
+export function* approveWorkSteps(
+  q: Q,
+  input: { actor: StartActor; itemId: string; version: number; now?: number },
+): Steps<StartWorkResult> {
+  const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+  if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
+  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+    return refuse("not_proposed", "Only work that has not started can be approved.");
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const approved = yield* approveProposedWorkSteps(q, {
+    itemId: input.itemId,
+    approvedBy: input.actor.userId,
+    version: input.version,
+    now: input.now ?? Date.now(),
+  });
+  if (!approved)
+    return refuse("changed", "The work changed after you looked at it. Check it again first.");
+  const latest = (yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId))!;
+  return { ok: true, started: false, ...latest };
+}
+
+/**
+ * Dismiss a proposed item so it never starts. It closes as cancelled with no session; a started
+ * item is stopped from its own page instead.
+ */
+export function* dismissWorkSteps(
+  q: Q,
+  input: { actor: StartActor; itemId: string; now?: number },
+): Steps<StartWorkResult> {
+  const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+  if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
+  if (saved.item.state === "cancelled" && saved.start.startedAt === null)
+    return { ok: true, started: false, ...saved };
+  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+    return refuse("not_proposed", "Only work that has not started can be dismissed.");
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const item = yield* applyWorkItemEventSteps(q, input.itemId, "cancel", {
+    now: input.now ?? Date.now(),
+  });
+  return { ok: true, started: false, item, start: saved.start };
+}
+
+/**
+ * Two calls with the same key, or two starts of the same item, can race. The loser's write
+ * fails; it rolls back and reads what the winner stored.
+ */
+async function settled<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
+  try {
+    return await store.transaction(steps);
+  } catch (error) {
+    if (!(error instanceof WorkStartKeyTakenError) && !racedWrite(error)) throw error;
+    return await store.transaction(steps);
+  }
+}
+
+function racedWrite(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /changed before work_started|duplicate key|unique constraint/i.test(message);
+}
+
+export function saveWork(store: Db, input: SaveWorkInput): Promise<SaveWorkResult> {
+  return settled(store, (q) => saveWorkSteps(q, input));
+}
+
+export function startWork(store: Db, input: StartWorkInput): Promise<StartWorkResult> {
+  return settled(store, (q) => startWorkSteps(q, input));
+}
+
+export function saveAndStartWork(store: Db, input: SaveWorkInput): Promise<StartWorkResult> {
+  return settled(store, (q) => saveAndStartWorkSteps(q, input));
+}
+
+export function reviseWork(store: Db, input: ReviseWorkInput): Promise<StartWorkResult> {
+  return store.transaction((q) => reviseWorkSteps(q, input));
+}
+
+export function approveWork(
+  store: Db,
+  input: { actor: StartActor; itemId: string; version: number; now?: number },
+): Promise<StartWorkResult> {
+  return store.transaction((q) => approveWorkSteps(q, input));
+}
+
+export function dismissWork(
+  store: Db,
+  input: { actor: StartActor; itemId: string; now?: number },
+): Promise<StartWorkResult> {
+  return store.transaction((q) => dismissWorkSteps(q, input));
+}

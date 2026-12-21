@@ -151,9 +151,15 @@ function githubQueueNotice(item: StatusItem): string {
 function followUpsCard(followUps: readonly StatusFollowUp[]): string {
   if (!followUps.length) return "";
   return `<section class="results-card" aria-labelledby="results-follow-ups" data-result-follow-ups>
-    <h3 id="results-follow-ups" class="text-sm font-semibold text-muted-foreground">Follow-up issues</h3>
+    <h3 id="results-follow-ups" class="text-sm font-semibold text-muted-foreground">Follow-up work</h3>
     <ul class="flex flex-col gap-2" role="list">${followUps.map(followUpRow).join("")}</ul>
   </section>`;
+}
+
+/** Start or Dismiss for follow-up work Paws keeps and nobody has started yet. */
+function followUpChoice(proposed: { itemId: string; version: number }): string {
+  const data = `data-follow-up-item="${esc(proposed.itemId)}" data-follow-up-version="${proposed.version}"`;
+  return `<span class="muted">Not started</span><span class="row"><button class="btn sm" type="button" data-action="follow-up-start" ${data}>Start</button><button class="btn sm ghost" type="button" data-action="follow-up-dismiss" ${data}>Dismiss</button></span>`;
 }
 
 function followUpRow(entry: StatusFollowUp): string {
@@ -168,9 +174,13 @@ function followUpRow(entry: StatusFollowUp): string {
   const external = entry.path ? "" : ' target="_blank" rel="noopener noreferrer"';
   const label = `${id} ${esc(entry.title)}`;
   const link = href ? `<a href="${href}"${external}>${label}</a>` : label;
-  const state = entry.state
-    ? statePill(entry.state, itemLabel(entry.state))
-    : `<span class="muted">${entry.started ? "Handed to Paws" : NOT_HANDED}</span>`;
+  if (entry.proposed)
+    return `<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]" data-follow-up data-follow-up-proposed>${link}${followUpChoice(entry.proposed)}</li>`;
+  const state = entry.dismissed
+    ? `<span class="muted">Dismissed</span>`
+    : entry.state
+      ? statePill(entry.state, itemLabel(entry.state))
+      : `<span class="muted">${entry.started ? "Handed to Paws" : NOT_HANDED}</span>`;
   const pullUrl = entry.pull ? safeHref(entry.pull.url) : null;
   const pull =
     entry.pull && pullUrl

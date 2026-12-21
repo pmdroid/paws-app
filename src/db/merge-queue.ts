@@ -195,7 +195,7 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
         readyAt: mergeQueueEntry.readyAt,
         projectName: sql<
           string | null
-        >`CASE WHEN ${workItem.linearProjectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.linearProjectId} || ':%' THEN ${workItem.linearProjectName} END`,
+        >`CASE WHEN ${workItem.projectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.projectId} || ':%' THEN ${workItem.projectName} END`,
         notifiedPosition: mergeQueueEntry.notifiedPosition,
         state: workItem.state,
       })

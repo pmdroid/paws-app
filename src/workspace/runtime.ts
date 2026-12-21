@@ -11,7 +11,10 @@ export async function createWorkspaceAccessFromLinear(options: {
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
-  memberships: LinearMembershipReads;
+  /** Absent when people sign in with GitHub and Paws runs without Linear. */
+  memberships?: LinearMembershipReads;
+  /** Without Linear, the setup link that lets the first person create the workspace. */
+  setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
   githubAttributionClient?: { clientId: string; clientSecret: string };
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
@@ -21,9 +24,12 @@ export async function createWorkspaceAccessFromLinear(options: {
   signal?: AbortSignal;
 }) {
   const timeout = AbortSignal.timeout(10_000);
-  const installedOrganization = await options.memberships.installation(
-    options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-  );
+  const installedOrganization =
+    options.memberships === undefined
+      ? null
+      : await options.memberships.installation(
+          options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+        );
   return createWorkspaceAccess({ ...options, installedOrganization });
 }
 

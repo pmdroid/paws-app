@@ -57,6 +57,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/evidence`                                           | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`                                 | Pause, resume, stop and take-over controls                            |
 | `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
+| `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/github`                                             | GitHub App API, repository access, pull requests and Git operations   |
 | `src/host`                                               | Sleep, wake and process supervision                                   |
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
@@ -66,6 +67,8 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
 | `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-intake`                                       | Issue provider intake: verified events, dedup, order and authorising  |
+| `src/issue-sources`                                      | Source plugin installs: connect flow, settings, state, identities     |
 | `src/item-phase`                                         | Current item phase: selection, timing, redaction and text             |
 | `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
 | `src/journal`                                            | Durable journal lines for process and workflow events                 |
@@ -117,6 +120,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runtimes`                                           | Runtime definitions and parsing                                       |
 | `src/scheduler`                                          | Job scheduling and admission                                          |
 | `src/server`                                             | HTTP server, route composition and GitHub connection flows            |
+| `src/session-mirror`                                     | Source plugin session mirror: event delivery and acts sent back       |
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
@@ -128,6 +132,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                                          | Workspace membership, integrations, assignments and policies          |
+| `src/work-start`                                         | Saving and starting work that needs no issue: approval and repository |
 | `src/worktree-checkout`                                  | Worktree checkout and folder exclusion policies                       |
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.

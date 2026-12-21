@@ -19,6 +19,7 @@ import {
   listWorkItemEventRows,
   listWorkItemsByStates,
   openPawsStore,
+  submitCommand,
   type Db,
   type Q,
 } from "../../src/db";
@@ -31,7 +32,12 @@ import {
 } from "../../src/config";
 import { count as countRows, inArray, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { createFakeTracker, type AcceptedLinearEvent, type FakeTracker } from "../../src/linear";
+import {
+  createFakeTracker,
+  linearIssueClosedEvent,
+  type AcceptedLinearEvent,
+  type FakeTracker,
+} from "../../src/linear";
 import {
   createFakeGitHub,
   createFakeMergeQueue,
@@ -509,6 +515,8 @@ export type Assertion = { name: string; passed: boolean; observed: unknown };
 
 export type ProofContext = {
   store: Db;
+  /** The fixture repository's origin, as a remote URL a repository catalog entry can name. */
+  origin: string;
   linear: FakeTracker;
   github: ReturnType<typeof fixtureGitHub>;
   launches: LaunchInput[];
@@ -540,6 +548,13 @@ export type ProofContext = {
     sentAt?: number,
   ): Promise<void>;
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
+  /** Send a message from the item's Paws session page, as the session message route does. */
+  sendFromPaws(
+    body: string,
+    options?: { issue?: ProofIssue; actorId?: string; startFresh?: boolean },
+  ): Promise<"sent" | "not_running" | "rejected">;
+  /** Press Stop on the item's Paws session page, as the execution controls do. */
+  stopFromPaws(issue?: ProofIssue): Promise<boolean>;
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
   cancelInLinear(): Promise<void>;
@@ -852,6 +867,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   };
   const context: ProofContext = {
     store: db,
+    origin: bare,
     linear,
     github,
     launches,
@@ -968,6 +984,34 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       act(`Choose ${input.decision} on the item page`);
       return orchestrator.decideLinkAsk(input, effects);
     },
+    async sendFromPaws(body, { issue = ACME, actorId = "acme-user", startFresh } = {}) {
+      act(
+        `${startFresh ? "Start fresh" : "Send a message"} on the ${issue.identifier} Paws session page: ${body}`,
+      );
+      const item = (await items()).find((row) => row.linearIssueId === issue.issueId);
+      if (!item) return "rejected";
+      return await orchestrator.sendFromPaws({
+        itemId: item.id,
+        body,
+        key: `proof-${actions.length}`,
+        actorId,
+        ...(startFresh ? { startFresh: true } : {}),
+        requestedAt: Date.now(),
+      });
+    },
+    async stopFromPaws(issue = ACME) {
+      act(`Press Stop on the ${issue.identifier} Paws session page`);
+      const item = (await items()).find((row) => row.linearIssueId === issue.issueId);
+      if (!item) return false;
+      const { applied } = await submitCommand(db, orchestrator.bus, {
+        type: "stop",
+        source: "dashboard",
+        itemId: item.id,
+        requestedAt: Date.now(),
+      });
+      if (applied) await orchestrator.interruptItem(item.id);
+      return applied;
+    },
     async restart() {
       act("Restart Paws against the same database");
       await orchestrator.shutdown();
@@ -989,13 +1033,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       linear.issueStateTypes.set(ACME.issueId, "canceled");
       await closeClosedIssueTasks(
         db,
-        {
+        linearIssueClosedEvent({
           issueId: ACME.issueId,
           organizationId: null,
           identifier: ACME.identifier,
           stateType: "canceled",
           closedAtMs: Date.now(),
-        },
+        }),
         {
           notify: (command) => orchestrator.bus.emit(command),
           interrupt: (sessionId) => orchestrator.interruptLinearSession(sessionId),
