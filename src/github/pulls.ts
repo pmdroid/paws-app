@@ -209,13 +209,17 @@ export async function openPullRequest(
       ...(refused ? { memberRefused: refused } : {}),
     };
     const author = member && !refused ? member.login : null;
+    // The pull request exists now, so a failed review request must not lose it: a retry would
+    // find this pull with no record of it and refuse it as someone else's.
     if (input.reviewer && input.reviewer.toLowerCase() !== author?.toLowerCase())
-      await input.client.request({
-        method: "POST",
-        path: repoApiPath(input.owner, input.repo, `/pulls/${pull.number}/requested_reviewers`),
-        token,
-        body: { reviewers: [input.reviewer] },
-      });
+      await input.client
+        .request({
+          method: "POST",
+          path: repoApiPath(input.owner, input.repo, `/pulls/${pull.number}/requested_reviewers`),
+          token,
+          body: { reviewers: [input.reviewer] },
+        })
+        .catch(() => null);
     return pull;
   }
   const refusal = created.status === 422 ? validationMessage(created.body) : "";
