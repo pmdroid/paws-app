@@ -185,6 +185,7 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export * from "./work-start";
 export {
   hootItemState,
   hootReviewOnlySteps,

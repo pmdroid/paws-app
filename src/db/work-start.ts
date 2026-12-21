@@ -1,0 +1,274 @@
+import { and, eq, isNull, sql } from "drizzle-orm";
+import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
+import { type Q, type Steps } from "./db";
+import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import type { workStart as workStartTable } from "./schema-pg";
+
+/** The start request stored beside a work item that came in through the start command. */
+export type WorkStartRecord = {
+  itemId: string;
+  workspaceId: string;
+  idempotencyKey: string;
+  mode: TaskMode;
+  repository: string | null;
+  version: number;
+  needsApproval: boolean;
+  proposedBy: string;
+  proposedAt: number;
+  approvedBy: string | null;
+  approvedVersion: number | null;
+  approvedAt: number | null;
+  startedBy: string | null;
+  startedAt: number | null;
+};
+
+/** The same key was saved by another call between this call's read and its write. */
+export class WorkStartKeyTakenError extends Error {
+  constructor() {
+    super("Another save with the same key finished first");
+  }
+}
+
+function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord {
+  return {
+    itemId: row.itemId,
+    workspaceId: row.workspaceId,
+    idempotencyKey: row.idempotencyKey,
+    mode: row.mode as TaskMode,
+    repository: row.repository,
+    version: row.version,
+    needsApproval: row.needsApproval === 1,
+    proposedBy: row.proposedBy,
+    proposedAt: row.proposedAt,
+    approvedBy: row.approvedBy,
+    approvedVersion: row.approvedVersion,
+    approvedAt: row.approvedAt,
+    startedBy: row.startedBy,
+    startedAt: row.startedAt,
+  };
+}
+
+export function* workStartSteps(q: Q, itemId: string): Steps<WorkStartRecord | null> {
+  const { workStart } = q.t;
+  const row = yield* q.one(q.orm.select().from(workStart).where(eq(workStart.itemId, itemId)));
+  return row ? startRecordOf(row) : null;
+}
+
+export function* workStartForKeySteps(
+  q: Q,
+  workspaceId: string,
+  idempotencyKey: string,
+): Steps<WorkStartRecord | null> {
+  const { workStart } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(workStart)
+      .where(
+        and(eq(workStart.workspaceId, workspaceId), eq(workStart.idempotencyKey, idempotencyKey)),
+      ),
+  );
+  return row ? startRecordOf(row) : null;
+}
+
+export type ProposedWorkInsert = {
+  itemId: string;
+  workspaceId: string;
+  idempotencyKey: string;
+  title: string;
+  brief: WorkBrief;
+  mode: TaskMode;
+  repository: string | null;
+  issue: IssueRef | null;
+  needsApproval: boolean;
+  proposedBy: string;
+  now: number;
+};
+
+/**
+ * Store a proposed work item and its start request. A proposed item has no session yet: its
+ * session id is its own id until it starts, and no question or conversation is stored under it.
+ * Throws {@link WorkStartKeyTakenError} when another save took the key first, so the caller's
+ * transaction rolls back and the caller reads the winner.
+ */
+export function* insertProposedWorkSteps(
+  q: Q,
+  input: ProposedWorkInsert,
+): Steps<{ item: WorkItemRecord; start: WorkStartRecord }> {
+  const { workItem, workStart } = q.t;
+  yield* q.exec(
+    q.orm.insert(workItem).values({
+      id: input.itemId,
+      delegationId: input.itemId,
+      sessionId: input.itemId,
+      ...(input.issue
+        ? {
+            issueProvider: input.issue.provider,
+            issueExternalId: input.issue.externalId,
+            issueKey: input.issue.key,
+            ...(input.issue.url ? { issueUrl: input.issue.url } : {}),
+          }
+        : {}),
+      title: input.title,
+      state: "proposed",
+      branchName: `paws/${(input.issue?.key ?? input.itemId).toLowerCase()}`,
+      position: 0,
+      version: 0,
+      createdAt: input.now,
+      brief: input.brief,
+    }),
+  );
+  const saved = yield* q.all(
+    q.orm
+      .insert(workStart)
+      .values({
+        itemId: input.itemId,
+        workspaceId: input.workspaceId,
+        idempotencyKey: input.idempotencyKey,
+        mode: input.mode,
+        repository: input.repository,
+        needsApproval: input.needsApproval ? 1 : 0,
+        proposedBy: input.proposedBy,
+        proposedAt: input.now,
+      })
+      .onConflictDoNothing({ target: [workStart.workspaceId, workStart.idempotencyKey] })
+      .returning({ itemId: workStart.itemId }),
+  );
+  if (saved.length === 0) throw new WorkStartKeyTakenError();
+  return {
+    item: (yield* getWorkItemSteps(q, input.itemId))!,
+    start: (yield* workStartSteps(q, input.itemId))!,
+  };
+}
+
+/** Change what a proposed item asks for. Every change counts as a new version of the request. */
+export function* reviseProposedWorkSteps(
+  q: Q,
+  itemId: string,
+  patch: { title?: string; brief?: WorkBrief; repository?: string | null; mode?: TaskMode },
+): Steps<boolean> {
+  const { workItem, workStart } = q.t;
+  const changed = yield* q.all(
+    q.orm
+      .update(workStart)
+      .set({
+        version: sql`${workStart.version} + 1`,
+        ...(patch.repository !== undefined ? { repository: patch.repository } : {}),
+        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+      })
+      .where(
+        and(
+          eq(workStart.itemId, itemId),
+          isNull(workStart.startedAt),
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
+        ),
+      )
+      .returning({ itemId: workStart.itemId }),
+  );
+  if (changed.length === 0) return false;
+  if (patch.title !== undefined || patch.brief !== undefined)
+    yield* q.exec(
+      q.orm
+        .update(workItem)
+        .set({
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.brief !== undefined ? { brief: patch.brief } : {}),
+        })
+        .where(eq(workItem.id, itemId)),
+    );
+  return true;
+}
+
+/** Record an approval of one version of a proposed item's request. */
+export function* approveProposedWorkSteps(
+  q: Q,
+  input: { itemId: string; approvedBy: string; version: number; now: number },
+): Steps<boolean> {
+  const { workStart } = q.t;
+  const changed = yield* q.all(
+    q.orm
+      .update(workStart)
+      .set({ approvedBy: input.approvedBy, approvedVersion: input.version, approvedAt: input.now })
+      .where(
+        and(
+          eq(workStart.itemId, input.itemId),
+          eq(workStart.version, input.version),
+          isNull(workStart.startedAt),
+        ),
+      )
+      .returning({ itemId: workStart.itemId }),
+  );
+  return changed.length > 0;
+}
+
+/**
+ * Mark a proposed item started by `startedBy`, give it a fresh Paws session id and make the
+ * starter its owner. Only the first call for an item changes anything; it returns false after.
+ */
+export function* markWorkStartedSteps(
+  q: Q,
+  input: { itemId: string; version: number; startedBy: string; sessionId: string; now: number },
+): Steps<boolean> {
+  const { workItem, workStart } = q.t;
+  const changed = yield* q.all(
+    q.orm
+      .update(workStart)
+      .set({ startedBy: input.startedBy, startedAt: input.now })
+      .where(
+        and(
+          eq(workStart.itemId, input.itemId),
+          eq(workStart.version, input.version),
+          isNull(workStart.startedAt),
+        ),
+      )
+      .returning({ itemId: workStart.itemId }),
+  );
+  if (changed.length === 0) return false;
+  yield* q.exec(
+    q.orm
+      .update(workItem)
+      .set({ sessionId: input.sessionId, ownerUserId: input.startedBy })
+      .where(and(eq(workItem.id, input.itemId), eq(workItem.state, "proposed"))),
+  );
+  return true;
+}
+
+/**
+ * A repository the workspace has connected, by `owner/repo` in any case: one the GitHub App's
+ * catalog lists, or one a team of the workspace maps. Null when it is not connected.
+ */
+export function* connectedRepositorySteps(
+  q: Q,
+  workspaceId: string,
+  repository: string,
+): Steps<RepositoryBinding | null> {
+  const { repositoryCatalog, workspaceRepository } = q.t;
+  const name = repository.toLowerCase();
+  const cataloged = yield* q.one(
+    q.orm
+      .select({
+        owner: repositoryCatalog.owner,
+        repo: repositoryCatalog.repo,
+        remoteUrl: repositoryCatalog.remoteUrl,
+      })
+      .from(repositoryCatalog)
+      .where(eq(repositoryCatalog.repository, name)),
+  );
+  if (cataloged) return cataloged;
+  const mapped = yield* q.one(
+    q.orm
+      .select({ repository: workspaceRepository.repository })
+      .from(workspaceRepository)
+      .where(
+        and(
+          eq(workspaceRepository.workspaceId, workspaceId),
+          sql`lower(${workspaceRepository.repository}) = ${name}`,
+        ),
+      )
+      .limit(1),
+  );
+  if (!mapped) return null;
+  const [owner, repo] = mapped.repository.split("/");
+  if (!owner || !repo) return null;
+  return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
+}
