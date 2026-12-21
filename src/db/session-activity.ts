@@ -14,6 +14,8 @@ export type SessionActivityEntry = {
   itemId: string | null;
   kind: SessionActivityKind;
   body: string;
+  /** What recorded it: an outbox row, a person's action from Paws, and so on. */
+  sourceKey: string;
   createdAt: number;
 };
 

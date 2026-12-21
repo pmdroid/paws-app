@@ -6,7 +6,7 @@ let turns = 0;
 export default {
   covers: ["src/session-controls/**", "src/execution-controls/**", "src/loop/orchestrator.ts"],
   summary:
-    "A message sent from the Paws session page during a turn reaches the agent the way a Linear prompt does, and Stop pressed on the session page stops the work the way Stop in Linear does.",
+    "A message sent from the Paws session page during a turn reaches the agent the way a Linear prompt does, Stop pressed on the session page stops the work the way Stop in Linear does, and Start fresh begins the stopped work again without its earlier conversation.",
   ciPending: true,
   agent(input) {
     if (input.purpose === "implement" && turns++ === 0) return [{ type: "hang" }];
@@ -53,6 +53,29 @@ export default {
       "the Linear session says the work was stopped from Paws",
       proof.linear.progress.some((update) => update.body?.startsWith("Stopped from Paws.")),
       proof.linear.progress.map((update) => update.body),
+    );
+    const before = proof.launches.length;
+    proof.expect(
+      "Start fresh on the stopped work is accepted",
+      (await proof.sendFromPaws("Start over and count shelves too.", { startFresh: true })) ===
+        "sent",
+    );
+    const restarted = await proof.waitFor(
+      "the fresh start runs a new turn",
+      () => proof.launches.length > before,
+      60_000,
+    );
+    proof.expect(
+      "the fresh start gets the message without the earlier conversation",
+      restarted &&
+        proof.launches
+          .slice(before)
+          .some(
+            (launch) =>
+              launch.prompt.includes("Start over and count shelves too.") &&
+              !launch.prompt.includes("Also count the widgets per shelf."),
+          ),
+      proof.launches.slice(before).map((launch) => launch.prompt.slice(0, 400)),
     );
     proof.expect(
       "nothing merges",
