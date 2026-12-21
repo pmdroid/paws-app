@@ -1,4 +1,5 @@
 import { createEvidenceStore } from "../../src/evidence";
+import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
 import { useFixtureSettings } from "../fixture-agent-defaults";
 import {
   createCloseoutGate,
@@ -555,6 +556,8 @@ export type ProofContext = {
   ): Promise<"sent" | "not_running" | "rejected">;
   /** Press Stop on the item's Paws session page, as the execution controls do. */
   stopFromPaws(issue?: ProofIssue): Promise<boolean>;
+  /** The dashboard's execution controls over the running orchestrator, as Paws wires them. */
+  executionControls(): ExecutionControlCore;
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
   cancelInLinear(): Promise<void>;
@@ -988,6 +991,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         issue,
       );
     },
+    executionControls: () =>
+      createExecutionControls({ db, bus: orchestrator.bus, getPort: () => orchestrator }),
     decideLinkAsk(input, effects) {
       act(`Choose ${input.decision} on the item page`);
       return orchestrator.decideLinkAsk(input, effects);
