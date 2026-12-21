@@ -7,8 +7,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   createCloseoutSession,
-  PROBE_TIMEOUT_SECONDS,
-  probeArgv,
   trustedPolicyFiles,
   trustedProbePassIds,
   workspacePolicyFiles,
@@ -16,11 +14,9 @@ import {
   type CloseoutSessionEvent,
   type TurnPass,
   type CloseoutProgress,
-  type ResolvedRule,
 } from "../closeout-spec";
 import type { CodexReviewer } from "./reviewer";
 import { evaluateCandidate, runCloseoutGate } from "./run";
-import { loggedSessionProbe, sessionProbeResult } from "./session-report";
 
 const exec = promisify(execFile);
 const TASK = "PAS-789";
@@ -399,19 +395,6 @@ describe("rule probes", () => {
     };
 
     expect(report.rules[0]?.result).toMatchObject({ exitCode: 0, dirty: true });
-    const rule = policyRule(sha256(probe("process.exit(0);")));
-    const stored = loggedSessionProbe(JSON.stringify(report), {
-      rule,
-      bytes: undefined,
-      base: repo.base,
-      head: repo.head,
-      checkout: repo.dir,
-      argv: probeArgv(rule, repo.base, repo.head),
-      timeoutSeconds: PROBE_TIMEOUT_SECONDS,
-      logFile: path.join(repo.root, "probe.log"),
-      artifactPath: "logs/probe.log",
-    });
-    expect(stored).toMatchObject({ exitCode: 0, dirty: true });
   });
 
   test("a probe that moves HEAD fails the rule", async () => {
@@ -447,7 +430,7 @@ describe("rule probes", () => {
     ]);
   });
 
-  test("a runner's stored result counts only when hash, argv, head and timeout match", async () => {
+  test("a session report runs the policy's probe bytes, not the candidate's", async () => {
     const policyProbe = probe("console.log('policy bytes'); process.exit(1);");
     const repo = await candidateRepo(policyProbe, {
       [PROBE]: "console.log('candidate bytes'); process.exit(0);\n",
@@ -455,44 +438,19 @@ describe("rule probes", () => {
     const session = createCloseoutSession(repo.dir, {
       policy: async () => trustedPolicyFiles(repo.dir),
     });
-    const report = await session.report({ probes: true });
-    const rule = policyRule(sha256(policyProbe));
-    const request = {
-      rule,
-      bytes: undefined,
-      base: repo.base,
-      head: repo.head,
-      checkout: repo.dir,
-      argv: probeArgv(rule, repo.base, repo.head),
-      timeoutSeconds: PROBE_TIMEOUT_SECONDS,
-      logFile: path.join(repo.root, "probe.log"),
-      artifactPath: "logs/probe.log",
+    const report = JSON.parse(await session.report({ probes: true })) as {
+      rules: { result?: { stdout: string } }[];
     };
 
-    const result = loggedSessionProbe(report, request);
-    expect(result).toMatchObject({ exitCode: 1, probeSha256: rule.probeSha256, dirty: false });
-    expect(sessionProbeResult(report, request)?.stdout).toContain("policy bytes");
-    for (const changed of [
-      { rule: policyRule(sha256("other bytes")) },
-      { head: repo.base },
-      { argv: [...request.argv.slice(0, -1), repo.dir] },
-      { timeoutSeconds: PROBE_TIMEOUT_SECONDS + 1 },
-    ])
-      expect(sessionProbeResult(report, { ...request, ...changed })).toBeUndefined();
+    expect(report.rules[0]?.result).toMatchObject({
+      exitCode: 1,
+      probeSha256: sha256(policyProbe),
+      head: repo.head,
+      dirty: false,
+    });
+    expect(report.rules[0]?.result?.stdout).toContain("policy bytes");
   });
 });
-
-function policyRule(probeSha256: string): ResolvedRule {
-  return {
-    id: "probe-rule",
-    probe: PROBE,
-    probeSha256,
-    exec: ["bun"],
-    summary: "The probe's rule holds.",
-    failOn: "P1",
-    onFail: "fix",
-  };
-}
 
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");

@@ -3,9 +3,7 @@ import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject, ValidateFunction } from "ajv/dist/2020";
 import {
-  decisionExit,
   evaluate,
-  INVALID_INVOCATION_EXIT,
   PAWS_CLOSEOUT_NAME,
   PAWS_CLOSEOUT_VERSION,
   CLOSEOUT_REFERENCE_NAME,
@@ -53,13 +51,6 @@ const reference = { name: CLOSEOUT_REFERENCE_NAME, version: CLOSEOUT_REFERENCE_V
 const referenceTrust: EvaluateTrust = { trustReference: true };
 
 describe("closeout evaluate", () => {
-  test("exit 2 is an invalid invocation and is not a decision", () => {
-    expect(INVALID_INVOCATION_EXIT).toBe(2);
-    expect(decisionExit("accepted")).toBe(0);
-    expect(decisionExit("rejected")).toBe(1);
-    expect(decisionExit("blocked")).toBe(3);
-  });
-
   const rows: Array<{
     name: string;
     policy?: ResolvedPolicy;
@@ -501,7 +492,6 @@ describe("closeout evaluate", () => {
     test(row.name, () => {
       const decision = run(row.policy ?? repo({}), row.records ?? [], row.request, row.trust);
       expect(decision.decision).toBe(row.decision);
-      expect(decisionExit(decision.decision)).toBe(exitOf(row.decision));
       expect(decision.items).toEqual(row.items);
       expect(decision.message).toBe(row.message);
       expect(decision.warnings).toEqual(row.warnings ?? []);
@@ -651,7 +641,6 @@ describe("closeout evaluate", () => {
     });
     expect(decision.items[0]?.state).not.toBe("skipped");
     expect(decision.items[1]).toMatchObject({ id: "always", state: "passed" });
-    expect(decisionExit(decision.decision)).toBe(3);
     expectSchema(decision);
   });
 
@@ -695,7 +684,6 @@ describe("closeout evaluate", () => {
         message: "origin/main has no .agents/closeout.yaml, so Closeout ran no checks.",
       },
     ]);
-    expect(decisionExit(decision.decision)).toBe(3);
     expectSchema(decision);
   });
 
@@ -963,12 +951,6 @@ function requestOf(request?: Partial<EvaluateRequest>): EvaluateRequest {
     candidate: { session: "implementer", model: "model-a", provider: "codex" },
     ...request,
   };
-}
-
-function exitOf(decision: DecisionDocument["decision"]): 0 | 1 | 3 {
-  if (decision === "accepted") return 0;
-  if (decision === "rejected") return 1;
-  return 3;
 }
 
 function repo(

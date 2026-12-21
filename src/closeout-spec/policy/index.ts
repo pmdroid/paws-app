@@ -15,9 +15,7 @@ export {
 } from "./git";
 export {
   loadCommitPolicy,
-  loadOriginMainRootFiles,
   loadPolicy,
-  NO_CLOSEOUT_POLICY,
   ROOT_FILE_MAX_BYTES,
   type LoadPolicyInput,
   type PolicyLoadOutcome,
