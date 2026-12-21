@@ -155,9 +155,9 @@ test("Packages shows repository requests and install states without editing", as
   if (!section) throw new Error("Packages section was not rendered");
   expect(section.querySelector("h3")?.textContent).toBe("Packages");
   expect([...section.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
-    "gitInstalled 2.43 · acme/app",
-    "libpq-devFailed: Unavailable · acme/app",
-    "jqWaiting · acme/app, acme/tools",
+    "gitacme/appInstalled 2.43",
+    "libpq-devacme/appFailed: Unavailable",
+    "jqacme/app, acme/toolsWaiting",
   ]);
   expect(section.querySelector("form, input, button")).toBeNull();
   expect(
@@ -378,6 +378,10 @@ async function mountWithVms(
   return root;
 }
 
+function openRow(root: HTMLElement, id: string) {
+  root.querySelector<HTMLElement>(`[data-runner-row="${id}"]`)!.click();
+}
+
 const posted = (path: string) =>
   requests
     .filter((request) => request.url === path)
@@ -390,7 +394,8 @@ test.each([
   [null, "Size not reported yet"],
 ] as const)("shows a ready member VM's reported size (%j)", async (size, label) => {
   const root = await mountWithVms([memberVm("ready", "ready", { runnerId: RUNNER, size })], null);
-  expect(root.querySelector("[data-runner-row] [data-member-vm-size]")?.textContent).toBe(label);
+  openRow(root, RUNNER);
+  expect(root.querySelector("[data-runner-rail] [data-member-vm-size]")?.textContent).toBe(label);
 });
 
 test("shows the reported size in a member VM runner's details", async () => {
@@ -592,18 +597,18 @@ const agentUpdates = {
   lastDaily: "2026-12-01",
 };
 
-async function mountSections(
-  role: string,
-  options: {
-    runners: Runner[];
-    grant?: { limit: number } | null;
-    defaultLimit?: number;
-    updates?: typeof agentUpdates;
-    vms?: IssueVmRow[];
-    noHosts?: boolean;
-    providerSet?: boolean;
-  },
-) {
+type SectionOptions = {
+  runners: Runner[];
+  grant?: { limit: number } | null;
+  defaultLimit?: number;
+  updates?: typeof agentUpdates;
+  vms?: IssueVmRow[];
+  noHosts?: boolean;
+  providerSet?: boolean;
+  prices?: { runners: { runnerId: string; monthlyUsd: number | null }[] };
+};
+
+function serveSections(role: string, options: SectionOptions) {
   const fallback = globalThis.fetch;
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
@@ -642,8 +647,20 @@ async function mountSections(
       });
     if (path === "/api/settings/issue-vm/members")
       return Response.json({ defaultLimit: options.defaultLimit ?? 2, members: [] });
+    if (path === "/api/settings/runner-prices" && options.prices) {
+      requests.push({ url: path, init });
+      return Response.json(options.prices);
+    }
+    if (path.endsWith("/status") && init?.method === "POST") {
+      requests.push({ url: path, init });
+      return Response.json({ ok: true });
+    }
     return fallback(url as string, init);
   }) as unknown as typeof fetch;
+}
+
+async function mountSections(role: string, options: SectionOptions) {
+  serveSections(role, options);
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
   createRunners().mount(root, ORIGIN, "live", null);
@@ -661,47 +678,144 @@ const othersRunner: Runner = {
   agents: [{ agent: "claude", state: "signed-in" }],
 };
 
-test("an admin sees their runners, the shared hosts, members' runners and the add controls", async () => {
+test("an admin sees their runners, the hosts and members' runners, and the add control", async () => {
   const root = await mountSections("admin", { runners: [runner, hostRunner, othersRunner] });
   const sections = [...root.querySelectorAll<HTMLElement>("[data-runners-section]")];
   expect(sections.map((section) => section.dataset.runnersSection)).toEqual([
     "yours",
     "hosts",
-    "issue-vms",
     "members",
   ]);
-  const [yours, hosts, , members] = sections;
-  expect(yours!.querySelector("td:nth-child(4) .tag.bad")?.textContent).toBe(
-    "Claude needs sign-in",
-  );
-  expect(members!.querySelector("td:nth-child(4) .tag")?.textContent).toBe("Claude signed in");
-  expect(yours!.querySelector("h2")!.textContent).toBe("Your runners");
-  expect(yours!.textContent).toContain(
-    "Only you use these, with your own agent accounts. An admin adds them.",
-  );
+  const [yours, hosts, members] = sections;
+  expect(sections.map((section) => section.querySelector("h2")!.textContent)).toEqual([
+    "Your runners1",
+    "Workspace VM hosts1You can run 2 issues at once in issue VMs",
+    "Members' runners1",
+  ]);
+  expect(yours!.querySelector(".runner-note.bad")?.textContent).toBe("Claude needs sign-in");
+  expect(members!.querySelector(".runner-note")).toBeNull();
   expect([...yours!.querySelectorAll("[data-runner-row]")].map((row) => row.textContent)).toEqual([
     expect.stringContaining("build-box"),
   ]);
-  expect(hosts!.querySelector("h2")!.textContent).toBe("Workspace VM hosts");
-  expect(hosts!.querySelector(".tag")?.textContent).toBe("Shared");
-  const card = hosts!.querySelector(`[data-vm-host="${HOST}"]`)!;
-  expect(card.textContent).toContain("2 of 6 VMs in use");
-  expect(card.textContent).toContain("Each VM: 2 vCPUs · 4 GB memory · 16 GB disk");
-  expect(card.textContent).toContain("Added by Pascal");
-  expect(card.querySelector("a")?.textContent).toBe("VM size");
-  expect(
-    card.querySelector(`[data-runner-status="draining"][data-runner="${HOST}"]`),
-  ).not.toBeNull();
-  expect(
-    card.querySelector(`[data-runner-status="revoked"][data-runner="${HOST}"]`),
-  ).not.toBeNull();
-  const details = members!.querySelector<HTMLDetailsElement>("details")!;
-  expect(details.open).toBe(false);
-  expect(members!.querySelector("summary")!.textContent).toBe("Members' runners (1)");
-  expect(members!.querySelector('[data-runner-owner="Dana"] h3')?.textContent).toBe("Dana");
-  expect(members!.querySelector(`[data-runner-row="${othersRunner.id}"]`)).not.toBeNull();
+  const row = hosts!.querySelector(`[data-vm-host="${HOST}"]`)!;
+  expect(row.textContent).toContain("vm-host-1");
+  expect(row.textContent).toContain("VM host");
+  expect(row.textContent).toContain("2/6 slots");
+  expect(members!.querySelector(`[data-runner-row="${othersRunner.id}"]`)?.textContent).toContain(
+    "Dana · Claude",
+  );
   expect(root.querySelector("[data-runner-add]")).not.toBeNull();
   expect(root.querySelector("[data-vm-create]")).toBeNull();
+});
+
+test("a VM host's side panel shows its VM size, who added it and its controls", async () => {
+  const root = await mountSections("admin", { runners: [runner, hostRunner] });
+  openRow(root, HOST);
+  const rail = root.querySelector(`[data-runner-rail="${HOST}"]`)!;
+  expect(rail.textContent).toContain("2 of 6 VMs in use");
+  expect(rail.textContent).toContain("2 vCPUs · 4 GB");
+  expect(rail.textContent).toContain("16 GB disk");
+  expect(rail.textContent).toContain("Added byPascal");
+  expect(rail.querySelector(`[data-focus="vm-host-size:${HOST}"]`)?.getAttribute("href")).toBe(
+    "/dashboard/workspace/issue-vms",
+  );
+  for (const status of ["draining", "revoked"])
+    expect(
+      rail.querySelector(`[data-runner-status="${status}"][data-runner="${HOST}"]`),
+    ).not.toBeNull();
+});
+
+test("a row opens the side panel, and the panel's link opens the runner's page", async () => {
+  const root = await mountSections("admin", { runners: [runner, othersRunner] });
+  expect(root.querySelector("[data-runner-rail]")).toBeNull();
+  openRow(root, RUNNER);
+  const rail = () => root.querySelector<HTMLElement>("[data-runner-rail]");
+  expect(rail()?.dataset.runnerRail).toBe(RUNNER);
+  expect(root.querySelector("[data-runner-row][data-selected]")?.textContent).toContain(
+    "build-box",
+  );
+  expect(rail()!.querySelector(`[data-focus="rail-open:${RUNNER}"]`)?.getAttribute("href")).toBe(
+    `/dashboard/runners/${RUNNER}`,
+  );
+  root.querySelector<HTMLElement>(`[data-focus="open:${othersRunner.id}"]`)!.click();
+  expect(rail()?.dataset.runnerRail).toBe(othersRunner.id);
+  root.querySelector<HTMLElement>("[data-runner-rail-close]")!.click();
+  expect(rail()).toBeNull();
+  openRow(root, RUNNER);
+  openRow(root, RUNNER);
+  expect(rail()).toBeNull();
+});
+
+test("a narrow window opens the runner's page instead of the side panel", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query === "(max-width: 1023px)",
+  })) as unknown as typeof window.matchMedia;
+  try {
+    const root = await mountSections("admin", { runners: [runner] });
+    const link = root.querySelector<HTMLElement>(`[data-focus="open:${RUNNER}"]`)!;
+    let followed = 0;
+    link.addEventListener("click", (event) => {
+      followed += Number(!event.defaultPrevented);
+      event.preventDefault();
+    });
+    openRow(root, RUNNER);
+    expect(followed).toBe(1);
+    expect(root.querySelector("[data-runner-rail]")).toBeNull();
+  } finally {
+    window.matchMedia = original;
+  }
+});
+
+test("j and k move through the rows, enter opens one, p pauses it and escape closes it", async () => {
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  serveSections("admin", { runners: [runner, hostRunner, othersRunner] });
+  window.document.body.append(root as never);
+  const page = createRunners();
+  page.mount(root, ORIGIN, "live", null);
+  await settle();
+  const chosen = () => root.querySelector<HTMLElement>("[data-selected]")?.dataset.runnerRow;
+  const rail = () => root.querySelector<HTMLElement>("[data-runner-rail]")?.dataset.runnerRail;
+  expect(page.shortcut("Enter")).toBe(false);
+  expect(page.shortcut("p")).toBe(false);
+  expect(page.shortcut("k")).toBe(true);
+  expect(chosen()).toBe(RUNNER);
+  page.shortcut("k");
+  expect(chosen()).toBe(RUNNER);
+  page.shortcut("j");
+  expect(chosen()).toBe(HOST);
+  page.shortcut("j");
+  page.shortcut("j");
+  expect(chosen()).toBe(othersRunner.id);
+  expect(rail()).toBeUndefined();
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect(page.shortcut("Enter")).toBe(true);
+  expect(rail()).toBe(othersRunner.id);
+  expect(page.shortcut("Escape")).toBe(true);
+  expect(rail()).toBeUndefined();
+  expect(page.shortcut("Escape")).toBe(false);
+  expect(page.shortcut("x")).toBe(false);
+  expect(page.shortcut("p")).toBe(true);
+  await waitFor(() => requests.some(({ url }) => url.endsWith("/status")));
+  const post = requests.find(({ url }) => url.endsWith("/status"))!;
+  expect(post.url).toBe(`/api/runners/${othersRunner.id}/status`);
+  expect(JSON.parse(String(post.init!.body))).toEqual({ status: "paused" });
+});
+
+test("prices come from the price settings, for admins only", async () => {
+  const prices = { runners: [{ runnerId: RUNNER, monthlyUsd: 89 }] };
+  const root = await mountSections("admin", { runners: [runner, othersRunner], prices });
+  expect(root.querySelector(".runner-tally")?.textContent).toContain("$89/mo");
+  expect(root.querySelector(`[data-runner-row="${RUNNER}"] .runner-price`)?.textContent).toBe(
+    "$89/mo",
+  );
+  expect(
+    root.querySelector(`[data-runner-row="${othersRunner.id}"] .runner-price`)?.textContent,
+  ).toBe("—");
+  requests.length = 0;
+  const member = await mountSections("member", { runners: [runner], prices });
+  expect(member.querySelector(".runner-price")).toBeNull();
+  expect(requests.some(({ url }) => url === "/api/settings/runner-prices")).toBe(false);
 });
 
 test("a member sees their runners, the hosts and their allowance, without add or admin controls", async () => {
@@ -710,25 +824,20 @@ test("a member sees their runners, the hosts and their allowance, without add or
     grant: { limit: 5 },
   });
   const sections = [...root.querySelectorAll<HTMLElement>("[data-runners-section]")];
-  expect(sections.map((section) => section.dataset.runnersSection)).toEqual([
-    "yours",
-    "hosts",
-    "issue-vms",
-  ]);
+  expect(sections.map((section) => section.dataset.runnersSection)).toEqual(["yours", "hosts"]);
   expect(sections[0]!.querySelectorAll("[data-runner-row]")).toHaveLength(1);
   expect(sections[0]!.querySelector(`[data-runner-row="${RUNNER}"]`)).not.toBeNull();
   expect(root.querySelector("[data-vm-allowance]")?.textContent).toBe(
-    "You can run 5 issues at once in issue VMs.",
+    "You can run 5 issues at once in issue VMs",
   );
-  expect(root.querySelector(`[data-vm-host="${HOST}"]`)?.textContent).toContain(
-    "2 of 6 VMs in use",
-  );
+  openRow(root, HOST);
+  expect(root.querySelector("[data-runner-rail]")?.textContent).toContain("2 of 6 VMs in use");
   for (const selector of [
     "[data-runner-add]",
     "[data-vm-create]",
     "[data-runner-status]",
     '[data-runners-section="members"]',
-    `[data-vm-host="${HOST}"] a`,
+    `[data-focus="vm-host-size:${HOST}"]`,
   ])
     expect(root.querySelector(selector)).toBeNull();
   expect(root.textContent).not.toContain("dana-box");
@@ -777,38 +886,38 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
     ],
   });
   const [first, second, installing, failed, securing, booting] = root.querySelectorAll(
-    "#issue-vms-heading + ul li",
+    '[data-runners-section="issue-vms"] li',
   );
-  expect(first!.querySelector(".tag")?.textContent).toMatch(/^Creating · 1m \d+s$/);
+  expect(first!.querySelector(".runner-state")?.textContent).toMatch(/^Creating · 1m \d+s$/);
   expect(first!.querySelector(".ds-glyph-running")).not.toBeNull();
   expect(first!.querySelector("a")?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
   expect(first!.textContent).toContain("Build the index");
   expect(first!.textContent).toContain("Dana · VM host · vm-host-1 · 2 vCPU / 4 GB");
-  expect(second!.querySelector(".tag.text-state-failed")?.textContent).toBe("Failed");
-  expect(second!.querySelector("p.text-state-failed")?.textContent).toBe("Capacity exhausted");
+  expect(second!.querySelector(".runner-state.bad")?.textContent).toBe("Failed");
+  expect(second!.querySelector(".runner-note.bad")?.textContent).toBe("Capacity exhausted");
   expect(second!.textContent).not.toContain("Provider trace");
-  expect(installing!.querySelector(".tag")?.textContent).toBe("Installing runner");
-  expect(installing!.querySelector(".tag.warn")?.textContent).toBe("Claude unavailable: busy");
+  expect(installing!.querySelector(".runner-state")?.textContent).toBe("Installing runner");
+  expect(installing!.querySelector(".runner-note")?.textContent).toBe("Claude unavailable: busy");
   expect(installing!.querySelector(".ds-glyph-running")).not.toBeNull();
-  expect(failed!.querySelector(".tag .ds-glyph-human")).not.toBeNull();
-  expect(failed!.querySelector(".tag")?.textContent).toBe("Failed");
-  expect(failed!.querySelector("p.text-state-failed")?.textContent).toBe(
+  expect(failed!.querySelector(".ds-glyph-human")).not.toBeNull();
+  expect(failed!.querySelector(".runner-state")?.textContent).toBe("Failed");
+  expect(failed!.querySelector(".runner-note.bad")?.textContent).toBe(
     "Installation failed: <script>alert(1)</script>",
   );
   expect(failed!.querySelector("script")).toBeNull();
-  expect(securing!.querySelector(".tag")?.textContent).toBe("Checking network protection");
-  expect(securing!.querySelector("p.muted")?.textContent).toBe(
+  expect(securing!.querySelector(".runner-state")?.textContent).toBe("Checking network protection");
+  expect(securing!.querySelector(".runner-note")?.textContent).toBe(
     "Waiting for <provider> to confirm network protection.",
   );
   expect(securing!.querySelector("provider")).toBeNull();
-  expect(booting!.querySelector(".tag")?.textContent).toBe("Starting VM");
+  expect(booting!.querySelector(".runner-state")?.textContent).toBe("Starting VM");
 });
 
 test.each([true, false])("empty Issue VMs with provider configured: %s", async (providerSet) => {
   const root = await mountSections("admin", { runners: [], noHosts: true, providerSet });
   const section = root.querySelector('[data-runners-section="issue-vms"]')!;
   if (providerSet) {
-    expect(section.querySelector("p")?.textContent).toBe("No issue VMs right now.");
+    expect(section).toBeNull();
     return;
   }
   expect(section.querySelector("p")?.textContent).toBe(
@@ -827,11 +936,16 @@ test("a member with no runner of their own sees the empty state and the default 
     root.querySelector('[data-runners-section="yours"] [data-runners-empty]')?.textContent,
   ).toBe("You have no runner of your own. Your issues run in issue VMs.");
   expect(root.querySelector("[data-vm-allowance]")?.textContent).toBe(
-    "You can run 1 issue at once in issue VMs.",
+    "You can run 1 issue at once in issue VMs",
   );
-  expect(root.querySelector("[data-runner-row]")).toBeNull();
+  expect(root.querySelector('[data-runners-section="yours"] [data-runner-row]')).toBeNull();
   expect(root.querySelector("[data-runner-add]")).toBeNull();
 });
+
+async function openAgentUpdates(root: HTMLElement) {
+  root.querySelector<HTMLElement>("[data-agents-open]")!.click();
+  await settle();
+}
 
 const putSettings = () =>
   requests
@@ -849,6 +963,7 @@ function changeField(form: HTMLElement, selector: string, value?: string) {
 
 test("an admin's Agent updates block loads the settings and starts saved", async () => {
   const root = await mountSections("admin", { runners: [runner] });
+  await openAgentUpdates(root);
   const form = root.querySelector<HTMLElement>("[data-agent-updates]")!;
   expect(form).not.toBeNull();
   expect(form.textContent).toContain("Update new runners to the newest agents");
@@ -862,6 +977,7 @@ test("an admin's Agent updates block loads the settings and starts saved", async
 
 test("toggling daily and saving sends the PUT", async () => {
   const root = await mountSections("admin", { runners: [runner] });
+  await openAgentUpdates(root);
   changeField(root.querySelector<HTMLElement>("[data-agent-updates]")!, '[name="daily"]');
   await settle();
   const form = root.querySelector<HTMLFormElement>("[data-agent-updates]")!;
@@ -880,6 +996,7 @@ test("toggling daily and saving sends the PUT", async () => {
 
 test("the hour picker sends hourUtc", async () => {
   const root = await mountSections("admin", { runners: [runner] });
+  await openAgentUpdates(root);
   changeField(root.querySelector<HTMLElement>("[data-agent-updates]")!, '[name="hourUtc"]', "14");
   await settle();
   const form = root.querySelector<HTMLFormElement>("[data-agent-updates]")!;
@@ -992,7 +1109,9 @@ test("a member sees a runner priority as text, without the field", async () => {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
   createRunners().mount(root, ORIGIN, "live", RUNNER);
-  await waitFor(() => root.querySelector(".runner-settings") !== null);
+  await waitFor(() => root.querySelector(`[aria-labelledby="runner-${RUNNER}-settings"]`) !== null);
   expect(root.querySelector("form[data-runner-priority]")).toBeNull();
-  expect(root.querySelector(".runner-settings")!.textContent).toContain("Priority 20");
+  expect(
+    root.querySelector(`[aria-labelledby="runner-${RUNNER}-settings"]`)!.textContent,
+  ).toContain("Priority 20");
 });

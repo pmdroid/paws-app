@@ -415,6 +415,8 @@ async function verifyAgentUpdates() {
     const codex = block.getByRole("switch", { name: "Codex" });
     const hour = block.getByLabel("Daily update hour");
     const save = block.getByRole("button", { name: "Save", exact: true });
+    const versions = admin.locator("[data-agents-open]");
+    await versions.click();
     await expect(daily).toBeChecked();
     await expect(newRunners).not.toBeChecked();
     await expect(codex).not.toBeChecked();
@@ -448,6 +450,7 @@ async function verifyAgentUpdates() {
       agents: { claude: true, codex: true, grok: true, opencode: true },
     });
     await admin.reload();
+    await versions.click();
     await expect(hour).toHaveValue("17");
     await expect(daily).not.toBeChecked();
     await expect(codex).toBeChecked();
@@ -550,14 +553,15 @@ async function verifyRunnerPackages() {
     ).toBeVisible();
     const rows = block.getByRole("listitem");
     await expect(rows).toHaveCount(3);
-    for (const [name, statusAndRepositories] of [
-      ["git", "Installed 2.43 · acme/app"],
-      ["libpq-dev", "Failed: Package source unavailable · acme/tools"],
-      ["jq", "Waiting · acme/app, acme/tools"],
+    for (const [name, status, repositories] of [
+      ["git", "Installed 2.43", "acme/app"],
+      ["libpq-dev", "Failed: Package source unavailable", "acme/tools"],
+      ["jq", "Waiting", "acme/app, acme/tools"],
     ]) {
       const row = rows.filter({ has: page.getByText(name, { exact: true }) });
       await expect(row.getByText(name, { exact: true })).toBeVisible();
-      await expect(row.getByText(statusAndRepositories, { exact: true })).toBeVisible();
+      await expect(row.getByText(status, { exact: true })).toBeVisible();
+      await expect(row.getByText(repositories, { exact: true })).toBeVisible();
     }
     await expect(block.getByText("acme/worker · Repository config unavailable")).toBeVisible();
     await expect(block.locator("form, input")).toHaveCount(0);

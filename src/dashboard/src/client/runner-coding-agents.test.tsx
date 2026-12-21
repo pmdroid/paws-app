@@ -67,7 +67,7 @@ describe("coding agent versions", () => {
       codingAgentsBehind([{ ...runner, codingAgents: [pending("installing")] }], catalog),
     ).toBe(0);
     expect(codingAgentsButtonMarkup(1)).toContain(
-      'Update coding agents <span class="cnt" aria-label="1 behind">1</span></button>',
+      'Update coding agents <span class="ds-count" aria-label="1 behind">1</span></button>',
     );
     expect(codingAgentsButtonMarkup(0)).toContain(">Coding agents up to date</button>");
   });
@@ -76,10 +76,10 @@ describe("coding agent versions", () => {
     const html = modal([runner]);
     expect(html).toStartWith('<dialog id="agents-dialog" aria-labelledby="agents-heading">');
     expect(html).toContain(
-      '<b>goldbox</b><span class="mono">2.0.0</span><span class="muted">Newest eligible <span class="mono">2.1.0</span></span></span><span class="tag warn">Update available</span>',
+      '<b>goldbox</b><span class="mono">2.0.0</span><span class="muted">Newest eligible <span class="mono">2.1.0</span></span></span><span class="runner-state warn">Update available</span>',
     );
     expect(html).toContain(
-      '<b>goldbox</b><span class="mono">0.9.0</span></span><span class="tag ok">Up to date</span>',
+      '<b>goldbox</b><span class="mono">0.9.0</span></span><span class="runner-state ok">Up to date</span>',
     );
     expect(html).toContain("1 coding agent on your runners is behind the newest eligible version.");
     expect(renderToStaticMarkup(<>{themedMarkup(html)}</>)).toContain("Update all runners");
@@ -87,17 +87,17 @@ describe("coding agent versions", () => {
 
   test("an update in flight shows Installing, the sessions it waits for, or the error", () => {
     const installing = card([pending("installing")]);
-    expect(installing).toContain('<span class="tag running">Installing</span>');
+    expect(installing).toContain('<span class="runner-state running">Installing</span>');
     expect(installing).toContain("Installing 2.1.0. Sessions use 2.0.0 until it is in place.");
 
     const waiting = card([pending("waiting", { sessions: 2 })]);
-    expect(waiting).toContain('<span class="tag running">Waiting</span>');
+    expect(waiting).toContain('<span class="runner-state running">Waiting</span>');
     expect(waiting).toContain("Update to 2.1.0 waiting for 2 sessions to end");
 
     const error =
       "Coding agent claude 2.1.0 was not installed: npm's integrity is not the one Paws sent";
     const failed = card([pending("failed", { error })]);
-    expect(failed).toContain('<span class="tag bad">Install failed</span>');
+    expect(failed).toContain('<span class="runner-state bad">Install failed</span>');
     expect(failed).toContain(
       `<p class="runner-skill-error" role="note">${error.replace("'", "&#39;")}</p>`,
     );
@@ -117,9 +117,9 @@ describe("coding agent versions", () => {
     const detail = runnerDetailMarkup(runner, { ...view, catalog });
     expect(detail).not.toContain(`id="runner-${owner.runnerId}-coding-agents"`);
     expect(detail).toContain('<b>Claude</b><span class="mono">2.0.0</span>');
-    expect(detail).toContain('<span class="tag warn">Update available</span>');
+    expect(detail).toContain('<span class="runner-state warn">Update available</span>');
     expect(detail).toContain('<b>Codex</b><span class="mono">0.9.0</span>');
-    expect(detail).toContain('<span class="tag ok">Up to date</span>');
+    expect(detail).toContain('<span class="runner-state ok">Up to date</span>');
     expect(detail).not.toContain('<button class="btn" data-agent-update');
     expect(runnerDetailMarkup({ ...runner, codingAgents: [] }, view)).toContain(
       "This runner does not report its coding agents.",

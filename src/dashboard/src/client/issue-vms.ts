@@ -76,7 +76,7 @@ export function issueVmsMarkup(
   vms: readonly IssueVmRow[] | null,
   needsSetup: boolean,
   now: number,
-  agentTags?: (runnerId: string) => string,
+  agentNotes?: (runnerId: string) => string,
 ): string {
   const settings = routeHref({ view: "workspace", page: "runner-vms" });
   const message =
@@ -84,7 +84,7 @@ export function issueVmsMarkup(
       ? "Issue VMs could not be loaded."
       : needsSetup
         ? `Issue VMs aren't set up. Enable a provider plugin in <a href="${settings}">Workspace › Runner VMs</a> or <a href="#runner-add-dialog" data-add-vm-host>add a VM host</a>.`
-        : "No issue VMs right now.";
+        : "";
   const rows = vms
     ?.map((vm) => {
       const [glyph, state] = issueVmStatus(vm);
@@ -99,18 +99,15 @@ export function issueVmsMarkup(
         vm.hostRunnerName ? `${provider} · ${vm.hostRunnerName}` : provider,
         vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Size unavailable",
       ];
-      const tags = vm.runnerId ? agentTags?.(vm.runnerId) : "";
+      const notes = vm.runnerId ? (agentNotes?.(vm.runnerId) ?? "") : "";
       const failed = glyph === "needs_human";
       const detail = vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null);
-      return `<li class="grid min-w-0 items-start gap-1 border-b border-border py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_9rem] sm:gap-x-4">
-      <a class="work-title wrap-anywhere" href="${esc(issue)}"><span class="lin-id mr-1">${esc(vm.identifier)}</span> ${esc(vm.title)}</a>
-      <span class="tag justify-self-start sm:col-start-3 sm:row-start-1 ${failed ? "text-state-failed" : ""}"><span aria-hidden="true">${detailGlyph(glyph)}</span>${esc(label)}</span>
-      <span class="muted wrap-anywhere sm:col-start-2 sm:row-start-1">${esc(details.join(" · "))}</span>
-      ${tags ? `<div class="flex flex-wrap gap-1.5 sm:col-span-full">${tags}</div>` : ""}
-      ${detail ? `<p class="${failed ? "text-state-failed" : "muted"} wrap-anywhere sm:col-span-full">${esc(detail)}</p>` : ""}
-    </li>`;
+      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}</span>${notes}${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
     })
     .join("");
-  const body = rows ? `<ul role="list">${rows}</ul>` : `<p class="muted">${message}</p>`;
-  return `<section class="flex min-w-0 flex-col gap-3" aria-labelledby="issue-vms-heading" data-runners-section="issue-vms"><h2 id="issue-vms-heading">Issue VMs</h2>${body}</section>`;
+  if (!rows && !message) return "";
+  const body = rows
+    ? `<ul role="list" aria-labelledby="issue-vms-heading">${rows}</ul>`
+    : `<p class="runner-line-note">${message}</p>`;
+  return `<section aria-labelledby="issue-vms-heading" data-runners-section="issue-vms"><h2 class="ds-group" id="issue-vms-heading">Issue VMs<span class="ds-count">${vms?.length ?? 0}</span></h2>${body}</section>`;
 }

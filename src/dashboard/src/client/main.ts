@@ -88,7 +88,7 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell(issueShortcut);
+const shell = mountShell((key) => issueShortcut(key) || (runnerPage.value?.shortcut(key) ?? false));
 const router = shell.router;
 
 const issueCosts = createIssueCosts();

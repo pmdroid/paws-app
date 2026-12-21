@@ -377,10 +377,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     );
   }
   if (name === "a") {
-    if (has("runner-row"))
-      return styled(
-        "flex min-w-0 flex-col gap-3 rounded-base border border-border bg-secondary-background px-4 py-3 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring sm:flex-row sm:items-center sm:justify-between",
-      );
     if (has("node"))
       return styled(
         "flex flex-col gap-3 rounded-base border border-border bg-secondary-background p-4 transition-colors hover:bg-accent",
@@ -515,9 +511,7 @@ function replace(node: DOMNode): ReactElement | undefined {
       <Table
         {...props}
         className={cn(
-          has("runner-history", "merge-table", "members-table") && "[overflow-wrap:normal]",
-          has("runner-history") &&
-            "max-sm:[&_td]:px-3 max-sm:[&_th]:px-3 [&_.lin-id]:whitespace-nowrap",
+          has("merge-table", "members-table") && "[overflow-wrap:normal]",
           has("audit-table") &&
             "[overflow-wrap:normal] [&_td]:align-top [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:[overflow-wrap:anywhere] max-sm:[&_thead]:sr-only max-sm:[&_tbody_tr]:flex max-sm:[&_tbody_tr]:flex-wrap max-sm:[&_tbody_tr]:gap-x-2 max-sm:[&_tbody_tr]:gap-y-1 max-sm:[&_tbody_tr]:p-3 max-sm:[&_td]:p-0 max-sm:[&_td:first-child]:basis-full max-sm:[&_td:last-child]:basis-full max-sm:[&_td:not(:first-child)]:text-muted-foreground max-sm:[&_td:nth-child(2)]:after:ml-2 max-sm:[&_td:nth-child(2)]:after:content-['·']",
         )}
@@ -561,109 +555,8 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "m-0 list-none divide-y divide-border rounded-base border border-border bg-secondary-background p-0 [&>li]:px-4 [&>li]:py-4",
     );
-  if (name === "ul" && has("runner-rows"))
-    return styled("m-0 flex list-none flex-col gap-3 p-0 [&>li]:p-0");
-  if (has("runner-row-name")) return styled("flex min-w-0 flex-col gap-1 [&>b]:text-base");
-  if (has("runner-row-tags"))
-    return styled("flex min-w-0 flex-wrap gap-2 sm:justify-end [&>.tag]:whitespace-normal");
-  if (has("runner-head")) return styled("flex min-w-0 items-start justify-between gap-3");
-  if (has("runner-title")) return styled("flex min-w-0 flex-col gap-2");
-  if (has("runner-block")) return styled("flex min-w-0 flex-col gap-3 border-t border-border pt-5");
-  if (has("runner-block-head"))
-    return styled("flex min-h-control min-w-0 flex-wrap items-center justify-between gap-3");
-  if (name === "ul" && has("slot-list"))
-    return styled(
-      "m-0 grid min-w-0 list-none grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-3 p-0 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]",
-    );
-  if (has("slot-row"))
-    return styled(
-      "col-span-full grid min-w-0 grid-cols-subgrid items-start gap-y-1 sm:items-center [&>.slot-facts]:col-start-3 sm:[&>.slot-facts]:col-start-auto [&>.lin-id]:justify-self-start [&>a.work-title]:col-span-2 [&>a.work-title]:min-w-0 [&>a.work-title]:break-words [&>span.muted]:col-span-2 sm:[&>span.muted]:col-span-3 [&>.slot-move]:col-span-2 [&>.slot-move]:col-start-2 sm:[&>.slot-move]:col-span-3 sm:[&>.slot-move]:col-start-2",
-    );
-  if (has("slot-mark"))
-    return styled(
-      cn(
-        "h-6 w-3 rounded-base border border-border",
-        has("used")
-          ? has("high")
-            ? "bg-state-warn"
-            : "bg-accent"
-          : has("held")
-            ? "bg-secondary-background"
-            : "border-dashed bg-secondary-background",
-      ),
-    );
-  if (has("slot-facts")) return styled("flex items-center gap-2 text-sm");
-  if (has("slot-move"))
-    return styled(
-      "flex min-w-0 flex-wrap items-center gap-2 [&>p]:m-0 [&>p]:min-w-0 [&>p]:break-words",
-    );
-  if (has("slot-note")) return styled("text-sm");
-  if (has("runner-drain"))
-    return styled(
-      "flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-base border border-border bg-secondary-background px-4 py-3",
-    );
-  if (has("runner-drain-state"))
-    return styled(
-      "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm [&>p]:m-0 [&>p]:min-w-0 [&>p]:break-words",
-    );
-  if (has("runner-status"))
-    return styled(
-      "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold [&>span:not(.tag,:last-child)]:after:ml-3 [&>span:not(.tag,:last-child)]:after:content-['·']",
-    );
-  if (has("runner-meta"))
-    return styled(
-      "flex flex-wrap gap-x-2 text-sm leading-relaxed [&>span]:whitespace-nowrap [&>span:not(:last-child)]:after:ml-2 [&>span:not(:last-child)]:after:content-['·']",
-    );
-  if (has("runner-host")) return styled("flex min-w-0 flex-col gap-3");
-  if (has("runner-gauges"))
-    return styled(
-      cn(
-        "m-0 grid min-w-0 grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4",
-        has("stale") && "opacity-60 grayscale",
-      ),
-    );
-  if (has("gauge-bar")) return styled("flex h-4 items-center");
-  if (has("runner-gauge"))
-    return styled(
-      "grid min-w-0 content-start grid-cols-[auto_minmax(0,1fr)] grid-rows-[1.75rem] items-center gap-x-2 gap-y-1.5 [&>dd]:m-0 [&>dd:nth-child(2)]:justify-self-end [&>dd:nth-child(n+3)]:col-span-full [&>dt]:text-sm [&>dt]:leading-6 [&>dt]:font-semibold [&>dt]:whitespace-nowrap",
-    );
-  if (has("gauge-value"))
-    return styled(
-      cn(
-        "font-heading tabular-nums [overflow-wrap:normal]",
-        has("high") && "rounded-base border border-current/35 px-1.5 text-sm text-state-warn",
-      ),
-    );
-  if (has("gauge")) {
-    const fill = Math.min(100, Math.max(0, Number(attribs["data-fill"]) || 0));
-    return (
-      <span
-        {...props}
-        className="flex h-4 w-full overflow-hidden rounded-base border border-border bg-secondary-background"
-      >
-        <span
-          className={cn(
-            "h-full shrink-0",
-            attribs["data-level"] === "high" ? "bg-state-warn" : "bg-accent",
-            fill > 0 && fill < 100 && "border-r border-border",
-          )}
-          style={{ width: `${fill}%` }}
-        />
-      </span>
-    );
-  }
-  if (name === "ul" && has("runner-skill-list"))
-    return styled("m-0 flex min-w-0 list-none flex-col gap-3 p-0");
   if (name === "ul" && has("run-setup-list"))
     return styled("m-0 flex min-w-0 list-none flex-col divide-y divide-border/15 p-0");
-  if (has("runner-skill"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere] [&>p]:col-span-full",
-    );
-  if (has("runner-agent-actions"))
-    return styled("col-span-full flex min-w-0 flex-wrap items-center gap-2 pt-1");
-  if (has("runner-skill-name"))
-    return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm");
   if (has("run-setup-item"))
     return styled(
       "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 py-2 text-sm [&>.mono]:text-right [&>.muted]:text-right",
@@ -671,18 +564,9 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("run-setup-note"))
     return styled("col-span-full flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1");
   if (has("run-setup-group")) return styled("flex min-w-0 flex-col gap-1");
-  if (has("runner-skill-error"))
-    return styled(
-      "rounded-base border border-current/35 px-2 py-1 font-mono text-xs text-state-failed",
-    );
   if (has("run-setup"))
     return styled(
       "grid min-w-0 grid-cols-1 content-start gap-y-4 [overflow-wrap:anywhere] [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:opacity-75",
-    );
-  if (has("runner-settings")) return styled("flex min-w-0 flex-col gap-5");
-  if (has("runner-setting"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-center gap-x-6 gap-y-2 sm:grid-cols-[10rem_minmax(0,1fr)]",
     );
   if (has("issue-row", "issue-title"))
     return styled(
@@ -832,7 +716,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         ? "flex flex-col items-start gap-3 self-start [&:not([open])]:gap-0"
         : "my-2 space-y-4",
     );
-  if (has("card", "q", "runner-section", "login-panel"))
+  if (has("card", "q", "login-panel"))
     return (
       <Card
         {...props}
