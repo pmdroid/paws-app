@@ -201,7 +201,6 @@ export {
   UPSTREAM_MAIN_REF,
 } from "./types";
 export type {
-  AppCredentials,
   GitExec,
   GitHubClient,
   GitHubResponse,

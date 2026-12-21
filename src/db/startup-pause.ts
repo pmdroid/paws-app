@@ -10,12 +10,6 @@ export type StartupPause = {
   probeAt: number;
   probeItemId: string | null;
 };
-export type PausedRepository = {
-  repository: string;
-  line: string;
-  since: number;
-  identifiers: string[];
-};
 
 export function* lockStartupPauseSteps(q: Q, repository: string): Steps<StartupPause> {
   const { startupPause: p } = q.t;

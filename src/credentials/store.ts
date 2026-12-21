@@ -3,7 +3,6 @@ import {
   legacyCredentialRowsSteps,
   readSecretSteps,
   replaceSecretSteps,
-  secretsNamedSteps,
   type CredentialKey,
   type CredentialWrite,
   type Db,
@@ -60,26 +59,6 @@ export function* readCredentialSteps(
   );
 }
 
-export function* scopedCredentialsSteps(
-  q: Q,
-  secretsDir: string,
-  kind: CredentialKind,
-): Steps<ScopedCredential[]> {
-  const rows = yield* secretsNamedSteps(q, prefix(kind));
-  const stored = rows.map((row) => {
-    const scope = row.name.slice(prefix(kind).length);
-    return {
-      workspace: scope.startsWith("team-") ? `team:${scope.slice(5)}` : scope,
-      value: openSecret(secretsDir, row.name, row.ciphertext),
-      version: row.version,
-      updatedAt: row.updatedAt,
-    };
-  });
-  const names = new Set(stored.map((row) => row.workspace));
-  const legacy = yield* legacyGrantsSteps(q, secretsDir, kind);
-  return [...stored, ...legacy.filter((row) => !names.has(row.workspace))];
-}
-
 export function* replaceScopedCredentialSteps(
   q: Q,
   secretsDir: string,
@@ -91,15 +70,6 @@ export function* replaceScopedCredentialSteps(
   const version = yield* replaceSecretSteps(q, name, sealSecret(secretsDir, name, value), expected);
   if (version !== null) yield* clearCredentialCiphertextSteps(q, key);
   return version;
-}
-
-export function* removeScopedCredentialSteps(
-  q: Q,
-  key: CredentialKey,
-  version: number,
-): Steps<boolean> {
-  if (version === 0) return yield* clearCredentialCiphertextSteps(q, key);
-  return (yield* replaceSecretSteps(q, secretName(key), null, version)) !== null;
 }
 
 export function readCredential(

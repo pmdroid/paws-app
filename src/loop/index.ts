@@ -1,6 +1,6 @@
 export { classifyTask, parseTaskClassification, type TaskClassification } from "./task-classifier";
 export { parsePlanResult, planDecision, type PlanDecision, type PlanResult } from "./plan-proposal";
-export { classifyCandidateRisk, highRiskPathsFileAt, type RiskGit } from "./candidate-risk";
+export { highRiskPathsFileAt, type RiskGit } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,

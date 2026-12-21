@@ -58,5 +58,3 @@ export function createRunnerStorageReporter(options: {
     },
   };
 }
-
-export type RunnerStorageReporter = ReturnType<typeof createRunnerStorageReporter>;

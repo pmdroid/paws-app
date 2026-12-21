@@ -87,7 +87,6 @@ export type { GitHubAppCredentials } from "./github-app";
 export {
   BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
-  modelMatches,
   readAgentSettings,
   ignoredAgentDefaults,
   resolveAgentProfiles,

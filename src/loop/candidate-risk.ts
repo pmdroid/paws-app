@@ -12,32 +12,6 @@ import {
 export type RiskGit = (args: string[]) => Promise<string>;
 
 /**
- * The tier of the candidate at `head`: every path it changes since `base`, matched against the
- * repository's settings globs and the `.paws/high-risk-paths` file at `base`. Reading the file
- * from the base commit means a pull request cannot remove its own paths. A rename counts as
- * both paths, so moving a file out of a high-risk directory is still high. `matches` names the
- * list that matched each path.
- */
-export async function classifyCandidateRisk(input: {
-  git: RiskGit;
-  base: string;
-  head: string;
-  settingsGlobs: readonly string[];
-}): Promise<RiskClassification & { matches: RiskMatch[] }> {
-  return classifyPathsRisk({
-    ...input,
-    changed: await changedPaths(input.git, input.base, input.head),
-  });
-}
-
-/** Every path the candidate at `head` changes since `base`. A rename counts as both paths. */
-async function changedPaths(git: RiskGit, base: string, head: string): Promise<string[]> {
-  return (await git(["diff", "--name-only", "--no-renames", "-z", base, head, "--"]))
-    .split("\0")
-    .filter((path) => path !== "");
-}
-
-/**
  * The tier of a list of changed paths, such as the files a fix changed since an approved head,
  * against the settings globs and the `.paws/high-risk-paths` file at `base`. `matches` names
  * the list that matched each path.

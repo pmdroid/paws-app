@@ -1,5 +1,5 @@
 import type { GitCommitPolicy } from "./commit-policy";
-import type { DelegationState, WorkItemState } from "./states";
+import type { DelegationState } from "./states";
 
 export type ItemId = string;
 export type DelegationId = string;
@@ -8,18 +8,6 @@ export type RunId = string;
 export type RunKind = "plan" | "implement" | "fix" | "rebase" | "review" | "recheck";
 
 export type RunStatus = "provisioning" | "active" | "ended" | "lost";
-
-/** Execution record for one delegated issue. Linear remains the source of the brief. */
-export type WorkItem = {
-  id: ItemId;
-  delegationId: DelegationId;
-  linearIssueId: string;
-  linearIdentifier: string;
-  title: string;
-  state: WorkItemState;
-  branchName: string;
-  version: number;
-};
 
 /** Parent issue delegated to Paws. Its sub-issues run in Linear `blocks` order. */
 export type Delegation = {

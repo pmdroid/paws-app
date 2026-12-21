@@ -17,8 +17,6 @@ export function* secretRowsSteps(q: Q) {
   );
 }
 
-export type SecretVersion = { name: string; version: number };
-
 export class SecretConflictError extends Error {
   constructor(
     readonly secret: string,
