@@ -30,6 +30,7 @@ import {
   type VisualReviewMark,
 } from "../db";
 import { reviewMarkPath } from "./input-files";
+import { pawsIssueUrl } from "./open-findings";
 import { compareScreenshots } from "./screenshot-diff";
 import {
   acceptedVisualReviewsSteps,
@@ -550,6 +551,21 @@ export function* visualReviewApprovalsSteps(
   }));
 }
 
+/**
+ * Where the visual review was answered, for the pull request note: the Linear conversation for work
+ * from Linear, else the item's Paws page, or Paws without a link when Paws has no public address.
+ */
+async function reviewPlace(
+  store: Db,
+  item: WorkItemRecord,
+  publicUrl: string | null,
+): Promise<string> {
+  const linear = await linearConversationUrlAsync(store, item);
+  if (linear !== null) return `[Linear](<${linear}>)`;
+  const page = pawsIssueUrl(publicUrl, item);
+  return page === null ? "Paws" : `[Paws](<${page}>)`;
+}
+
 export async function visualReviewPullRequestNote(
   store: Db,
   item: WorkItemRecord,
@@ -561,7 +577,7 @@ export async function visualReviewPullRequestNote(
   );
   if (accepted.length === 0) return "";
   const evidence = await store.run((q) => listEvidenceSteps(q, item.id));
-  const question = await linearConversationUrlAsync(store, item.sessionKey, item.key);
+  const question = await reviewPlace(store, item, publicUrl);
   const linkAsked = new Set<string>();
   for (const review of accepted)
     if (
@@ -588,7 +604,7 @@ export async function visualReviewPullRequestNote(
           ? []
           : [
               !linkAsked.has(review.questionId)
-                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in [Linear](<${question}>).`
+                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
                 : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
             ]),
         ...carried,
