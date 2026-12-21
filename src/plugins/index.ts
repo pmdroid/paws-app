@@ -38,7 +38,6 @@ export {
   type IssueSourceState,
   type IssueWebhookRequest,
   type IssueWebhookResult,
-  type JsonValue,
   type ResolvedIssueActor,
   type SessionMirror,
   type SessionMirrorEvent,
