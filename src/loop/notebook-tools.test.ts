@@ -203,11 +203,15 @@ test("the tool's description and parameter descriptions are the reviewed texts",
   const schema = definition!.inputSchema as {
     properties: Record<
       string,
-      { description: string; items?: { properties: Record<string, { description: string }> } }
+      {
+        description: string;
+        items?: { properties: Record<string, { description: string; enum?: string[] }> };
+      }
     >;
   };
   const items = schema.properties["operations"]!.items!.properties;
   expect(definition!.description).toBe(NOTEBOOK_TOOL_DESCRIPTION);
+  expect(items["action"]!.enum).toEqual(["add", "edit", "patch", "remove"]);
   expect(validHostToolDefinitions(tools!.definitions)).toBe(true);
   expect(NOTEBOOK_TOOL_DESCRIPTION).toStartWith(
     "Leave a note for later agents in a shared notebook that is included in their briefs.",
@@ -221,13 +225,13 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     marks: schema.properties["marks"]!.description,
   }).toEqual({ ...NOTEBOOK_PARAMETER_DESCRIPTIONS });
   expect(NOTEBOOK_TOOL_DESCRIPTION).toContain(
-    "Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.",
+    "Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.notebook).toBe(
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit. `project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.content).toStartWith(
-    "Required for add and patch; at most 1,000 characters, ideally 200–400. One observation per entry:",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry:",
   );
 });
 
