@@ -6,6 +6,7 @@ import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeLinearSettings } from "./linear-settings";
+import { initializeMcpConnections } from "./mcp-connections-settings";
 import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -223,6 +224,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   initializeWorkspaceMembers(root, session);
   initializeLinearSettings(root, session.csrfToken, session.role === "admin");
   initializeWorkspaceAttribution(root, session.csrfToken);
+  initializeMcpConnections(root, session.csrfToken);
   if (session.role === "admin") {
     initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, true);

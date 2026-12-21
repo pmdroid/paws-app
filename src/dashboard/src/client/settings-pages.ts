@@ -13,6 +13,7 @@ export const USER_SETTINGS_PAGES = [
       "Sign out",
       "Linear updates",
       "GitHub credit",
+      "MCP connections",
     ],
   },
   {

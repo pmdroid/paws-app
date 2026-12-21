@@ -234,36 +234,3 @@ describe("a request with no authorized scope", () => {
     await bare.close();
   });
 });
-
-const pendingTransport = () => expect.unreachable("The /mcp transport and OAuth come in PAS-1029.");
-
-describe("PAS-1029 transport cases, written before the transport", () => {
-  test.todo(
-    "an unknown bearer token gets 401 with a resource_metadata challenge",
-    pendingTransport,
-  );
-  test.todo(
-    "an expired access token gets 401 and a refresh rotates the refresh token",
-    pendingTransport,
-  );
-  test.todo("a revoked grant fails on the very next request, with warm caches", pendingTransport);
-  test.todo("a token issued for another resource (audience) gets 401", pendingTransport);
-  test.todo("a token without paws:runtime:read gets 403 insufficient_scope", pendingTransport);
-  test.todo("a member removed from the workspace fails on the next tool call", pendingTransport);
-  test.todo(
-    "a browser Origin that is not the Paws origin gets 403 before any tool runs",
-    pendingTransport,
-  );
-  test.todo(
-    "a Host header outside the configured origin gets 403 (DNS rebinding)",
-    pendingTransport,
-  );
-  test.todo(
-    "a body over the limit gets 413; malformed JSON gets a JSON-RPC parse error",
-    pendingTransport,
-  );
-  test.todo(
-    "Claude Code connects through /.well-known discovery, CIMD and PKCE S256",
-    pendingTransport,
-  );
-});

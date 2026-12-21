@@ -26,4 +26,6 @@ export default [
   "alerts",
   "costs",
   "webhook-body",
+  "mcp",
+  "mcp-oauth",
 ];

@@ -1,1 +1,1 @@
-export default ["dashboard", "dashboard-links"];
+export default ["core", "dashboard", "dashboard-links", "db"];

@@ -17,3 +17,5 @@ export {
   runtimeAuthInfo,
 } from "./server";
 export type { RuntimeServerOptions } from "./server";
+export { createLiveRuntimeReader } from "./live-reader";
+export type { LiveRuntimeReaderOptions } from "./live-reader";
