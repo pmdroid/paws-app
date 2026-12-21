@@ -390,10 +390,11 @@ test("installer adds the rootless Docker tools before the package when Docker ac
 
 test("the installer's Docker prompt offers rootless Docker for agent jobs, not the docker group", () => {
   const text = readFileSync(script, "utf8");
-  const prompt = text.slice(
-    text.indexOf("# Docker access for agent jobs"),
-    text.indexOf("Installing paws-runner"),
-  );
+  const start = text.indexOf("/dev/tty");
+  const end = text.indexOf("read -r answer", start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  const prompt = text.slice(start, end);
   expect(prompt).toContain("Set up rootless Docker for agent jobs? [y/N]");
   expect(prompt).toContain(
     "runs as the account agents run as (paws-agent by default), not as root",
