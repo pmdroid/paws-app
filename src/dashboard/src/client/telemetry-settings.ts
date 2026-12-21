@@ -332,7 +332,7 @@ export function createTelemetrySettings() {
           ${status(tested, testFailed, " data-telemetry-test")}
         </div>
         <div class="card col"><h3>What to export</h3>${signals}</div>
-        <div class="row sticky bottom-0 z-10 border-t border-border bg-background py-3"><button class="btn" type="button" data-telemetry="discard">Discard</button><button class="btn primary" type="submit">Save</button></div>`
+        <div class="row sticky bottom-0 z-10 md:bottom-8 border-t border-border bg-background py-3"><button class="btn" type="button" data-telemetry="discard">Discard</button><button class="btn primary" type="submit">Save</button></div>`
         }
       </fieldset></form>`
           : ""

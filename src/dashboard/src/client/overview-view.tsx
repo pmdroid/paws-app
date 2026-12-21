@@ -1,6 +1,5 @@
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
-import type { StatusCurrentPhase } from "../contract";
-import { phaseFullTime, phaseLine, phaseTiming } from "./current-phase";
+import { phaseLine, phaseTiming } from "./current-phase";
 import { doingLabel } from "./doing";
 import { itemLabel, queueLine, waitReason } from "./format";
 import { renderIntakeAlerts } from "./intake";
@@ -9,7 +8,7 @@ import { renderPushOutages } from "./push-outage";
 import { pageHeading } from "./render-model";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
-import { hoursLabel, itemAgeLine, mergedTimesSection } from "./state-times";
+import { compactDuration, itemAgeLine, mergedTimesSection } from "./state-times";
 import type { ReactNode } from "react";
 import { GridRow, GroupHeader, StatusGlyph, Toolbar } from "./ui/design";
 
@@ -125,12 +124,15 @@ function statusDetail(item: OverviewIssue): string {
   const pr = item.pr ? `#${item.pr.number}` : "";
   if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
   if (item.state === "merge_queue") {
-    if (item.mergePhase === "ci")
-      return item.ciWait
-        ? `Waiting for CI · ${item.ciWait.passed} of ${item.ciWait.total} checks`
-        : "Waiting for CI";
     const ahead = item.mergeQueue?.ahead;
-    const detail = ahead ? `behind ${ahead}` : (item.mergeDetail ?? "Waiting to merge");
+    const detail =
+      item.mergePhase === "ci"
+        ? item.ciWait
+          ? `CI ${item.ciWait.passed} of ${item.ciWait.total} checks`
+          : "Waiting for CI"
+        : ahead
+          ? `behind ${ahead}`
+          : (item.mergeDetail ?? "Waiting to merge");
     return [pr, detail].filter(Boolean).join(" · ");
   }
   if (item.doing?.stalled)
@@ -139,6 +141,8 @@ function statusDetail(item: OverviewIssue): string {
     return `Closeout round ${item.verdict.attempt} of ${item.verdict.maxAttempts}`;
   if (item.queue && item.state === "queued" && !item.held && !item.blockers.length)
     return queueLine(item.queue);
+  if (item.state === "queued" && item.held?.reason === "blocked" && item.held.blockers.length)
+    return `Blocked by ${item.held.blockers.join(", ")}`;
   return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
 }
 
@@ -169,7 +173,6 @@ export function viewOverview(
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
   const merge = overview.issues.filter((item) => item.state === "merge_queue");
-  const waitingForCi = merge.filter((item) => item.mergePhase === "ci").length;
   const queued = open.filter((item) => item.state === "queued");
   const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
   const merged = overview.issues
@@ -185,13 +188,14 @@ export function viewOverview(
     ["merged", "Recently merged", "merged", "", merged.map((item) => item.id)],
   ] as const;
   const ids = groups.flatMap((group) => group[4]);
+  const quiet = groups.every(([id, , , , rows]) => id === "merged" || rows.length === 0);
   const selected = selection && ids.includes(selection) ? selection : ids[0];
   return (
     <div className="overview-home">
       <Toolbar
         title="Overview"
         filters={
-          <a className="overview-all font-semibold" href={routeHref({ view: "issues", id: null })}>
+          <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
             All issues
           </a>
         }
@@ -200,39 +204,49 @@ export function viewOverview(
             {groups
               .filter((group) => group[3])
               .map(([id, , , tally, rows]) => (
-                <span key={id}>
-                  {id === "merge" && (
-                    <>
-                      <b>{waitingForCi}</b> waiting for CI ·{" "}
-                    </>
-                  )}
-                  <b data-overview-count={id}>
-                    {id === "merge" ? rows.length - waitingForCi : rows.length}
-                  </b>{" "}
-                  {tally}
+                <span
+                  key={id}
+                  data-attention={(id === "attention" && rows.length > 0) || undefined}
+                >
+                  <b data-overview-count={id}>{rows.length}</b> {tally}
                 </span>
               ))}
           </div>
         }
       />
       <div className="mx-6">{markup(warnings)}</div>
-      {groups.map(([id, name, state, , rows]) => (
-        <section key={id} aria-labelledby={`${id}-heading`}>
-          <GroupHeader id={`${id}-heading`} name={name} state={state} count={rows.length} />
-          {rows.map((key) =>
-            overviewRow(
-              key,
-              items.get(key),
-              needs.get(key),
-              key === selected,
-              overview.generatedAt,
-            ),
-          )}
-        </section>
-      ))}
+      {quiet && (
+        <p className="overview-quiet">Nothing needs you, and no work is running or waiting.</p>
+      )}
+      {groups
+        .filter((group) => group[4].length > 0)
+        .map(([id, name, state, , rows]) => (
+          <section
+            key={id}
+            aria-labelledby={`${id}-heading`}
+            className={id === "merged" ? "overview-done" : undefined}
+          >
+            <GroupHeader id={`${id}-heading`} name={name} state={state} count={rows.length} />
+            {rows.map((key) =>
+              overviewRow(
+                key,
+                items.get(key),
+                needs.get(key),
+                key === selected,
+                overview.generatedAt,
+              ),
+            )}
+          </section>
+        ))}
       {markup(stats)}
     </div>
   );
+}
+
+/** What the item is doing right now, unless Paws only knows the state its group already names. */
+function specificPhase(item: OverviewIssue): string | null {
+  const phase = item.currentPhase;
+  return !phase || phase.code === item.state || item.state === "merged" ? null : phase.text;
 }
 
 function overviewRow(
@@ -245,15 +259,20 @@ function overviewRow(
   const href = item ? routeHref({ view: "issues", id }) : need!.href;
   const title = item?.title ?? need!.title;
   const phase = item?.currentPhase;
-  const detail = phase ? phaseLine(phase, now) : (need?.reason ?? statusDetail(item!));
+  const phaseText = item && !need ? specificPhase(item) : null;
+  const timing = phase && phaseTiming(phase, now);
+  const quietFor = timing?.lastUpdate;
+  const detail = [
+    need && phase?.code !== "usage_pause" ? need.reason : (phaseText ?? statusDetail(item!)),
+    ...(phaseText && quietFor ? [quietFor] : []),
+  ].join(" · ");
   const since =
-    item?.state === "merged" ? mergedAt(item) : (item?.doing?.since ?? item?.stateTimes?.since);
-  const active = !need && item?.state === "running" ? item.activeMs : undefined;
-  const ms = active ?? Date.parse(now) - Date.parse(since ?? "");
-  const age = Number.isFinite(ms)
-    ? hoursLabel(Math.max(0, ms)).replace(/ min/g, "m").replace(/ h/g, "h")
-    : "";
-  const ageDetail = item ? itemAgeLine(item) : null;
+    item?.state === "merged"
+      ? mergedAt(item)
+      : (phase?.since ?? item?.doing?.since ?? item?.stateTimes?.since);
+  const active = !need && !phaseText && item?.state === "running" ? item.activeMs : undefined;
+  const age = compactDuration(active ?? Date.parse(now) - Date.parse(since ?? ""));
+  const ageDetail = [timing?.start, item && itemAgeLine(item)].filter(Boolean).join(" · ");
   const answer = need?.action === "Answer question";
   const action = answer
     ? "Answer"
@@ -262,13 +281,7 @@ function overviewRow(
       : "Review";
   return (
     <GridRow key={id} selected={selected} className="overview-grid">
-      {item?.mergePhase === "ci" && item.state === "merge_queue" ? (
-        <span className="issue-ci-status">
-          <StatusGlyph state="verifying" label="Waiting for CI" glyphOnly />
-        </span>
-      ) : (
-        <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
-      )}
+      <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
       <a className="overview-id" data-overview-open={id} href={href}>
         {id}
       </a>
@@ -276,15 +289,14 @@ function overviewRow(
         {title}
       </a>
       <span
-        className={`overview-detail${phase ? " phase-cell" : ""}${need ? " overview-wait" : ""}`}
-        title={detail}
+        className={`overview-detail${need ? " overview-wait" : ""}`}
+        title={phaseText && phase ? phaseLine(phase, now) : detail}
       >
-        {phase ? <PhaseCell phase={phase} generatedAt={now} /> : detail}
+        {detail}
       </span>
       <span className="overview-action">
         {need && (
           <a
-            className="font-semibold"
             href={need.href}
             aria-label={`${need.action}: ${id}`}
             data-overview-answer={answer ? "" : undefined}
@@ -293,7 +305,7 @@ function overviewRow(
           </a>
         )}
       </span>
-      <span className="overview-age" title={ageDetail ?? ""}>
+      <span className="overview-age" title={ageDetail}>
         {age}
       </span>
     </GridRow>
@@ -302,30 +314,3 @@ function overviewRow(
 
 const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
 export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
-
-function PhaseCell({ phase, generatedAt }: { phase: StatusCurrentPhase; generatedAt: string }) {
-  const { start, elapsed, lastUpdate } = phaseTiming(phase, generatedAt);
-  return (
-    <>
-      <span className="phase-text">{phase.text}</span>
-      <span className="phase-time">
-        {phase.since === null ? (
-          start
-        ) : (
-          <time dateTime={phase.since} title={phaseFullTime(phase.since)}>
-            {start}
-          </time>
-        )}
-        {elapsed && ` · ${elapsed}`}
-        {lastUpdate && phase.lastSignalAt && (
-          <>
-            {" · "}
-            <time dateTime={phase.lastSignalAt} title={phaseFullTime(phase.lastSignalAt)}>
-              {lastUpdate}
-            </time>
-          </>
-        )}
-      </span>
-    </>
-  );
-}

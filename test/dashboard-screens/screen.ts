@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { Runner } from "../../src/dashboard/src/client/runners";
 import {
   fullStatusFixture,
   issueList,
@@ -28,6 +29,33 @@ export interface Screen {
 
 export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
+const GIB = 1024 ** 3;
+
+function runner(id: string, name: string, cpuPercent: number): Runner {
+  return {
+    id,
+    name,
+    ownerUserId: "admin",
+    ownerName: "Aisha Khan",
+    status: "active",
+    metrics: {
+      cpuPercent,
+      memoryTotalBytes: 16 * GIB,
+      memoryAvailableBytes: 9 * GIB,
+      load1: 0.8,
+      load5: 0.6,
+      load15: 0.4,
+      diskTotalBytes: 200 * GIB,
+      diskFreeBytes: 120 * GIB,
+      reportedAt: Date.parse(SCREEN_NOW) - 5_000,
+    },
+    os: { id: "ubuntu", version: "24.04" },
+    version: "1.2.0",
+    idle: false,
+    agents: [{ agent: "claude", state: "signed-in" }],
+  };
+}
+
 /** What the status addresses answer when the dashboard holds `full`. */
 export function statusApi(full: FullStatus = fullStatusFixture()): Record<string, unknown> {
   const readers = questionReaders(full);
@@ -36,6 +64,13 @@ export function statusApi(full: FullStatus = fullStatusFixture()): Record<string
     "/api/issues": issueList(full),
     "/api/merge-queue": mergeQueueOf(full),
     "/api/questions": readers.questions(),
+    "/api/runners": {
+      runners: [
+        runner("01JRUNNER0000000000000000A", "build-01", 42),
+        runner("01JRUNNER0000000000000000B", "build-02", 18),
+      ],
+      serverVersion: "1.2.0",
+    },
     ...Object.fromEntries(
       full.questions.map((question) => [
         `/api/questions/${question.id}`,

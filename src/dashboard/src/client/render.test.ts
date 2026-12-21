@@ -197,7 +197,7 @@ describe("status views", () => {
     expect(overviewRow(view, "ENG-110")).toContain("Waiting to start");
     expect(view.slice(view.indexOf("merged-heading"))).toContain("Audit event schema v2");
     expect(html).toContain("In flight");
-    expect(html).toContain("blocked by ENG-103");
+    expect(html).toContain("Blocked by ENG-103");
   });
 
   test("a lifecycle entry reads `event → state` with its time and reason", () => {
@@ -332,7 +332,7 @@ describe("status views", () => {
     run.state = "verifying";
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
-    expect(verifying).toContain('Needs you<span class="ds-count">0</span>');
+    expect(verifying).not.toContain("Needs you");
     expect(tallies(verifying)).toEqual([0, 1, 0, 0]);
     expect(verifying).not.toContain("Closeout exhausted");
     item.state = "awaiting_input";
@@ -354,6 +354,35 @@ describe("status views", () => {
     const merged = html.slice(html.indexOf("merged-heading"));
     expect(merged).toContain("Audit event schema v2");
     expect(merged).toContain("Merged #474");
+    expect(html).toContain("Nothing needs you, and no work is running or waiting.");
+    expect(html).not.toContain("attention-heading");
+    expect(html).not.toContain("data-attention");
+  });
+
+  test("overview keeps the question, round and pull request over a phase that only names the state", () => {
+    const snapshot = fullStatusFixture();
+    const since = new Date(Date.parse(snapshot.generatedAt) - 14 * 60_000).toISOString();
+    const waiting = snapshot.items.find((item) => item.id === "ENG-103")!;
+    const verifying = snapshot.items.find((item) => item.id === "ENG-102")!;
+    const plain = { kind: "waiting", since, lastSignalAt: null } as const;
+    waiting.currentPhase = { ...plain, code: "awaiting_input", text: "Waiting for your answer" };
+    verifying.state = "verifying";
+    verifying.currentPhase = { ...plain, code: "verifying", text: "Verifying the work" };
+    snapshot.verdicts.push({
+      ...snapshot.verdicts[0]!,
+      itemId: verifying.id,
+      decision: "running",
+      attempt: 1,
+      maxAttempts: 3,
+    });
+    const html = render(model({ snapshot })).content;
+    expect(overviewRow(html, waiting.id)).toContain("How long should export download links");
+    expect(overviewRow(html, waiting.id)).toMatch(/class="overview-age"[^>]*>14m</);
+    expect(overviewRow(html, verifying.id)).toContain("Closeout round 1 of 3");
+    verifying.currentPhase = { ...plain, code: "test_slot", text: "Waiting for a test slot" };
+    expect(overviewRow(render(model({ snapshot })).content, verifying.id)).toContain(
+      ">Waiting for a test slot</span>",
+    );
   });
 
   test("overview keeps questions reachable with no items and gives new work a useful empty state", () => {
@@ -484,7 +513,7 @@ describe("status views", () => {
     expect(filtered.length).toBeLessThan(rows.length);
   });
 
-  test("CI waits have their own issue group and split the overview merge tally", () => {
+  test("CI waits have their own issue group and count as waiting to merge on Overview", () => {
     const snapshot = fullStatusFixture();
     const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
     waiting.mergePhase = "ci";
@@ -513,10 +542,9 @@ describe("status views", () => {
     expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
     expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
     const overview = render(model({ snapshot })).content;
-    expect(overview).toContain(
-      '<b>1</b> waiting for CI · <b data-overview-count="merge">1</b> waiting to merge',
-    );
-    expect(overviewRow(overview, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks");
+    expect(overview).toContain('<b data-overview-count="merge">2</b> waiting to merge');
+    expect(overviewRow(overview, "ENG-101")).toContain("#479 · CI 4 of 7 checks");
+    expect(overviewRow(overview, "ENG-101")).toContain('aria-label="Merge queue"');
   });
 
   test("the Issues search matches id, title, state and project on top of the filters", () => {

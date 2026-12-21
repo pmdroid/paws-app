@@ -63,6 +63,7 @@ import { scrollToSettingsMatch } from "./settings-search";
 import { createSessionStart } from "./session-start";
 import { createNewWork } from "./new-work";
 import { createNeedsInput } from "./needs-input";
+import { createRunnerPresence } from "./runner-presence";
 import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
@@ -84,9 +85,12 @@ import {
   initializeWorkspaceAccess,
   showWorkspaceSettingsPage,
   takeSignInReturn,
+  workspaceName,
   workspaceReader,
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
+
+const RUNNER_PRESENCE_POLL_MS = 60_000;
 
 const shell = mountShell(issueShortcut);
 const router = shell.router;
@@ -104,6 +108,10 @@ const needsInput = createNeedsInput((list) => {
   shell.setCounts({ questions: list?.count ?? 0 });
   if (currentRoute().view === "questions") paint();
 });
+const runnerPresence = createRunnerPresence((presence) => shell.setRunners(presence));
+livePoll(() => {
+  if (workspaceReady) void runnerPresence.refresh();
+}, RUNNER_PRESENCE_POLL_MS);
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
@@ -225,7 +233,7 @@ void boot();
 async function boot(): Promise<void> {
   const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
   workspaceReady = ready;
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
   if (!workspaceReady) return;
   try {
@@ -243,6 +251,7 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   paint();
+  void runnerPresence.refresh();
   await reload();
 }
 
@@ -319,7 +328,7 @@ function openIssue(route: Route): string | null {
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
   workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;
 }
@@ -335,10 +344,12 @@ function readerChanged(): void {
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
+  runnerPresence.reset();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
   paint();
+  void runnerPresence.refresh();
   void reload();
 }
 

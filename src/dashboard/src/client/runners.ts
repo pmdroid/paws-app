@@ -5,15 +5,12 @@ import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
+import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
 import { issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 /** The runner list refreshes this often while the page is visible. */
 export const RUNNER_POLL_MS = 10_000;
-/** Runners heartbeat this often. */
-export const RUNNER_HEARTBEAT_MS = 15_000;
-/** Four missed beats mark a runner offline. */
-export const RUNNER_OFFLINE_MS = 4 * RUNNER_HEARTBEAT_MS;
 /** Runner metrics older than two heartbeats are shown as stale. */
 export const RUNNER_STALE_MS = 2 * RUNNER_HEARTBEAT_MS;
 
@@ -451,11 +448,6 @@ export function compareVersions(a: string, b: string): number | null {
     if (difference !== 0) return Math.sign(difference);
   }
   return 0;
-}
-
-export function runnerOnline(runner: Runner, now: number): boolean {
-  const seen = runner.metrics?.reportedAt;
-  return runner.status !== "revoked" && seen !== undefined && now - seen <= RUNNER_OFFLINE_MS;
 }
 
 function bytes(value: number): string {

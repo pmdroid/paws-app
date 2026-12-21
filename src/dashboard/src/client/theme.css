@@ -2006,6 +2006,36 @@ a.visual-review-frame:focus-visible {
   font-size: var(--t-meta);
   font-weight: 600;
 }
+.ds-sidebar-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  margin: 0 var(--s-2) var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 20px;
+}
+.ds-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--g5);
+}
+.ds-dot[data-online] {
+  background: var(--ok);
+}
+.ds-nav,
+.ds-nav [data-slot="sidebar-group"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.ds-nav > [data-slot="sidebar-menu"] {
+  margin-top: calc(-1 * var(--s-1));
+}
 .ds-nav [data-slot="sidebar-menu"] {
   gap: 0;
 }
@@ -2014,6 +2044,7 @@ a.visual-review-frame:focus-visible {
   color: var(--g7);
   font-size: var(--t-meta);
   font-weight: 500;
+  line-height: 20px;
 }
 .ds-nav [data-slot="sidebar-menu-button"] {
   min-height: var(--control);
@@ -2025,7 +2056,7 @@ a.visual-review-frame:focus-visible {
 }
 .ds-nav [data-slot="sidebar-menu-button"] svg {
   stroke: var(--g7);
-  stroke-width: 1.6;
+  stroke-width: 2.4;
 }
 .ds-nav [data-slot="sidebar-menu-button"]:hover {
   background: var(--g2);
@@ -2083,7 +2114,7 @@ a.visual-review-frame:focus-visible {
 .ds-jump svg {
   width: 14px;
   height: 14px;
-  stroke-width: 1.6;
+  stroke-width: 2.4;
   color: var(--g6);
 }
 .ds-jump span {
@@ -2107,6 +2138,55 @@ a.visual-review-frame:focus-visible {
 }
 .ds-topbar [data-slot="button"]:hover {
   background: var(--g2);
+}
+
+.ds-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  width: 100%;
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+.ds-settings-page {
+  max-width: 1080px;
+  padding-inline: var(--s-6);
+}
+@media (max-width: 767px) {
+  .ds-page {
+    padding-inline: var(--s-4);
+  }
+}
+.ds-page > :is(#top, #banner):not(:has(> div > *)) {
+  display: none;
+}
+.ds-page:has(#page-content .ds-toolbar),
+.ds-page:has(#page-content .ds-toolbar) #page-content > div {
+  gap: 0;
+}
+.ds-page:has(#page-content .ds-toolbar) {
+  padding: 0;
+}
+.ds-page:has(#page-content .ds-toolbar) > #banner {
+  padding: var(--s-3) var(--s-5);
+}
+.ds-page #page-content [data-design-primitive]:has(> .ds-toolbar) {
+  display: contents;
+}
+.ds-page #page-content .ds-toolbar {
+  position: sticky;
+  top: 44px;
+  z-index: 2;
+}
+.ds-page #page-content .ds-column-head {
+  top: 88px;
+}
+@media (min-width: 768px) {
+  html:has(.ds-page) {
+    scroll-padding-block: 44px var(--row);
+  }
+  html:has(.ds-page .ds-toolbar) {
+    scroll-padding-top: 88px;
+  }
 }
 
 .issue-content {
@@ -2313,8 +2393,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-detail.issue-wait {
   color: var(--wait);
 }
-.issue-detail.phase-cell,
-.overview-detail.phase-cell {
+.issue-detail.phase-cell {
   display: flex;
   gap: var(--s-2);
   min-width: 0;
@@ -2666,12 +2745,17 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   font-size: var(--t-meta);
   white-space: nowrap;
 }
-.overview-tally span:first-child,
-.overview-wait {
+.overview-tally b {
+  color: var(--g9);
+  font-weight: 600;
+}
+.overview-tally [data-attention],
+.overview-tally [data-attention] b,
+.overview-detail.overview-wait {
   color: var(--wait);
 }
 .overview-grid {
-  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 46%) 56px 52px;
+  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 280px) 64px 52px;
 }
 .overview-grid > :is(a, span) {
   overflow: hidden;
@@ -2690,22 +2774,42 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .overview-action {
   font-size: var(--t-meta);
 }
+.overview-detail,
+.overview-done .overview-title {
+  color: var(--g8);
+}
 .overview-age,
 .overview-action {
   text-align: right;
 }
 .overview-age {
   color: var(--g7);
+  font-variant-numeric: tabular-nums;
 }
 .overview-action a {
-  color: var(--accent-fg);
+  color: var(--accent);
+  font-weight: 500;
 }
 .overview-home :is(.overview-title, .overview-id, .overview-all, .overview-action a) {
   text-decoration: none;
 }
 .overview-all {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control);
+  padding-inline: var(--s-3);
+  border-radius: var(--radius-s);
   color: var(--g8);
+  font-weight: 500;
   white-space: nowrap;
+}
+.overview-all:hover {
+  background: var(--g2);
+}
+.overview-quiet {
+  padding: var(--s-5);
+  border-bottom: 1px solid var(--g3);
+  color: var(--g7);
 }
 @media (max-width: 640px) {
   .overview-grid {
@@ -2717,13 +2821,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
   .overview-detail {
     grid-area: 2 / 2 / 3 / 4;
-  }
-  .overview-detail.phase-cell {
-    flex-wrap: wrap;
-    column-gap: var(--s-2);
-  }
-  .overview-detail.phase-cell .phase-time {
-    margin-inline-start: 0;
   }
   .overview-age {
     grid-column: 4;

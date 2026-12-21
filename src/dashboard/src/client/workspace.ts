@@ -29,9 +29,15 @@ type BrowserSession = {
 const SIGN_IN_RETURN = "paws.signInReturn";
 
 let signedInReader = "";
+let signedInWorkspace: string | null = null;
 
 export function workspaceReader(): string {
   return signedInReader;
+}
+
+/** The name of the signed-in reader's workspace, or null without workspace sign-in. */
+export function workspaceName(): string | null {
+  return signedInWorkspace;
 }
 
 /** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
@@ -66,6 +72,7 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
     if (!ready) {
       clearRepositorySettings();
       signedInReader = "";
+      signedInWorkspace = null;
       setSettingsAdmin(false);
     }
   }
@@ -185,6 +192,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const session = (await response.json()) as BrowserSession;
   const linear = session.signIn !== "github";
   signedInReader = JSON.stringify([session.userId ?? null, session.workspaceId, session.role]);
+  signedInWorkspace =
+    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setSettingsAdmin(session.role === "admin");
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
@@ -209,13 +218,11 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
-  const workspaceName =
-    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ??
-    "Workspace";
+  const named = signedInWorkspace ?? "Workspace";
   const role = session.role.charAt(0).toUpperCase() + session.role.slice(1);
   renderMarkup(
     root,
-    `<section data-settings-page="account" class="settings-section"><h2>${linear ? "Linear account" : "Your account"}</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? (linear ? "Linear account" : "Your account"))}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linear ? linearConnectionMarkup(workspaceName) : ""}`,
+    `<section data-settings-page="account" class="settings-section"><h2>${linear ? "Linear account" : "Your account"}</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? (linear ? "Linear account" : "Your account"))}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(named)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linear ? linearConnectionMarkup(named) : ""}`,
   );
   async function report(action: () => Promise<void>) {
     const feedback = root!.querySelector("#workspace-feedback");

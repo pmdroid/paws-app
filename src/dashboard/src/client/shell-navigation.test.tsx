@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { setSettingsAdmin, userSettingsPages, workspacePages } from "./settings-pages";
 import type { Route } from "./route";
-import { Breadcrumb, Navigation } from "./shell";
+import { Breadcrumb, Navigation, SidebarBrand, SidebarRunners } from "./shell";
 
 afterEach(() => {
   setSettingsAdmin(false);
@@ -155,4 +155,30 @@ test("Overview appears once under Workspace and never under Settings", () => {
     </MemoryRouter>,
   );
   expect(document.querySelector("nav")!.textContent).toBe("Workspace/Overview");
+});
+
+test("the sidebar names the workspace beside Paws once it is known", () => {
+  const brand = (workspace: string | null) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <SidebarBrand workspace={workspace} />
+      </MemoryRouter>,
+    ).replace(/<[^>]*>/g, "");
+  expect(brand("Acme")).toContain("Paws · Acme");
+  expect(brand(null)).toContain("Paws");
+  expect(brand(null)).not.toContain("·");
+});
+
+test("the sidebar footer counts online runners and hides while that is unknown", () => {
+  const line = (runners: { online: number; total: number } | null) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <SidebarRunners runners={runners} />
+      </MemoryRouter>,
+    );
+  expect(line(null)).toBe("");
+  expect(line({ online: 2, total: 3 })).toContain("2 runners online");
+  expect(line({ online: 1, total: 1 })).toContain("1 runner online");
+  expect(line({ online: 0, total: 2 })).toContain("No runners online");
+  expect(line({ online: 0, total: 2 })).not.toContain("data-online");
 });
