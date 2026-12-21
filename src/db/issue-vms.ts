@@ -1009,3 +1009,84 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
       .orderBy(v.id),
   );
 }
+
+/**
+ * Every issue VM the item has had, oldest first, for the issue page's setup history: the
+ * recorded step times, the runner it enrolled and when, and when it was reused. Read-only.
+ * The newest `limit` are kept; `attempt` counts from the item's first VM.
+ */
+export function* itemIssueVmAttemptRowsSteps(
+  q: Q,
+  itemId: string,
+  limit = 10,
+): Steps<IssueVmAttemptRow[]> {
+  const { issueVm: v, runner: r, workspaceAccessAudit: audit } = q.t;
+  const host = alias(r, "host_runner");
+  const total =
+    (yield* q.one(q.orm.select({ n: count() }).from(v).where(eq(v.itemId, itemId))))?.n ?? 0;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: v.id,
+        provider: v.provider,
+        state: v.state,
+        operation: v.operation,
+        createdAt: v.createdAt,
+        stateAt: v.stateAt,
+        deletedAt: v.deletedAt,
+        releasedAt: v.releasedAt,
+        providerVmAt: v.providerVmAt,
+        packagesAt: v.packagesAt,
+        tokenMintedAt: v.tokenMintedAt,
+        failure: v.failure,
+        runnerName: r.name,
+        runnerEnrolledAt: r.createdAt,
+        hostName: host.name,
+      })
+      .from(v)
+      .leftJoin(r, eq(r.id, v.runnerId))
+      .leftJoin(host, eq(host.id, v.hostRunnerId))
+      .where(eq(v.itemId, itemId))
+      .orderBy(desc(v.createdAt), desc(v.id))
+      .limit(limit),
+  );
+  const subjects = rows.map((row) => `${row.id}:${itemId}`);
+  const reused = subjects.length
+    ? yield* q.all(
+        q.orm
+          .select({ subject: audit.subject, at: max(audit.createdAt) })
+          .from(audit)
+          .where(and(eq(audit.action, REUSED_ACTION), inArray(audit.subject, subjects)))
+          .groupBy(audit.subject),
+      )
+    : [];
+  const reusedAt = new Map(reused.map((row) => [row.subject, row.at]));
+  return rows.reverse().map((row, index, all): IssueVmAttemptRow => ({
+    ...row,
+    provider: row.provider as IssueVmProvider,
+    state: row.state as IssueVmState,
+    operation: row.operation as IssueVmOperation | null,
+    attempt: Number(total) - all.length + index + 1,
+    reusedAt: reusedAt.get(`${row.id}:${itemId}`) ?? null,
+  }));
+}
+
+export type IssueVmAttemptRow = {
+  id: string;
+  attempt: number;
+  provider: IssueVmProvider;
+  state: IssueVmState;
+  operation: IssueVmOperation | null;
+  createdAt: number;
+  stateAt: number;
+  deletedAt: number | null;
+  releasedAt: number | null;
+  providerVmAt: number | null;
+  packagesAt: number | null;
+  tokenMintedAt: number | null;
+  failure: string | null;
+  runnerName: string | null;
+  runnerEnrolledAt: number | null;
+  hostName: string | null;
+  reusedAt: number | null;
+};

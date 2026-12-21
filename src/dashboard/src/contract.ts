@@ -930,6 +930,47 @@ export type StatusIssueVm = {
   detail?: string | null;
 };
 
+const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
+
+/**
+ * One issue VM the item had, oldest first in `issueVmAttempts`. A null time is a setup step
+ * Paws did not record for this VM; `failure` is one redacted line.
+ */
+export type StatusIssueVmAttempt = {
+  attempt: number;
+  provider: string;
+  state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
+  runner: string | null;
+  host: string | null;
+  requestedAt: string;
+  createdAt: string | null;
+  packagesAt: string | null;
+  runnerInstallAt: string | null;
+  runnerOnlineAt: string | null;
+  reusedAt: string | null;
+  endedAt: string | null;
+  failure: string | null;
+};
+
+function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
+  const body = object(input, path);
+  return {
+    attempt: count(body, "attempt", path),
+    provider: string(body, "provider", path),
+    state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
+    runner: nullableText(body, "runner", path),
+    host: nullableText(body, "host", path),
+    requestedAt: dateString(body, "requestedAt", path),
+    createdAt: nullableDate(body, "createdAt", path),
+    packagesAt: nullableDate(body, "packagesAt", path),
+    runnerInstallAt: nullableDate(body, "runnerInstallAt", path),
+    runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
+    reusedAt: nullableDate(body, "reusedAt", path),
+    endedAt: nullableDate(body, "endedAt", path),
+    failure: nullableText(body, "failure", path),
+  };
+}
+
 export interface StatusAgentCheck {
   id: string;
   state: "running" | "passed" | "failed";
@@ -946,6 +987,8 @@ export interface IssueDetailResponse {
   issue: StatusItem;
   costItemId?: string;
   issueVm?: StatusIssueVm;
+  /** Every issue VM the item had, oldest first; absent when it never had one. */
+  issueVmAttempts?: StatusIssueVmAttempt[];
   earlierSessions: StatusItem[];
   blocks: string[];
   risk: StatusItemRisk | null;
@@ -1151,6 +1194,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                     }),
               },
             }),
+        ...(body.issueVmAttempts === undefined
+          ? {}
+          : { issueVmAttempts: list("issueVmAttempts", readIssueVmAttempt) }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>
           readItem(entry, index + 1),
         ),
