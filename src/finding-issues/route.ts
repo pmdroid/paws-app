@@ -130,6 +130,9 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     if (stored) return Response.json(reply(stored, false));
     if (options.file === undefined)
       return Response.json({ error: "Linear is not connected." }, { status: 503 });
+    const relatedIssueId = item.linearIssueId;
+    if (relatedIssueId === null)
+      return Response.json({ error: "This work has no Linear issue." }, { status: 409 });
     let pending = filing.get(key);
     let filed = false;
     if (pending === undefined) {
@@ -148,15 +151,15 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         const issue = await file(
           {
             key,
-            relatedIssueId: item.linearIssueId,
+            relatedIssueId,
             title: findingIssueTitle(explanation),
             description: findingIssueDescription({
               finding: found.finding,
               reviewId,
               headSha: found.headSha,
               repository,
-              identifier: item.linearIdentifier || item.id,
-              pageUrl: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(item.linearIdentifier || item.id)}`,
+              identifier: item.key,
+              pageUrl: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(item.key)}`,
             }),
           },
           { signal: request.signal },

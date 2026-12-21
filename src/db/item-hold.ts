@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -97,7 +98,7 @@ export function* stuckOverlapHoldersSteps(q: Q, before: number) {
     q.orm
       .select({
         id: w.id,
-        name: w.linearIdentifier,
+        name: itemKeySql(w),
         since: sql<number>`min(greatest(${i.startedAt}, ${r.updatedAt},
         (select max(${e.at}) from ${e} where ${e.itemId} = ${w.id}),
         (select max(${c.updatedAt}) from ${c} where ${c.itemId} = ${w.id})))`.mapWith(Number),
@@ -265,7 +266,7 @@ export function* pinnedRunnerBacklogsSteps(q: Q): Steps<PinnedRunnerBacklog[]> {
     q.orm
       .select({
         itemId: itemHold.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         runnerId: itemHold.pinnedRunnerId,
         runnerName: runner.name,
         since: itemHold.pinnedSince,

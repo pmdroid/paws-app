@@ -3055,7 +3055,7 @@ export function createRemoteAgentRunner(options: {
                 asked = true;
                 await emit({ type: "ask_team", question: event.text, phase: "asked" });
                 const currentCommand = assigned;
-                questionSession = stored?.sessionId ?? scoped.item.sessionKey;
+                questionSession = stored?.sessionId ?? scoped.item.sessionId;
                 questionText = event.text;
                 questionAnswer = undefined;
                 question = (async () => {

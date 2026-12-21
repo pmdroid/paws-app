@@ -81,7 +81,7 @@ test("twenty recovering items fill six free slots in one tick and do not fail fo
           ),
         ).toHaveLength(0);
         const running = (await listWorkItems(db)).filter((item) =>
-          started.has(item.linearIdentifier),
+          started.has(item.linearIdentifier!),
         );
         for (const item of running)
           expect(lines.filter((line) => line.includes(`item=${item.id}`)).join("\n")).not.toContain(
@@ -140,9 +140,9 @@ test("a failed preparation releases its reservation and the next recovering item
         expect(started.size, lines.join("\n")).toBe(1);
         expect(lines.join("\n")).not.toContain("Waiting for a free slot");
         const failed = (await listWorkItems(db)).filter((item) => item.state === "awaiting_input");
-        expect(failed.map((item) => item.linearIdentifier)).toHaveLength(1);
+        expect(failed.map((item) => item.linearIdentifier!)).toHaveLength(1);
         expect(failed[0]!.id).toBe(failing!);
-        expect(started.has(failed[0]!.linearIdentifier)).toBe(false);
+        expect(started.has(failed[0]!.linearIdentifier!)).toBe(false);
       },
     });
   } finally {
@@ -381,7 +381,7 @@ async function runRecovering(input: {
             const item = (await listWorkItems(db)).find(
               (row) => row.currentRunId === command.runId,
             );
-            if (item) started.add(item.linearIdentifier);
+            if (item) started.add(item.linearIdentifier!);
           }
         }
       }
@@ -472,7 +472,9 @@ async function runRecovering(input: {
     if (input.clock instanceof FakeClock) {
       expect(await parked(), detail).toBe(input.count - input.capacity);
     }
-    for (const item of (await listWorkItems(db)).filter((row) => started.has(row.linearIdentifier)))
+    for (const item of (await listWorkItems(db)).filter((row) =>
+      started.has(row.linearIdentifier!),
+    ))
       expect([...(prepared.get(item.id) ?? [])].sort()).toEqual(["implementer", "reviewer"]);
     await input.assert(started, db);
   } finally {

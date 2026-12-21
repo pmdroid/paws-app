@@ -3222,7 +3222,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const item = await store.run((q) => getWorkItemSteps(q, target.itemId));
           const reconcile = () => reconciler?.reconcile({ ...target, signal: abort.signal });
           await linearCaller("item-reconcile", () =>
-            item ? linearItem(item.linearIdentifier, reconcile, item.id) : reconcile(),
+            item ? linearItem(item.key, reconcile, item.id) : reconcile(),
           );
           await attached.reconcileExecution();
         });

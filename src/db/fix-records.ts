@@ -80,7 +80,7 @@ export function* fixRecordSteps(
       id: ulid(),
       itemId: item.id,
       runId: item.currentRunId,
-      linearIdentifier: item.linearIdentifier,
+      linearIdentifier: item.key,
       repository: repository ? `${repository.owner}/${repository.repo}` : null,
       reason: input.reason,
       triggers: input.triggers,

@@ -123,11 +123,11 @@ test("real LinearTaskAccess distinguishes revoked installation from unavailable 
   });
   const reads = createFakeLinearAccessReads({
     installation: scope,
-    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId }],
+    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId! }],
     teams: ["team"],
   });
   const lifecycle = createFakeLinearIssueLifecycle({
-    id: item.linearIssueId,
+    id: item.linearIssueId!,
     teamId: "team",
     assigneeId: "human",
     delegateId: "app",

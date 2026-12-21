@@ -136,7 +136,7 @@ export function* askWithLinkSteps(
         },
         ...rest,
       ),
-    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
+    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionId },
     kind: input.kind,
     head: input.head,
     link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
@@ -257,7 +257,7 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (input.eventKey && (item.sessionKey !== question.sessionId || item.state === "paused"))
+    if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
     if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
@@ -594,7 +594,7 @@ export async function guideLinkAsk(
         now,
       });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
-    if (item.sessionKey === question.sessionId)
+    if (item.sessionId === question.sessionId)
       yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     if (linkAsk.kind === "risk") {
       yield* postRiskActivitySteps(q, {

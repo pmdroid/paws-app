@@ -977,7 +977,7 @@ export async function probeRunnerOrchestration(
           await seed(db, (q) =>
             q.orm.insert(q.t.taskBlock).values({
               blockerLinearIssueId: "new-blocker",
-              blockedLinearIssueId: item.linearIssueId,
+              blockedLinearIssueId: item.linearIssueId!,
             }),
           );
           const before = (await getLinearSession(db, "session"))?.activeItemId;

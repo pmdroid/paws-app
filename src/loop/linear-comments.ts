@@ -355,7 +355,7 @@ export async function deliverLinearComments(
     return unknown ? "wait" : "done";
   }
   if (item.state === "awaiting_input") {
-    const question = await store.run((q) => findOpenQuestionSteps(q, item.sessionKey!));
+    const question = await store.run((q) => findOpenQuestionSteps(q, item.sessionId));
     if (question !== null) {
       await store.transaction((q) =>
         enqueueOutboxOnceSteps(q, {
@@ -426,8 +426,7 @@ export async function deliverLinearComments(
       caps,
     );
     const batch = ready.kept;
-    if (linearCommentSection(batch, latest.linearIdentifier) === null)
-      return ready.unknown ? "wait" : "done";
+    if (linearCommentSection(batch, latest.key) === null) return ready.unknown ? "wait" : "done";
     const jobKey = `linear-comment:${latest.id}:${batch[0]!.commentId}`;
     const restarted = yield* restartSteps(q, latest, {
       reason: "follow_up",
@@ -470,7 +469,7 @@ async function startConversation(
   now: number,
 ): Promise<void> {
   const batch = fitLinearComments(comments);
-  const section = linearCommentSection(batch, item.linearIdentifier);
+  const section = linearCommentSection(batch, item.key);
   const parts = section === null ? [] : [section];
   const sent: string[] = [];
   for (const turn of turns) {
@@ -591,7 +590,7 @@ function* linearCommentBriefSteps(
   const batch = fitLinearComments(
     (yield* currentSteps(q, item, yield* pendingLinearCommentsSteps(q, item.id), caps)).kept,
   );
-  const text = linearCommentSection(batch, item.linearIdentifier);
+  const text = linearCommentSection(batch, item.key);
   return text === null
     ? null
     : {

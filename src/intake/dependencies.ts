@@ -181,6 +181,8 @@ export function* canAdvanceItemSteps(q: Q, target: Target): Steps<boolean> {
 
 function unblocked({ itemId, inputs }: Target): boolean {
   const issueId = inputs?.items.get(itemId)?.issueId;
+  // An item with no Linear issue has no Linear blockers.
+  if (issueId === null) return true;
   return issueId !== undefined && inputs!.blocks.get(issueId)?.length === 0;
 }
 

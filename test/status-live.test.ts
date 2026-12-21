@@ -77,11 +77,11 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
     });
     await saveTaskBlocks(
       db,
-      [merging.linearIssueId],
+      [merging.linearIssueId!],
       [
         {
-          blockerLinearIssueId: waiting.linearIssueId,
-          blockedLinearIssueId: merging.linearIssueId,
+          blockerLinearIssueId: waiting.linearIssueId!,
+          blockedLinearIssueId: merging.linearIssueId!,
         },
       ],
     );

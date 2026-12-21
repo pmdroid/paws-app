@@ -64,7 +64,7 @@ function escape(name: string): string {
 
 export type ToolchainPullInput = {
   question: string;
-  item: { id: string; linearIdentifier: string };
+  item: { id: string; key: string };
   repository: RepositoryBinding | null;
   github: GitHubBinding | null;
   journal?: (line: string) => void;
@@ -90,7 +90,7 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
 
 async function openToolchainPull(
   question: ToolchainQuestion,
-  item: { linearIdentifier: string },
+  item: { key: string },
   repository: RepositoryBinding,
   github: GitHubBinding,
 ): Promise<string> {
@@ -186,7 +186,7 @@ async function openToolchainPull(
     owner,
     repo,
     title: TOOLCHAIN_TITLE,
-    description: `Adds the tools that runners asked for to ${question.file} for ${item.linearIdentifier}. Runners install tools only from main, so the item waits until a person merges this.`,
+    description: `Adds the tools that runners asked for to ${question.file} for ${item.key}. Runners install tools only from main, so the item waits until a person merges this.`,
     evidence: "",
     client: github.client,
     tokenProvider: provider,
