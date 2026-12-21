@@ -8,9 +8,6 @@ export const TWO_ROLE_REQUIREMENT =
 const GITHUB_REQUIREMENT =
   "Paws's GitHub App must be installed on the organization or account whose repositories it will work on. Installing it needs an owner of that organization; connecting it here needs only read access to those repositories.";
 
-const STANDALONE_REQUIREMENT =
-  "Paws's GitHub App must be installed on the GitHub organization or account whose repositories it will work on; installing it needs an owner of that organization. After setup, people you invite sign in with GitHub.";
-
 const STANDALONE_STEPS = [
   ["done", "Signed in with GitHub", "You are the first admin of this Paws workspace."],
   ["next", "Connect GitHub", GITHUB_REQUIREMENT],

@@ -802,10 +802,10 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           throw new Error("Workspace team access is unavailable.");
         if (signIn === "github") {
           // Without Linear the workspace has one team, and every connected repository is in it.
-          const workspaceId = access.principal.workspaceId;
-          const workspace = await options.store.run((q) => getWorkspaceSteps(q, workspaceId));
+          const standaloneId = access.principal.workspaceId;
+          const workspace = await options.store.run((q) => getWorkspaceSteps(q, standaloneId));
           if (workspace === null) throw new Error("Workspace no longer exists.");
-          return [{ id: standaloneTeamId(workspaceId), name: workspace.name, key: "" }];
+          return [{ id: standaloneTeamId(standaloneId), name: workspace.name, key: "" }];
         }
         if (!options.readTeams) throw new Error("Workspace team access is unavailable.");
         return options.readTeams(signal);
