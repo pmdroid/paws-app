@@ -1,0 +1,47 @@
+# Connect an MCP client
+
+Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Account › MCP connections.
+
+A connection sees only the work you can see, narrowed to the repositories you picked when you connected it. An admin's connection sees no more than the admin's own view.
+
+## Read tools
+
+Every connection can use these read-only tools:
+
+| Tool              | Answers                                                                     |
+| ----------------- | --------------------------------------------------------------------------- |
+| `list_work`       | Work you can see, with its state, proven execution and why it waits         |
+| `get_work`        | One work item: intake, engine state and version, attempt, head and Closeout |
+| `get_work_events` | A work item's state changes, restarts, questions and CI re-runs             |
+| `get_work_checks` | Closeout's checks for each attempt, and GitHub's required CI                |
+| `get_capacity`    | Runner slots, online runners and agent account limits, as totals            |
+
+## Pause, resume and stop
+
+`pause_work`, `resume_work` and `stop_work` ask Paws to change work you started. A connection gets them only when the client asks for the `paws:work:control` scope and you tick **Also let it ask to pause, resume and stop work I started** on the consent page. A connection you made read-only never gains them; connect again to allow them. A read-only connection that calls one gets HTTP 403 with `insufficient_scope`.
+
+They reach only work you started, in the connection's repositories. Work someone else started is `not_found`, also for an admin.
+
+Each call takes:
+
+- `work_id`: the work item's key, as `get_work` returns it.
+- `expected_version`: the `engine.version` that `get_work` returned.
+- `idempotency_key`: a key the client chooses. The same key returns the same receipt and acts once, so the client also reads a receipt's progress by calling again with its key.
+- `confirm` (`stop_work` only): must be `true`. Stop ends the work for good and may close its pull request. Without it the answer is `confirm_required` and nothing happens.
+
+Every call leaves a receipt with its status:
+
+- `requested`: the request waits for you to approve it in Paws.
+- `queued`: you approved it and the worker that owns the run applies it.
+- `applied`: the work paused, resumed or stopped.
+- `refused`: nothing changed. The reason says why: you refused it, or the work changed before you approved it (`expired`).
+
+The tools answer with an error instead of a receipt when the work is out of reach (`not_found`), when `expected_version` is older than the work's version (`version_conflict`), when the action doesn't fit the work's state, such as resuming running work (`not_available`), or when Paws can't change work right now (`unavailable`). When you approve, Paws checks the version, state and run again, and refuses the request if any of them changed.
+
+The dashboard API lists your requests at `GET /api/mcp-requests` and decides one with `POST /api/mcp-requests/approve` or `POST /api/mcp-requests/refuse` and a body of `{"id": "<receiptId>"}`. Only you can decide requests from your own connections.
+
+### Pre-approve an action
+
+You can pre-approve one action for one repository, so its requests apply without waiting. A pre-approval names an action (`pause`, `resume` or `stop`) and a repository you can see; there are no wildcards, and it covers only your own connections. List them with `GET /api/mcp-pre-approvals`, add one with `POST /api/mcp-pre-approvals` and a body of `{"action": "pause", "repository": "owner/name"}`, and remove one with `POST /api/mcp-pre-approvals/remove` and the same body.
+
+The MCP tools never offer resuming a usage pause early, clearing a stuck agent, taking over a run or retrying a delivery. Use the dashboard for those.
