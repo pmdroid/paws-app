@@ -8,7 +8,6 @@ export type SettingsStore = {
 };
 
 export const SETTINGS_SECTIONS = [
-  "github_access",
   "merge",
   "queue",
   "findings",
@@ -20,13 +19,18 @@ export const SETTINGS_SECTIONS = [
   "item_limits",
   "skills",
   "checkout",
-  "splits",
-  "planning",
   "experimental",
   "linear_session",
 ] as const;
 
-export const SAVED_SETTINGS_SECTIONS = [...SETTINGS_SECTIONS, "member_vm"];
+/** Saved sections with no settings behind them any more: the startup upgrade deletes them. */
+export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits", "planning", "github_access"];
+
+export const SAVED_SETTINGS_SECTIONS = [
+  ...SETTINGS_SECTIONS,
+  "member_vm",
+  ...RETIRED_SETTINGS_SECTIONS,
+];
 
 type SettingsSnapshot = {
   refresh(): Promise<void>;

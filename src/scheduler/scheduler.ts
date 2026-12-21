@@ -59,7 +59,6 @@ import {
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
   pinnedHoldsSteps,
-  runnerPlanningSessionsSteps,
   runnerSlotMoveSteps,
   saveRunnerSlotMoveSteps,
   type Db,
@@ -103,8 +102,6 @@ const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
 const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
-export const PLANNING_PLACES = 4;
-const PLANNING_OFFLINE = "Waiting for one of your runners to come online";
 const VM_STARTING = "Waiting for its issue VM to start.";
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 const OVERFLOW_JOURNAL_MS = 60_000;
@@ -171,11 +168,11 @@ const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "Linear changes are still syncing",
-  snapshot: "reading its dependencies from Linear",
+  reconciling: "issue changes are still syncing",
+  snapshot: "reading its dependencies",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
-  workspace: "no Linear workspace",
+  workspace: "its workspace is not ready",
   overlap: "waiting for other work that changes the same files to merge",
   paused: "new starts in its repository are paused",
 };
@@ -259,10 +256,10 @@ function* overlapGate(
     const hotPaths = hot.get(key);
     const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
-    const waiting = dependents(item.issueId);
+    const waiting = dependents(item.issueId ?? item.id);
     const sharedWith = (other: Item): string[] => {
       if (compare(other, item) >= 0 || !other.owner || !other.repo) return [];
-      if (waiting.has(other.issueId) || !mergesFirst(other, item)) return [];
+      if (waiting.has(other.issueId ?? other.id) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
       return mine.filter((path) => theirs.has(path));
@@ -529,6 +526,9 @@ function fairOrder(
 function* depths(q: Q, items: Item[]): Steps<Map<string, number>> {
   const ids = new Map<string, string>();
   for (const item of items) {
+    // A work item's own edges use its id; an item with a Linear issue also answers to that issue.
+    ids.set(item.id, item.id);
+    if (item.issueId === null) continue;
     if (isTerminalWorkItemState(item.state) && ids.has(item.issueId)) continue;
     ids.set(item.issueId, item.id);
   }
@@ -589,7 +589,7 @@ function* reportDependencyCycles(
     if (!item.absent)
       delegations.set(item.delegationId, [...(delegations.get(item.delegationId) ?? []), item]);
   for (const [delegationId, members] of delegations) {
-    const issueIds = members.map((member) => member.issueId);
+    const issueIds = members.flatMap((member) => (member.issueId === null ? [] : [member.issueId]));
     const blocks = inputs?.blocks;
     if (
       !(blocks && issueIds.every((id) => blocks.has(id))
@@ -935,7 +935,6 @@ async function admit(
           .filter(
             (pin) =>
               byId.has(pin.itemId) &&
-              !byId.get(pin.itemId)!.planning &&
               !skipped.has(pin.itemId) &&
               pin.runnerIds.some((id) => slots.open.has(id)),
           )
@@ -1002,7 +1001,6 @@ async function admit(
     const reserved = items.filter(
       (item) =>
         !item.placed &&
-        !item.planning &&
         !skipped.has(item.id) &&
         (item.placing ||
           (item.state === "queued" && held.some((entry) => entry.itemId === item.id))),
@@ -1014,7 +1012,6 @@ async function admit(
     for (const item of items)
       if (
         !item.placed &&
-        !item.planning &&
         !skipped.has(item.id) &&
         (item.placing ||
           (item.state === "queued" && held.some((entry) => entry.itemId === item.id)))
@@ -1079,22 +1076,6 @@ async function admit(
       const minutes = Math.floor((now - hold.since) / 60_000);
       tentative.set(item.id, { previous, from, minutes, stored });
     }
-    const planningUsed = yield* runnerPlanningSessionsSteps(q, now);
-    const planningWaits = new Map<string, string>();
-    function* planningRunner(itemId: string): Steps<string | null | undefined> {
-      if (!options.itemRunners) return undefined;
-      const verdicts = yield* verdictsFor(itemId);
-      const open = verdicts?.runners.filter((runner) => runner.rejection === null) ?? [];
-      const runner = open.find((entry) => (planningUsed.get(entry.id) ?? 0) < PLANNING_PLACES);
-      if (runner) return runner.id;
-      const offline = verdicts?.runners.every((entry) =>
-        ["offline", "not_yours"].includes(entry.code ?? ""),
-      );
-      const names = open.map((entry) => entry.name).join(", ");
-      if (open.length) planningWaits.set(itemId, `Waiting for a free planning place on ${names}`);
-      else if (offline !== false) planningWaits.set(itemId, PLANNING_OFFLINE);
-      return null;
-    }
     const cap = options.ownerCap ?? null;
     const ownerReadiness = new Map<string, boolean | "no-agent-account" | null>();
     if (options.ownerHasRunner)
@@ -1152,7 +1133,7 @@ async function admit(
     const released: { vmId: string; itemId: string }[] = [];
     function* releaseUnusedVm(item: Item): Steps<string | null> {
       if (releasedSlots.has(item.id)) return releasedSlots.get(item.id)!;
-      if (item.state !== "queued" || item.planning || !slots || !options.itemRunners) return null;
+      if (item.state !== "queued" || !slots || !options.itemRunners) return null;
       if (free <= 0 || overlaps.has(item.id) || ![...slots.open.values()].some((n) => n > 0))
         return null;
       if (held.some((entry) => byId.get(entry.itemId)?.issueId === item.issueId)) return null;
@@ -1240,7 +1221,6 @@ async function admit(
     const setup = new Set<string>();
     for (const { item, capped } of order) {
       const readiness = ownerReadiness.get(item.id);
-      if (item.planning && readiness !== "no-agent-account") continue;
       const verdict = readiness === true ? null : yield* verdictsFor(item.id);
       if (!capped && verdict?.issueVmsOff && verdict.noOwnRunner) continue;
       const reportRunner =
@@ -1282,7 +1262,7 @@ async function admit(
       const releasedTo = yield* releaseUnusedVm(item);
       // The owner's runners come first; a new issue VM is only for overflow or no runner at all,
       // never when the item is pinned to a busy runner or blocked by account/policy refusals.
-      let vm = item.planning ? null : yield* liveVmFor(item.id);
+      let vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
         vmWaits.set(item.id, vm.wait);
         outcomes.set(item.id, "slot");
@@ -1296,17 +1276,12 @@ async function admit(
         outcomes.set(item.id, "slot");
         continue;
       }
-      const availability: RunnerAvailability | null =
-        vm || item.planning
-          ? null
-          : releasedTo
-            ? { kind: "runner", runnerId: releasedTo }
-            : yield* runnerAvailability(item.id);
-      const ownerRunner = item.planning
-        ? yield* planningRunner(item.id)
-        : availability?.kind === "runner"
-          ? availability.runnerId
-          : null;
+      const availability: RunnerAvailability | null = vm
+        ? null
+        : releasedTo
+          ? { kind: "runner", runnerId: releasedTo }
+          : yield* runnerAvailability(item.id);
+      const ownerRunner = availability?.kind === "runner" ? availability.runnerId : null;
       const canOverflowToVm =
         !vm &&
         availability !== null &&
@@ -1347,14 +1322,12 @@ async function admit(
       const prepare = vm !== null && "prepare" in vm;
       const runnerId = vm && "runnerId" in vm ? vm.runnerId : prepare ? null : ownerRunner;
       const reused = runnerId && !vm ? credit(item.id, runnerId) : 0;
-      if (!vm && !item.planning && free + reused <= 0) {
+      if (!vm && free + reused <= 0) {
         outcomes.set(item.id, "slot");
         continue;
       }
       overlaps.delete(item.id);
       if (vm && "runnerId" in vm) choices.set(item.id, vm.runnerId);
-      else if (item.planning && ownerRunner)
-        planningUsed.set(ownerRunner, (planningUsed.get(ownerRunner) ?? 0) + 1);
       else if (!prepare && !(yield* takeSlot(item.id))) {
         outcomes.set(item.id, "slot");
         continue;
@@ -1387,7 +1360,7 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!item.planning && (!vm || (runnerId && slots?.open.has(runnerId)))) free -= 1 - reused;
+      if (!vm || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
     }
     for (const [itemId, { previous, from, minutes, stored }] of tentative) {
       const to = choices.get(itemId);
@@ -1437,7 +1410,7 @@ async function admit(
     );
     const noOverflow = new Map<string, string>();
     for (const item of options.issueVm ? candidates : []) {
-      if (admitted.includes(item.id) || overflowTried.has(item.id) || item.planning) continue;
+      if (admitted.includes(item.id) || overflowTried.has(item.id)) continue;
       if (vmWaits.has(item.id) || overlaps.has(item.id) || vms.get(item.id)) continue;
       if (order.find((entry) => entry.item.id === item.id)?.capped) continue;
       const outcome = yield* outcomeFor(item.id);
@@ -1463,8 +1436,6 @@ async function admit(
     const runnerReminders = new Map<string, string>();
     const missingVerdicts = new Map<string, RunnerVerdictsMissing>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
-      const planning = planningWaits.get(itemId);
-      if (planning) return planning;
       if ((yield* openRunner(itemId)) !== null) return null;
       const outcome = yield* outcomeFor(itemId);
       let verdicts = runnerVerdictsOnly(outcome);
@@ -1577,9 +1548,7 @@ async function admit(
         reason: "slot",
         blockers: [
           names.length
-            ? byId.get(row.itemId)!.planning
-              ? `Waiting for a free planning place on ${names.join(", ")}`
-              : `waiting for a free slot on ${names.join(", ")}`
+            ? `waiting for a free slot on ${names.join(", ")}`
             : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
         ],
       });

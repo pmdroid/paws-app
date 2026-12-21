@@ -1,0 +1,122 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a blocked Closeout and spent review rounds announce one waiting event that names the item 1`] = `
+{
+  "data": {
+    "answer_url": "https://paws.example.com/dashboard/questions/q1",
+    "issue_id": "22222222-2222-4222-8222-000000000001",
+    "issue_key": "EX-1",
+    "item_id": "i1",
+    "item_key": "EX-1",
+    "item_url": "https://paws.example.com/dashboard/issues/i1",
+    "question_id": "q1",
+    "url": "https://linear.app/issue/EX-1",
+  },
+  "type": "question.opened",
+}
+`;
+
+exports[`events for work from a Linear issue keep every field name and value 1`] = `
+[
+  {
+    "data": {
+      "issue_id": "22222222-2222-4222-8222-000000000007",
+      "issue_key": "EX-7",
+      "item_id": "i7",
+      "item_key": "EX-7",
+      "item_url": "https://paws.example.com/dashboard/issues/i7",
+      "url": "https://linear.app/issue/EX-7",
+    },
+    "occurred_at": "1970-01-01T00:00:00.011Z",
+    "project_id": "33333333-3333-4333-8333-333333333333",
+    "type": "item.cancelled",
+  },
+  {
+    "data": {
+      "issue_id": "22222222-2222-4222-8222-000000000006",
+      "issue_key": "EX-6",
+      "item_id": "i6",
+      "item_key": "EX-6",
+      "item_url": "https://paws.example.com/dashboard/issues/i6",
+      "reason": "run_failed",
+      "url": "https://linear.app/issue/EX-6",
+    },
+    "occurred_at": "1970-01-01T00:00:00.010Z",
+    "project_id": null,
+    "type": "item.failed",
+  },
+  {
+    "data": {
+      "issue_id": "22222222-2222-4222-8222-000000000005",
+      "issue_key": "EX-5",
+      "item_id": "i5",
+      "item_key": "EX-5",
+      "item_url": "https://paws.example.com/dashboard/issues/i5",
+      "merge_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "pull_number": 7,
+      "url": "https://github.com/example/demo/pull/7",
+    },
+    "occurred_at": "1970-01-01T00:00:00.012Z",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "type": "pull_request.merged",
+  },
+  {
+    "data": {
+      "issue_id": "22222222-2222-4222-8222-000000000003",
+      "issue_key": "EX-3",
+      "item_id": "i3",
+      "item_key": "EX-3",
+      "item_url": "https://paws.example.com/dashboard/issues/i3",
+      "pull_number": 9,
+      "url": "https://github.com/example/demo/pull/9",
+    },
+    "occurred_at": "1970-01-01T00:00:00.013Z",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "type": "pull_request.opened",
+  },
+  {
+    "data": {
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "issue_id": "22222222-2222-4222-8222-000000000004",
+      "issue_key": "EX-4",
+      "item_id": "i4",
+      "item_key": "EX-4",
+      "item_url": "https://paws.example.com/dashboard/issues/i4",
+      "pull_number": 11,
+      "url": "https://github.com/example/demo/pull/11",
+    },
+    "occurred_at": "1970-01-01T00:00:00.004Z",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "type": "pull_request.ready",
+  },
+  {
+    "data": {
+      "issue_id": "22222222-2222-4222-8222-000000000002",
+      "issue_key": "EX-2",
+      "item_id": "i2",
+      "item_key": "EX-2",
+      "item_url": "https://paws.example.com/dashboard/issues/i2",
+      "question_id": "q2",
+      "url": "https://linear.app/issue/EX-2",
+    },
+    "occurred_at": "1970-01-01T00:00:00.014Z",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "type": "question.answered",
+  },
+  {
+    "data": {
+      "answer_url": "https://paws.example.com/dashboard/questions/q1",
+      "issue_id": "22222222-2222-4222-8222-000000000001",
+      "issue_key": "EX-1",
+      "item_id": "i1",
+      "item_key": "EX-1",
+      "item_url": "https://paws.example.com/dashboard/issues/i1",
+      "question_id": "q1",
+      "url": "https://linear.app/issue/EX-1",
+    },
+    "occurred_at": "1970-01-01T00:00:00.003Z",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "type": "question.opened",
+  },
+]
+`;

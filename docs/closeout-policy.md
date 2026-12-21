@@ -119,7 +119,7 @@ You can add settings for agent profiles, VM requirements, Rulecheck mode and ret
 ```yaml
 version: 1
 agents:
-  implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
+  implementer: { agent: codex, model: gpt-6.2-sol, effort: high }
   reviewer: { agent: claude, model: opus }
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
@@ -149,20 +149,20 @@ Unknown keys, out-of-range values, invalid package names and malformed YAML inva
 
 Every key in `limits` is optional and accepts a whole number, except `item_spend_usd`, which accepts any number of US dollars.
 
-| Key                      | Range    | When omitted                                                                                                                                                                    |
-| ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci_fix_attempts`        | 1–10     | Uses workspace `[merge] ci_fix_attempts` when set. Otherwise uses the Closeout fix-round budget, which defaults to 3.                                                           |
-| `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                               |
-| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                           |
-| `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                      |
-| `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                                          |
-| `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                                           |
-| `item_spend_usd`         | 0–10,000 | With the Item spend budget switch on, asks before the next agent turn once an item spent the [workspace default](configuration.md#item-limits), $60 unless set. 0 turns it off. |
-| `item_turns`             | 0–1,000  | With the Agent turn limit switch on, asks before an item's next agent turn once it had the [workspace default](configuration.md#item-limits), 15 unless set. 0 turns it off.    |
+| Key                      | Range    | When omitted                                                                                                                                                                                                                                           |
+| ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ci_fix_attempts`        | 1–10     | Uses [`PAWS_DEFAULT_CI_FIX_ATTEMPTS`](configuration.md#deployment-defaults), which defaults to 3.                                                                                                                                                      |
+| `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                                                                                                      |
+| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                                                                                                  |
+| `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                                                                                             |
+| `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                                                                                                                 |
+| `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                                                                                                                  |
+| `item_spend_usd`         | 0–10,000 | Uses the [workspace limit](configuration.md#item-limits). When the workspace has that limit, this value replaces it: Paws asks before the next agent turn once an item spent this much, and 0 turns it off. Without a workspace limit it does nothing. |
+| `item_turns`             | 0–1,000  | Uses the [workspace limit](configuration.md#item-limits). When the workspace has that limit, this value replaces it: Paws asks before an item's next agent turn once it had this many, and 0 turns it off. Without a workspace limit it does nothing.  |
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
+Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
 
 Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. Each rule has a `name` (lowercase letters, digits and dashes), a workspace `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 
@@ -189,6 +189,8 @@ merge:
   ignore_comment_bots: ["codecov[bot]"]
   ignore_comment_markers: ["<!-- deploy preview -->"]
   suggested_findings: next_turn
+  comment_quiet_seconds: 60
+  comment_max_wait_seconds: 300
 ```
 
 - `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
@@ -198,7 +200,26 @@ merge:
 - `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
+- `comment_quiet_seconds` is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. Defaults to 60.
+- `comment_max_wait_seconds` sends them anyway this long after the first one, even while comments keep coming. Defaults to 300, and a value below `comment_quiet_seconds` waits the quiet time. Both are whole seconds from 0 to 3600 and apply to the next comment.
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
-For the implementer, a matching route comes first. Repository profiles take precedence over Linear presets, service environment defaults and built-in defaults, in that order. Presets cover the implementer and reviewer only. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.
+The optional `splits` section decides whether an agent may propose splitting a too-big issue into sub-issues. Paws files the sub-issues as Linear children that block the issue and delegates them.
+
+```yaml
+splits:
+  enabled: true
+  max_sub_issues: 2
+  approvals_before_auto: 2
+```
+
+- `enabled` lets agents propose a split. Defaults to `true`. A sub-issue is never split again.
+- `max_sub_issues` is the most sub-issues in one split, from 1 to 5. Defaults to 2.
+- `approvals_before_auto` is how many splits a person must approve in the workspace before splits run without approval, from 0 to 10. Defaults to 2. At 0, splits run without approval as soon as they are on.
+
+An invalid value in `splits` invalidates the whole file, like `merge`.
+
+Once a split is filed, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges.
+
+For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

@@ -1,11 +1,9 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { DeploymentDefaults, EnvSource, PawsEnv } from "./env";
 export {
-  agentReadAllowed,
   configSettingsSections,
   SETTINGS_CONVERSION,
   emptyConfigFile,
-  githubMirrorsOn,
   isImplementer,
   loadSettings,
   parseConfigToml,
@@ -13,7 +11,6 @@ export {
   saveSettingsSections,
   configFromSections,
   writeFindingsGroupingTime,
-  updateMemberVmProvidersOff,
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
@@ -28,20 +25,7 @@ export {
   useSettingsStore,
 } from "./settings-store";
 export type { SettingSections, SettingsStore } from "./settings-store";
-export {
-  activeGitHubMirrors,
-  parseGitHubAccessSettings,
-  useActiveGitHubMirrors,
-  readGitHubAccessSettings,
-  writeGitHubAccess,
-} from "./github-access";
-export {
-  checkMemberVmSize,
-  MEMBER_VM_PROVIDERS,
-  memberVmProvider,
-  memberVmSection,
-  parseMemberVmSettings,
-} from "./member-vm";
+export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { readMemberVmSizes } from "./member-vm-env";
 export {
@@ -51,10 +35,6 @@ export {
   writeIssueVmSettings,
 } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
-export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";
-export type { SplitSettings } from "./splits";
-export { parsePlanningSettings, planningSettings, writePlanningSettings } from "./planning";
-export type { PlanningSettings } from "./planning";
 export {
   experimentalSettings,
   storedExperimental,
@@ -64,7 +44,9 @@ export {
 export type { ExperimentalSettings } from "./experimental";
 export {
   isLinearSessionDetail,
+  linearQuestionMirror,
   linearSessionDetail,
+  writeLinearQuestionMirror,
   writeLinearSessionDetail,
 } from "./linear-session";
 export type { LinearSessionDetail } from "./linear-session";
@@ -78,6 +60,7 @@ export {
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
+  signInModeOf,
   startupSettings,
 } from "./runtime";
 export type { PawsRole, RuntimeConfig } from "./runtime";
@@ -105,16 +88,16 @@ export {
   BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
   modelMatches,
-  workspaceProfileAllowed,
   readAgentSettings,
   ignoredAgentDefaults,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
+  withoutFast,
   profileSchema,
   versionedModel,
   writeAgentSettings,
 } from "./agents";
-export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";
+export type { AgentProfile, AgentProfiles, AgentSettings } from "./agents";
 
 export {
   DEFAULT_CI_FIX_ATTEMPTS,
@@ -122,31 +105,22 @@ export {
   DEFAULT_CONFLICT_PRONE_DAYS,
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
-  DEFAULT_COMMENT_WAIT,
   DEFAULT_MERGE_CHOICE,
+  REVIEW_WAIT_MAX_SECONDS,
   MAIN_MOVED,
   MAX_CI_FIX_ATTEMPTS,
   MAX_MERGE_PARALLEL,
-  MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
-  parseCiFixAttempts,
-  parseCommentWait,
   parseMergePolicy,
-  parseMergeLanes,
   mergeLaneKey,
   readMergeSettings,
   storedMerge,
   writeMergePolicy,
 } from "./merge";
 export type {
-  CommentWait,
-  CommentWaitInput,
   MainMoved,
   MergeChoice,
-  MergeLane,
-  MergeLaneSplit,
-  MergeNoProject,
   MergeOrder,
   MergePolicy,
   MergeSettings,
@@ -160,9 +134,10 @@ export {
   resolveTimeLimits,
   writeTimeLimits,
 } from "./time-limits";
-export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
+export type { StoredTimeLimits, TimeLimitSettings } from "./time-limits";
 export {
   effectiveItemLimits,
+  itemLimitsOn,
   parseItemLimitSettings,
   readItemLimitSettings,
   writeItemLimits,

@@ -1,7 +1,6 @@
 export const routes: readonly string[] = `
 /api/settings/agent-updates
 /api/settings/agents
-/api/settings/alerts
 /api/settings/brief
 /api/settings/brief/preview
 /api/settings/closeout-summary
@@ -12,8 +11,12 @@ export const routes: readonly string[] = `
 /api/settings/doctor
 /api/settings/experimental
 /api/settings/findings
-/api/settings/github-access
 /api/settings/hooks
+/api/settings/issue-sources
+/api/settings/issue-sources/:source/callback
+/api/settings/issue-sources/:source/connect
+/api/settings/issue-sources/:source/disconnect
+/api/settings/issue-sources/:source/settings
 /api/settings/issue-vm
 /api/settings/issue-vm/debug
 /api/settings/issue-vm/grants
@@ -23,21 +26,16 @@ export const routes: readonly string[] = `
 /api/settings/item-limits
 /api/settings/linear-client
 /api/settings/linear-client/webhook-secret
+/api/settings/linear-path
 /api/settings/linear-session
 /api/settings/merging
 /api/settings/model-prices
-/api/settings/planning
 /api/settings/probes/collect
 /api/settings/runner-packages
 /api/settings/runner-prices
 /api/settings/runner-vm-keys
 /api/settings/skills
-/api/settings/splits
 /api/settings/storage
-/api/settings/storage-cleanup
-/api/settings/storage-cleanup/history
-/api/settings/storage-cleanup/preview
-/api/settings/storage-cleanup/run
 /api/settings/storage-usage
 /api/settings/storage-usage/refresh
 /api/settings/storage/check
@@ -50,6 +48,7 @@ export const routes: readonly string[] = `
 /api/settings/webhooks
 /api/settings/webhooks/:id
 /api/settings/webhooks/:id/:action
+/api/settings/webhooks/setup
 `
   .trim()
   .split("\n");

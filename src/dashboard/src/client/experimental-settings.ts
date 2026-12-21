@@ -5,14 +5,10 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Flags = {
-  planningSessions: boolean;
   prLabelTool: boolean;
   linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
-  itemSpendBudget?: boolean;
-  agentTurnLimit?: boolean;
   pluginSystem?: boolean;
-  moveStoredSessions: boolean;
 };
 type Note = { text: string; failed: boolean };
 type Switch = {
@@ -56,30 +52,16 @@ export function createExperimentalSettings() {
     journalCaught(error, `experimental-settings.${key}`, null);
     note = { text: error instanceof Error ? error.message : "Try again.", failed: true };
   };
-  const flag =
-    (key: Exclude<keyof Flags, "planningSessions">, label: string) => async (on: boolean) => {
-      flags = {
-        ...flags!,
-        ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
-      };
-      return `${label} setting saved.`;
+  const flag = (key: keyof Flags, label: string) => async (on: boolean) => {
+    flags = {
+      ...flags!,
+      ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
     };
+    return `${label} setting saved.`;
+  };
   const switches = (): Switch[] => [
     ...(flags
       ? [
-          {
-            id: "planning-sessions",
-            label: "Planning sessions",
-            hint: "Delegate an idea or a rough request to Paws, for example from Workbench, and it starts a planning session.",
-            on: flags.planningSessions,
-            save: async (on: boolean) => {
-              const saved = await request<{ enabled: boolean }>(engine!, "/api/settings/planning", {
-                enabled: on,
-              });
-              flags = { ...flags!, planningSessions: saved.enabled };
-              return "Planning sessions setting saved.";
-            },
-          },
           {
             id: "pr-label-tool",
             label: "Pull request label tool",
@@ -102,32 +84,11 @@ export function createExperimentalSettings() {
             save: flag("pullRequestArtifacts", "Pull request artifacts"),
           },
           {
-            id: "item-spend-budget",
-            label: "Item spend budget",
-            hint: "Stops an item at the dollar budget set by <code>limits.item_spend_usd</code> in paws.yaml and asks in Linear whether to keep going or stop. With this off, the budget is never enforced.",
-            on: flags.itemSpendBudget === true,
-            save: flag("itemSpendBudget", "Item spend budget"),
-          },
-          {
-            id: "agent-turn-limit",
-            label: "Agent turn limit",
-            hint: "Asks before an item passes the turn count set by <code>limits.item_turns</code> in paws.yaml. With this off, the limit is never enforced.",
-            on: flags.agentTurnLimit === true,
-            save: flag("agentTurnLimit", "Agent turn limit"),
-          },
-          {
             id: "plugin-system",
             label: "Plugin system",
             hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
             on: flags.pluginSystem === true,
             save: flag("pluginSystem", "Plugin system"),
-          },
-          {
-            id: "move-stored-sessions",
-            label: "Move waiting work to a free runner",
-            hint: "When an item's runner is busy and its agent session is saved, move it to a free runner at once and restore the session there. The session shows whether the restore worked.",
-            on: flags.moveStoredSessions,
-            save: flag("moveStoredSessions", "Move waiting work to a free runner"),
           },
         ]
       : []),

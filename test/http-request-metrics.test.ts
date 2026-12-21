@@ -9,7 +9,6 @@ type Recorded = { name: string; labels: MetricLabels; value: number };
 const CATCH_ALLS = [
   "/api/*",
   "/api/settings/*",
-  "/api/retros/*",
   "/api/improvements/*",
   "/api/notebooks/*",
   "/webhooks/*",

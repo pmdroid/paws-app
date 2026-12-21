@@ -1,4 +1,4 @@
-import { splitSettings, type SplitSettings } from "../config";
+import type { SplitSettings } from "../repository-config";
 import {
   checkSubIssueSections,
   renderSubIssue,
@@ -16,7 +16,6 @@ import {
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
   markRunSteps,
-  readSettingSectionsSteps,
   splitPartOfIssueSteps,
   unfiledAutoSplitSteps,
   type Db,
@@ -100,18 +99,16 @@ function definition(settings: SplitSettings) {
   };
 }
 
-function* settingsSteps(q: Q): Steps<SplitSettings> {
-  return splitSettings((yield* readSettingSectionsSteps(q, ["splits"]))["splits"]);
-}
-
 export async function isSubIssue(
   store: Db,
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
 ): Promise<boolean> {
-  if (await store.run((q) => splitPartOfIssueSteps(q, item.linearIssueId))) return true;
+  const issueId = item.linearIssueId;
+  if (issueId === null) return false;
+  if (await store.run((q) => splitPartOfIssueSteps(q, issueId))) return true;
   if (!tracker?.readBriefIssue) return false;
-  return tracker.readBriefIssue(item.linearIdentifier).then(
+  return tracker.readBriefIssue(item.key).then(
     (read) => read?.parent != null,
     () => true,
   );
@@ -121,8 +118,9 @@ export async function splitLimit(
   store: Db,
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
+  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
+  settings: SplitSettings,
 ): Promise<number> {
-  const settings = await store.run(settingsSteps);
   return tracker?.createSubIssues && settings.enabled && !(await isSubIssue(store, tracker, item))
     ? settings.maxSubIssues
     : 0;
@@ -172,15 +170,18 @@ export type SplitToolsInput = {
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
+  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
+  settings: SplitSettings;
   now: () => number;
   onProposed: (runId: string) => void;
 };
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
-  const { store, tracker, item, runId } = input;
+  const { store, tracker, item, runId, settings } = input;
   const sessionId = item.sessionKey;
-  if (!tracker?.createSubIssues || sessionId === null) return undefined;
-  const settings = await store.run(settingsSteps);
+  const parentIssueId = item.linearIssueId;
+  // A split files Linear sub-issues, so only an item from a Linear issue can split.
+  if (!tracker?.createSubIssues || sessionId === null || parentIssueId === null) return undefined;
   if (!settings.enabled) return undefined;
   let proposed = false;
   const propose = async (args: Record<string, unknown>): Promise<string> => {
@@ -193,16 +194,15 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       if (current?.state !== "running" || current.currentRunId !== runId)
         throw new Error("This turn is no longer current.");
       const workspaceId = (yield* delegatorSteps(q, current))?.workspaceId ?? null;
-      const fresh = yield* settingsSteps(q);
       const automatic =
-        (yield* approvedSplitCountSteps(q, workspaceId)) >= fresh.approvalsBeforeAuto;
+        (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic
         ? null
         : yield* askSteps(
             q,
             { itemId: item.id, runId, sessionId, version: current.version },
             "split",
-            splitQuestionBody(current.linearIdentifier, drafts),
+            splitQuestionBody(current.key, drafts),
             {
               options: [splitApprove(drafts.length), SPLIT_REJECT],
               reason: "split",
@@ -213,8 +213,8 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
         id: ulid(input.now()),
         itemId: item.id,
         workspaceId,
-        parentIssueId: current.linearIssueId,
-        parentIdentifier: current.linearIdentifier,
+        parentIssueId,
+        parentIdentifier: current.key,
         repository: input.repository,
         drafts,
         questionId: asked?.question.id ?? null,

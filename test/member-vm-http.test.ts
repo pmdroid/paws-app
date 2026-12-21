@@ -147,10 +147,12 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
   const http = createMemberVmHttp({
     store: db,
     available: () => available,
-    provider: async () => (await chooseVmProvider(provider, source)).provider,
+    provider: async () => provider ?? (await chooseVmProvider(source)).provider,
     usable: (id) => usableVmProvider(id, source),
     creationProvider: async () => {
-      const selected = await chooseVmProvider(provider, source);
+      const selected = provider
+        ? { provider, usability: await usableVmProvider(provider, source) }
+        : await chooseVmProvider(source);
       if (!pluginEnabled || !selected.usability.usable) return null;
       return { id: selected.provider, label: selected.provider === "boat" ? "Boat" : "exe.dev" };
     },
@@ -179,7 +181,7 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
   const create = async (who: WorkspacePrincipal, extra: Record<string, unknown> = {}) => {
     const answer = await call(admin, "POST", "/api/runners/vm", {
       memberUserId: who.userId,
-      provider: (await chooseVmProvider(provider, source)).provider,
+      provider: provider ?? (await chooseVmProvider(source)).provider,
       ...extra,
     });
     const row = await findMemberVm(db, who);
@@ -683,7 +685,7 @@ describe("member VM routes", () => {
   });
 });
 
-describe("member VM provider choice without vm_sizes.provider", () => {
+describe("member VM provider choice", () => {
   test("exe.dev turned off and boat working: Create VM goes to boat", async () => {
     const f = await fixture({ choose: true });
     f.setOff(["exe-dev"]);
@@ -698,19 +700,6 @@ describe("member VM provider choice without vm_sizes.provider", () => {
     await f.check("boat", "working");
     expect((await f.create(f.member)).status).toBe(200);
     expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
-  });
-
-  test("a set provider wins over the first usable one, and is refused when off", async () => {
-    const f = await fixture({ choose: true });
-    f.setProvider("exe-dev");
-    f.setOff(["exe-dev"]);
-    expect(await f.create(f.member)).toMatchObject({
-      status: 409,
-      body: { error: "exe.dev is turned off on Settings › Runner VMs." },
-    });
-    f.setOff([]);
-    expect((await f.create(f.member)).status).toBe(200);
-    expect((await findMemberVm(f.db, f.member))!.provider).toBe("exe-dev");
   });
 
   test("no usable provider answers 409 with the first provider's reason", async () => {

@@ -98,7 +98,7 @@ export default {
         appLogin: () => null,
         ignoredComments: () => ({ bots: [], markers: [] }),
         repositoryPermission: async () => "write",
-        commentWait: () => ({ quietMs: 0, maxMs: 0 }),
+        commentWait: async () => ({ quietMs: 0, maxMs: 0 }),
       },
     );
     await proof.waitFor("the changes-requested handoff launches", () => proof.launches.length >= 2);

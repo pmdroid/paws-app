@@ -1,27 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Window } from "happy-dom";
-import {
-  createRetro,
-  insertQueuedItem,
-  listImprovementDeliveries,
-  retroArtifact,
-  type Db,
-} from "../src/db";
+import { insertQueuedItem, listImprovementDeliveries, type Db } from "../src/db";
 import {
   deliverImprovements,
   syncImprovementOutcomes,
   type StartIssueSession,
 } from "../src/improvements";
 import { createFakeImprovementLinear } from "../src/linear";
-import { createRetroReviewHttp } from "../src/retros";
 import {
   parseAttention,
   parseFollowThrough,
   parseImprovementDetail,
   parseImprovementList,
-  parseRetroHistory,
-  parseRetroReport,
 } from "../src/dashboard/src/improvements";
 type Node = {
   value: string;
@@ -50,17 +41,12 @@ import {
   ALL,
   END,
   ONLY_A,
-  START,
-  accept,
   insertMergeFact,
   insertPullRequest,
   recordSecondRetroItem,
   updateWorkItem,
   worldPg,
-  type Json,
 } from "./improvement-fixtures";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { settleReactWork } from "../src/dashboard/src/client/settle-react";
 import { requestTracker } from "./wait-for";
 
@@ -116,27 +102,6 @@ function setMemberActive(db: Db, userId: string, active: boolean) {
 }
 
 const MERGE = "c0ffee1234567890c0ffee1234567890c0ffee12";
-const SCHEDULE = {
-  saved: true,
-  settingsRevision: 1,
-  schedule: { weekday: "monday", time: "09:00", timeZone: "UTC" },
-  state: "ready",
-  reason: null,
-  nextRun: { at: END + 7 * 86_400_000, due: false },
-  retry: null,
-  blocked: null,
-  lastSuccess: {
-    retroId: "r1",
-    cutoff: END,
-    windowStart: END - 7 * 86_400_000,
-    publishedAt: END,
-    empty: false,
-  },
-  current: null,
-  canEdit: false,
-  canRun: true,
-};
-
 let network = requestTracker(30);
 
 const settle = () => network.idle();
@@ -151,7 +116,6 @@ async function harness() {
   const w = await worldPg({ linear, startSession, dashboardUrl: "https://paws.test/" });
   stores.push(w.close);
   const second = await recordSecondRetroItem(w.db);
-  const retros = createRetroReviewHttp({ store: w.db, artifacts: w.artifacts, now: w.now });
   const seen: { method: string; path: string }[] = [];
   const holds: { path: string; release: () => void }[] = [];
   let hold: RegExp | null = null;
@@ -172,25 +136,17 @@ async function harness() {
     });
     const canned = answers.get(target.pathname);
     if (canned) return canned();
-    if (target.pathname === "/api/retros/schedule") return Response.json(SCHEDULE);
-    if (target.pathname === "/api/retros/runs")
-      return Response.json({ retroId: "r2", created: true, status: SCHEDULE }, { status: 202 });
     if (target.pathname === "/api/finding-groups")
       return Response.json({ groups: [], lastRun: null, canRun: false, enabled: true });
     const sessions = who === "admin" ? ALL : ONLY_A;
-    const handled = target.pathname.startsWith("/api/retros/")
-      ? await retros(request, w.people[who]!, sessions)
-      : await w.improvements(request, w.people[who]!, sessions);
+    const handled = await w.improvements(request, w.people[who]!, sessions);
     return handled ?? Response.json({ error: "Not found." }, { status: 404 });
   };
   let tick = () => {};
   let search = "";
-  const downloads: { name: string; text: string }[] = [];
   const counts: number[] = [];
-  const went: Route[] = [];
   const page = createImprovements({
     counted: (total: number) => counts.push(total),
-    go: (route: Route) => went.push(route),
     fetch: serve as typeof fetch,
     poll: (next: () => void) => {
       tick = next;
@@ -205,9 +161,6 @@ async function harness() {
     location: () => ({ pathname: "/dashboard/improvements", search }),
     replaceSearch: (next: string) => {
       search = next;
-    },
-    save: (blob: Blob, name: string) => {
-      void blob.text().then((text) => downloads.push({ name, text }));
     },
   });
   const root = window.document.createElement("div");
@@ -257,9 +210,7 @@ async function harness() {
     root,
     page,
     requests: seen,
-    saved: downloads,
     counts,
-    went,
     answers,
     holds,
     holdOn(pattern: RegExp | null) {
@@ -284,28 +235,29 @@ async function harness() {
 }
 
 describe("improvement routes", () => {
-  test("review, item, report, history and settings paths round-trip", () => {
-    for (const path of [
-      "/improvements",
-      "/improvements/01JIMPROVEMENT",
-      "/improvements/reports/r1",
-      "/improvements/history",
-      "/improvements/settings",
-    ])
+  test("review and item paths round-trip", () => {
+    for (const path of ["/improvements", "/improvements/01JIMPROVEMENT"])
       expect(routePath(matchRoute(path)!)).toBe(path);
     expect(matchRoute("/improvements/reports")).toBeNull();
     expect(matchRoute("/improvements/a/b")).toBeNull();
   });
 
-  test("old retro links land on the inbox and the report", () => {
-    expect(retroRedirect("/retros")).toBe("/improvements?source=weekly");
-    expect(retroRedirect("/retros/r1")).toBe("/improvements/reports/r1");
+  test("old retro, report, history and settings links land on the inbox's retro items", () => {
+    for (const path of [
+      "/retros",
+      "/retros/r1",
+      "/improvements/reports/r1",
+      "/improvements/history",
+      "/improvements/settings",
+    ])
+      expect(retroRedirect(path)).toBe("/improvements?source=weekly");
+    expect(retroRedirect("/improvements")).toBeNull();
     expect(retroRedirect("/findings")).toBeNull();
   });
 });
 
 describe("improvement inbox contract", () => {
-  test("the page parses what the improvement and retro routes answer", async () => {
+  test("the page parses what the improvement routes answer", async () => {
     const t = await harness();
     const id = t.w.retro.a;
     const read = async (path: string) => (await t.w.api("ada", path)).body;
@@ -313,17 +265,12 @@ describe("improvement inbox contract", () => {
     expect(parseImprovementDetail(await read(`/api/improvements/${id}`)).ok).toBe(true);
     expect(parseFollowThrough(await read(`/api/improvements/${id}/follow-through`)).ok).toBe(true);
     expect(parseAttention(await read("/api/improvements/attention")).ok).toBe(true);
-    const retros = createRetroReviewHttp({ store: t.w.db, artifacts: t.w.artifacts });
-    const retro = async (path: string) =>
-      (await retros(new Request(`http://paws.test${path}`), t.w.people.ada!, ONLY_A))!.json();
-    expect(parseRetroHistory(await retro("/api/retros/history")).ok).toBe(true);
-    expect(parseRetroReport(await retro("/api/retros/reports/r1")).ok).toBe(true);
     expect(parseImprovementList({ items: [{ id: 1 }], counts: {} }).ok).toBe(false);
   });
 });
 
 describe("improvement inbox", () => {
-  test("lists each item once, with filters, and keeps the report capped at five", async () => {
+  test("lists each item once, with filters", async () => {
     const t = await harness();
     await t.open("/improvements");
     const rows = [...t.root.querySelectorAll("[data-improvement-row]")].map((row) =>
@@ -350,10 +297,6 @@ describe("improvement inbox", () => {
     await settle();
     expect(t.root.querySelectorAll("[data-improvement-row]")).toHaveLength(0);
     expect(t.requests.at(-1)?.path).toContain("source=daily");
-
-    await t.open("/improvements/reports/r1");
-    expect(t.text()).toContain("of at most 5");
-    expect(t.text()).toContain("Frozen when the retro ran");
   });
 
   test("report source → one issue → explicit delegation → merged awaiting verification → verified", async () => {
@@ -539,13 +482,10 @@ describe("improvement inbox", () => {
     expect(t.requests.filter((r) => r.path.includes("/evidence")).length).toBe(0);
   });
 
-  test("a missing item, a missing report and a lost permission explain themselves", async () => {
+  test("a missing item and a lost permission explain themselves", async () => {
     const t = await harness();
     await t.open("/improvements/01UNKNOWNIMPROVEMENT");
     expect(t.text()).toContain("not in your inbox");
-    await t.open("/improvements/reports/nope");
-    expect(t.text()).toContain("Retro not available");
-    expect(t.text()).toContain("Return to the history");
     await t.open("/improvements");
     await setMemberActive(t.w.db, "user-ada", false);
     await t.poll();
@@ -569,29 +509,6 @@ describe("improvement inbox", () => {
     for (const held of t.holds.splice(0)) held.release();
     await late;
     expect(t.counts.at(-1)).toBe(0);
-  });
-
-  test("retrying a failed generation opens the retro the run endpoint returns", async () => {
-    const t = await harness();
-    await t.open("/improvements/reports/r1");
-    const r1 = t.page.view().report;
-    const failed = {
-      ...r1,
-      retro: {
-        ...r1.retro,
-        id: "r0",
-        generation: { ...r1.retro.generation, state: "failed", error: "Runner lost" },
-      },
-      report: null,
-    };
-    t.answers.set("/api/retros/reports/r0", () => Response.json(failed));
-    await t.open("/improvements/reports/r0");
-    expect(t.text()).toContain("Runner lost");
-    await t.click('[data-improvement-action="run-retro"]');
-    expect(t.went).toEqual([{ view: "improvements", tab: "report", id: "r2" }]);
-    expect(t.requests.filter((r) => r.path === "/api/retros/reports/r0")).toHaveLength(1);
-    await t.open("/improvements/reports/r2");
-    expect(t.text()).toContain("Retro requested");
   });
 
   test("a mutation answer after navigating away leaves the new item alone", async () => {
@@ -660,364 +577,5 @@ describe("improvement inbox", () => {
     expect(t.page.view().message).toBe("");
     expect(t.page.view().error).toBeNull();
     expect(t.page.view().busy).toBeNull();
-  });
-
-  test("Review polling picks up a schedule another tab changed", async () => {
-    const t = await harness();
-    await t.open("/improvements");
-    expect(t.page.view().schedule.state).toBe("ready");
-    t.answers.set("/api/retros/schedule", () =>
-      Response.json({ ...SCHEDULE, state: "running", current: null }),
-    );
-    await t.poll();
-    expect(t.page.view().schedule.state).toBe("running");
-  });
-
-  test("history polling keeps every page Show more loaded", async () => {
-    const t = await harness();
-    await t.open("/improvements/history");
-    const entry = t.page.view().history.retros[0];
-    const pages = [0, 1, 2].map((n) => ({
-      retros: [0, 1].map((i) => ({
-        ...entry,
-        id: `r-${n}-${i}`,
-        generation: { ...entry.generation, state: n === 0 && i === 0 ? "running" : "ready" },
-      })),
-      total: 6,
-      nextCursor: n < 2 ? `c${n + 1}` : null,
-    }));
-    t.page.view().history = { ...pages[1], retros: [...pages[0]!.retros, ...pages[1]!.retros] };
-    t.answers.set("/api/retros/history", () => {
-      const cursor = new URL(`http://paws.test${t.requests.at(-1)!.path}`).searchParams.get(
-        "cursor",
-      );
-      return Response.json(pages[cursor ? Number(cursor.slice(1)) : 0]);
-    });
-    await t.poll();
-    expect(t.page.view().history.retros.map((r: { id: string }) => r.id)).toEqual([
-      "r-0-0",
-      "r-0-1",
-      "r-1-0",
-      "r-1-1",
-    ]);
-    expect(t.page.view().history.nextCursor).toBe("c2");
-    await t.click('[data-improvement-action="more-history"]');
-    expect(t.page.view().history.retros).toHaveLength(6);
-    expect(t.page.view().history.nextCursor).toBeNull();
-  });
-
-  test("history lists the retro and the settings tab keeps daily and weekly controls apart", async () => {
-    const t = await harness();
-    await t.open("/improvements/history");
-    expect(t.text()).toContain("Each retro keeps its frozen report");
-    expect(t.find('a[href="/dashboard/improvements/reports/r1"]')).toBeTruthy();
-    await t.open("/improvements/settings");
-    expect(t.text()).toContain("Daily grouping is switched on the Findings page");
-    expect(t.text()).toContain("A manual retro uses the same saved settings");
-    await t.click('[data-improvement-action="run-retro"]');
-    expect(t.text()).toContain("Retro requested");
-  });
-});
-
-const DAY = 86_400_000;
-
-/** Ada accepts the acme/a pattern, Paws files IMP-1, and work on it reaches `state`. */
-async function filedWork(t: Awaited<ReturnType<typeof harness>>, state: string) {
-  const id = t.w.retro.a;
-  expect((await t.w.api("ada", `/api/improvements/${id}/decision`, accept())).status).toBe(200);
-  await t.deliver();
-  const issueId = (await listImprovementDeliveries(t.w.db, id))[0]!.remoteId!;
-  await insertQueuedItem(t.w.db, {
-    id: "work-x",
-    sessionKey: "session-a",
-    now: END + 2 * 3_600_000,
-  });
-  await updateWorkItem(t.w.db, "work-x", { linearIssueId: issueId, state });
-  if (state === "merged") {
-    await insertPullRequest(t.w.db, "work-x", 42, END);
-    await insertMergeFact(t.w.db, "work-x", MERGE, END + 3_000);
-  }
-  await t.sync();
-  return id;
-}
-
-/** Reopens the report: leaving for the history and coming back reads it again. */
-async function reopen(t: Awaited<ReturnType<typeof harness>>, path: string) {
-  await t.open("/improvements/history");
-  await t.open(path);
-}
-
-const now = (t: Awaited<ReturnType<typeof harness>>) =>
-  t.find('[data-retro-item="p1"] [data-retro-now]');
-
-describe("retro history", () => {
-  test("lists each period with sessions, profile, decisions and issue links, without excerpts", async () => {
-    const t = await harness();
-    t.as("admin");
-    await t.open("/improvements/history");
-    const row = t.find('[data-retro-row="r1"]');
-    expect(row.textContent).toContain("2026-10-22 to 2026-10-29");
-    expect(row.textContent).toContain("Settings revision 1 · codex · agent default model");
-    expect(row.textContent).toContain("2 to review");
-    expect(row.querySelector("td.hide-phone")!.textContent).toBe("2");
-    expect(t.text()).toContain("sets no retention period");
-    expect(t.text()).not.toContain("forever");
-
-    const listed = await (await t.w.retroApi("admin", "/api/retros/history", ALL)).response.text();
-    expect(listed).not.toContain("Answered question");
-    expect(JSON.parse(listed).retros[0]).toMatchObject({
-      settingsRevision: 1,
-      profile: { agent: "codex", model: null, effort: null },
-      digest: { sessions: 2, counted: 4, context: 0 },
-      patterns: 2,
-      evidence: "complete",
-      artifacts: { digest: "stored", prompt: "stored", report: "stored" },
-    });
-
-    t.as("ada");
-    await t.open("/improvements/settings");
-    await t.open("/improvements/history");
-    expect(t.find('[data-retro-row="r1"]').textContent).toContain("Partial view");
-    const partial = (await (
-      await t.w.retroApi("ada", "/api/retros/history")
-    ).response.json()) as Json;
-    expect(partial.retros[0]).toMatchObject({ digest: null, patterns: null, artifacts: null });
-    expect(partial.retros[0].items.links.map((l: { itemId: string }) => l.itemId)).toEqual(["p1"]);
-
-    await filedWork(t, "running");
-    await t.poll();
-    await t.open("/improvements/settings");
-    await t.open("/improvements/history");
-    expect(t.find('[data-retro-row="r1"]').textContent).toContain("IMP-1");
-    expect(t.find('[data-retro-row="r1"]').textContent).toContain("1 reviewed");
-  });
-
-  test("several reports page by period, and a retro added between pages repeats or skips none", async () => {
-    const t = await harness();
-    for (const [id, weeks] of [
-      ["r0", -1],
-      ["r2", 1],
-    ] as const)
-      await createRetro(t.w.db, {
-        id,
-        workspaceId: "ws",
-        windowStart: START + weeks * 7 * DAY,
-        windowEnd: END + weeks * 7 * DAY,
-        origin: "scheduled",
-        settingsRevision: 1,
-        now: END,
-      });
-    const page = async (cursor: string | null): Promise<Json> =>
-      (
-        await t.w.retroApi(
-          "admin",
-          `/api/retros/history?limit=1${cursor ? `&cursor=${cursor}` : ""}`,
-          ALL,
-        )
-      ).response.json();
-    const first = await page(null);
-    expect(first.retros.map((r: { id: string }) => r.id)).toEqual(["r2"]);
-    await createRetro(t.w.db, {
-      id: "r3",
-      workspaceId: "ws",
-      windowStart: START + 14 * DAY,
-      windowEnd: END + 14 * DAY,
-      origin: "manual",
-      settingsRevision: 1,
-      now: END,
-    });
-    const second = await page(first.nextCursor);
-    const third = await page(second.nextCursor);
-    expect([second.retros[0].id, third.retros[0].id, third.nextCursor]).toEqual(["r1", "r0", null]);
-    expect((await t.w.retroApi("admin", "/api/retros/history?cursor=7", ALL)).status).toBe(400);
-
-    t.as("admin");
-    await t.open("/improvements/history");
-    expect(
-      [...t.root.querySelectorAll("[data-retro-row]")].map((row) =>
-        row.getAttribute("data-retro-row"),
-      ),
-    ).toEqual(["r3", "r2", "r1", "r0"]);
-    expect(t.find('[data-retro-row="r3"]').textContent).toContain("Queued");
-    expect(t.find('[data-retro-row="r1"]').textContent).toContain("2 to review");
-
-    await t.open("/improvements/reports/r1");
-    await t.poll();
-    expect(t.find("#retro-report-heading").textContent).toBe("2026-10-22 to 2026-10-29");
-    expect(t.page.view().report.retro.id).toBe("r1");
-  });
-
-  test("a direct link selects the item and loads its saved evidence; Back and Forward keep the report", async () => {
-    const t = await harness();
-    await t.open("/improvements/reports/r1?item=p1");
-    const card = t.find('[data-retro-item="p1"]');
-    expect(card.getAttribute("aria-current")).toBe("true");
-    expect(card.textContent).toContain("Answered question in acme/a for item-a");
-    const report = await (await t.w.retroApi("ada", "/api/retros/reports/r1")).response.text();
-    expect(report).not.toContain("Answered question");
-    const loads = t.requests.filter((r) => r.path === "/api/retros/reports/r1").length;
-
-    await t.open("/improvements/reports/r1");
-    expect(t.find('[data-retro-item="p1"]').hasAttribute("aria-current")).toBe(false);
-    expect(t.text()).not.toContain("Answered question");
-    await t.open("/improvements/reports/r1?item=p1");
-    expect(t.find('[data-retro-item="p1"]').textContent).toContain("Answered question in acme/a");
-    expect(t.page.view().report.retro.id).toBe("r1");
-    expect(t.requests.filter((r) => r.path === "/api/retros/reports/r1").length).toBe(loads + 2);
-
-    await t.open("/improvements/reports/r1?item=p2");
-    expect(t.text()).toContain("Item not available");
-    expect(t.text()).not.toContain("acme/b for item-b");
-    await t.open("/improvements/reports/gone?item=p1");
-    expect(t.text()).toContain("Retro not available");
-    expect(t.text()).toContain("Return to the history");
-  });
-
-  test("downloads the original digest, and refuses after access is lost without showing it", async () => {
-    const t = await harness();
-    t.as("admin");
-    await t.open("/improvements/reports/r1");
-    expect(t.text()).toContain("not rebuilt from current sessions");
-    expect(t.text()).toContain("Coverage: 2 sessions, 4 counted records");
-    await t.click('[data-improvement-action="download"][data-file="digest"]');
-    await settle();
-    expect(t.saved).toHaveLength(1);
-    expect(t.saved[0]!.name).toBe("retro-r1-digest.json");
-    expect(JSON.parse(t.saved[0]!.text).records).toHaveLength(4);
-
-    rmSync(join(t.w.root, (await retroArtifact(t.w.db, "r1", "prompt"))!.fileName));
-    await reopen(t, "/improvements/reports/r1");
-    expect(t.find('[data-retro-artifact="prompt"]').textContent).toContain(
-      "the stored file is unavailable",
-    );
-
-    await t.w.db.run((q) =>
-      q.exec(
-        q.orm
-          .delete(q.t.workspaceRepository)
-          .where(eq(q.t.workspaceRepository.repository, "acme/b")),
-      ),
-    );
-    await t.click('[data-improvement-action="download"][data-file="report"]');
-    await settle();
-    expect(t.saved).toHaveLength(1);
-    expect(t.find("[data-retro-download-error]").textContent).toContain(
-      "Paws refused the download",
-    );
-    expect(t.find('[data-retro-downloads="denied"]')).toBeTruthy();
-    expect(t.text()).not.toContain("acme/b for item-b");
-
-    t.as("ada");
-    await reopen(t, "/improvements/reports/r1");
-    expect(t.find('[data-retro-downloads="denied"]').textContent).toContain(
-      "every repository and session",
-    );
-    expect(t.root.querySelector('[data-improvement-action="download"]')).toBeNull();
-  });
-
-  test("an old report shows the current outcome apart from its frozen claims", async () => {
-    const t = await harness();
-    const id = await filedWork(t, "merged");
-    await t.open("/improvements/reports/r1");
-    expect(now(t).getAttribute("data-retro-now")).toBe("awaiting_verification");
-    expect(now(t).textContent).toContain("IMP-1");
-    expect(now(t).textContent).toContain("Verification: Due");
-    const card = t.find('[data-retro-item="p1"]').textContent;
-    expect(card).toContain("Make branch-tip recovery durable.");
-    expect(card).toContain("Decision: accepted");
-
-    const version = (await t.w.api("ada", `/api/improvements/${id}/follow-through`)).body
-      .followThrough.version;
-    const verified = await t.w.api("ada", `/api/improvements/${id}/verification`, {
-      expectedVersion: version,
-      outcome: "verified",
-      check: "Weekly retro push-recovery questions",
-      result: "None in the two retros after the merge.",
-      revision: MERGE,
-      evidence: { kind: "attestation" },
-    });
-    expect(verified.status).toBe(200);
-    await reopen(t, "/improvements/reports/r1");
-    expect(now(t).getAttribute("data-retro-now")).toBe("verified");
-    expect(t.find('[data-retro-item="p1"]').textContent).toContain(
-      "No push-recovery question in the next two retros.",
-    );
-
-    const body = (await (
-      await t.w.retroApi("ada", "/api/retros/reports/r1")
-    ).response.json()) as Json;
-    t.answers.set("/api/retros/reports/r1", () =>
-      Response.json({ ...body, current: { p1: null } }),
-    );
-    await reopen(t, "/improvements/reports/r1");
-    expect(now(t).getAttribute("data-retro-now")).toBe("inaccessible");
-    expect(t.find('[data-retro-item="p1"]').textContent).toContain(
-      "Make branch-tip recovery durable.",
-    );
-  });
-
-  test("canceled work shows as canceled now, not as a resolved report item", async () => {
-    const t = await harness();
-    await filedWork(t, "cancelled");
-    await t.open("/improvements/reports/r1");
-    expect(now(t).getAttribute("data-retro-now")).toBe("canceled");
-    expect(now(t).textContent).toContain("Implementation: Canceled");
-  });
-
-  test("another report with the same item id never shows the earlier report's evidence", async () => {
-    const t = await harness();
-    await t.open("/improvements/reports/r1?item=p1");
-    expect(t.find('[data-retro-item="p1"]').textContent).toContain("Answered question in acme/a");
-    const body = (await (
-      await t.w.retroApi("ada", "/api/retros/reports/r1")
-    ).response.json()) as Json;
-    t.answers.set("/api/retros/reports/r9", () =>
-      Response.json({ ...body, retro: { ...body.retro, id: "r9" } }),
-    );
-    t.holdOn(/\/r9\/items\//);
-    await t.open("/improvements/reports/r9?item=p1");
-    expect(t.page.view().report.retro.id).toBe("r9");
-    expect(t.find('[data-retro-item="p1"]').textContent).toContain("Loading the saved evidence");
-    expect(t.text()).not.toContain("Answered question in acme/a");
-    t.holdOn(null);
-    for (const held of t.holds) held.release();
-    await settle();
-    expect(t.text()).not.toContain("Answered question in acme/a");
-  });
-
-  test("the prompt coverage says what the agent received, apart from the full digest", async () => {
-    const t = await harness();
-    t.as("admin");
-    await t.open("/improvements/reports/r1");
-    expect(t.find("[data-retro-prompt-coverage]").getAttribute("data-retro-prompt-coverage")).toBe(
-      "unknown",
-    );
-    expect(t.text()).not.toContain("embeds the whole digest");
-    const body = (await (
-      await t.w.retroApi("admin", "/api/retros/reports/r1", ALL)
-    ).response.json()) as Json;
-    expect(body.promptCoverage).toBeNull();
-    t.answers.set("/api/retros/reports/r1", () =>
-      Response.json({
-        ...body,
-        promptCoverage: {
-          maxChars: 60000,
-          sessionsIncluded: 1,
-          sessionsOmitted: 1,
-          countedIncluded: 2,
-          countedOmitted: 2,
-          contextIncluded: 0,
-          contextOmitted: 0,
-        },
-      }),
-    );
-    await reopen(t, "/improvements/reports/r1");
-    const coverage = t.find("[data-retro-prompt-coverage]");
-    expect(coverage.getAttribute("data-retro-prompt-coverage")).toBe("bounded");
-    expect(coverage.textContent).toContain("1 session, 2 counted records and 0 context records");
-    expect(coverage.textContent).toContain(
-      "Left out of the prompt but kept in the digest: 1 session",
-    );
-    expect(t.text()).toContain("Coverage: 2 sessions, 4 counted records");
   });
 });

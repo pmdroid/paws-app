@@ -9,9 +9,7 @@ import {
 } from "../core";
 import type { QuestionOption } from "../questions";
 
-/** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
-export const PLAN_PROMPT = [
-  "Plan the requested work as sub-issues of this Linear issue. Do not change any files; this turn is read-only.",
+const PLAN_RULES = [
   "Read the repository first, including its Closeout policy in .agents/closeout.yaml when it exists, so every sub-issue is small enough for one pull request and names how Closeout proves it done.",
   "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.",
   "For each sub-issue, give the problem, supporting evidence, the change as a list of lines with at least one starting with decided:, hard cases, acceptance criteria, what to leave alone, and a size budget as an integer from 1 to 1000 changed lines.",
@@ -19,21 +17,21 @@ export const PLAN_PROMPT = [
   "Order the sub-issues so each one only depends on earlier ones, and list in blockedBy the zero-based positions of the earlier sub-issues that must merge first.",
   "End your final message with exactly one fenced json block in this shape, after a short summary of the plan:",
   '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
+];
+
+/** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
+export const PLAN_PROMPT = [
+  "Plan the requested work as sub-issues of this issue. Do not change any files; this turn is read-only.",
+  ...PLAN_RULES,
 ].join("\n\n");
 
-export const PROJECT_PLAN_PROMPT = [
-  "Plan the requested idea as a new Linear project with issues. Do not change any files in ./repository; this turn is read-only. Work in this order.",
-  "1. Read the idea and the repository, including its Closeout policy in .agents/closeout.yaml when it exists.",
-  '2. Before drafting, consult at least one different agent with consult_agent, two in parallel when two are usable. Give each the same blind brief, without your own opinion: the idea and what you learned from the repository, and ask for the approach, what is in and out of scope, how to split the work into issues of about 300 to 800 changed lines, the risks, and the questions for the person. If consult_agent is not offered or refuses every agent, work alone and write "No other agent was available to consult" in the project description.',
-  "3. Compare the replies. Where they disagree on something only the person can decide, ask once with ask_team, with all questions together. Otherwise decide yourself and say why in the project description.",
-  "4. Mocks: when the idea has a user interface, write each screen as a self-contained HTML file in this workspace, outside ./repository. Render each screen to a PNG at 1440x900 with a headless browser if this runner has one, for example `bunx playwright screenshot --viewport-size=1440,900 screen.html screen.png`, and publish each PNG with publish_artifact. If no browser works, publish the HTML file with publish_artifact instead and say so. Make no mocks for an idea without a user interface.",
-  "5. Optionally, ask one consulted agent with consult_agent to critique your draft before you end.",
-  "6. End with the project block described below.",
-  "The project description ends with a short section headed How this was planned: which agents you consulted, with which models, and what changed after their replies.",
-  ...PLAN_PROMPT.split("\n\n").slice(2, 5),
-  "List the issues in blocks order: each issue blocks the next one.",
-  "End your final message with exactly one fenced json block in this shape, after a short summary of the plan. mocks holds the asset URLs you published and may be empty:",
-  '```json\n{"project":{"name":"...","description":"..."},"issues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200}],"mocks":[]}\n```',
+/**
+ * The plan turn for work with no source. The plan is the same, but there is no issue tracker to
+ * file it in: Paws shows it on the Paws session as the work's response.
+ */
+export const PAWS_PLAN_PROMPT = [
+  "Plan the requested work as a list of pieces of work, each small enough for one pull request. Do not change any files; this turn is read-only. The plan is shown on this Paws session as your answer; nothing is filed from it.",
+  ...PLAN_RULES,
 ].join("\n\n");
 
 export type PlanResult = { summary: string; drafts: SubIssueDraft[]; project?: PlanProject };
@@ -49,17 +47,17 @@ function planBlock(text: string, what: string): { summary: string; value: unknow
   }
 }
 
-function planDrafts(entries: unknown, chained: boolean): SubIssueDraft[] {
+function planDrafts(entries: unknown): SubIssueDraft[] {
   if (!Array.isArray(entries)) throw new Error("A plan proposes at least one sub-issue");
   const problems = entries.flatMap(checkSubIssueSections);
   if (problems.length) throw new Error(problems.join("\n"));
   const sections = entries as (SubIssueSections & { blockedBy?: unknown })[];
   return validateSubIssueDrafts(
-    sections.map((entry, index) => ({
+    sections.map((entry) => ({
       title: entry.title,
       description: renderSubIssue(entry),
       acceptanceCriteria: entry.acceptance,
-      blockedBy: chained ? (index ? [index - 1] : []) : entry.blockedBy,
+      blockedBy: entry.blockedBy,
     })),
   );
 }
@@ -71,29 +69,7 @@ export function parsePlanResult(text: string): PlanResult {
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as { subIssues?: unknown }).subIssues
       : value;
-  return { summary, drafts: planDrafts(subIssues, false) };
-}
-
-export function parseProjectPlanResult(text: string): PlanResult {
-  const { summary, value } = planBlock(text, "a project with issues");
-  const input = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  const project = (input.project ?? {}) as Record<string, unknown>;
-  const name = typeof project.name === "string" ? project.name.trim() : "";
-  if (!name || name.length > 80 || /[\r\n]/.test(name))
-    throw new Error("project.name must be one line of at most 80 characters.");
-  if (typeof project.description !== "string" || !project.description.trim())
-    throw new Error("project.description must be non-empty text.");
-  const mocks = input.mocks ?? [];
-  if (
-    !Array.isArray(mocks) ||
-    mocks.some((url) => typeof url !== "string" || !/^https:\/\/\S+$/.test(url))
-  )
-    throw new Error("mocks must be a list of published asset URLs.");
-  return {
-    summary,
-    drafts: planDrafts(input.issues, true),
-    project: { name, description: project.description.trim(), mocks: mocks as string[] },
-  };
+  return { summary, drafts: planDrafts(subIssues) };
 }
 
 export const PLAN_CREATE = (count: number, project = false) =>
@@ -130,28 +106,45 @@ export function planDecision(answer: string, count: number, project = false): Pl
   return "edit";
 }
 
-export function projectPlanChoice(answer: string): "create" | "discard" | null {
-  const text = planText(answer);
-  if (text === PLAN_DISCARD.toLowerCase()) return "discard";
-  if (
-    text === "create" ||
-    text === PLAN_CREATE_DELEGATE.toLowerCase() ||
-    /^create project with \d+ issues?$/.test(text)
-  )
-    return "create";
-  return null;
-}
-
-export const PLAN_QUIET_MS = 60_000;
-
-export const PLAN_NO_PROPOSAL =
-  "There is no proposal to create yet. Paws posts one when the plan is ready; reply Discard to end the session.";
-
 export const PLAN_EDIT_QUESTION =
   "What should change in the proposed sub-issues? Your reply starts the next planning turn. You can also reply Create or Discard.";
 
-/** The elicitation body: the proposal, in blocks order, then the choice. */
-export function planProposalBody(identifier: string, plan: PlanResult): string {
+function planDraftLines(plan: PlanResult): string[] {
+  const lines: string[] = [];
+  for (const [index, draft] of plan.drafts.entries()) {
+    lines.push("", `**${index + 1}. ${draft.title}**`);
+    if (draft.blockedBy.length)
+      lines.push(`Blocked by ${draft.blockedBy.map((position) => position + 1).join(", ")}.`);
+    if (draft.description) lines.push("", draft.description);
+    lines.push("", ...draft.acceptanceCriteria.map((line) => `- [ ] ${line}`));
+  }
+  return lines;
+}
+
+/**
+ * The response that ends a plan for work with no source: its summary and its pieces of work in
+ * blocks order. A final message whose plan can't be read is shown as the agent wrote it.
+ */
+export function planSessionResponse(identifier: string, body: string): string {
+  let plan: PlanResult;
+  try {
+    plan = parsePlanResult(body);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return body;
+  }
+  return [
+    `Proposed plan for ${identifier}:`,
+    ...(plan.summary ? ["", plan.summary] : []),
+    ...planDraftLines(plan),
+  ].join("\n");
+}
+
+/**
+ * The elicitation body: the proposal, in blocks order, then the choice. `inPaws` is work with no
+ * Linear issue, whose steps are saved as work items in Paws.
+ */
+export function planProposalBody(identifier: string, plan: PlanResult, inPaws = false): string {
   const { project } = plan;
   const lines = project
     ? [
@@ -163,19 +156,18 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
         "",
         "Issues, each blocking the next:",
       ]
-    : [`Proposed sub-issues for ${identifier}:`, ...(plan.summary ? ["", plan.summary] : [])];
-  for (const [index, draft] of plan.drafts.entries()) {
-    lines.push("", `**${index + 1}. ${draft.title}**`);
-    if (draft.blockedBy.length)
-      lines.push(`Blocked by ${draft.blockedBy.map((position) => position + 1).join(", ")}.`);
-    if (draft.description) lines.push("", draft.description);
-    lines.push("", ...draft.acceptanceCriteria.map((line) => `- [ ] ${line}`));
-  }
+    : [
+        inPaws ? `Proposed steps for ${identifier}:` : `Proposed sub-issues for ${identifier}:`,
+        ...(plan.summary ? ["", plan.summary] : []),
+      ];
+  lines.push(...planDraftLines(plan));
   lines.push(
     "",
-    project
-      ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
-      : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
+    inPaws
+      ? `Create saves the steps as work in Paws under ${identifier}, in this order, and completes ${identifier}. Nothing starts until someone starts it from the dashboard. Edit takes your reply as the next planning turn; Discard saves nothing.`
+      : project
+        ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
+        : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
   );
   return lines.join("\n");
 }
@@ -223,3 +215,12 @@ export function planProjectResponse(
 }
 
 export const PLAN_DISCARDED = "Discarded the proposal. Nothing was filed.";
+
+/** The one response that ends the session after Create, for steps saved as work in Paws. */
+export function planSavedResponse(
+  identifier: string,
+  saved: readonly { identifier: string; title: string }[],
+): string {
+  const names = saved.map((step) => `${step.identifier} ${step.title}`);
+  return `Saved ${saved.length} step${saved.length === 1 ? "" : "s"} under ${identifier} as work in Paws, in blocks order: ${names.join(", ")}. Nothing has started; start the first one from the dashboard.`;
+}

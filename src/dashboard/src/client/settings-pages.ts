@@ -13,6 +13,7 @@ export const USER_SETTINGS_PAGES = [
       "Sign out",
       "Linear updates",
       "GitHub credit",
+      "MCP connections",
     ],
   },
   {
@@ -82,9 +83,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "repositories",
     name: "Repositories",
-    description: "Repository access.",
+    description: "Repository settings live in each repository's .agents/paws.yaml.",
 
-    sections: ["GitHub access"],
+    sections: [],
   },
   {
     id: "closeout",
@@ -125,8 +126,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "alerts",
     name: "Alerts",
-    description: "View active alerts and mute individual alert kinds.",
-    sections: ["Active", "Muted"],
+    description: "View active alerts.",
+    sections: ["Active"],
   },
   {
     id: "telemetry",
@@ -134,18 +135,6 @@ export const WORKSPACE_PAGES = [
     description: "Export metrics, alerts, item events and traces to an OpenTelemetry collector.",
 
     sections: ["Export to OpenTelemetry", "Destination", "What to export", "Send test"],
-  },
-  {
-    id: "splits",
-    name: "Issue splits",
-    description:
-      "Whether agents may split a too-big issue into sub-issues, and when splits stop needing a person's approval.",
-
-    sections: [
-      "Splits",
-      "Most sub-issues in one split",
-      "Approved splits before splits are automatic",
-    ],
   },
   {
     id: "issue-vms",
@@ -186,8 +175,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "webhooks",
     name: "Webhooks",
-    description: "Send signed work events to an HTTPS endpoint.",
-    sections: ["Add a subscription", "Subscriptions", "Recent deliveries"],
+    description: "Connect Hoot and manage existing webhook subscriptions.",
+    sections: ["Connect Hoot", "Subscriptions", "Recent deliveries"],
   },
   {
     id: "performance",
@@ -222,12 +211,7 @@ export const WORKSPACE_PAGES = [
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: [
-      "Planning sessions",
-      "Pull request label tool",
-      "Continue linked pull requests",
-      "Move waiting work to a free runner",
-    ],
+    sections: ["Pull request label tool", "Continue linked pull requests"],
   },
 ] as const;
 
@@ -246,7 +230,6 @@ const MEMBER_PAGES: readonly string[] = [
   "agents",
   "repositories",
   "item-limits",
-  "splits",
   "issue-vms",
   "experimental",
 ];
@@ -363,5 +346,5 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
   if (page === "account")
     return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p>${renderIssueViewPreference()}</div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="issue-sources"></div><div id="doctor-checks"></div>' : ""}</div>`;
 }

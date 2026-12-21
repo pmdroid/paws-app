@@ -93,13 +93,13 @@ test("Merging displays the host CI fix count and saves only editable settings", 
   );
 });
 
-test("project drafts survive server validation, and the saved body leaves repository settings out", async () => {
+test("drafts survive server validation, and the saved body leaves repository settings and project lanes out", async () => {
   const original = globalThis.fetch;
   let invalid = true;
   globalThis.fetch = (async (url, init) => {
     if (String(url).endsWith("/api/settings/merging")) {
       if (init?.method === "PUT") {
-        if (invalid) return Response.json({ error: "Unknown Linear project" }, { status: 400 });
+        if (invalid) return Response.json({ error: "Merging settings refused" }, { status: 400 });
         return original(url, init);
       }
       return Response.json({
@@ -126,21 +126,21 @@ test("project drafts survive server validation, and the saved body leaves reposi
   await settle();
   expect(root.querySelector("textarea")).toBeNull();
   expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
-    "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+    "Repository merge settings, including how long Paws collects pull request comments, live in merge: in each repository's .agents/paws.yaml.",
   );
-  setValue(root, "project-lane-0", "project");
+  expect(root.querySelector("#project-lane-0")).toBeNull();
+  setValue(root, "default-main", "green");
   submit(root);
   await settle();
   expect(document.querySelector("#merge-feedback [role=alert]")?.textContent).toContain(
-    "Unknown Linear project",
+    "Merging settings refused",
   );
-  expect(root.querySelector<HTMLSelectElement>("#project-lane-0")!.value).toBe("project");
+  expect(root.querySelector<HTMLSelectElement>("#default-main")!.value).toBe("green");
   invalid = false;
   submit(root);
   await settle();
   expect(requests.find((request) => request.method === "PUT")?.body).toEqual({
-    default: MERGING.default,
-    projects: { abc: { lane: "project" } },
+    default: { ...MERGING.default, mainMoved: "green" },
   });
 });
 

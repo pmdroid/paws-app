@@ -1,7 +1,6 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
   activateLinearItemSteps,
-  getAdmissionLabelsSteps,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
   listItemIdsSteps,
@@ -21,12 +20,20 @@ export type MissingAgentAccount = Extract<
   RunnerSetupNeed,
   { reason: "no-agent-account" | "sign-in-expired" }
 >;
-export type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 export function activitySession(item: WorkItemRecord): string | null {
   const session = item.sessionKey;
   if (session === null || session.length === 0) return null;
   return session;
+}
+
+/**
+ * The session a question about the item is asked under: its Linear session, or, for work with no
+ * Linear issue, its Paws session, where the question shows on the Paws session page. Null for
+ * work from Linear that has lost its Linear session.
+ */
+export function questionSession(item: WorkItemRecord): string | null {
+  return activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
 }
 
 export function* itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -56,15 +63,6 @@ export function* missingAgentAccountSteps(
   )
     return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
   return null;
-}
-
-export function* keptAdmissionLabelsSteps(
-  q: Q,
-  item: WorkItemRecord,
-): Steps<{ labels?: ProfileLabels } | null> {
-  const kept = yield* getAdmissionLabelsSteps(q, item.id);
-  if (!kept || kept.version !== item.version) return null;
-  return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
 }
 
 export function* hasPublishedPullRequestSteps(q: Q, sessionId: string): Steps<boolean> {

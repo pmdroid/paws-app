@@ -151,7 +151,7 @@ export async function runGitHubQueue(
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
-  useMemorySettings(layout.pawsRoot, '[merge]\norder = "github-queue"\n');
+  useMemorySettings(layout.pawsRoot, '[merge]\norder = "queue"\n');
   const dashboard: (string | null)[] = [];
   const tracker = createFakeTracker([
     {
@@ -550,7 +550,12 @@ export async function runCiFix(options: {
       const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-94")!;
       await db.run((q) =>
         recordItemFiledIssueSteps(q, {
-          ...{ ...filed, itemId: item.id, linearIssueId: `lin-${filed.identifier}` },
+          ...{
+            ...filed,
+            itemId: item.id,
+            sourceKind: "linear",
+            sourceRef: `lin-${filed.identifier}`,
+          },
           ...{ runId: "run", filedAt: Date.now() },
         }),
       );

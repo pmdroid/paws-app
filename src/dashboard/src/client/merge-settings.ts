@@ -2,13 +2,10 @@ import { journalCaught } from "../journal";
 import { MERGE_QUEUE_API_PATH, parseMergeQueueResponse } from "../contract";
 import { renderMarkup } from "./theme";
 import type {
-  CommentWait,
   HotFile,
   LaneItem,
   MainMoved,
   MergeChoice,
-  MergeLaneSplit,
-  MergeNoProject,
   MergeOrder,
   MergeSettings,
   MergeSettingsView,
@@ -28,7 +25,6 @@ import {
 const ORDERS: Record<MergeOrder, string> = {
   queue: "Merge queue: one pull request at a time, in order",
   "ci-green": "Merge each pull request when its CI is green",
-  "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED: Record<MainMoved, string> = {
   overlap: "Update when main changed the same files or package",
@@ -39,7 +35,6 @@ const MAIN_MOVED: Record<MainMoved, string> = {
 const ORDER_HELP: Record<MergeOrder, string> = {
   queue: "Pull requests in the same repository merge in the order they became ready.",
   "ci-green": "Each pull request merges on its own once its CI is green.",
-  "github-queue": "Only for repositories whose base branch has a GitHub merge queue.",
 };
 const MAIN_MOVED_HELP: Record<MainMoved, string> = {
   overlap: "Needs GitHub's “Require branches to be up to date” rule off for this repository.",
@@ -59,88 +54,41 @@ type View = {
   queue?: LaneItem[];
 };
 
-const LANE_SPLITS: Record<MergeLaneSplit, string> = {
-  project: "Linear project",
-  person: "Person who delegated the issue",
-};
-const NO_PROJECT: Record<MergeNoProject, string> = {
-  own: "Each issue merges on its own",
-  lane: "One lane, like a project",
-};
 const PARALLEL = [1, 3, 5];
 
-export function laneNames(
-  items: readonly LaneItem[],
-  lanes: readonly MergeLaneSplit[],
-  noProject: MergeNoProject,
-): string[] {
+/**
+ * The lane each queued item merges in: its repository, Linear project and the person who
+ * delegated it. An issue without a project merges on its own.
+ */
+export function laneNames(items: readonly LaneItem[]): string[] {
   const repositories = new Set(items.map((item) => item.repository));
   const names = items.map((item) => {
     const parts =
       repositories.size > 1 ? [item.repository?.split("/").pop() ?? "No repository"] : [];
-    if (item.project === null && noProject === "own") return [...parts, item.id].join(" · ");
-    if (lanes.includes("project")) parts.push(item.project ?? "No project");
-    if (lanes.includes("person")) parts.push(item.owner ?? "No owner");
-    return (parts.length ? parts : [item.repository ?? "No repository"]).join(" · ");
+    if (item.project === null) return [...parts, item.id].join(" · ");
+    return [...parts, item.project, item.owner ?? "No owner"].join(" · ");
   });
   return [...new Set(names)];
 }
 
-function lanePreview(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
+function lanePreview(queue: readonly LaneItem[] | undefined): string {
   if (!queue) return "";
-  const names = laneNames(queue, data.lanes ?? [], data.noProject ?? "own");
+  const names = laneNames(queue);
   return names.length
     ? `Lanes now: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`
     : "No pull request is in the merge queue now.";
 }
 
 function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
-  const splits = [
-    settingsChoice({
-      kind: "checkbox",
-      name: "lane-repository",
-      label: "Repository",
-      defaultChecked: true,
-      disabled: true,
-      hint: "Always on. Each repository is its own lane.",
-    }),
-    ...Object.entries(LANE_SPLITS).map(([split, label]) =>
-      settingsChoice({
-        kind: "checkbox",
-        name: `lane-${split}`,
-        label,
-        defaultChecked: data.lanes?.includes(split as MergeLaneSplit),
-      }),
-    ),
-    `<small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(data, queue))}</small>`,
-  ].join("");
-  const radios =
-    data.noProject === undefined
-      ? ""
-      : settingsRow(
-          { label: "Issues without a project" },
-          `<div role="radiogroup" aria-label="Issues without a project">${Object.entries(NO_PROJECT)
-            .map(([value, label]) =>
-              settingsChoice({
-                kind: "radio",
-                name: "lane-no-project",
-                value,
-                label,
-                defaultChecked: data.noProject === value,
-              }),
-            )
-            .join("")}</div>`,
-        );
   const parallel = data.parallel ?? 1;
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
-      label: "Give each lane its own",
-      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
+      label: "Lanes",
+      hint: "Each repository, Linear project and person who delegated the issue has its own lane, and an issue without a project merges on its own. Pull requests in one lane merge in order. Lanes don't wait for each other.",
     },
-    `<div role="group" aria-label="Give each lane its own">${splits}</div>`,
+    `<small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}
-    ${radios}
     ${settingsRow(
       {
         label: "Merges at once in a lane",
@@ -148,22 +96,9 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
         hint:
           data.parallel === undefined
             ? "This Paws merges one pull request of a lane at a time."
-            : "Green pull requests that change none of the same files merge together.",
+            : "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
       },
       `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
-    )}
-    ${settingsRow(
-      {
-        label: "Check main after a batch",
-        hint: "When main's CI fails after a batch, the lane merges one at a time until main is green again.",
-      },
-      settingsChoice({
-        kind: "checkbox",
-        name: "merge-batch-check",
-        label: "Check main after a batch",
-        defaultChecked: true,
-        disabled: true,
-      }),
     )}
   </section>`;
 }
@@ -177,25 +112,8 @@ function options<T extends string>(names: Partial<Record<T, string>>, selected: 
     .join("");
 }
 
-/**
- * The merge orders a level may choose. "Add to the GitHub merge queue" is offered only when a
- * configured repository has one, or when the level already uses it.
- */
-function orderNames(
-  queues: readonly string[],
-  selected: MergeOrder,
-): Partial<Record<MergeOrder, string>> {
-  if (queues.length > 0 || selected === "github-queue") return ORDERS;
-  const { "github-queue": _hidden, ...offered } = ORDERS;
-  return offered;
-}
-
-function orderHelp(order: MergeOrder, queues: readonly string[]): string {
-  if (order !== "github-queue")
-    return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
-  if (queues.length === 0)
-    return "No configured repository has a GitHub merge queue, so Paws merges each pull request itself when its CI is green.";
-  return `GitHub's merge queue on ${queues.join(", ")}. A repository without one merges each pull request when its CI is green.`;
+function orderHelp(order: MergeOrder): string {
+  return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
 }
 
 function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
@@ -206,7 +124,7 @@ function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
 function choiceFields(
   scope: string,
   choice: MergeChoice,
-  repos: { queues: readonly string[]; upToDate: readonly string[] },
+  repos: { upToDate: readonly string[] },
 ): string {
   const order = `${scope}-order`;
   const main = `${scope}-main`;
@@ -215,9 +133,9 @@ function choiceFields(
       {
         label: "Merge order",
         controlId: order,
-        hint: `Used by every project. ${orderHelp(choice.order, repos.queues)}`,
+        hint: `Used by every project. ${orderHelp(choice.order)}`,
       },
-      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(orderNames(repos.queues, choice.order), choice.order)}</select>`,
+      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(ORDERS, choice.order)}</select>`,
     ) +
     settingsRow(
       {
@@ -233,23 +151,6 @@ function choiceFields(
 export function fieldProblem(message: string): string {
   const text = message.replace(/^conflictProne\w+\s*/, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function projectSection(projects: NonNullable<MergeSettingsView["projects"]>): string {
-  const fields = Object.entries(projects)
-    .map(
-      ([id, value], i) =>
-        `<div class="settings-field"><label for="project-lane-${i}">${esc(id)}</label><select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select></div>`,
-    )
-    .join("");
-  const count = Object.keys(projects).length;
-  return group(
-    "merge-projects",
-    "Project lanes",
-    count ? tally(count, "project", "projects") : "No overrides",
-    false,
-    `<section class="settings-section" id="merge-projects"><div class="settings-label"><p class="sub">Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${fields}<details id="merge-add-project"><summary class="btn">Add project</summary><div class="settings-field"><label for="new-project">Linear project ID</label><input id="new-project" name="new-project"><button class="btn" type="button" data-merge="add-project">Add project</button></div></details></div></section>`,
-  );
 }
 
 function tally(n: number, one: string, many: string): string {
@@ -272,16 +173,14 @@ export function renderMergeSettings(view: View): string {
   if (!view.data)
     return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
   const data = view.data;
-  const repos = { queues: data.githubQueue?.repositories ?? [], upToDate: data.upToDateRule ?? [] };
-  return `${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form">
+  const repos = { upToDate: data.upToDateRule ?? [] };
+  return `<form id="merge-settings-form">
     <fieldset class="merge-fields" ${view.busy ? "disabled" : ""}>
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
-      ${data.lanes ? lanesSection(data, view.queue) : ""}
+      ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
-      <p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
+      <p class="ds-hint" id="merge-repository-settings">Repository merge settings, including how long Paws collects pull request comments, live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
       ${settingsSection("More")}
-      ${data.projects ? projectSection(data.projects) : ""}
-      ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(data)}
       ${sessionSection(data, view)}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
@@ -399,30 +298,6 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
   );
 }
 
-function commentWaitSection(wait: CommentWait): string {
-  const field = (name: string, id: string, title: string, value: number, help: string) =>
-    `<div class="settings-field"><label for="${id}">${title}</label><input id="${id}" name="${name}" type="number" inputmode="numeric" min="0" max="3600" step="1" value="${value}" aria-describedby="${id}-help"><small class="sub" id="${id}-help">${help}</small></div>`;
-  return group(
-    "merge-comment-wait",
-    "Pull request comments",
-    `Quiet ${wait.quietSeconds} s, at most ${wait.maxWaitSeconds} s`,
-    false,
-    `<section class="settings-section" id="merge-comment-wait"><div class="settings-label"><p class="sub">How long Paws collects review comments, changes-requested reviews and bot reviews on a pull request before it sends them to the agent in one fix round. Applies to the next comment.</p></div><div class="col"><div class="settings-controls">${field(
-      "comment-quiet",
-      "merge-comment-quiet",
-      "Quiet time (seconds)",
-      wait.quietSeconds,
-      "Wait this long after the latest comment or review.",
-    )}${field(
-      "comment-max",
-      "merge-comment-max",
-      "Longest wait (seconds)",
-      wait.maxWaitSeconds,
-      "Send them anyway this long after the first one, even while comments keep coming.",
-    )}</div></div></section>`,
-  );
-}
-
 function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
   if (ciFixAttempts === undefined) return "";
   const label = `<div class="settings-label"><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
@@ -500,15 +375,11 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.projects ? { projects: data.projects } : {}),
     ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
     ...(data.sessionDone === "settled"
       ? { sessionQuietMinutes: data.sessionQuietMinutes ?? 10 }
       : {}),
-    ...(data.lanes ? { lanes: data.lanes } : {}),
-    ...(data.noProject ? { noProject: data.noProject } : {}),
     ...(data.parallel === undefined ? {} : { parallel: data.parallel }),
-    ...(data.commentWait ? { commentWait: data.commentWait } : {}),
     ...(data.overlapHold === undefined ? {} : { overlapHold: data.overlapHold }),
     ...(data.conflictProneAfter === undefined
       ? {}
@@ -592,10 +463,6 @@ export function createMergeSettings(invalidate: () => void): {
       mainMoved: (value(`${scope}-main`) as MainMoved | undefined) ?? fallback.mainMoved,
     });
     const data = view.data;
-    for (const [i, id] of Object.keys(data.projects ?? {}).entries()) {
-      const lane = value(`project-lane-${i}`);
-      data.projects![id] = lane === "project" || lane === "repository" ? { lane } : {};
-    }
     data.default = read("default", data.default);
     if (data.sessionDone) {
       data.sessionDone =
@@ -604,31 +471,11 @@ export function createMergeSettings(invalidate: () => void): {
       const quiet = value("session-quiet");
       if (quiet !== undefined) data.sessionQuietMinutes = quiet === "" ? NaN : Number(quiet);
     }
-    if (data.lanes)
-      data.lanes = (Object.keys(LANE_SPLITS) as MergeLaneSplit[]).filter(
-        (split) => form.querySelector<HTMLInputElement>(`[name="lane-${split}"]`)?.checked,
-      );
-    if (data.noProject)
-      data.noProject = form.querySelector<HTMLInputElement>(
-        '[name="lane-no-project"][value="lane"]',
-      )?.checked
-        ? "lane"
-        : "own";
     if (data.parallel !== undefined)
       data.parallel = Number(value("merge-parallel") ?? data.parallel);
     if (data.autoApproveHighRisk !== undefined)
       data.autoApproveHighRisk =
         root!.querySelector<HTMLInputElement>('[name="auto-approve-high-risk"]')?.checked ?? false;
-    if (data.commentWait) {
-      const seconds = (name: string, fallback: number) => {
-        const text = value(name)?.trim();
-        return text === undefined || text === "" ? fallback : Number(text);
-      };
-      data.commentWait = {
-        quietSeconds: seconds("comment-quiet", data.commentWait.quietSeconds),
-        maxWaitSeconds: seconds("comment-max", data.commentWait.maxWaitSeconds),
-      };
-    }
     if (data.overlapHold !== undefined)
       data.overlapHold =
         form.querySelector<HTMLInputElement>('[name="overlap-hold"]')?.checked ?? data.overlapHold;
@@ -672,12 +519,12 @@ export function createMergeSettings(invalidate: () => void): {
         const data = await mergeSettingsRequest(engine!, "GET");
         if (started !== generation) return;
         view = { data, busy: view.busy, error: null, saved: false };
-        if (data.lanes)
+        if (data.parallel !== undefined)
           void mergeQueueItems(engine!).then((queue) => {
             if (started !== generation || !queue) return;
             view.queue = queue;
             const preview = root?.querySelector("#merge-lanes-preview");
-            if (preview && view.data) preview.textContent = lanePreview(view.data, queue);
+            if (preview) preview.textContent = lanePreview(queue);
           });
       } catch (error) {
         if (started === generation && error instanceof Error && error.cause === 403) {
@@ -693,24 +540,6 @@ export function createMergeSettings(invalidate: () => void): {
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
-    if (button.dataset.merge === "add-project") {
-      draft();
-      const name = root?.querySelector<HTMLInputElement>("#new-project")?.value.trim() ?? "";
-      const entries = view.data?.projects;
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(name)) view.error = "Enter a Linear project ID.";
-      else if (
-        entries &&
-        Object.keys(entries).some((key) => key.toLowerCase() === name.toLowerCase())
-      )
-        view.error = "This entry already exists.";
-      else if (entries) {
-        entries[name] = {};
-        root?.querySelector("#merge-add-project")?.removeAttribute("open");
-        const input = root?.querySelector<HTMLInputElement>("#new-project");
-        if (input) input.value = "";
-      }
-      paint();
-    }
     if (button.dataset.merge === "reload") void load();
   };
   const submit = (event: Event) => {
@@ -735,7 +564,7 @@ export function createMergeSettings(invalidate: () => void): {
       return;
     }
     const started = generation;
-    const { githubQueue, githubQueueError, upToDateRule, riskGate, hotFiles } = view.data;
+    const { upToDateRule, riskGate, hotFiles } = view.data;
     void request("Saving merging settings…", async () => {
       const data = await mergeSettingsRequest(
         engine!,
@@ -752,8 +581,6 @@ export function createMergeSettings(invalidate: () => void): {
       if (started !== generation) return;
       view.data = {
         ...data,
-        ...(githubQueue === undefined ? {} : { githubQueue }),
-        ...(githubQueueError ? { githubQueueError } : {}),
         ...(upToDateRule ? { upToDateRule } : {}),
         ...(riskGate ? { riskGate } : {}),
         ...(hotFiles ? { hotFiles } : {}),
@@ -767,7 +594,6 @@ export function createMergeSettings(invalidate: () => void): {
     if (!target.name) return;
     // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
     if (target.type === "number") return;
-    if (target.name.startsWith("new-")) return;
     draft();
     paint();
   };

@@ -1,0 +1,262 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import {
+  insertQueuedItem,
+  sourcelessItemDeciderSteps,
+  standaloneTeamId,
+  standaloneWorkspace,
+  workspaceMember,
+  type Db,
+} from "../src/db";
+import { createWorkspaceAccess, WORKSPACE_COOKIE } from "../src/workspace";
+import { tempStore } from "./pglite";
+
+const ORIGIN = "http://127.0.0.1:8787";
+const SETUP_TOKEN = "fixture-setup-token";
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+/** GitHub sign-in with synthetic GitHub accounts, a disposable store and no network. */
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "paws-github-sign-in-"));
+  const { db, close } = await tempStore();
+  cleanups.push(async () => {
+    await close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  let setupToken: string | null = SETUP_TOKEN;
+  let nextUser = { id: 1, login: "first-admin" };
+  const access = createWorkspaceAccess({
+    store: db,
+    publicUrl: ORIGIN,
+    clientId: "",
+    installedOrganization: null,
+    secretsDir: join(root, "secrets"),
+    githubAttributionClient: { clientId: "app-client", clientSecret: "fixture-secret" },
+    setup: {
+      token: async () => setupToken,
+      forget: async () => {
+        setupToken = null;
+      },
+    },
+    fetch: (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.href === "https://github.com/login/oauth/access_token")
+        return Response.json({ access_token: "ghu_fixture", scope: "", token_type: "bearer" });
+      if (url.href === "https://api.github.com/user")
+        return Response.json({ ...nextUser, type: "User", name: nextUser.login });
+      throw new Error(`Unexpected request to ${url.href}`);
+    }) as typeof fetch,
+  });
+  async function signIn(start: string, as: { id: number; login: string }) {
+    nextUser = as;
+    const begun = await access.handle(new Request(`${ORIGIN}${start}`));
+    if (begun?.status !== 303) return { status: begun?.status ?? 404, cookie: null };
+    const target = new URL(begun.headers.get("location")!);
+    expect(target.origin + target.pathname).toBe("https://github.com/login/oauth/authorize");
+    const login = begun.headers.get("set-cookie")!.split(";")[0]!;
+    const state = target.searchParams.get("state")!;
+    const done = await access.handle(
+      new Request(`${ORIGIN}/auth/github/callback?state=${state}&code=fixture`, {
+        headers: { cookie: login },
+      }),
+    );
+    const cookie =
+      done?.headers
+        .getSetCookie()
+        .find((value) => value.startsWith(`${WORKSPACE_COOKIE}=`))
+        ?.split(";")[0] ?? null;
+    return { status: done?.status ?? 404, cookie, body: await done?.text() };
+  }
+  async function session(cookie: string) {
+    const response = await access.handle(
+      new Request(`${ORIGIN}/api/auth/session`, { headers: { cookie } }),
+    );
+    return { status: response!.status, body: (await response!.json()) as Record<string, unknown> };
+  }
+  async function api(cookie: string, method: string, path: string, body?: unknown) {
+    const csrf = ((await session(cookie)).body["csrfToken"] as string | undefined) ?? "";
+    const response = await access.handle(
+      new Request(`${ORIGIN}${path}`, {
+        method,
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          "x-paws-csrf": csrf,
+          "content-type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    );
+    return { status: response!.status, body: (await response!.json()) as Record<string, unknown> };
+  }
+  return { db, access, signIn, session, api };
+}
+
+async function claim(f: Fixture) {
+  const admin = await f.signIn(`/setup?token=${SETUP_TOKEN}`, { id: 1, login: "first-admin" });
+  expect(admin.status).toBe(303);
+  const workspace = (await standaloneWorkspace(f.db))!;
+  expect(workspace.organizationId).toBeNull();
+  return { cookie: admin.cookie!, workspaceId: workspace.id };
+}
+
+async function memberOf(db: Db, workspaceId: string, githubId: number) {
+  const user = await db.run((q) =>
+    q.one(
+      q.orm
+        .select({ id: q.t.workspaceUser.id })
+        .from(q.t.workspaceUser)
+        .where(eq(q.t.workspaceUser.githubId, githubId)),
+    ),
+  );
+  return user ? workspaceMember(db, workspaceId, user.id) : null;
+}
+
+test("the setup link makes the first GitHub account the admin of a workspace without Linear", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  const admin = await memberOf(f.db, workspaceId, 1);
+  expect(admin).toMatchObject({ role: "admin", linearUserId: null });
+  expect(admin?.teamIds).toEqual([standaloneTeamId(workspaceId)]);
+  expect((await f.session(cookie)).status).toBe(200);
+  const again = await f.signIn(`/setup?token=${SETUP_TOKEN}`, { id: 9, login: "late" });
+  expect(again.status).toBe(410);
+  const wrong = await f.signIn("/setup?token=guess", { id: 9, login: "late" });
+  expect(wrong.status).toBe(410);
+});
+
+test("a wrong setup token is refused before anyone claims the workspace", async () => {
+  const f = await fixture();
+  const wrong = await f.signIn("/setup?token=guess", { id: 1, login: "first-admin" });
+  expect(wrong.status).toBe(403);
+  expect(await standaloneWorkspace(f.db)).toBeNull();
+});
+
+test("only invited GitHub accounts sign in, and a revoked member is refused", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  const stranger = await f.signIn("/auth/github", { id: 2, login: "stranger" });
+  expect(stranger.status).toBe(403);
+  expect(stranger.cookie).toBeNull();
+  expect(stranger.body).toContain("stranger has not been invited");
+
+  const invited = await f.api(cookie, "POST", "/api/workspaces/invites", { login: "@Invited-Dev" });
+  expect(invited.status).toBe(200);
+  const listed = await f.api(cookie, "GET", "/api/workspaces/invites");
+  expect(JSON.stringify(listed.body)).toContain("invited-dev");
+
+  const member = await f.signIn("/auth/github", { id: 3, login: "invited-dev" });
+  expect(member.status).toBe(303);
+  expect(await memberOf(f.db, workspaceId, 3)).toMatchObject({ role: "member", active: true });
+  // The invite is used up: the account now signs in by its GitHub id, even under a new login.
+  const renamed = await f.signIn("/auth/github", { id: 3, login: "renamed-dev" });
+  expect(renamed.status).toBe(303);
+  // A member cannot invite people.
+  const refused = await f.api(member.cookie!, "POST", "/api/workspaces/invites", { login: "x" });
+  expect(refused.status).toBe(403);
+
+  const userId = (await memberOf(f.db, workspaceId, 3))!.userId;
+  const revoke = await f.api(cookie, "PUT", "/api/workspaces/members", { userId, revoked: true });
+  expect(revoke.status).toBe(200);
+  const revoked = await f.signIn("/auth/github", { id: 3, login: "renamed-dev" });
+  expect(revoked.status).toBe(403);
+  expect(revoked.cookie).toBeNull();
+});
+
+test("a revoked invite cannot be used", async () => {
+  const f = await fixture();
+  const { cookie } = await claim(f);
+  await f.api(cookie, "POST", "/api/workspaces/invites", { login: "maybe" });
+  const listed = (await f.api(cookie, "GET", "/api/workspaces/invites")).body as {
+    invites: { id: string }[];
+  };
+  const revoked = await f.api(cookie, "PUT", "/api/workspaces/invites", {
+    inviteId: listed.invites[0]!.id,
+    revoked: true,
+  });
+  expect(revoked.status).toBe(200);
+  expect((await f.signIn("/auth/github", { id: 4, login: "maybe" })).status).toBe(403);
+});
+
+test("Linear sign-in is not offered without a Linear installation", async () => {
+  const f = await fixture();
+  const linear = await f.access.handle(new Request(`${ORIGIN}/auth/linear`));
+  expect(linear?.status).toBe(404);
+  const anonymous = await f.access.handle(new Request(`${ORIGIN}/api/auth/session`));
+  expect(anonymous?.status).toBe(401);
+  expect(await anonymous!.json()).toMatchObject({ signIn: "github", configured: true });
+});
+
+test("on an item with no source, the starter and admins decide and other members do not", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  for (const login of ["starter", "other"])
+    await f.api(cookie, "POST", "/api/workspaces/invites", { login });
+  await f.signIn("/auth/github", { id: 5, login: "starter" });
+  await f.signIn("/auth/github", { id: 6, login: "other" });
+  const starter = (await memberOf(f.db, workspaceId, 5))!.userId;
+  const other = (await memberOf(f.db, workspaceId, 6))!.userId;
+  const admin = (await memberOf(f.db, workspaceId, 1))!.userId;
+  const { id: itemId } = await insertQueuedItem(f.db);
+  await f.db.run((q) =>
+    q.exec(
+      q.orm.update(q.t.workItem).set({ ownerUserId: starter }).where(eq(q.t.workItem.id, itemId)),
+    ),
+  );
+  const decides = (userId: string) =>
+    f.db.run((q) => sourcelessItemDeciderSteps(q, { itemId, workspaceId, userId }));
+  expect(await decides(starter)).toBe(true);
+  expect(await decides(admin)).toBe(true);
+  expect(await decides(other)).toBe(false);
+  const revoke = await f.api(cookie, "PUT", "/api/workspaces/members", {
+    userId: starter,
+    revoked: true,
+  });
+  expect(revoke.status).toBe(200);
+  expect(await decides(starter)).toBe(false);
+});
+
+test("every connected repository belongs to the one team every invited member is in", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  const saved = await f.api(cookie, "PUT", "/api/workspaces/repositories", {
+    repositories: [{ repository: "Acme/App" }, { repository: "acme/api" }],
+  });
+  expect(saved.status).toBe(200);
+  const listed = (await f.api(cookie, "GET", "/api/workspaces/repositories")).body as {
+    repositories: { repository: string; teamId: string }[];
+  };
+  expect(listed.repositories.map(({ repository, teamId }) => [repository, teamId]).sort()).toEqual([
+    ["acme/api", standaloneTeamId(workspaceId)],
+    ["acme/app", standaloneTeamId(workspaceId)],
+  ]);
+  await f.api(cookie, "POST", "/api/workspaces/invites", { login: "dev" });
+  await f.signIn("/auth/github", { id: 7, login: "dev" });
+  expect((await memberOf(f.db, workspaceId, 7))?.teamIds).toEqual([standaloneTeamId(workspaceId)]);
+});
+
+test("an admin without Linear chooses repositories for the workspace's one team", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  const teams = await f.access.repositoryTeams(
+    new Request(`${ORIGIN}/api/workspaces/github-repositories`, { headers: { cookie } }),
+    AbortSignal.timeout(5_000),
+  );
+  expect(teams).toEqual([
+    { id: standaloneTeamId(workspaceId), name: expect.any(String) as unknown as string, key: "" },
+  ]);
+  await expect(
+    f.access.repositoryTeams(
+      new Request(`${ORIGIN}/api/workspaces/github-repositories`),
+      AbortSignal.timeout(5_000),
+    ),
+  ).rejects.toThrow("Workspace team access is unavailable.");
+});

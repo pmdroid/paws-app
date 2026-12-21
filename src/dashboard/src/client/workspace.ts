@@ -6,6 +6,7 @@ import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeLinearSettings } from "./linear-settings";
+import { initializeMcpConnections } from "./mcp-connections-settings";
 import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -21,6 +22,8 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  /** How people sign in: with Linear, or with GitHub when Paws runs without Linear. */
+  signIn?: "linear" | "github";
 };
 
 const SIGN_IN_RETURN = "paws.signInReturn";
@@ -110,6 +113,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       onboarding?: boolean;
       configured?: boolean;
       reconnect?: boolean;
+      signIn?: "linear" | "github";
     } | null;
     const onboarding = state?.onboarding === true;
     const reconnect = state?.reconnect === true;
@@ -129,6 +133,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     const content = document.querySelector("#page-content");
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
+    if (state?.signIn === "github") {
+      if (content !== null)
+        renderMarkup(
+          content,
+          `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="muted">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
+        );
+      if (root !== null) root.hidden = true;
+      return false;
+    }
     const heading = reconnect
       ? "Reconnect Linear"
       : onboarding
@@ -170,6 +183,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     return false;
   }
   const session = (await response.json()) as BrowserSession;
+  const linear = session.signIn !== "github";
   signedInReader = JSON.stringify([session.userId ?? null, session.workspaceId, session.role]);
   setSettingsAdmin(session.role === "admin");
   const csrf = document.querySelector('meta[name="paws-csrf"]');
@@ -182,6 +196,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       renderSetupScreen(content, {
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
+        linear,
         signOut: () => signOut(session.csrfToken),
       });
     return false;
@@ -200,7 +215,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const role = session.role.charAt(0).toUpperCase() + session.role.slice(1);
   renderMarkup(
     root,
-    `<section data-settings-page="account" class="settings-section"><h2>Linear account</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? "Linear account")}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linearConnectionMarkup(workspaceName)}`,
+    `<section data-settings-page="account" class="settings-section"><h2>${linear ? "Linear account" : "Your account"}</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? (linear ? "Linear account" : "Your account"))}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linear ? linearConnectionMarkup(workspaceName) : ""}`,
   );
   async function report(action: () => Promise<void>) {
     const feedback = root!.querySelector("#workspace-feedback");
@@ -221,11 +236,13 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       }),
   );
   initializeWorkspaceMembers(root, session);
-  initializeLinearSettings(root, session.csrfToken, session.role === "admin");
+  // Linear updates, the Linear connection and its secrets only apply while Linear is connected.
+  if (linear) initializeLinearSettings(root, session.csrfToken, session.role === "admin");
   initializeWorkspaceAttribution(root, session.csrfToken);
+  initializeMcpConnections(root, session.csrfToken);
   if (session.role === "admin") {
-    initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, true);
+    if (linear) initializeLinearRotations(root, session.csrfToken);
+    initializeWorkspaceGitHub(root, session.csrfToken, true, linear);
     initializeWorkspaceAudit(root);
   }
   showWorkspaceSettingsPage(page());
@@ -299,7 +316,7 @@ async function signOut(csrfToken: string) {
 }
 
 function setLoginLayout(login: boolean): void {
-  for (const selector of ["#top", "#banner", "#linear-session-start"]) {
+  for (const selector of ["#top", "#banner", "#linear-session-start", "#new-work"]) {
     const element = document.querySelector<HTMLElement>(selector);
     if (element) element.hidden = login;
   }

@@ -1,6 +1,9 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
+import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+
+export * from "./time-cost-contract";
 /**
  * Dashboard resource responses served by the local Paws engine. Each page reads its own
  * resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`,
@@ -167,7 +170,32 @@ export interface StatusItem {
   hostDiskFull?: string;
   usageWait?: StatusUsageWait;
   currentPhase?: StatusCurrentPhase;
+  /** How work added from outside Paws's own pages came in. Absent for any other work. */
+  origin?: StatusItemOrigin;
+  /** Where a start asked for work added through MCP stands. Absent for any other work. */
+  start?: StatusItemStart;
 }
+
+export const ORIGIN_VIAS = ["mcp"] as const;
+export type OriginVia = (typeof ORIGIN_VIAS)[number];
+
+/**
+ * Who added a work item and through which client. Holds no connection id, token or hash.
+ * `client` is the client's own name: untrusted text that pages show as text.
+ */
+export interface StatusItemOrigin {
+  via: OriginVia;
+  /** The proposer's GitHub login, or their name in Paws when they linked no GitHub account. */
+  proposedBy: string;
+  client: string;
+}
+
+export const START_STATES = ["requested", "started"] as const;
+
+/** `requested` while a start asked through MCP waits for a person; `started` names the owner. */
+export type StatusItemStart =
+  | { state: "requested"; requestedAt: string }
+  | { state: "started"; owner: string; startedAt: string };
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -436,6 +464,17 @@ export const LINK_ASK_KINDS = [
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
+export const LINK_ASK_DECISION_NAMES = [
+  "approve",
+  "changes",
+  "answer",
+  "rethink",
+  "continue",
+  "split",
+  "stop",
+] as const;
+export type LinkAskDecisionName = (typeof LINK_ASK_DECISION_NAMES)[number];
+
 /** A decision a signed-in person makes on the item page. Linear carries its `link`. */
 export interface StatusLinkAsk {
   kind: LinkAskKind;
@@ -454,6 +493,11 @@ export interface StatusLinkAsk {
   /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
   spend?: StatusSpendAsk;
+  /**
+   * The decisions the server takes for this ask, Split only when it is offered. Absent from older
+   * servers; the card then shows the kind's usual choices.
+   */
+  decisions?: LinkAskDecisionName[];
 }
 
 export interface StatusSpendAsk {
@@ -463,6 +507,13 @@ export interface StatusSpendAsk {
   runs: number;
   diff?: { lines: number; files: number };
   split: boolean;
+  /**
+   * Set when the item reached its agent turn limit: the turns it had, the limit, and how many
+   * more turns Keep going allows.
+   */
+  turns?: { count: number; limit: number; step: number };
+  /** True when spend stayed under the budget, so only the turn limit stopped the work. */
+  underBudget?: boolean;
 }
 
 /**
@@ -519,6 +570,10 @@ export interface StatusReviewRounds {
   bugClass: string | null;
   /** How many more rounds Keep going grants, when the policy says. */
   limit: number | null;
+  /** Whether Split the issue is offered. */
+  split?: boolean;
+  /** Why Paws recommends splitting; Split leads the choices when set. */
+  recommendSplit?: string;
 }
 
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
@@ -670,6 +725,12 @@ export interface StatusFiledIssue {
 /** `POST` `{ itemId, reviewId, location, explanation }`: file a pre-existing finding in Linear. */
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
+/** `POST` `{ itemId, version }`: start a follow-up kept in Paws. */
+export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
+
+/** `POST` `{ itemId }`: dismiss a follow-up kept in Paws before it starts. */
+export const FOLLOW_UP_DISMISS_PATH = "/api/follow-ups/dismiss";
+
 /** One Closeout run of a candidate (head and policy), oldest first in `StatusVerdict.attempts`. */
 export interface StatusCloseoutAttempt {
   number: number;
@@ -739,7 +800,7 @@ export const MERGE_WAIT_REASONS = [
 ] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
 /** Settings → Merging. `queue` merges one at a time per repository. */
-export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
+export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 export type MergeOrderSetting = (typeof MERGE_ORDERS)[number];
 export const MAIN_MOVED_CHOICES = ["overlap", "green", "ci", "closeout"] as const;
 export type MainMovedSetting = (typeof MAIN_MOVED_CHOICES)[number];
@@ -846,6 +907,7 @@ export type IssueListItem = Pick<
   | "stateTimes"
   | "ownerId"
   | "currentPhase"
+  | "origin"
 > & { agent?: string; finishedAt?: string; pullNumber?: number };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -866,6 +928,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     pr,
     ownerId,
     currentPhase,
+    origin,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -881,6 +944,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(queue === undefined ? {} : { queue }),
     ...(held === undefined ? {} : { held }),
     ...(currentPhase === undefined ? {} : { currentPhase }),
+    ...(origin === undefined ? {} : { origin }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -930,6 +994,47 @@ export type StatusIssueVm = {
   detail?: string | null;
 };
 
+const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
+
+/**
+ * One issue VM the item had, oldest first in `issueVmAttempts`. A null time is a setup step
+ * Paws did not record for this VM; `failure` is one redacted line.
+ */
+export type StatusIssueVmAttempt = {
+  attempt: number;
+  provider: string;
+  state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
+  runner: string | null;
+  host: string | null;
+  requestedAt: string;
+  createdAt: string | null;
+  packagesAt: string | null;
+  runnerInstallAt: string | null;
+  runnerOnlineAt: string | null;
+  reusedAt: string | null;
+  endedAt: string | null;
+  failure: string | null;
+};
+
+function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
+  const body = object(input, path);
+  return {
+    attempt: count(body, "attempt", path),
+    provider: string(body, "provider", path),
+    state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
+    runner: nullableText(body, "runner", path),
+    host: nullableText(body, "host", path),
+    requestedAt: dateString(body, "requestedAt", path),
+    createdAt: nullableDate(body, "createdAt", path),
+    packagesAt: nullableDate(body, "packagesAt", path),
+    runnerInstallAt: nullableDate(body, "runnerInstallAt", path),
+    runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
+    reusedAt: nullableDate(body, "reusedAt", path),
+    endedAt: nullableDate(body, "endedAt", path),
+    failure: nullableText(body, "failure", path),
+  };
+}
+
 export interface StatusAgentCheck {
   id: string;
   state: "running" | "passed" | "failed";
@@ -946,6 +1051,8 @@ export interface IssueDetailResponse {
   issue: StatusItem;
   costItemId?: string;
   issueVm?: StatusIssueVm;
+  /** Every issue VM the item had, oldest first; absent when it never had one. */
+  issueVmAttempts?: StatusIssueVmAttempt[];
   earlierSessions: StatusItem[];
   blocks: string[];
   risk: StatusItemRisk | null;
@@ -962,6 +1069,88 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  /** Time by state, VM runtime, agent turns and separate costs. Absent from older servers. */
+  timeCost?: StatusTimeCost;
+  /** The item's Paws session: its activity and every question with who answered it. */
+  session?: StatusSessionTimeline;
+  /** The latest split Paws stored for this item, read from its split decision. */
+  split?: StatusSplit;
+}
+
+const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
+
+export interface StatusSessionTimeline {
+  /** The session lives in Paws alone: nothing is posted to Linear. */
+  pawsOnly: boolean;
+  /** Questions also go to the Linear agent session. */
+  mirrorQuestions: boolean;
+  /** The item a message from the session page goes to; absent when none can be sent. */
+  messageItemId?: string | null;
+  /** The work finished or stopped and has a Linear session, so it can start fresh. */
+  startFresh?: boolean;
+  activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
+  questions: {
+    id: string;
+    body: string;
+    status: (typeof SESSION_QUESTION_STATUSES)[number];
+    answer: string | null;
+    answeredByName: string | null;
+    askedAt: string;
+    answeredAt: string | null;
+  }[];
+}
+
+export const SPLIT_STATUSES = ["asked", "approved", "auto", "rejected", "edited"] as const;
+export type SplitStatus = (typeof SPLIT_STATUSES)[number];
+
+/**
+ * A split proposal and its decision. `asked` waits on `questionId`; `stale` marks an `asked`
+ * split whose question is no longer open or whose item no longer waits for it. `approved` and
+ * `auto` file `drafts` once; `children` holds what was filed, by draft position.
+ */
+export interface StatusSplit {
+  id: string;
+  status: SplitStatus;
+  questionId: string | null;
+  stale: boolean;
+  /** 1 for the first proposal on this item; higher after feedback asked for a revision. */
+  revision: number;
+  proposedAt: string;
+  filedAt: string | null;
+  closedAt: string | null;
+  drafts: StatusSplitDraft[];
+  children: StatusSplitChild[];
+}
+
+/** One proposed sub-issue. Sections absent from the stored description are left out. */
+export interface StatusSplitDraft {
+  title: string;
+  problem?: string;
+  evidence?: string;
+  change?: string[];
+  hardCases?: string;
+  leaveAlone?: string;
+  sizeBudget?: number;
+  other?: string;
+  acceptance: string[];
+  /** Positions of earlier drafts that must merge first. */
+  waitsFor: number[];
+}
+
+export interface StatusSplitChild {
+  position: number;
+  identifier: string;
+  url: string | null;
+  merged: boolean;
+  /** Present when the viewer can open the child's own item. */
+  path?: string;
+  state?: ItemState;
+  /**
+   * The child's open questions, as `/api/questions` lists them to this viewer. Present only with
+   * `path`; answers go through the question answer route like any other question.
+   */
+  questions?: StatusQuestion[];
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -986,6 +1175,10 @@ export interface StatusFollowUp {
   title?: string;
   url?: string | null;
   started?: boolean;
+  /** Follow-up work kept in Paws that nobody has started: what Start and Dismiss send. */
+  proposed?: { itemId: string; version: number };
+  /** Follow-up work kept in Paws that a person dismissed before it started. */
+  dismissed?: boolean;
   state?: ItemState;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
@@ -1151,6 +1344,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                     }),
               },
             }),
+        ...(body.issueVmAttempts === undefined
+          ? {}
+          : { issueVmAttempts: list("issueVmAttempts", readIssueVmAttempt) }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>
           readItem(entry, index + 1),
         ),
@@ -1177,11 +1373,23 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...(body.session === undefined
+          ? {}
+          : { session: readSessionTimeline(body.session, `${path}.session`) }),
+        ...timeCostOf(body.timeCost),
+        ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
       };
     },
     "contract.parseIssueDetailResponse",
     "Invalid issue detail",
   );
+}
+
+function timeCostOf(input: unknown): { timeCost?: StatusTimeCost } {
+  const timeCost = readTimeCost(input, "issue.timeCost", (error) =>
+    journalCaught(error, "contract.readTimeCost", null),
+  );
+  return timeCost === undefined ? {} : { timeCost };
 }
 
 export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseResult {
@@ -1208,6 +1416,8 @@ export const SETUP_API_PATH = "/api/setup";
 
 export interface SetupResponse {
   role: "admin" | "member";
+  /** The workspace is connected to a Linear organization. */
+  linear: boolean;
   github: boolean;
   issueVms: boolean;
   ownRunner: boolean;
@@ -1222,6 +1432,7 @@ export function parseSetupResponse(input: unknown) {
       const body = object(input, path);
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
+        linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         github: boolean(body, "github", path),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),
@@ -1338,7 +1549,25 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
+    ...optional("origin", readOrigin),
   };
+}
+
+function readOrigin(input: unknown, path: string): StatusItemOrigin {
+  const body = object(input, path);
+  return {
+    via: oneOf(string(body, "via", path), ORIGIN_VIAS, `${path}.via`),
+    proposedBy: text(body, "proposedBy", path),
+    client: text(body, "client", path),
+  };
+}
+
+function readStart(input: unknown, path: string): StatusItemStart {
+  const body = object(input, path);
+  const state = oneOf(string(body, "state", path), START_STATES, `${path}.state`);
+  return state === "requested"
+    ? { state, requestedAt: dateString(body, "requestedAt", path) }
+    : { state, owner: text(body, "owner", path), startedAt: dateString(body, "startedAt", path) };
 }
 
 function readOverviewIssue(input: unknown, path: string): OverviewIssue {
@@ -1450,6 +1679,53 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
             detail: string(ask, "detail", `${path}.linkAsk`),
           },
   };
+}
+
+/** The waits on work the signed-in person started: their Needs your input list. */
+export const NEEDS_INPUT_API_PATH = "/api/needs-input";
+
+const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout", "start", "risk"] as const;
+
+export interface NeedsInputEntry {
+  questionId: string | null;
+  itemId: string;
+  itemKey: string;
+  title: string;
+  /**
+   * A question to answer, spent review rounds to decide, a blocked Closeout, a start to approve,
+   * or a risk approval.
+   */
+  wait: (typeof NEEDS_INPUT_WAITS)[number];
+  askedAt: number;
+}
+
+export interface NeedsInputResponse {
+  count: number;
+  items: NeedsInputEntry[];
+}
+
+export function parseNeedsInputResponse(input: unknown) {
+  return parsed(
+    () => {
+      const path = "needsInput";
+      const body = object(input, path);
+      const items = array(body, "items", path).map((entry, index) => {
+        const at = `${path}.items[${index}]`;
+        const item = object(entry, at);
+        return {
+          questionId: nullableText(item, "questionId", at),
+          itemId: text(item, "itemId", at),
+          itemKey: text(item, "itemKey", at),
+          title: string(item, "title", at),
+          wait: oneOf(string(item, "wait", at), NEEDS_INPUT_WAITS, `${at}.wait`),
+          askedAt: count(item, "askedAt", at),
+        };
+      });
+      return { count: count(body, "count", path), items };
+    },
+    "contract.parseNeedsInputResponse",
+    "Invalid Needs your input list",
+  );
 }
 
 export const QUESTIONS_API_PATH = "/api/questions";
@@ -1946,7 +2222,22 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
+    ...(body.proposed === undefined
+      ? {}
+      : { proposed: readFollowUpProposal(body.proposed, `${path}.proposed`) }),
+    ...(body.dismissed === true ? { dismissed: true } : {}),
   };
+}
+
+function readFollowUpProposal(
+  input: unknown,
+  path: string,
+): NonNullable<StatusFollowUp["proposed"]> {
+  const body = object(input, path);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
+    throw new DashboardContractError(`${path}.version must be an integer >= 0`);
+  return { itemId: text(body, "itemId", path), version };
 }
 
 function readFollowUpPull(input: unknown, path: string): NonNullable<StatusFollowUp["pull"]> {
@@ -1986,11 +2277,109 @@ function readPullCiAndSize(
 
 const CI_STATES = ["pending", "passed", "failed"] as const;
 
+function readSplit(input: unknown, path: string): StatusSplit {
+  const body = object(input, path);
+  const drafts = array(body, "drafts", path).map((entry, index) =>
+    readSplitDraft(entry, `${path}.drafts[${index}]`),
+  );
+  return {
+    id: text(body, "id", path),
+    status: oneOf(string(body, "status", path), SPLIT_STATUSES, `${path}.status`),
+    questionId: nullableText(body, "questionId", path),
+    stale: boolean(body, "stale", path),
+    revision: positiveInteger(body, "revision", path),
+    proposedAt: dateString(body, "proposedAt", path),
+    filedAt: nullableDate(body, "filedAt", path),
+    closedAt: nullableDate(body, "closedAt", path),
+    drafts,
+    children: array(body, "children", path).map((entry, index) =>
+      readSplitChild(entry, `${path}.children[${index}]`),
+    ),
+  };
+}
+
+function readSplitDraft(input: unknown, path: string): StatusSplitDraft {
+  const body = object(input, path);
+  const optional = (key: "problem" | "evidence" | "hardCases" | "leaveAlone" | "other") =>
+    body[key] === undefined ? {} : { [key]: text(body, key, path) };
+  return {
+    title: text(body, "title", path),
+    ...optional("problem"),
+    ...optional("evidence"),
+    ...(body.change === undefined ? {} : { change: stringArray(body, "change", path) }),
+    ...optional("hardCases"),
+    ...optional("leaveAlone"),
+    ...(body.sizeBudget === undefined
+      ? {}
+      : { sizeBudget: positiveInteger(body, "sizeBudget", path) }),
+    ...optional("other"),
+    acceptance: stringArray(body, "acceptance", path),
+    waitsFor: array(body, "waitsFor", path).map((entry, index) => {
+      if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 0)
+        throw new DashboardContractError(`${path}.waitsFor[${index}] must be an integer >= 0`);
+      return entry;
+    }),
+  };
+}
+
+function readSplitChild(input: unknown, path: string): StatusSplitChild {
+  const body = object(input, path);
+  return {
+    position: count(body, "position", path),
+    identifier: text(body, "identifier", path),
+    url: body.url === null ? null : text(body, "url", path),
+    merged: boolean(body, "merged", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    ...(body.state === undefined
+      ? {}
+      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.questions === undefined
+      ? {}
+      : {
+          questions: array(body, "questions", path).map((entry, index) =>
+            readQuestion(entry, index),
+          ),
+        }),
+  };
+}
+
 function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const body = object(input, path);
   const identifier = text(body, "identifier", path);
   if (body.title === undefined) return { identifier };
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
+}
+
+function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
+  const body = object(input, path);
+  return {
+    pawsOnly: boolean(body, "pawsOnly", path),
+    mirrorQuestions: boolean(body, "mirrorQuestions", path),
+    messageItemId: optionalText(body, "messageItemId"),
+    startFresh: optionalBoolean(body, "startFresh"),
+    activities: array(body, "activities", path).map((entry, index) => {
+      const at = `${path}.activities.${index}`;
+      const activity = object(entry, at);
+      return {
+        kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
+        body: string(activity, "body", at),
+        at: dateString(activity, "at", at),
+      };
+    }),
+    questions: array(body, "questions", path).map((entry, index) => {
+      const at = `${path}.questions.${index}`;
+      const question = object(entry, at);
+      return {
+        id: text(question, "id", at),
+        body: string(question, "body", at),
+        status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
+        answer: nullableText(question, "answer", at),
+        answeredByName: nullableText(question, "answeredByName", at),
+        askedAt: dateString(question, "askedAt", at),
+        answeredAt: nullableDate(question, "answeredAt", at),
+      };
+    }),
+  };
 }
 
 function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFeedback {
@@ -2171,6 +2560,8 @@ function readItem(input: unknown, index: number): StatusItem {
       ? {}
       : { stageTimes: readStageTimes(body.stageTimes, `${path}.stageTimes`) }),
     ...readCurrentPhase(body, path),
+    ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
+    ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
   };
 }
 
@@ -2488,7 +2879,8 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
 function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
   const kind = oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`);
-  const loose = kind === "spend" ? string : text;
+  // A spend ask and a question asked before the first commit have no head.
+  const loose = kind === "spend" || kind === "question" ? string : text;
   return {
     kind,
     head: loose(body, "head", path),
@@ -2501,6 +2893,15 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
     ...(body.spend === undefined ? {} : { spend: readSpendAsk(body.spend, `${path}.spend`) }),
+    ...(body.decisions === undefined
+      ? {}
+      : {
+          // A decision this dashboard does not know is left out rather than failing the page.
+          decisions: stringArray(body, "decisions", path).filter(
+            (decision): decision is LinkAskDecisionName =>
+              (LINK_ASK_DECISION_NAMES as readonly string[]).includes(decision),
+          ),
+        }),
   };
 }
 
@@ -2513,6 +2914,7 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
     return value;
   };
   const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
+  const turns = body.turns === undefined ? undefined : object(body.turns, `${path}.turns`);
   return {
     ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
     runs: count(body, "runs", path),
@@ -2525,6 +2927,16 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
         }
       : {}),
     split: optionalBoolean(body, "split"),
+    ...(turns
+      ? {
+          turns: {
+            count: count(turns, "count", `${path}.turns`),
+            limit: count(turns, "limit", `${path}.turns`),
+            step: count(turns, "step", `${path}.turns`),
+          },
+        }
+      : {}),
+    ...(body.underBudget === true ? { underBudget: true } : {}),
   };
 }
 
@@ -2592,6 +3004,10 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),
     limit: optionalCount(body, "limit", path),
+    ...(body.split === true ? { split: true } : {}),
+    ...(typeof body.recommendSplit === "string" && body.recommendSplit.trim()
+      ? { recommendSplit: body.recommendSplit }
+      : {}),
   };
 }
 
@@ -2908,8 +3324,10 @@ function readMergeAfter(input: unknown, path: string): { itemId: string; files: 
 function readMergeSettings(input: unknown, path: string): StatusMergeSettings {
   if (input === undefined) return { order: "queue", mainMoved: "ci", rule: null };
   const body = object(input, path);
+  const order = string(body, "order", path);
   return {
-    order: oneOf(string(body, "order", path), MERGE_ORDERS, `${path}.order`),
+    // An engine that still keeps the retired `github-queue` order merges like `ci-green`.
+    order: order === "github-queue" ? "ci-green" : oneOf(order, MERGE_ORDERS, `${path}.order`),
     mainMoved: oneOf(string(body, "mainMoved", path), MAIN_MOVED_CHOICES, `${path}.mainMoved`),
     rule: body.rule === undefined ? null : nullableText(body, "rule", path),
   };

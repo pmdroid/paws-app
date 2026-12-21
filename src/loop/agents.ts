@@ -117,7 +117,7 @@ export const POST_UPDATE_PROMPT =
   "Call post_update when a step of your plan completes or changes, when you find something that matters (a cause, a constraint, a failing or passing check), and when you are blocked. Say what you found and what you do next. Combine changes that happen close together.";
 
 export const REPLY_PROMPT =
-  "When a person in Linear asks you something or sends a follow-up, answer them with reply; it posts in the conversation where they wrote. Use post_update only for progress.";
+  "When a person asks you something or sends a follow-up, answer them with reply; it posts in the conversation where they wrote. Use post_update only for progress.";
 
 /** The run prompt's line for paths the checkout left out, so the agent neither seeks nor recreates them. */
 export function hiddenPathsPrompt(paths: readonly string[]): string {
@@ -144,7 +144,7 @@ export function implementPrompt(input: {
     "Work only in this repository.",
     "History older than the last 200 commits has no file contents in this checkout, so git show or git blame on old versions can fail. Read the current files instead.",
     ...(input.hiddenPaths?.length ? [hiddenPathsPrompt(input.hiddenPaths)] : []),
-    "When this repository has `test/proofs/` and you change how an item moves through Paws (Linear, GitHub, merge, questions), add or update a proof scenario in `test/proofs/` that shows the new behaviour, and run `bun run verify:proof <name>`.",
+    "When this repository has `test/proofs/` and you change how an item moves through Paws (issue sources, GitHub, merge, questions), add or update a proof scenario in `test/proofs/` that shows the new behaviour, and run `bun run verify:proof <name>`.",
     "For a command expected to take more than a few minutes, start it once and wait on it with your own tools, for example run it in the background and wait for it to finish, rather than polling it in a loop.",
     "When you need a product decision, call ask_team with select options when there is a closed set of choices. ask_team ends your turn, and the answer arrives as your next message, so state the question completely and stop working on that path.",
     "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled. Leave verification and publication out of that list.",

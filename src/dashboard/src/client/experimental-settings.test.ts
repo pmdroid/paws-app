@@ -11,13 +11,9 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 let requests: { method: string; path: string; body: unknown }[];
 
 const SWITCHES = [
-  "planning-sessions",
   "pr-label-tool",
   "linked-pull-requests",
   "pull-request-artifacts",
-  "item-spend-budget",
-  "agent-turn-limit",
-  "move-stored-sessions",
   "plugin-system",
 ];
 
@@ -30,16 +26,13 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  let flags = { prLabelTool: true, linkedPullRequests: false, moveStoredSessions: false };
-  let planning = { enabled: false };
+  let flags = { prLabelTool: true, linkedPullRequests: false };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path, body });
-    if (path === "/api/settings/planning") planning = body ?? planning;
     if (path === "/api/settings/experimental" && body) flags = { ...flags, ...body };
-    if (path === "/api/settings/planning") return Response.json(planning);
-    return Response.json({ ...flags, planningSessions: planning.enabled });
+    return Response.json(flags);
   }) as typeof fetch;
 });
 
@@ -56,7 +49,7 @@ async function until(ready: () => boolean) {
   while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function mounted(wait = "#experimental-planning-sessions") {
+async function mounted(wait = "#experimental-pr-label-tool") {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createExperimentalSettings().mount(root, "http://127.0.0.1:8787");
   await until(() => root.querySelector(wait) !== null);
@@ -74,13 +67,12 @@ async function flip(root: HTMLElement, id: string, done: string) {
   return requests.at(-1);
 }
 
-test("the page is last in the workspace list and the splits page has no planning switch", () => {
+test("the page is last in the workspace list", () => {
   setSettingsAdmin(true);
   expect(renderSettingsPage("experimental")).toContain('id="experimental-settings"');
   expect(renderSettingsPage("experimental")).toContain(
     "Features that are still being tried out. Each is off until an admin turns it on.",
   );
-  expect(renderSettingsPage("splits")).not.toContain("planning");
 });
 
 test("an admin sees every switch with its stored value and each sends its own PUT", async () => {
@@ -89,11 +81,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
-  expect(await flip(root, "planning-sessions", "Planning sessions setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/planning",
-    body: { enabled: true },
-  });
   expect(
     await flip(root, "linked-pull-requests", "Continue linked pull requests setting saved."),
   ).toEqual({
@@ -108,27 +95,10 @@ test("an admin sees every switch with its stored value and each sends its own PU
     path: "/api/settings/experimental",
     body: { pullRequestArtifacts: true },
   });
-  expect(await flip(root, "item-spend-budget", "Item spend budget setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { itemSpendBudget: true },
-  });
-  expect(await flip(root, "agent-turn-limit", "Agent turn limit setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { agentTurnLimit: true },
-  });
   expect(await flip(root, "plugin-system", "Plugin system setting saved.")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pluginSystem: true },
-  });
-  expect(
-    await flip(root, "move-stored-sessions", "Move waiting work to a free runner setting saved."),
-  ).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { moveStoredSessions: true },
   });
 });
 
@@ -159,5 +129,8 @@ test("Connections is absent from Experimental settings and search", async () => 
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "connections")).toBeNull();
-  expect(searchSettings("connections")).toEqual([]);
+  // Account › MCP connections matches the word; the experimental Connections switch doesn't.
+  expect(searchSettings("connections")).toEqual([
+    { id: "account", name: "Your account", section: "MCP connections" },
+  ]);
 });

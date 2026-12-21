@@ -464,9 +464,12 @@ export async function probeSchedulerRest(observe: Observe) {
           .where(like(q.t.workItem.id, "priority-%")),
       );
       yield* q.exec(
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: issue(ids[2]!), blockedLinearIssueId: issue(ids[3]!) }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: issue(ids[2]!),
+          blockedKind: "linear",
+          blockedRef: issue(ids[3]!),
+        }),
       );
     });
     const admitted = await workspaceDispatchPg(db, { now: 1000 });

@@ -15,6 +15,7 @@ import {
   type Db,
 } from "../db";
 import { createFakeTracker } from "../linear";
+import { DEFAULT_SPLIT_SETTINGS, type SplitSettings } from "../repository-config";
 import { getQuestionSteps } from "../questions";
 import {
   answerSplitSteps,
@@ -40,7 +41,8 @@ const part = (title: string) => ({
   sizeBudget: 500,
 });
 
-async function workspace(splits?: Record<string, unknown>) {
+async function workspace(splits: Partial<SplitSettings> = {}) {
+  const settings = { ...DEFAULT_SPLIT_SETTINGS, ...splits };
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -56,12 +58,6 @@ async function workspace(splits?: Record<string, unknown>) {
       ...{ workspaceId: "ws", userId: "ann", role: "member", active: true },
       ...{ teamIds: ["pas"], now: 1 },
     });
-    if (splits)
-      yield* q.exec(
-        q.orm
-          .insert(q.t.setting)
-          .values({ key: "settings.splits", value: JSON.stringify(splits), updatedAt: 0 }),
-      );
   });
   const tracker = createFakeTracker();
   const item = async (id: string) => {
@@ -92,7 +88,7 @@ async function workspace(splits?: Record<string, unknown>) {
     const record = (await db.run((q) => getWorkItemSteps(q, id)))!;
     const asked: string[] = [];
     const tools = await splitToolsFor({
-      ...{ store: db, tracker, item: record, runId: run.id, repository: "acme/app" },
+      ...{ store: db, tracker, item: record, runId: run.id, repository: "acme/app", settings },
       now: () => 10,
       onProposed: (runId) => asked.push(runId),
     });
@@ -100,7 +96,7 @@ async function workspace(splits?: Record<string, unknown>) {
       tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
     return { record, run, tools, asked, propose };
   };
-  return { db, tracker, item };
+  return { db, tracker, item, settings };
 }
 
 const splitOf = (db: Db, itemId: string) =>
@@ -153,7 +149,7 @@ test("the first two splits ask, and the third is filed and delegated without ask
 });
 
 test("a rejected or edited proposal does not count toward the ramp", async () => {
-  const { db, item } = await workspace({ approvals_before_auto: 1 });
+  const { db, item } = await workspace({ approvalsBeforeAuto: 1 });
   for (const [id, answer] of [
     ["a", "Keep as one issue"],
     ["b", "Make the first one smaller"],
@@ -171,7 +167,7 @@ test("a rejected or edited proposal does not count toward the ramp", async () =>
 });
 
 test("a sub-issue cannot split, and its rounds question offers no Split", async () => {
-  const { tracker, item, db } = await workspace();
+  const { tracker, item, db, settings } = await workspace();
   tracker.epics.set("issue-parent", {
     ...{ linearIssueId: "issue-parent", identifier: "parent", title: "p", description: "" },
     subIssues: [],
@@ -182,18 +178,18 @@ test("a sub-issue cannot split, and its rounds question offers no Split", async 
     text: "This issue is a sub-issue, and a sub-issue cannot be split.",
     isError: true,
   });
-  expect(await splitLimit(db, tracker, a.record)).toBe(0);
+  expect(await splitLimit(db, tracker, a.record, settings)).toBe(0);
 });
 
 test("disabled means no split is offered", async () => {
-  const { db, tracker, item } = await workspace({ enabled: false });
+  const { db, tracker, item, settings } = await workspace({ enabled: false });
   const a = await item("a");
   expect(a.tools).toBeUndefined();
-  expect(await splitLimit(db, tracker, a.record)).toBe(0);
+  expect(await splitLimit(db, tracker, a.record, settings)).toBe(0);
 });
 
 test("the parent is Done with links once every sub-issue merged", async () => {
-  const { db, item } = await workspace({ approvals_before_auto: 0 });
+  const { db, item } = await workspace({ approvalsBeforeAuto: 0 });
   const parent = await item("parent");
   await parent.propose(["One", "Two"]);
   const split = (await db.run((q) => unfiledAutoSplitSteps(q, "parent")))!;

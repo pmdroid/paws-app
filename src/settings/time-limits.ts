@@ -51,7 +51,7 @@ export async function handleTimeLimitSettingsRequest(
   await writeTimeLimits(options.home, settings);
   await options.audit(
     "settings.time_limits",
-    `Set time limits: implementation ${settings.implementationMinutes} min, fixes ${settings.fixesMinutes} min, Closeout ${settings.closeoutMinutes} min`,
+    `Set the implementation time limit to ${settings.implementationMinutes} min`,
   );
   return listing();
 }

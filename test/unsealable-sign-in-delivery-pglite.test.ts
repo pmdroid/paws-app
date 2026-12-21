@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { createAgentAccountSteps, writeAgentAuthSteps, type Q } from "../src/db";
-import { createFakeRetroArtifacts, createRetroDispatcher } from "../src/retros";
 import { openRunnerAccountHome, RunnerAccountHomeError } from "../src/runner-execution";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -13,13 +12,11 @@ import {
   agentCredentialContext,
   openForRunner,
   signRunnerCommand,
-  signRunnerRetroCommand,
   type RunnerAccount,
   type RunnerCommand,
-  type RunnerRetroCommand,
   type SignedRunnerCommand,
 } from "../src/runner-protocol";
-import { createRunnerWork, createRunnerWorkHttp, RunnerWorkFencedError } from "../src/runner-work";
+import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   describePglite,
   json,
@@ -44,8 +41,6 @@ const files = (data: string) => [
 const signing = generateKeyPairSync("ed25519");
 const sign = (command: RunnerCommand) =>
   signRunnerCommand({ keyId: "coordinator", privateKey: signing.privateKey, command });
-const signRetro = (command: RunnerRetroCommand) =>
-  signRunnerRetroCommand({ keyId: "coordinator", privateKey: signing.privateKey, command });
 const common = (id: string) => ({
   id,
   runnerId: "R",
@@ -68,27 +63,6 @@ const helper = (id: string, account: RunnerAccount): RunnerCommand => ({
   profile: { agent: "codex", model: "fixture-model" },
   prompt: "Distill these sources.",
   account,
-});
-const input = (kind: "digest" | "prompt") => ({
-  kind,
-  workspaceId: "acme",
-  retroId: "retro",
-  sha256: "0".repeat(64),
-  sizeBytes: 1,
-});
-const retro = (id: string, account: RunnerAccount, attempt: number): RunnerRetroCommand => ({
-  ...common(id),
-  type: "retro",
-  capability: 1,
-  retroId: "retro",
-  attempt,
-  settingsRevision: 1,
-  profile: { agent: "codex", model: "fixture-model" },
-  account,
-  executionLimit: { activeMinutes: 15 },
-  output: { maxItems: 5, workedWell: 3, maxChars: 4_000 },
-  digest: input("digest"),
-  prompt: input("prompt"),
 });
 const payload = (envelope: SignedRunnerCommand) =>
   JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as { id: string };
@@ -187,14 +161,6 @@ describePglite((connect) => {
         return true;
       },
     });
-    const retros = createRetroDispatcher({
-      store: db,
-      artifacts: createFakeRetroArtifacts(db),
-      sign: signRetro,
-      credentials,
-      secrets: () => [],
-      now: () => NOW,
-    });
     const workHttp = createRunnerWorkHttp(work);
     const get = (path: string) => new Request(`https://runner${path}`, { method: "GET" });
     const helperCommands = async () => {
@@ -274,29 +240,6 @@ describePglite((connect) => {
       const delivered = await helperCommands();
       expect(delivered.status).toBe(200);
       expectBatch(delivered.commands!, helped);
-
-      const retried = batch("retro");
-      await seed(db, (q) => q.orm.delete(q.t.retroDispatch));
-      await seed(
-        db,
-        ...retried.map(([id, owner], index) => (q: Q) => {
-          const command = retro(id, owner, index + 1);
-          return q.orm.insert(q.t.retroDispatch).values({
-            commandId: id,
-            retroId: "retro",
-            attempt: index + 1,
-            workspaceId: "acme",
-            runnerId: "R",
-            runnerFence: 0,
-            command: json(db, command),
-            envelope: json(db, signRetro(command)),
-            createdAt: NOW + index,
-            issuedAt: NOW,
-            expiresAt: NOW + 60_000,
-          });
-        }),
-      );
-      expectBatch(await retros.commands("R"), retried);
     }
 
     await seed(db, (q) =>
@@ -317,17 +260,14 @@ describePglite((connect) => {
     await seed(db, (q) => q.orm.update(q.t.runnerCertificate).set({ acceptedUntil: NOW }));
     expect((await workHttp(get("/v1/commands"), "R"))!.status).toBe(409);
     expect((await helperCommands()).status).toBe(403);
-    await expect(retros.commands("R")).rejects.toThrow(RunnerWorkFencedError);
     await seed(db, (q) => q.orm.update(q.t.runnerCertificate).set({ acceptedUntil: NOW * 2 }));
 
     await seed(db, (q) => q.orm.update(q.t.runner).set({ fence: 1 }));
     expect((await helperCommands()).commands).toEqual([]);
-    expect(await retros.commands("R")).toEqual([]);
     await seed(db, (q) => q.orm.update(q.t.runner).set({ fence: 0 }));
 
     await seed(db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: NOW }));
     expect((await workHttp(get("/v1/commands"), "R"))!.status).toBe(403);
     expect((await helperCommands()).status).toBe(409);
-    expect(await retros.commands("R")).toEqual([]);
   }, 30_000);
 });

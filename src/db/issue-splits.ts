@@ -78,6 +78,18 @@ export function* issueSplitForQuestionSteps(q: Q, questionId: string): Steps<Iss
   return splitOf(yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.questionId, questionId))));
 }
 
+/** Every split proposed for one work item, oldest first. */
+export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]> {
+  const table = q.t.issueSplit;
+  const rows = yield* q.all(
+    selectSplits(q).where(eq(table.itemId, itemId)).orderBy(asc(table.createdAt), asc(table.id)),
+  );
+  return rows.flatMap((row) => {
+    const split = splitOf(row);
+    return split === null ? [] : [split];
+  });
+}
+
 export function* unfiledAutoSplitSteps(q: Q, itemId: string): Steps<IssueSplit | null> {
   const table = q.t.issueSplit;
   return splitOf(

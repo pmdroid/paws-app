@@ -1,6 +1,6 @@
 # Paws agent guide
 
-Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes delegated Linear issues, places that work on a paired remote runner, verifies with Closeout, asks questions through Linear elicitations, and opens or merges pull requests with a GitHub App token.
+Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)).
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
@@ -57,15 +57,18 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/evidence`                                           | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`                                 | Pause, resume, stop and take-over controls                            |
 | `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
+| `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/github`                                             | GitHub App API, repository access, pull requests and Git operations   |
 | `src/host`                                               | Sleep, wake and process supervision                                   |
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
-| `src/improvements`                                       | Improvement inbox: daily findings, retros, review and delivery        |
+| `src/improvements`                                       | Improvement inbox: retro proposals, review and delivery               |
 | `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
 | `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
 | `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-intake`                                       | Issue provider intake: verified events, dedup, order and authorising  |
+| `src/issue-sources`                                      | Source plugin installs: connect flow, settings, state, identities     |
 | `src/item-phase`                                         | Current item phase: selection, timing, redaction and text             |
 | `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
 | `src/journal`                                            | Durable journal lines for process and workflow events                 |
@@ -84,7 +87,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
-| `src/retros`                                             | Retro settings revisions, frozen run profiles and their API           |
+| `src/retros`                                             | Reader access to old retro evidence, from each retro's frozen digest  |
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |
@@ -117,10 +120,11 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runtimes`                                           | Runtime definitions and parsing                                       |
 | `src/scheduler`                                          | Job scheduling and admission                                          |
 | `src/server`                                             | HTTP server, route composition and GitHub connection flows            |
+| `src/session-mirror`                                     | Source plugin session mirror: event delivery and acts sent back       |
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
-| `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
+| `src/storage-cleanup`                                    | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
@@ -128,6 +132,8 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                                          | Workspace membership, integrations, assignments and policies          |
+| `src/work-files`                                         | Files of work with no issue: attached inputs, agent outputs, routes   |
+| `src/work-start`                                         | Saving and starting work that needs no issue: approval and repository |
 | `src/worktree-checkout`                                  | Worktree checkout and folder exclusion policies                       |
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.

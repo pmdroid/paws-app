@@ -15,7 +15,6 @@ import { openPawsStore } from "../src/db";
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
 mkdirSync(directory, { recursive: true });
-const PAWS = "843abf82-7a05-4340-b47b-2c81fe6e6e16";
 const snapshot = fullStatusFixture();
 snapshot.source = "live";
 const queuedRun = snapshot.runs.find((run) => run.id === "r-102")!;
@@ -34,8 +33,6 @@ const { store, close } = await openPawsStore({
   url: null,
   pgliteDir: mkdtempSync(join(tmpdir(), "paws-merging-db-")),
 });
-/** Configured repositories whose main has a GitHub merge queue. */
-let githubQueues = ["acme/platform"];
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -59,7 +56,6 @@ const server = Bun.serve({
         repos: ["acme/platform"],
         riskGate: { on: true },
         hotFiles: async () => [],
-        githubQueues: async () => githubQueues,
       })) ??
       (await handleStatusRequest(request, {
         provider: fixtureProvider(snapshot),
@@ -80,10 +76,9 @@ const browser = await chromium.launch({
 const errors: string[] = [];
 try {
   for (const width of [1440, 390]) {
-    githubQueues = ["acme/platform"];
     await seedSettings(
       store,
-      `[merge]\norder = "queue"\nmain_moved = "ci"\nparallel = 2\n\n[merge.projects."${PAWS}"]\norder = "github-queue"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "closeout"\n`,
+      `[merge]\norder = "queue"\nmain_moved = "ci"\nparallel = 2\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "closeout"\n`,
     );
     await settings.refresh();
     const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -143,7 +138,7 @@ try {
 
     for (const gone of ["Workspace default", "Projects", "Issue rules"])
       await expect(page.getByRole("heading", { name: gone, exact: true })).toHaveCount(0);
-    await expect(order.locator('option[value="github-queue"]')).toHaveCount(1);
+    await expect(order.locator('option[value="github-queue"]')).toHaveCount(0);
     await expect(page.locator("#default-main-help")).toHaveText(
       "Closeout does not run again after the branch update.",
     );
@@ -187,18 +182,6 @@ try {
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
     await page.evaluate(() => scrollTo(0, 0));
-
-    // Without a merge queue in any repository, only a level that already uses it keeps the choice.
-    githubQueues = [];
-    await page.reload();
-    await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
-    await expect(page.locator("#default-order")).toBeVisible();
-    await expect(page.locator('#default-order option[value="github-queue"]')).toHaveCount(0);
-    await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({
-      path: join(directory, `merging-no-github-queue-${width}.png`),
-      fullPage: true,
-    });
 
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/${queuedItem.id}`);
     await expect(

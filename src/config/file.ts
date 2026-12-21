@@ -4,18 +4,12 @@ import { parseAgentSettingsSection, type AgentSettings } from "./agents";
 
 import {
   MAIN_MOVED,
-  MERGE_LANES,
-  MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
   MAX_MERGE_PARALLEL,
-  parseMergeLanes,
   parseMergeTables,
   type MainMoved,
-  type MergeLane,
-  type MergeLaneSplit,
-  type MergeNoProject,
   type MergeOrder,
 } from "./merge";
 import {
@@ -33,12 +27,12 @@ import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import {
   assignMemberVmKey,
   memberVmSection,
-  upgradeSettingSections,
   type MemberVmProviderName,
   type VmSizes,
 } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
+import { upgradeStoredSettings } from "./retired-settings";
 
 export const IMPLEMENTERS = ["claude", "grok", "codex", "opencode"] as const;
 
@@ -57,7 +51,6 @@ export function isImplementer(value: string): value is ImplementerName {
  * Secret values are paths, never the secret itself.
  */
 export type PawsConfigFile = {
-  githubAccess?: GitHubAccess;
   agents: AgentsConfig;
   deploymentDefaults: DeploymentDefaults;
   agentSettings?: AgentSettings;
@@ -65,16 +58,8 @@ export type PawsConfigFile = {
   mergeOrder?: MergeOrder;
   /** `[merge] main_moved`. Missing means `ci`. */
   mainMoved?: MainMoved;
-  /** `[merge] lanes`, or the old `[merge] lane` mapped onto it. Missing means both splits. */
-  mergeLanes?: MergeLaneSplit[];
-  /** `[merge] no_project`. Missing means `own`. */
-  mergeNoProject?: MergeNoProject;
-  /** A choice under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
+  /** Anything under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
   ignoredMergeOverrides?: true;
-  /** `[merge.projects."<Linear project id>"] lane`. */
-  mergeProjectLanes?: Record<string, MergeLane>;
-  /** Legacy value retained when saving unrelated merge settings. */
-  ciFixAttempts?: number;
   mergeParallel?: number;
   /** `[merge] conflict_prone_after`. Missing means the default of 2. */
   conflictProneAfter?: number;
@@ -82,11 +67,6 @@ export type PawsConfigFile = {
   conflictProneDays?: number;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
-  /** `[merge] comment_quiet_seconds`. Missing means the default of 60. */
-  commentQuietSeconds?: number;
-  /** `[merge] comment_max_wait_seconds`. Missing means the default of 300. */
-  commentMaxWaitSeconds?: number;
-  reviewWaitMaxSeconds?: number;
   /** `[queue] start_timeout_hours`. Missing means the default of 24. */
   queueStartTimeoutHours?: number;
   /** `[queue] max_running_per_owner`. Missing means no cap. */
@@ -167,20 +147,24 @@ export function configSettingsSections(text: string): SettingSections {
 export const SETTINGS_CONVERSION = {
   names: SAVED_SETTINGS_SECTIONS,
   sectionsOf: configSettingsSections,
-  upgrade: upgradeSettingSections,
+  upgrade: upgradeStoredSettings,
 };
 
-export type GitHubAccess = { agentRead?: boolean; mirrors?: boolean };
-
-export function agentReadAllowed(config: Pick<PawsConfigFile, "githubAccess">) {
-  return config.githubAccess?.agentRead ?? true;
-}
-
-export function githubMirrorsOn(config: Pick<PawsConfigFile, "githubAccess">) {
-  return config.githubAccess?.mirrors ?? true;
-}
-
 type ConfigValue = string | number | boolean | string[];
+
+/**
+ * `[merge]` keys with no setting behind them any more. Lanes split by project and person, and an
+ * item without a project merges on its own; the comment wait is a repository's `.agents/paws.yaml`.
+ */
+const RETIRED_MERGE_KEYS = new Set([
+  "review_wait_max_seconds",
+  "ci_fix_attempts",
+  "lanes",
+  "lane",
+  "no_project",
+  "comment_quiet_seconds",
+  "comment_max_wait_seconds",
+]);
 
 function assignConfig(
   config: PawsConfigFile,
@@ -195,19 +179,14 @@ function assignConfig(
     config.findingsGroupingTime = value;
     return;
   }
-  if (section === "github_access") {
-    const access = (config.githubAccess ??= {});
-    if (key === "agent_read") access.agentRead = asBoolean(value, at);
-    else if (key === "mirrors") access.mirrors = asBoolean(value, at);
-    else throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
-    return;
-  }
+  // Agents may always read the repository and Paws never keeps local mirrors.
+  if (section === "github_access") return;
   if (section === "merge") {
+    // Retired keys still load and are ignored; the startup settings upgrade drops them.
+    if (RETIRED_MERGE_KEYS.has(key)) return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
-    else if (key === "ci_fix_attempts") {
-      if (typeof value === "number" && Number.isInteger(value)) config.ciFixAttempts = value;
-    } else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
+    else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(
         value,
@@ -222,20 +201,13 @@ function assignConfig(
         "conflict_prone_days",
         MAX_CONFLICT_PRONE_DAYS,
       );
-    else if (key === "comment_quiet_seconds") config.commentQuietSeconds = asInt(value, at);
-    else if (key === "comment_max_wait_seconds") config.commentMaxWaitSeconds = asInt(value, at);
-    else if (key === "review_wait_max_seconds") config.reviewWaitMaxSeconds = asInt(value, at);
-    else if (key === "order") config.mergeOrder = oneOf(MERGE_ORDERS, value, at, "merge.order");
+    // The retired `github-queue` reads as `ci-green`, which is how it merged on a branch without a
+    // GitHub merge queue; a branch with one always uses it. The startup settings upgrade rewrites it.
+    else if (key === "order")
+      config.mergeOrder =
+        value === "github-queue" ? "ci-green" : oneOf(MERGE_ORDERS, value, at, "merge.order");
     else if (key === "main_moved")
       config.mainMoved = oneOf(MAIN_MOVED, value, at, "merge.main_moved");
-    else if (key === "lanes") config.mergeLanes = mergeLanes(value);
-    else if (key === "lane")
-      config.mergeLanes ??=
-        oneOf(MERGE_LANES, value, at, "merge.lane") === "project"
-          ? ["project", "person"]
-          : ["person"];
-    else if (key === "no_project")
-      config.mergeNoProject = oneOf(MERGE_NO_PROJECT, value, at, "merge.no_project");
     else throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
     return;
   }
@@ -293,7 +265,7 @@ export function writeMemberVmProviderOff(
   });
 }
 
-export function updateMemberVmProvidersOff(
+function updateMemberVmProvidersOff(
   path: string,
   change: (saved: MemberVmProviderName[]) => MemberVmProviderName[],
 ): Promise<void> {
@@ -336,16 +308,6 @@ function mergeRange(value: ConfigValue, at: string, key: string, max: number): n
   if (count < 1 || count > max)
     throw new Error(`Saved settings merge.${key} must be from 1 to ${max}`);
   return count;
-}
-
-function mergeLanes(value: ConfigValue): MergeLaneSplit[] {
-  try {
-    return parseMergeLanes(value);
-  } catch (error) {
-    throw new Error(`Saved settings merge.${(error as Error).message}`, {
-      cause: error,
-    });
-  }
 }
 
 function asString(value: ConfigValue, at: string): string {

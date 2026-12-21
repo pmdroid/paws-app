@@ -45,7 +45,6 @@ export default {
   ],
   summary:
     "With mirrors off, a person pushes a commit to the Paws branch while the fix turn runs. Paws does not overwrite it: the publication sees the moved branch and restarts the item, the next turn starts from the person's commit with it listed in the prompt and one session thought, its patch-id is recorded for attribution, and the merge keeps both.",
-  config: "[github_access]\nmirrors = false\n",
   forbidRepos: true,
   agent,
   async run(proof) {

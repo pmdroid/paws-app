@@ -25,7 +25,7 @@ export function guardGitHubPublication(input: {
 }): GitHubBinding & { gitExec: GitExec } {
   const current = async (fresh = false) => {
     input.signal.throwIfAborted();
-    if (!(await input.isCurrent(fresh))) throw new Error("The Linear publication was superseded.");
+    if (!(await input.isCurrent(fresh))) throw new Error("The publication was superseded.");
   };
   const check = async (purpose?: TokenPurpose, merging = false, fresh = false) => {
     await current(fresh);

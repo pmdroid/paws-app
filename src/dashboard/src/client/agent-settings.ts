@@ -13,58 +13,25 @@ import { readCsrfToken } from "./csrf";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
-const OPTIONAL_DEFAULTS = {
+// Match the runner catalog refresh interval, even when settings remounts.
+const CATALOG_TTL_MS = 60_000;
+const ENVIRONMENT_DEFAULTS = {
   reviewerFallback: {
     label: "Reviewer fallback",
     empty: "None",
     help: "Reviews use this agent when the reviewer is unavailable, for example at its usage limit.",
+    variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
   },
   helper: {
     label: "Helper",
     empty: "Same as implementer",
     help: "Short tasks before work starts: understanding the request and choosing the repository.",
+    variable: "PAWS_DEFAULT_HELPER_AGENT",
   },
 };
-type OptionalDefault = keyof typeof OPTIONAL_DEFAULTS;
-const OPTIONAL_ROLES = Object.keys(OPTIONAL_DEFAULTS) as OptionalDefault[];
+type EnvironmentDefault = keyof typeof ENVIRONMENT_DEFAULTS;
+const ENVIRONMENT_ROLES = Object.keys(ENVIRONMENT_DEFAULTS) as EnvironmentDefault[];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-const AGENT_NAMES = Object.keys(AGENTS) as AgentProfile["agent"][];
-const FAILOVER_CONTEXT_OPTIONS = [
-  [
-    "note",
-    "Recovery note only",
-    "The new agent starts fresh with a short note: why the last attempt stopped, the work-in-progress commit and the latest checks. About 2k tokens.",
-  ],
-  [
-    "recent",
-    "Note and the latest work",
-    "Adds the newest part of the earlier conversation. About 5k tokens.",
-  ],
-  ["full", "Full conversation", "Adds the earlier conversation, up to about 50k tokens."],
-] as const;
-
-function failoverContextRow(
-  context: AgentSettings["failoverContext"] = "note",
-  readOnly = false,
-): string {
-  const [, selected, description] =
-    FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context) ?? FAILOVER_CONTEXT_OPTIONS[0];
-  return `<section class="ds-setting">
-    <div><span id="failover-context-label">When work moves to another agent</span></div>
-    ${
-      readOnly
-        ? `<div><span>${selected}</span><p class="ds-hint">${description}</p></div>`
-        : `<div class="col" role="radiogroup" aria-labelledby="failover-context-label">${FAILOVER_CONTEXT_OPTIONS.map(
-            ([value, label, hint]) => `<label class="ds-choice">
-        <input id="failover-context-${value}" type="radio" name="failoverContext" value="${value}" aria-label="${label}" aria-describedby="failover-context-${value}-hint" ${value === context ? "checked" : ""}>
-        <span class="ds-choice-mark ds-choice-radio" aria-hidden="true"></span>
-        <span class="min-w-0 flex-1"><span class="text-[length:var(--t-body)] font-medium">${label}</span><span id="failover-context-${value}-hint" class="ds-hint">${hint}</span></span>
-      </label>`,
-          ).join("")}</div>`
-    }
-  </section>`;
-}
-
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
 
@@ -73,8 +40,6 @@ export function settingsProblems(settings: AgentSettings): string[] {
   const problems: string[] = [];
   if (sameProfiles(defaults))
     problems.push("Implementer and reviewer must use different agents or different models");
-  if (defaults.reviewerFallback?.agent === defaults.reviewer.agent)
-    problems.push("The reviewer fallback must use a different agent than the reviewer");
   return problems;
 }
 
@@ -82,15 +47,6 @@ function presetProblem(row: PresetRow): string | null {
   return sameProfiles(row.preset)
     ? "Choose a different reviewer agent or model for independent review."
     : null;
-}
-
-function clearAccounts(settings: AgentSettings, role: string): void {
-  const owner = settings.defaults;
-  if (!owner.accounts) return;
-  const lists: Record<string, unknown> = { ...owner.accounts };
-  delete lists[role];
-  if (Object.keys(lists).length) owner.accounts = lists as typeof owner.accounts;
-  else delete owner.accounts;
 }
 
 export async function settingsRequest<T>(
@@ -142,7 +98,6 @@ export function valueRow(id: string, label: string, value: string, body: string,
 type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {
-  memberContext?: NonNullable<AgentSettings["failoverContext"]>;
   presetRows?: PresetRow[];
   data: AgentSettings | null;
   busy: string | null;
@@ -154,67 +109,8 @@ type SettingsView = {
   catalogError?: string | null;
 };
 
-function allowlistError(error: string | null): string | null {
-  return error &&
-    /^The (implementer|reviewer|reviewerFallback) default is not allowed for this workspace$/.test(
-      error,
-    )
-    ? error
-    : null;
-}
-
-function allowlistSection(view: SettingsView): string {
-  const heading =
-    '<h2 id="agent-allowlist-title" class="ds-settings-section">Allowed agents and models</h2>';
-  if (view.memberContext)
-    return `<section aria-labelledby="agent-allowlist-title">${heading}<p class="sub">Workspace admins can view and edit this policy.</p></section>`;
-  const allowed = view.data?.allowed;
-  const error = allowlistError(view.error);
-  const choice = (attributes: string, label: string, kind = "checkbox") =>
-    `<label class="ds-choice"><input type="checkbox" ${attributes}><span class="ds-choice-mark ds-choice-${kind}" aria-hidden="true"></span><span>${esc(label)}</span></label>`;
-  const rows = AGENT_NAMES.map((agent) => {
-    const key = `allowed-${agent}`;
-    const enabled = allowed?.agents?.includes(agent) ?? true;
-    const selected = allowed?.models?.[agent];
-    const catalog = view.catalogs?.find((value) => value.agent === agent)?.models ?? [];
-    const choices = [
-      ...catalog,
-      ...(selected ?? [])
-        .filter((id) => !catalog.some((model) => model.id === id))
-        .map((id) => ({ id, name: `${id} (not reported by runners)` })),
-    ];
-    const disabled = enabled ? "" : "disabled";
-    return `<div class="ds-setting" role="group" aria-labelledby="${key}-label">
-      <div><span id="${key}-label">${AGENTS[agent]}</span></div>
-      <div class="ds-controls">
-        ${choice(`id="${key}" name="${key}" role="switch" ${enabled ? "checked" : ""}`, "Allowed", "toggle")}
-        ${choice(`id="${key}-all" name="${key}-all" ${selected === undefined ? "checked" : ""} ${disabled || (!choices.length && !selected ? "disabled" : "")}`, "All models")}
-        ${enabled && !choices.length ? '<p class="ds-hint">No models reported by runners.</p>' : ""}
-        ${
-          selected === undefined || !enabled
-            ? ""
-            : choices
-                .map(({ id, name }) =>
-                  choice(
-                    `id="${key}-pick-${esc(encodeURIComponent(id))}" data-allowed-model="${agent}" value="${esc(id)}" ${selected.includes(id) ? "checked" : ""}`,
-                    name,
-                  ),
-                )
-                .join("")
-        }
-      </div>
-    </div>`;
-  }).join("");
-  return `<section id="agent-allowlist" aria-labelledby="agent-allowlist-title">${heading}
-    ${error ? `<p class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}
-    ${rows}
-  </section>`;
-}
-
 export function renderAgentSettings(view: SettingsView): string {
   if (view.denied) return "";
-  if (view.memberContext)
-    return `${failoverContextRow(view.memberContext, true)}${allowlistSection(view)}`;
   if (!view.data)
     return view.error === null
       ? '<p class="sub" role="status">Loading agent settings…</p>'
@@ -235,11 +131,9 @@ export function renderAgentSettings(view: SettingsView): string {
       : view.saved
         ? `<p class="settings-message" role="status">Agent settings saved. New work will use these profiles.</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
         : "";
-  const defaultsError = (role: AgentRole | OptionalDefault) =>
-    [view.error, ...problems].filter((error) => defaultErrorAt(error, role)).join(". ");
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
-      <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
+      <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue unless a repository's <code>.agents/paws.yaml</code> chooses otherwise.</p></div><div class="settings-roles">${ROLES.map(
         (role) => {
           const { agent, model, effort, source, sources = {} } = view.data!.defaults[role];
           const summary = `${agent} · ${model ?? "Agent default model"} · ${effort ?? "Agent default effort"}`;
@@ -256,9 +150,8 @@ export function renderAgentSettings(view: SettingsView): string {
         },
       ).join(
         "",
-      )}${OPTIONAL_ROLES.map((role) => optionalDefaultRow(view, role, defaultsError(role))).join("")}</div></section>
-      ${failoverContextRow(view.data.failoverContext)}
-      <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a Linear label with a preset's name to run that issue with the preset from its next run.</p></div><div class="col">
+      )}${ENVIRONMENT_ROLES.map((role) => environmentDefaultRow(view, role)).join("")}</div></section>
+      <section class="settings-section"><div class="settings-label"><h2>Presets</h2><p class="sub">A routing rule in a repository's <code>.agents/paws.yaml</code> names a preset to run matching changes with it.</p></div><div class="col">
       ${rows
         .map((row, index) => {
           const key = `preset-${index}`;
@@ -270,7 +163,6 @@ export function renderAgentSettings(view: SettingsView): string {
         })
         .join("")}
       <button class="btn" type="button" data-settings="add-preset">Add preset</button></div></section>
-      ${allowlistSection(view)}
       <div class="settings-actions"><button class="btn primary" type="submit" ${blocked ? "disabled" : ""}>Save settings</button><button class="btn" type="button" data-settings="reload">Discard changes</button></div>
     </fieldset>${view.busy ? `<p class="settings-message" role="status">${esc(view.busy)}</p>` : ""}</form>`;
 }
@@ -278,11 +170,13 @@ export function renderAgentSettings(view: SettingsView): string {
 const LABELS: Record<AgentRole, string> = { implementer: "Implementer", reviewer: "Reviewer" };
 const FIELD_LABELS = { agent: "Agent", model: "Model", effort: "Effort" };
 
-function optionalDefaultRow(view: SettingsView, role: OptionalDefault, error: string): string {
-  const key = `defaults-${role}`;
-  const { label, empty, help } = OPTIONAL_DEFAULTS[role];
+function environmentDefaultRow(view: SettingsView, role: EnvironmentDefault): string {
+  const { label, empty, help, variable } = ENVIRONMENT_DEFAULTS[role];
   const profile = view.data!.defaults[role];
-  return `<div class="row"><h3>${label}</h3><p class="sub">${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit ${label.toLowerCase()}</summary>${profileFields(key, profile, view.catalogs, { empty, error })}</details></div>`;
+  const hint = profile
+    ? `Set by <code>${esc((profile.source?.variable ?? variable).replace(/_AGENT$/, "_*"))}</code> on the Paws host.`
+    : `Set <code>${variable}</code> on the Paws host to choose one.`;
+  return `<div class="row" data-default="${role}"><div><h3>${label}</h3><p>${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><p class="ds-hint">${hint}</p></div></div>`;
 }
 
 function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
@@ -294,23 +188,21 @@ function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = [
     AGENTS[profile.agent] ?? profile.agent,
     selected?.name ?? profile.model ?? "Agent default model",
     `${effort ?? "Agent default"} effort`,
-    ...(profile.fast && (!catalog || selected?.fast) ? ["Fast mode"] : []),
   ].join(" · ");
 }
 
 function profileFields(
   key: string,
-  profile: AgentProfile | undefined,
+  profile: AgentProfile,
   catalogs: AgentModelCatalog[] = [],
-  { empty, error }: { empty?: string; error?: string } = {},
 ): string {
-  const catalog = catalogs.find((value) => value.agent === profile?.agent);
-  const selected = catalog?.models.find((model) => model.id === profile?.model);
+  const catalog = catalogs.find((value) => value.agent === profile.agent);
+  const selected = catalog?.models.find((model) => model.id === profile.model);
   const longContext =
-    profile?.agent === "claude" &&
+    profile.agent === "claude" &&
     profile.model !== null &&
     (selected?.longContext ?? /\[1m\]$/i.test(profile.model));
-  const efforts = profile?.model === null ? catalog?.efforts : selected?.efforts;
+  const efforts = profile.model === null ? catalog?.efforts : selected?.efforts;
   const choices = (
     field: "model" | "effort",
     value: string | null | undefined,
@@ -324,32 +216,16 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${empty ? `<option value="" ${profile ? "" : "selected"}>${empty}</option>` : ""}${Object.entries(
+  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${Object.entries(
     AGENTS,
   )
     .map(
       ([id, name]) =>
-        `<option value="${id}" ${id === profile?.agent ? "selected" : ""}>${name}</option>`,
+        `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${name}</option>`,
     )
-    .join("")}</select></div>${
-    profile
-      ? `
+    .join("")}</select></div>
     <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}</div>
-    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
-      : ""
-  }</div>`;
-}
-
-function defaultErrorAt(error: string | null, role: AgentRole | OptionalDefault): boolean {
-  if (!error || /^(?:Preset |Duplicate preset:)/.test(error)) return false;
-  const issues = schemaIssues(error);
-  if (issues)
-    return issues.some((issue) => issue.path?.[0] === "defaults" && issue.path[1] === role);
-  return (
-    error
-      .match(/\b(?:reviewer\s+fallback|reviewerFallback|implementer|reviewer|helper)\b/gi)
-      ?.some((name) => name.replace(/\s+/g, "").toLowerCase() === role.toLowerCase()) ?? false
-  );
+    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div></div>`;
 }
 
 function schemaIssues(error: string): { path?: unknown[] }[] | null {
@@ -372,37 +248,17 @@ function presetError(error: string | null, name: string): string | null {
 }
 
 function editableSettings({
-  defaults: { implementer: _implementer, reviewer: _reviewer, ...defaults },
+  defaults: {
+    implementer: _implementer,
+    reviewer: _reviewer,
+    reviewerFallback: _reviewerFallback,
+    helper: _helper,
+    ...defaults
+  },
   presets,
   revision,
-  failoverContext,
-  allowed,
 }: AgentSettings) {
-  return { defaults, presets, revision, failoverContext, allowed };
-}
-
-function readAllowlist(
-  form: HTMLFormElement,
-  previous: AgentSettings["allowed"],
-): AgentSettings["allowed"] {
-  const agents = AGENT_NAMES.filter(
-    (agent) => form.querySelector<HTMLInputElement>(`#allowed-${agent}`)?.checked,
-  );
-  const models: NonNullable<AgentSettings["allowed"]>["models"] = {};
-  for (const agent of AGENT_NAMES) {
-    if (form.querySelector<HTMLInputElement>(`#allowed-${agent}-all`)?.checked) continue;
-    const picks = form.querySelectorAll<HTMLInputElement>(`[data-allowed-model="${agent}"]`);
-    models[agent] = picks.length
-      ? [...picks].filter((pick) => pick.checked).map((pick) => pick.value)
-      : (previous?.models?.[agent] ?? []);
-  }
-  const restrictedAgents = agents.length < AGENT_NAMES.length;
-  const restrictedModels = Object.keys(models).length > 0;
-  if (!restrictedAgents && !restrictedModels) return undefined;
-  return {
-    ...(restrictedAgents ? { agents } : {}),
-    ...(restrictedModels ? { models } : {}),
-  };
+  return { defaults, presets, revision };
 }
 
 export function createAgentSettings(
@@ -417,6 +273,8 @@ export function createAgentSettings(
   let reader = "";
   let generation = 0;
   let catalogTimer: ReturnType<typeof setTimeout> | undefined;
+  let catalogFreshUntil = 0;
+  let catalogLoading = false;
   let view: SettingsView = {
     data: null,
     busy: null,
@@ -453,32 +311,15 @@ export function createAgentSettings(
     if (!root || !view.data) return;
     const form = root.querySelector("form");
     if (!form) return;
-    view.data.allowed = readAllowlist(form, view.data.allowed);
     const read = (key: string, previous: AgentProfile): AgentProfile => {
       const effort = form.querySelector<HTMLSelectElement>(`[name="${key}-effort"]`)?.value.trim();
-      const toggle = form.querySelector<HTMLInputElement>(`[name="${key}-fast"]`);
-      const fast = toggle ? toggle.checked : previous.fast;
       return {
         agent: (form.querySelector<HTMLSelectElement>(`[name="${key}-agent"]`)?.value ??
           previous.agent) as AgentProfile["agent"],
         model: form.querySelector<HTMLSelectElement>(`[name="${key}-model"]`)?.value.trim() || null,
         ...(effort ? { effort } : {}),
-        ...(fast ? { fast: true } : {}),
       };
     };
-    for (const role of OPTIONAL_ROLES) {
-      const key = `defaults-${role}`;
-      const agent = form.querySelector<HTMLSelectElement>(`[name="${key}-agent"]`)?.value as
-        | AgentProfile["agent"]
-        | ""
-        | undefined;
-      if (agent)
-        view.data.defaults[role] = read(key, view.data.defaults[role] ?? { agent, model: null });
-      else if (agent === "") delete view.data.defaults[role];
-    }
-    const context = form.querySelector<HTMLInputElement>('[name="failoverContext"]:checked')?.value;
-    const choice = FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context);
-    if (choice) view.data.failoverContext = choice[0];
     view.presetRows?.forEach((row, index) => {
       row.name =
         form.querySelector<HTMLInputElement>(`[name="preset-${index}-name"]`)?.value ?? row.name;
@@ -488,15 +329,23 @@ export function createAgentSettings(
     view.saved = false;
     view.error = null;
   };
+  const scheduleCatalog = (delay: number) => {
+    clearTimeout(catalogTimer);
+    catalogTimer = setTimeout(() => void loadCatalog(), delay);
+  };
   const loadCatalog = async () => {
-    if (!engine || !root?.isConnected) return;
+    if (!engine || !root?.isConnected || catalogLoading) return;
+    const remaining = catalogFreshUntil - Date.now();
+    if (remaining > 0) return scheduleCatalog(remaining);
     const started = generation;
+    catalogLoading = true;
     const before = JSON.stringify({ catalogs: view.catalogs, error: view.catalogError });
     try {
       const response = await fetch(new URL("/api/runners/models", engine), {
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
+      if (started !== generation) return;
       if (!response.ok) {
         if ([401, 403].includes(response.status)) view.catalogs = [];
         throw new Error("Model choices could not be loaded.");
@@ -505,11 +354,15 @@ export function createAgentSettings(
       if (started !== generation) return;
       view.catalogs = data.catalogs;
       view.catalogError = null;
+      catalogFreshUntil = Date.now() + CATALOG_TTL_MS;
     } catch (error) {
       journalCaught(error, "agent-settings.createAgentSettings.fetch", null);
       if (started !== generation) return;
+      catalogFreshUntil = 0;
       view.catalogError =
         error instanceof Error ? error.message : "Model choices could not be loaded.";
+    } finally {
+      if (started === generation) catalogLoading = false;
     }
     if (
       !view.busy &&
@@ -522,8 +375,7 @@ export function createAgentSettings(
       view.error = error;
       paint();
     }
-    clearTimeout(catalogTimer);
-    catalogTimer = setTimeout(() => void loadCatalog(), 10_000);
+    scheduleCatalog(view.catalogError ? 10_000 : CATALOG_TTL_MS);
   };
   const request = async (busy: string, operation: () => Promise<void>, revealFailure = false) => {
     const started = generation;
@@ -548,7 +400,7 @@ export function createAgentSettings(
   const load = () =>
     request("Loading agent settings…", async () => {
       const started = generation;
-      let data: AgentSettings | { failoverContext: NonNullable<AgentSettings["failoverContext"]> };
+      let data: AgentSettings;
       try {
         data = await settingsRequest<typeof data>(engine!, "GET");
       } catch (error) {
@@ -562,11 +414,6 @@ export function createAgentSettings(
       }
       if (started !== generation) return;
       view.denied = false;
-      view.memberContext = "defaults" in data ? undefined : data.failoverContext;
-      if (!("defaults" in data)) {
-        view.data = null;
-        return;
-      }
       view.data = data;
       view.presetRows = Object.entries(data.presets ?? {}).map(([name, preset]) => ({
         name,
@@ -678,18 +525,12 @@ export function createAgentSettings(
     const name = target.name;
     if (name.endsWith("-agent") || name.endsWith("-model")) {
       const key = name.replace(/-(agent|model)$/, "");
-      const [scope, first, second] = key.split("-") as [string, string, AgentRole];
-      const role = first as AgentRole | OptionalDefault;
-      const profile =
-        scope === "preset"
-          ? view.presetRows?.[Number(first)]?.preset[second]
-          : view.data?.defaults[role];
+      const [, index, role] = key.split("-") as [string, string, AgentRole];
+      const profile = view.presetRows?.[Number(index)]?.preset[role];
       if (profile) {
         delete profile.effort;
         if (name.endsWith("-agent")) profile.model = null;
       }
-      if (scope !== "preset" && name.endsWith("-agent") && view.data)
-        clearAccounts(view.data, role);
       const effort = root?.querySelector<HTMLSelectElement>(`[name="${key}-effort"]`);
       if (effort) effort.value = "";
     }
@@ -725,6 +566,8 @@ export function createAgentSettings(
       engine = nextEngine;
       if (sourceChanged) {
         generation += 1;
+        catalogFreshUntil = 0;
+        catalogLoading = false;
         view = { data: null, busy: null, error: null, saved: false };
       }
       root.addEventListener("click", click);

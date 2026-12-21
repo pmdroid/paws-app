@@ -57,29 +57,25 @@ test.each([
   ).toEqual({ mode: "code", repository: true });
 });
 
-test.each([false, true])(
-  "the prompt carries the estimate instruction (planning %p)",
-  async (planning) => {
-    const prompts: string[] = [];
-    const result = await classifyTask({
-      itemId: "ENG-1",
-      runId: "run-1",
-      pawsRoot: tempHome(),
-      request: "Fix src/loop/a.ts",
-      profile: { agent: "claude", model: "opus" },
-      signal: new AbortController().signal,
-      launch: () => {
-        throw new Error("The fake runner does not launch");
-      },
-      agentRunner: replying(JSON.stringify({ mode: "code", estimate }), prompts),
-      planning,
-    });
-    expect(result).toEqual({ mode: "code", estimate });
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain(INSTRUCTION);
-    expect(prompts[0]).toContain("Never read the repository.");
-  },
-);
+test("the prompt carries the estimate instruction", async () => {
+  const prompts: string[] = [];
+  const result = await classifyTask({
+    itemId: "ENG-1",
+    runId: "run-1",
+    pawsRoot: tempHome(),
+    request: "Fix src/loop/a.ts",
+    profile: { agent: "claude", model: "opus" },
+    signal: new AbortController().signal,
+    launch: () => {
+      throw new Error("The fake runner does not launch");
+    },
+    agentRunner: replying(JSON.stringify({ mode: "code", estimate }), prompts),
+  });
+  expect(result).toEqual({ mode: "code", estimate });
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain(INSTRUCTION);
+  expect(prompts[0]).toContain("Never read the repository.");
+});
 
 test("a planned classification stores the estimate", async () => {
   const home = tempHome();

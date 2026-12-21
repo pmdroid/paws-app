@@ -378,7 +378,7 @@ describe("status views", () => {
     snapshot.items = [];
     snapshot.questions = [];
     const first = model({ snapshot });
-    const setup = { role: "admin", issueVms: false } as const;
+    const setup = { role: "admin", linear: true, issueVms: false } as const;
     first.setup = { ...setup, github: true, ownRunner: false, agent: false, delegated: false };
     const html = render(first).content;
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);

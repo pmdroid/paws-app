@@ -10,7 +10,7 @@ To have Paws make and enroll an exe.dev VM for you, including on a Paws reachabl
 
 ## Prepare Paws and the host
 
-Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first workspace is created when a Linear workspace administrator authorizes Paws.
+Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first workspace is created when a Linear workspace administrator authorizes Paws, or, with GitHub sign-in, when the first admin signs in through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
 
 Add `PAWS_RUNNER_HOST` with the interface address Paws should listen on and `PAWS_RUNNER_PORT=8788` to the HTTPS service's environment, then restart Paws. Paws creates the runner identity, including the runner command key, on its first start with `PAWS_RUNNER_HOST` set, and never overwrites an existing one. On Tailscale, use the Paws machine's Tailscale IP as the listener address and its Tailscale DNS hostname in the HTTPS URLs below.
 
@@ -156,7 +156,7 @@ An agent's state belongs to the user agents run as. With `"agentUser": "paws-age
 
 ## Sign in to agent accounts
 
-Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex, Grok or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI, xAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. Retros run the same way, on a workspace admin's runner under one of its agent accounts. If none is available, the item waits and the dashboard shows why.
+Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex, Grok or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI, xAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. If none is available, the item waits and the dashboard shows why.
 
 The runner's page on **Runners** has an **Agents** table with one row per agent (Claude, Codex, Grok and OpenCode). It shows the runner's own sign-in status, the latest usage windows, such as "5-hour 62% · weekly 3%", with **Usage limit** or **Running on extra usage** once a window is spent, and the **Keep running on extra usage** switch: when a window is spent, Paws keeps sending that agent work on this runner if no runner with quota left is free, and the provider bills the extra usage. The owner and workspace admins change the switch; everyone else sees the table read-only. The table has no sign-in controls.
 
@@ -218,7 +218,7 @@ During an implementation or fix turn, the agent can use the bundled GitHub CLI t
 
 The agent's prompt says `gh` is signed in only when the token reaches the runner within 30 seconds of the turn starting. When the runner can't deliver a token, the run's transcript shows "GitHub read access: not delivered" with a reason: `format` (the runner rejected the token), `fetch` (fetching it failed), `expiry` (its expiry was out of range) or `write` (the runner could not save it for `gh`). Paws also journals `agent-read item=… run=… not delivered: <reason>`.
 
-To disable this access, use Settings > GitHub access. See [GitHub access configuration](configuration.md#github-access).
+Every implementation and fix turn gets this token; there is no setting to turn it off. See [GitHub access](configuration.md#github-access).
 
 ## Working through a Paws outage
 

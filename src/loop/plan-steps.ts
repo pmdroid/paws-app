@@ -1,18 +1,10 @@
 import type { UpdatePlanHook } from "../acp";
-import { planningSettings } from "../config";
 import type { RepositoryBinding } from "../core";
 import {
-  discardLinearTurnsSteps,
-  emitJobReady,
-  enqueueJobOnceSteps,
-  getPlanProposalSteps,
   getRunSteps,
-  getTaskSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
-  listPendingLinearTurnsSteps,
   markRunSteps,
-  readSettingSectionsSteps,
   restart,
   restartsSinceHumanTurnSteps,
   savePlanProposalSteps,
@@ -21,22 +13,10 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { AcceptedLinearEvent } from "../linear";
-import type { StoredQuestion } from "../questions";
 import { activitySession } from "./item-reads";
 import { askSteps } from "./operations";
-import {
-  PLAN_QUIET_MS,
-  parsePlanResult,
-  parseProjectPlanResult,
-  planDecision,
-  planOptions,
-  planProposalBody,
-} from "./plan-proposal";
+import { parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
 import type { LinearSessionProgress } from "./session-progress";
-
-export const PLAN_QUIET_JOB = "linear.plan_quiet";
-export const PLAN_HELD_KINDS: readonly string[] = ["plan-approval", "agent", "clarification"];
 
 export type PlanStepState = {
   readonly store: Db;
@@ -47,59 +27,6 @@ export type PlanStepState = {
   readonly delegationIssueId: (item: WorkItemRecord) => Promise<string | null>;
 };
 
-export async function isProjectPlan(state: PlanStepState, itemId: string): Promise<boolean> {
-  const task = await state.store.run((q) => getTaskSteps(q, itemId));
-  return task?.mode === "plan" && task.planScope === "project";
-}
-
-export async function holdPlanReply(
-  state: PlanStepState,
-  question: StoredQuestion,
-  event: AcceptedLinearEvent,
-) {
-  if (!PLAN_HELD_KINDS.includes(question.kind)) return false;
-  if (!(await isProjectPlan(state, question.itemId))) return false;
-  if (question.kind === "plan-approval") {
-    const proposal = await state.store.run((q) => getPlanProposalSteps(q, question.id));
-    const decision = proposal && planDecision(event.body ?? "", proposal.drafts.length, true);
-    const held = (
-      await state.store.run((q) => listPendingLinearTurnsSteps(q, question.sessionId))
-    ).filter((turn) => turn.eventKey !== event.dedupeKey);
-    if (decision === "discard") {
-      const keys = held.map((turn) => turn.eventKey);
-      await state.store.transaction((q) => discardLinearTurnsSteps(q, question.sessionId, keys));
-      return false;
-    }
-    if ((decision === "create" || decision === "create-delegate") && !held.length) return false;
-  }
-  await armPlanQuiet(state, question.sessionId, event.dedupeKey);
-  return true;
-}
-
-export async function armPlanQuiet(
-  state: PlanStepState,
-  sessionId: string,
-  key: string,
-  from = state.now(),
-): Promise<void> {
-  const now = state.now();
-  await state.store.transaction((q) =>
-    enqueueJobOnceSteps(q, {
-      queue: PLAN_QUIET_JOB,
-      jobKey: `${PLAN_QUIET_JOB}:${sessionId}:${key}`,
-      payload: { sessionId },
-      runAt: from + PLAN_QUIET_MS,
-      now,
-    }),
-  );
-  emitJobReady(state.store);
-}
-
-export async function planningSessions(state: PlanStepState): Promise<boolean> {
-  const sections = await state.store.run((q) => readSettingSectionsSteps(q, ["planning"]));
-  return planningSettings(sections["planning"]).enabled;
-}
-
 export async function requestTaskClarification(
   state: PlanStepState,
   item: WorkItemRecord,
@@ -107,7 +34,7 @@ export async function requestTaskClarification(
   body: string,
 ): Promise<false> {
   const sessionId = activitySession(item);
-  if (!sessionId) throw new Error("Task clarification requires a Linear session");
+  if (!sessionId) throw new Error("Task clarification requires a session");
   const now = state.now;
   await state.store.transaction((q) =>
     requestTaskClarificationSteps(q, item, runId, sessionId, body, now),
@@ -149,11 +76,10 @@ export async function proposePlan(
   runId: string,
   body: string,
   handoff?: string,
-  project = false,
 ): Promise<void> {
   let plan: ReturnType<typeof parsePlanResult>;
   try {
-    plan = project ? parseProjectPlanResult(body) : parsePlanResult(body);
+    plan = parsePlanResult(body);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     await state.assertJobCurrent(item.id);
@@ -179,7 +105,8 @@ export async function proposePlan(
     return;
   }
   const sessionId = activitySession(item);
-  if (!sessionId) throw new Error("A plan proposal requires a Linear session");
+  if (!sessionId) throw new Error("A plan proposal requires a session");
+  // Work with no Linear issue keeps its steps in Paws, so its plan has no parent issue.
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   const now = state.now;
@@ -194,25 +121,28 @@ export function* proposePlanSteps(
   item: WorkItemRecord,
   runId: string,
   sessionId: string,
-  parentIssueId: string,
+  parentIssueId: string | null,
   repository: RepositoryBinding | null,
-  plan: ReturnType<typeof parsePlanResult>,
+  proposed: ReturnType<typeof parsePlanResult>,
   now: () => number,
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
   if (current?.state !== "running" || current.cancelRequested || current.currentRunId !== runId)
     throw new Error("The task changed before its plan could be proposed");
+  const inPaws = parentIssueId === null;
+  // A Linear project needs a Linear team, so work in Paws keeps only the steps.
+  const plan = inPaws ? { summary: proposed.summary, drafts: proposed.drafts } : proposed;
   const asked = yield* askSteps(
     q,
     { itemId: item.id, runId, sessionId, version: current.version },
     "plan-approval",
-    planProposalBody(item.linearIdentifier, plan),
+    planProposalBody(item.key, plan, inPaws),
     { options: planOptions(plan.drafts.length, plan.project !== undefined), now: now() },
   );
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
     itemId: item.id,
-    parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
+    parentIssueId: (plan.project ? item.linearIssueId : null) ?? parentIssueId,
     repository: repository ? `${repository.owner}/${repository.repo}` : null,
     drafts: plan.drafts,
     project: plan.project ?? null,

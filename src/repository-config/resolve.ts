@@ -51,5 +51,41 @@ export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefine
     ignoreCommentBots: merge?.ignoreCommentBots ?? [...DEFAULT_IGNORED_COMMENT_BOTS],
     ignoreCommentMarkers: merge?.ignoreCommentMarkers ?? [],
     suggestedFindings: merge?.suggestedFindings ?? ("next_turn" as const),
+    commentWait: commentWait(merge?.commentQuietSeconds, merge?.commentMaxWaitSeconds),
+  };
+}
+
+/**
+ * How long Paws collects pull request comments and changes-requested reviews before it hands them
+ * to the agent together: `quietSeconds` after the latest one, and never longer than
+ * `maxWaitSeconds` after the first.
+ */
+export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
+export const DEFAULT_COMMENT_WAIT: CommentWait = { quietSeconds: 60, maxWaitSeconds: 300 };
+
+/** The repository's comment wait, with the longest wait never below the quiet time. */
+function commentWait(quiet: number | undefined, max: number | undefined): CommentWait {
+  const quietSeconds = quiet ?? DEFAULT_COMMENT_WAIT.quietSeconds;
+  return {
+    quietSeconds,
+    maxWaitSeconds: Math.max(max ?? DEFAULT_COMMENT_WAIT.maxWaitSeconds, quietSeconds),
+  };
+}
+
+export type SplitSettings = { enabled: boolean; maxSubIssues: number; approvalsBeforeAuto: number };
+export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
+  enabled: true,
+  maxSubIssues: 2,
+  approvalsBeforeAuto: 2,
+};
+
+/** The repository's `splits` section from `.agents/paws.yaml`, with defaults for omitted keys. */
+export function resolveRepositorySplitSettings(file: RepositoryConfig | undefined): SplitSettings {
+  const splits = file?.error === undefined ? file?.splits : undefined;
+  return {
+    enabled: splits?.enabled ?? DEFAULT_SPLIT_SETTINGS.enabled,
+    maxSubIssues: splits?.max_sub_issues ?? DEFAULT_SPLIT_SETTINGS.maxSubIssues,
+    approvalsBeforeAuto:
+      splits?.approvals_before_auto ?? DEFAULT_SPLIT_SETTINGS.approvalsBeforeAuto,
   };
 }

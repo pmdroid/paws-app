@@ -22,12 +22,13 @@ import {
   extendRunnerWorkLeaseSteps,
   finishRunnerWorkSteps,
   reactivateIdleDrainedRunnerSteps,
+  connectedRepositorySteps,
   getLinearSessionAccessSteps,
+  workStartSteps,
   getLinearSessionSteps,
   getRunSteps,
   getTaskModeGenerationSteps,
   getTaskModeSteps,
-  getTaskSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerCommandSteps,
@@ -161,8 +162,6 @@ type ResponseTask = {
   taskModeGeneration: number;
   purpose: string | null;
   publishArtifacts: boolean;
-  /** Only a project plan task may be offered Paws tools. */
-  offerTools: boolean;
   repository: { owner: string; repo: string; remoteUrl: string } | undefined;
 };
 
@@ -247,7 +246,7 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
     retryAfterAnswer = true,
-  ): Steps<{ item: WorkItemRecord; sessionId: string }> {
+  ): Steps<{ item: WorkItemRecord; sessionId: string | null; startedIn: string | null }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     // A run Paws stops for a cap or a restart publishes its WIP commit first: until that
@@ -270,17 +269,23 @@ export function createRunnerWork(options: {
     )
       throw new Error("Run is no longer active.");
     const sessionId = item.sessionKey;
-    if (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    // Work started in Paws has no Linear session: its start record names its workspace.
+    const start = sessionId ? null : yield* workStartSteps(q, item.id);
+    const startedIn = start?.startedAt != null ? start.workspaceId : null;
+    if (
+      startedIn === null &&
+      (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    )
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
-      const question = yield* findOpenQuestionSteps(q, sessionId);
+      const question = yield* findOpenQuestionSteps(q, item.sessionId);
       if (question?.itemId !== item.id || question.runId !== runId) {
         if (retryAfterAnswer)
           return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId };
+    return { item, sessionId, startedIn };
   }
   function* taskSteps(
     q: Q,
@@ -289,16 +294,19 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
   ) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    const { item, sessionId, startedIn } = yield* activeTaskSteps(
+      q,
+      runId,
+      allowPendingQuestion,
+      allowQueued,
+    );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
+    const name = `${repository.owner}/${repository.repo}`;
     if (
-      !(yield* workspaceSessionRepositoryAllowedSteps(
-        q,
-        workspaceId,
-        sessionId,
-        `${repository.owner}/${repository.repo}`,
-      ))
+      sessionId === null
+        ? startedIn !== workspaceId || !(yield* connectedRepositorySteps(q, workspaceId, name))
+        : !(yield* workspaceSessionRepositoryAllowedSteps(q, workspaceId, sessionId, name))
     )
       throw new Error("Run is outside the runner workspace repository access.");
     return { item, repository };
@@ -312,6 +320,8 @@ export function createRunnerWork(options: {
     allowQueued = false,
   ) {
     const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    // Answer, artifact and plan tasks still need their Linear session.
+    if (sessionId === null) throw new Error("Linear task access is unavailable.");
     const session = yield* getLinearSessionSteps(q, sessionId);
     const purpose = yield* getTaskModeSteps(q, item.id);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
@@ -325,16 +335,13 @@ export function createRunnerWork(options: {
         !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
     )
       throw new RunnerWorkFencedError("Linear response task authority changed");
-    const projectPlan =
-      purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project";
     return {
       item,
       sessionId,
       sessionGeneration: session.generation,
       taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
       purpose,
-      publishArtifacts: purpose === "artifact" || projectPlan,
-      offerTools: projectPlan,
+      publishArtifacts: purpose === "artifact",
       repository: (yield* taskRequiresRepositorySteps(q, item.id))
         ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion, allowQueued)).repository
         : undefined,
@@ -348,7 +355,7 @@ export function createRunnerWork(options: {
       command.taskModeGeneration !== current.taskModeGeneration ||
       command.purpose !== current.purpose ||
       (command.publishArtifacts === true && !current.publishArtifacts) ||
-      (command.tools !== undefined && !current.offerTools) ||
+      command.tools !== undefined ||
       (command.repository === undefined) !== (current.repository === undefined) ||
       (command.repository &&
         (!current.repository ||
@@ -533,14 +540,7 @@ export function createRunnerWork(options: {
       command.type === "checks"
         ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
         : 0;
-    const projectPlan =
-      command.type === "task" &&
-      command.purpose === "plan" &&
-      (yield* getTaskSteps(q, command.itemId))?.planScope === "project";
-    if (
-      !projectPlan &&
-      !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))
-    ) {
+    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
       if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);

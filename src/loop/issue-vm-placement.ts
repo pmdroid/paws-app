@@ -25,11 +25,7 @@ import type { RepositoryConfig } from "../repository-config";
 import { itemOwnerScopeSteps } from "../runner-placement";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
-import {
-  keptAdmissionLabelsSteps,
-  missingAgentAccountSteps,
-  type MissingAgentAccount,
-} from "./item-reads";
+import { missingAgentAccountSteps, type MissingAgentAccount } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
 import {
   issueVmsOffSteps,
@@ -60,7 +56,6 @@ export type IssueVmPlacementState = {
     item: WorkItemRecord,
     config: Settings,
   ) => Steps<AgentProfiles | undefined>;
-  readonly hasAdmissionPresets: (config: Settings) => boolean;
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
@@ -125,10 +120,8 @@ export async function prepareIssueVm(
 ) {
   const config = loadSettings(state.options.pawsRoot);
   if (
-    ((state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
-      state.repositoryAdmissions.get(item.id)?.version !== item.version) ||
-    (state.hasAdmissionPresets(config) &&
-      !(await state.store.run((q) => keptAdmissionLabelsSteps(q, item))))
+    (state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
+    state.repositoryAdmissions.get(item.id)?.version !== item.version
   )
     await state.readRepositoryAdmission(item);
   const now = state.now();

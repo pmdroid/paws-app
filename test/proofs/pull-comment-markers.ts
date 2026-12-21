@@ -44,7 +44,7 @@ export default {
         permissions.push(login),
         "write" as const
       ),
-      commentWait: () => ({ quietMs: 0, maxMs: 0 }),
+      commentWait: async () => ({ quietMs: 0, maxMs: 0 }),
     };
     const send = (id: number, login: string, body: string, association: string, app?: number) =>
       acceptGitHubDelivery(

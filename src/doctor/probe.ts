@@ -7,7 +7,7 @@ import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
   loadRuntime,
-  memberVmProvider,
+  signInModeOf,
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
   pawsPaths,
@@ -15,7 +15,6 @@ import {
   type EnvSource,
   type ExeDevTokenStatus,
   type MemberVmProviderName,
-  type VmSizes,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
@@ -100,6 +99,11 @@ export type ProbeFacts = {
   pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
+  /**
+   * Linear is connected or meant to be. False only when people sign in with GitHub and no Linear
+   * credential is set, so Doctor leaves out its Linear rows. Missing means connected.
+   */
+  linearConnected?: boolean;
   linear: {
     attempted: boolean;
     reachable: boolean;
@@ -109,6 +113,11 @@ export type ProbeFacts = {
     error: string | null;
   };
 };
+
+/** Paws holds a Linear credential: an access token from the environment or a stored token. */
+export function linearConnected(facts: ProbeFacts): boolean {
+  return facts.linear.attempted;
+}
 
 export async function realProbeFacts(
   env: EnvSource,
@@ -128,8 +137,21 @@ export async function realProbeFacts(
     githubDoctorFact(runtime, repo, env),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
+  const linearClient = await readPawsDb(store, async (db) => {
+    const { client, webhook, error } = await resolveLinearClient(
+      db,
+      pawsPaths(runtime.env.home).secretsDir,
+      env,
+    );
+    return { client, webhook, error };
+  });
   return {
     configError: runtime.configError,
+    linearConnected:
+      signInModeOf(env) !== "github" ||
+      linear.attempted ||
+      runtime.linearClientId !== null ||
+      (linearClient?.client ?? "unset") !== "unset",
     agentProfiles,
     githubDoctor,
     webhooks: runtime.webhooks,
@@ -148,26 +170,18 @@ export async function realProbeFacts(
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
     linear,
-    linearClient: await readPawsDb(store, async (db) => {
-      const { client, webhook, error } = await resolveLinearClient(
-        db,
-        pawsPaths(runtime.env.home).secretsDir,
-        env,
-      );
-      return { client, webhook, error };
-    }),
-    ...(await vmProviderKeyFacts(runtime.env.home, runtime.file.vmSizes, store)),
+    linearClient,
+    ...(await vmProviderKeyFacts(runtime.env.home, store)),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };
 }
 
 export async function vmProviderKeyFacts(
   home: string,
-  settings: VmSizes | undefined,
   store: Db | null,
 ): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken">> {
-  const used = new Set([
-    memberVmProvider(settings),
+  const used = new Set<MemberVmProviderName>([
+    "exe-dev",
     ...((await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? []),
   ]);
   const status = (provider: MemberVmProviderName) =>

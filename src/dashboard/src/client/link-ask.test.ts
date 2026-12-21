@@ -47,6 +47,17 @@ test("the item page shows the card with a decision form and no Linear answer", (
   expect(html).toContain("A reply in Linear only sends the agent guidance.");
 });
 
+test("work with no Linear issue names the starter and admins and no Linear reply", () => {
+  const snapshot = withLinkAsk();
+  const item = snapshot.items.find((entry) => entry.id === "ENG-103")!;
+  delete item.session;
+  item.links = item.links.filter((link) => !new URL(link.href).hostname.endsWith("linear.app"));
+  const html = render(model({ snapshot, route: { view: "issues", id: "ENG-103" } })).content;
+  expect(html).toContain('data-link-ask="Q-41"');
+  expect(html).toContain("Only the person who started this work or a workspace admin can decide.");
+  expect(html).not.toContain("A reply in Linear");
+});
+
 test("a question kind is answered in words, not approved", () => {
   const snapshot = withLinkAsk();
   snapshot.questions[0]!.linkAsk!.kind = "question";
@@ -209,7 +220,7 @@ test("the spend card offers Keep going with the step, Split when available, and 
   const page = render(model({ snapshot: withSpend("4b317d5aa1", true), route: issue })).content;
   expect(page).toContain('id="spend-budget"');
   expect(page).toContain("Agent spend budget");
-  expect(page).toContain("<b>Keep going</b> raises the budget by $60 to $120.");
+  expect(page).toContain("<b>Keep going</b> raises the spend budget by $60 to $120.");
   expect(page).toContain('value="continue">Keep going (+$60)</button>');
   expect(page).toContain('value="split">Split the issue</button>');
   expect(page).toContain('value="stop">Stop</button>');

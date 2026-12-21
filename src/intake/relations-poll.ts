@@ -1,4 +1,4 @@
-import { blockerCheckedAtSteps, getWorkItemSteps, type Db } from "../db";
+import { blockerCheckedAtSteps, getWorkItemSteps, type Db, itemVisibleWith } from "../db";
 import {
   BLOCKED_RELATIONS_POLL_MS,
   RELATIONS_POLL_MS,
@@ -91,8 +91,8 @@ export function createBlockerCheckRoute(input: {
       candidates.push(await store.run((q) => getWorkItemSteps(q, id)));
     const item = candidates.find(
       (candidate) =>
-        candidate?.sessionKey &&
-        sessionIds.includes(candidate.sessionKey) &&
+        candidate &&
+        itemVisibleWith(candidate, sessionIds) &&
         (candidate.id === itemId || candidate.linearIdentifier === itemId),
     );
     if (!item)

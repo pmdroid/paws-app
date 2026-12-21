@@ -1,10 +1,10 @@
 import {
-  getTaskSteps,
   agentCredentialCiphertextSteps,
   credentialSavedAfterSteps,
   chargeRunnerAgentSteps,
   enqueueJobSteps,
   commandAccountSteps,
+  connectedRepositorySteps,
   delegatedLinearUserIdSteps,
   dropCatalogModelSteps,
   findingGroupingAdminsSteps,
@@ -17,6 +17,7 @@ import {
   issueVmRunnersSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
+  itemOwnerScopeRowSteps,
   itemOwnerUserIdSteps,
   lastSuccessfulImplementationSteps,
   linearSessionInstallationSteps,
@@ -68,6 +69,7 @@ import {
   itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
   RUNNER_ONLINE_MS,
+  startedItemScopeSteps,
 } from "./eligible";
 import { BINDING_REASON_TEXT, classifyAgentFailure } from "./account-health";
 import {
@@ -107,7 +109,6 @@ export class PlacementRaceError extends Error {
 const PINNED_ELSEWHERE = "run pinned to another online runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
-const PLANNING_OWN_RUNNERS = "planning sessions run only on their owner's runners";
 export const SESSION_GRACE_MS = 2 * 60_000;
 /** How far back finished executions count toward a runner's recent load. */
 export const LOAD_HISTORY_MS = 6 * 60 * 60_000;
@@ -129,6 +130,8 @@ export class PlacementUnavailableError extends Error {
 type SessionWait = { runnerId: string; since: number; seen: number };
 // Admission previews and execution must observe the same session grace period.
 const sessionWaitsByDatabase = new WeakMap<Db, Map<string, SessionWait>>();
+
+type StartedScope = { workspaceId: string; teamId: string; ownerUserId: string };
 
 export type PlacementPrecomputed = {
   eligible: readonly EligibleRunner[];
@@ -185,6 +188,30 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const session = sessionId ? yield* getLinearSessionSteps(q, sessionId) : null;
     const unavailable = (missing: RunnerVerdictsMissing) =>
       new PlacementUnavailableError("Runner session authority is unavailable", missing);
+    if (!session && !sessionId && item && !input.findingGroups) {
+      // Work started in Paws has no Linear session: its start record names the workspace and
+      // the person who started it, and it runs only where that person's work may run.
+      const row = yield* itemOwnerScopeRowSteps(q, item.id);
+      if (row?.startedBy) {
+        const started = yield* startedItemScopeSteps(q, {
+          itemId: item.id,
+          workspaceId: row.workspaceId,
+          ownerUserId: row.ownerUserId ?? row.startedBy,
+        });
+        if ("missing" in started)
+          throw new PlacementUnavailableError("Runner workspace is unavailable", started);
+        return {
+          item,
+          session: null,
+          workspace: { id: started.workspaceId },
+          repository: (yield* getWorkItemRepositorySteps(q, item.id)) ?? input.repository ?? null,
+          issueId: item.id,
+          ownership: null,
+          placement: { ownerUserId: started.ownerUserId },
+          started,
+        };
+      }
+    }
     if (!session) throw unavailable({ missing: "session_missing" });
     if (session.stoppedAt !== null && !(input.findingGroups && input.purpose === "helper"))
       throw unavailable({ missing: "discard" });
@@ -221,7 +248,16 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       : ((options.sessionActorSteps
           ? yield* options.sessionActorSteps(q, session.sessionId)
           : undefined) ?? session.creatorId);
-    return { item, session, workspace, repository, issueId, ownership, placement };
+    return {
+      item,
+      session: session as typeof session | null,
+      workspace,
+      repository,
+      issueId,
+      ownership,
+      placement,
+      started: null as StartedScope | null,
+    };
   }
   type Scope = ReturnType<typeof scopeSteps> extends Steps<infer T> ? T : never;
   function* authoritySteps(q: Q, current: Scope) {
@@ -244,7 +280,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       repository: current.repository,
       issueId: current.issueId,
       ownership: current.ownership,
-      installation: yield* linearSessionInstallationSteps(q, current.session.sessionId),
+      installation: current.session
+        ? yield* linearSessionInstallationSteps(q, current.session.sessionId)
+        : null,
+      started: current.started,
     });
   }
   /**
@@ -280,6 +319,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
   }
   /** Who the work belongs to and where, for `eligibleRunners`. Throws when nobody may run it. */
   function* eligibilitySteps(q: Q, current: Scope) {
+    if (!current.session) return yield* startedEligibilitySteps(q, current);
     const teamId = (yield* linearSessionInstallationSteps(q, current.session.sessionId))?.teamId;
     if (!teamId)
       throw new PlacementUnavailableError("Runner issue team is unavailable", {
@@ -317,6 +357,37 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       teamId,
       ownerUserId: current.placement?.ownerUserId ?? requester,
     };
+  }
+  /**
+   * Who work started in Paws belongs to: the person who started it, while they are an active
+   * member, on a repository the workspace has connected.
+   */
+  function* startedEligibilitySteps(q: Q, current: Scope) {
+    const started = current.started;
+    if (!started)
+      throw new PlacementUnavailableError("Runner session authority is unavailable", {
+        missing: "session_missing",
+      });
+    if (
+      current.repository &&
+      !(yield* connectedRepositorySteps(
+        q,
+        started.workspaceId,
+        `${current.repository.owner}/${current.repository.repo}`,
+      ))
+    )
+      throw new PlacementUnavailableError("Runner repository is outside workspace access", {
+        missing: "access_pending",
+        access: "repository",
+      });
+    const member = yield* workspaceMemberSteps(q, started.workspaceId, started.ownerUserId);
+    if (!workspaceMemberUsable(member))
+      throw new PlacementUnavailableError("Runner requester is not an active workspace member", {
+        missing: "access_pending",
+        access: "workspace",
+        ...(member ? { denied: true as const } : {}),
+      });
+    return started;
   }
   function* observeAccountSteps(
     q: Q,
@@ -439,7 +510,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       pinned.lastSeenAt !== null &&
       pinned.lastSeenAt > at - RUNNER_ONLINE_MS;
     const groupingSession =
-      input.findingGroups && input.purpose === "helper"
+      input.findingGroups && input.purpose === "helper" && current.session
         ? yield* linearSessionInstallationSteps(q, current.session.sessionId)
         : null;
     if (input.findingGroups && !groupingSession?.teamId)
@@ -460,7 +531,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             current.workspace.id,
             admin.userId,
             groupingSession.clientId,
-          )).includes(current.session.sessionId)
+          )).includes(current.session!.sessionId)
         )
           scopes.push({
             workspaceId: current.workspace.id,
@@ -519,10 +590,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
-    const planning =
-      input.itemId !== undefined &&
-      input.purpose !== "helper" &&
-      (yield* getTaskSteps(q, input.itemId))?.planScope === "project";
     const usePrecomputed = precomputed !== undefined && !input.findingGroups && scopes.length === 1;
     const rows: (EligibleRunner & { own: boolean })[] = [];
     for (const owner of scopes)
@@ -541,11 +608,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               detail: eligibleReasonText(runner),
               eligibilityReason: runner.reason,
             }
-          : planning && (runner.reason !== "own" || runner.isolation === "issue_vm")
-            ? { code: "not_yours", detail: PLANNING_OWN_RUNNERS }
-            : pinnedOnline && runner.id !== pinnedRunnerId
-              ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
-              : vmReason(runner.id);
+          : pinnedOnline && runner.id !== pinnedRunnerId
+            ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
+            : vmReason(runner.id);
         if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
         else
           rows.push({

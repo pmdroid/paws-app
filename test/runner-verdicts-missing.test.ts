@@ -37,7 +37,7 @@ const SOURCES: [RunnerVerdictsMissing, string][] = [
     { missing: "vm_disabled_no_runner" },
     "No eligible runner. Issue VMs are off. Pair a runner or ask an admin to enable them.",
   ],
-  [{ missing: "session_missing" }, "Waiting for the issue’s Linear session."],
+  [{ missing: "session_missing" }, "Waiting for the item’s session."],
   [{ missing: "issue_missing" }, "The session has no linked issue."],
   [{ missing: "workspace_missing" }, "This issue has no linked workspace."],
   [{ missing: "team_missing" }, "The issue’s team isn’t linked to the workspace."],

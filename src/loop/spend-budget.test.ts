@@ -36,8 +36,8 @@ async function spend(db: Db, usd: number, runId = "run-a", agent = "claude", rev
 }
 
 const held = { itemId: "PAS-7", runId: "r", reason: "findings", fixRounds: 2, handoff: "Fix." };
-const check = (db: Db, stepUsd?: number) =>
-  db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd, payload: held }));
+const check = (db: Db, stepUsd = 60) =>
+  db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd, stepTurns: 0, payload: held }));
 
 test("$59 starts and $60 holds; runs and agents add up, reviews don't; 0 never holds; a retry keeps its restart reason", async () => {
   const { db } = await setup();
@@ -55,7 +55,9 @@ test("$59 starts and $60 holds; runs and agents add up, reviews don't; 0 never h
   const payload = { ...held, reason: "transient_failure", retry: 1 };
   const item = (await getWorkItem(db, "PAS-7"))!;
   await db.transaction((q) => restartSteps(q, item, { reason: "ci", body: "Fix CI.", now: NOW }));
-  const hold = await db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd: 60, payload }));
+  const hold = await db.run((q) =>
+    spendHoldSteps(q, "PAS-7", { stepUsd: 60, stepTurns: 0, payload }),
+  );
   expect(hold?.held).toMatchObject({ reason: "ci", payload: { fixRounds: 0, retry: 1 } });
 });
 
@@ -78,7 +80,7 @@ test("a queued item moves to awaiting_input with the spend question, and Keep go
   expect(await check(db)).toMatchObject({ spentUsd: 120, budgetUsd: 120, grantedUsd: 60 });
 });
 
-const turnsCheck = (db: Db, stepUsd = 0, stepTurns?: number) =>
+const turnsCheck = (db: Db, stepUsd = 0, stepTurns = 15) =>
   db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd, stepTurns, payload: held }));
 
 async function askAtLimit(db: Db, item: { id: string; version: number }) {

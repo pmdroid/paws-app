@@ -1,26 +1,20 @@
 import { api, type RouteEntry } from "./entry";
-import { SETTINGS_STORAGE_CLEANUP_ROUTES } from "./settings-storage-cleanup";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
     "agents",
     "agent-updates",
-    "alerts",
     "brief",
     "brief/preview",
     "findings",
     "hooks",
     "issue-vm",
-    "splits",
-    "planning",
     "experimental",
     "linear-session",
-    "vm-sizes",
     "merging",
     "skills",
     "time-limits",
-    "github-access",
     "storage",
   ].map((page) =>
     api(
@@ -45,6 +39,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/closeout-summary",
   }),
   api("GET", "/api/settings/runner-packages", "preserved", "src/settings"),
+  api("GET", "/api/settings/vm-sizes", "preserved", "src/settings", {
+    sample: "/api/settings/vm-sizes",
+  }),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,
@@ -69,6 +66,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
   api("POST", "/api/settings/linear-client", "canonical", "src/settings"),
+  api("GET PUT", "/api/settings/linear-path", "canonical", "src/linear", {
+    sample: "/api/settings/linear-path",
+  }),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),
@@ -91,6 +91,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/webhooks",
     member: 403,
   }),
+  api("POST DELETE", "/api/settings/webhooks/setup", "canonical", "src/workspace-webhooks", {
+    via: "/api/settings/webhooks",
+  }),
+  api("POST", "/api/webhook-setup/v1/redeem", "canonical", "src/workspace-webhooks"),
   api("DELETE", "/api/settings/webhooks/:id", "canonical", "src/workspace-webhooks", {
     via: "/api/settings/webhooks",
   }),
@@ -121,8 +125,23 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ).map(([method, path]) =>
     api(method, path, "canonical", "src/cost-export", { sample: path, member: 403 }),
   ),
-  ...SETTINGS_STORAGE_CLEANUP_ROUTES,
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
+  }),
+  api("GET", "/api/settings/issue-sources", "canonical", "src/issue-sources", {
+    sample: "/api/settings/issue-sources",
+    member: 403,
+  }),
+  api("PUT", "/api/settings/issue-sources/:source/settings", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("POST", "/api/settings/issue-sources/:source/connect", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("POST", "/api/settings/issue-sources/:source/disconnect", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("GET", "/api/settings/issue-sources/:source/callback", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
   }),
 ];

@@ -6,6 +6,7 @@ import {
   enqueueCommandJob,
   getWorkItem,
   linearSessionClientIdSteps,
+  sourcelessItemDeciderSteps,
   workspaceMember,
   workspaceSessionIdsSteps,
   type Db,
@@ -79,23 +80,45 @@ async function answerPermission(
 ): Promise<Permission> {
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
-  if (
-    question?.status !== "open" ||
-    item?.sessionKey == null ||
-    !sessionIds.includes(item.sessionKey)
-  )
+  if (question?.status !== "open" || item === null) return { status: "waiting" };
+  // Work with no Linear session is answered on the Paws session page.
+  const pawsOnly = pawsOnlySession(item);
+  if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
     return { status: "waiting" };
   const kind = question.kind;
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
+  const answeredBy = member?.linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const refused = { status: "refused", subject: `${item.key} ${kind}` } as const;
+  if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
+    return refused;
+  // Work with no issue is decided by the person who started it and the workspace's admins.
   if (
-    !workspaceMemberUsable(member) ||
-    !member.linearUserId ||
-    !canAnswer({ kind }, { id: member.linearUserId })
+    pawsOnly &&
+    item.issue === null &&
+    !(await store.run((q) =>
+      sourcelessItemDeciderSteps(q, {
+        itemId: item.id,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      }),
+    ))
   )
-    return { status: "refused", subject: `${item.linearIdentifier ?? item.id} ${kind}` };
-  return { status: "allowed", linearUserId: member.linearUserId, name: member.name };
+    return refused;
+  return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
+
+/**
+ * Whether the item's session lives in Paws alone: it has no Linear issue and no Linear agent
+ * session, so its questions are asked and answered on the Paws session page only.
+ */
+export const pawsOnlySession = (item: {
+  linearIssueId: string | null;
+  sessionKey: string | null;
+}): boolean => item.linearIssueId === null && item.sessionKey === null;
+
+/** Who answered, for a member with no Linear account: their Paws account. */
+export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 
 export async function applyQueuedAnswer(
   store: Db,

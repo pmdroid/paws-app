@@ -6,6 +6,9 @@ import { SETUP_ROUTES } from "./dashboard-routes/setup";
 import { OVERVIEW_ROUTES } from "./dashboard-routes/overview";
 import { ISSUES_ROUTES } from "./dashboard-routes/issues";
 import { QUESTIONS_ROUTES } from "./dashboard-routes/questions";
+import { SESSION_ROUTES } from "./dashboard-routes/session";
+import { WORK_ROUTES } from "./dashboard-routes/work";
+import { NEEDS_INPUT_ROUTES } from "./dashboard-routes/needs-input";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
@@ -21,18 +24,19 @@ import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
 import { FINDINGS_ROUTES } from "./dashboard-routes/findings";
 import { FINDING_GROUPS_ROUTES } from "./dashboard-routes/finding-groups";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
+import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
 import { VISUAL_REVIEW_CHANGES_ROUTES } from "./dashboard-routes/visual-review-changes";
 import { SETTINGS_ROUTES } from "./dashboard-routes/settings";
 import { METRICS_ROUTES } from "./dashboard-routes/metrics";
 import { COSTS_ROUTES } from "./dashboard-routes/costs";
 import { ALERTS_ROUTES } from "./dashboard-routes/alerts";
-import { RETROS_ROUTES } from "./dashboard-routes/retros";
 import { IMPROVEMENTS_ROUTES } from "./dashboard-routes/improvements";
 import { RUNNERS_ROUTES } from "./dashboard-routes/runners";
 import { VM_HOSTS_ROUTES } from "./dashboard-routes/vm-hosts";
 import { RUNNER_ENROLLMENTS_ROUTES } from "./dashboard-routes/runner-enrollments";
 import { AUTH_ROUTES } from "./dashboard-routes/auth";
 import { WORKSPACES_ROUTES } from "./dashboard-routes/workspaces";
+import { MCP_CONNECTIONS_ROUTES, MCP_ENDPOINT_ROUTES } from "./dashboard-routes/mcp-connections";
 import type { RouteEntry } from "./dashboard-routes/entry";
 
 export type { RouteEntry } from "./dashboard-routes/entry";
@@ -44,6 +48,9 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...OVERVIEW_ROUTES,
   ...ISSUES_ROUTES,
   ...QUESTIONS_ROUTES,
+  ...SESSION_ROUTES,
+  ...WORK_ROUTES,
+  ...NEEDS_INPUT_ROUTES,
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
   ...NOTEBOOKS_ROUTES,
@@ -59,18 +66,20 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...FINDINGS_ROUTES,
   ...FINDING_GROUPS_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
+  ...FOLLOW_UPS_ROUTES,
   ...VISUAL_REVIEW_CHANGES_ROUTES,
   ...SETTINGS_ROUTES,
   ...METRICS_ROUTES,
   ...COSTS_ROUTES,
   ...ALERTS_ROUTES,
-  ...RETROS_ROUTES,
   ...IMPROVEMENTS_ROUTES,
   ...RUNNERS_ROUTES,
   ...VM_HOSTS_ROUTES,
   ...RUNNER_ENROLLMENTS_ROUTES,
   ...AUTH_ROUTES,
   ...WORKSPACES_ROUTES,
+  ...MCP_CONNECTIONS_ROUTES,
+  ...MCP_ENDPOINT_ROUTES,
 ];
 
 const ROUTE_ROOTS = "api|webhooks|auth|onboard|setup|oauth|health|dashboard|status|evidence";

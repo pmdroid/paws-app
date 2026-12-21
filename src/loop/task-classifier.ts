@@ -15,7 +15,6 @@ export type TaskClassification =
       mode: TaskMode;
       repository?: boolean;
       understood?: string;
-      planScope?: "project";
       estimate?: TaskScopeEstimate;
     }
   | { mode: "clarify"; question: string };
@@ -89,31 +88,22 @@ function attempt<T>(run: () => T): T | Error {
   }
 }
 
-export function parseTaskClassification(text: string, planning = false): TaskClassification {
+export function parseTaskClassification(text: string): TaskClassification {
   const unquoted = text.replace(/^[ \t]*>[ \t]?/gm, "").trim();
   const fence = /```(?:json)?\s*([\s\S]*?)\s*```/.exec(unquoted);
-  if (!fence) return classification(parseObject(unquoted), planning);
-  const fenced = attempt(() => classification(parseObject(fence[1]!), planning));
+  if (!fence) return classification(parseObject(unquoted));
+  const fenced = attempt(() => classification(parseObject(fence[1]!)));
   if (!(fenced instanceof Error)) return fenced;
   const outside = unquoted.slice(0, fence.index) + unquoted.slice(fence.index + fence[0].length);
-  const rest = attempt(() => classification(parseObject(outside.trim()), planning));
+  const rest = attempt(() => classification(parseObject(outside.trim())));
   if (!(rest instanceof Error)) return rest;
   throw fenced;
 }
 
-function classification(value: unknown, planning: boolean): TaskClassification {
+function classification(value: unknown): TaskClassification {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Task classification requires an object");
   const input = value as Record<string, unknown>;
-  if (planning && (input.mode === "planning" || input.mode === "clarify")) {
-    const understood = understoodSentence(input.understood);
-    return {
-      mode: "plan",
-      repository: true,
-      planScope: "project",
-      ...(understood ? { understood } : {}),
-    };
-  }
   if (TASK_MODES.includes(input.mode as TaskMode)) {
     if (input.repository !== undefined && typeof input.repository !== "boolean")
       throw new Error("Repository context must be a boolean");
@@ -158,18 +148,8 @@ const classifierInstructions = [
   NO_TASK,
 ];
 
-const planningInstructions = [
-  CLASSIFY,
-  'Return exactly one JSON object: {"mode":"code"}, {"mode":"answer"}, {"mode":"artifact"}, {"mode":"plan"}, or {"mode":"planning"}.',
-  ...MODES,
-  "planning: an idea to brainstorm or shape into a project, or a request too vague to act on. Splitting or breaking down an existing issue into sub-issues is plan, not planning.",
-  `For every mode, ${UNDERSTOOD}`,
-  ESTIMATE,
-  NO_TASK,
-];
-
 export function helperProfile(profile: AgentProfile): AgentProfile {
-  return { agent: profile.agent, model: profile.model, fast: false };
+  return { agent: profile.agent, model: profile.model };
 }
 
 export async function classifyTask(options: {
@@ -184,15 +164,12 @@ export async function classifyTask(options: {
   launch: AgentLaunch;
   agentRunner?: typeof runAgent;
   onCleanupFailure?: () => void | Promise<void>;
-  planning?: boolean;
 }): Promise<TaskClassification> {
   assertSafeSegment(options.itemId, "item id");
   options.signal.throwIfAborted();
   const workspace = join(options.pawsRoot, "tasks", options.itemId, "classify");
   await mkdir(workspace, { recursive: true, mode: 0o700 });
-  const instructions = (options.planning ? planningInstructions : classifierInstructions).join(
-    "\n\n",
-  );
+  const instructions = classifierInstructions.join("\n\n");
   const parts = typeof options.request === "string" ? [{ text: options.request }] : options.request;
   const request = fitPrompt(
     parts.map((part) => ({
@@ -208,10 +185,10 @@ export async function classifyTask(options: {
   );
   const prompt = `${instructions}\n\n${JSON.stringify({ request })}`;
   const first = await classifierAnswer(options, workspace, prompt);
-  const parsed = attempt(() => parseTaskClassification(first, options.planning));
+  const parsed = attempt(() => parseTaskClassification(first));
   if (!(parsed instanceof Error)) return parsed;
   const second = await classifierAnswer(options, workspace, `${prompt}${JSON_ONLY}`);
-  const retried = attempt(() => parseTaskClassification(second, options.planning));
+  const retried = attempt(() => parseTaskClassification(second));
   const start = first.replace(/\s+/g, " ").trim().slice(0, 300);
   journal(
     `task classification item=${options.itemId} ${retried instanceof Error ? `fell back to code error=${retried.message}` : `retried error=${parsed.message}`} answer=${start}`,

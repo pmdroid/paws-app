@@ -23,7 +23,7 @@ export type Route =
   | { view: "settings"; page?: UserSettingsPage }
   | { view: "workspace"; page?: WorkspacePage };
 
-export type ImprovementTab = "review" | "report" | "history" | "settings";
+export type ImprovementTab = "review";
 
 export function routerBase(pathname: string): string {
   return isDashboardPath(pathname) ? DASHBOARD_PATH : "";
@@ -65,11 +65,7 @@ export function matchRoute(path: string): Route | null {
     case "improvements":
       return improvementRoute(parts.slice(1));
     case "retros":
-      return id === null
-        ? { view: "improvements", tab: "review", id: null }
-        : parts.length === 2
-          ? { view: "improvements", tab: "report", id }
-          : null;
+      return parts.length <= 2 ? { view: "improvements", tab: "review", id: null } : null;
     case "evidence":
       return { view: "evidence", id };
     case "questions":
@@ -95,10 +91,7 @@ export function routePath(route: Route): string {
   if (route.view === "findings") return "/findings";
   if (route.view === "notebooks") return "/notebooks";
   if (route.view === "improvements") {
-    if (route.tab === "history" || route.tab === "settings") return `/improvements/${route.tab}`;
-    if (route.id === null) return "/improvements";
-    const id = encodeURIComponent(route.id);
-    return route.tab === "report" ? `/improvements/reports/${id}` : `/improvements/${id}`;
+    return route.id === null ? "/improvements" : `/improvements/${encodeURIComponent(route.id)}`;
   }
   if (route.view === "alias") return `/${route.kind}/${encodeURIComponent(route.id)}`;
   return route.id ? `/${route.view}/${encodeURIComponent(route.id)}` : `/${route.view}`;
@@ -144,11 +137,12 @@ export function issueListRedirect(path: string): string | null {
 function improvementRoute(rest: string[]): Route | null {
   const [first, second] = rest;
   if (first === undefined) return { view: "improvements", tab: "review", id: null };
+  // Retro history, reports and settings are gone; their old addresses open the inbox.
   if (rest.length === 1 && (first === "history" || first === "settings"))
-    return { view: "improvements", tab: first, id: null };
+    return { view: "improvements", tab: "review", id: null };
   if (first === "reports")
     return second !== undefined && rest.length === 2
-      ? { view: "improvements", tab: "report", id: second }
+      ? { view: "improvements", tab: "review", id: null }
       : null;
   return rest.length === 1 ? { view: "improvements", tab: "review", id: first } : null;
 }
@@ -158,12 +152,10 @@ export function retroRedirect(path: string): string | null {
     .replace(/^#/, "")
     .split("/")
     .filter((part) => part.length > 0);
+  if (parts[0] === "improvements" && ["history", "settings", "reports"].includes(parts[1] ?? ""))
+    return matchRoute(path) === null ? null : "/improvements?source=weekly";
   if (parts[0] !== "retros") return null;
-  const route = matchRoute(path);
-  if (route === null) return null;
-  return route.view === "improvements" && route.id === null
-    ? "/improvements?source=weekly"
-    : routePath(route);
+  return matchRoute(path) === null ? null : "/improvements?source=weekly";
 }
 
 function decodePart(part: string): string {

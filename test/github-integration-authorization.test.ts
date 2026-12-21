@@ -123,11 +123,11 @@ test("real LinearTaskAccess distinguishes revoked installation from unavailable 
   });
   const reads = createFakeLinearAccessReads({
     installation: scope,
-    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId }],
+    sessions: [{ ...scope, sessionId: "session", teamId: "team", issueId: item.linearIssueId! }],
     teams: ["team"],
   });
   const lifecycle = createFakeLinearIssueLifecycle({
-    id: item.linearIssueId,
+    id: item.linearIssueId!,
     teamId: "team",
     assigneeId: "human",
     delegateId: "app",
@@ -284,6 +284,39 @@ test("a denied authorization after an issue change still stops the task", async 
     await auth.invalidate({ issueId: "lin-item-revoked" });
     expect(await auth.ensure((await getWorkItem(db, "revoked"))!, "initial", signal)).toBe(false);
     expect((await getWorkItem(db, "revoked"))?.state).not.toBe("running");
+  } finally {
+    auth.close();
+    await close();
+  }
+});
+
+test("an item whose repository Paws cannot work out stops with that reason", async () => {
+  const { db, close } = await tempStore();
+  const env = { GITHUB_AUTH: "app" };
+  const host = createGitHubIntegration({
+    runtime: loadRuntime(env),
+    env,
+    repositoryForItem: async () => null,
+    integrationIdentity: () => syncSteps(() => "member"),
+  });
+  host.unavailableRetryMs = [];
+  const auth = new GitHubInstallationCheck(db, host, () => 1_000);
+  await insertQueuedItem(db, { id: "unbound", sessionKey: "unbound", title: "unbound" });
+  const signal = new AbortController().signal;
+  const reason =
+    "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.";
+  try {
+    const item = (await getWorkItem(db, "unbound"))!;
+    expect(await host.authorize!(item, signal, { fresh: false })).toEqual({ denied: true, reason });
+    expect(await auth.ensure(item, "initial", signal)).toBe(false);
+    expect((await getWorkItem(db, "unbound"))?.state).toBe("cancelled");
+    const responses = (await listOutbox(db))
+      .map((row) => row.payload as { kind?: string; body?: string })
+      .filter((payload) => payload.kind === "response")
+      .map((payload) => payload.body ?? "");
+    expect(responses).toHaveLength(1);
+    expect(responses[0]).toStartWith(reason);
+    expect(responses[0]).not.toContain("Cancelled from Linear");
   } finally {
     auth.close();
     await close();

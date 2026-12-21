@@ -78,10 +78,7 @@ test("every section the startup conversion keeps parses as typed sections", () =
     [...new Set(WRITER_SECTIONS.map((name) => name.replace(/\..*/, "")))].sort(),
   );
   expect(sections["agents"]).not.toHaveProperty("grok");
-  expect(configFromSections(sections).agentSettings?.allowed).toEqual({
-    agents: ["claude", "codex"],
-    models: { grok: ["grok-4"] },
-  });
+  expect(configFromSections(sections).agentSettings).not.toHaveProperty("allowed");
 });
 
 test("a settings file in the home is never read or written", async () => {

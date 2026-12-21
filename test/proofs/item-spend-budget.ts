@@ -67,9 +67,7 @@ items:
   async run(proof) {
     await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
     await proof.store.transaction((q) =>
-      db.updateSettingSectionsSteps(q, ["experimental"], () => ({
-        experimental: { item_spend_budget: true },
-      })),
+      db.updateSettingSectionsSteps(q, ["item_limits"], () => ({ item_limits: { spend_usd: 60 } })),
     );
     await proof.delegate();
     await db.syncWorkspaceMember(proof.store, {

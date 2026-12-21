@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   bigint,
   check,
   index,
@@ -13,6 +14,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
+import { ulid } from "../../core";
 
 export const run = pgTable(
   "run",
@@ -45,15 +47,6 @@ export const runProfile = pgTable("run_profile", {
     .references(() => run.id, { onDelete: "cascade" }),
   snapshot: jsonb().notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-});
-
-/** The issue's profile labels read for one queue entry (the item's version) before admission. */
-export const admissionLabel = pgTable("admission_label", {
-  itemId: text("item_id")
-    .primaryKey()
-    .references(() => workItem.id, { onDelete: "cascade" }),
-  version: bigint({ mode: "number" }).notNull(),
-  labels: jsonb(),
 });
 
 export const taskRequest = pgTable("task_request", {
@@ -128,19 +121,34 @@ export const workItemSpecification = pgTable(
   ],
 );
 
-export const taskBlock = pgTable(
-  "task_block",
+/**
+ * One edge in the order of work: the blocked node waits for the blocker. A node is a Paws work
+ * item (kind `item`, ref = the work item id) or an outside issue (kind = its source, such as
+ * `linear`, ref = the source's issue id). A source can so record an edge to an issue that has no
+ * work item yet.
+ */
+export const workDependency = pgTable(
+  "work_dependency",
   {
-    blockerLinearIssueId: text("blocker_linear_issue_id").notNull(),
-    blockedLinearIssueId: text("blocked_linear_issue_id").notNull(),
+    blockerKind: text("blocker_kind").notNull(),
+    blockerRef: text("blocker_ref").notNull(),
+    blockedKind: text("blocked_kind").notNull(),
+    blockedRef: text("blocked_ref").notNull(),
   },
   (table) => [
     primaryKey({
-      columns: [table.blockedLinearIssueId, table.blockerLinearIssueId],
-      name: "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk",
+      columns: [table.blockedRef, table.blockedKind, table.blockerRef, table.blockerKind],
+      name: "work_dependency_pk",
     }),
-    index("task_block_blocker").on(table.blockerLinearIssueId),
-    check("task_block_check_1", sql`blocker_linear_issue_id <> blocked_linear_issue_id`),
+    index("work_dependency_blocker").on(table.blockerRef, table.blockerKind),
+    check(
+      "work_dependency_not_self",
+      sql`blocker_kind <> blocked_kind OR blocker_ref <> blocked_ref`,
+    ),
+    check(
+      "work_dependency_kind",
+      sql`blocker_kind ~ '^[a-z][a-z0-9_-]*$' AND blocked_kind ~ '^[a-z][a-z0-9_-]*$'`,
+    ),
   ],
 );
 
@@ -155,9 +163,11 @@ export const itemDependencySnapshot = pgTable(
       .references(() => workspace.id),
     generation: bigint({ mode: "number" }).notNull(),
     scope: jsonb().notNull(),
-    linearStates: jsonb("linear_states").notNull(),
+    /** Each blocker's state in its source, as `[ref, state]` pairs. */
+    blockerStates: jsonb("blocker_states").notNull(),
     externalEvidence: jsonb("external_evidence").default({}).notNull(),
-    linearIdentifiers: jsonb("linear_identifiers").default([]).notNull(),
+    /** Each blocker's key in its source, such as `PAS-12`, as `[ref, key]` pairs. */
+    blockerKeys: jsonb("blocker_keys").default([]).notNull(),
   },
   () => [check("item_dependency_snapshot_check_1", sql`generation>0`)],
 );
@@ -297,7 +307,9 @@ export const parentDelegation = pgTable(
     parentIssueId: text("parent_issue_id").notNull(),
     parentIdentifier: text("parent_identifier").notNull(),
     title: text().notNull(),
-    sessionId: text("session_id").notNull(),
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
     ownerUserId: text("owner_user_id")
       .notNull()
       .references(() => workspaceUser.id),
@@ -378,8 +390,21 @@ export const workItem = pgTable(
   {
     id: text().primaryKey(),
     delegationId: text("delegation_id").notNull(),
-    linearIssueId: text("linear_issue_id").notNull(),
-    linearIdentifier: text("linear_identifier").notNull(),
+    linearIssueId: text("linear_issue_id"),
+    linearIdentifier: text("linear_identifier"),
+    /** The Paws session id: the key of the item's questions and conversation. */
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
+    /** The outside issue behind the item, when there is one. */
+    issueProvider: text("issue_provider"),
+    issueExternalId: text("issue_external_id"),
+    issueKey: text("issue_key"),
+    issueUrl: text("issue_url"),
+    /** The key Paws gave work that has no issue, such as `PAWS-12`. */
+    pawsKey: text("paws_key"),
+    /** The parent work item when this item is one of a group's children. */
+    parentItemId: text("parent_item_id").references((): AnyPgColumn => workItem.id),
     title: text().notNull(),
     state: text().notNull(),
     branchName: text("branch_name").notNull(),
@@ -405,8 +430,11 @@ export const workItem = pgTable(
     closeoutMs: bigint("closeout_ms", { mode: "number" }).default(0).notNull(),
     waitingMs: bigint("waiting_ms", { mode: "number" }).default(0).notNull(),
     recheckMs: bigint("recheck_ms", { mode: "number" }).default(0).notNull(),
-    linearProjectId: text("linear_project_id"),
-    linearProjectName: text("linear_project_name"),
+    /** The project the work belongs to, from its source or set when work starts. */
+    projectId: text("project_id"),
+    projectName: text("project_name"),
+    /** Label names from the work's source or set when work starts. Settings match on these. */
+    labels: jsonb().$type<string[]>().default([]).notNull(),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
     maxFixMs: bigint("max_fix_ms", { mode: "number" }).default(0).notNull(),
@@ -417,12 +445,36 @@ export const workItem = pgTable(
     uniqueIndex("work_item_active_issue")
       .on(table.linearIssueId)
       .where(sql`state NOT IN ('completed','merged','cancelled')`),
+    uniqueIndex("work_item_active_issue_ref")
+      .on(table.issueProvider, table.issueExternalId)
+      .where(
+        sql`issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')`,
+      ),
+    uniqueIndex("work_item_paws_key")
+      .on(table.pawsKey)
+      .where(sql`paws_key IS NOT NULL`),
+    index("work_item_session").on(table.sessionId),
+    index("work_item_parent").on(table.parentItemId),
     index("work_item_delegation_position").on(table.delegationId, table.position),
     check(
+      "work_item_issue_ref",
+      sql`(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)`,
+    ),
+    check(
       "work_item_check_1",
-      sql`state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
+      sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
     ),
   ],
+);
+
+/** The last counter value Paws used for each key prefix, so every Paws key is new. */
+export const pawsKeyCounter = pgTable(
+  "paws_key_counter",
+  {
+    prefix: text().primaryKey(),
+    last: bigint({ mode: "number" }).notNull(),
+  },
+  () => [check("paws_key_counter_last", sql`last > 0`)],
 );
 
 export const itemBranchState = pgTable(
@@ -490,12 +542,10 @@ export const workItemTask = pgTable(
     response: text(),
     generation: bigint({ mode: "number" }).default(0).notNull(),
     repositoryContext: integer("repository_context").default(0).notNull(),
-    planScope: text("plan_scope"),
   },
   () => [
     check("work_item_task_check_1", sql`mode IN ('code', 'answer', 'artifact', 'plan')`),
     check("work_item_task_check_2", sql`repository_context IN (0,1)`),
-    check("work_item_task_check_3", sql`plan_scope IN ('project')`),
   ],
 );
 

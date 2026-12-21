@@ -41,7 +41,7 @@ export function workspaceId(now = Date.now()): string {
 
 export async function issueWorkspaceBootstrap(
   store: Db,
-  organizationId: string,
+  organizationId: string | null,
   now = Date.now(),
 ): Promise<string> {
   const token = workspaceSecret();

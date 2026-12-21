@@ -129,8 +129,7 @@ export async function handleVisualReviewChanges(
     return result === "forbidden"
       ? Response.json(
           {
-            error:
-              "Only the person who delegated this issue or the Linear project's lead can request changes.",
+            error: "Only the people who may decide on this work can request changes.",
           },
           { status: 403 },
         )

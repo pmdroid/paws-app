@@ -257,7 +257,9 @@ describe("POST /api/visual-review-changes", () => {
       h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }),
     );
     expect(forbidden.status).toBe(403);
-    expect(((await forbidden.json()) as { error: string }).error).toContain("delegated this issue");
+    expect(((await forbidden.json()) as { error: string }).error).toBe(
+      "Only the people who may decide on this work can request changes.",
+    );
     h.answer("rejected");
     const rejected = await h.send(
       h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }),

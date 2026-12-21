@@ -10,6 +10,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } fro
 import { join } from "node:path";
 import { spyOn } from "bun:test";
 import * as acp from "../../src/acp";
+import * as closeoutSpec from "../../src/closeout-spec";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
@@ -67,6 +68,9 @@ Object.assign(process.env, identity);
 const realGit = acp.git;
 const git = (args: string[]) =>
   realGit(args, { env: { ...process.env, ...identity } }).then((s) => s.trim());
+// Closeout reads repository files from the local mirror the orchestrator keeps here, not
+// through GitHub's API, which this fixture has no fake for.
+spyOn(closeoutSpec, "useGitReader").mockImplementation(() => {});
 // Every GitHub Git operation goes to the disposable bare repository.
 spyOn(acp, "git").mockImplementation((args, options) =>
   realGit(

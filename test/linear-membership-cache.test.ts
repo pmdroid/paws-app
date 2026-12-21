@@ -94,3 +94,27 @@ test.each(["TeamMembership", "Team", "User", "PermissionChange"])(
     expect(reads).toBe(4);
   },
 );
+
+test("a fresh read skips the cached member and replaces it", async () => {
+  let reads = 0;
+  let now = 0;
+  let teamIds = ["team"];
+  const cached = cacheLinearMemberships(
+    {
+      installation: async () => ({ id: "org", name: "Org" }),
+      async member(organizationId, userId) {
+        reads += 1;
+        return { userId, organizationId, active: true, guest: false, admin: false, teamIds };
+      },
+    },
+    () => now,
+  );
+  await cached.member("org", "person");
+  teamIds = [];
+  now = 60_000;
+  expect((await cached.member("org", "person", undefined, { fresh: true })).teamIds).toEqual([]);
+  expect(reads).toBe(2);
+  now = 14 * 60_000;
+  expect((await cached.member("org", "person")).teamIds).toEqual([]);
+  expect(reads).toBe(2);
+});

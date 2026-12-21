@@ -16,8 +16,13 @@ export {
 } from "./read";
 export { createFakeRepositoryConfigReader, type FakeRepositoryConfigReader } from "./fake";
 export {
+  DEFAULT_COMMENT_WAIT,
+  DEFAULT_SPLIT_SETTINGS,
   resolveRepositoryMergeSettings,
   resolveRepositorySettings,
+  resolveRepositorySplitSettings,
   resolveRepositoryVmSettings,
+  type CommentWait,
+  type SplitSettings,
 } from "./resolve";
 export { repositoryDescriptionLine } from "./resolve";

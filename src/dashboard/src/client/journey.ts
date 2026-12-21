@@ -11,8 +11,9 @@ import type {
 
 type JourneyItem = Pick<
   StatusItem,
-  "state" | "timeline" | "doing" | "mergeQueue" | "mergePhase"
+  "state" | "timeline" | "doing" | "mergeQueue" | "mergePhase" | "session"
 > & {
+  links?: StatusItem["links"];
   visualReviews?: readonly Pick<StatusVisualReview, "round" | "state">[];
 };
 type JourneyRun = Pick<StatusRun, "usagePause">;
@@ -89,6 +90,22 @@ const FROM_STEP: Record<string, JourneyStepId> = {
   merge_queue: "merging",
 };
 
+/** Work started in Paws with no Linear issue: it has no Linear session or Linear link. */
+export function sourcelessItem(
+  item: Pick<StatusItem, "session"> & { links?: StatusItem["links"] },
+) {
+  return (
+    item.session === undefined &&
+    !(item.links ?? []).some((link) => {
+      try {
+        return new URL(link.href).hostname === "linear.app";
+      } catch {
+        return false;
+      }
+    })
+  );
+}
+
 function lastIndex(events: readonly StatusItemEvent[], match: (event: StatusItemEvent) => boolean) {
   for (let index = events.length - 1; index >= 0; index--) if (match(events[index]!)) return index;
   return -1;
@@ -160,7 +177,10 @@ function journeyBase(
         step: lastFrom(item),
         tone: "failed",
         headline: "Stopped",
-        reason: "Execution stopped with nothing to ask. Restart it from its Linear session.",
+        // Work started in Paws has no Linear session to restart from.
+        reason: sourcelessItem(item)
+          ? "Execution stopped with nothing to ask."
+          : "Execution stopped with nothing to ask. Restart it from its Linear session.",
       };
     case "awaiting_input":
     case "needs_human":

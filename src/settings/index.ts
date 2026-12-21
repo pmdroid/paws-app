@@ -22,20 +22,12 @@ export { handleMergeSettingsRequest } from "./merging";
 export type { HotFileView, MergeSettingsOptions, OverlapHoldView } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
-export {
-  ALERT_SETTINGS_PATH,
-  ALERT_SETTINGS_PATHS,
-  handleAlertSettingsRequest,
-  readAlertSettings,
-} from "./alerts";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";
 export { ITEM_LIMIT_SETTINGS_PATH, handleItemLimitSettingsRequest } from "./item-limits";
 export type { ItemLimitSettingsOptions } from "./item-limits";
 export type { TimeLimitSettingsOptions } from "./time-limits";
-export { GITHUB_ACCESS_SETTINGS_PATH, handleGitHubAccessSettingsRequest } from "./github-access";
-export type { GitHubAccessSettingsOptions } from "./github-access";
 export { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "./closeout-summary";
 export type { CloseoutSummaryOptions } from "./closeout-summary";
 export { STORAGE_CHECK_PATH, STORAGE_SETTINGS_PATH, handleStorageSettingsRequest } from "./storage";
@@ -52,16 +44,10 @@ export {
   handleStorageUsageRequest,
 } from "./storage-usage";
 export type { StorageUsageSettingsOptions } from "./storage-usage";
-export { STORAGE_CLEANUP_PATH, handleStorageCleanupRequest } from "./storage-cleanup";
-export type { StorageCleanupSettingsOptions } from "./storage-cleanup";
 export { MEMBER_VM_SETTINGS_PATH, handleMemberVmSettingsRequest } from "./member-vm";
 export type { MemberVmSettingsOptions } from "./member-vm";
 export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm";
 export type { IssueVmSettingsOptions } from "./issue-vm";
-export { SPLIT_SETTINGS_PATH, handleSplitSettingsRequest } from "./splits";
-export type { SplitSettingsOptions } from "./splits";
-export { PLANNING_SETTINGS_PATH, handlePlanningSettingsRequest } from "./planning";
-export type { PlanningSettingsOptions } from "./planning";
 export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
@@ -78,4 +64,4 @@ export {
 } from "./vm-providers";
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
-export { verifyVmInstallationOperator, type VmPluginSettings } from "./vm-plugin-configuration";
+export { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./vm-plugin-configuration";

@@ -7,8 +7,6 @@ import { unmountReactRoots } from "./react-roots";
 
 const MERGING: MergeSettingsView = {
   default: { order: "queue", mainMoved: "overlap" },
-  lanes: ["project"],
-  noProject: "own",
   parallel: 3,
 };
 const AT = "2026-11-13T14:00:00.000Z";
@@ -104,64 +102,46 @@ function submit(root: HTMLElement) {
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
 }
 
-test("each lane control reads its setting from the settings API", async () => {
+test("the lanes are fixed and only the merges at once are a control", async () => {
   const root = await mount();
   const section = field<HTMLElement>(root, "#merge-lanes");
-  const repository = field(root, '[name="lane-repository"]');
-  expect([repository.checked, repository.disabled]).toEqual([true, true]);
-  expect(field(root, '[name="lane-project"]').checked).toBe(true);
-  expect(field(root, '[name="lane-person"]').checked).toBe(false);
-  expect(field(root, '[name="lane-no-project"]:checked').value).toBe("own");
+  for (const gone of ['[name="lane-repository"]', '[name="lane-project"]', '[name="lane-person"]'])
+    expect(root.querySelector(gone)).toBeNull();
+  expect(root.querySelector('[name="lane-no-project"]')).toBeNull();
   expect(field<HTMLSelectElement>(root, '[name="merge-parallel"]').value).toBe("3");
-  const batch = field(root, '[name="merge-batch-check"]');
-  expect([batch.checked, batch.disabled]).toEqual([true, true]);
-  for (const text of ["Merge lanes", "Give each lane its own", "One lane, like a project"])
+  expect(root.querySelector('[name="merge-batch-check"]')).toBeNull();
+  for (const text of ["Merge lanes", "Linear project and person", "merges on its own"])
     expect(section.textContent).toContain(text);
 });
 
-test("each lane control saves its setting through the settings API", async () => {
+test("saving the merges at once sends no lane fields", async () => {
   const root = await mount();
-  const person = field(root, '[name="lane-person"]');
-  person.checked = true;
-  change(person);
-  const project = field(root, '[name="lane-project"]');
-  project.checked = false;
-  change(project);
-  const lane = field(root, '[name="lane-no-project"][value="lane"]');
-  lane.checked = true;
-  change(lane);
   const parallel = field<HTMLSelectElement>(root, '[name="merge-parallel"]');
   parallel.value = "5";
   change(parallel);
   submit(root);
   await settle();
-  expect(puts).toEqual([
-    { default: MERGING.default, lanes: ["person"], noProject: "lane", parallel: 5 },
-  ]);
+  expect(puts).toEqual([{ default: MERGING.default, parallel: 5 }]);
   expect(field<HTMLSelectElement>(root, '[name="merge-parallel"]').value).toBe("5");
 });
 
 test("the preview lists up to three current lanes from the merge queue", async () => {
   const root = await mount();
   expect(field<HTMLElement>(root, "#merge-lanes-preview").textContent).toBe(
-    "Lanes now: Billing, Search, PAS-4 and 1 more",
-  );
-  const person = field(root, '[name="lane-person"]');
-  person.checked = true;
-  change(person);
-  expect(field<HTMLElement>(root, "#merge-lanes-preview").textContent).toBe(
     "Lanes now: Billing · Ada, Billing · Ben, Search · Ada and 2 more",
   );
 });
 
-test("the preview names multiple repositories and a shared no-project lane", () => {
+test("the preview names multiple repositories, and an issue without a project is its own lane", () => {
   const items = [
     { id: "PAS-1", repository: "acme/paws", project: null, owner: "Ada" },
     { id: "PAS-2", repository: "acme/api", project: null, owner: "Ben" },
   ];
-  expect(laneNames(items, ["project"], "lane")).toEqual(["paws · No project", "api · No project"]);
-  expect(laneNames(items, [], "own")).toEqual(["paws · PAS-1", "api · PAS-2"]);
-  expect(laneNames([{ ...items[0]!, project: "Billing" }], [], "own")).toEqual(["acme/paws"]);
+  expect(laneNames(items)).toEqual(["paws · PAS-1", "api · PAS-2"]);
+  expect(laneNames([{ ...items[0]!, project: "Billing" }])).toEqual(["Billing · Ada"]);
+  expect(laneNames([{ ...items[0]!, project: "Billing", owner: null }])).toEqual([
+    "Billing · No owner",
+  ]);
 });
 
 test("the preview arrives without discarding unsaved edits", async () => {
@@ -182,18 +162,15 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   expect(window.innerWidth).toBe(375);
   const section = field<HTMLElement>(root, "#merge-lanes");
   expect(section.innerHTML).not.toMatch(/nowrap|w-\[|min-w-\[|overflow-x/);
-  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(4);
-  expect(section.querySelectorAll(".ds-choice")).toHaveLength(6);
+  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(2);
   expect(field(root, "#merge-lanes-preview").classList.contains("ds-hint")).toBe(true);
 });
 
-test("saving a lane change keeps every rule the person did not touch", async () => {
+test("saving the merges at once keeps every rule the person did not touch", async () => {
   served = {
     ...MERGING,
     autoApproveHighRisk: true,
     riskGate: { on: true },
-    projects: { billing: { lane: "repository" } },
-    commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
     sessionDone: "settled",
     sessionQuietMinutes: 17,
     overlapHold: true,
@@ -201,29 +178,16 @@ test("saving a lane change keeps every rule the person did not touch", async () 
     conflictProneDays: 14,
   };
   const root = await mount();
-  const person = field(root, '[name="lane-person"]');
-  person.checked = true;
-  change(person);
+  const parallel = field<HTMLSelectElement>(root, '[name="merge-parallel"]');
+  parallel.value = "1";
+  change(parallel);
   submit(root);
   await settle();
-  expect(puts).toEqual([mergeSettingsBody({ ...served, lanes: ["project", "person"] })]);
+  expect(puts).toEqual([mergeSettingsBody({ ...served, parallel: 1 })]);
 });
 
-test("Add project opens on request and closes once the project is added", async () => {
-  served = { ...MERGING, projects: {} };
+test("the page has no project lane overrides", async () => {
   const root = await mount();
-  const group = field<HTMLDetailsElement>(root, "#merge-projects-group");
-  const add = field<HTMLDetailsElement>(root, "#merge-add-project");
-  expect([group.open, add.open]).toEqual([false, false]);
-  expect(group.querySelector("summary h3")?.textContent).toBe("Project lanes");
-  expect(group.querySelector("summary .ds-fold-value")?.textContent).toBe("No overrides");
-  expect(root.querySelector("#merge-add-repository")).toBeNull();
-  group.open = true;
-  add.open = true;
-  field(root, "#new-project").value = "p-web";
-  field<HTMLButtonElement>(root, '[data-merge="add-project"]').click();
-  expect(field<HTMLDetailsElement>(root, "#merge-projects-group").open).toBe(true);
-  expect(field<HTMLDetailsElement>(root, "#merge-add-project").open).toBe(false);
-  expect(field(root, "#new-project").value).toBe("");
-  expect(field(root, '[for="project-lane-0"]').textContent).toBe("p-web");
+  for (const gone of ["#merge-projects-group", "#merge-add-project", "#new-project"])
+    expect(root.querySelector(gone)).toBeNull();
 });

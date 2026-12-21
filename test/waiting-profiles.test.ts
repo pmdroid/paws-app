@@ -23,7 +23,7 @@ import { useMemorySettings } from "../src/config";
 import { readConfigText } from "./saved-settings";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
-import { answerQuestionSteps, findOpenQuestion } from "../src/questions";
+import { findOpenQuestion } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -53,16 +53,11 @@ type ItemValues = { state?: string; sessionKey?: string | null };
 const setItem = (db: Db, id: string, values: ItemValues) =>
   seedRows(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
 
-const answerQuestion = (db: Db, id: string, input: Parameters<typeof answerQuestionSteps>[2]) =>
-  db.transaction((q) => answerQuestionSteps(q, id, input));
-
 type StoredProfile = {
   profiles: {
     implementer: { agent: string; model?: string };
-    labelProblems?: unknown;
     [role: string]: unknown;
   };
-  profileLabels?: unknown;
   settingsSwitch?: unknown;
   basis?: unknown;
   profilesAt?: unknown;
@@ -448,7 +443,7 @@ test("a retired account order in saved settings changes no waiting run and reach
   expect(f.calls[0]).not.toHaveProperty("accounts");
 });
 
-test("Acme labels change only the next run and a failed Linear read retains its labels", async () => {
+test("a new run saves the Settings profiles and asks nothing, even with presets saved", async () => {
   const f = await fixture();
   await writeAgentSettings(f.root, {
     defaults: oldProfiles,
@@ -457,230 +452,20 @@ test("Acme labels change only the next run and a failed Linear read retains its 
         implementer: { agent: "claude", model: "opus" },
         reviewer: { agent: "codex", model: "review" },
       },
-      Codex: {
-        implementer: { agent: "codex", model: "acme-codex" },
-        reviewer: { agent: "claude", model: "review" },
-      },
     },
-  });
-  const failed = await f.seed("running");
-  const item = async () => (await getWorkItem(f.db, failed.item.id))!;
-  const internals = f.orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-  };
-  const labels = async (implementer: string) =>
-    f.tracker.repositoryHints.set((await item()).linearIssueId, {
-      mentions: [],
-      issueLabels: [],
-      parentLabels: [],
-      projectLabels: [],
-      profileLabels: { implementer },
-    });
-  const snapshot = async (id: string) => (await storedProfile(f.db, f.root, id))!;
-  await setRun(f.db, failed.run.id, "lost");
-  await labels("Opus");
-  const opus = await internals.ensureRun(await item());
-  expect((await snapshot(opus.id)).profiles.implementer.model).toBe("opus");
-  await labels("Codex");
-  expect((await internals.ensureRun(await item())).id).toBe(opus.id);
-  expect((await snapshot(opus.id)).profiles.implementer.model).toBe("opus");
-  await setRun(f.db, opus.id, "lost");
-  const codex = await internals.ensureRun(await item());
-  expect((await snapshot(codex.id)).profiles.implementer.model).toBe("acme-codex");
-  f.tracker.issueRepositoryHints = async () => {
-    throw new Error("Linear offline");
-  };
-  await setRun(f.db, codex.id, "lost");
-  const fallback = await internals.ensureRun(await item());
-  expect((await snapshot(fallback.id)).profileLabels).toEqual({ implementer: "Codex" });
-  expect((await snapshot(fallback.id)).profiles.implementer.model).toBe("acme-codex");
-  expect(f.journal.filter((line) => line.includes("readProfileLabels"))).toHaveLength(1);
-});
-
-const presets = {
-  Opus: {
-    implementer: { agent: "claude", model: "opus" },
-    reviewer: { agent: "codex", model: "review" },
-  },
-  Codex: {
-    implementer: { agent: "codex", model: "acme-codex" },
-    reviewer: { agent: "claude", model: "review" },
-  },
-} as const;
-
-type Gate = {
-  ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-  checkProfileLabels(item: WorkItemRecord, runId: string): Promise<boolean>;
-  remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
-};
-
-/** A retrying Acme item whose failed run saved old profiles, with labels set in the Linear fake. */
-async function labelled() {
-  const f = await fixture();
-  await writeAgentSettings(f.root, {
-    defaults: oldProfiles,
-    presets,
   });
   const failed = await f.seed("running");
   await setItem(f.db, failed.item.id, { sessionKey: "acme-session" });
   await setRun(f.db, failed.run.id, "lost");
   const item = async () => (await getWorkItem(f.db, failed.item.id))!;
-  const gate = f.orchestrator as unknown as Gate;
-  const label = async (profileLabels: { implementer?: string; reviewer?: string }) =>
-    f.tracker.repositoryHints.set((await item()).linearIssueId, {
-      mentions: [],
-      issueLabels: [],
-      parentLabels: [],
-      projectLabels: [],
-      profileLabels,
-    });
-  const snapshot = async (id: string) => (await storedProfile(f.db, f.root, id))!;
-  const bodies = async () =>
-    (await listOutbox(f.db)).map((row) => (row.payload as { body?: string }).body ?? "");
-  const lose = (id: string) => setRun(f.db, id, "lost");
-  return { ...f, item, gate, label, snapshot, bodies, lose };
-}
-
-test("an Implementer label starts the run with its preset and names the source once", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Opus" });
-  const run = await f.gate.ensureRun(await f.item());
-  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(presets.Opus.implementer);
-  expect((await f.snapshot(run.id)).profiles.labelProblems).toBeUndefined();
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect((await f.bodies()).filter((body) => body === "Implementer: Opus (label)")).toHaveLength(1);
-  await f.gate.remoteAgentForItem((await f.item()).id)({
-    role: "implementer",
-    runId: run.id,
-    itemId: (await f.item()).id,
-    pawsRoot: f.root,
-    worktreePath: f.root,
-    prompt: "Implement acme",
-    profile: presets.Opus.implementer,
-  });
-  expect(f.calls.map((call) => call.profile)).toEqual([presets.Opus.implementer]);
-});
-
-test("a label that changes the agent is announced by the next run", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Opus" });
-  const opus = await f.gate.ensureRun(await f.item());
-  await f.label({ implementer: "Codex" });
-  await f.lose(opus.id);
-  const codex = await f.gate.ensureRun(await f.item());
-  expect((await f.snapshot(codex.id)).settingsSwitch).toMatchObject({ previousAgent: "claude" });
-  await f.gate.remoteAgentForItem((await f.item()).id)({
-    role: "implementer",
-    runId: codex.id,
-    itemId: (await f.item()).id,
-    pawsRoot: f.root,
-    worktreePath: f.root,
-    prompt: "Implement acme",
-    profile: presets.Codex.implementer,
-  });
-  expect(await f.bodies()).toContain(
-    "Switched to codex acme-codex from the Implementer label Codex.",
-  );
-});
-
-test("an unknown label asks, starts nothing, and Use the default holds for the item", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Acme unknown" });
-  const run = await f.gate.ensureRun(await f.item());
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(false);
-  const open = (await findOpenQuestion(f.db, "acme-session"))!;
-  expect(open.body).toContain('Implementer label "Acme unknown": no preset has this name');
-  expect(open.body).toContain("Available presets: Opus, Codex.");
-  expect(open.options).toEqual(["Use the default", "I fixed the label"]);
-  expect((await f.item()).state).toBe("awaiting_input");
-  expect(
-    await f.db.run((q) =>
-      q.one(q.orm.select({ status: q.t.run.status }).from(q.t.run).where(eq(q.t.run.id, run.id))),
-    ),
-  ).toEqual({ status: "ended" });
-  await answerQuestion(f.db, open.id, { answer: "Use the default", answeredBy: "acme-user" });
-  await setItem(f.db, (await f.item()).id, { state: "running" });
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(oldProfiles.implementer);
-  await f.lose(run.id);
-  const next = await f.gate.ensureRun(await f.item());
-  expect(await f.gate.checkProfileLabels(await f.item(), next.id)).toBe(true);
-  expect((await f.snapshot(next.id)).profiles.implementer).toEqual(oldProfiles.implementer);
-});
-
-test("I fixed the label reads the corrected label before the run goes on", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Acme unknown" });
-  const run = await f.gate.ensureRun(await f.item());
-  await f.gate.checkProfileLabels(await f.item(), run.id);
-  await answerQuestion(f.db, (await findOpenQuestion(f.db, "acme-session"))!.id, {
-    answer: "I fixed the label",
-    answeredBy: "acme-user",
-  });
-  await f.label({ implementer: "Opus" });
-  await setItem(f.db, (await f.item()).id, { state: "running" });
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(presets.Opus.implementer);
-  expect(await f.bodies()).toContain("Implementer: Opus (label)");
-});
-
-test("two different preset labels ask the same question", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Opus", reviewer: "Codex" });
-  const run = await f.gate.ensureRun(await f.item());
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(false);
-  const open = (await findOpenQuestion(f.db, "acme-session"))!;
-  expect(open.body).toContain('Reviewer label "Codex": another label on this issue names');
-  expect(open.options).toEqual(["Use the default", "I fixed the label"]);
-});
-
-test("without a Linear session an unusable label fails the item instead of hanging", async () => {
-  const f = await labelled();
-  await f.label({ implementer: "Acme unknown" });
-  const run = await f.gate.ensureRun(await f.item());
-  await setItem(f.db, (await f.item()).id, { sessionKey: null });
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(false);
-  expect((await f.item()).state).toBe("failed");
-});
-
-test("with no previous labels a failed Linear read uses none and journals once", async () => {
-  const f = await labelled();
-  f.tracker.issueRepositoryHints = async () => {
-    throw new Error("Linear offline");
+  const gate = f.orchestrator as unknown as {
+    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
+    checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
   };
-  const run = await f.gate.ensureRun(await f.item());
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(oldProfiles.implementer);
-  expect(f.journal.filter((line) => line.includes("readProfileLabels"))).toHaveLength(1);
-});
-
-test("a lost job claim propagates without logging a Linear outage", async () => {
-  const f = await labelled();
-  const item = await f.item();
-  const lost = new Error("Job claim is no longer current");
-  const { jobContexts } = f.orchestrator as unknown as { jobContexts: Map<string, unknown> };
-  jobContexts.set(item.id, {
-    signal: AbortSignal.abort(lost),
-    isCurrent: async () => false,
-    isCurrentSteps: () => syncSteps(() => false),
-  });
-  f.tracker.issueRepositoryHints = async (_, options) => {
-    options?.signal?.throwIfAborted();
-    return { mentions: [], issueLabels: [], parentLabels: [], projectLabels: [] };
-  };
-  await expect(f.gate.ensureRun(item)).rejects.toBe(lost);
-  expect(f.journal.filter((line) => line.includes("Linear is unavailable"))).toEqual([]);
-});
-
-test("without labels a new run saves the Settings profiles and asks nothing", async () => {
-  const f = await labelled();
-  await f.label({});
-  const run = await f.gate.ensureRun(await f.item());
-  expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect((await f.snapshot(run.id)).profiles).toEqual(oldProfiles);
+  const run = await gate.ensureRun(await item());
+  expect(await gate.checkRunProfiles(await item(), run.id)).toBe(true);
+  expect((await storedProfile(f.db, f.root, run.id))!.profiles).toEqual(oldProfiles);
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
-  expect((await f.bodies()).filter((body) => body.includes("(label)"))).toEqual([]);
 });
 
 const codexCatalog = (f: { orchestrator: Orchestrator }) => {

@@ -41,7 +41,6 @@ import {
   type RunnerEvent,
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { PLANNING_PLACES } from "../src/scheduler";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -68,7 +67,6 @@ async function fixture(
   pollIntervalMs: number | null = 5,
   queued?: {
     mode: ResponseTaskMode;
-    planScope?: "project";
     admitted?: (db: Db, runnerId: string, workspace: string) => Promise<void>;
   },
 ) {
@@ -143,11 +141,6 @@ async function fixture(
         }),
       (q) =>
         q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, item.id)),
-      (q) =>
-        q.orm
-          .update(q.t.workItemTask)
-          .set({ planScope: queued.planScope ?? null })
-          .where(eq(q.t.workItemTask.itemId, item.id)),
     );
     const commit = "a".repeat(40);
     writeFileSync(`${worktree}.repository.json`, JSON.stringify({ ...REPOSITORY, commit }), {
@@ -648,88 +641,67 @@ for (const mode of ["plan", "answer"] as const)
 
 const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
 
-for (const planScope of ["project", undefined] as const)
-  test(`a ${planScope ?? "plain"} plan task ${planScope ? "is offered host tools and gets the answer" : "carries no host tools"}`, async () => {
-    const f = await fixture(5, { mode: "plan", ...(planScope ? { planScope } : {}) });
-    try {
-      const calls: unknown[] = [];
-      const turn = f.services.backend.forItem(f.item.id)({
-        ...f.options(new AbortController().signal),
-        hostTools: {
-          definitions: [fakeTool],
-          async call(name: string, args: Record<string, unknown>) {
-            calls.push({ name, args });
-            return { text: "x".repeat(HOST_TOOL_LIMITS.answerBytes + 10) };
-          },
+test("a plan task carries no host tools and its tool calls are refused", async () => {
+  const f = await fixture(5, { mode: "plan" });
+  try {
+    const calls: unknown[] = [];
+    const turn = f.services.backend.forItem(f.item.id)({
+      ...f.options(new AbortController().signal),
+      hostTools: {
+        definitions: [fakeTool],
+        async call(name: string, args: Record<string, unknown>) {
+          calls.push({ name, args });
+          return { text: "x".repeat(HOST_TOOL_LIMITS.answerBytes + 10) };
         },
-      });
-      await f.until(() => f.tasks.length === 1);
-      const command = f.tasks[0]!;
-      expect(command.tools).toEqual(planScope ? [fakeTool] : undefined);
-      const access = {
-        runnerId: f.runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: (
-          await f.services.work.issueGrant({
-            runnerId: f.runnerId,
-            runId: command.runId,
-            commandId: command.id,
-            generation: command.generation,
-          })
-        ).token,
-      };
-      const call = f.services.work.event({
-        ...access,
-        sequence: 1,
-        event: { type: "tool", name: fakeTool.name, arguments: { agent: "codex" } },
-      });
-      if (planScope) {
-        await call;
-        await f.until(
-          async () => (await f.services.results.answered(command.runId, 1, 1)) !== null,
-        );
-        const answer = JSON.parse((await f.services.results.answered(command.runId, 1, 1))!);
-        expect(calls).toEqual([{ name: fakeTool.name, args: { agent: "codex" } }]);
-        expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(HOST_TOOL_LIMITS.answerBytes);
-      } else {
-        await expect(call).rejects.toThrow("Response task event is not authorized");
-        expect(calls).toEqual([]);
-      }
-      expect(await f.finish(command)).toEqual({ duplicate: false });
-      expect(await turn).toMatchObject({ stopReason: "end_turn" });
-    } finally {
-      await f.close();
-    }
-  }, 60_000);
+      },
+    });
+    await f.until(() => f.tasks.length === 1);
+    const command = f.tasks[0]!;
+    expect(command.tools).toBeUndefined();
+    const access = {
+      runnerId: f.runnerId,
+      runId: command.runId,
+      generation: command.generation,
+      token: (
+        await f.services.work.issueGrant({
+          runnerId: f.runnerId,
+          runId: command.runId,
+          commandId: command.id,
+          generation: command.generation,
+        })
+      ).token,
+    };
+    const call = f.services.work.event({
+      ...access,
+      sequence: 1,
+      event: { type: "tool", name: fakeTool.name, arguments: { agent: "codex" } },
+    });
+    await expect(call).rejects.toThrow("Response task event is not authorized");
+    expect(calls).toEqual([]);
+    expect(await f.finish(command)).toEqual({ duplicate: false });
+    expect(await turn).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await f.close();
+  }
+}, 60_000);
 
-const fill =
-  (code: number, planning: number) => async (db: Db, runnerId: string, workspace: string) => {
-    for (let index = 0; index < code + planning; index++) {
-      const item = await insertQueuedItem(db, { id: `occupant-${index}` });
-      if (index >= code) {
-        await saveTaskMode(db, item.id, "plan", 0, false);
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.workItemTask)
-            .set({ planScope: "project" })
-            .where(eq(q.t.workItemTask.itemId, item.id)),
-        );
-      }
-      const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
-      await seed(db, (q) =>
-        q.orm.insert(q.t.runnerWork).values({
-          runId: run.id,
-          runnerId,
-          workspaceId: workspace,
-          generation: 1,
-          runnerFence: 0,
-          commandId: `occupant-${index}`,
-          leaseUntil: Date.now() + 600_000,
-        }),
-      );
-    }
-  };
+const fill = (code: number) => async (db: Db, runnerId: string, workspace: string) => {
+  for (let index = 0; index < code; index++) {
+    const item = await insertQueuedItem(db, { id: `occupant-${index}` });
+    const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: run.id,
+        runnerId,
+        workspaceId: workspace,
+        generation: 1,
+        runnerFence: 0,
+        commandId: `occupant-${index}`,
+        leaseUntil: Date.now() + 600_000,
+      }),
+    );
+  }
+};
 
 const slots = (f: Awaited<ReturnType<typeof fixture>>) =>
   recordRunnerCapacity(f.db, f.runnerId, 2, undefined, undefined, Date.now());
@@ -744,48 +716,8 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
     ),
   );
 
-test("a project plan task is assigned to its owner's runner while code runs hold every slot", async () => {
-  const f = await fixture(5, { mode: "plan", planScope: "project", admitted: fill(2, 0) });
-  try {
-    await slots(f);
-    const turn = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
-    await f.until(() => f.tasks.length === 1);
-    expect(f.tasks[0]).toMatchObject({ runId: f.run.id, purpose: "plan" });
-    expect(await refusals(f)).toEqual([]);
-    expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
-    expect(await turn).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a project plan task is refused before assignment once the runner's planning places are leased", async () => {
-  const f = await fixture(5, {
-    mode: "plan",
-    planScope: "project",
-    admitted: fill(0, PLANNING_PLACES),
-  });
-  try {
-    await slots(f);
-    const error = await f.services.backend
-      .forItem(f.item.id)(f.options(new AbortController().signal))
-      .catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(RunnerCapacityWait);
-    expect(f.tasks).toEqual([]);
-    expect(await refusals(f)).toEqual([
-      {
-        failure: expect.objectContaining({
-          reason: "Runner reached its planning session limit before assignment",
-        }),
-      },
-    ]);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
 test("an answer task on a runner whose slots filled before assignment is still refused as busy", async () => {
-  const f = await fixture(5, { mode: "answer", admitted: fill(2, 0) });
+  const f = await fixture(5, { mode: "answer", admitted: fill(2) });
   try {
     await slots(f);
     const error = await f.services.backend

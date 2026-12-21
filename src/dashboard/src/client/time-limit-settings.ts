@@ -1,11 +1,13 @@
 import { journalCaught } from "../journal";
-import { TIME_STAGES, type TimeStage } from "../contract";
 import { valueRow } from "./agent-settings";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
-type Minutes = { implementationMinutes?: number; fixesMinutes?: number; closeoutMinutes?: number };
+type Minutes = { implementationMinutes?: number };
+/** Only the implementation stage has a time limit; fix rounds and Closeout are not limited. */
+const STAGES = ["implementation"] as const;
+type TimeStage = (typeof STAGES)[number];
 export type TimeLimitSettings = {
   configured: boolean;
   default: Required<Minutes>;
@@ -25,15 +27,9 @@ export type TimeLimitView = {
 
 const PATH = "/api/settings/time-limits";
 const MAX_MINUTES = 7 * 24 * 60;
-const KEY: Record<TimeStage, keyof Minutes> = {
-  implementation: "implementationMinutes",
-  fixes: "fixesMinutes",
-  closeout: "closeoutMinutes",
-};
+const KEY: Record<TimeStage, keyof Minutes> = { implementation: "implementationMinutes" };
 const LABEL: Record<TimeStage, [string, string]> = {
-  implementation: ["Implementation", "The agent's first turns on the issue."],
-  fixes: ["Fix rounds", "CI, review comments, findings and conflicts."],
-  closeout: ["Closeout", "Checks and reviews of each head."],
+  implementation: ["Implementation", "The agent's turns on the issue."],
 };
 
 function stagesDraft(minutes: Required<Minutes>): StageDraft {
@@ -43,11 +39,7 @@ function stagesDraft(minutes: Required<Minutes>): StageDraft {
       ? ({ mode: "off", minutes: "" } as const)
       : ({ mode: "limit", minutes: String(value) } as const);
   };
-  return {
-    implementation: stage("implementationMinutes"),
-    fixes: stage("fixesMinutes"),
-    closeout: stage("closeoutMinutes"),
-  };
+  return { implementation: stage("implementationMinutes") };
 }
 
 export function timeLimitDraft(data: TimeLimitSettings): TimeLimitDraft {
@@ -60,7 +52,7 @@ export function timeLimitBody(
   const errors: Record<string, string> = {};
   const read = (scope: string, stages: StageDraft): Minutes =>
     Object.fromEntries(
-      TIME_STAGES.flatMap((stage) => {
+      STAGES.flatMap((stage) => {
         const { mode, minutes } = stages[stage];
         if (mode === "off") return [[KEY[stage], 0]];
         const value = Number(minutes.trim());
@@ -111,12 +103,10 @@ export function renderTimeLimitSettings(view: TimeLimitView): string {
       : view.saved
         ? '<p class="settings-message" role="status">Saved</p>'
         : "";
-  const fields = TIME_STAGES.map((stage) => stageField("default", stage, draft.default, view)).join(
-    "",
-  );
+  const fields = STAGES.map((stage) => stageField("default", stage, draft.default, view)).join("");
   return `<section class="settings-section">${intro}<form id="time-limit-form" class="col" novalidate data-time-limit-values>
     ${fields}
-    <p class="sub">When a stage passes its limit, Paws asks a person whether to continue.</p>${feedback}<div class="row"><button class="btn" type="submit" ${view.busy ? "disabled" : ""}>Save time limits</button></div></form></section>`;
+    <p class="sub">When implementation passes its limit, Paws asks a person whether to continue.</p>${feedback}<div class="row"><button class="btn" type="submit" ${view.busy ? "disabled" : ""}>Save time limits</button></div></form></section>`;
 }
 
 async function timeLimitRequest(engine: string, body?: unknown): Promise<TimeLimitSettings> {
@@ -189,7 +179,7 @@ export function createTimeLimitSettings(): {
     const value = (name: string) =>
       root?.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)?.value;
     const stages = draft.default;
-    for (const stage of TIME_STAGES) {
+    for (const stage of STAGES) {
       const id = `time-default-${stage}`;
       stages[stage] = {
         mode: (value(`${id}-mode`) as Mode | undefined) ?? stages[stage].mode,

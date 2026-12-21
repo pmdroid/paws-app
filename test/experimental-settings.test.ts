@@ -9,7 +9,6 @@ import {
 } from "../src/config";
 import {
   handleExperimentalSettingsRequest,
-  handlePlanningSettingsRequest,
   type ExperimentalSettingsOptions,
 } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -21,7 +20,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-test("members read experimental switches, only admins change them, and planning is read-only", async () => {
+test("members read experimental switches, only admins change them, and retired switches are refused", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
@@ -58,12 +57,8 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await read()).toEqual({
     prLabelTool: false,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
-    itemSpendBudget: false,
-    agentTurnLimit: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: "yes" }), "admin")).status).toBe(400);
@@ -72,24 +67,16 @@ test("members read experimental switches, only admins change them, and planning 
   expect(await read()).toEqual({
     prLabelTool: false,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
-    itemSpendBudget: false,
-    agentTurnLimit: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect(audits).toEqual([]);
 
   expect(await (await call(put(path, { prLabelTool: true }), "admin")).json()).toEqual({
     prLabelTool: true,
     linkedPullRequests: false,
-    moveStoredSessions: false,
     pullRequestArtifacts: false,
-    itemSpendBudget: false,
-    agentTurnLimit: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect(audits).toEqual([
     "settings.experimental: Set the pull request label tool (experimental) from off to on",
@@ -113,31 +100,8 @@ test("members read experimental switches, only admins change them, and planning 
     "settings.experimental: Set the pull request label tool (experimental) from on to off",
   ]);
   await call(put(path, { prLabelTool: true, linkedPullRequests: false }), "admin");
-  await call(put(path, { moveStoredSessions: true }), "admin");
-  expect(audits.at(-1)).toBe(
-    "settings.experimental: Set moving stored sessions to a free runner (experimental) from off to on",
-  );
+  expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
 
-  await handlePlanningSettingsRequest(put("/api/settings/planning", { enabled: true }), {
-    ...options("admin"),
-    audit: async () => {},
-  });
-  const planning = await handlePlanningSettingsRequest(
-    new Request(`${origin}/api/settings/planning`),
-    options("member"),
-  );
-  const { enabled } = (await planning!.json()) as { enabled: boolean };
-  expect(await read()).toEqual({
-    prLabelTool: true,
-    linkedPullRequests: false,
-    moveStoredSessions: true,
-    pullRequestArtifacts: false,
-    itemSpendBudget: false,
-    agentTurnLimit: false,
-    pluginSystem: false,
-    planningSessions: enabled,
-  });
-  expect(enabled).toBe(true);
   expect((await call(put(path, { pluginSystem: true }), "member")).status).toBe(403);
   expect((await call(put(path, { pluginSystem: "true" }), "admin")).status).toBe(400);
   expect(await (await call(put(path, { pluginSystem: true }), "admin")).json()).toMatchObject({
@@ -208,73 +172,14 @@ test("the pull request artifacts switch is off unless stored as true, and the ro
   );
 });
 
-test("the item spend budget and agent turn limit switches are off unless stored as true, and the route saves and audits each", async () => {
-  for (const sections of [{}, { experimental: {} }])
-    expect(storedExperimental(sections)).toMatchObject({
-      itemSpendBudget: false,
-      agentTurnLimit: false,
-    });
+test("the item spend budget and agent turn limit switches are gone from the API", () => {
   expect(
-    storedExperimental({ experimental: { item_spend_budget: true, agent_turn_limit: "true" } }),
-  ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
+    storedExperimental({ experimental: { item_spend_budget: true, agent_turn_limit: true } }),
+  ).not.toContainAnyKeys(["itemSpendBudget", "agentTurnLimit"]);
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
-    expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts, itemSpendBudget, agentTurnLimit or pluginSystem, true or false",
+    expect(() => parseExperimentalSettings({ [key]: true })).toThrow(
+      "experimental takes prLabelTool, linkedPullRequests, pullRequestArtifacts or pluginSystem, true or false",
     );
-
-  const home = tempHome();
-  const { db, close } = await tempStore();
-  const settings = await useSettingsStore(home, sectionSettings(db));
-  cleanups.push(close, () => {
-    settings.release();
-    rmSync(home, { recursive: true, force: true });
-  });
-  const audits: string[] = [];
-  const put = async (body: unknown) =>
-    (await handleExperimentalSettingsRequest(
-      new Request("http://127.0.0.1:8787/api/settings/experimental", {
-        method: "PUT",
-        headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-        body: JSON.stringify(body),
-      }),
-      {
-        home,
-        csrfToken: "csrf",
-        role: "admin",
-        audit: async (action, subject) => {
-          audits.push(`${action}: ${subject}`);
-        },
-      },
-    ))!;
-
-  expect((await put({ itemSpendBudget: 1 })).status).toBe(400);
-  expect((await put({ agentTurnLimit: null })).status).toBe(400);
-  expect(await (await put({ itemSpendBudget: true })).json()).toMatchObject({
-    itemSpendBudget: true,
-    agentTurnLimit: false,
-  });
-  expect(await (await put({ agentTurnLimit: true })).json()).toMatchObject({
-    itemSpendBudget: true,
-    agentTurnLimit: true,
-  });
-  await put({ prLabelTool: true });
-  expect(experimentalSettings(home)).toMatchObject({
-    itemSpendBudget: true,
-    agentTurnLimit: true,
-    prLabelTool: true,
-  });
-  await put({ itemSpendBudget: false, agentTurnLimit: false });
-  expect(experimentalSettings(home)).toMatchObject({
-    itemSpendBudget: false,
-    agentTurnLimit: false,
-  });
-  expect(audits).toEqual([
-    "settings.experimental: Set the item spend budget (experimental) from off to on",
-    "settings.experimental: Set the agent turn limit (experimental) from off to on",
-    "settings.experimental: Set the pull request label tool (experimental) from off to on",
-    "settings.experimental: Set the item spend budget (experimental) from on to off",
-    "settings.experimental: Set the agent turn limit (experimental) from on to off",
-  ]);
 });
 
 test("retired MCP and Connections settings are retained but unavailable through the API", async () => {

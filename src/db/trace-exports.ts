@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, max, or } from "drizzle-orm";
 import { type Q } from "./db";
 
@@ -10,7 +11,7 @@ export function* itemsToTraceSteps(q: Q, query: { since: number; limit: number }
     q.orm
       .select({
         id: w.id,
-        identifier: w.linearIdentifier,
+        identifier: itemKeySql(w),
         state: w.state,
         createdAt: w.createdAt,
         endedAt,

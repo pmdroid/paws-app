@@ -1,5 +1,4 @@
 import { workspaceMemberSteps, workspaceMemberUsable, type Db } from "../db";
-import type { EnvSource } from "../config";
 import type { VmSettingsDescription } from "../plugins";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -12,20 +11,10 @@ export type VmPluginSettings = {
   save(actor: VmConfigurationActor, values: Record<string, VmSettingValue>): Promise<void>;
 };
 
-export function verifyVmInstallationOperator(source: EnvSource, store: Db) {
-  // Both values must be granted by the deployment operator. In particular the
-  // workspace role, local dashboard mode, and a matching email are not grants.
-  const workspace = source.PAWS_VM_OPERATOR_WORKSPACE_ID;
-  const linearUser = source.PAWS_VM_OPERATOR_LINEAR_USER_ID;
-  return async (actor: VmConfigurationActor) => {
-    if (!workspace || !linearUser || actor.workspaceId !== workspace) return false;
-    const member = await store.run((q) => workspaceMemberSteps(q, workspace, actor.userId));
-    return (
-      member !== null &&
-      workspaceMemberUsable(member) &&
-      member.role === "admin" &&
-      member.linearUserId === linearUser
-    );
+export function verifyVmWorkspaceAdmin(store: Db) {
+  return async ({ workspaceId, userId }: VmConfigurationActor) => {
+    const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
+    return member !== null && workspaceMemberUsable(member) && member.role === "admin";
   };
 }
 

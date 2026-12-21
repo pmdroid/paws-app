@@ -29,6 +29,15 @@ for (const entry of [
 }
 const unicast = new BlockList();
 unicast.addSubnet("2000::", 3, "ipv6");
+const tailscale = new BlockList();
+tailscale.addSubnet("100.64.0.0", 10, "ipv4");
+tailscale.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
+
+function tailnetAddress(ip: { address: string; family: number }) {
+  if (ip.family === 4 && isIP(ip.address) === 4) return tailscale.check(ip.address, "ipv4");
+  if (ip.family === 6 && isIP(ip.address) === 6) return tailscale.check(ip.address, "ipv6");
+  return false;
+}
 
 export function webhookUrl(raw: string): URL {
   if (raw.length > 512) throw new Error("Use a public HTTPS endpoint.");
@@ -101,7 +110,10 @@ export async function postWebhook(
   const resolve = transport.resolve ?? ((host) => lookup(host, { all: true }));
   const addresses = await abortable(resolve(url.hostname), signal);
   const address = addresses[0];
-  if (!address || addresses.length > 32 || !addresses.every(publicAddress))
+  const allowed = url.hostname.endsWith(".ts.net")
+    ? (ip: { address: string; family: number }) => publicAddress(ip) || tailnetAddress(ip)
+    : publicAddress;
+  if (!address || addresses.length > 32 || !addresses.every(allowed))
     throw new Error("Webhook destination did not resolve exclusively to public addresses.");
   // Both the connection address and TLS identity are fixed from this lookup.
   // Fetch cannot re-resolve the hostname or pass the secret to a redirect.

@@ -215,7 +215,7 @@ function fixture(configOverride = config, renew = false) {
       const current = await store.db.run((q) =>
         workspaceMemberSteps(q, principal.workspaceId, principal.userId),
       );
-      return current?.active && current.teamIds.includes(teamId)
+      return current?.active && current.linearUserId !== null && current.teamIds.includes(teamId)
         ? {
             workspaceId: current.workspaceId,
             userId: current.userId,
@@ -318,7 +318,7 @@ test("service credentials stay exact-scope and never authorize a user write on t
     expect(moved.calls).toEqual([]);
   }
   const ok = await route(service(HOOT_CONNECTION_PATH));
-  expect(await ok.json()).toEqual({ ok: true });
+  expect(await ok.json()).toEqual({ ok: true, creates: "linear_issue" });
   expect(ok.headers.get("cache-control")).toBe("no-store");
 });
 

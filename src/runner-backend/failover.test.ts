@@ -886,46 +886,40 @@ describe("the transcript replayed after a failure stays small", () => {
     return path;
   }
 
-  test.each(["note", "recent", "full"] as const)(
-    "bounds recovery context in %s mode",
-    async (context) => {
-      const { db: store, close } = await tempStore();
-      const transcript = await bigTranscript();
-      const runners = fleet(() => "agentbox");
-      const error = new RetryableRunnerError("agentbox", "The runner stopped.", transcript);
-      runners.outcomes.push(error, error);
-      try {
-        await runWithFailover(
-          input(),
-          async (options, excluded, limit, placed, recovery) => {
-            if (recovery)
-              options.prompt = await recoveryPrompt({
-                store,
-                itemId: options.itemId,
-                runId: options.runId,
-                base: "base",
-                wip: "saved",
-                continued: false,
-                context,
-                prompt: options.prompt,
-                recovery,
-              });
-            return runners.attempt(options, excluded, limit, placed);
-          },
-          async () => {},
-        );
-        const [, second, third] = runners.calls.map((call) => call.prompt);
-        expect(second).toContain("Workspace WIP commit: saved");
-        expect(third).toBe(second);
-        expect(second!.length).toBeLessThan(
-          { note: 10_000, recent: 30_000, full: 210_000 }[context],
-        );
-        expect(second!.includes("tool-299")).toBe(context !== "note");
-      } finally {
-        await close();
-      }
-    },
-  );
+  test.each([["the recovery note"]])("a fresh agent gets %s and no transcript replay", async () => {
+    const { db: store, close } = await tempStore();
+    const transcript = await bigTranscript();
+    const runners = fleet(() => "agentbox");
+    const error = new RetryableRunnerError("agentbox", "The runner stopped.", transcript);
+    runners.outcomes.push(error, error);
+    try {
+      await runWithFailover(
+        input(),
+        async (options, excluded, limit, placed, recovery) => {
+          if (recovery)
+            options.prompt = await recoveryPrompt({
+              store,
+              itemId: options.itemId,
+              runId: options.runId,
+              base: "base",
+              wip: "saved",
+              continued: false,
+              prompt: options.prompt,
+              recovery,
+            });
+          return runners.attempt(options, excluded, limit, placed);
+        },
+        async () => {},
+      );
+      const [, second, third] = runners.calls.map((call) => call.prompt);
+      expect(second).toContain("Workspace WIP commit: saved");
+      expect(third).toBe(second);
+      expect(second!.length).toBeLessThan(10_000);
+      expect(second!.includes("tool-299")).toBe(false);
+    } finally {
+      await close();
+    }
+  });
 
   test("a usage limit after a long turn sends a bounded replay", async () => {
     const transcript = await bigTranscript();

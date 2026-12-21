@@ -48,7 +48,7 @@ test("boat accepts its four size pairs", () => {
 });
 
 describe("[vm_sizes]", () => {
-  test("provider settings round-trip while legacy sizes are ignored", () => {
+  test("off_providers round-trips, a stored provider loads but isn't written back, and legacy sizes are ignored", () => {
     expect(parseConfigToml("").vmSizes).toBeUndefined();
     expect(memberVmSection({ offProviders: [] })).toBeUndefined();
     const text =
@@ -58,7 +58,9 @@ describe("[vm_sizes]", () => {
       provider: "boat",
       offProviders: ["exe-dev"],
     });
-    expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual(settings);
+    expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual({
+      offProviders: ["exe-dev"],
+    });
   });
 
   test("invalid values are refused with their key", () => {
@@ -96,9 +98,7 @@ test("a retired VM provider saved as off is dropped when stored settings are upg
   const upgraded = SETTINGS_CONVERSION.upgrade({
     vm_sizes: { provider: "boat", off_providers: ["exe-dev", "instabox"] },
   });
-  expect(upgraded).toEqual({ vm_sizes: { provider: "boat", off_providers: ["exe-dev"] } });
-  expect(configFromSections(upgraded).vmSizes).toEqual({
-    provider: "boat",
-    offProviders: ["exe-dev"],
-  });
+  // The retired provider choice goes too, so only the other provider stays off.
+  expect(upgraded).toEqual({ vm_sizes: { off_providers: ["exe-dev"] } });
+  expect(configFromSections(upgraded).vmSizes).toEqual({ offProviders: ["exe-dev"] });
 });

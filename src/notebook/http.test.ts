@@ -44,7 +44,7 @@ beforeEach(async () => {
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ ownerUserId: "ann", linearProjectId: "p1", linearProjectName: "Launch" })
+        .set({ ownerUserId: "ann", projectId: "p1", projectName: "Launch" })
         .where(eq(q.t.workItem.id, "PAS-1")),
     );
   });
@@ -82,7 +82,7 @@ const projectTeams = (teamIds: string[]) =>
 test("a member with the repository sees its notebook and others, admins included, get 404", async () => {
   expect((await call("ann", `${REPO}/edits`, ADD("use bun"))).status).toBe(200);
   const read = await call("ann", REPO);
-  expect(read).toMatchObject({ status: 200, body: { size: 7, limit: 12_000 } });
+  expect(read).toMatchObject({ status: 200, body: { size: 7, limit: 48_000 } });
   expect(read.body.entries.map((entry) => entry.body)).toEqual(["use bun"]);
   const listed = await call("ann", "/api/notebooks");
   expect(listed.body.notebooks).toContainEqual({
@@ -90,7 +90,7 @@ test("a member with the repository sees its notebook and others, admins included
     id: "acme/app",
     name: "acme/app",
     size: 7,
-    limit: 12_000,
+    limit: 48_000,
   });
   expect((await call("bob", REPO)).status).toBe(404);
   expect((await call("bob", `${REPO}/edits`, { operations: [] })).status).toBe(404);
@@ -107,13 +107,13 @@ test("a project notebook belongs to members who share a Linear team with the pro
   expect((await call("ann", `${PROJECT}/edits`, ADD("early"))).status).toBe(404);
   await projectTeams(["eng", "design"]);
   expect((await call("ann", `${PROJECT}/edits`, ADD("ship it"))).status).toBe(200);
-  expect((await call("ann", PROJECT)).body).toMatchObject({ size: 7, limit: 4_000 });
+  expect((await call("ann", PROJECT)).body).toMatchObject({ size: 7, limit: 12_000 });
   expect((await call("ann", "/api/notebooks")).body.notebooks).toContainEqual({
     kind: "project",
     id: "p1",
     name: "Launch",
     size: 7,
-    limit: 4_000,
+    limit: 12_000,
   });
   expect((await call("cid", PROJECT)).status).toBe(200);
   expect((await call("bob", PROJECT)).status).toBe(404);
@@ -145,7 +145,7 @@ test("a personal notebook is its owner's alone and always listed first", async (
   expect((await call("ann", "/api/notebooks/user/ann/edits", ADD("mine"))).status).toBe(200);
   expect((await call("ann", "/api/notebooks")).body.notebooks).toEqual([
     { kind: "user", id: "ann", name: "Your notebook", size: 4, limit: 4_000 },
-    { kind: "repository", id: "acme/app", name: "acme/app", size: 7, limit: 12_000 },
+    { kind: "repository", id: "acme/app", name: "acme/app", size: 7, limit: 48_000 },
   ]);
   expect((await call("root", "/api/notebooks/user/ann")).status).toBe(404);
   expect((await call("root", "/api/notebooks/user/ann/edits", ADD("x"))).status).toBe(404);

@@ -64,6 +64,7 @@ test("each lifecycle state has its coarse phase and working states need a live j
   }
   expect(kinds).toEqual({
     planning: ["planning", "inactive"],
+    proposed: ["proposed", "inactive"],
     queued: ["queued", "waiting"],
     running: ["no_activity", "unknown"],
     paused: ["paused", "inactive"],

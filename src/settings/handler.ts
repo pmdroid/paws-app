@@ -5,7 +5,6 @@ import {
   envSettingChangeRefusal,
   environmentSources,
   loadDeploymentDefaults,
-  parseCiFixAttempts,
   readMergeSettings,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   loadSettings,
@@ -55,9 +54,21 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
     source: { variable: ENV_SETTINGS[role].agent },
     sources: environmentSources(env, role),
   });
+  // The reviewer fallback and helper come only from the environment; they are shown, never edited.
+  const environmentOnly = (role: "reviewerFallback" | "helper") => {
+    const profile = settings.defaults[role];
+    return profile
+      ? { [role]: { ...profile, source: { variable: ENV_SETTINGS[role].agent } } }
+      : {};
+  };
   return {
     ...settings,
-    defaults: { implementer: view("implementer"), reviewer: view("reviewer") },
+    defaults: {
+      implementer: view("implementer"),
+      reviewer: view("reviewer"),
+      ...environmentOnly("reviewerFallback"),
+      ...environmentOnly("helper"),
+    },
   };
 }
 
@@ -66,23 +77,14 @@ export function ciFixSettingsView(ciFixAttempts: number, env: EnvSource) {
   return { ciFixAttempts, ...(source ? { source } : {}) };
 }
 
-export function ciFixRefusal(
-  env: EnvSource,
-  value: number | undefined,
-  current: number,
-): string | null {
-  return value === undefined || value === current
-    ? null
-    : envSettingChangeRefusal(env, "merge", "ciFixAttempts");
-}
+/** The refusal for a settings body that still sends CI fix attempts, which are no saved setting. */
+export const CI_FIX_ATTEMPTS_NOT_SAVED = `CI fix attempts are not a saved setting. Set ${ENV_SETTINGS.merge.ciFixAttempts} in the service environment, or limits.ci_fix_attempts in a repository's .agents/paws.yaml.`;
 
 type DefaultProfiles = DeploymentDefaults["profiles"];
 
 function sameField(sent: Record<string, unknown>, shown: object | undefined, field: string) {
   const value = (shown ?? {}) as Record<string, unknown>;
-  return field === "fast"
-    ? (sent.fast === true) === (value.fast === true)
-    : (sent[field] ?? null) === (value[field] ?? null);
+  return (sent[field] ?? null) === (value[field] ?? null);
 }
 
 function profileRefusal(
@@ -93,11 +95,9 @@ function profileRefusal(
   for (const role of ["implementer", "reviewer"] as const) {
     if (defaults[role] === undefined) continue;
     const sent: Record<string, unknown> = isRecord(defaults[role]) ? defaults[role] : {};
-    for (const field of ["agent", "model", "effort", "fast"] as const) {
+    for (const field of ["agent", "model", "effort"] as const) {
       if (sameField(sent, deployment.profiles[role], field)) continue;
       if (sameField(sent, shown?.[role], field)) continue;
-      if (field === "fast")
-        return `Comes from ${Object.values(ENV_SETTINGS[role]).join(", ")}. Set them in the service environment.`;
       return (
         envSettingChangeRefusal(deployment.env ?? {}, role, field) ??
         `Comes from ${ENV_SETTINGS[role][field]}. Set it in the service environment.`
@@ -117,17 +117,13 @@ export async function handleAgentSettingsRequest(
   if (url.pathname !== SETTINGS_PATH) return null;
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "Agent settings are only available on the local Paws origin" }, 403);
-  const readOnly = options.role !== undefined && !isWorkspaceAdmin(options.role);
-  if (readOnly && request.method !== "GET")
-    return json({ error: "Only workspace admins can change agent settings." }, 403);
+  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
+    return json({ error: "Only workspace admins can view and change agent settings." }, 403);
   if (request.method === "GET" && url.pathname === SETTINGS_PATH) {
     try {
       const config = loadSettings(options.home);
-      if (readOnly)
-        return json({ failoverContext: config.agentSettings?.failoverContext ?? "note" });
       const env = config.deploymentDefaults.env ?? {};
       return json({
-        failoverContext: "note",
         ...agentSettingsView(readAgentSettings(config), env),
         merge: ciFixSettingsView(readMergeSettings(config).ciFixAttempts, env),
         queue: readQueueSettings(config),
@@ -154,7 +150,6 @@ export async function handleAgentSettingsRequest(
   let applyToWaiting = false;
   let confirmed = false;
   let expectedRevision: string | undefined;
-  let ciFixAttempts: number | undefined;
   let profileDefaults: Record<string, unknown> = {};
   try {
     const {
@@ -164,6 +159,9 @@ export async function handleAgentSettingsRequest(
       revision,
       confirm,
       defaults = {},
+      // Retired: an older dashboard may still send the handover context or the allowed list.
+      failoverContext: _failoverContext,
+      allowed: _allowed,
       ...agents
     }: Record<string, unknown> = isRecord(body) ? body : {};
     if (confirm !== undefined && typeof confirm !== "boolean")
@@ -183,14 +181,7 @@ export async function handleAgentSettingsRequest(
     ] as const)
       if (field in defaults || field in agents)
         throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
-    if (
-      merge !== undefined &&
-      (!isRecord(merge) ||
-        Object.keys(merge).some((key) => key !== "ciFixAttempts" && key !== "source"))
-    )
-      throw new Error("merge must contain only ciFixAttempts and its source");
-    if (isRecord(merge) && merge.ciFixAttempts !== undefined)
-      ciFixAttempts = parseCiFixAttempts(merge.ciFixAttempts);
+    if (merge !== undefined) throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
     profileDefaults = defaults;
     settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
     queueBody = queue;
@@ -201,20 +192,15 @@ export async function handleAgentSettingsRequest(
   // A malformed saved file is repaired by this write.
   let previousQueue: QueueSettings | null = null;
   let previousSettings: AgentSettings | undefined;
-  let previousCiFix = deployment.ciFixAttempts;
   try {
     const config = loadSettings(options.home);
     previousSettings = readAgentSettings(config);
     previousQueue = readQueueSettings(config);
-    previousCiFix = readMergeSettings(config).ciFixAttempts;
   } catch (caughtError3) {
     journalCaught(caughtError3, "handler.handleAgentSettingsRequest.loadSettings", null);
   }
-  const refusal =
-    profileRefusal(deployment, profileDefaults, previousSettings?.defaults) ??
-    ciFixRefusal(deployment.env ?? {}, ciFixAttempts, previousCiFix);
+  const refusal = profileRefusal(deployment, profileDefaults, previousSettings?.defaults);
   if (refusal !== null) return json({ error: refusal }, 409);
-  if (ciFixAttempts === previousCiFix) ciFixAttempts = undefined;
   let queue: QueueSettings | undefined;
   try {
     if (queueBody !== undefined)
@@ -264,15 +250,11 @@ export async function handleAgentSettingsRequest(
       );
     fleetWarnings = check.warnings;
   }
-  let savedContext;
   let savedQueue: QueueSettings;
-  let savedCiFix = previousCiFix;
   let waitingRuns = 0;
   try {
-    await writeAgentSettings(options.home, settings, queue, ciFixAttempts);
+    await writeAgentSettings(options.home, settings, queue);
     const config = loadSettings(options.home);
-    savedCiFix = readMergeSettings(config).ciFixAttempts;
-    savedContext = config.agentSettings?.failoverContext ?? "note";
     savedQueue = queue ?? readQueueSettings(config);
     if (
       applyToWaiting &&
@@ -283,8 +265,6 @@ export async function handleAgentSettingsRequest(
     journalCaught(caughtError4, "handler.handleAgentSettingsRequest.writeAgentSettings", null);
     return json({ error: "Agent settings could not be saved" }, 503);
   }
-  if (savedCiFix !== previousCiFix)
-    await options.audit?.("settings.merging", `CI fix attempts: ${previousCiFix} → ${savedCiFix}`);
   const hoursBefore = previousQueue?.startTimeoutHours ?? DEFAULT_QUEUE_START_TIMEOUT_HOURS;
   if (queue !== undefined && queue.startTimeoutHours !== hoursBefore)
     await options.audit?.(
@@ -306,8 +286,7 @@ export async function handleAgentSettingsRequest(
   }
   return json({
     ...agentSettingsView(settings, deployment.env ?? {}),
-    failoverContext: savedContext,
-    merge: ciFixSettingsView(savedCiFix, deployment.env ?? {}),
+    merge: ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     queue: savedQueue,
     revision: settingsRevision(options.home),
     ...(applyToWaiting ? { waitingRuns } : {}),
@@ -316,12 +295,7 @@ export async function handleAgentSettingsRequest(
 }
 
 function profileSettings(settings: AgentSettings | undefined) {
-  return [
-    settings?.defaults.reviewerFallback,
-    settings?.defaults.helper,
-    settings?.presets ?? {},
-    settings?.allowed,
-  ];
+  return [settings?.defaults.reviewerFallback, settings?.defaults.helper, settings?.presets ?? {}];
 }
 
 function sameDefaults(previous: AgentProfiles | undefined, next: AgentProfiles): boolean {

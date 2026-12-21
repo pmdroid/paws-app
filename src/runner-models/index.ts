@@ -42,14 +42,7 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import {
-  modelMatches,
-  versionedModel,
-  workspaceProfileAllowed,
-  type AgentProfile,
-  type AgentProfiles,
-  type AgentSettings,
-} from "../config";
+import { versionedModel, type AgentProfile, type AgentProfiles } from "../config";
 import {
   GOOGLE_AI_PLAN_MODELS,
   RunnerHealthResultSchema,
@@ -121,8 +114,6 @@ export function resolveModelFamily(value: string, catalogIds: readonly string[])
   return selected;
 }
 
-export const WORKSPACE_PROFILE_REFUSAL = "not allowed for this workspace";
-
 export function* repositoryProfileSteps(
   q: Q,
   placement: Pick<RunnerPlacement, "previewSteps"> | undefined,
@@ -130,37 +121,20 @@ export function* repositoryProfileSteps(
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
-  allowed?: AgentSettings["allowed"],
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
-  const workspaceModels = allowed?.models?.[agent];
-  const workspaceAllowsModel = (id: string) =>
-    workspaceProfileAllowed({ agent, model: id }, allowed);
-  if (
-    (allowed?.agents && !allowed.agents.includes(agent)) ||
-    (workspaceModels &&
-      !workspaceModels.some(
-        (selection) =>
-          model === null ||
-          selection.toLowerCase() === model.toLowerCase() ||
-          modelMatches(model, selection) ||
-          modelMatches(selection, model),
-      ))
-  )
-    return WORKSPACE_PROFILE_REFUSAL;
   const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
-    if (model === null && effort === undefined && !workspaceModels) return profile;
+    if (model === null && effort === undefined) return profile;
     if (
       model !== null &&
       (openRouterModel(agent, model) || googleAiPlanModel(model)) &&
       effort === undefined
     ) {
-      if (!workspaceAllowsModel(model)) return WORKSPACE_PROFILE_REFUSAL;
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
         : "no usable agent account for the model";
@@ -191,28 +165,16 @@ export function* repositoryProfileSteps(
         runners.add(runner.id);
       }
     }
-    if (model === null && !workspaceModels)
+    if (model === null)
       return supported.size ? profile : "the default model has no matching probed effort";
-    const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
-    const eligible = [...supported.keys()].filter(workspaceAllowsModel);
-    const selected = model === null ? eligible[0] : resolveModelFamily(model, eligible);
-    const concreteModel = selected && supported.has(selected) ? selected : listedModel;
-    if (workspaceModels && (concreteModel === null || !workspaceAllowsModel(concreteModel))) {
-      const workspaceIds = [...listed].filter(workspaceAllowsModel);
-      if (
-        model === null
-          ? workspaceIds.length === 0
-          : !workspaceIds.includes(resolveModelFamily(model, workspaceIds))
-      )
-        return WORKSPACE_PROFILE_REFUSAL;
-    }
-    const runners = concreteModel === null ? undefined : supported.get(concreteModel);
-    if (!runners || concreteModel === null || !workspaceAllowsModel(concreteModel))
-      return model === null
-        ? "the default model has no matching probed effort"
-        : listed.has(concreteModel ?? model)
-          ? "the model has no matching probed effort"
-          : "the model is missing from eligible runners' probed catalogs";
+    const listedModel = resolveModelFamily(model, [...listed]);
+    const selected = resolveModelFamily(model, [...supported.keys()]);
+    const concreteModel = supported.has(selected) ? selected : listedModel;
+    const runners = supported.get(concreteModel);
+    if (!runners)
+      return listed.has(concreteModel)
+        ? "the model has no matching probed effort"
+        : "the model is missing from eligible runners' probed catalogs";
     const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";

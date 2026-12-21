@@ -1,8 +1,6 @@
 import {
   experimentalSettings,
   parseExperimentalSettings,
-  planningSettings,
-  readSettingSections,
   writeExperimentalSettings,
   type ExperimentalSettings,
 } from "../config";
@@ -23,10 +21,7 @@ export type ExperimentalSettingsOptions = {
 const NAMES: Record<keyof ExperimentalSettings, string> = {
   prLabelTool: "the pull request label tool",
   linkedPullRequests: "linked pull requests",
-  moveStoredSessions: "moving stored sessions to a free runner",
   pullRequestArtifacts: "pull request artifacts",
-  itemSpendBudget: "the item spend budget",
-  agentTurnLimit: "the agent turn limit",
   pluginSystem: "the plugin system",
 };
 
@@ -40,11 +35,7 @@ export async function handleExperimentalSettingsRequest(
       { error: "Experimental settings are only available on the local Paws origin" },
       403,
     );
-  const listing = () =>
-    json({
-      ...experimentalSettings(options.home),
-      planningSessions: planningSettings(readSettingSections(options.home)["planning"]).enabled,
-    });
+  const listing = () => json(experimentalSettings(options.home));
   if (request.method === "GET") return listing();
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))

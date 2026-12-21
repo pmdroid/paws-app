@@ -76,7 +76,18 @@
         "review_apps": { "$ref": "#/$defs/strings" },
         "ignore_comment_bots": { "$ref": "#/$defs/strings" },
         "ignore_comment_markers": { "$ref": "#/$defs/strings" },
-        "suggested_findings": { "enum": ["off", "next_turn", "own_turn"] }
+        "suggested_findings": { "enum": ["off", "next_turn", "own_turn"] },
+        "comment_quiet_seconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "comment_max_wait_seconds": { "type": "integer", "minimum": 0, "maximum": 3600 }
+      }
+    },
+    "splits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "max_sub_issues": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "approvals_before_auto": { "type": "integer", "minimum": 0, "maximum": 10 }
       }
     },
     "vm": {

@@ -272,7 +272,7 @@ test("filter and identity refresh callbacks run outside the write transaction, n
       check("permission");
       return "write" as const;
     },
-    commentWait: () => {
+    commentWait: async () => {
       check("wait");
       return { quietMs: 20, maxMs: 100 };
     },

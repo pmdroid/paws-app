@@ -104,6 +104,49 @@ export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }):
   throw new Error(`${repository} has more open pull requests than Paws reads`);
 }
 
+/** The open pull request whose head is `branch` in this repository, or null when there is none. */
+export async function readOpenPullOnBranch(
+  input: HeadRead & { branch: string },
+): Promise<{ number: number; head: string | null; url: string | null } | null> {
+  input.signal?.throwIfAborted();
+  const token = await acquireOperationToken(input, "pr");
+  const query = new URLSearchParams({
+    head: `${input.owner}:${input.branch}`,
+    state: "open",
+    per_page: "100",
+  });
+  const listed = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/pulls?${query}`),
+    token,
+    signal: input.signal,
+  });
+  if (listed.status !== 200 || !Array.isArray(listed.body))
+    throw new GitHubHttpError(listed, `Could not list the open pull requests of ${input.branch}`);
+  const repository = `${input.owner}/${input.repo}`.toLowerCase();
+  const pull = (
+    listed.body as {
+      number?: unknown;
+      state?: unknown;
+      html_url?: unknown;
+      head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
+    }[]
+  ).find(
+    ({ number, state, head }) =>
+      typeof number === "number" &&
+      state !== "closed" &&
+      (head?.ref === undefined || head.ref === input.branch) &&
+      (head?.repo?.full_name === undefined ||
+        String(head.repo.full_name).toLowerCase() === repository),
+  );
+  if (!pull) return null;
+  return {
+    number: pull.number as number,
+    head: typeof pull.head?.sha === "string" ? pull.head.sha.toLowerCase() : null,
+    url: typeof pull.html_url === "string" ? pull.html_url : null,
+  };
+}
+
 /**
  * The tip of `branch` on GitHub and whether it is `sha` or descends from it. A missing branch or
  * commit reads as `{ head: null, contains: false }`.

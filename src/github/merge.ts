@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
-import { branchForIssue, fixesLine, githubHttpsUrl } from "./branch";
+import { branchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { defaultGitExec, git, gitEnv, gitFailureReason, redact, withCredential } from "./git";
 import { repositoryGet } from "./compare";
@@ -65,6 +65,8 @@ export type SerialMergeInput = {
   beforeMergeCall?: (head: string) => Promise<void>;
   beforeSquash?: () => Promise<boolean>;
   commitTitle?: string;
+  /** `false` leaves the closing line out, for work that has no issue to close. */
+  closes?: boolean;
   commitMessage?: string;
   commitEnv?: Record<string, string>;
   sleep?: (ms: number) => Promise<void>;
@@ -345,7 +347,7 @@ type GraphqlAnswer = {
 const UPDATE_BRANCH_READS = 10;
 
 /**
- * `[merge] main_moved = "ci"` with `[github_access] mirrors = false`: GitHub rebases the pull request onto
+ * `[merge] main_moved = "ci"` without local mirrors: GitHub rebases the pull request onto
  * main through `updatePullRequestBranch`, guarded by the head the lane read. The head GitHub made is
  * adopted only when its patch-id matches the accepted head's. A conflict is the lane's conflict; any
  * other refusal leaves the branch where it was and is returned as `refused`.
@@ -977,7 +979,7 @@ async function squash(
 ): Promise<GitHubResponse | SquashServerError | { stopped: SerialMergeResult } | null> {
   const title = input.commitTitle ?? input.issue;
   const message = capCommitMessage(
-    `${fixesLine(input.issue)}\n\n${(input.commitMessage ?? summary).trim()}\n`,
+    squashCommitMessage(input.issue, input.commitMessage ?? summary, input.closes !== false),
   );
   const request: Parameters<GitHubClient["request"]>[0] = {
     method: "PUT",

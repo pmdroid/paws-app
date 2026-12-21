@@ -1,10 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { FakeResult } from "../src/acp/testing/script";
 import { systemClock } from "../src/core";
-import { useSettingsStore, writePlanningSettings } from "../src/config";
+import { useSettingsStore } from "../src/config";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -19,7 +18,7 @@ import { findOpenQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { policyFixtureRepo, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { seedSettings, sectionSettings } from "./saved-settings";
+import { sectionSettings } from "./saved-settings";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -43,20 +42,26 @@ const issues = [issue("Add the board"), issue("Add the cards"), issue("Add the f
 
 const block = (entries: unknown[]) =>
   `A board in three steps.\n\n\`\`\`json\n${JSON.stringify({
-    project: { name: "Team board", description: "A board for the team." },
-    issues: entries,
-    mocks: [MOCK],
+    subIssues: entries.map((entry, index) => ({
+      ...(entry as object),
+      blockedBy: index ? [index - 1] : [],
+    })),
   })}\n\`\`\``;
 
-async function setup(plans: string[], retiredMcp = false) {
+const PROJECT = { name: "Team board", description: "A board for the team.", mocks: [MOCK] };
+
+/**
+ * Planning sessions are gone, so no new project proposal is made. A project proposal saved before
+ * the upgrade can still be created or discarded: the plan turn proposes sub-issues and the test
+ * turns the saved proposal into such a project proposal.
+ */
+async function setup(plans: string[]) {
   const home = tempHome();
   const root = join(home, "paws");
   mkdirSync(root);
   const source = policyFixtureRepo(home);
   const { db, close } = await tempStore();
-  if (retiredMcp) await seedSettings(db, "[experimental]\nmcp_servers = true\n");
   const settings = await useSettingsStore(home, sectionSettings(db));
-  await writePlanningSettings(home, { enabled: true });
   const tracker = createFakeTracker([
     {
       linearIssueId: "parent",
@@ -73,7 +78,7 @@ async function setup(plans: string[], retiredMcp = false) {
     prompts.push(input.prompt);
     const text =
       input.purpose === "classify"
-        ? JSON.stringify({ mode: "planning" })
+        ? JSON.stringify({ mode: "plan" })
         : (plans[purposes.filter((purpose) => purpose === "plan").length - 1] ?? plans.at(-1)!);
     const script = join(home, `${purposes.length}.script.json`);
     const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
@@ -133,6 +138,16 @@ async function setup(plans: string[], retiredMcp = false) {
   await orchestrator.onLinearEvent(created);
   await jobs.tick();
   const itemId = await onlyItem(db);
+  const open = await findOpenQuestion(db, "session");
+  if (open?.kind === "plan-approval")
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.planProposal)
+          .set({ project: PROJECT, parentIssueId: "parent" })
+          .where(eq(q.t.planProposal.questionId, open.id)),
+      ),
+    );
   const reply = async (key: string, body: string) => {
     const at = ((await findOpenQuestion(db, "session"))?.createdAt ?? Date.now()) + 1;
     await orchestrator.onLinearEvent({
@@ -148,9 +163,7 @@ async function setup(plans: string[], retiredMcp = false) {
   };
   const responses = () =>
     tracker.progress.filter((update) => update.kind === "response").map((update) => update.body);
-  const trace = (turn: number): FakeResult =>
-    JSON.parse(readFileSync(join(home, `${turn}.trace.json`), "utf8"));
-  return { db, tracker, purposes, prompts, jobs, outbox, itemId, reply, responses, trace };
+  return { db, tracker, purposes, prompts, jobs, outbox, itemId, reply, responses };
 }
 
 async function drain(outbox: OutboxDispatcher) {
@@ -167,16 +180,10 @@ async function onlyItem(db: Db): Promise<string> {
   return item!.id;
 }
 
-test("a project plan asks to create the project, and Create files it with its issues in blocks order", async () => {
-  const { db, tracker, prompts, outbox, itemId, reply, responses } = await setup([block(issues)]);
-  expect(prompts.at(-1)).toContain('{"project":{"name":"...","description":"..."},"issues":[');
+test("Create on a saved project proposal files the project with its issues in blocks order", async () => {
+  const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
   const question = (await findOpenQuestion(db, "session"))!;
-  expect(question).toMatchObject({
-    kind: "plan-approval",
-    options: ["Create project with 3 issues", "Create and delegate the first issue", "Discard"],
-  });
-  expect(question.body).toContain("Proposed project for ENG-1: **Team board**");
-  expect(question.body).toContain(`![Mock 1](<${MOCK}>)`);
+  expect(question.kind).toBe("plan-approval");
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
 
   await reply("create", "Create project with 3 issues");
@@ -273,27 +280,6 @@ test("a filing that fails after the project and one issue reuses both on retry",
   expect(responses()).toHaveLength(1);
 }, 30_000);
 
-test("an issue missing a section gets the format retry", async () => {
-  const broken = issues.map((entry, index) => (index === 1 ? { ...entry, evidence: "" } : entry));
-  const { db, itemId, tracker } = await setup([block(broken)]);
-  expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  expect(await findOpenQuestion(db, "session")).toBeNull();
-  const jobs = await db.run((q) =>
-    q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.queue, "run.resume"))),
-  );
-  expect(jobs.map((job) => [job.jobKey?.split(":")[0], job.payload])).toEqual([
-    [
-      "plan-format",
-      expect.objectContaining({
-        reason: "follow_up",
-        handoff:
-          "Return the complete plan with these problems fixed:\n\nSub-issue 2: evidence must be non-empty text.",
-      }),
-    ],
-  ]);
-  expect(tracker.planProjectRequests).toEqual([]);
-}, 30_000);
-
 test("Discard files no project and completes the item", async () => {
   const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
   await reply("discard", "Discard");
@@ -303,10 +289,4 @@ test("Discard files no project and completes the item", async () => {
   expect(tracker.planProjects).toEqual([]);
   expect(tracker.completedPlaceholders).toEqual([]);
   expect(responses()).toEqual(["Discarded the proposal. Nothing was filed."]);
-}, 30_000);
-
-test("a project plan still starts with stored MCP enabled, with only the internal Paws tool server", async () => {
-  const { purposes, trace } = await setup([block(issues)], true);
-  const plan = trace(purposes.indexOf("plan") + 1);
-  expect(plan.mcpServers.map(({ name }) => name)).toEqual(["paws"]);
 }, 30_000);

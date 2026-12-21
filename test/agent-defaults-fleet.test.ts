@@ -19,7 +19,8 @@ const HOUR = 60 * 60 * 1000;
 function fixture(fleet: AgentFleet, helper = SOL) {
   const home = tempHome();
   const env = { PAWS_DEFAULT_HELPER_AGENT: "codex", PAWS_DEFAULT_HELPER_MODEL: helper };
-  useFixtureSettings(home, "[agents.allowed]\nagents = []\n", env);
+  // A saved value that no longer validates makes the next save a repair of the agent settings.
+  useFixtureSettings(home, '[agents.presets.Quick.implementer]\nagent = "nope"\n', env);
   const options: AgentSettingsOptions = {
     home,
     csrfToken: "test-token",

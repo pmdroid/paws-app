@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q } from "./db";
+import { itemKeySql } from "./item-key";
 import { linkedPullOf } from "./items";
 import type { itemCiRun } from "./schema-pg";
 
@@ -18,6 +19,7 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
         id: item.id,
         linearIssueId: item.linearIssueId,
         linearIdentifier: item.linearIdentifier,
+        key: itemKeySql(item),
         taskKey: item.taskKey,
         continuesBranch: itemContinuation.branch,
         linkedNumber: linked.number,

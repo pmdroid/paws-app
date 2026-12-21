@@ -6,6 +6,8 @@ import { mountShell } from "./shell";
 
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
   type IssueCheckLogResponse,
@@ -23,10 +25,11 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
-import { readIssueViewMode } from "./issue-view-preference";
+import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
+import { createWorkFiles } from "./work-files";
 import { readCsrfToken } from "./csrf";
 import {
   issueFilterFromSearch,
@@ -59,11 +62,21 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
+import { createNewWork } from "./new-work";
 import { createImprovementCount } from "./improvement-count";
+import { createNeedsInput } from "./needs-input";
 import { createExecutionControls } from "./execution-controls";
+import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
-import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
+import {
+  dismissClosedQuestionClick,
+  rememberLinkAskDraft,
+  stopFromLinkAsk,
+  submitLinkAsk,
+} from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
+import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -81,22 +94,26 @@ const shell = mountShell(issueShortcut);
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
+const workFiles = createWorkFiles();
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+const newWork = createNewWork(async (key) => {
+  await router.navigate(routePath({ view: "issues", id: key }));
+});
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const improvementCount = createImprovementCount((total) =>
   shell.setCounts({ improvements: total }),
 );
+// The count on Questions is the reader's own waits, so it reads the same on every page.
+const needsInput = createNeedsInput((list) => {
+  shell.setCounts({ questions: list?.count ?? 0 });
+  if (currentRoute().view === "questions") paint();
+});
 const improvementsPage = lazyPage(async () =>
-  (await import("./improvements-page")).createImprovements({
-    count: improvementCount,
-    go: (route) =>
-      void router
-        .navigate(routePath(route))
-        .catch((cause) => journalCaught(cause, "main.improvements.navigate", null)),
-  }),
+  (await import("./improvements-page")).createImprovements({ count: improvementCount }),
 );
 const executionControls = createExecutionControls(reload);
+const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
@@ -145,7 +162,12 @@ document.addEventListener(
   true,
 );
 document.addEventListener("submit", (event) => {
-  if (submitVisualReviewAsk(event, reload) || submitQuestionAnswer(event, reload)) return;
+  if (
+    submitVisualReviewAsk(event, reload) ||
+    submitQuestionAnswer(event, reload) ||
+    submitSessionMessage(event, reload)
+  )
+    return;
   submitLinkAsk(event, reload);
 });
 document.addEventListener("input", (event) => {
@@ -158,6 +180,7 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -279,6 +302,7 @@ async function reload(): Promise<void> {
     schedule();
     return;
   }
+  void needsInput.refresh(currentEngine());
   const loaded = await loader.load(route);
   if (loaded === "stale" || loaded === "signed-out") return;
   if (loaded === "applied") {
@@ -324,6 +348,7 @@ function readerChanged(): void {
   logRequests.clear();
   closeout.filing = {};
   improvementCount.resetCount();
+  needsInput.reset();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
@@ -484,6 +509,47 @@ async function fileFindingIssue(
   paint();
 }
 
+/**
+ * Starts or dismisses follow-up work Paws keeps, then reloads the issue. A refusal shows its
+ * reason beside the buttons.
+ */
+async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
+  const itemId = button.dataset["followUpItem"] ?? "";
+  const version = Number(button.dataset["followUpVersion"] ?? "");
+  const row = button.closest("[data-follow-up]");
+  const buttons = row
+    ? [...row.querySelectorAll<HTMLButtonElement>("button[data-follow-up-item]")]
+    : [button];
+  for (const each of buttons) each.disabled = true;
+  row?.querySelector("[data-follow-up-error]")?.remove();
+  try {
+    const response = await fetch(start ? FOLLOW_UP_START_PATH : FOLLOW_UP_DISMISS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(start ? { itemId, version } : { itemId }),
+    });
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null);
+      const problem =
+        typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
+      throw new Error(
+        typeof problem === "string" ? problem : "Paws could not save that. Try again.",
+      );
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.decideFollowUp.fetch", itemId);
+    for (const each of buttons) each.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["followUpError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
+}
+
 function mergeSearch(): { filter: LaneFilter; query: string } {
   const params = new URLSearchParams(router.state.location.search);
   return { filter: params.get("lanes") === "mine" ? "mine" : "all", query: params.get("q") ?? "" };
@@ -614,6 +680,7 @@ function paint(): void {
     mergeQueue: page.mergeQueue,
     mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
     questions: page.questions,
+    needsInput: needsInput.current(),
     question: page.question,
     missingQuestion: page.missingQuestion,
     evidenceList: page.evidenceList,
@@ -686,6 +753,13 @@ function paint(): void {
       : null,
     workspaceReader(),
   );
+  const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
+  workFiles.mount(
+    workFilesRoot,
+    openDetail(model) && model.issue?.source === "live"
+      ? (workFilesRoot?.dataset.item ?? null)
+      : null,
+  );
   evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
   if (openLinkedCheck()) return;
@@ -705,8 +779,21 @@ function paint(): void {
       source(),
       model.route.view === "issues" && model.route.id === null,
     );
+  const newWorkRoot = document.querySelector<HTMLElement>("#new-work");
+  if (newWorkRoot)
+    newWork.mount(
+      newWorkRoot,
+      currentEngine(),
+      source(),
+      model.route.view === "issues" && model.route.id === null,
+    );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
-  if (executionRoot) executionControls.mount(executionRoot, currentEngine(), source());
+  if (executionRoot) {
+    executionControls.mount(executionRoot, currentEngine(), source());
+    restoreControlFocus(executionRoot);
+  } else heldControlFocus = null;
+  const startRequestRoot = document.querySelector<HTMLElement>("#mcp-start-request");
+  if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
   if (deadRoot) deadDeliveryRetry.mount(deadRoot, currentEngine(), source());
   const blockerRoot = document.querySelector<HTMLElement>("#blocker-check");
@@ -828,7 +915,11 @@ type HeldFocus =
   | { kind: "log"; key: string }
   | { kind: "href"; href: string }
   | { kind: "tab"; text: string }
-  | { kind: "picker"; label: string };
+  | { kind: "picker"; label: string }
+  | { kind: "control"; control: string }
+  | { kind: "id"; id: string };
+
+let heldControlFocus: string | null = null;
 
 function captureFocus(root: Element): HeldFocus | null {
   const active = document.activeElement;
@@ -842,8 +933,10 @@ function captureFocus(root: Element): HeldFocus | null {
     return { kind: "picker", label: active.getAttribute("aria-label") ?? "" };
   const log = active.closest("[data-log]")?.getAttribute("data-log");
   if (log) return { kind: "log", key: log };
+  if (active.closest("#execution-controls"))
+    return { kind: "control", control: active.getAttribute("data-control") ?? "summary" };
   const holder = active.closest("[data-action][data-item][data-check]");
-  if (!(holder instanceof HTMLElement)) return null;
+  if (!(holder instanceof HTMLElement)) return active.id ? { kind: "id", id: active.id } : null;
   const action = holder.getAttribute("data-action");
   const item = holder.getAttribute("data-item");
   const check = holder.getAttribute("data-check");
@@ -859,9 +952,21 @@ function captureFocus(root: Element): HeldFocus | null {
 }
 
 function restoreFocus(root: Element, held: HeldFocus | null): void {
+  heldControlFocus = held?.kind === "control" ? held.control : null;
   const target = held === null ? null : findHeld(root, held);
   if (!(target instanceof HTMLElement)) return;
   target.focus({ preventScroll: true });
+}
+
+function restoreControlFocus(root: HTMLElement): void {
+  const control = heldControlFocus;
+  heldControlFocus = null;
+  if (control === null) return;
+  const target =
+    control === "summary"
+      ? root.querySelector("summary")
+      : root.querySelector(`[data-control="${CSS.escape(control)}"]`);
+  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
 }
 
 function findHeld(root: Element, held: HeldFocus): Element | null {
@@ -876,6 +981,8 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
         (node) => node.getAttribute("aria-label") === held.label,
       ) ?? null
     );
+  if (held.kind === "control") return null;
+  if (held.kind === "id") return root.querySelector(`#${CSS.escape(held.id)}`);
   if (held.kind === "log") {
     for (const node of root.querySelectorAll("[data-log]")) {
       if (node.getAttribute("data-log") === held.key) return node;
@@ -908,15 +1015,26 @@ function onClick(event: MouseEvent): void {
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
+  if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
     if (issue && (mode === "simple" || mode === "detailed")) {
+      writeIssueViewMode(mode);
       temporaryIssueView = { issue, mode };
       if (mode === "simple" && parseCheckHash(location.hash))
         history.replaceState(history.state, "", location.pathname + location.search);
+      paint();
+    }
+    return;
+  }
+  if (action === "split-draft") {
+    const button = target.closest<HTMLElement>("[data-split-id]");
+    const splitId = button?.dataset["splitId"];
+    if (splitId) {
+      selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
     }
     return;
@@ -955,6 +1073,11 @@ function onClick(event: MouseEvent): void {
   if (action === "evidence-copy") {
     const button = target.closest<HTMLButtonElement>("button[data-evidence]");
     if (button) evidencePage.value?.copyLink(button.dataset.evidence ?? "", button);
+  }
+  if (action === "follow-up-start" || action === "follow-up-dismiss") {
+    const button = target.closest<HTMLButtonElement>("button[data-follow-up-item]");
+    if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
+    return;
   }
   const holder = target.closest("[data-item]");
   const itemId = holder?.getAttribute("data-item") ?? "";

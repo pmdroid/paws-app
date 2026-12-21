@@ -16,9 +16,7 @@ Open **Settings → Runner VMs** to connect a built-in provider. The Experimenta
 
 ## Choose the provider
 
-`provider` in `[vm_sizes]` names where Create VM makes new VMs: `exe-dev` (the default) or `boat`. Each VM keeps the provider it was created with, so changing the setting affects only VMs created afterwards. Save the provider's API key on Settings › Runner VMs. The Prerequisites checks report each configured provider by name.
-
-To stop Create VM from using a provider without removing its key, list it in `off_providers`, for example `off_providers = ["boat"]`. Create VM also refuses a provider whose key the background check last found rejected. In both cases it creates nothing and names the reason, for example `boat is turned off on Settings › Runner VMs.` It doesn't fall back to another provider. VMs already on that provider can still be read, woken and deleted.
+Create VM makes new VMs on the first usable provider, in the order exe.dev, then boat. A provider is usable when its API key is saved on Settings › Runner VMs, **Make new VMs here** is on for it there (saved as `off_providers` in `[vm_sizes]`), and the background check didn't last find its key rejected. Each VM keeps the provider it was created with, so a change affects only VMs created afterwards. When no provider is usable, Create VM creates nothing and names the first provider's reason, for example `exe.dev is turned off on Settings › Runner VMs.` VMs already on a provider that is turned off can still be read, woken and deleted. The Prerequisites checks always report `exe-dev`, and report `boat` once a VM uses that provider.
 
 ## Choose the size
 
@@ -49,7 +47,7 @@ This command tests only exe.dev. The separate Boat and Hetzner commands below al
 
 ## boat
 
-[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
+[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key. Create VM uses boat once exe.dev isn't usable, for example when exe.dev is turned off there.
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 
@@ -180,16 +178,14 @@ On a staging Paws deployment, set `PAWS_ISSUE_VM_DEBUG` to a JSON object with fo
 3. Check the issue again and open its Paws run. Look for runner installation and connection, then verify that the run reports **Ready** and starts on the issue VM. A successful lookup, a Linear delegation, or a previous run’s healthy heartbeat does not prove a fresh runner installation. Compare the session start time with this test and check for **Reused issue VM**. If no new VM is requested, confirm that staging is using the intended test provider and not reusing a VM before retrying.
 4. Stop the disposable issue when finished and verify cleanup in the provider's test account. Use a separate test account with an appropriate VM and spending limit; do not use the staging panel to test on production issues.
 
-### Provider settings and installation permissions
+### Provider settings
 
-Settings › Runner VMs renders the fields declared by each installed provider. Workspace admins can configure the Boat issue VM snapshot without changing the separate Issue VMs limits. The installation operator can configure the installation-wide exe.dev runner-image and standalone options. The existing connection controls still manage and check exe.dev and Boat credentials.
+Settings › Runner VMs renders the fields declared by each installed provider. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner profile, placement switch and first token. Members can't open the page. The existing connection controls still manage and check exe.dev and Boat credentials.
 
-A workspace admin does not get installation privileges automatically. To permit edits to installation-scoped settings, the deployment operator must set both `PAWS_VM_OPERATOR_WORKSPACE_ID` and `PAWS_VM_OPERATOR_LINEAR_USER_ID` to the exact Paws workspace ID and verified Linear user ID of an active workspace admin. Neither value is configurable from the dashboard. The installation must already have an approved profile in `PAWS_HETZNER_ISSUE_VM`. The UI writes the initial token to the encrypted credential store, does not return the token, and cannot replace an existing token. Use the operator secret store for rotation so existing allocations remain manageable.
+The installation must already have an approved profile in `PAWS_HETZNER_ISSUE_VM`. The UI writes the initial Hetzner token to the encrypted credential store, does not return the token, and cannot replace an existing token. Saving a token is not a live connectivity or provisioning test. Opt into provider smoke tests separately and use a dedicated test account.
 
-The profile, runner package pins and trust roots, quoted costs, network policy and rollout approval remain under installation operator control. Saving a token is not a live connectivity or provisioning test. Opt into provider smoke tests separately and use a dedicated test account.
+For a new installation that has not allocated Hetzner VMs, you can instead supply `PAWS_HETZNER_UI_PROFILES`: a JSON object keyed by profile name. Each value uses the approved `PAWS_HETZNER_ISSUE_VM` shape, with `placement` absent or false. Include the operator-approved stock Ubuntu image, server type, region, size, runner package pins and trust roots, and a matching current USD quote. Set an existing empty inbound firewall ID or omit it to use the managed deny-inbound firewall; private networks are not supported.
 
-For a new installation that has not allocated Hetzner VMs, the operator can instead supply `PAWS_HETZNER_UI_PROFILES`: a JSON object keyed by profile name. Each value uses the approved `PAWS_HETZNER_ISSUE_VM` shape, with `placement` absent or false. Include the operator-approved stock Ubuntu image, server type, region, size, runner package pins and trust roots, and a matching current USD quote. Set an existing empty inbound firewall ID or omit it to use the managed deny-inbound firewall; private networks are not supported.
-
-1. The authorized installation operator selects an approved profile under Settings › Runner VMs. Restart all Paws processes to load it, then save the initial token in the same card. Selection is immutable so pending and existing allocations cannot be redirected to another account, installation namespace, shape, or firewall.
-2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and the installation operator enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
+1. A workspace admin selects an approved profile under Settings › Runner VMs. Restart all Paws processes to load it, then save the initial token in the same card. Selection is immutable so pending and existing allocations cannot be redirected to another account, installation namespace, shape, or firewall.
+2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and a workspace admin enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
 3. Turning placement off keeps the original configuration for existing VM cleanup. To renew the quote or update the trusted runner release, edit the catalogue entry under the same profile name without changing its allocation identity, then restart. Existing deployments configured directly using `PAWS_HETZNER_ISSUE_VM` keep their configuration and rollout path; the UI does not migrate them.

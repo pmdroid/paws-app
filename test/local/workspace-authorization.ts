@@ -381,17 +381,14 @@ export async function probeWorkspaceAuthorization(
       { own: ownArtifact.status, foreign: foreignArtifact.status, reads },
     );
     const settings = await fetch(`${origin}/api/settings/agents`, { headers: headers(member) });
-    const memberSettings = await settings.json();
     const probe = await fetch(`${origin}/api/settings/agents/test`, {
       method: "POST",
       headers: headers(member),
       body: JSON.stringify({ profile: { agent: "claude", model: null } }),
     });
     observe(
-      "members can read only failover context and cannot invoke host credential probes",
-      settings.status === 200 &&
-        Bun.deepEquals(memberSettings, { failoverContext: "note" }) &&
-        probe.status === 403,
+      "members cannot read agent settings or invoke host credential probes",
+      settings.status === 403 && probe.status === 403,
       { settings: settings.status, probe: probe.status },
     );
     const skills = (session: typeof owner, body?: unknown) =>
@@ -470,10 +467,7 @@ export async function probeWorkspaceAuthorization(
         memberStatuses.every((status) => status === 403),
       { adminStatuses, memberStatuses },
     );
-    const mergingBody = JSON.stringify({
-      default: { order: "queue", mainMoved: "ci" },
-      projects: { project: { lane: "repository" } },
-    });
+    const mergingBody = JSON.stringify({ default: { order: "ci-green", mainMoved: "ci" } });
     const saveMerging = (session: typeof owner) =>
       fetch(`${origin}/api/settings/merging`, {
         method: "PUT",
@@ -488,11 +482,11 @@ export async function probeWorkspaceAuthorization(
     const adminMerging = await saveMerging(admin);
     const mergingRead = await fetch(`${origin}/api/settings/merging`, { headers: headers(admin) });
     observe(
-      "only an authenticated workspace admin can save workspace merge policy and project lanes",
+      "only an authenticated workspace admin can save workspace merge policy",
       memberMerging.status === 403 &&
         adminMerging.status === 200 &&
-        JSON.stringify(((await mergingRead.json()) as { projects: unknown }).projects) ===
-          JSON.stringify(JSON.parse(mergingBody).projects),
+        JSON.stringify(((await mergingRead.json()) as { default: unknown }).default) ===
+          JSON.stringify(JSON.parse(mergingBody).default),
       { member: memberMerging.status, admin: adminMerging.status },
     );
     const memberRead = await fetch(`${origin}/api/workspaces/repositories`, {

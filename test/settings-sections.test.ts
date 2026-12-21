@@ -21,13 +21,9 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { sectionSettings, readConfigText } from "./saved-settings";
 
-const KNOWN = `[github_access]
-agent_read = false
-mirrors = true
-
-[merge]
+const KNOWN = `[merge]
 order = "ci-green"
-ci_fix_attempts = 4
+parallel = 2
 
 [merge.repositories."acme/app"]
 packages = ["apps/*"]
@@ -141,13 +137,16 @@ test("a blob that does not parse stops the conversion with its line and stays in
   expect(Object.keys(await rows(db))).toEqual([CONFIG_SETTINGS_KEY]);
 });
 
-test("an old single VM size converts to the provider it names, from a blob or a row", async () => {
+test("an old single VM size converts to the provider it names, which is then dropped", async () => {
   const db = await database();
   const legacy =
     '[member_vm]\nprovider = "boat"\ncpu = 8\nmemory_gb = 16\n\n[queue]\nstart_timeout_hours = 12\n';
   await updateSetting(db, CONFIG_SETTINGS_KEY, () => legacy, 1);
   expect(await convert(db)).toBe(true);
-  expect(loadSettings(await open(db)).vmSizes).toEqual({ provider: "boat" });
+  expect(JSON.parse((await rows(db))["settings.vm_sizes"]!.value)).toEqual({
+    boat: { cpu: 8, memory_gb: 16 },
+  });
+  expect(loadSettings(await open(db)).vmSizes).toBeUndefined();
   const row = await database();
   await updateSetting(row, "settings.member_vm", () => '{"cpu":4,"pool":"build"}', 1);
   expect(await convert(row)).toBe(false);
@@ -172,7 +171,7 @@ test("saving through a settings route writes only its section row", async () => 
       method: "PUT",
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
       body: JSON.stringify({
-        default: { implementationMinutes: 30, fixesMinutes: 0, closeoutMinutes: 0 },
+        default: { implementationMinutes: 30 },
       }),
     }),
     { home: configPath, csrfToken: "csrf", role: "admin", audit: async () => {} },
@@ -188,12 +187,11 @@ test("saving through a settings route writes only its section row", async () => 
 
 test("a section heading in another case converts to its section row", async () => {
   const db = await database();
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => "[GitHub_Access]\nagent_read = false\n", 1);
+  await updateSetting(db, CONFIG_SETTINGS_KEY, () => "[Queue]\nstart_timeout_hours = 12\n", 1);
   await convert(db);
   const stored = await rows(db);
-  expect(JSON.parse(stored["settings.github_access"]!.value)).toEqual({ agent_read: false });
+  expect(JSON.parse(stored["settings.queue"]!.value)).toEqual({ start_timeout_hours: 12 });
   expect(stored[CONFIG_SETTINGS_KEY]).toBeUndefined();
-  expect(loadSettings(await open(db)).githubAccess).toEqual({ agentRead: false });
 });
 
 test("a TOML syntax error stops the conversion with its line and stays in place", async () => {

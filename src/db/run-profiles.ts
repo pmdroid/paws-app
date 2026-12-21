@@ -78,36 +78,6 @@ export function* getRunProfileSteps(q: Q, runId: string): Steps<unknown | null> 
   return row?.snapshot ?? null;
 }
 
-export function* saveAdmissionLabelsSteps(
-  q: Q,
-  itemId: string,
-  version: number,
-  labels: object | undefined,
-) {
-  const { admissionLabel } = q.t;
-  const values = { version, labels: labels ?? null };
-  yield* q.exec(
-    q.orm
-      .insert(admissionLabel)
-      .values({ itemId, ...values })
-      .onConflictDoUpdate({ target: admissionLabel.itemId, set: values }),
-  );
-}
-
-export function* getAdmissionLabelsSteps(
-  q: Q,
-  itemId: string,
-): Steps<{ version: number; labels: unknown } | null> {
-  const { admissionLabel } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ version: admissionLabel.version, labels: admissionLabel.labels })
-      .from(admissionLabel)
-      .where(eq(admissionLabel.itemId, itemId)),
-  );
-  return row ?? null;
-}
-
 export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean | null> {
   const { workItem, runProfile } = q.t;
   const row = yield* q.one(

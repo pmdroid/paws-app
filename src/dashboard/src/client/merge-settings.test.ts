@@ -65,31 +65,11 @@ describe("Settings → Merging", () => {
     expect(html).toContain("“Require branches to be up to date” rule off");
   });
 
-  test("offers the GitHub merge queue only when a repository has one", () => {
-    const render = (view: Partial<MergeSettingsView>) =>
-      renderMergeSettings({ data: { ...data(), ...view }, busy: null, error: null, saved: false });
-    const without = render({ githubQueue: { repositories: [] } });
-    expect(without).not.toContain('value="github-queue"');
-    expect(render({ githubQueue: null, githubQueueError: "Paws could not check." })).toContain(
-      "Paws could not check.",
-    );
-    expect(render({})).not.toContain('value="github-queue"');
-    const offered = render({ githubQueue: { repositories: ["acme/platform"] } });
-    expect(offered).toContain(
-      '<option value="github-queue" >Add to the GitHub merge queue</option>',
-    );
-    // A level that already uses it keeps it, and says the repositories fall back.
-    const kept = render({
-      default: { order: "github-queue", mainMoved: "ci" },
-      githubQueue: { repositories: [] },
-    });
-    expect(kept).toContain('<option value="github-queue" selected>');
-    expect(kept).toContain("No configured repository has a GitHub merge queue");
-    const help = render({
-      default: { order: "github-queue", mainMoved: "ci" },
-      githubQueue: { repositories: ["acme/platform"] },
-    });
-    expect(help).toContain("GitHub&#x27;s merge queue on acme/platform.");
+  test("offers two merge orders and says a GitHub merge queue is always used", () => {
+    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
+    expect(html.match(/<option value="(queue|ci-green)"/g)).toHaveLength(2);
+    expect(html).not.toContain('value="github-queue"');
+    expect(html).toContain("A base branch with a GitHub merge queue always merges through it.");
   });
 
   test("says where GitHub's up-to-date rule makes overlap-only updates fall back", () => {
@@ -128,7 +108,7 @@ describe("Settings → Merging", () => {
     ).not.toContain("High-risk approval");
   });
 
-  test("saves project lanes but no retired rules, with the CSRF token", async () => {
+  test("saves no retired project lanes or rules, with the CSRF token", async () => {
     let sent: { url: string; init: RequestInit } | null = null;
     const fake = (async (url: URL, init: RequestInit) => {
       sent = { url: String(url), init };
@@ -136,18 +116,15 @@ describe("Settings → Merging", () => {
     }) as unknown as typeof fetch;
     const old = {
       ...data(),
-      projects: { "p-paws": { lane: "repository" as const } },
+      projects: { "p-paws": { lane: "repository" } },
       rules: [{ label: "Bug" }],
-    };
+    } as MergeSettingsView;
     const body = mergeSettingsBody(old);
     expect(await mergeSettingsRequest("http://127.0.0.1:8787", "PUT", body, "csrf", fake)).toEqual(
       body,
     );
     expect(sent!.url).toBe("http://127.0.0.1:8787/api/settings/merging");
-    expect(JSON.parse(String(sent!.init.body))).toEqual({
-      default: data().default,
-      projects: old.projects,
-    });
+    expect(JSON.parse(String(sent!.init.body))).toEqual({ default: data().default });
     expect((sent!.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
   });
 
@@ -155,7 +132,7 @@ describe("Settings → Merging", () => {
     const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain(
-      '<p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository\'s <span class="mono">.agents/paws.yaml</span>.</p>',
+      '<p class="ds-hint" id="merge-repository-settings">Repository merge settings, including how long Paws collects pull request comments, live in <span class="mono">merge:</span> in each repository\'s <span class="mono">.agents/paws.yaml</span>.</p>',
     );
     for (const gone of [
       "High-risk paths",
@@ -195,32 +172,18 @@ describe("Settings → Merging", () => {
     expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 
-  test("Pull request comments: the wait is editable and saved; an engine without it leaves it out", () => {
-    const view = { ...data(), commentWait: { quietSeconds: 90, maxWaitSeconds: 600 } };
-    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain("<h3>Pull request comments</h3>");
-    expect(html).toContain('name="comment-quiet" type="number"');
-    expect(html).toContain('value="90"');
-    expect(html).toContain('name="comment-max" type="number"');
-    expect(html).toContain('value="600"');
-    expect(mergeSettingsBody(view).commentWait).toEqual({ quietSeconds: 90, maxWaitSeconds: 600 });
-
-    const without = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(without).not.toContain("Pull request comments");
+  test("Pull request comments: the wait lives in paws.yaml and the page has no fields for it", () => {
+    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
+    expect(html).not.toContain("Pull request comments");
+    expect(html).not.toContain('name="comment-quiet"');
+    expect(html).toContain("how long Paws collects pull request comments");
     expect(mergeSettingsBody(data())).not.toHaveProperty("commentWait");
   });
 
-  test("Pull request checks: CI fix attempts follow Pull request comments", () => {
-    const view = {
-      ...data(),
-      ciFixAttempts: 0,
-      commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
-    };
+  test("Pull request checks: CI fix attempts show when the engine sends them", () => {
+    const view = { ...data(), ciFixAttempts: 0 };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain("<h3>Pull request checks</h3>");
-    expect(html.indexOf("<h3>Pull request comments</h3>")).toBeLessThan(
-      html.indexOf("<h3>Pull request checks</h3>"),
-    );
     expect(html).toContain("0 CI fix attempts");
     expect(
       renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
@@ -420,12 +383,12 @@ test("Linear session controls render saved choices and save only applicable minu
   );
 });
 
-test("project lane overrides round trip and render as editable controls", () => {
-  const value: MergeSettingsView = { ...data(), projects: { abc: { lane: "repository" } } };
-  expect(mergeSettingsBody(value)).toEqual(value);
+test("a stored project lane shows no control and is not sent back", () => {
+  const value = Object.assign(data(), { projects: { abc: { lane: "repository" } } });
+  expect(mergeSettingsBody(value)).not.toHaveProperty("projects");
   const html = renderMergeSettings({ data: value, busy: null, error: null, saved: false });
-  expect(html).toContain('<label for="project-lane-0">abc</label>');
-  expect(html).toContain('<option value="repository" selected>Repository lane</option>');
+  expect(html).not.toContain("project-lane-0");
+  expect(html).not.toContain("merge-add-project");
 });
 
 test("a stored conflictChecks list shows no section and is not sent back", () => {
@@ -442,13 +405,9 @@ test("a stored conflictChecks list shows no section and is not sent back", () =>
 describe("grouped by the decision they control", () => {
   const full: MergeSettingsView = {
     ...data(),
-    lanes: ["project"],
-    noProject: "own",
     parallel: 3,
     riskGate: { on: false, reason: "The risk gate is off: set PAWS_PUBLIC_URL." },
     autoApproveHighRisk: false,
-    projects: {},
-    commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     sessionDone: "settled",
     sessionQuietMinutes: 10,
     ciFixAttempts: 3,
@@ -466,8 +425,6 @@ describe("grouped by the decision they control", () => {
       ...view,
     });
   const GROUPS = [
-    ["merge-projects", "Project lanes", "No overrides"],
-    ["merge-comment-wait", "Pull request comments", "Quiet 60 s, at most 300 s"],
     ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts"],
     [
       "merge-session",
@@ -490,9 +447,7 @@ describe("grouped by the decision they control", () => {
         `<details class="ds-fold" id="${id}-group"><summary class="ds-setting"><h3${id === "merge-session" ? ' id="merge-session-title"' : ""}>${title}</h3><span class="ds-fold-value">${summary}`,
       );
     expect(html).not.toContain("Add repository");
-    expect(html).toContain(
-      '<details id="merge-add-project"><summary class="btn">Add project</summary>',
-    );
+    expect(html).not.toContain("Add project");
   });
 
   test("says what the gate does when it is on and when both reviews may let a change through", () => {

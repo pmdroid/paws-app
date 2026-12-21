@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
 import { type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
@@ -59,7 +60,7 @@ export function* itemPhaseSourcesSteps(
     q.orm
       .select({
         id: i.id,
-        identifier: i.linearIdentifier,
+        identifier: itemKeySql(i),
         state: i.state,
         version: i.version,
         currentRunId: i.currentRunId,

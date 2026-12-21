@@ -31,7 +31,7 @@ const reportSchema = z.object({
 });
 
 export function readRulecheckReport(pawsHome: string, record: WorkItemRecord) {
-  const name = record.linearIdentifier;
+  const name = record.key;
   const taskId =
     record.taskKey && !record.taskKey.startsWith("initial:")
       ? `${name.slice(0, 54)}-${record.id}`

@@ -39,8 +39,7 @@ function target(number: number) {
   const id = `LOAD-${number}`;
   const branch = worktreeBranch({
     id,
-    linearIdentifier: id,
-    linearIssueId: id,
+    key: id,
     taskKey: null,
     continuesBranch: null,
   });
@@ -242,7 +241,7 @@ async function runStep(
 ) {
   const calls = callCounts();
   const comments: PullCommentFilter = {
-    commentWait() {
+    async commentWait() {
       calls.commentWait++;
       return DEFAULT_PULL_FEEDBACK_WAIT;
     },

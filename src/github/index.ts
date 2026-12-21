@@ -39,7 +39,6 @@ export {
   hasMergeQueue,
   leaveGitHubMergeQueue,
   readMergeQueueEntry,
-  repositoriesWithMergeQueue,
 } from "./merge-queue";
 export type {
   EnqueueResult,
@@ -191,6 +190,7 @@ export {
   GitHubNetworkError,
   NothingToPublishError,
   ClosedPullAtHeadError,
+  ForeignPullError,
   MergedPullAtHeadError,
   PullRequestWithheldError,
   SquashServerError,
@@ -236,6 +236,7 @@ export {
   type BranchArrival,
   readBranchTip,
   readBranchWork,
+  readOpenPullOnBranch,
   readRef,
   readCommit,
   githubSourceRepository,

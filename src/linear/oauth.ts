@@ -27,7 +27,7 @@ export type LinearEnv = {
   clientSecret: string | null;
   accessToken: string | null;
   refreshToken: string | null;
-  /** `linear.webhooks`. Off unless `LINEAR_WEBHOOKS` is `1` or `true`. */
+  /** `linear.webhooks`. Off unless `PAWS_WEBHOOKS` is `1` or `true`. */
   webhooks: boolean;
   /** Team id or key. `LINEAR_TEAM_ID`, then `LINEAR_TEAM`. */
   teamId: string | null;
@@ -55,7 +55,7 @@ export type FetchLike = (input: string | URL | Request, init?: RequestInit) => P
 /**
  * Linear OAuth app settings this process expects:
  * actor=app, scopes read + write + app:assignable + app:mentionable.
- * Intake is polling. Webhooks are optional (`LINEAR_WEBHOOKS=true`).
+ * Intake is polling. Webhooks are optional (`PAWS_WEBHOOKS=true`).
  */
 
 /** Doctor (QM-20) skips webhook and public URL checks while this is false. */
@@ -90,7 +90,7 @@ export function readLinearEnv(source: EnvSource): LinearEnv {
     clientSecret: optional(source, "LINEAR_CLIENT_SECRET"),
     accessToken: optional(source, "LINEAR_ACCESS_TOKEN"),
     refreshToken: optional(source, "LINEAR_REFRESH_TOKEN"),
-    webhooks: flag(source, "LINEAR_WEBHOOKS"),
+    webhooks: flag(source, "PAWS_WEBHOOKS"),
     teamId: optional(source, "LINEAR_TEAM_ID") ?? optional(source, "LINEAR_TEAM"),
     appUserId: optional(source, "LINEAR_APP_USER_ID"),
   };

@@ -8,6 +8,7 @@ import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createDebugSettings } from "./debug-settings";
+import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
@@ -19,7 +20,6 @@ import { settingsPageShown } from "./settings-loads";
 import { SETTINGS_PAGES, renderSettingsPage } from "./settings-pages";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
-import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
@@ -51,17 +51,8 @@ const RESPONSES: Record<string, unknown> = {
   "/api/workspaces/github-app": { configured: true },
   "/api/settings/merging": {
     default: { order: "queue", mainMoved: "overlap" },
-    lanes: ["project"],
-    noProject: "own",
     parallel: 3,
   },
-  "/api/settings/splits": {
-    enabled: true,
-    maxSubIssues: 3,
-    approvalsBeforeAuto: 2,
-    approvedSplits: 1,
-  },
-  "/api/settings/planning": { enabled: false },
   "/api/settings/storage": {
     kind: "local",
     source: "settings",
@@ -73,7 +64,6 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
-  "/api/settings/alerts": { muted: [], kinds: [] },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
@@ -101,7 +91,6 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "hook-settings": createHookSettings,
   "agent-account-settings": createAgentAccountSettings,
   "queue-settings": () => createQueueSettings(),
-  "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
@@ -112,6 +101,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "issue-vm-settings": createIssueVmSettings,
   "closeout-settings": createCloseoutSettings,
   "runner-vm-keys": createRunnerVmKeys,
+  "issue-sources": createIssueSources,
   "doctor-checks": createDoctorChecks,
   "time-limit-settings": createTimeLimitSettings,
   "item-limit-settings": createItemLimitSettings,

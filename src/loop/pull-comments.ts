@@ -106,8 +106,11 @@ export type PullCommentFilter = {
   /** Bot logins and literal markers that identify status comments on owner/repo. */
   ignoredComments(repository: string): IgnoredPullComments | Promise<IgnoredPullComments>;
   repositoryPermission?(repository: string, login: string): Promise<RepositoryPermission>;
-  /** How long comments and reviews are collected before one restart; the defaults when missing. */
-  commentWait?(): PullFeedbackWait;
+  /**
+   * How long comments and reviews on `owner/repo` are collected before one restart, from its
+   * `.agents/paws.yaml`; the defaults when missing.
+   */
+  commentWait?(repository: string): Promise<PullFeedbackWait>;
 };
 
 type IgnoredPullComments = {
@@ -287,7 +290,7 @@ export async function preparePullCommentSync(
   const users = batches.flatMap(({ entries }) => entries.map((entry) => record(entry).user));
   const trust = await prepareFeedbackTrust(name, users, filter, members);
   const accept = await commentRules(name, filter, trust);
-  const wait = filter.commentWait?.();
+  const wait = await filter.commentWait?.(name);
   const receivedAt = now();
   return function* (q) {
     const current = yield* getWorkItemSteps(q, item.id);
@@ -327,7 +330,8 @@ export async function prepareCommentDelivery(
   filter: PullCommentFilter = NO_FILTER,
   options?: {
     owned(target: CommentTarget): Promise<boolean>;
-    readWait?: () => PullFeedbackWait | undefined;
+    /** The wait the caller already read for this repository, so it is read once. */
+    wait?: PullFeedbackWait;
     trust?: FeedbackTrust | null;
   },
 ): Promise<((q: Q) => Steps<CommentReceipt>) | null> {
@@ -379,7 +383,7 @@ export async function prepareCommentDelivery(
   const accept = await commentRules(name, filter, trust);
   const accepted = accept(comment, source);
   if (!accepted) return null;
-  const wait = options?.readWait ? options.readWait() : filter.commentWait?.();
+  const wait = options && "wait" in options ? options.wait : await filter.commentWait?.(name);
   return function* (q: Q): Steps<CommentReceipt> {
     const item =
       "branch" in target
