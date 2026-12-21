@@ -266,8 +266,11 @@ test("an explicit workspace-wide setup delivers selected events across projects 
       expectedProjectId: PROJECT,
     });
     expect(legacyResponse.status).toBe(200);
-    const legacy = (await legacyResponse.json()).subscription;
-    expect(legacy.projectId).toBe(PROJECT);
+    const legacy = (await f.rows()).find((row) => row.projectId === PROJECT);
+    if (!legacy) throw new Error("The project-scoped subscription was not stored.");
+    expect(await legacyResponse.json()).toMatchObject({
+      subscription: { id: legacy.id, projectId: PROJECT },
+    });
     expect((await f.manage("DELETE")).status).toBe(200);
     const token = await f.mint(undefined, null);
     expect(await f.status()).toMatchObject({ state: "issued", projectId: null });
@@ -281,11 +284,13 @@ test("an explicit workspace-wide setup delivers selected events across projects 
       expectedProjectId: null,
     });
     expect(redemption.status).toBe(200);
+    const workspace = (await f.rows()).find((row) => row.projectId === null);
+    if (!workspace) throw new Error("The workspace-wide subscription was not stored.");
     const receipt = await redemption.json();
     expect(receipt).toEqual({
       workspaceId: f.workspaceId,
       subscription: {
-        id: expect.any(String),
+        id: workspace.id,
         url: URL,
         projectId: null,
         events: EVENTS,
@@ -376,9 +381,11 @@ test("an explicit workspace-wide setup delivers selected events across projects 
     expect(sent.filter(({ id }) => id === legacy.id).map(({ project }) => project)).toEqual([
       PROJECT,
     ]);
-    expect(
-      sent.filter(({ id }) => id === receipt.subscription.id).map(({ project }) => project),
-    ).toEqual([PROJECT, secondProject, null]);
+    expect(sent.filter(({ id }) => id === workspace.id).map(({ project }) => project)).toEqual([
+      PROJECT,
+      secondProject,
+      null,
+    ]);
     expect(sent).toHaveLength(4);
   } finally {
     await f.close();
