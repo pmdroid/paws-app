@@ -5,6 +5,8 @@ import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
 import { isActionableWait } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
+import { workspaceMemberUsableWhere } from "./workspace";
+import { MAX_WORK_ITEM_PROJECT_LENGTH } from "../core";
 import type { Q, Steps } from "./db";
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -20,7 +22,7 @@ export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 export type WebhookSubscription = {
   id: string;
   url: string;
-  /** One Linear project, or null for every issue in the workspace. */
+  /** One project, or null for all work in the workspace. */
   projectId: string | null;
   events: WebhookEventType[];
   revision: number;
@@ -42,7 +44,10 @@ export type WebhookEnvelope = {
   type: WebhookEventType;
   occurred_at: string;
   workspace_id: string;
-  /** Null when the Linear issue has no project. */
+  /**
+   * The item's project: the Linear project for work from a Linear issue, or the item's own plain
+   * project field for work with no issue. Null when it has none.
+   */
   project_id: string | null;
   data: {
     /** The Paws work item, named for every event. */
@@ -54,6 +59,10 @@ export type WebhookEnvelope = {
     /** The issue the work came from. Absent for work that has no issue. */
     issue_id?: string;
     issue_key?: string;
+    /**
+     * Where the event's subject lives: the pull request on GitHub, the Linear issue, or for work
+     * with no issue the item's page in Paws (a dashboard path when queued, a full address when sent).
+     */
     url: string;
     /**
      * For `question.opened`: where the person answers or decides the wait in Paws. A dashboard
@@ -87,6 +96,11 @@ const deliveryKey = (workspace: string, subscription: string) =>
   `webhook:${workspace}:${subscription}:`;
 const identifier = /^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,9}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A plain project id as a work item keeps it: trimmed, printable and of bounded length. */
+const plainProject = (id: string) =>
+  id.length <= MAX_WORK_ITEM_PROJECT_LENGTH &&
+  id === id.trim() &&
+  [...id].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127);
 
 export function* workspaceWebhooksSteps(q: Q, workspaceId: string) {
   return decode(yield* readSettingSteps(q, key(workspaceId)));
@@ -184,15 +198,34 @@ const pull = (source: { url: string; pullNumber: number }) =>
   pullUrl.test(source.url) &&
   source.url.endsWith(`/${source.pullNumber}`);
 
+/** The work item fields that decide which workspace and project scope its events belong to. */
+export type WebhookItemScopeInput = {
+  id: string;
+  sessionKey: string | null;
+  linearIssueId: string | null;
+  projectId: string | null;
+};
+
 /**
- * The workspace a work item belongs to, through its Linear session's organization, and whether
- * that workspace has seen the item's project on the session's team. A subscription bound to a
- * project needs the mapping; a subscription with no project needs only the workspace.
+ * The workspace a work item belongs to, and whether its project counts for a subscription bound
+ * to one project. A subscription with no project needs only the workspace.
+ *
+ * Work from a Linear issue belongs to the workspace of its Linear session's organization, and its
+ * project counts when the workspace has seen it on the session's team. Work with no issue belongs
+ * to the workspace its owner, the person who started it, is a usable member of; when that is not
+ * exactly one workspace the item has none and sends nothing. Its project is its own plain field,
+ * so it counts whenever it is set.
  */
 export function* webhookItemScopeSteps(
   q: Q,
-  item: { sessionKey: string; linearIssueId: string; projectId: string | null },
+  item: WebhookItemScopeInput,
 ): Steps<{ workspaceId: string; mapped: boolean } | null> {
+  if (item.linearIssueId === null) {
+    const workspaceId = yield* ownerWorkspaceSteps(q, item.id);
+    if (workspaceId === null) return null;
+    return { workspaceId, mapped: item.projectId !== null };
+  }
+  if (item.sessionKey === null) return null;
   const { linearSession, workspace, linearProjectTeam } = q.t;
   const owner = yield* q.one(
     q.orm
@@ -223,6 +256,21 @@ export function* webhookItemScopeSteps(
       .limit(1),
   );
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
+}
+
+/** The one workspace the item's owner may use, or null when there is none or more than one. */
+function* ownerWorkspaceSteps(q: Q, itemId: string): Steps<string | null> {
+  const { workItem, workspaceMember } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ workspaceId: workspaceMember.workspaceId })
+      .from(workItem)
+      .innerJoin(workspaceMember, eq(workspaceMember.userId, workItem.ownerUserId))
+      .where(and(eq(workItem.id, itemId), workspaceMemberUsableWhere(workspaceMember)))
+      .orderBy(asc(workspaceMember.workspaceId))
+      .limit(2),
+  );
+  return rows.length === 1 ? rows[0]!.workspaceId : null;
 }
 
 /** True when a subscription's project choice covers an event from this project. */
@@ -257,6 +305,8 @@ export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string)
       // Events queued before the item fields existed name no item page.
       ...(event.data.item_url === undefined ? {} : { item_url: full(event.data.item_url) }),
       ...(event.data.answer_url === undefined ? {} : { answer_url: full(event.data.answer_url) }),
+      // Work with no issue links to its page in Paws, queued as a dashboard path.
+      url: full(event.data.url),
     },
   };
 }
@@ -265,35 +315,39 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   const item = yield* getWorkItemSteps(q, source.itemId);
   // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
-  const issueKey = item?.linearIdentifier ?? null;
-  const issueId = item?.linearIssueId ?? null;
-  // Only an item from a Linear issue has the issue this envelope names.
+  if (!item || (!ended && (item.cancelRequested || item.state === "cancelled"))) return;
+  const issueKey = item.linearIdentifier;
+  const issueId = item.linearIssueId;
+  const projectId = item.projectId || null;
+  // Work from a Linear issue names the issue as before. Work with no issue names only the item.
+  const fromLinear = issueId !== null;
   if (
-    !item?.sessionKey ||
-    issueKey === null ||
-    issueId === null ||
-    (!ended && (item.cancelRequested || item.state === "cancelled")) ||
-    !identifier.test(issueKey) ||
-    !uuid.test(issueId) ||
-    (!!item.projectId && !uuid.test(item.projectId))
+    fromLinear
+      ? !item.sessionKey ||
+        issueKey === null ||
+        !identifier.test(issueKey) ||
+        !uuid.test(issueId) ||
+        (projectId !== null && !uuid.test(projectId))
+      : projectId !== null && !plainProject(projectId)
   )
     return;
-  const projectId = item.projectId || null;
   const scope = yield* webhookItemScopeSteps(q, {
+    id: item.id,
     sessionKey: item.sessionKey,
     linearIssueId: issueId,
     projectId,
   });
   if (!scope) return;
   const { workspaceId } = scope;
+  const itemUrl = dashboardIssuePath(item.id);
   const issue = {
     item_id: item.id,
     item_key: item.key,
-    item_url: dashboardIssuePath(item.id),
-    issue_id: issueId,
-    issue_key: issueKey,
+    item_url: itemUrl,
+    ...(fromLinear ? { issue_id: issueId, issue_key: issueKey! } : {}),
   };
-  const linearUrl = `https://linear.app/issue/${issueKey}`;
+  // Where the work lives: the Linear issue, or the item's page in Paws for work with no issue.
+  const linearUrl = fromLinear ? `https://linear.app/issue/${issueKey}` : itemUrl;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {
