@@ -1,0 +1,1 @@
+ALTER TABLE "instance" ADD COLUMN "migration_count" integer;
