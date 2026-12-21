@@ -19,6 +19,7 @@ import type {
   IssueProviderEvent,
   IssueProviderInstance,
   ResolvedIssueActor,
+  SessionMirrorInboundEvent,
 } from "../plugins";
 import { createBodyReader } from "../webhook-body";
 
@@ -106,6 +107,14 @@ export type IssueIntakeOptions = {
   providers: readonly IssueProviderInstance[];
   handlers: IssueIntakeHandlers;
   authorize: IssueActorAuthorizer;
+  /**
+   * Takes what people did in mirrored sessions, from a verified delivery or a poll. It stores them
+   * before it returns; a throw makes the source deliver again.
+   */
+  sessionEvents?: (
+    instance: string,
+    events: readonly SessionMirrorInboundEvent[],
+  ) => Promise<unknown>;
   now?: () => number;
   /** Names this process's claims. */
   owner?: string;
@@ -202,6 +211,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         { status: result.reason === "bad_payload" ? 400 : 401 },
       );
     const added = await commit(instance, result.events, "webhook", result.deliveryId);
+    if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     return Response.json({ ok: true, events: result.events.length, added });
   }
@@ -216,6 +226,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       : ((await options.db.run((q) => issueProviderCursorSteps(q, instance)))?.cursor ?? null);
     const result = await entry.provider.poll(cursor);
     const added = await commit(instance, result.events, "poll", null);
+    if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     // The cursor moves only after the events it covers are stored.
     if (own) await own.write(result.cursor);
     else

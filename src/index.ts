@@ -382,6 +382,11 @@ import {
   QUESTION_ANSWER_JOB,
   runQueuedAnswer,
 } from "./questions";
+import {
+  handleSessionMessage,
+  runQueuedSessionMessage,
+  SESSION_MESSAGE_JOB,
+} from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
 import {
@@ -397,6 +402,7 @@ import {
   mainCommitRepository,
 } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
+import { createSessionMirror, sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
   createHetznerIssueVmRuntime,
@@ -2278,12 +2284,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  // What a source plugin's session mirror sends back is applied as the same act on the session page.
+  const sessionMirror = createSessionMirror({
+    db: store,
+    providers: options?.issueProviders ?? [],
+    works: roleRunsJobs(runtime.role),
+    acts: sessionPageActs({
+      db: store,
+      send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
+      submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
+      stop: () => executionControls?.stopAs ?? null,
+    }),
+  });
   const issueIntake =
     (options?.issueProviders?.length ?? 0) > 0 || (options?.issueSources?.length ?? 0) > 0
       ? createIssueIntake({
           db: store,
           providers: options?.issueProviders ?? [],
           authorize: authorizeWorkspaceMemberByEmail(store),
+          sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
           handlers: {
             start:
               options?.issueStart ??
@@ -2565,6 +2584,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }),
       sessionTimeline: (request, principal, sessionIds) =>
         handleSessionTimeline(request, { store, principal, sessionIds }),
+      sessionMessages: (request, principal, sessionIds) =>
+        handleSessionMessage(request, {
+          store,
+          principal,
+          sessionIds,
+          send: async (input) => (orchestrator ? orchestrator.sendFromPaws(input) : "rejected"),
+          queue: !roleRunsJobs(runtime.role),
+        }),
       questionAnswers: (request, principal, sessionIds) =>
         handleQuestionAnswer(request, {
           store,
@@ -2631,6 +2658,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startedServer = [
     { name: "issue sources", stop: async () => issueSources?.stop() },
     { name: "issue intake", stop: async () => issueIntake?.stop() },
+    { name: "session mirror", stop: () => sessionMirror.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },
@@ -2639,6 +2667,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (issueSources)
     await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
   issueIntake?.start();
+  void sessionMirror
+    .start()
+    .catch((error: unknown) => journalCaught(error, "sessionMirror.start", null));
   void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
     journalCaught(error, "storage-cleanup.sweep", null),
   );
@@ -3291,6 +3322,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(QUESTION_ANSWER_JOB, async (job) => {
         await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
+      });
+      created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
+        await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
       });
       if (workspace && linear?.tracker && linear.issueLifecycle) {
         reconciler = createItemReconciler({

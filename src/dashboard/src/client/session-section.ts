@@ -1,5 +1,6 @@
 import type { StatusSessionTimeline } from "../contract";
 import { esc, plainTask } from "./format";
+import { sessionMessageForm } from "./session-message";
 
 /** The Session section shows at most this many entries, newest last. */
 export const SESSION_SECTION_LIMIT = 30;
@@ -68,7 +69,10 @@ export function sessionSection(session: StatusSessionTimeline | undefined): stri
     })),
   ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
   const note = mirrorNote(session);
-  if (!entries.length && !note) return "";
+  const form = session.messageItemId
+    ? sessionMessageForm(session.messageItemId, session.startFresh === true)
+    : "";
+  if (!entries.length && !note && !form) return "";
   const shown = entries.slice(-SESSION_SECTION_LIMIT);
   const hidden = entries.length - shown.length;
   return `<section class="issue-line-section" aria-labelledby="issue-session-heading" data-issue-session>
@@ -76,5 +80,6 @@ export function sessionSection(session: StatusSessionTimeline | undefined): stri
     ${note ? `<p class="issue-meta" data-session-mirror-note>${esc(note)}</p>` : ""}
     ${hidden > 0 ? `<p class="issue-meta">Showing the latest ${shown.length} of ${entries.length} entries.</p>` : ""}
     ${shown.length ? `<ul role="list">${shown.map((item) => item.html).join("")}</ul>` : `<p class="issue-meta">Nothing has been posted to this session yet.</p>`}
+    ${form}
   </section>`;
 }

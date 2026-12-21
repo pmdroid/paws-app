@@ -39,6 +39,11 @@ export {
   type IssueWebhookRequest,
   type IssueWebhookResult,
   type ResolvedIssueActor,
+  type SessionMirror,
+  type SessionMirrorEvent,
+  type SessionMirrorEventKind,
+  type SessionMirrorInboundEvent,
+  type SessionMirrorPlanStep,
 } from "./api";
 
 const metadata = z.object({
@@ -118,6 +123,7 @@ export {
   FAKE_DELIVERY_HEADER,
   FAKE_SIGNATURE_HEADER,
   type FakeIssueProvider,
+  type FakeSessionMirror,
 } from "./fake-issue-provider";
 export {
   createFakeIssueSource,
@@ -125,6 +131,12 @@ export {
   type FakeIssueSource,
   type FakeIssueSourceGrant,
 } from "./fake-issue-source";
+export {
+  runSessionMirrorContract,
+  sessionMirrorContractEvents,
+  sessionMirrorInboundProblem,
+  type SessionMirrorContractFixture,
+} from "./session-mirror-contract";
 export {
   runIssueProviderContract,
   type IssueProviderContractCheck,

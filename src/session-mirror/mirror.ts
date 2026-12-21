@@ -1,0 +1,461 @@
+import {
+  activeWorkspaceMemberByEmailSteps,
+  claimNextSessionMirrorEventSteps,
+  claimNextSessionMirrorInboundSteps,
+  commitSessionMirrorInboundSteps,
+  issueStartInstanceSteps,
+  mirroredSessionItemSteps,
+  onSessionMirrorEvent,
+  retrySessionMirrorEventSteps,
+  retrySessionMirrorInboundSteps,
+  settleSessionMirrorEventSteps,
+  settleSessionMirrorInboundSteps,
+  syncSessionMirrorProvidersSteps,
+  type Db,
+  type SessionMirrorEventRecord,
+  type SessionMirrorInboundOutcome,
+  type SessionMirrorInboundRecord,
+} from "../db";
+import { journal, journalCaught } from "../journal";
+import {
+  sessionMirrorInboundProblem,
+  type IssueProviderInstance,
+  type ResolvedIssueActor,
+  type SessionMirrorEvent,
+  type SessionMirrorInboundEvent,
+  type SessionMirrorPlanStep,
+} from "../plugins";
+
+/** A failing delivery to a mirror is tried this many times before Paws moves on. */
+export const MAX_MIRROR_DELIVERY_ATTEMPTS = 10;
+
+/** A failing act from a mirror is tried this many times before Paws stops. */
+export const MAX_MIRROR_ACT_ATTEMPTS = 5;
+
+/** The longest message or answer a mirror can send, as on the Paws session page. */
+export const MAX_MIRROR_BODY = 10_000;
+
+const CLAIM_LEASE_MS = 2 * 60_000;
+const RETRY_BASE_MS = 5_000;
+const RETRY_CAP_MS = 10 * 60_000;
+const DEFAULT_DELIVERY_TIMEOUT_MS = 30_000;
+const DEFAULT_POLL_MS = 5_000;
+
+/** The workspace member a mirror's actor is. */
+export type SessionMirrorPerson = { workspaceId: string; userId: string };
+
+export type SessionMirrorActOutcome =
+  | { outcome: "applied" }
+  | { outcome: "refused"; reason: string };
+
+type Act = { itemId: string; person: SessionMirrorPerson; at: number };
+
+/**
+ * What a person can do to a session from the outside system. Each does what the same act on the
+ * Paws session page does, with the same checks. A throw is retried.
+ */
+export type SessionMirrorActs = {
+  /** `key` is stable for the message, so a replay sends it once. */
+  message(input: Act & { body: string; key: string }): Promise<SessionMirrorActOutcome>;
+  answer(input: Act & { questionId: string; body: string }): Promise<SessionMirrorActOutcome>;
+  stop(input: Act): Promise<SessionMirrorActOutcome>;
+};
+
+export type SessionMirrorOptions = {
+  db: Db;
+  /** The installed issue providers. Only those with a `sessionMirror` take part. */
+  providers: readonly IssueProviderInstance[];
+  acts: SessionMirrorActs;
+  /**
+   * Whether this process delivers session events and applies what comes back. A process that only
+   * serves web requests stores what a mirror sends and leaves the rest to a worker.
+   */
+  works?: boolean;
+  /** Maps a person the provider knows to a workspace member. Invited people only by default. */
+  authorize?: (actor: ResolvedIssueActor) => Promise<SessionMirrorPerson | null>;
+  now?: () => number;
+  /** Names this process's claims. */
+  owner?: string;
+  /** How long one call to a mirror may take. */
+  deliveryTimeoutMs?: number;
+  /** How often a worker looks for events another process stored and retries that are due. */
+  pollMs?: number;
+};
+
+export type SessionMirrorService = ReturnType<typeof createSessionMirror>;
+
+function eventOf(record: SessionMirrorEventRecord): SessionMirrorEvent {
+  const payload = record.payload;
+  const text = (key: string): string => {
+    const value = payload[key];
+    return typeof value === "string" ? value : "";
+  };
+  const base = {
+    eventId: record.eventId,
+    sessionId: record.sessionId,
+    itemId: record.itemId,
+    issue: { externalId: record.issueExternalId, key: record.issueKey },
+    sequence: record.id,
+    occurredAtMs: record.occurredAt,
+  };
+  switch (record.kind) {
+    case "session_started":
+      return { ...base, kind: record.kind };
+    case "thought":
+    case "action":
+    case "response":
+    case "error":
+    case "summary":
+      return { ...base, kind: record.kind, body: text("body") };
+    case "plan":
+      return {
+        ...base,
+        kind: record.kind,
+        steps: Array.isArray(payload["steps"]) ? (payload["steps"] as SessionMirrorPlanStep[]) : [],
+      };
+    case "question_opened": {
+      const options = Array.isArray(payload["options"]) ? payload["options"] : [];
+      return {
+        ...base,
+        kind: record.kind,
+        questionId: text("questionId"),
+        body: text("body"),
+        options: options.flatMap((option: unknown) => {
+          if (typeof option === "string") return [{ value: option, label: option }];
+          const { value, label } = (option ?? {}) as { value?: unknown; label?: unknown };
+          return typeof value === "string"
+            ? [{ value, label: typeof label === "string" ? label : value }]
+            : [];
+        }),
+        answerable: payload["answerable"] === true,
+      };
+    }
+    case "question_answered":
+      return { ...base, kind: record.kind, questionId: text("questionId"), answer: text("answer") };
+    case "waiting_on_person":
+      return { ...base, kind: record.kind, reason: text("reason") };
+    case "session_ended":
+      return {
+        ...base,
+        kind: record.kind,
+        outcome: text("outcome") as "completed" | "merged" | "cancelled" | "failed",
+      };
+  }
+}
+
+function retryAt(now: number, attempts: number): number {
+  return now + Math.min(RETRY_BASE_MS * 2 ** attempts, RETRY_CAP_MS);
+}
+
+/** Runs `drain` until nothing is left; a wake during a pass makes one more pass. */
+function drainer(label: string, drain: () => Promise<void>, stopped: () => boolean) {
+  let running: Promise<void> | null = null;
+  let again = false;
+  return {
+    wake(): Promise<void> {
+      if (running) {
+        again = true;
+        return running;
+      }
+      running = (async () => {
+        for (;;) {
+          again = false;
+          await drain().catch((error: unknown) => journalCaught(error, label, null));
+          if (!again || stopped()) break;
+        }
+      })().finally(() => {
+        running = null;
+      });
+      return running;
+    },
+    idle: async () => {
+      await running;
+    },
+  };
+}
+
+/**
+ * The session mirror of issue provider plugins. Outward, a worker hands each stored session event
+ * to the mirror of the work's source, one session at a time and in order, away from the work: a
+ * mirror that fails is retried and then passed over, and the work never waits for it. Inward, it
+ * stores the verified events a mirror sends back and applies each as the same act on the Paws
+ * session page. The Paws session stays the record, and Paws stores no outside session id.
+ */
+export function createSessionMirror(options: SessionMirrorOptions) {
+  const now = options.now ?? Date.now;
+  const db = options.db;
+  const owner = options.owner ?? `session-mirror:${crypto.randomUUID()}`;
+  const works = options.works ?? true;
+  const timeoutMs = options.deliveryTimeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS;
+  const instances = new Map<string, IssueProviderInstance>();
+  for (const entry of options.providers)
+    if (entry.sessionMirror !== undefined) instances.set(entry.instance, entry);
+  const providerNames = [...new Set([...instances.values()].map((entry) => entry.definition.name))];
+  const authorize =
+    options.authorize ??
+    (async (actor: ResolvedIssueActor) => {
+      const email = actor.email?.trim() ?? "";
+      if (email === "") return null;
+      const member = await db.run((q) => activeWorkspaceMemberByEmailSteps(q, email));
+      return member === null ? null : { workspaceId: member.workspaceId, userId: member.userId };
+    });
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribe: (() => void) | null = null;
+
+  /** The installed instance behind a work item's source. */
+  async function instanceFor(
+    record: Pick<SessionMirrorEventRecord, "provider" | "issueExternalId">,
+  ): Promise<IssueProviderInstance | null> {
+    const candidates = [...instances.values()].filter(
+      (entry) => entry.definition.name === record.provider,
+    );
+    if (candidates.length <= 1) return candidates[0] ?? null;
+    // Two installations of one plugin: the one that asked for the work mirrors it.
+    const instance = await db.run((q) =>
+      issueStartInstanceSteps(q, {
+        externalId: record.issueExternalId,
+        instances: candidates.map((entry) => entry.instance),
+      }),
+    );
+    return candidates.find((entry) => entry.instance === instance) ?? null;
+  }
+
+  async function deliverOne(record: SessionMirrorEventRecord): Promise<void> {
+    const entry = await instanceFor(record);
+    if (entry?.sessionMirror === undefined) {
+      await db.transaction((q) =>
+        settleSessionMirrorEventSteps(q, record.id, {
+          owner,
+          outcome: "skipped",
+          now: now(),
+          error: "No installed plugin mirrors this session.",
+        }),
+      );
+      return;
+    }
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const abort = new AbortController();
+    try {
+      await Promise.race([
+        entry.sessionMirror.deliver(eventOf(record), { signal: abort.signal }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            abort.abort();
+            reject(new Error(`The mirror took longer than ${timeoutMs} ms.`));
+          }, timeoutMs);
+        }),
+      ]);
+      await db.transaction((q) =>
+        settleSessionMirrorEventSteps(q, record.id, { owner, outcome: "delivered", now: now() }),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const result = await db.transaction((q) =>
+        retrySessionMirrorEventSteps(q, record.id, {
+          owner,
+          error: message,
+          nextAttemptAt: retryAt(now(), record.attempts),
+          maxAttempts: MAX_MIRROR_DELIVERY_ATTEMPTS,
+          now: now(),
+        }),
+      );
+      if (result === "failed")
+        journal(
+          `session mirror stopped trying ${record.kind} ${record.eventId} for ${entry.instance}: ${message}`,
+        );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  const outbound = drainer(
+    "sessionMirror.deliver",
+    async () => {
+      for (;;) {
+        const record = await db.transaction((q) =>
+          claimNextSessionMirrorEventSteps(q, {
+            owner,
+            now: now(),
+            leaseMs: CLAIM_LEASE_MS,
+            providers: providerNames,
+          }),
+        );
+        if (record === null || stopped) return;
+        await deliverOne(record);
+      }
+    },
+    () => stopped,
+  );
+
+  async function apply(
+    entry: IssueProviderInstance,
+    record: SessionMirrorInboundRecord,
+  ): Promise<SessionMirrorActOutcome> {
+    const itemId = await db.run((q) =>
+      mirroredSessionItemSteps(q, {
+        sessionId: record.sessionId,
+        provider: entry.definition.name,
+      }),
+    );
+    if (itemId === null)
+      return { outcome: "refused", reason: "the session isn't one of this source's" };
+    const body = record.body ?? "";
+    if (body.length > MAX_MIRROR_BODY)
+      return { outcome: "refused", reason: "the text is too long" };
+    const actor = await entry.provider.resolveActor({ id: record.actorId });
+    if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
+    const person = await authorize(actor);
+    if (person === null)
+      return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
+    const act = { itemId, person, at: record.occurredAtMs };
+    if (record.kind === "stop") return await options.acts.stop(act);
+    if (record.kind === "answer")
+      return record.questionId === null
+        ? { outcome: "refused", reason: "the answer names no question" }
+        : await options.acts.answer({ ...act, questionId: record.questionId, body });
+    return await options.acts.message({
+      ...act,
+      body,
+      key: `${itemId}:${person.userId}:mirror:${record.dedupeKey}`,
+    });
+  }
+
+  async function handleOne(record: SessionMirrorInboundRecord): Promise<void> {
+    const settle = (outcome: SessionMirrorInboundOutcome, error?: string) =>
+      db.transaction((q) =>
+        settleSessionMirrorInboundSteps(q, record.dedupeKey, {
+          owner,
+          outcome,
+          now: now(),
+          ...(error === undefined ? {} : { error }),
+        }),
+      );
+    const entry = instances.get(record.instance);
+    if (entry === undefined) {
+      await settle("refused", "no session mirror is installed under this instance");
+      return;
+    }
+    try {
+      const result = await apply(entry, record);
+      if (result.outcome === "refused") {
+        journal(`session mirror refused ${record.kind} ${record.dedupeKey}: ${result.reason}`);
+        await settle("refused", result.reason);
+      } else await settle("applied");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      journalCaught(error, "sessionMirror.apply", null);
+      const result = await db.transaction((q) =>
+        retrySessionMirrorInboundSteps(q, record.dedupeKey, {
+          owner,
+          error: message,
+          nextAttemptAt: retryAt(now(), record.attempts),
+          maxAttempts: MAX_MIRROR_ACT_ATTEMPTS,
+          now: now(),
+        }),
+      );
+      if (result === "failed")
+        journal(`session mirror stopped trying ${record.kind} ${record.dedupeKey}: ${message}`);
+    }
+  }
+
+  const inbound = drainer(
+    "sessionMirror.apply",
+    async () => {
+      for (;;) {
+        const record = await db.transaction((q) =>
+          claimNextSessionMirrorInboundSteps(q, { owner, now: now(), leaseMs: CLAIM_LEASE_MS }),
+        );
+        if (record === null || stopped) return;
+        await handleOne(record);
+      }
+    },
+    () => stopped,
+  );
+
+  /**
+   * Store the verified events a mirror sent back. An event another instance speaks for, a
+   * malformed one and one already stored add nothing. Returns how many were new.
+   */
+  async function receive(
+    instance: string,
+    events: readonly SessionMirrorInboundEvent[],
+  ): Promise<number> {
+    if (!instances.has(instance)) {
+      journal(`session mirror dropped ${events.length} event(s): ${instance} mirrors no sessions`);
+      return 0;
+    }
+    const own = events.filter((event) => sessionMirrorInboundProblem(event, instance) === null);
+    if (own.length < events.length)
+      journal(
+        `session mirror dropped ${events.length - own.length} malformed event(s) from ${instance}`,
+      );
+    const added = await db.transaction((q) =>
+      commitSessionMirrorInboundSteps(
+        q,
+        own.map((event) => ({
+          instance,
+          eventId: event.eventId,
+          sessionId: event.sessionId,
+          kind: event.kind,
+          actorId: event.actor.id,
+          questionId: event.kind === "answer" ? event.questionId : null,
+          body: event.kind === "stop" ? null : event.body,
+          occurredAtMs: event.occurredAtMs,
+        })),
+        now(),
+      ),
+    );
+    if (added.length > 0 && works && !stopped)
+      inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
+    return added.length;
+  }
+
+  function schedule(delayMs: number) {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      Promise.all([outbound.wake(), inbound.wake()])
+        .catch((error: unknown) => journalCaught(error, "sessionMirror.poll", null))
+        .finally(() => schedule(delayMs));
+    }, delayMs);
+    timer.unref?.();
+  }
+
+  /** List this process's mirroring plugins, so session events are stored for their work. */
+  const sync = () =>
+    db.transaction((q) => syncSessionMirrorProvidersSteps(q, providerNames, now()));
+
+  return {
+    /** The instance names that mirror sessions. */
+    instances: () => [...instances.keys()],
+    sync,
+    receive,
+    /** Deliver every session event that is due. */
+    deliver: () => outbound.wake(),
+    /** Apply every stored event from a mirror that is due. */
+    apply: () => inbound.wake(),
+    async start() {
+      stopped = false;
+      await sync();
+      if (!works || instances.size === 0) return;
+      unsubscribe = onSessionMirrorEvent(() => {
+        outbound
+          .wake()
+          .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+      });
+      schedule(options.pollMs ?? DEFAULT_POLL_MS);
+      outbound
+        .wake()
+        .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+      inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
+    },
+    async stop() {
+      stopped = true;
+      unsubscribe?.();
+      unsubscribe = null;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      await Promise.all([outbound.idle(), inbound.idle()]);
+    },
+  };
+}

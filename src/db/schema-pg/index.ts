@@ -41,3 +41,4 @@ export * from "./issue-providers";
 export * from "./issue-sources";
 export * from "./work-start";
 export * from "./session-activity";
+export * from "./session-mirror";

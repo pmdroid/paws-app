@@ -119,6 +119,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runtimes`                                           | Runtime definitions and parsing                                       |
 | `src/scheduler`                                          | Job scheduling and admission                                          |
 | `src/server`                                             | HTTP server, route composition and GitHub connection flows            |
+| `src/session-mirror`                                     | Source plugin session mirror: event delivery and acts sent back       |
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
