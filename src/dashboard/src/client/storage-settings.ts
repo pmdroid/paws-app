@@ -1,7 +1,10 @@
 import { readCsrfToken } from "./csrf";
 import { envNote, envVariable, type FieldSources } from "./env-source";
 import { esc } from "./format";
+import { settingsNumber, settingsStatus } from "./settings-markup";
+import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type Storage = {
   kind: "local" | "s3";
@@ -17,76 +20,173 @@ type Storage = {
   restartRequired?: boolean;
 };
 
-const fields = [
-  ["bucket", "Bucket"],
-  ["endpoint", "Endpoint"],
-  ["region", "Region"],
-  ["accessKeyId", "Access key ID"],
-  ["secretAccessKey", "Secret access key"],
-  ["sessionToken", "Session token (optional)"],
-] as const;
+const PLAIN = ["bucket", "endpoint", "region", "accessKeyId"] as const;
+const SECRET = ["secretAccessKey", "sessionToken"] as const;
+const FIELDS = [...PLAIN, ...SECRET];
+const CREDENTIALS = ["accessKeyId", ...SECRET] as const;
+type Field = (typeof FIELDS)[number];
+
+const LABELS: Record<Field, string> = {
+  bucket: "Bucket",
+  endpoint: "Endpoint",
+  region: "Region",
+  accessKeyId: "Access key ID",
+  secretAccessKey: "Secret access key",
+  sessionToken: "Session token (optional)",
+};
+const SECRET_NEEDED = "Enter the secret access key again to use a new endpoint or bucket.";
+
+const isSecret = (key: Field) => (SECRET as readonly string[]).includes(key);
+
+/** Enough of an access key ID to tell two apart. */
+function shortKey(id: string): string {
+  return id.length > 8 ? `${id.slice(0, 4)}…${id.slice(-2)}` : id;
+}
 
 export function createStorageSettings() {
   let root: HTMLElement;
   let engine: string | null;
   let data: Storage | null = null;
   let draft: Record<string, string> = {};
-  let busy = false;
-  let message = "";
-  let error = false;
+  let busy: string | null = null;
+  let replacing = false;
+  let loadError: string | null = null;
+  let saveError: string | null = null;
+  let saved: string | null = null;
+  let check: { ok: boolean; text: string } | null = null;
   let generation = 0;
   let restart = false;
-  const paint = () => {
-    const locked = fields.some(([key]) => envVariable(data?.sources, key));
-    const field = (key: string, label: string, secret = false) => {
-      const saved = key === "secretAccessKey" ? data?.hasSecretAccessKey : data?.hasSessionToken;
-      const variable = envVariable(data?.sources, key);
-      return `<div class="settings-field"><label for="storage-${key}">${label}</label><input id="storage-${key}" name="${key}" type="${secret ? "password" : "text"}" value="${esc(draft[key] ?? "")}" autocomplete="${secret ? "new-password" : "off"}"${variable ? " readonly" : `${secret && saved ? ' placeholder="Saved, enter a new one to replace it"' : ""}${!secret && key !== "sessionToken" ? " required" : ""}`}>${variable ? envNote(variable) : ""}${key === "endpoint" ? `<p class="ds-hint">Paws uses path-style addressing: endpoint/bucket/object. Use https, or http on localhost or your tailnet.</p>` : ""}</div>`;
-    };
+
+  const variable = (key: Field) => envVariable(data?.sources, key);
+  const input = (key: Field, attributes = "") => {
+    const held = variable(key);
+    const stored = key === "secretAccessKey" ? data?.hasSecretAccessKey : data?.hasSessionToken;
+    const state = held
+      ? " readonly"
+      : isSecret(key)
+        ? stored
+          ? ' placeholder="Saved, enter a new one to replace it"'
+          : ""
+        : " required";
+    return `<input id="storage-${key}" name="${key}" type="${isSecret(key) ? "password" : "text"}" value="${esc(draft[key] ?? "")}" autocomplete="${isSecret(key) ? "new-password" : "off"}"${state}${attributes}>${held ? envNote(held) : ""}`;
+  };
+
+  const credentials = () => {
+    const complete = Boolean(data?.accessKeyId && data.hasSecretAccessKey);
+    const open = replacing || !complete;
+    const held = new Set(CREDENTIALS.map(variable).filter((name) => name !== null));
+    const summary = complete
+      ? `${settingsStatus("ok", `Access key ${shortKey(data!.accessKeyId!)} · secret set${data!.hasSessionToken ? " · session token set" : ""}`)}${open ? "" : [...held].map(envNote).join("")}`
+      : "";
+    const fields = open
+      ? CREDENTIALS.map(
+          (key) =>
+            `<div class="settings-stacked"><label for="storage-${key}">${LABELS[key]}</label>${input(key)}</div>`,
+        ).join("")
+      : "";
+    const toggle =
+      !complete || CREDENTIALS.every(variable)
+        ? ""
+        : replacing
+          ? '<button class="btn compact" type="button" data-storage="keep">Keep the saved credentials</button>'
+          : '<button class="btn compact" type="button" id="storage-replace" data-storage="replace">Replace credentials</button>';
+    const result = check
+      ? `<div role="${check.ok ? "status" : "alert"}">${settingsStatus(check.ok ? "ok" : "bad", check.text)}</div>`
+      : "";
+    return settingsRow(
+      {
+        label: "Credentials",
+        hint: "Stored encrypted. The secret is never shown again.",
+      },
+      `${summary}${fields}<div class="row">${toggle}<button class="btn compact" type="button" id="storage-check" data-storage="check">Check connection</button></div>${result}`,
+    );
+  };
+
+  const bucketRows = () =>
+    settingsRow({ label: "Bucket", controlId: "storage-bucket" }, input("bucket")) +
+    settingsRow(
+      {
+        label: "Endpoint and region",
+        controlId: "storage-endpoint",
+        hint: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or your tailnet.",
+      },
+      `${input("endpoint", ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"')}${input("region", ' aria-label="Region" placeholder="us-east-1"')}`,
+    ) +
+    credentials();
+
+  const form = () => {
+    const local = draft.kind !== "s3";
+    const locked = FIELDS.some(variable);
+    const kinds = [
+      ["local", "Local disk"],
+      ["s3", "S3-compatible bucket"],
+    ] as const;
     const days = data?.closeoutLogRetentionDays;
-    const summary = data
-      ? [
-          data.kind === "s3" ? "S3" : "Local",
-          ...(data.kind === "s3" && data.bucket ? [data.bucket] : []),
-          ...(days === undefined
-            ? []
-            : [days === 0 ? "Keep forever" : `${days} ${days === 1 ? "day" : "days"}`]),
-        ].join(" · ")
+    return `<form id="storage-settings-form"><fieldset${busy ? " disabled" : ""}><div>
+      ${settingsSection("Destination")}
+      ${settingsRow(
+        {
+          label: "Storage",
+          controlId: "storage-kind",
+          hint: "Local disk or an S3-compatible bucket.",
+        },
+        `<select id="storage-kind" name="kind" aria-describedby="storage-kind-hint"${locked ? " disabled" : ""}>${kinds.map(([value, label]) => `<option value="${value}"${draft.kind === value ? " selected" : ""}>${label}</option>`).join("")}</select>${restart ? `<div role="status">${settingsStatus("attention", "Restart Paws to apply the storage settings.")}</div>` : ""}`,
+      )}
+      ${local ? "" : bucketRows()}
+      ${
+        days === undefined
+          ? ""
+          : `${settingsSection("Retention")}${settingsRow(
+              {
+                label: "Closeout logs",
+                controlId: "storage-days",
+                hint: "Delete the Closeout logs of finished issues after this many days. 0 keeps them forever.",
+              },
+              settingsNumber({
+                id: "storage-days",
+                name: "days",
+                value: draft.days ?? "",
+                unit: "days",
+                min: 0,
+                max: 3650,
+                step: 1,
+                hint: "Default 14",
+                required: true,
+              }),
+            )}`
+      }
+    </div></fieldset></form>`;
+  };
+
+  const paintBar = () =>
+    paintSaveBar("storage", data && root.isConnected ? { busy, error: saveError, saved } : null);
+  const paint = () => {
+    const retry = engine
+      ? '<button class="btn compact" type="button" data-storage="reload">Try again</button>'
       : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Destination and log retention</h2></div><div class="col">
-      ${
-        data
-          ? `<p id="storage-summary"><b>${esc(summary)}</b></p><details id="storage-edit"><summary class="btn">Edit</summary><form id="storage-form" class="col"><fieldset class="col" ${busy ? "disabled" : ""}>
-        <div class="settings-field"><label for="storage-kind">Storage kind</label><select id="storage-kind" name="kind"${locked ? " disabled" : ""}><option value="local"${draft.kind === "local" ? " selected" : ""}>Local</option><option value="s3"${draft.kind === "s3" ? " selected" : ""}>S3</option></select></div>
-        ${draft.kind === "s3" ? fields.map(([key, label]) => field(key, label, key === "secretAccessKey" || key === "sessionToken")).join("") : ""}
-        ${days !== undefined ? `<div class="settings-field"><label for="storage-days">Delete Closeout logs of finished issues after N days</label><input id="storage-days" name="days" type="number" min="0" max="3650" step="1" required value="${esc(draft.days ?? "0")}"><small class="sub">0 = keep forever</small></div>` : ""}
-        <div class="row"><button class="btn primary" type="submit">Save storage settings</button><button class="btn" type="button" data-storage="check">Check connection</button><button class="btn" type="button" data-storage="cancel">Cancel</button></div>
-      </fieldset></form></details>`
-          : ""
-      }
-      ${message ? `<p class="settings-message${error ? " err" : ""}" role="${error ? "alert" : "status"}">${esc(message)}</p>` : ""}
-      ${restart ? '<p role="status">Restart Paws to apply the storage settings.</p>' : ""}
-      ${data || !engine ? "" : `<div class="row"><button class="btn" type="button" data-storage="reload" ${busy ? "disabled" : ""}>Reload</button></div>`}
-    </div></section>`,
+      data
+        ? form()
+        : loadError
+          ? `<div class="col items-start"><div role="alert">${settingsStatus("bad", loadError)}</div>${retry}</div>`
+          : '<p class="settings-empty" role="status">Loading storage…</p>',
+      { preserveEdits: false },
     );
+    paintBar();
   };
   const read = () => {
-    for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+    for (const field of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       "input, select",
     ))
-      draft[input.name] = input.value;
+      draft[field.name] = field.value;
   };
   const body = (retention: boolean) => ({
     kind: draft.kind,
     ...(draft.kind === "s3"
       ? Object.fromEntries(
-          fields.flatMap(([key]) =>
-            envVariable(data?.sources, key) ||
-            ((key === "secretAccessKey" || key === "sessionToken") && !draft[key])
-              ? []
-              : [[key, draft[key] ?? ""]],
+          FIELDS.flatMap((key) =>
+            variable(key) || (isSecret(key) && !draft[key]) ? [] : [[key, draft[key] ?? ""]],
           ),
         )
       : {}),
@@ -94,24 +194,41 @@ export function createStorageSettings() {
       ? { closeoutLogRetentionDays: Number(draft.days) }
       : {}),
   });
+  const clear = () => {
+    saveError = null;
+    saved = null;
+    check = null;
+  };
   const reset = () => {
     if (!data) return;
+    replacing = false;
     draft = { kind: data.kind, days: String(data.closeoutLogRetentionDays ?? 0) };
-    for (const [key] of fields)
-      draft[key] = key === "secretAccessKey" || key === "sessionToken" ? "" : (data[key] ?? "");
+    for (const key of PLAIN) draft[key] = data[key] ?? "";
+    for (const key of SECRET) draft[key] = "";
   };
+  /** Paws never sends a saved secret to another bucket or endpoint, so a move needs it again. */
+  const secretMissing = () =>
+    draft.kind === "s3" &&
+    data?.kind === "s3" &&
+    data.hasSecretAccessKey &&
+    !variable("secretAccessKey") &&
+    !draft.secretAccessKey &&
+    (draft.bucket !== data.bucket || draft.endpoint !== data.endpoint);
   const run = async (action: "reload" | "save" | "check") => {
     if (!engine || busy) return;
+    clear();
+    if (action !== "reload" && secretMissing()) {
+      replacing = true;
+      if (action === "check") check = { ok: false, text: SECRET_NEEDED };
+      else saveError = SECRET_NEEDED;
+      paint();
+      root.querySelector<HTMLElement>("#storage-secretAccessKey")?.focus();
+      return;
+    }
     const started = generation;
     const payload = action === "reload" ? undefined : body(action === "save");
-    busy = true;
-    error = false;
-    message =
-      action === "check"
-        ? "Checking connection…"
-        : action === "save"
-          ? "Saving…"
-          : "Loading storage…";
+    loadError = null;
+    busy = action === "check" ? "Checking connection…" : action === "save" ? "Saving…" : "Loading…";
     paint();
     try {
       const response = await fetch(
@@ -131,23 +248,30 @@ export function createStorageSettings() {
       const result = await response.json();
       if (started !== generation) return;
       if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status}).`);
-      if (action === "check" && result.ok !== true)
-        throw new Error(result.error ?? "Connection check failed.");
-      if (action !== "check") {
-        if (action === "save") root.querySelector("#storage-edit")?.removeAttribute("open");
+      if (action === "check") {
+        if (result.ok !== true) throw new Error(result.error ?? "Connection check failed.");
+        check = { ok: true, text: "Connection OK." };
+      } else {
         data = result as Storage;
         restart ||= !!data.restartRequired;
         reset();
+        if (action === "save") saved = "Storage settings saved.";
       }
-      message =
-        action === "check" ? "Connection OK." : action === "save" ? "Storage settings saved." : "";
     } catch (cause) {
       if (started !== generation) return;
-      error = true;
-      message = cause instanceof Error ? cause.message : "Could not load storage settings.";
+      const text = cause instanceof Error ? cause.message : "Could not load storage settings.";
+      if (action === "check") check = { ok: false, text };
+      else if (action === "save") saveError = text;
+      else loadError = text;
     }
-    busy = false;
+    busy = null;
     paint();
+  };
+  const typed = () => {
+    if (busy || (saveError === null && saved === null)) return;
+    saveError = null;
+    saved = null;
+    paintBar();
   };
   const change = (event: Event) => {
     read();
@@ -156,42 +280,58 @@ export function createStorageSettings() {
   const click = (event: Event) => {
     const action = (event.target as Element).closest<HTMLElement>("[data-storage]")?.dataset
       .storage;
-    if (action === "reload") void run("reload");
-    if (action === "cancel" && !busy) {
-      root.querySelector("#storage-edit")?.removeAttribute("open");
-      reset();
-      message = "";
+    if (!action || busy) return;
+    if (action === "reload") return void run("reload");
+    read();
+    if (action === "replace") {
+      replacing = true;
       paint();
-      root.querySelector<HTMLElement>("#storage-edit > summary")?.focus();
+      root.querySelector<HTMLElement>("#storage-accessKeyId")?.focus();
     }
-    if (action === "check") {
-      read();
-      if (root.querySelector<HTMLFormElement>("form")?.reportValidity()) void run("check");
+    if (action === "keep") {
+      replacing = false;
+      draft.accessKeyId = data?.accessKeyId ?? "";
+      for (const key of SECRET) draft[key] = "";
+      paint();
+      root.querySelector<HTMLElement>("#storage-replace")?.focus();
     }
+    if (action === "check" && root.querySelector<HTMLFormElement>("form")?.reportValidity())
+      void run("check");
   };
   const submit = (event: Event) => {
     event.preventDefault();
     read();
     void run("save");
   };
+  const discard = (event: Event) => {
+    event.preventDefault();
+    if (busy) return;
+    clear();
+    reset();
+    paint();
+  };
+  const listeners = [
+    ["input", typed],
+    ["change", change],
+    ["click", click],
+    ["submit", submit],
+    ["reset", discard],
+  ] as const;
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
-      root?.removeEventListener("change", change);
-      root?.removeEventListener("click", click);
-      root?.removeEventListener("submit", submit);
+      for (const [type, listener] of listeners) root?.removeEventListener(type, listener);
       generation++;
-      busy = false;
+      busy = null;
       data = null;
       draft = {};
+      clear();
       root = next;
       engine = nextEngine;
-      root.addEventListener("change", change);
-      root.addEventListener("click", click);
-      root.addEventListener("submit", submit);
+      for (const [type, listener] of listeners) root.addEventListener(type, listener);
       if (engine) void run("reload");
       else {
-        message = "Connect to your Paws dashboard to manage storage.";
+        loadError = "Connect to your Paws dashboard to manage storage.";
         paint();
       }
     },

@@ -2041,13 +2041,10 @@ async function verifyDashboard() {
     );
     await visit(admin, width, "storage-local", "/dashboard/workspace/storage", "Storage");
     await expect(admin.locator("#storage-kind")).toHaveValue("local");
-    await expect(admin.locator("#storage-summary")).toHaveText("Local · Keep forever");
-    await expect(admin.locator("#storage-days")).toBeHidden();
-    await admin.locator("#storage-edit > summary").click();
+    await expect(admin.locator("#storage-days")).toHaveValue("0");
     await admin.locator("#storage-days").fill("14");
-    await admin.getByRole("button", { name: "Save storage settings" }).click();
+    await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
-    await expect(admin.locator("#storage-summary")).toHaveText("Local · 14 days");
     await expect(admin.getByText("Restart Paws to apply the storage settings.")).toBeVisible();
     await admin.reload();
     await expect(admin.locator("#storage-days")).toHaveValue("14");
@@ -2063,16 +2060,18 @@ async function verifyDashboard() {
     } as typeof storage;
     await admin.reload();
     await expect(admin.locator("#storage-bucket")).toHaveValue("paws-evidence");
+    await expect(
+      admin.getByText("Access key exam…ey · secret set · session token set"),
+    ).toBeVisible();
+    await admin.getByRole("button", { name: "Replace credentials" }).click();
     await expect(admin.locator("#storage-secretAccessKey")).toHaveValue("");
     await expect(admin.locator("#storage-sessionToken")).toHaveAttribute(
       "placeholder",
       "Saved, enter a new one to replace it",
     );
-    await expect(admin.locator("#storage-summary")).toHaveText("S3 · paws-evidence · 14 days");
-    await admin.locator("#storage-edit > summary").click();
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
-    await admin.getByRole("button", { name: "Save storage settings" }).click();
+    await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `storage-s3-${width}.png`), fullPage: true });
     Object.assign(storage, {
@@ -2080,7 +2079,6 @@ async function verifyDashboard() {
       sources: { bucket: { source: "environment", variable: "PAWS_S3_BUCKET" } },
     });
     await admin.reload();
-    await admin.locator("#storage-edit > summary").click();
     await expect(admin.getByText("Set by PAWS_S3_BUCKET in the service environment")).toBeVisible();
     await expect(admin.locator("#storage-bucket")).toHaveAttribute("readonly", "");
     await expect(admin.locator("#storage-kind")).toBeDisabled();
@@ -2105,39 +2103,6 @@ async function verifyDashboard() {
         Object.entries(categories).map(([key, gb]) => [key, { bytes: gb * GB, files: 10 }]),
       ),
     });
-    const cleanups = [
-      {
-        id: "cleanup-1",
-        machine: "server",
-        actor: "schedule",
-        startedAt: Date.now() - 86_400_000,
-        finishedAt: Date.now() - 86_399_000,
-        categories: ["temporary"],
-        deleted: [
-          {
-            category: "temporary",
-            ref: "paws-closeout-01J0000000000000000000000A-x",
-            bytes: 2 * GB,
-          },
-        ],
-        skipped: [
-          {
-            category: "temporary",
-            ref: "paws-agent-01J0000000000000000000000B-y",
-            reason: "owner is running",
-          },
-        ],
-        freedBytes: 2 * GB,
-        error: null,
-      },
-    ];
-    let cleanupRules = {
-      schedule: { enabled: true, timeUtc: "03:00", machines: ["server"] },
-      categories: {
-        temporary: { enabled: true, olderThanHours: 24 },
-        closeout_logs: { enabled: true },
-      },
-    };
     await admin.route("**/api/settings/storage-usage", (route) =>
       route.fulfill({
         json: {
@@ -2190,88 +2155,16 @@ async function verifyDashboard() {
         },
       }),
     );
-    await admin.route("**/api/settings/storage-cleanup", async (route) => {
-      if (route.request().method() === "PUT") cleanupRules = route.request().postDataJSON();
-      await route.fulfill({ json: cleanupRules });
-    });
-    await admin.route("**/api/settings/storage-cleanup/history", (route) =>
-      route.fulfill({ json: cleanups }),
-    );
-    await admin.route("**/api/settings/storage-cleanup/preview", (route) =>
-      route.fulfill({
-        json: {
-          id: "preview-1",
-          expiresAt: Date.now() + 900_000,
-          items: [
-            {
-              category: "temporary",
-              ref: "paws-closeout-01J0000000000000000000000C-a",
-              bytes: 4 * GB,
-            },
-            {
-              category: "temporary",
-              ref: "paws-agent-01J0000000000000000000000D-b",
-              bytes: 1.5 * GB,
-            },
-            { category: "closeout_logs", ref: "closeout_step/p1/s1", bytes: 0.2 * GB },
-          ],
-          kept: [{ category: "temporary", reason: "owner is running", count: 2 }],
-        },
-      }),
-    );
-    let ranWith: unknown = null;
-    await admin.route("**/api/settings/storage-cleanup/run", (route) => {
-      ranWith = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          ...cleanups[0],
-          id: "cleanup-2",
-          actor: "admin",
-          deleted: [],
-          skipped: [],
-          freedBytes: 5.7 * GB,
-        },
-      });
-    });
     await admin.reload();
     await expect(admin.getByText("Update the runner to see disk use")).toBeVisible();
-    await expect(
-      admin.getByText("/tmp is more than 80% full on the server (88%)", { exact: false }),
-    ).toBeVisible();
-    await expect(admin.getByText("/tmp (memory)").first()).toBeVisible();
+    await expect(admin.getByText("/tmp (memory) is 88% full")).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
-    await expect(admin.locator("#cleanup-summary")).toHaveText(
-      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours and Closeout logs past retention",
+    await admin.getByText("By category", { exact: true }).click();
+    await expect(admin.getByRole("region", { name: "By category", exact: true })).toContainText(
+      "Repository mirrors",
     );
-    await expect(admin.locator("#cleanup-form")).toBeHidden();
     await admin.screenshot({ path: join(out, `storage-disk-${width}.png`), fullPage: true });
-    await admin.locator("#cleanup-rules > summary").click();
-    await admin.locator("#cleanup-hours").fill("48");
-    await admin.getByRole("button", { name: "Save rules" }).click();
-    await expect(admin.getByText("Cleanup rules saved.")).toBeVisible();
-    expect(cleanupRules.categories.temporary.olderThanHours).toBe(48);
-    await admin
-      .locator("#cleanup-form")
-      .screenshot({ path: join(out, `storage-rules-${width}.png`) });
-    await admin.getByRole("button", { name: "Preview cleanup" }).click();
-    await expect(admin.getByRole("dialog")).toContainText("Clean up the Paws server");
-    await admin.screenshot({ path: join(out, `storage-preview-${width}.png`) });
-    await admin.getByRole("button", { name: "Delete 3 items" }).click();
-    await expect(admin.getByRole("dialog")).toHaveCount(0);
-    expect(ranWith).toEqual({ previewId: "preview-1" });
-    await admin.locator("#cleanup-history > summary").click();
-    await admin.getByRole("button", { name: "Show items" }).first().click();
-    await expect(admin.getByText("owner is running").first()).toBeVisible();
-    await admin.locator("#cleanup-history").scrollIntoViewIfNeeded();
-    await admin.screenshot({ path: join(out, `storage-history-${width}.png`) });
-    for (const path of [
-      "storage-usage",
-      "storage-cleanup",
-      "storage-cleanup/history",
-      "storage-cleanup/preview",
-      "storage-cleanup/run",
-    ])
-      await admin.unroute(`**/api/settings/${path}`);
+    await admin.unroute("**/api/settings/storage-usage");
     await admin.unroute("**/api/settings/storage");
     await admin.unroute("**/api/settings/storage/check");
     const telemetrySignal = (enabled: boolean, rest: Record<string, unknown>) => ({
@@ -2312,25 +2205,20 @@ async function verifyDashboard() {
       route.fulfill({ json: { ok: false, status: 401, error: "Unauthorized" } }),
     );
     await visit(admin, width, "telemetry-off", "/dashboard/workspace/telemetry", "Telemetry");
-    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
-    await expect(admin.locator("#telemetry-destination")).toHaveCount(0);
-    await admin.getByRole("button", { name: "Configure destination" }).click();
-    await expect(admin.locator("#telemetry-headerValue")).toHaveAttribute(
-      "placeholder",
-      "Stored as a secret",
-    );
-    await admin.getByRole("switch", { name: "Traces" }).click();
+    await expect(admin.locator("[data-telemetry-status]")).toHaveCount(0);
+    await expect(admin.locator("#telemetry-headerValue")).toHaveCount(0);
+    await admin.locator("#telemetry-replace").click();
+    await expect(admin.locator("#telemetry-headerValue")).toHaveValue("");
+    await admin.locator(".ds-choice", { hasText: "Traces" }).click();
     await admin.locator("#telemetry-endpoint").fill("https://otel.example.test");
-    await admin.getByText("Protocol and environment").click();
-    await admin.getByLabel("gRPC").check();
+    await admin.locator("#telemetry-protocol").selectOption("grpc");
     await admin.getByRole("button", { name: "Send test" }).click();
     await expect(admin.getByRole("alert")).toHaveText("Test export failed (401): Unauthorized");
-    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
     await admin.screenshot({ path: join(out, `telemetry-configure-${width}.png`), fullPage: true });
-    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
-    await admin.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(admin.getByText("Telemetry settings saved.", { exact: true })).toBeVisible();
-    await expect(admin.locator("[data-telemetry-status]")).toContainText("Exporting · last export");
+    await admin.locator(".ds-choice", { hasText: "Export telemetry" }).click();
+    await admin.locator("#telemetry-save").click();
+    await expect(admin.getByText("Telemetry settings saved.")).toBeVisible();
+    await expect(admin.locator("[data-telemetry-status]")).toContainText("Metrics exported");
     await expect(admin.locator("#telemetry-traces-slowHours")).toBeVisible();
     expect(telemetry).toMatchObject({ enabled: true, protocol: "grpc", traces: { enabled: true } });
     await admin.screenshot({ path: join(out, `telemetry-on-${width}.png`), fullPage: true });
