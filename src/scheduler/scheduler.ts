@@ -168,11 +168,11 @@ const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "Linear changes are still syncing",
-  snapshot: "reading its dependencies from Linear",
+  reconciling: "issue changes are still syncing",
+  snapshot: "reading its dependencies",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
-  workspace: "no Linear workspace",
+  workspace: "its workspace is not ready",
   overlap: "waiting for other work that changes the same files to merge",
   paused: "new starts in its repository are paused",
 };
@@ -256,10 +256,10 @@ function* overlapGate(
     const hotPaths = hot.get(key);
     const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
-    const waiting = dependents(item.issueId);
+    const waiting = dependents(item.issueId ?? item.id);
     const sharedWith = (other: Item): string[] => {
       if (compare(other, item) >= 0 || !other.owner || !other.repo) return [];
-      if (waiting.has(other.issueId) || !mergesFirst(other, item)) return [];
+      if (waiting.has(other.issueId ?? other.id) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
       return mine.filter((path) => theirs.has(path));
@@ -526,6 +526,9 @@ function fairOrder(
 function* depths(q: Q, items: Item[]): Steps<Map<string, number>> {
   const ids = new Map<string, string>();
   for (const item of items) {
+    // A work item's own edges use its id; an item with a Linear issue also answers to that issue.
+    ids.set(item.id, item.id);
+    if (item.issueId === null) continue;
     if (isTerminalWorkItemState(item.state) && ids.has(item.issueId)) continue;
     ids.set(item.issueId, item.id);
   }
@@ -586,7 +589,7 @@ function* reportDependencyCycles(
     if (!item.absent)
       delegations.set(item.delegationId, [...(delegations.get(item.delegationId) ?? []), item]);
   for (const [delegationId, members] of delegations) {
-    const issueIds = members.map((member) => member.issueId);
+    const issueIds = members.flatMap((member) => (member.issueId === null ? [] : [member.issueId]));
     const blocks = inputs?.blocks;
     if (
       !(blocks && issueIds.every((id) => blocks.has(id))

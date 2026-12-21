@@ -6,6 +6,7 @@ import type {
   MergeQueueResponse,
   OverviewResponse,
   QuestionDetailResponse,
+  NeedsInputResponse,
   QuestionListResponse,
   SetupResponse,
 } from "../contract";
@@ -27,6 +28,8 @@ export interface RenderModel {
   issues?: IssueListResponse | null;
   issue?: IssueDetailResponse | null;
   questions?: QuestionListResponse | null;
+  /** The waits on work the reader started, shown first on the Questions page. */
+  needsInput?: NeedsInputResponse | null;
   question?: QuestionDetailResponse | null;
   missingQuestion?: string | null;
   evidenceList?: EvidenceListResponse | null;

@@ -84,3 +84,64 @@ export function renderSubIssue(sections: SubIssueSections): string {
     `- Size budget: under ${sections.sizeBudget} changed lines.`,
   ].join("\n\n");
 }
+
+/** The sections `parseSubIssue` reads back from a description. Absent ones were not found. */
+export type ParsedSubIssue = Partial<Omit<SubIssueSections, "title" | "acceptance">> & {
+  /** Text outside the known sections, such as a description written by another tool. */
+  other?: string;
+};
+
+const SECTION_KEYS: Record<string, "problem" | "evidence" | "change" | "hardCases" | "leaveAlone"> =
+  {
+    problem: "problem",
+    evidence: "evidence",
+    change: "change",
+    "hard cases": "hardCases",
+    "leave alone": "leaveAlone",
+  };
+
+const SIZE_LINE = /^- Size budget: under (\d+) changed lines\.$/;
+
+/**
+ * Read the sections `renderSubIssue` wrote back out of a stored description. A section that is
+ * missing stays absent; text under an unknown heading or before the first heading is `other`.
+ */
+export function parseSubIssue(description: string): ParsedSubIssue {
+  const parsed: ParsedSubIssue = {};
+  const other: string[] = [];
+  let key: (typeof SECTION_KEYS)[string] | null = null;
+  let lines: string[] = [];
+  const flush = () => {
+    const body = lines.join("\n").trim();
+    lines = [];
+    if (body === "") return;
+    if (key === null) other.push(body);
+    else if (key === "change") {
+      const items = body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "")
+        .map((line) => line.replace(/^- /, ""));
+      parsed.change = [...(parsed.change ?? []), ...items];
+    } else parsed[key] = parsed[key] ? `${parsed[key]}\n\n${body}` : body;
+  };
+  for (const line of description.split("\n")) {
+    const size = SIZE_LINE.exec(line.trim());
+    if (size) {
+      parsed.sizeBudget = Number(size[1]);
+      continue;
+    }
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      flush();
+      const known = SECTION_KEYS[heading[1]!.toLowerCase()];
+      key = known ?? null;
+      if (!known) lines.push(line);
+      continue;
+    }
+    lines.push(line);
+  }
+  flush();
+  if (other.length) parsed.other = other.join("\n\n");
+  return parsed;
+}

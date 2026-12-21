@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { branchForIssue, fixesLine } from "./branch";
+import { branchForIssue, fixesLine, pullRequestBody } from "./branch";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
 import { defaultGitExec } from "./git";
 import { readPullFacts, rebaseOntoMain, squashPull, type SerialMergeInput } from "./merge";
@@ -35,6 +35,14 @@ describe("pull requests", () => {
     expect(branchForIssue("ENG-123")).toBe("paws/ENG-123");
     expect(fixesLine("ENG-123")).toBe("Fixes ENG-123");
     expect(() => branchForIssue("ENG-123/../main")).toThrow();
+  });
+
+  test("a pull request body for work with no issue has no closing line", () => {
+    expect(pullRequestBody("ENG-1", "Closeout: accepted")).toBe(
+      "Fixes ENG-1\n\nCloseout: accepted\n",
+    );
+    expect(pullRequestBody("PAWS-1", "Closeout: accepted", false)).toBe("Closeout: accepted\n");
+    expect(pullRequestBody("PAWS-1", "", false)).toBe("");
   });
 
   test("push uses a one-shot helper and does not put the token on the command line", async () => {
@@ -140,6 +148,34 @@ describe("pull requests", () => {
       path: "/repos/pmdroid/paws-demo/pulls/4/requested_reviewers",
       body: { reviewers: ["octocat"] },
     });
+  });
+
+  test("keeps the new pull request when its review request fails", async () => {
+    const paths: string[] = [];
+    const client: GitHubClient = {
+      async request(req) {
+        if (req.path.endsWith("/access_tokens")) return { status: 201, body: tokenBody("ghs_1") };
+        paths.push(req.path);
+        if (req.path.endsWith("/requested_reviewers")) throw new Error("connection reset");
+        return {
+          status: 201,
+          body: { number: 4, html_url: "https://github.com/pmdroid/paws-demo/pull/4" },
+        };
+      },
+    };
+    const pull = await openPullRequest({
+      issue: "ENG-123",
+      owner: "pmdroid",
+      repo: "paws-demo",
+      evidence: "Closeout: accepted",
+      reviewer: "octocat",
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: PRIVATE_KEY,
+      client,
+    });
+    expect(pull.number).toBe(4);
+    expect(paths.at(-1)).toBe("/repos/pmdroid/paws-demo/pulls/4/requested_reviewers");
   });
 
   test.each([
@@ -626,6 +662,27 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       expect(Buffer.byteLength(message)).toBeLessThanOrEqual(32 * 1024);
       expect(message.startsWith("Fixes ENG-8")).toBe(true);
       expect(message.endsWith("\n… message truncated by Paws")).toBe(true);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  test("work with no issue squashes with no closing line", async () => {
+    const repo = await oneClone();
+    try {
+      await commitFile(repo.work, "file.txt", "one\n");
+      let message = "";
+      const client = mergingClient(repo.bare, [], (req) => {
+        message = (req.body as { commit_message: string }).commit_message;
+        return { status: 200, body: { merged: true, sha: "merged" } };
+      });
+      const result = await squashPull(
+        { ...lane(repo, client, 8), issue: "PAWS-8", closes: false },
+        { head: await revParse(repo.work, "HEAD"), base: await remoteBranch(repo.bare, "main") },
+        "accepted",
+      );
+      expect(result.merged).toBe(true);
+      expect(message).toBe("accepted\n");
     } finally {
       await repo.cleanup();
     }

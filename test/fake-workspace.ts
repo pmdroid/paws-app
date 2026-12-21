@@ -103,6 +103,19 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
       .where(and(eq(item.delegationId, delegationId), open(q), present(q))),
   );
   if (items.length === 0) return;
+  // Work started in Paws belongs to its workspace through its start, not a Linear session. Only
+  // work with no Linear session can have started in Paws, so Linear work skips the lookup.
+  const unbound = items.filter((row) => row.sessionId === null).map((row) => row.id);
+  const started =
+    unbound.length > 0 &&
+    (yield* q.one(
+      q.orm
+        .select({ itemId: q.t.workStart.itemId })
+        .from(q.t.workStart)
+        .where(inArray(q.t.workStart.itemId, unbound))
+        .limit(1),
+    ));
+  if (started) return;
   if (items.every((row) => row.sessionId === null)) {
     const sessionId = `session-${delegationId}`;
     yield* installSteps(q, { sessionId, organizationId: fallback });
@@ -143,14 +156,14 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
     const snapshot = q.t.itemDependencySnapshot;
     const saved = yield* q.one(
       q.orm
-        .select({ generation: snapshot.generation, linearStates: snapshot.linearStates })
+        .select({ generation: snapshot.generation, blockerStates: snapshot.blockerStates })
         .from(snapshot)
         .where(eq(snapshot.itemId, itemId)),
     );
     const savedStates =
-      typeof saved?.linearStates === "string"
-        ? saved.linearStates
-        : JSON.stringify(saved?.linearStates);
+      typeof saved?.blockerStates === "string"
+        ? saved.blockerStates
+        : JSON.stringify(saved?.blockerStates);
     if (
       saved !== undefined &&
       savedStates === JSON.stringify([...fresh.states]) &&
@@ -200,15 +213,15 @@ function* ensureWorkspaceSteps(q: Q, organizationId: string): Steps<void> {
 
 function* readsSteps(q: Q, itemId: string) {
   const item = q.t.workItem;
-  const block = q.t.taskBlock;
+  const block = q.t.workDependency;
   const edges = yield* q.all(
     q.orm
       .select({
-        blockerLinearIssueId: block.blockerLinearIssueId,
-        blockedLinearIssueId: block.blockedLinearIssueId,
+        blockerLinearIssueId: block.blockerRef,
+        blockedLinearIssueId: block.blockedRef,
       })
       .from(block)
-      .innerJoin(item, eq(item.linearIssueId, block.blockedLinearIssueId))
+      .innerJoin(item, eq(item.linearIssueId, block.blockedRef))
       .where(eq(item.id, itemId)),
   );
   const delegationId = q.orm

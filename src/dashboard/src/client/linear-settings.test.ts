@@ -53,6 +53,30 @@ test("a member sees three levels and the workspace default without a select", as
   expect(root.querySelector("select")).toBeNull();
 });
 
+test("an admin turns off mirroring questions to Linear", async () => {
+  const root = await show(true);
+  const mirror = root.querySelector<HTMLInputElement>("#linear-updates-mirror")!;
+  expect(mirror.checked).toBe(true);
+  mirror.checked = false;
+  root.querySelector("form")!.dispatchEvent(new window.Event("submit") as unknown as Event);
+  await settleReactWork(1);
+  expect(writes).toEqual([{ mirrorQuestions: false }]);
+});
+
+test("a member sees no switch, and a note when questions stay in Paws", async () => {
+  globalThis.fetch = (async () =>
+    Response.json({
+      detail: null,
+      workspaceDefault: "standard",
+      mirrorQuestions: false,
+    })) as unknown as typeof fetch;
+  const root = await show(false);
+  expect(root.querySelector("#linear-updates-mirror")).toBeNull();
+  expect(root.querySelector("[data-linear-mirror-off]")?.textContent).toContain(
+    "not posted to the Linear session",
+  );
+});
+
 test("an admin sees the current workspace default select", async () => {
   const root = await show(true);
   expect(root.querySelector<HTMLSelectElement>("select")?.value).toBe("standard");

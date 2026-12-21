@@ -1,5 +1,6 @@
 import { askSteps, restartSteps } from "./operations";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
+import { questionSession } from "./item-reads";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
@@ -30,6 +31,7 @@ import {
   type VisualReviewMark,
 } from "../db";
 import { reviewMarkPath } from "./input-files";
+import { pawsIssueUrl } from "./open-findings";
 import { compareScreenshots } from "./screenshot-diff";
 import {
   acceptedVisualReviewsSteps,
@@ -47,6 +49,7 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
+  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   removeLinkAskUrlSteps,
@@ -201,8 +204,7 @@ export function* carryVisualReviewSteps(q: Q, input: CarryInput): Steps<StoredVi
 type PendingReview = { question: StoredQuestion; review: StoredVisualReview } | null;
 
 export function* pendingVisualReviewSteps(q: Q, item: WorkItemRecord): Steps<PendingReview> {
-  if (item.sessionKey === null) return null;
-  const question = yield* findOpenQuestionSteps(q, item.sessionKey);
+  const question = yield* findOpenQuestionSteps(q, item.sessionId);
   if (question?.itemId !== item.id) return null;
   if (question.kind !== "visual-review" && question.kind !== "link") return null;
   const review = yield* getVisualReviewSteps(q, question.id);
@@ -254,7 +256,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
   const current = yield* getWorkItemSteps(q, item.id);
   if (!reviewable(current)) return false;
   if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return false;
-  if (!linkAskAvailable(input.publicUrl) || current.sessionKey !== sessionId) {
+  if (!linkAskAvailable(input.publicUrl) || questionSession(current) !== sessionId) {
     yield* postNoteSteps(
       q,
       sessionId,
@@ -299,7 +301,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
 
 /** Why a localhost-only Paws leaves a human visual review unapproved. */
 export const VISUAL_REVIEW_NEEDS_LINK =
-  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply in Linear cannot approve screens.";
+  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
 
 /** Posts the one reminder while the review is still open and the task still waits on it. */
 export async function remindVisualReview(
@@ -316,6 +318,8 @@ export async function remindVisualReview(
     return false;
   const item = await store.run((q) => getWorkItemSteps(q, question.itemId));
   if (item === null || item.state !== "awaiting_input" || item.cancelRequested) return false;
+  // Work with no Linear session shows the review on its Paws session page; Linear gets no reminder.
+  if (pawsOnlySession(item)) return false;
   await store.transaction((q) =>
     enqueueOutboxOnceSteps(q, {
       target: "linear",
@@ -551,6 +555,21 @@ export function* visualReviewApprovalsSteps(
   }));
 }
 
+/**
+ * Where the visual review was answered, for the pull request note: the Linear conversation for work
+ * from Linear, else the item's Paws page, or Paws without a link when Paws has no public address.
+ */
+async function reviewPlace(
+  store: Db,
+  item: WorkItemRecord,
+  publicUrl: string | null,
+): Promise<string> {
+  const linear = await linearConversationUrlAsync(store, item);
+  if (linear !== null) return `[Linear](<${linear}>)`;
+  const page = pawsIssueUrl(publicUrl, item);
+  return page === null ? "Paws" : `[Paws](<${page}>)`;
+}
+
 export async function visualReviewPullRequestNote(
   store: Db,
   item: WorkItemRecord,
@@ -562,7 +581,7 @@ export async function visualReviewPullRequestNote(
   );
   if (accepted.length === 0) return "";
   const evidence = await store.run((q) => listEvidenceSteps(q, item.id));
-  const question = await linearConversationUrlAsync(store, item.sessionKey, item.linearIdentifier);
+  const question = await reviewPlace(store, item, publicUrl);
   const linkAsked = new Set<string>();
   for (const review of accepted)
     if (
@@ -589,7 +608,7 @@ export async function visualReviewPullRequestNote(
           ? []
           : [
               !linkAsked.has(review.questionId)
-                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in [Linear](<${question}>).`
+                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
                 : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
             ]),
         ...carried,

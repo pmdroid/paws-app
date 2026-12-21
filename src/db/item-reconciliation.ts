@@ -347,9 +347,10 @@ export function* listReconciliationTargetsSteps(
             or(
               sql`${parentIssueId}=${issue.issueId}`,
               sql`EXISTS(SELECT 1 FROM work_item hit WHERE hit.delegation_id=work_item.delegation_id AND hit.linear_issue_id=${issue.issueId})`,
-              sql`EXISTS(SELECT 1 FROM task_block b WHERE b.blocker_linear_issue_id=${issue.issueId} AND work_item.delegation_id=(
+              sql`EXISTS(SELECT 1 FROM work_dependency b WHERE b.blocker_kind='linear' AND b.blocked_kind='linear'
+                AND b.blocker_ref=${issue.issueId} AND work_item.delegation_id=(
                 SELECT bi.delegation_id FROM work_item bi
-                WHERE bi.linear_issue_id=b.blocked_linear_issue_id AND bi.state<>'cancelled'
+                WHERE bi.linear_issue_id=b.blocked_ref AND bi.state<>'cancelled'
                 AND NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=bi.id AND p.present=0)
                 ORDER BY bi.created_at DESC, bi.id DESC LIMIT 1))`,
               issue.parentIssueId === undefined || issue.parentIssueId === null
@@ -411,7 +412,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
     workItemSpecification: p,
     workspace: w,
   } = q.t;
-  return yield* q.all(
+  return (yield* q.all(
     q.orm
       .selectDistinct({
         itemId: i.id,
@@ -428,6 +429,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
         and(
           sql.raw(delegationHasOpenWork("work_item.delegation_id")),
           isNull(s.stoppedAt),
+          isNotNull(i.linearIssueId),
           notInArray(i.state, ["completed", "merged", "cancelled"]),
           sql`COALESCE(${p.present},1)=1`,
           filter.blockedOnly
@@ -440,7 +442,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
         ),
       )
       .orderBy(asc(i.id)),
-  );
+  )) as RelationItem[];
 }
 
 export type DelegationScope = "issue" | "children";

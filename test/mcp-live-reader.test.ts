@@ -1,0 +1,271 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  bindWorkItemRepository,
+  createAgentAccount,
+  enqueueOutbox,
+  insertQueuedItem,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
+import { repositoryOf, type RuntimeReadScope } from "../src/mcp";
+import { createLiveRuntimeReader } from "../src/mcp";
+import { seed } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
+
+const NOW = 1_800_000_000_000;
+const CLIENT = "fixture";
+
+const closes: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closes.splice(0)) await close();
+});
+
+const scope = (overrides: Partial<RuntimeReadScope> = {}): RuntimeReadScope => ({
+  workspaceId: "ws",
+  userId: "member",
+  grantId: "grant-1",
+  clientId: "mcp-client",
+  repositories: ["acme/app"],
+  sessions: null,
+  ...overrides,
+});
+
+async function member(db: Db, userId: string, teamIds: string[]): Promise<void> {
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws",
+    userId,
+    role: "member",
+    active: true,
+    teamIds,
+    now: NOW,
+  });
+}
+
+/**
+ * `member` is on team-a (session s-mine); `other` is on team-b (session s-other). PAS-1 is in
+ * acme/app with pull request 7, PAS-2 in acme/secret, PAS-3 is another team's work in
+ * acme/app, PAS-4 has no repository yet.
+ */
+async function workspace(): Promise<Db> {
+  const { db, close } = await tempStore();
+  closes.push(close);
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "ws", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values(
+        ["app", "secret"].map((repo) => ({
+          repository: `acme/${repo}`,
+          owner: "acme",
+          repo,
+          remoteUrl: `https://github.com/acme/${repo}.git`,
+          defaultBranch: "main",
+          refreshedAt: 0,
+        })),
+      ),
+  );
+  for (const id of ["member", "other"])
+    await putWorkspaceUser(db, { id, linearUserId: id, name: id, email: `${id}@acme.test` });
+  await member(db, "member", ["team-a"]);
+  await member(db, "other", ["team-b"]);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.linearSession).values(
+      [
+        ["s-mine", "team-a"],
+        ["s-other", "team-b"],
+      ].map(([sessionId, teamId]) => ({
+        sessionId: sessionId!,
+        organizationId: "org",
+        oauthClientId: CLIENT,
+        appUserId: "app",
+        teamId: teamId!,
+        installationObservedAt: 1,
+        createdAt: 0,
+      })),
+    ),
+  );
+  const items = [
+    ["PAS-1", "s-mine", "app", "Visible task"],
+    ["PAS-2", "s-mine", "secret", "Secret repository task"],
+    ["PAS-3", "s-other", "app", "Other team's task"],
+    ["PAS-4", "s-mine", null, "Unbound task"],
+  ] as const;
+  for (const [index, [id, sessionKey, repo, title]] of items.entries()) {
+    await insertQueuedItem(db, { id, title, sessionKey, now: NOW - 10_000 + index });
+    if (repo !== null)
+      await bindWorkItemRepository(db, id, {
+        owner: "acme",
+        repo,
+        remoteUrl: `https://github.com/acme/${repo}.git`,
+      });
+  }
+  await enqueueOutbox(db, {
+    target: "linear",
+    op: "activity",
+    orderingKey: "s-mine",
+    idempotencyKey: "PAS-1:pr:7",
+    payload: {
+      sessionId: "s-mine",
+      kind: "response",
+      body: "Opened https://github.com/acme/app/pull/7.",
+    },
+    now: NOW - 5_000,
+  });
+  return db;
+}
+
+function reader(db: Db, clientId: string | null = CLIENT) {
+  return createLiveRuntimeReader({
+    store: db,
+    linearClientId: async () => clientId,
+    now: () => new Date(NOW),
+    env: {},
+  });
+}
+
+const ids = async (read: ReturnType<typeof reader>, within: RuntimeReadScope) =>
+  (await read.listWork(within)).items.map((item) => item.id);
+
+test("a member sees in-scope work with its repository and pull request", async () => {
+  const db = await workspace();
+  const read = reader(db);
+  const list = await read.listWork(scope());
+  expect(list.items.map((item) => item.id)).toEqual(["PAS-1"]);
+  const [item] = list.items;
+  expect(item!.title).toBe("Visible task");
+  expect(repositoryOf(item!)).toBe("acme/app");
+  expect(item!.pr?.url).toBe("https://github.com/acme/app/pull/7");
+  const detail = await read.getWork(scope(), "PAS-1");
+  expect(detail?.issue.id).toBe("PAS-1");
+  expect(detail?.issue.title).toBe("Visible task");
+  expect(Array.isArray(detail?.verdicts)).toBe(true);
+  expect(Array.isArray(detail?.followUps)).toBe(true);
+});
+
+test("work in a repository outside the scope is not listed and reads as missing", async () => {
+  const db = await workspace();
+  const read = reader(db);
+  expect(await ids(read, scope())).not.toContain("PAS-2");
+  expect(await read.getWork(scope(), "PAS-2")).toBeNull();
+  expect(await read.getWork(scope(), "PAS-404")).toBeNull();
+  const wider = scope({ repositories: ["acme/app", "acme/secret"] });
+  expect((await ids(read, wider)).sort()).toEqual(["PAS-1", "PAS-2"]);
+  expect((await read.getWork(wider, "PAS-2"))?.issue.id).toBe("PAS-2");
+});
+
+test("work with no bound repository is hidden", async () => {
+  const db = await workspace();
+  const read = reader(db);
+  const wider = scope({ repositories: ["acme/app", "acme/secret"] });
+  expect(await ids(read, wider)).not.toContain("PAS-4");
+  expect(await read.getWork(wider, "PAS-4")).toBeNull();
+});
+
+test("work outside the member's sessions is hidden, and a membership change applies at once", async () => {
+  const db = await workspace();
+  const read = reader(db);
+  expect(await ids(read, scope())).not.toContain("PAS-3");
+  expect(await read.getWork(scope(), "PAS-3")).toBeNull();
+  expect(await ids(read, scope({ userId: "other" }))).toEqual(["PAS-3"]);
+  expect(await ids(read, scope({ sessions: ["s-other"] }))).toEqual([]);
+  expect(await ids(read, scope({ sessions: ["s-mine"] }))).toEqual(["PAS-1"]);
+
+  await member(db, "member", []);
+  expect(await ids(read, scope())).toEqual([]);
+  expect(await read.getWork(scope(), "PAS-1")).toBeNull();
+});
+
+test("an empty repository scope or a missing Linear app hides everything", async () => {
+  const db = await workspace();
+  const empty = scope({ repositories: [] });
+  expect(await ids(reader(db), empty)).toEqual([]);
+  expect(await reader(db).getWork(empty, "PAS-1")).toBeNull();
+  expect(await ids(reader(db, null), scope())).toEqual([]);
+  expect(await reader(db, null).getWork(scope(), "PAS-1")).toBeNull();
+});
+
+test("capacity counts the member's runners and shared issue VMs, and names no work", async () => {
+  const db = await workspace();
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.runner).values([
+        {
+          id: "r-mine",
+          workspaceId: "ws",
+          ownerUserId: "member",
+          name: "members-laptop",
+          status: "active",
+          createdAt: 0,
+          lastSeenAt: NOW - 1_000,
+        },
+        {
+          id: "r-mine-off",
+          workspaceId: "ws",
+          ownerUserId: "member",
+          name: "members-old-box",
+          status: "active",
+          createdAt: 0,
+          lastSeenAt: NOW - 3_600_000,
+        },
+        {
+          id: "r-shared",
+          workspaceId: "ws",
+          ownerUserId: "other",
+          name: "shared-vm",
+          status: "active",
+          createdAt: 0,
+          lastSeenAt: NOW - 2_000,
+          isolation: "issue_vm",
+        },
+        {
+          id: "r-theirs",
+          workspaceId: "ws",
+          ownerUserId: "other",
+          name: "others-private-box",
+          status: "active",
+          createdAt: 0,
+          lastSeenAt: NOW - 1_000,
+        },
+      ]),
+    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "r-mine", capacity: 2 }),
+  );
+  await createAgentAccount(db, {
+    workspaceId: "ws",
+    ownerUserId: "member",
+    agent: "claude",
+    label: "Member's Claude",
+    now: NOW,
+  });
+  await createAgentAccount(db, {
+    workspaceId: "ws",
+    ownerUserId: "other",
+    agent: "codex",
+    label: "Other's Codex",
+    now: NOW,
+  });
+
+  const facts = await reader(db).capacity(scope());
+  expect(facts.runners).toEqual({ online: 2, total: 3 });
+  expect(facts.slots).toEqual({ used: 0, total: 3 });
+  expect(facts.accounts).toEqual([{ agent: "claude", state: "needs_sign_in", resetsAt: null }]);
+  expect(facts.observedAt).toBe(new Date(NOW - 1_000).toISOString());
+  const text = JSON.stringify(facts);
+  for (const secret of [
+    "PAS-",
+    "task",
+    "r-mine",
+    "r-shared",
+    "members-laptop",
+    "shared-vm",
+    "others-private-box",
+    "Member's Claude",
+    "Other's Codex",
+    "s-mine",
+  ])
+    expect(text).not.toContain(secret);
+});

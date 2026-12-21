@@ -20,31 +20,35 @@ const AGENT_STEP: Step = {
   },
 };
 
+const GITHUB_STEP: Step = {
+  title: "Install the GitHub App on your repositories",
+  help: "Paws opens and merges pull requests with it.",
+  done: (setup) => setup.github,
+  action: {
+    label: "Install the GitHub App",
+    href: routeHref({ view: "workspace", page: "integrations" }),
+  },
+};
+
+const ISSUE_VM_STEP: Step = {
+  title: "Set up issue VMs",
+  help: "Each delegated issue gets a VM of its own. Add a VM host (a Linux machine Paws makes VMs on) or a cloud provider in Settings › Issue VMs.",
+  done: (setup) => setup.issueVms || setup.ownRunner,
+  action: {
+    label: "Set up issue VMs",
+    href: routeHref({ view: "workspace", page: "issue-vms" }),
+  },
+  runnerHref: routeHref({ view: "runners", id: null }),
+};
+
 const STEPS: readonly Step[] = [
   {
     title: "Connect Linear",
     help: "Paws takes work from issues you delegate to it, and asks its questions there.",
     done: () => true,
   },
-  {
-    title: "Install the GitHub App on your repositories",
-    help: "Paws opens and merges pull requests with it.",
-    done: (setup) => setup.github,
-    action: {
-      label: "Install the GitHub App",
-      href: routeHref({ view: "workspace", page: "integrations" }),
-    },
-  },
-  {
-    title: "Set up issue VMs",
-    help: "Each delegated issue gets a VM of its own. Add a VM host (a Linux machine Paws makes VMs on) or a cloud provider in Settings › Issue VMs.",
-    done: (setup) => setup.issueVms || setup.ownRunner,
-    action: {
-      label: "Set up issue VMs",
-      href: routeHref({ view: "workspace", page: "issue-vms" }),
-    },
-    runnerHref: routeHref({ view: "runners", id: null }),
-  },
+  GITHUB_STEP,
+  ISSUE_VM_STEP,
   AGENT_STEP,
   {
     title: "Delegate your first issue in Linear",
@@ -53,9 +57,34 @@ const STEPS: readonly Step[] = [
   },
 ];
 
+/** First-run setup for a workspace with no Linear: people sign in with GitHub and start work here. */
+const STANDALONE_STEPS: readonly Step[] = [
+  {
+    title: "Sign in with GitHub",
+    help: "People sign in with GitHub, and only the people you invite get in.",
+    done: () => true,
+  },
+  {
+    ...GITHUB_STEP,
+    title: "Install the GitHub App and choose repositories",
+    help: "Every member works on every repository you choose. Paws opens and merges pull requests with the App.",
+  },
+  {
+    ...ISSUE_VM_STEP,
+    help: "Each piece of work gets a VM of its own. Add a VM host (a Linux machine Paws makes VMs on) or a cloud provider in Settings › Issue VMs.",
+  },
+  AGENT_STEP,
+  {
+    title: "Start your first work",
+    help: "Open New work on the Issues page, describe the change and pick a repository.",
+    done: (setup) => setup.delegated,
+    action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
+  },
+];
+
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
-  const steps = setup.role === "admin" ? STEPS : [AGENT_STEP];
+  const steps = setup.role === "admin" ? (setup.linear ? STEPS : STANDALONE_STEPS) : [AGENT_STEP];
   const note =
     setup.role === "member" && !setup.issueVms && !setup.ownRunner
       ? '<span class="muted text-sm">Your issues wait until an admin sets up issue VMs.</span>'

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   resetOtherLaneCiFailures,
@@ -16,6 +17,7 @@ import {
   listOpenQuestions,
   listRebaseReturns,
   listReviewEscapes,
+  mintPawsKeySteps,
   pendingPullCiFailures,
   rebaseReturnedFor,
   recordCiRerun,
@@ -23,7 +25,7 @@ import {
   upsertCloseoutStepSteps,
   type CloseoutStepWrite,
   recordRebaseReturn,
-  saveWorkItemLinearProject,
+  saveWorkItemProject,
   reserveHootWrite,
 } from "../db";
 import { createFakeMergeQueue } from "../github";
@@ -367,7 +369,7 @@ describe("advanceMerge in the repository merge queue", () => {
     };
     for (const [id, [lane, name]] of Object.entries(lanes)) {
       h.state.lanes.set(id, lane);
-      await saveWorkItemLinearProject(h.db, id, { id: lane, name });
+      await saveWorkItemProject(h.db, id, { id: lane, name });
     }
     h.state.ci = pendingCi;
     for (const id of ids) {
@@ -407,7 +409,7 @@ describe("advanceMerge in the repository merge queue", () => {
     const owners: Record<string, string> = { "ENG-181": "ann", "ENG-182": "bob" };
     for (const [id, owner] of Object.entries(owners)) {
       await h.addItem(id);
-      await saveWorkItemLinearProject(h.db, id, { id: "project-a", name: "Billing" });
+      await saveWorkItemProject(h.db, id, { id: "project-a", name: "Billing" });
       h.state.lanes.set(id, `project-a:${owner}`);
     }
     h.state.ci = pendingCi;
@@ -450,6 +452,33 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(mergedOrder(h, ids)).toEqual(["ENG-142"]);
     // ENG-141 keeps its row, so its place comes back when ENG-140 merges.
     expect(await queued(h)).toEqual(["ENG-141"]);
+  });
+
+  test("work with no issue waits for its dependencies under its Paws key", async () => {
+    const h = await start({ settings: { order: "queue" } });
+    await h.addItem("native-1");
+    // The item came from Paws itself: no Linear issue, a minted Paws key.
+    await h.db.transaction(function* (q) {
+      const pawsKey = yield* mintPawsKeySteps(q);
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ linearIssueId: null, linearIdentifier: null, pawsKey })
+          .where(eq(q.t.workItem.id, "native-1")),
+      );
+    });
+    const item = await getWorkItem(h.db, "native-1");
+    expect([item?.key, item?.linearIdentifier, item?.issue]).toEqual(["PAWS-1", null, null]);
+    h.state.blockedBy.set("native-1", ["ENG-150"]);
+
+    expect(await h.pass("native-1")).toEqual({
+      kind: "wait",
+      reason: "dependencies",
+      queued: true,
+      message: "PAWS-1: waiting for ENG-150",
+    });
+    expect(h.bodies("status")).toEqual(["PAWS-1: waiting for ENG-150"]);
+    expect(h.bodies().filter((body) => body.includes("null"))).toEqual([]);
   });
 });
 
@@ -1039,7 +1068,7 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
 
   test("Hoot review-only work is never handed to GitHub's merge queue", async () => {
     const { h, queue } = await githubQueue();
-    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId;
+    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId!;
     await reserveHootWrite(h.db, issue, "synthetic-payload-digest");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
     expect(queue.enqueued).toEqual([]);

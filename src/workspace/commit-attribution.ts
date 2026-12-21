@@ -2,13 +2,15 @@ import {
   attributionItemScope,
   delegatedLinearUserIdSteps,
   githubAttribution,
+  startedWorkCredit,
   workspaceLinearMemberSteps,
   type VerifiedGitHubAttribution,
   type Db,
 } from "../db";
 
 /**
- * The delegating member's linked GitHub identity, or null when they have not linked one.
+ * The delegating member's linked GitHub identity, or null when they have not linked one. Work
+ * started in Paws has no Linear delegator and credits the person who started it instead.
  * A local lookup: Paws reads nothing from Linear or GitHub to credit the run.
  */
 export async function delegatorCommitCredit(
@@ -16,7 +18,9 @@ export async function delegatorCommitCredit(
   itemId: string,
 ): Promise<VerifiedGitHubAttribution | null> {
   const member = await delegatingMember(store, itemId);
-  return member ? await githubAttribution(store, member.workspaceId, member.userId) : null;
+  return member
+    ? await githubAttribution(store, member.workspaceId, member.userId)
+    : await startedWorkCredit(store, itemId);
 }
 
 export async function delegatorPullRequestToken(

@@ -188,7 +188,7 @@ test("Stop at the time limit ends the task and names the accepted branch", async
   expect((await listOutbox(db)).at(-1)?.payload).toMatchObject({
     kind: "error",
     body: expect.stringMatching(
-      /^Stopped at the time limit, as asked in Linear\. The accepted work is on branch `.+`\.$/,
+      /^Stopped at the time limit, as asked\. The accepted work is on branch `.+`\.$/,
     ),
   });
 });
@@ -332,7 +332,7 @@ test("Stop at the time limit without an accepted head names the branch with the 
   expect((await listOutbox(db)).at(-1)?.payload).toMatchObject({
     kind: "error",
     body: expect.stringMatching(
-      /^Stopped at the time limit, as asked in Linear\. The work is on branch `.+`\.$/,
+      /^Stopped at the time limit, as asked\. The work is on branch `.+`\.$/,
     ),
   });
 });

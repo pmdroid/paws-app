@@ -100,7 +100,7 @@ function* noteWaitSteps(
     isResponseTaskMode(mode) ? mode : "code",
   );
   if (!progress) return;
-  const name = item.linearIdentifier;
+  const name = item.key;
   if (wait.kind === "blocked") {
     const blockers = wait.blockers.length ? wait.blockers.join(", ") : "a blocking issue";
     yield* progress.wait(q, `Waiting for ${blockers}`, `${name}: waiting for ${blockers}`, true);
@@ -151,7 +151,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     const item = await state.store.run((q) => getWorkItemSteps(q, id));
     if (!item || item.state !== "queued" || item.cancelRequested) continue;
     if (await state.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
-    const name = item.linearIdentifier ?? "this issue";
+    const name = item.key;
     if (
       now - (await queueWaitSince(state.store, item.id, item.version, now)) >=
       hours * 3_600_000

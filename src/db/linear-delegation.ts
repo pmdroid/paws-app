@@ -50,6 +50,7 @@ export function* enqueueIssueStatusSteps(
   now: number,
   fence?: { delivery: "stop"; generation: number },
 ): Steps<void> {
+  if (item.linearIssueId === null) return;
   const owner = yield* getLinearTaskDelegationSteps(q, item.id, item.linearIssueId);
   if (owner !== null && !owner.humanActorId) return;
   yield* enqueueOutboxOnceSteps(q, {

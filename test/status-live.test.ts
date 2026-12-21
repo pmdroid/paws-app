@@ -13,7 +13,7 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   saveTaskBlocks,
-  saveWorkItemLinearProject,
+  saveWorkItemProject,
   type Db,
 } from "../src/db";
 import { elicitationBody } from "../src/questions";
@@ -71,17 +71,17 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       email: "ada@example.test",
     });
     await updateItem(db, waiting.id, { ownerUserId: userId });
-    await saveWorkItemLinearProject(db, waiting.id, {
+    await saveWorkItemProject(db, waiting.id, {
       id: "linear-exports",
       name: "Exports",
     });
     await saveTaskBlocks(
       db,
-      [merging.linearIssueId],
+      [merging.linearIssueId!],
       [
         {
-          blockerLinearIssueId: waiting.linearIssueId,
-          blockedLinearIssueId: merging.linearIssueId,
+          blockerLinearIssueId: waiting.linearIssueId!,
+          blockedLinearIssueId: merging.linearIssueId!,
         },
       ],
     );

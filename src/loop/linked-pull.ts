@@ -40,7 +40,12 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
     return true;
   }
   if (saved) return true;
-  if (!(await input.enabled()) || !input.tracker?.listIssuePullRequests || !input.github) {
+  if (
+    item.linearIssueId === null ||
+    !(await input.enabled()) ||
+    !input.tracker?.listIssuePullRequests ||
+    !input.github
+  ) {
     await save();
     return true;
   }
@@ -66,7 +71,7 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
         : current;
     const { question } = yield* askSteps(
       q,
-      { itemId: item.id, runId: null, sessionId: current.sessionKey, version: running.version },
+      { itemId: item.id, runId: null, sessionId: current.sessionId, version: running.version },
       "clarification",
       "Several open pull requests are linked to this issue. Which one should Paws continue?",
       {
@@ -102,7 +107,7 @@ async function linkedPulls(input: LinkedPullInput, github: GitHubAccess) {
     }
   };
   let pushable: { value: boolean } | null | undefined;
-  for (const link of await input.tracker!.listIssuePullRequests!(item.linearIssueId, {
+  for (const link of await input.tracker!.listIssuePullRequests!(item.linearIssueId!, {
     signal: github.signal,
   })) {
     const number = link.pullRequestNumber;

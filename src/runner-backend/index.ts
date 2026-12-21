@@ -563,7 +563,7 @@ export function createRemoteAgentRunner(options: {
     if (placement.checks) throw new RunnerCapacityWait(busy, undefined, placementReasons);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
-        `No available paired runner can access this Linear task repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
+        `No available paired runner can access this task's repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
       );
     throw new UsageLimitPause(
       agent,
@@ -3055,7 +3055,7 @@ export function createRemoteAgentRunner(options: {
                 asked = true;
                 await emit({ type: "ask_team", question: event.text, phase: "asked" });
                 const currentCommand = assigned;
-                questionSession = stored?.sessionId ?? scoped.item.sessionKey;
+                questionSession = stored?.sessionId ?? scoped.item.sessionId;
                 questionText = event.text;
                 questionAnswer = undefined;
                 question = (async () => {

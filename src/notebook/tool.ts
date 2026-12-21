@@ -20,7 +20,7 @@ const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
   repository:
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000-character total limit.",
   project:
-    "`project`: decisions and requirements shared by this Linear project's issues; 12,000-character total limit.",
+    "`project`: decisions and requirements shared by this project's issues; 12,000-character total limit.",
   user: "`user`: your notebook for this person, which only they can read; 4,000-character total limit.",
 };
 

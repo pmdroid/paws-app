@@ -92,7 +92,7 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
     return [rendered, more].filter(Boolean).join("\n");
   };
   const repository = await read("repository", name.toLowerCase());
-  const project = item.linearProjectId ? await read("project", item.linearProjectId) : "";
+  const project = item.projectId ? await read("project", item.projectId) : "";
   const parts = [
     repository && `Repository notebook (${name}):\n${repository}`,
     project && `Project notebook:\n${project}`,
@@ -111,7 +111,7 @@ export async function notebookToolsFor(input: NotebookToolsInput): Promise<HostT
     db: store,
     scopes: [
       { kind: "repository", id: repository },
-      { kind: "project", id: item.linearProjectId ?? null, absent: NO_PROJECT_NOTEBOOK },
+      { kind: "project", id: item.projectId ?? null, absent: NO_PROJECT_NOTEBOOK },
     ],
     actor: async () => {
       const member = await delegator();

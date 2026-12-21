@@ -17,7 +17,8 @@ export const workspace = pgTable(
   "workspace",
   {
     id: text().primaryKey(),
-    linearOrganizationId: text("linear_organization_id").notNull(),
+    /** Null for a workspace that runs with no Linear organization and signs people in with GitHub. */
+    linearOrganizationId: text("linear_organization_id"),
     name: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     findingGroupingOff: integer("finding_grouping_off").notNull().default(0),
@@ -29,11 +30,19 @@ export const workspaceUser = pgTable(
   "workspace_user",
   {
     id: text().primaryKey(),
-    linearUserId: text("linear_user_id").notNull(),
+    /** Null for a person who signs in with GitHub only. */
+    linearUserId: text("linear_user_id"),
+    /** The GitHub account a person signs in with when Paws runs without Linear. */
+    githubId: bigint("github_id", { mode: "number" }),
     name: text().notNull(),
     email: text().notNull(),
   },
-  (table) => [unique().on(table.linearUserId)],
+  (table) => [
+    unique().on(table.linearUserId),
+    uniqueIndex("workspace_user_github_id").on(table.githubId),
+    check("workspace_user_sign_in", sql`linear_user_id IS NOT NULL OR github_id IS NOT NULL`),
+    check("workspace_user_github_id_positive", sql`github_id > 0`),
+  ],
 );
 
 export const workspaceMember = pgTable(
@@ -60,7 +69,7 @@ export const workspaceMember = pgTable(
       name: "workspace_member_workspace_id_user_id_pk",
     }),
     check("workspace_member_check_1", sql`role IN ('owner','admin','member','observer')`),
-    check("workspace_member_check_2", sql`source IN ('linear','manual')`),
+    check("workspace_member_check_2", sql`source IN ('linear','manual','invite')`),
     check("workspace_member_check_3", sql`active IN (0,1)`),
     check("workspace_member_check_4", sql`manual_role IN ('owner','admin','member','observer')`),
     check(
@@ -123,7 +132,8 @@ export const workspaceSession = pgTable("workspace_session", {
 
 export const workspaceBootstrap = pgTable("workspace_bootstrap", {
   tokenHash: text("token_hash").primaryKey(),
-  organizationId: text("organization_id").notNull(),
+  /** Null for the setup of a workspace with no Linear organization. */
+  organizationId: text("organization_id"),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
   consumedAt: bigint("consumed_at", { mode: "number" }),
 });
@@ -135,7 +145,37 @@ export const workspaceOauthRequest = pgTable("workspace_oauth_request", {
   bootstrapHash: text("bootstrap_hash"),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
   assignmentHash: text("assignment_hash"),
+  /** Which sign-in started the request: `linear` or `github`. */
+  provider: text().default("linear").notNull(),
 });
+
+/** An admin's invitation for one GitHub account to sign in to a workspace with no Linear. */
+export const workspaceInvite = pgTable(
+  "workspace_invite",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    /** The GitHub login, lower case. */
+    githubLogin: text("github_login").notNull(),
+    role: text().notNull(),
+    invitedBy: text("invited_by")
+      .notNull()
+      .references(() => workspaceUser.id),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    acceptedAt: bigint("accepted_at", { mode: "number" }),
+    acceptedUserId: text("accepted_user_id").references(() => workspaceUser.id),
+    revokedAt: bigint("revoked_at", { mode: "number" }),
+  },
+  (table) => [
+    uniqueIndex("workspace_invite_open_login")
+      .on(table.workspaceId, table.githubLogin)
+      .where(sql`accepted_at IS NULL AND revoked_at IS NULL`),
+    check("workspace_invite_role", sql`role IN ('admin','member')`),
+    check("workspace_invite_login", sql`github_login = lower(github_login) AND github_login <> ''`),
+  ],
+);
 
 export const workspaceAccessAudit = pgTable("workspace_access_audit", {
   id: bigint({ mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),

@@ -147,7 +147,7 @@ export function pawsIssueUrl(
 ): string | null {
   const base = publicUrl?.trim().replace(/\/+$/, "");
   if (!base) return null;
-  return `${base}${dashboardIssuePath(item.linearIdentifier ?? item.id)}`;
+  return `${base}${dashboardIssuePath(item.key)}`;
 }
 
 /**

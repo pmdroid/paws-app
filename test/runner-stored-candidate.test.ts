@@ -287,8 +287,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
           });
         if (command.type === "run") {
           started.add(
-            (await listWorkItems(db)).find((item) => item.currentRunId === command.runId)!
-              .linearIdentifier,
+            (await listWorkItems(db)).find((item) => item.currentRunId === command.runId)!.key,
           );
           pushed = true;
           const { token } = await work.issueGrant({

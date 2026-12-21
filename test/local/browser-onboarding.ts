@@ -127,7 +127,7 @@ const source = {
   PAWS_TLS_CERT_PATH: cert,
   LINEAR_CLIENT_ID: "fixture-linear-client",
   LINEAR_CLIENT_SECRET: "fixture-client-secret",
-  LINEAR_WEBHOOKS: "false",
+  PAWS_WEBHOOKS: "false",
   GITHUB_AUTH: "app",
   GITHUB_APP_ID: "123",
   PAWS_GITHUB_CLIENT_ID: "Iv1.fixture",

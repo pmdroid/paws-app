@@ -58,8 +58,8 @@ const snapshot = {
   workspaceId: "w1",
   generation: 1,
   scope: '{"items":["a"]}',
-  linearStates: '{"a":"started"}',
-  linearIdentifiers: '["PAS-a"]',
+  blockerStates: '{"a":"started"}',
+  blockerKeys: '["PAS-a"]',
 };
 
 describePglite((connect) => {
@@ -219,9 +219,9 @@ describePglite((connect) => {
           confirmedAt: 0,
         }),
       (q) =>
-        q.orm.insert(q.t.taskBlock).values([
-          { blockerLinearIssueId: "blocker", blockedLinearIssueId: "x" },
-          { blockerLinearIssueId: "blocker", blockedLinearIssueId: "y" },
+        q.orm.insert(q.t.workDependency).values([
+          { blockerKind: "linear", blockerRef: "blocker", blockedKind: "linear", blockedRef: "x" },
+          { blockerKind: "linear", blockerRef: "blocker", blockedKind: "linear", blockedRef: "y" },
         ]),
     );
     expect(await db.run((q) => listBlocksOfSteps(q, []))).toEqual([]);

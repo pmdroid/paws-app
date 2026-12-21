@@ -21,15 +21,16 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `PAWS_HOST`                                   | The address the dashboard and API listen on.                                                                                                                                                                                                                                                                                                                                                                                        | `127.0.0.1`                            |
 | `PAWS_PORT`                                   | Their port, a whole number from 0 to 65535; anything else stops startup.                                                                                                                                                                                                                                                                                                                                                            | `8787`                                 |
 | `PAWS_PUBLIC_URL`                             | The public HTTPS origin people and webhooks reach Paws on, used in setup links, sign-in callbacks and links Paws posts.                                                                                                                                                                                                                                                                                                             | None                                   |
+| `PAWS_SIGN_IN`                                | How people sign in to the public dashboard: `linear`, or `github` to run without Linear and admit only invited GitHub accounts ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Needs `PAWS_PUBLIC_DASHBOARD=1`.                                                                                                                                                                                             | `linear`                               |
 | `PAWS_DATABASE_URL`                           | A Postgres server ([Database](postgres.md)).                                                                                                                                                                                                                                                                                                                                                                                        | PGlite in `PAWS_HOME/pglite`           |
 | `PAWS_ROLE`                                   | What this process starts when several share a database ([role](postgres.md#web-and-worker-processes)): `web` serves the HTTP, webhooks and runners; `worker` runs intake, admission, runs, recovery and delivery, with only a loopback `/health`; `all` does both. A `worker` opens no runner listener and signs runner commands with the key `web` or `all` created, read from the shared database. Any other value stops startup. | `all`                                  |
 | `PAWS_STORAGE`                                | `shared` makes Paws check for a Postgres server, `PAWS_SECRET_KEY` and an S3-compatible bucket before it starts, and never falls back to PGlite or a key file in `PAWS_HOME` ([Shared storage](postgres.md#shared-storage)). `local` keeps the key and files in `PAWS_HOME`. Any other value stops startup.                                                                                                                         | `local`                                |
 | `PAWS_GITHUB_REPOS`                           | Startup repositories, comma-separated `owner/repo` (`acme/api,acme/web`). An entry that is not `owner/repo` stops startup. Workspaces choose their repositories in Integrations.                                                                                                                                                                                                                                                    | None                                   |
 | `PAWS_MAX_AWAKE_MS`                           | The Implementation [time limit](#time-limits) in milliseconds when none is saved.                                                                                                                                                                                                                                                                                                                                                   | 3 hours                                |
+| `PAWS_WEBHOOKS`                               | `1` or `true` turns on the inbound `/webhooks/*` routes and takes Linear events from webhooks; `0` or `false` leaves them off and polls Linear. A GitHub webhook secret alone also turns the routes on, for GitHub events.                                                                                                                                                                                                          | Off                                    |
 | `LINEAR_TEAM`                                 | Narrows the backstop intake poll to the Linear team with this key. Unset, Paws polls every team it's delegated in.                                                                                                                                                                                                                                                                                                                  | None                                   |
 | `LINEAR_TEAM_ID`                              | Narrows the backstop intake poll to the Linear team with this ID.                                                                                                                                                                                                                                                                                                                                                                   | None                                   |
 | `LINEAR_APP_USER_ID`                          | The Linear app user Paws acts as; issues delegated to it are Paws' work. `LINEAR_VIEWER_ID` is read when it is unset.                                                                                                                                                                                                                                                                                                               | None                                   |
-| `LINEAR_WEBHOOKS`                             | `1` or `true` takes Linear events from webhooks, `0` or `false` polls.                                                                                                                                                                                                                                                                                                                                                              | Polling                                |
 | `LINEAR_WEBHOOK_SECRET`                       | The Linear webhook signing secret. When set, it wins over the one saved during setup.                                                                                                                                                                                                                                                                                                                                               | The secret saved in Settings           |
 | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`    | The Linear app OAuth client ([Workspace access](workspace-access.md)). Set both or neither. Setting just one blocks sign-in. Check `linear-client` under Workspace › Integrations › Prerequisites.                                                                                                                                                                                                                                  | The pair saved in Settings, when saved |
 | `LINEAR_ORGANIZATION_ID`                      | The only Linear workspace this Paws accepts an installation from.                                                                                                                                                                                                                                                                                                                                                                   | Any                                    |
@@ -45,7 +46,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). With `PAWS_SIGN_IN=github` in the env file it leaves Linear out and prints the GitHub sign-in callback URL, `<PAWS_PUBLIC_URL>/auth/github/callback`, to add to the GitHub App ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
 
 A workspace admin rotates the saved Linear webhook signing secret through the Settings API: `POST /api/settings/linear-client/webhook-secret` with `{"webhookSecret": "…"}`. The next delivery is checked against the new secret, without a restart. While `LINEAR_WEBHOOK_SECRET` is set, the rotation is refused. When the saved secret can't be read, Linear deliveries get 401.
 
@@ -79,7 +80,7 @@ A setting without a control on its page is described by what it does and marked 
 
 ### Plugin system (experimental)
 
-Experimental plugins are disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load experimental installations. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup.
+Experimental plugins are disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load experimental installations. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup. While it is on, Workspace › Integrations also offers the [Jira source](jira.md). The Linear plugin is not experimental: it loads whenever Linear is connected ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
 
 ### Merging
 
@@ -126,7 +127,7 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 
 #### Item limits
 
-`GET /api/settings/item-limits` shows the workspace agent turn limit and item spend limit: the saved values and the effective values. An admin changes them with `PUT /api/settings/item-limits` and a body such as `{ "turns": 20, "spendUsd": 100 }`. Both are whole numbers, turns 0 to 1,000 and dollars 0 to 10,000. Once an item reaches a limit, Paws asks in Linear before its next agent turn. An omitted value or 0 means no limit of that kind; there is no built-in default. While a limit is on, a repository's `limits.item_turns` or `limits.item_spend_usd` in [paws.yaml](closeout-policy.md) takes precedence over its value; with no workspace limit of that kind, the repository's value does nothing. Admins change both on **Workspace › Item limits** in the dashboard; members see them read-only.
+`GET /api/settings/item-limits` shows the workspace agent turn limit and item spend limit: the saved values and the effective values. An admin changes them with `PUT /api/settings/item-limits` and a body such as `{ "turns": 20, "spendUsd": 100 }`. Both are whole numbers, turns 0 to 1,000 and dollars 0 to 10,000. Once an item reaches a limit, Paws asks in Linear before its next agent turn. The issue page shows the same decision: the turns and spend used against each limit, and exactly what **Keep going** adds; it raises only the limits the item reached. An omitted value or 0 means no limit of that kind; there is no built-in default. While a limit is on, a repository's `limits.item_turns` or `limits.item_spend_usd` in [paws.yaml](closeout-policy.md) takes precedence over its value; with no workspace limit of that kind, the repository's value does nothing. Admins change both on **Workspace › Item limits** in the dashboard; members see them read-only.
 
 ### Agents
 
@@ -260,7 +261,7 @@ All service calls use `Authorization: Bearer <token>` over HTTPS:
 
 | Method and path                                     | Behavior                                                                                                                                                                                                               |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/integrations/hoot/v1/connection`          | Verifies the configured Paws app can see the project in the chosen team.                                                                                                                                               |
+| `GET /api/integrations/hoot/v1/connection`          | Verifies the configured Paws app can see the project in the chosen team. Returns `creates`: `linear_issue`, or `paws_work` when Hoot starts Paws work instead (see below).                                             |
 | `POST /api/integrations/hoot/v1/links/start`        | Starts a ten-minute browser authorization with `state` and `code_challenge` (S256).                                                                                                                                    |
 | `POST /api/integrations/hoot/v1/links/exchange`     | Trades a single-use `code` and `code_verifier` for `user_grant` and `expires_at` (Unix milliseconds).                                                                                                                  |
 | `POST /api/integrations/hoot/v1/links/revoke`       | Revokes the grant in `X-Paws-User-Grant`.                                                                                                                                                                              |
@@ -286,3 +287,48 @@ create attributes the issue and the delegation to the intended user, creates
 an agent session, and reaches Paws intake with the user's normal account
 and permission gates. The local tests exercise the protocol with synthetic
 Linear responses, not a live workspace.
+
+### Hoot with no Linear connected
+
+Hoot can also start work in Paws itself, with no issue. Paws then starts the
+work as the linked Paws member, who owns it, and Hoot gets the work's key
+and its page in Paws. Leave every Linear value above unset and set:
+
+- `PAWS_PUBLIC_URL` and `PAWS_HOOT_CALLBACK_URL`, as above.
+- `PAWS_HOOT_WORKSPACE_ID`: the Paws workspace Hoot starts work in. Only its
+  members can link, and Hoot can read the status only of work it started there.
+- `PAWS_HOOT_TOKEN_SHA256`: the verifier of a fresh service bearer, bound to
+  that workspace:
+
+```sh
+token=$(openssl rand -hex 32)
+printf '%s\0%s\0%s\0%s' paws-hoot-token-v3 "$workspace" "$callback" "$token" \
+  | openssl dgst -sha256 -r
+```
+
+A user links from Hoot, signs in to Paws if needed and allows Hoot to start
+work as them. There is no Linear step, and the link carries no Linear token.
+Paws checks the member again on every write, and a member who leaves the
+workspace can no longer start work through Hoot.
+
+With Linear connected, `PAWS_HOOT_CREATES` chooses what Hoot creates:
+`linear_issue`, the default, or `paws_work`. With `paws_work`, the bearer and
+the Linear member check stay as above, links skip the Linear authorization,
+and Hoot uses the work routes below. The issue routes then answer 409, as the
+work routes do while Hoot files Linear issues.
+
+| Method and path                                | Behavior                                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/integrations/hoot/v1/work`          | Requires `X-Paws-User-Grant`. Starts the work through Paws's start command and returns `item_id`, `key`, `status` and `url`, the full address of the work's page in Paws. |
+| `GET /api/integrations/hoot/v1/work/{item_id}` | Returns the same fields for work Hoot started in this workspace. Other work returns 404.                                                                                  |
+
+The request takes `request_id`, `title` (1–200 characters) and `description`
+as for an issue, and an optional `repository` as `owner/repo`, which must be
+a repository the workspace connected. Leave it out to choose the repository
+later. The same request ID from the same member returns the same work, and a
+reused ID with different content returns 409. Paws never merges work Hoot
+started on its own: a person merges it.
+
+Hoot receives the work's events through [workspace webhooks](workspace-webhooks.md).
+Work with no issue names `item_id` and no issue fields, so match events by
+`item_id`.

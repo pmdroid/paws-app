@@ -12,6 +12,11 @@ export const routes: readonly string[] = `
 /api/settings/experimental
 /api/settings/findings
 /api/settings/hooks
+/api/settings/issue-sources
+/api/settings/issue-sources/:source/callback
+/api/settings/issue-sources/:source/connect
+/api/settings/issue-sources/:source/disconnect
+/api/settings/issue-sources/:source/settings
 /api/settings/issue-vm
 /api/settings/issue-vm/debug
 /api/settings/issue-vm/grants
@@ -21,6 +26,7 @@ export const routes: readonly string[] = `
 /api/settings/item-limits
 /api/settings/linear-client
 /api/settings/linear-client/webhook-secret
+/api/settings/linear-path
 /api/settings/linear-session
 /api/settings/merging
 /api/settings/model-prices

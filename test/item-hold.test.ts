@@ -32,9 +32,11 @@ function item(db: Db, id: string, state = "queued", position = 0) {
 
 function block(db: Db, blocker: string, blocked: string) {
   return seed(db, (q) =>
-    q.orm.insert(q.t.taskBlock).values({
-      blockerLinearIssueId: `issue-${blocker}`,
-      blockedLinearIssueId: `issue-${blocked}`,
+    q.orm.insert(q.t.workDependency).values({
+      blockerKind: "linear",
+      blockerRef: `issue-${blocker}`,
+      blockedKind: "linear",
+      blockedRef: `issue-${blocked}`,
     }),
   );
 }
@@ -250,8 +252,8 @@ test("without a workspace every queued item is held for the workspace, journaled
     ]);
     expect(lines).toEqual([
       "item PAS-8 held: blocked by PAS-7",
-      "item PAS-8 held: no Linear workspace",
-      "item PAS-9 held: no Linear workspace",
+      "item PAS-8 held: its workspace is not ready",
+      "item PAS-9 held: its workspace is not ready",
     ]);
     expect(
       (await createLiveStatusProvider(db).issues()).issues.find((entry) => entry.id === "PAS-9")

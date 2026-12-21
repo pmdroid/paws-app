@@ -99,6 +99,11 @@ export async function openLinear(options: {
     enrich?: true,
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
+  /**
+   * True when another path owns the event, such as a session the Linear plugin started. The old
+   * path then leaves the event alone, whether it came from a webhook or the catch-up read.
+   */
+  ownedElsewhere?: (event: AcceptedLinearEvent) => Promise<boolean>;
   consume?: boolean;
   /** Applies `{ type: 'stop' }`. Default enqueues the command job for the loop to drain. */
   submitCommand?: (command: LinearCommand) => Promise<void>;
@@ -153,6 +158,7 @@ export async function openLinear(options: {
           tracker,
           followUp: options.followUp,
           beforeEvent: options.beforeEvent,
+          ownedElsewhere: options.ownedElsewhere,
           cancelWebhookIntake: options.cancelWebhookIntake,
           beforeAcknowledgement: options.beforeAcknowledgement,
           progressReporter: options.progressReporter,

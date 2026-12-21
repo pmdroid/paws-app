@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
   beginImplementRun,
   insertQueuedItem,
@@ -12,6 +13,7 @@ import { render } from "../client/render";
 import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
 import { tempStore } from "../../../../test/pglite";
+import { seed } from "../../../../test/pglite-fixtures";
 
 const NOW = 1_700_000_000_000;
 
@@ -35,7 +37,8 @@ async function filed(): Promise<Db> {
   await db.run((q) =>
     recordItemFiledIssueSteps(q, {
       ...row,
-      linearIssueId: "lin-9",
+      sourceKind: "linear",
+      sourceRef: "lin-9",
       identifier: "ENG-9",
       title: "Document the flag",
       url: "https://linear.app/acme/issue/ENG-9",
@@ -45,7 +48,8 @@ async function filed(): Promise<Db> {
   await db.run((q) =>
     recordItemFiledIssueSteps(q, {
       ...row,
-      linearIssueId: "lin-item-ENG-2",
+      sourceKind: "linear",
+      sourceRef: "lin-item-ENG-2",
       identifier: "ENG-2",
       title: "Fix the cache",
       started: true,
@@ -99,7 +103,7 @@ describe("follow-ups on the issue page", () => {
     ]);
     expect(origin.filedFrom).toBeUndefined();
     const html = page(origin);
-    expect(html).toContain("Follow-up issues");
+    expect(html).toContain("Follow-up work");
     const lines = html.match(/<li[^>]*data-follow-up>.*?<\/li>/g)!;
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('href="/issues/ENG-2"');
@@ -158,5 +162,78 @@ describe("follow-ups on the issue page", () => {
     });
     expect(origin.followUps[1]!.pull).toBeUndefined();
     expect((await detail(db, "ENG-1", ["s1"])).followUps[0]).toEqual({ identifier: "ENG-2" });
+  });
+
+  test("follow-up work kept in Paws offers Start and Dismiss until someone decides", async () => {
+    const db = await filed();
+    for (const [id, state] of [
+      ["W-1", "proposed"],
+      ["W-2", "cancelled"],
+    ] as const) {
+      await insertQueuedItem(db, { id, title: `Step ${id}`, sessionKey: `k-${id}`, now: NOW + 3 });
+      await db.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.workItem)
+            .set({ state, sessionKey: null, linearIssueId: null })
+            .where(eq(q.t.workItem.id, id)),
+        ),
+      );
+    }
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "ws", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceUser)
+          .values({ id: "ada", linearUserId: "l-ada", name: "Ada", email: "ada@example.test" }),
+      (q) =>
+        q.orm.insert(q.t.workStart).values(
+          ["W-1", "W-2"].map((itemId) => ({
+            itemId,
+            workspaceId: "ws",
+            idempotencyKey: itemId,
+            mode: "code",
+            proposedBy: "ada",
+            proposedAt: NOW,
+          })),
+        ),
+    );
+    for (const [index, id] of ["W-1", "W-2"].entries())
+      await db.run((q) =>
+        recordItemFiledIssueSteps(q, {
+          itemId: "ENG-1",
+          runId: null,
+          url: null,
+          started: false,
+          sourceKind: "item",
+          sourceRef: id,
+          identifier: id,
+          title: `Step ${id}`,
+          filedAt: NOW + 3 + index,
+        }),
+      );
+    const origin = await detail(db, "ENG-1");
+    expect(origin.followUps.slice(2)).toEqual([
+      {
+        identifier: "W-1",
+        title: "Step W-1",
+        url: null,
+        started: false,
+        proposed: { itemId: "W-1", version: 0 },
+      },
+      { identifier: "W-2", title: "Step W-2", url: null, started: false, dismissed: true },
+    ]);
+    const lines = page(origin).match(/<li[^>]*data-follow-up[ >].*?<\/li>/g)!;
+    expect(lines[2]).toContain('data-action="follow-up-start"');
+    expect(lines[2]).toContain('data-action="follow-up-dismiss"');
+    expect(lines[2]).toContain('data-follow-up-item="W-1"');
+    expect(lines[3]).toContain(">Dismissed<");
+    expect(lines[3]).not.toContain("follow-up-start");
+    // The page of a follow-up kept in Paws names the work it came from.
+    expect((await detail(db, "W-2")).filedFrom).toMatchObject({ identifier: "ENG-1" });
   });
 });

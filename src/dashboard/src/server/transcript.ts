@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { getRunSteps, getWorkItemSteps } from "../../../db";
+import { getRunSteps, getWorkItemSteps, itemVisibleWith } from "../../../db";
 import { fullAgentTranscript, readLocalAgentTranscript } from "../live/transcript";
 import { dashboardOrigin } from "./request-origin";
 import type { StatusServerOptions } from "./handler";
@@ -26,11 +26,10 @@ export async function handleAgentTranscriptRequest(
   const { store } = options;
   const run = await store.run((q) => getRunSteps(q, runId));
   const item = run ? await store.run((q) => getWorkItemSteps(q, run.itemId)) : null;
-  const session = item?.sessionKey ?? null;
   if (
     !run ||
     !item ||
-    (options.sessionIds !== undefined && (!session || !options.sessionIds.includes(session)))
+    (options.sessionIds !== undefined && !itemVisibleWith(item, options.sessionIds))
   )
     return new Response("Not found", { status: 404, headers });
   const asJson = (request.headers.get("accept") ?? "").includes("application/json");

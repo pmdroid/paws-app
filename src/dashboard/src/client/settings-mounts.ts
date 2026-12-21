@@ -6,6 +6,7 @@ import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
+import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { mountIssueViewPreference } from "./issue-view-preference";
 import { createMergeSettings } from "./merge-settings";
@@ -40,6 +41,7 @@ export function createSettingsMounts(paint: () => void) {
   const closeoutSettings = createCloseoutSettings();
   const runnerVmKeys = createRunnerVmKeys();
   const debugSettings = createDebugSettings();
+  const issueSources = createIssueSources();
   const doctorChecks = createDoctorChecks();
   const timeLimitSettings = createTimeLimitSettings();
   const itemLimitSettings = createItemLimitSettings();
@@ -89,6 +91,8 @@ export function createSettingsMounts(paint: () => void) {
       if (closeoutRoot) closeoutSettings.mount(closeoutRoot, engine);
       const runnerVmKeysRoot = document.querySelector<HTMLElement>("#runner-vm-keys");
       if (runnerVmKeysRoot) runnerVmKeys.mount(runnerVmKeysRoot, engine);
+      const issueSourcesRoot = document.querySelector<HTMLElement>("#issue-sources");
+      if (issueSourcesRoot) issueSources.mount(issueSourcesRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       const timeLimitRoot = document.querySelector<HTMLElement>("#time-limit-settings");

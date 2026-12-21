@@ -10,9 +10,7 @@ export async function currentPhasesFor(
 ): Promise<Map<string, StatusCurrentPhase>> {
   if (records.length === 0) return new Map();
   const issues =
-    sessionIds === undefined
-      ? ("all" as const)
-      : new Set(records.map((record) => record.linearIdentifier));
+    sessionIds === undefined ? ("all" as const) : new Set(records.map((record) => record.key));
   return store.run(function* (q) {
     const workspaces = yield* itemWorkspaceIdsSteps(
       q,

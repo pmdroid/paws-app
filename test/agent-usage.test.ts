@@ -58,7 +58,7 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ ownerUserId: "member", linearProjectId: "project", linearProjectName: "Costs" })
+        .set({ ownerUserId: "member", projectId: "project", projectName: "Costs" })
         .where(eq(q.t.workItem.id, "item")),
     );
   });

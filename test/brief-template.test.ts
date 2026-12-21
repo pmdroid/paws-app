@@ -47,7 +47,7 @@ describe("brief templates", () => {
       "User update:\nUpdate",
       "Task",
       "Session",
-      `Immutable Linear conversation history:\n${JSON.stringify(input.activities)}`,
+      `Immutable conversation history:\n${JSON.stringify(input.activities)}`,
     ].join("\n\n");
     expect(renderWorkContext(defaultBriefTemplate(), input)).toBe(expected);
   });

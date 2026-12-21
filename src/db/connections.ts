@@ -216,8 +216,10 @@ export function* linearInstallationFactsSteps(
       .from(w)
       .where(eq(w.id, workspaceId)),
   );
-  if (found === undefined) return null;
-  const here = yield* appEvidenceSteps(q, found.organizationId);
+  // A workspace whose people sign in with GitHub has no Linear installation to describe.
+  if (found === undefined || found.organizationId === null) return null;
+  const organizationId = found.organizationId;
+  const here = yield* appEvidenceSteps(q, organizationId);
   const elsewhere = here === null && (yield* appEvidenceSteps(q, null)) !== null;
   const person =
     here === null
@@ -229,7 +231,7 @@ export function* linearInstallationFactsSteps(
     q.orm
       .select({ one: sql`1` })
       .from(r)
-      .where(and(eq(r.organizationId, found.organizationId), isNull(r.restoredAfter)))
+      .where(and(eq(r.organizationId, organizationId), isNull(r.restoredAfter)))
       .limit(1),
   );
   const permission =
@@ -264,7 +266,7 @@ export function* linearInstallationFactsSteps(
             .orderBy(asc(t.teamId)),
         );
   return {
-    organizationId: found.organizationId,
+    organizationId,
     organizationName: found.name,
     here,
     elsewhere,

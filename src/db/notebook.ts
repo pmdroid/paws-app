@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
@@ -191,9 +192,9 @@ export function* workItemProjectsSteps(
   const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
-      .selectDistinct({ id: workItem.linearProjectId, name: workItem.linearProjectName })
+      .selectDistinct({ id: workItem.projectId, name: workItem.projectName })
       .from(workItem)
-      .where(inArray(workItem.linearProjectId, [...projectIds])),
+      .where(inArray(workItem.projectId, [...projectIds])),
   );
   return rows.flatMap((row) => (row.id === null ? [] : [{ id: row.id, name: row.name }]));
 }
@@ -209,7 +210,7 @@ export function* notebookChangeLabelsSteps(
   const items = input.itemIds.length
     ? yield* q.all(
         q.orm
-          .select({ id: item.id, linearIdentifier: item.linearIdentifier })
+          .select({ id: item.id, linearIdentifier: itemKeySql(item) })
           .from(item)
           .where(inArray(item.id, input.itemIds)),
       )

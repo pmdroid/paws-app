@@ -194,6 +194,7 @@ import {
 import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
 
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
+import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
@@ -1702,6 +1703,10 @@ export async function executeRunnerCommand(
         );
         inputFiles = inputFiles.filter((_, index) => index !== command.skillsInputId);
       }
+      await excludeRunnerInputs(
+        worktree,
+        inputFiles.map((file) => file.path),
+      );
       for (const file of resumed ? [] : inputFiles) {
         const parts = file.path.split("/");
         let parent = worktree;

@@ -17,7 +17,8 @@ import {
   type StatusCiCheck,
   type StatusIssueVm,
 } from "../contract";
-import { plainTask, render, timelineGroups } from "./render";
+import { plainTask } from "./format";
+import { render, timelineGroups } from "./render";
 import { themedMarkup } from "./theme";
 
 /** ENG-101 delegated twice: the current session shares a Linear session with ENG-102. */

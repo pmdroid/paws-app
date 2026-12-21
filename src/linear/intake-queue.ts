@@ -340,6 +340,8 @@ export function createLinearIntake(options: {
     enrich?: true,
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
+  /** True when another path owns the event, so this one leaves it alone. */
+  ownedElsewhere?: (event: AcceptedLinearEvent) => Promise<boolean>;
   /** The session already has an item in flight, so a failed follow-up retries quietly. */
   sessionBusy?: (sessionId: string) => Promise<boolean>;
   signal: AbortSignal;
@@ -380,6 +382,8 @@ export function createLinearIntake(options: {
     const task = forIssue(() =>
       linearCaller("events", async () => {
         signal.throwIfAborted();
+        if (options.ownedElsewhere !== undefined && (await options.ownedElsewhere(event)))
+          return false;
         if (mode.phase !== "arrive" && linearCommentOf(event) !== null)
           return followUp?.(event, tracker);
         if (!early && !checked && beforeEvent !== undefined && !(await beforeEvent(event, request)))

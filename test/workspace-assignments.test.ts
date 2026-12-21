@@ -1106,6 +1106,21 @@ for (const change of ["spec", "repository", "membership"])
     }
   });
 
+test("intake goes on when only the issue's labels change after continuation checks", async () => {
+  const f = await fixture();
+  try {
+    await f.assignments.authorize(f.event);
+    await f.callback(await f.begin());
+    f.changeAtIntake(async () => {
+      f.tracker.epics.get("issue")!.labels = ["Backend"];
+    });
+    await f.jobs().tick();
+    expect((await listWorkItems(f.db)).map((item) => item.linearIssueId)).toEqual(["issue"]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a new canonical generation does not reuse an obsolete onboarding hold", async () => {
   const f = await fixture();
   try {

@@ -2,6 +2,7 @@ import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   listAgentBindingsSteps,
+  connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
   eligibleRunnerRowsSteps,
   getWorkItemRepositoryChoiceSteps,
@@ -19,6 +20,7 @@ import {
   runnerRepositoryRefusalSteps,
   runnerUpgradingToSteps,
   RUNNER_ONLINE_MS,
+  standaloneTeamId,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
@@ -206,12 +208,42 @@ export function* itemOwnerScopeSteps(q: Q, itemId: string) {
 
 type ItemOwnerScope = { workspaceId: string; teamId: string; ownerUserId: string };
 
+/**
+ * The scope of an item started in Paws, which has no Linear session: the workspace of its start
+ * record and the person who started it. Its team is the workspace's own team when the starter is
+ * in it, else the first of the starter's teams that maps the item's repository, else the
+ * starter's first team. Runner checks then hold the same as for work from Linear.
+ */
+export function* startedItemScopeSteps(
+  q: Q,
+  input: { itemId: string; workspaceId: string | null; ownerUserId: string | null },
+): Steps<ItemOwnerScope | RunnerVerdictsMissing> {
+  const { itemId, workspaceId, ownerUserId } = input;
+  if (!workspaceId) return { missing: "workspace_missing" };
+  if (!ownerUserId) return { missing: "owner_missing" };
+  const member = yield* workspaceMemberSteps(q, workspaceId, ownerUserId);
+  const binding = yield* getWorkItemRepositorySteps(q, itemId);
+  const mapped = binding
+    ? yield* connectedRepositoryTeamIdsSteps(q, workspaceId, `${binding.owner}/${binding.repo}`)
+    : [];
+  const own = standaloneTeamId(workspaceId);
+  const teamId =
+    [own, ...mapped].find((id) => member?.teamIds.includes(id)) ?? member?.teamIds[0] ?? own;
+  return { workspaceId, teamId, ownerUserId };
+}
+
 export function* itemOwnerScopeOutcomeSteps(
   q: Q,
   itemId: string,
 ): Steps<ItemOwnerScope | RunnerVerdictsMissing> {
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   if (!scope) return { missing: "discard" };
+  if (!scope.sessionId && scope.startedBy)
+    return yield* startedItemScopeSteps(q, {
+      itemId,
+      workspaceId: scope.workspaceId,
+      ownerUserId: scope.ownerUserId ?? scope.startedBy,
+    });
   if (!scope.sessionId) return { missing: "session_missing" };
   if (!scope.workspaceId) return { missing: "workspace_missing" };
   if (!scope.teamId) return { missing: "team_missing" };
@@ -239,8 +271,8 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
 
 /**
  * Whether the person who owns a work item has a runner they may use for its work right now, by
- * the same check placement uses. Null when the item has no Linear session,
- * workspace, team or owner yet, so the caller keeps its usual behavior.
+ * the same check placement uses. Null when the item has neither a Linear session nor a start, or
+ * no workspace, team or owner yet, so the caller keeps its usual behavior.
  */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);

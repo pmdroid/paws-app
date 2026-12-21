@@ -473,7 +473,7 @@ export async function askAboutSlowCi(
     const hours = Math.round(MERGE_CI_ASK_AFTER_MS / (60 * 60_000));
     yield* askSteps(
       q,
-      { itemId, runId: item.currentRunId, sessionId: item.sessionKey, version: item.version },
+      { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },
       "time-limit",
       [
         input.checks.startsWith(PULL_RUN_MISSING)

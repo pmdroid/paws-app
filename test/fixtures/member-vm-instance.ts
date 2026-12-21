@@ -111,7 +111,7 @@ const paws = await startPaws(
     LINEAR_CLIENT_ID: "client",
     LINEAR_ACCESS_TOKEN: "fixture-access",
     LINEAR_APP_USER_ID: "app",
-    LINEAR_WEBHOOKS: "false",
+    PAWS_WEBHOOKS: "false",
   },
   {
     ...(process.env.PAWS_FIXTURE_NO_EXE_DEV === "1"

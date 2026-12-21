@@ -35,6 +35,14 @@ Paws has two workspace roles: `admin` and `member`. Admins assign roles on Works
 
 You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners; they must pair them again. Ask an administrator to change members or roles.
 
+## Sign in with GitHub, without Linear
+
+Paws can also run with no Linear installation. With `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
+
+Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
+
+Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one, and credits it on work the person starts in Paws ([credit link](github-app.md#credit-link)). Work from Linear still credits only the separate, optional credit link. Linking a Linear account to a member who signs in with GitHub is not available yet.
+
 ## Admission
 
 There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.
@@ -80,3 +88,9 @@ Repository access comes from the Linear team to repository mapping in Integratio
 - "<team> has no repository in Paws yet. Ask <admins> to map one in Integrations, then delegate again."
 - "<owner/repo> isn't mapped to <team> in Paws."
 - "You're not a member of <team> in Paws."
+
+## MCP connections
+
+An MCP client connects to `/mcp` after a member signs in to Paws and allows it on the consent page. A connection always reads the work the member can see (`paws:runtime:read`). When the client also asks for `paws:work:write`, the consent page shows a separate box; the connection can change work only if the member ticks it.
+
+With that permission the `set_dependencies` tool replaces the work items that one work item waits for. Give the work item's key and `depends_on`, a list of up to 20 work item keys; an empty list clears them. Only the member who added the work can change it, and once it has started only the member who started it. Each blocker must be a work item on a repository the connection can read. Paws refuses a set that would make a work item wait for itself, directly or through others, with `dependency_cycle`, and finished work with `work_finished`. A missing key and work out of reach both answer `not_found`. Paws starts the work once every blocker has merged, or completed when it only answers. Every call, accepted or refused, is recorded in the workspace access audit.
