@@ -1,21 +1,13 @@
-import { journalCaught } from "../journal";
 import { isTerminalWorkItemState, type LinearCommand, type WorkItemState } from "../core";
 import {
-  issueItemsCreatedBySteps,
   applyLinearCommandSteps,
-  mergeCallInFlightSteps,
   changeLinearTeamAccessSteps,
   clearSyncCursorSteps,
   commandInstance,
-  completeMergedItemSteps,
   emitJobReady,
   enqueueOutboxOnceSteps,
   pendingSessionCreationSteps,
   listOutboxSteps,
-  getConfirmedRemoteMergeSteps,
-  getItemPullRequestSteps,
-  getWorkItemSteps,
-  journal,
   advanceLinearSessionGenerationSteps,
   dropLinearSessionDeliveriesSteps,
   getLinearSessionAccessSteps,
@@ -39,12 +31,10 @@ import {
   utcTime,
   type AcceptedLinearEvent,
   type LinearAdministration,
-  type LinearIssueClosed,
 } from "../linear";
 import { deliverStopCommands, type CommandContext } from "./stop-delivery";
 
 const notifications = new WeakMap<Db, Map<string, Promise<void>>>();
-
 
 export async function handleLinearAdministration(
   store: Db,
@@ -264,4 +254,3 @@ function* cancelSessionsSteps(
   }
   return commands;
 }
-

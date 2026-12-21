@@ -308,7 +308,11 @@ describeSharedPglite((store) => {
       );
     });
     await item(db, "first", { sessionKey: "session" });
-    expect(await db.run((q) => issueItemsCreatedBySteps(q, { provider: "linear", externalId: "issue" }, 1))).toEqual([
+    expect(
+      await db.run((q) =>
+        issueItemsCreatedBySteps(q, { provider: "linear", externalId: "issue" }, 1),
+      ),
+    ).toEqual([
       {
         id: "first",
         identifier: "first",

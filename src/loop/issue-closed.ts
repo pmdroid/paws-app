@@ -148,13 +148,11 @@ function* openIssueTasksSteps(
   closed: IssueClosedEvent,
 ): Steps<{ id: string; identifier: string; state: WorkItemState; sessionKey: string | null }[]> {
   const { issue } = closed;
-  return (
-    yield* issueItemsCreatedBySteps(
-      q,
-      { provider: issue.source, externalId: issue.externalId },
-      closed.closedAtMs,
-    )
-  )
+  return (yield* issueItemsCreatedBySteps(
+    q,
+    { provider: issue.source, externalId: issue.externalId },
+    closed.closedAtMs,
+  ))
     .map((row) => ({ ...row, state: row.state as WorkItemState }))
     .filter(
       (row) =>

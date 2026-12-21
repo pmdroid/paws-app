@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { connectionChangeResetsAccess, type IssueClosedEvent, type LinearCommand } from "../src/core";
+import {
+  connectionChangeResetsAccess,
+  type IssueClosedEvent,
+  type LinearCommand,
+} from "../src/core";
 import { getWorkItemSteps, type Db } from "../src/db";
 import {
   linearConnectionChangedEvent,

@@ -45,6 +45,8 @@ export async function sweepFailedIssues(
   const closed: ClosedIssueTask[] = [];
   for (const closure of closures)
     if (ids.includes(closure.issueId))
-      closed.push(...(await closeClosedIssueTasks(store, linearIssueClosedEvent(closure), options)));
+      closed.push(
+        ...(await closeClosedIssueTasks(store, linearIssueClosedEvent(closure), options)),
+      );
   return closed;
 }
