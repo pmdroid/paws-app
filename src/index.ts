@@ -7,9 +7,11 @@ import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
   browserSetupRuntime,
+  forgetSetupToken,
   resolveLinearClient,
   SETUP_TOKEN_FILE,
   setupLink,
+  setupToken,
 } from "./onboarding";
 import {
   createFindingGrouping,
@@ -230,6 +232,7 @@ import {
   memberVmProviderId,
   observeDb,
   onCommittedTransition,
+  standaloneWorkspace,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -614,6 +617,7 @@ const WORKER_NEEDS_SETUP =
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
   const publicDashboard = envSource.PAWS_PUBLIC_DASHBOARD === "1";
+  const githubSignIn = readSignIn(envSource, publicDashboard) === "github";
   const proxy = publicTlsProxy(envSource);
   const tls =
     proxy || !roleComponents(settings.role).web
@@ -645,7 +649,29 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     )
       throw new Error("Public dashboard requires an HTTPS origin in PAWS_PUBLIC_URL.");
   }
-  return { settings, publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls };
+  return {
+    settings,
+    publicDashboard,
+    githubSignIn,
+    proxy,
+    tls,
+    runnerConfig,
+    runnerDispatch,
+    runnerTls,
+  };
+}
+
+/**
+ * `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or
+ * `github`, which runs Paws without a Linear installation and admits only invited people.
+ */
+function readSignIn(envSource: EnvSource, publicDashboard: boolean): "linear" | "github" {
+  const value = envSource.PAWS_SIGN_IN?.trim() || "linear";
+  if (value !== "linear" && value !== "github")
+    throw new Error('PAWS_SIGN_IN must be "linear" or "github".');
+  if (value === "github" && !publicDashboard)
+    throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
+  return value;
 }
 
 async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
@@ -674,7 +700,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
+  const { publicDashboard, githubSignIn, proxy, tls, runnerConfig, runnerDispatch, runnerTls } =
+    startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -773,6 +800,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   if (
     publicDashboard &&
+    !githubSignIn &&
     (browserSetup.pending ||
       runtime.linearClientId === null ||
       (await linearRevoked()) ||
@@ -1008,23 +1036,34 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } catch (error) {
     journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
   }
-  const reconnectLinear = publicDashboard
-    ? createBrowserOnboarding({
-        db: store,
-        home: paths.home,
-        origin: runtime.publicUrl!,
-        clientId: null,
-        clientSecret: null,
-        client: linearClient,
-        expectedOrganizationId: runtime.linearOrganizationId,
-        reconnect: true,
-        installed() {
-          linearReconnect = false;
-        },
-      })
-    : null;
+  const reconnectLinear =
+    publicDashboard && !githubSignIn
+      ? createBrowserOnboarding({
+          db: store,
+          home: paths.home,
+          origin: runtime.publicUrl!,
+          clientId: null,
+          clientSecret: null,
+          client: linearClient,
+          expectedOrganizationId: runtime.linearOrganizationId,
+          reconnect: true,
+          installed() {
+            linearReconnect = false;
+          },
+        })
+      : null;
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home, envSource);
   const resolveApp = (repository: string) => appActivation.resolve(repository);
+  /** The GitHub App's OAuth client, for GitHub sign-in and commit attribution. */
+  const githubAppClient = () => {
+    try {
+      const { clientId, clientSecret } = appActivation.template();
+      return { clientId, clientSecret };
+    } catch (error) {
+      journalCaught(error, "index.startPaws.template", null);
+      return undefined;
+    }
+  };
   const snapshotReader = createGitHubSnapshotReader({
     locate: (name) => {
       const repository = repositoryBinding(name);
@@ -1504,7 +1543,43 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     members = cacheLinearMemberships(linear.memberships);
     memberSync = createWorkspaceMemberSync(store, linear.memberships);
   }
-  if (publicDashboard) {
+  if (githubSignIn) {
+    try {
+      const secretsDir = paths.secretsDir;
+      const claimed = async () => (await standaloneWorkspace(store)) !== null;
+      if (components.web && !(await claimed())) {
+        await setupToken(secretsDir);
+        console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
+      }
+      workspace = startWorkspaceAccess({
+        store,
+        publicUrl: runtime.publicUrl!,
+        clientId: "",
+        secretsDir,
+        githubAttributionClient: githubAppClient(),
+        setup: {
+          token: async () => ((await claimed()) ? null : await setupToken(secretsDir)),
+          forget: () => forgetSetupToken(secretsDir),
+        },
+        onMemberRevoked: async () => {
+          await runnerReady;
+          await runnerHttp?.control.expireConnections();
+        },
+        interruptItem: async (itemId) => {
+          await orchestrator?.interruptItem(itemId);
+        },
+        onboardingReadiness: createOnboardingReadiness(store),
+        refreshIntervalMs: null,
+        onError: () => console.error("Paws workspace access refresh failed."),
+      });
+    } catch (error) {
+      abort.abort();
+      releaseSettings();
+      await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
+      await database.close();
+      throw error;
+    }
+  } else if (publicDashboard) {
     if (linear?.memberships === null || linear?.memberships === undefined) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
@@ -1538,15 +1613,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         assignments,
         onboardingReadiness: createOnboardingReadiness(store),
         secretsDir: paths.secretsDir,
-        githubAttributionClient: (() => {
-          try {
-            const { clientId, clientSecret } = appActivation.template();
-            return { clientId, clientSecret };
-          } catch (caughtError2) {
-            journalCaught(caughtError2, "index.startPaws.template", null);
-            return undefined;
-          }
-        })(),
+        githubAttributionClient: githubAppClient(),
         store,
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
@@ -2174,26 +2241,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : null;
       });
     const member = await load();
+    // A Linear issue needs a Linear account, so a member who signed in with GitHub only is refused.
+    const linearUserId = member?.linearUserId ?? null;
     if (
       !member ||
-      !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate").allowed
+      linearUserId === null ||
+      !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linear.memberships.member(
-      scope.organizationId,
-      member.linearUserId,
-      signal,
-    );
+    const identity = await linear.memberships.member(scope.organizationId, linearUserId, signal);
     const latest = await load();
-    return latest?.linearUserId === member.linearUserId &&
-      canAct(
-        { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
-        "delegate",
-      ).allowed
+    return latest?.linearUserId === linearUserId &&
+      canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
+        .allowed
       ? {
           workspaceId: latest.workspaceId,
           userId: latest.userId,
-          linearUserId: latest.linearUserId,
+          linearUserId,
         }
       : null;
   };
@@ -2524,7 +2588,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const tracker = linear?.tracker ?? null;
   const managed = Boolean(workspace && linear?.tracker && linear.issueLifecycle);
-  if (!managed) journal(LINEAR_WORKSPACE_REQUIRED);
+  if (!managed && !githubSignIn) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
   if (components.worker) {
     await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
@@ -3007,12 +3071,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
               : null;
             const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
-            if (!currentWorkspace || !actorId || !session?.teamId || !members) return deny(false);
+            if (!currentWorkspace?.organizationId || !actorId || !session?.teamId || !members)
+              return deny(false);
+            const currentOrganizationId = currentWorkspace.organizationId;
             const member = await store.run((q) =>
               workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
             );
             const identity = await members
-              .member(currentWorkspace.organizationId, actorId, signal)
+              .member(currentOrganizationId, actorId, signal)
               .catch((error: unknown) => {
                 members?.forget();
                 throw error;
@@ -3029,7 +3095,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               currentSession.oauthClientId !== session.oauthClientId ||
               currentSession.appUserId !== session.appUserId ||
               currentSession.teamId !== session.teamId ||
-              identity.organizationId !== currentWorkspace.organizationId ||
+              identity.organizationId !== currentOrganizationId ||
               identity.userId !== actorId
             )
               return deny(false);

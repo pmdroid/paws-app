@@ -15,6 +15,8 @@ export type WorkspaceOAuthRequest = {
   bootstrapHash: string | null;
   assignmentHash?: string | null;
   expiresAt: number;
+  /** Which sign-in started the request. A callback consumes only its own provider's requests. */
+  provider?: "linear" | "github";
 };
 
 export function* saveWorkspaceOAuthRequestSteps(
@@ -33,6 +35,7 @@ export function* saveWorkspaceOAuthRequestSteps(
       bootstrapHash: input.bootstrapHash,
       expiresAt: input.expiresAt,
       assignmentHash: input.assignmentHash ?? null,
+      provider: input.provider ?? "linear",
     }),
   );
   return true;
@@ -43,6 +46,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
   stateHash: string,
   browserHash: string,
   now: number,
+  provider: "linear" | "github" = "linear",
 ): Steps<WorkspaceOAuthRequest | null> {
   const { workspaceOauthRequest: request } = q.t;
   const row = yield* q.one(
@@ -52,6 +56,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
         and(
           eq(request.stateHash, stateHash),
           eq(request.browserHash, browserHash),
+          eq(request.provider, provider),
           gt(request.expiresAt, now),
         ),
       )
@@ -113,7 +118,8 @@ export function* activeWorkspaceLinearUserIdsSteps(q: Q, workspaceId: string) {
       .where(and(eq(member.workspaceId, workspaceId), eq(member.active, 1)))
       .orderBy(asc(user.id)),
   );
-  return rows.map(({ id }) => id);
+  // A member who joined by invite has no Linear account to sync.
+  return rows.flatMap(({ id }) => (id === null ? [] : [id]));
 }
 
 export async function listWorkspaceMembers(store: Db, workspaceId: string) {

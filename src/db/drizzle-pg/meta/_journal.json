@@ -1177,6 +1177,13 @@
       "when": 1797846415000,
       "tag": "0167_session_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1797847571077,
+      "tag": "0174_standalone_github_sign_in",
+      "breakpoints": true
     }
   ]
 }

@@ -110,6 +110,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       onboarding?: boolean;
       configured?: boolean;
       reconnect?: boolean;
+      signIn?: "linear" | "github";
     } | null;
     const onboarding = state?.onboarding === true;
     const reconnect = state?.reconnect === true;
@@ -129,6 +130,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     const content = document.querySelector("#page-content");
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
+    if (state?.signIn === "github") {
+      if (content !== null)
+        renderMarkup(
+          content,
+          `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="muted">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
+        );
+      if (root !== null) root.hidden = true;
+      return false;
+    }
     const heading = reconnect
       ? "Reconnect Linear"
       : onboarding
