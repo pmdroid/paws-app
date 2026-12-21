@@ -15,7 +15,6 @@ const built = await Bun.build({
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   target: "browser",
   format: "esm",
-  // video.js loads as its own chunk the first time a video plays.
   splitting: true,
 });
 

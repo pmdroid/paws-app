@@ -13,7 +13,6 @@ import {
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { getQuestionSteps, type StoredQuestion } from "./store";
 
-/** The button on the overview's Needs you list and the session link label. */
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
   screenshots: "Review screenshots",
@@ -24,7 +23,6 @@ export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   spend: "Answer question",
 };
 
-/** The card on the item page each kind opens: `/dashboard/issues/PAS-633#closeout`. */
 export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   bypass: "closeout",
   screenshots: "visual-review",
@@ -146,7 +144,6 @@ function spendDetail(spend: LinkAskSpend): string {
   return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")})${spend.split ? ", split the issue," : ""} or stop.`;
 }
 
-/** Paws reminds once after this long without a decision. There is no timeout. */
 export const LINK_ASK_REMINDER_MS = 24 * 60 * 60 * 1000;
 
 export function linkAskTitle(kind: LinkAskKind, head: string): string {
@@ -169,7 +166,6 @@ export function linkAskTitle(kind: LinkAskKind, head: string): string {
   }
 }
 
-/** The Markdown of the one elicitation: what needs a decision, the commit, and the link. */
 export function linkAskBody(input: { title: string; detail: string; link: string }): string {
   return [
     `**${input.title}**${input.detail.trim() ? `\n${input.detail.trim()}` : ""}`,
@@ -186,7 +182,6 @@ export function linkAskReminderBody(ask: LinkAsk): string {
   ].join("\n\n");
 }
 
-/** What the person did, after their name: "approved the high-risk changes in 7f65200 in Paws". */
 function decided(ask: LinkAsk, decision: LinkAskDecision): string {
   const commit = shortCommit(ask.headCommit);
   if (decision === "answer") return "answered in Paws";
@@ -212,7 +207,6 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
   }[ask.kind];
 }
 
-/** The note Paws posts once a person decided on the item page. */
 export function linkAskDecidedNote(
   ask: LinkAsk,
   decision: LinkAskDecision,
@@ -223,25 +217,21 @@ export function linkAskDecidedNote(
   return note ? `${what}: ${note}` : `${what}.`;
 }
 
-/** "4 more review rounds", or "more review rounds" when the policy limit is unknown. */
 function moreRounds(ask: LinkAsk): string {
   const limit = ask.rounds?.limit ?? null;
   if (limit === 1) return "1 more review round";
   return limit === null ? "more review rounds" : `${limit} more review rounds`;
 }
 
-/** The handoff the agent gets when a decision or a guidance reply sends the item back. */
 export function linkAskHandoff(
   ask: LinkAsk,
   input: {
     decision: LinkAskDecision | "guidance";
     note: string | null;
-    /** On a `rule` ask: the rule findings the agent fixes, as `onFail: fix` would hand them over. */
     findings?: string;
   },
 ): string {
   const note = input.note?.trim() ?? "";
-  // A reply in Linear on a rounds ask is Rethink the approach with the reply as the note.
   if (ask.kind === "rounds") return roundsHandoff(ask, input.decision, note);
   if (ask.kind === "spend" && input.decision === "split")
     return [
@@ -288,7 +278,6 @@ function roundsHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance", not
   ].join("\n");
 }
 
-/** The detail of a rounds ask: how many rounds failed, and the recurring class of bug or the open findings. */
 export function reviewRoundsDetail(rounds: LinkAskRounds): string {
   const count = rounds.rounds.length;
   const open = rounds.open.length;
@@ -420,7 +409,6 @@ export function* openLinkAskSteps(
   return { question, linkAsk };
 }
 
-/** Adds the ask's link to the session while it is open. */
 export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   const shown = linkAskShown(question);
   if (shown === null) return;
@@ -435,7 +423,6 @@ export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number)
   });
 }
 
-/** Takes the link off the session once the ask closed. */
 export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): Steps<void> {
   const ask = yield* getLinkAskSteps(q, questionId);
   const sessionId = (yield* getQuestionSteps(q, questionId))?.sessionId;
@@ -452,7 +439,6 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
 }
 
 function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {
-  // Paws writes this context itself in openLinkAskSteps.
   const context = JSON.parse(question.context ?? "{}") as { link?: unknown; label?: unknown };
   return typeof context.link === "string" && context.link && typeof context.label === "string"
     ? { label: context.label, url: context.link }

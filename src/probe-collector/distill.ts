@@ -2,7 +2,6 @@ import { z } from "zod";
 import { jsonIn } from "./agent";
 import type { BreakRef, Candidate, CandidateLink, Source } from "./types";
 
-/** Longest distill prompt, in characters. Later sources are left out past it. */
 const MAX_PROMPT_CHARS = 400_000;
 
 const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -58,10 +57,6 @@ export function distillPrompt(repository: string, sources: readonly Source[]): s
   return parts.join("\n\n---\n\n");
 }
 
-/**
- * Candidates from the distill reply. A source id the reply invents is dropped; a candidate
- * left without a source, or whose id or summary cannot be a rule's, is not decidable.
- */
 export function parseCandidates(text: string, sources: readonly Source[]): Candidate[] {
   const parsed = replySchema.safeParse(jsonIn(text));
   if (!parsed.success)

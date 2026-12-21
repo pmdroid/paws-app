@@ -147,7 +147,6 @@ export type TerminalExecution = {
 const TERMINAL_PHASES = ["complete", "interrupted"];
 const payloadRunId = sql<string>`json_extract(${execution.payload},'$.runId')`;
 const payloadGeneration = sql<number>`json_extract(${execution.payload},'$.generation')`;
-// Host requests the agent waits on: each holds the answer cursor and pauses work accounting.
 const ANSWERED_TYPES = [
   "question",
   "artifact",
@@ -180,7 +179,7 @@ export function openExecutionJournal(root: string) {
   ddl(db);
   const orm = drizzle(db);
   const store = sqliteDb(db);
-  // Recover a crash between recording Paws's decision and changing the execution phase.
+  // Invariant: Recover a crash between recording Paws's decision and changing the execution phase.
   orm
     .update(execution)
     .set({
@@ -611,7 +610,7 @@ export function openExecutionJournal(root: string) {
               row.prefixHash)
         )
           throw new Error("Runner event journal was rewritten");
-        // Result replay still validates the consumed prefix of a terminal execution.
+        // Invariant: Result replay still validates the consumed prefix of a terminal execution.
         if (terminal) return;
         let offset = row.consumed;
         let sequence = (yield* q.one(
@@ -959,7 +958,6 @@ export function openExecutionJournal(root: string) {
         .where(and(eq(execution.id, id), eq(execution.sessionState, "")))
         .run();
     },
-    /** Marks an unsent artifact as refused by Paws, so the event is sent without its bytes. */
     dropArtifact(id: string, sequence: number, reason: string) {
       const row = unsentPayload(id, sequence);
       const event = row && RunnerEventSchema.parse(JSON.parse(row.payload));
@@ -969,7 +967,6 @@ export function openExecutionJournal(root: string) {
       replaceUnsent(id, sequence, JSON.stringify(dropped));
       return dropped;
     },
-    /** Marks an unsent checkpoint as not published, so Paws never records its commit. */
     dropCheckpoint(id: string, sequence: number, reason: string) {
       const row = unsentPayload(id, sequence);
       const event = row && RunnerEventSchema.parse(JSON.parse(row.payload));

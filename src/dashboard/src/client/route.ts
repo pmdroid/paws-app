@@ -113,10 +113,6 @@ export type RouteResource =
   | "evidence"
   | null;
 
-/**
- * The resource the page loads and polls. Runners, Findings and Settings load their own APIs, and
- * an alias resolves once through `/api/aliases`.
- */
 export function routeResource(route: Route): RouteResource {
   if (route.view === "overview") return "overview";
   if (route.view === "issues") return route.id === null ? "issues" : "issue";
@@ -137,7 +133,6 @@ export function issueListRedirect(path: string): string | null {
 function improvementRoute(rest: string[]): Route | null {
   const [first, second] = rest;
   if (first === undefined) return { view: "improvements", tab: "review", id: null };
-  // Retro history, reports and settings are gone; their old addresses open the inbox.
   if (rest.length === 1 && (first === "history" || first === "settings"))
     return { view: "improvements", tab: "review", id: null };
   if (first === "reports")

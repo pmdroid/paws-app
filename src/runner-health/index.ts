@@ -73,11 +73,6 @@ class NoSignedInAccountError extends Error {
   }
 }
 
-/**
- * Whether a background check of this agent is due. An agent nothing has answered for yet gets
- * one, because a check is what finds out whether it is signed in. After that only an agent
- * signed in here or used here recently is checked: every 30 minutes while it passes, else every 5.
- */
 function checkDue(
   entry: History | undefined,
   state: { lastUsedAt: number } | undefined,
@@ -100,7 +95,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       throw new Error("Runner access denied");
     return { member, runner };
   }
-  /** The runner, while it is not revoked and its owner may still use the workspace. */
   function* identitySteps(q: Q, runnerId: string) {
     const runner = yield* getRunnerSteps(q, runnerId);
     if (
@@ -126,7 +120,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       throw new Error("Runner health command binding changed");
     return value;
   }
-  /** Latest sign-in checks per agent. Bounded so old command rows are not rescanned. */
   function* historySteps(
     q: Q,
     runnerId: string,
@@ -244,10 +237,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         return { commandId, expiresAt };
       });
     },
-    /**
-     * Queues a login_check per agent that is due on active, recently seen runners. Queues nothing
-     * on a runner while a helper waits for its lane. Never queues probe: it runs a model turn.
-     */
     async refresh() {
       const at = now();
       const runners = await store.run((q) => seenMemberRunnersSteps(q, at - RECENTLY_SEEN_MS));
@@ -277,7 +266,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       }
       if (errors.length) throw errors[0];
     },
-    /** Checks an agent right after its sign-in completes, unless a check is already in flight. */
     afterSignIn(runnerId: string, agent: Agent) {
       return store.transaction(function* (q) {
         const at = now();

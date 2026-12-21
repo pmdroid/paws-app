@@ -77,7 +77,6 @@ test("a plan turn's message yields its summary and validated drafts", () => {
     Edit: "edit-ask",
     "edit.": "edit-ask",
     "Split the second one": "edit",
-    // Instructions that start with a choice word are edits, never approval to file or discard.
     "Create a fourth sub-issue for migration": "edit",
     "Create smaller sub-issues instead": "edit",
     "Create 2 sub-issues": "edit",
@@ -250,7 +249,6 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
     await jobs.tick();
     expect(await getTaskMode(db, itemId)).toBe("plan");
 
-    // The proposal arrives as one select elicitation, and the run wrote nothing.
     expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
     const first = (await findOpenQuestion(db, "session"))!;
     expect(first).toMatchObject({
@@ -275,7 +273,6 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
       ),
     ).toEqual([]);
 
-    // A bare Edit asks what to change; the reply is the next planning turn.
     await reply("edit", "Edit");
     const edit = (await findOpenQuestion(db, "session"))!;
     expect(edit.kind).toBe("plan-approval");
@@ -292,7 +289,6 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
     expect(second.options).toEqual(["Create 2 sub-issues", "Edit", "Discard"]);
     expect(tracker.subIssueRequests).toEqual([]);
 
-    // Create files both under the parent in blocks order, with the repository label.
     await reply(
       "create",
       "create 2 SUB-ISSUES\n\n🐕 Written by Kyoto, an AI agent, on Pascal's behalf —",
@@ -322,7 +318,6 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
     expect(responses()[0]).toContain("Created 2 sub-issues under ENG-1");
     expect(responses()[0]).toContain("[ENG-1-2](<https://linear.app/fake/issue/ENG-1-2>)");
 
-    // A redelivered answer and a retried filing row file nothing twice.
     await reply("create", "Create 2 sub-issues");
     await db.run((q) =>
       q.exec(

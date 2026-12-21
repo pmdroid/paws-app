@@ -24,7 +24,6 @@ export type FakeBootstrapOptions = {
   enroll?: (vm: string, token: string) => Promise<EnrolledRunner> | EnrolledRunner;
   installPolls?: number;
   installLogTail?: string;
-  /** What `joinTailnet` answers when it does not fail. Defaults to `skipped`. */
   tailnet?: JoinTailnetResult;
 };
 

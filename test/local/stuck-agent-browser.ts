@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../../src/dashboard/test/fixtures";
-// Captures the run page while a cleanup block holds its replies, with Clear stuck agent offered to
-// an owner, at desktop and 390 px in light and dark, and fails on horizontal scroll or page errors.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/stuck-agent-browser.ts <evidence-directory>
 import { chromium } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -67,7 +64,7 @@ try {
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-102`);
       await page.getByRole("button", { name: "Clear stuck agent", exact: true }).waitFor();
       await page.getByText(CLEANUP_BLOCKED_NOTICE).waitFor();
-      // A string expression, because this file type-checks without the DOM library.
+      // Why: A string expression, because this file type-checks without the DOM library.
       const overflow = Number(
         await page.evaluate(
           "document.documentElement.scrollWidth - document.documentElement.clientWidth",

@@ -5,7 +5,6 @@ import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-version
 
 type ReportedStatus = "current" | "installing" | "waiting" | "failed";
 
-/** A coding agent version as a runner reported it in its heartbeat. */
 type RunnerAgentReport = {
   agent: string;
   version: string;
@@ -15,39 +14,32 @@ type RunnerAgentReport = {
   error?: string;
 };
 
-/** A package the catalog checked, with the integrity Paws first saw for it on npm. */
 export type CatalogPackage = { name: string; version: string; integrity: string };
 
-/** The native build package and its platform packages the catalog checked for an agent version. */
 type CatalogPackages = (
   q: Q,
   agent: string,
   nativeVersion: string | null,
 ) => Steps<CatalogPackage[]>;
 
-/** The version someone chose on the Runners page, sent to the runner until it runs it. */
 type RunnerAgentTargetRow = {
   id: string;
   agent: string;
   version: string;
-  /** The npm sha512 of the agent package, as the catalog checked it. */
   integrity: string;
   nativeVersion: string | null;
-  /** The native and platform packages the runner must install with exactly these integrities. */
+  /* Invariant: The native and platform packages the runner must install with exactly these
+   * integrities.
+   */
   packages: CatalogPackage[];
 };
 
-/** What the runner card shows for one coding agent. */
 export type RunnerAgentView = {
   agent: string;
-  /** The version new sessions start; null before the runner reports one. */
   current: string | null;
-  /** The version asked for and how it is going, until the runner runs it. */
   pending: {
     version: string;
-    /** `requested` until the runner picks it up. */
     status: "requested" | "installing" | "waiting" | "failed";
-    /** Sessions still on the old version while `waiting`. */
     sessions: number | null;
     error: string | null;
     requestedAt: number;
@@ -55,7 +47,6 @@ export type RunnerAgentView = {
   reportedAt: number | null;
 };
 
-/** A request the Runners page cannot make, with a message for the person who made it. */
 export class RunnerAgentUpdateError extends Error {}
 
 const NAMES: Record<string, string> = {
@@ -65,7 +56,6 @@ const NAMES: Record<string, string> = {
   opencode: "OpenCode",
 };
 const name = (agent: string) => NAMES[agent] ?? agent;
-/** How people know an agent, such as "Claude" for `claude`. */
 export const runnerAgentName = name;
 
 export function* recordRunnerAgentsSteps(
@@ -182,9 +172,8 @@ function* targets(q: Q, runnerId: string) {
   }));
 }
 
-/**
- * Why Paws no longer sends a target, or null. It must still be eligible in the catalog with the
- * integrity it was chosen with.
+/* Invariant: Why Paws no longer sends a target, or null. It must still be eligible in the catalog
+ * with the integrity it was chosen with.
  */
 function* blocked(q: Q, target: Pick<TargetRecord, "agent" | "version" | "integrity">) {
   const row = yield* readAgentVersionSteps(q, target.agent, target.version);
@@ -367,7 +356,6 @@ function* saveTarget(
   target: RunnerAgentTargetRow,
   request: Omit<Request, "id">,
 ) {
-  // The runner refuses a target without the native and platform packages to check.
   if (!target.packages.length)
     throw new RunnerAgentUpdateError(
       `Paws has no checked native build for ${name(target.agent)} ${target.version}, so it cannot send this version.`,
@@ -401,7 +389,6 @@ function* saveTarget(
   });
 }
 
-/** Ask a runner to run `version` of `agent`. Only an eligible catalog version can be chosen. */
 type UpdateRequest = Request & {
   runnerId: string;
   agent: string;
@@ -440,10 +427,6 @@ export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   );
 }
 
-/**
- * Ask every active runner in the workspace to run the newest eligible version of each agent it
- * reports. Returns how many agents were asked to update.
- */
 type UpdateAllRequest = Omit<Request, "id"> & {
   id: () => string;
   runnerIds?: readonly string[];
@@ -482,8 +465,9 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
   let count = 0;
   for (const row of rows) {
     const version = offered.get(row.agent);
-    // Only forward: a runner already on a newer version (one still inside its 48 hours, say)
-    // is never moved back to the catalog's newest eligible one.
+    /* Invariant: Only forward: a runner already on a newer version (one still inside its 48
+     * hours, say) is never moved back to the catalog's newest eligible one.
+     */
     if (!version || Bun.semver.order(version, row.version) <= 0) continue;
     const pending = yield* q.one(
       q.orm
@@ -493,8 +477,6 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
           and(eq(runnerAgentTarget.runnerId, row.runnerId), eq(runnerAgentTarget.agent, row.agent)),
         ),
     );
-    // A request on its way is left alone; a failed one is asked again under a new id, which
-    // the installer treats as a new request.
     const failed =
       pending !== undefined &&
       (yield* q.one(

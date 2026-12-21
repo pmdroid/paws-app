@@ -120,7 +120,6 @@ describe("closeout gate", () => {
       expect(verdict.summary.split("\n")).toContain("Task: PAS-367");
       expect(verdict.summary).not.toContain(pathId);
       expect(verdict.result?.taskId).toBe(pathId);
-      // Evidence stays under the full path id, so sibling tasks never share it.
       const baseline = await snapshotRetryBaseline(pathId, repo.pawsHome);
       expect(baseline.some((key) => key.includes(pathId))).toBe(true);
       expect(await snapshotRetryBaseline("PAS-367", repo.pawsHome)).toEqual([]);
@@ -402,7 +401,6 @@ describe("closeout gate", () => {
               model: "codex",
               provider: "openai",
               findings: [
-                // base..head changes nothing, so a readable `path:line` is pre-existing.
                 { severity: "P1", location: "src/a.ts:3", explanation: "old", evidence: "seen" },
                 { severity: "P1", location: "src/b", explanation: "new", evidence: "seen" },
               ],

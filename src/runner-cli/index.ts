@@ -102,7 +102,6 @@ export function workerAgentUser(
   return agentUser;
 }
 
-/** Why an open of a protected file failed, by error code only. */
 function openFailure(what: string, error: unknown): string {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === "ENOENT") return `${what} is missing.`;
@@ -112,7 +111,7 @@ function openFailure(what: string, error: unknown): string {
   return `${what} could not be opened (${safe}).`;
 }
 
-/** The configuration keys a validation error names: known keys only, never a value. */
+// Security: The configuration keys a validation error names: known keys only, never a value.
 function configFields(error: z.ZodError): string {
   const known = new Set(Object.keys(configuration.shape));
   const fields = [
@@ -178,9 +177,8 @@ export function loadConfig(path: string, runnerUid: number) {
   }
 }
 
-/**
- * Enrollment refuses an empty list, which pairs a runner that takes no work. The daemon still
- * accepts one, so a host already enrolled keeps its behaviour.
+/* Why: Enrollment refuses an empty list, which pairs a runner that takes no work. The daemon
+ * still accepts one, so a host already enrolled keeps its behaviour.
  */
 function refuseEmptyAllowList(path: string, runnerUid: number): void {
   if (loadConfig(path, runnerUid).allowedRepositories?.length === 0)
@@ -190,10 +188,6 @@ function refuseEmptyAllowList(path: string, runnerUid: number): void {
     );
 }
 
-/**
- * The enrollment token from a root-owned mode 0600 file, or null when the file is gone (a retried
- * bootstrap on a host that already enrolled). The token never travels through argv.
- */
 export function readTokenFile(path: string): string | null {
   if (!isAbsolute(path))
     throw new RunnerCliFailure("token", "Enrollment token must use an absolute path.");
@@ -240,7 +234,6 @@ export function readTokenFile(path: string): string | null {
   }
 }
 
-/** Run as root only to read the token, then continue as the runner account. */
 function dropToRunner(ids: { runnerUid: number; runnerGid: number }) {
   process.setgroups!([ids.runnerGid]);
   process.setgid!(ids.runnerGid);
@@ -265,7 +258,7 @@ export async function runRunnerCli(
   process.once("SIGTERM", stop);
   options.signal?.addEventListener("abort", stop, { once: true });
   if (options.signal?.aborted) stop();
-  /** Values a printed cause must never contain. */
+  // Invariant: Values a printed cause must never contain.
   const secrets: string[] = [];
   try {
     const [operation, ...args] = argv;

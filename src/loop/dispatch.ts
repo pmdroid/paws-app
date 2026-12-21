@@ -58,16 +58,10 @@ import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
 import { parseRemainingParts, type FiledSubIssue } from "../core";
 
-/** What `linear.evidence` rows need to upload a Closeout file: the transfer and the store root. */
 export type EvidenceUploads = { files: LinearFileTransfer } & EvidenceStorage;
 
 const KINDS = new Set<ActivityKind>(["thought", "action", "elicitation", "response", "error"]);
 
-/**
- * Deliver `linear` outbox rows to the tracker.
- * `activity` posts progress. `linear.catchup` runs the poller.
- * `linear.evidence` uploads a Closeout file for a visual review question.
- */
 export async function deliverLinearOutbox(
   message: OutboxRow,
   tracker: TrackerAdapter,
@@ -243,8 +237,6 @@ export async function deliverLinearOutbox(
         sessionAwaitsFinishSteps(q, orderingKey ?? "", message.generation ?? 0, message.id),
       ));
     const shown = held ? { ...payload, kind: "thought" } : payload;
-    // A body from runs with Connections reads posts only while they still pass; the tracker asks
-    // again through isCurrent after its reconciliation lookup, just before it creates the activity.
     if (publishable && !(await publishable())) return;
     const gated = publishable
       ? {
@@ -319,11 +311,6 @@ async function startSubIssues(
   }
 }
 
-/**
- * File an approved plan, then queue the one response that lists what was filed.
- * The tracker call is idempotent per approval question, and the recorded result
- * stops a retried row from calling it again.
- */
 async function fileSubIssues(
   message: OutboxRow,
   payload: Record<string, unknown>,
@@ -529,11 +516,6 @@ async function postActivity(
   if (session) await sendSessionUpdate(session, tracker, options);
 }
 
-/**
- * Uploads the evidence file once and keeps its asset URL on the evidence row, so a visual review
- * question can embed it. A failed upload throws for the outbox to retry; the last attempt gives
- * up and the question links to Paws. Nothing is posted: Closeout posts one thought per check.
- */
 async function uploadEvidence(
   message: OutboxRow,
   payload: Record<string, unknown>,
@@ -632,10 +614,6 @@ function* evidenceMarkdownSteps(
   return files;
 }
 
-/**
- * A visual review runs after the session's `linear.evidence` rows, so the files it shows have
- * their Linear uploads by now. A file without one is shown as its Paws link.
- */
 function* reviewBodySteps(q: Q, value: unknown, carried: unknown): Steps<string> {
   if (!Array.isArray(value)) throw new Error("visual review evidence must be an array");
   const file = function* (entry: unknown) {

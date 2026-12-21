@@ -23,7 +23,6 @@ export async function followUpsFor(
   options: LiveStatusOptions,
   records: readonly WorkItemRecord[],
   pawsHome?: string,
-  /** Every work item and its facts, when the caller has already read them all. */
   known?: { all: readonly WorkItemRecord[]; facts: ReadonlyMap<string, WorkItemFact> },
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };

@@ -18,9 +18,10 @@ import { attachOrchestrator, createTaskPlanner, type AgentLaunch } from "../src/
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";
 
-// The classifiers ignore SIGTERM, so each stop waits out the first grace in
-// full. The second grace bounds how long SIGKILL may take to close the group;
-// 200 ms was too short for that on a loaded machine.
+/* Why: The classifiers ignore SIGTERM, so each stop waits out the first grace in full. The second
+ * grace bounds how long SIGKILL may take to close the group; 200 ms was too short for that on a
+ * loaded machine.
+ */
 const CANCEL_GRACE_MS = 1_000;
 
 test.skipIf(process.platform !== "linux")(
@@ -64,7 +65,6 @@ test.skipIf(process.platform !== "linux")(
       process.kill(family!.anchor, "SIGKILL");
       await expect(firstPlanner.stop("session")).rejects.toThrow("cleanup");
       expect(await first).toBeInstanceOf(Error);
-      // The descendant outlived the lost anchor and keeps writing.
       const before = readFileSync(writes, "utf8").length;
       await until(() => readFileSync(writes, "utf8").length > before);
       await expect(plan(firstPlanner, "replacement")).rejects.toThrow("cleanup");
@@ -347,7 +347,6 @@ for (const operation of ["shutdown", "interrupt"] as const)
     15000,
   );
 
-// Polls until the condition holds; the test timeout bounds a loaded machine.
 async function until(condition: () => boolean): Promise<void> {
   while (!condition()) await Bun.sleep(5);
 }

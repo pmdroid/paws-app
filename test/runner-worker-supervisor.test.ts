@@ -192,7 +192,6 @@ test("a new agent home has the current skills when its first worker starts, pinn
       agents: ["claude"],
     },
   ]);
-  // The home did not exist when the skills arrived, as on a freshly installed runner.
   mkdirSync(agentHome);
   signInRunnerAccount(agentHome, "codex");
   const holds: string[] = [];

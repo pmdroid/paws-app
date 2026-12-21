@@ -3,7 +3,6 @@ import { type Q, type Db } from "./db";
 import type { ciRound as ciRoundTable } from "./schema-pg";
 
 export type CiRoundCheck = {
-  /** Non-optional check unfinished when the CI collection window expired. */
   waitingForCiFix?: true;
   name: string;
   state: "passed" | "failed" | "running" | "skipped";
@@ -14,10 +13,9 @@ export type CiRoundCheck = {
   logSource: "actions" | "summary" | null;
 };
 
-/**
- * One failed CI read of a pull request head: every check on it, and what Paws did next.
- * `agent` sent it back for fix `fix` of `fixLimit`; `asked` asked in Linear because the
- * fixes were spent; `failed` stopped the task.
+/* Why: One failed CI read of a pull request head: every check on it, and what Paws did next.
+ * `agent` sent it back for fix `fix` of `fixLimit`; `asked` asked in Linear because the fixes
+ * were spent; `failed` stopped the task.
  */
 export type CiRound = {
   itemId: string;
@@ -30,7 +28,6 @@ export type CiRound = {
   recordedAt: number;
 };
 
-/** One round per head. A head read again replaces its checks and outcome. */
 export function* recordCiRoundSteps(q: Q, round: CiRound) {
   const { ciRound } = q.t;
   yield* q.exec(
@@ -86,7 +83,6 @@ function orderedCiRounds(q: Q, where: SQL | undefined) {
     .orderBy(asc(ciRound.recordedAt), ...[asc(ciRound.itemId), asc(ciRound.head)]);
 }
 
-/** Oldest first. */
 export function* listCiRoundsSteps(q: Q, itemId?: string) {
   const rows = yield* q.all(
     orderedCiRounds(q, itemId === undefined ? undefined : eq(q.t.ciRound.itemId, itemId)),

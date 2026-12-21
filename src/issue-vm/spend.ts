@@ -45,7 +45,6 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
   const intervals = yield* issueVmAwakeIntervalsSteps(q, { workspaceId, from, to: until });
   let spentUsd = 0;
   for (const interval of intervals) {
-    // Hetzner's awake intervals still describe uptime, not what is billed.
     if (interval.provider === "host" || String(interval.provider) === "hetzner") continue;
     const start = Math.max(interval.startedAt, from);
     const end = Math.min(interval.endedAt ?? until, until);
@@ -63,7 +62,6 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
         (allocation.endedAt === null ||
           (allocation.cleanup === "deleted" && allocation.startedAt === start)))
     ) {
-      // Charge a conservative whole-hour ceiling, clipping to this UTC calendar month.
       spentUsd +=
         (Math.max(1, Math.ceil((end - start) / HOUR)) * allocation.hourlyUsdMicros) / MICRO;
     }

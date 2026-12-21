@@ -17,37 +17,17 @@ import {
 } from "../runner-protocol";
 import type { RunnerWork } from "../runner-work";
 
-/** Past the runner's deadline: polling and delivery of its decision. */
 const DELIVERY_GRACE_MS = 30_000;
-/**
- * Once the runner stopped the agent, it makes the WIP commit and the session snapshot and
- * publishes them under their own timeouts; Paws waits this long for the outcome.
- */
 const PUBLICATION_WAIT_MS = 30 * 60_000;
 
 export type RunnerHandoverOutcome =
-  /** The run ended with its WIP commit as the item's checkpoint, or nothing to commit. */
   | { status: "handed_over"; wipCommit: string | null }
-  /** The run ended on its own before the runner stopped it. */
   | { status: "finished" }
-  /** The runner found no safe point within 2 minutes: the session keeps running there. */
   | { status: "timed_out" }
-  /**
-   * The runner stopped the agent, then could not make the WIP commit, save the session or
-   * publish them. The run stays on its runner, and its next turn loads the session there.
-   */
   | { status: "failed"; reason: RunnerHandoverFailure }
-  /**
-   * The runner sent nothing within 2 minutes, published nothing after it stopped the agent, or
-   * Paws could not keep the WIP commit.
-   */
   | { status: "unanswered" }
   | { status: "not_running" };
 
-/**
- * Asks the runner of an item's running session to hand it over and waits for the outcome. The
- * running attempt in `forItem` imports the WIP commit as the checkpoint; this only waits for it.
- */
 export function createRemoteHandover(options: {
   store: Db;
   work: RunnerWork;
@@ -72,7 +52,6 @@ export function createRemoteHandover(options: {
         workspaceId: row.workspaceId,
         generation: row.generation,
         issuedAt: at,
-        // The runner finishes the handover by the command's expiry, or reports it could not.
         expiresAt: at + RUNNER_HANDOVER_LIMIT_MS,
       });
       const after = yield* lastRunnerEventSequenceSteps(q, row.runId, row.generation);
@@ -92,7 +71,6 @@ export function createRemoteHandover(options: {
       const result = stored === null ? null : RunnerResultSchema.parse(JSON.parse(stored));
       if (result?.handoverFailure) return { status: "failed", reason: result.handoverFailure };
       if (result && !result.handedOver) return { status: "finished" };
-      // The attempt ends the work once it has imported the WIP commit, or once it failed to.
       if (result && ended) {
         const wipCommit = result.candidateSha ?? null;
         return wipCommit === null ||
@@ -127,7 +105,6 @@ export function createRemoteHandover(options: {
       );
       if (failure?.reason === "timeout") return { status: "timed_out" };
       if (failure) return { status: "failed", reason: failure.reason as RunnerHandoverFailure };
-      // The agent stopped: only the commit, the snapshot and their publication are left.
       if (events.length) deadline = Math.max(deadline, request.deadline + PUBLICATION_WAIT_MS);
       await delay(options.pollIntervalMs ?? 250, undefined, { signal });
     }

@@ -224,7 +224,9 @@ import {
   type RunnerPlacement,
 } from "../runner-placement";
 
-/** The runner did not finish preparing the agent in time. It is temporary, so the item retries. */
+/* Why: The runner did not finish preparing the agent in time. It is temporary, so the item
+ * retries.
+ */
 export class RemotePreparationTimeout extends Error {
   override readonly name = "TimeoutError";
   constructor() {
@@ -242,11 +244,11 @@ const PREPARATION_TIMEOUT_MS = 120_000;
 const PREPARATION_QUEUE_MS = 15 * 60_000;
 
 const DEFAULT_POLL_INTERVAL_MS = 250;
-/** Above the longest silent tool call seen; a run this quiet must be confirmed by its runner. */
+/* Invariant: Above the longest silent tool call seen; a run this quiet must be confirmed by its
+ * runner.
+ */
 const DEFAULT_SILENT_RUN_MS = 20 * 60_000;
-/** A confirmation older than this no longer counts: runners heartbeat every 15 seconds. */
 const RUN_CONFIRMATION_MS = 60_000;
-/** A run this quiet is hung even when its runner still confirms it: the agent is stopped. */
 const DEFAULT_HUNG_RUN_MS = 45 * 60_000;
 const RUN_LOST_THOUGHT = "The runner lost this run after it restarted; continuing from the branch.";
 const RUN_HUNG_THOUGHT = (minutes: number) =>
@@ -370,9 +372,7 @@ export function createRemoteAgentRunner(options: {
   now?: () => number;
   mono?: () => number;
   pollIntervalMs?: number;
-  /** How long a run may go without a runner event before Paws asks whether the runner has it. */
   silentRunMs?: number;
-  /** How long a run may go without a runner event before Paws stops it, confirmed or not. */
   hungRunMs?: number;
   placement?: RunnerPlacement;
   instanceId: string;
@@ -399,7 +399,7 @@ export function createRemoteAgentRunner(options: {
   const reserved = async (runId: string) =>
     (await runnerReservationHolder(store, runId, now(), instanceId)) !== null;
   const readers = new Set<string>();
-  /** Items told that their runner lost a run, so a run lost again on a retry says it once. */
+  // Why: Items told that their runner lost a run, so a run lost again on a retry says it once.
   const toldLost = new Set<string>();
   function usageLimitReset(agent: string, sessionId: string | null) {
     return store.run((q) => usageLimitResetSteps(q, agent, sessionId, now()));
@@ -407,7 +407,6 @@ export function createRemoteAgentRunner(options: {
   async function runnerName(runnerId: string) {
     return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? runnerId;
   }
-  /** Workspace hooks for the run's agent, signed into the command with everything else. */
   async function runHooks(agent: string): Promise<{ hooks?: WorkspaceHook[] }> {
     const hooks = (await listHooks(store)).filter((hook) =>
       (hook.agents as readonly string[]).includes(agent),
@@ -445,8 +444,6 @@ export function createRemoteAgentRunner(options: {
       purpose: placement.purpose,
       rejected: details,
     });
-    // No runner the delegator may use, as opposed to usable runners that are busy: a first start
-    // holds the task until the delegator sets a runner up. Later runs wait as before.
     const busy = [
       ...new Set([
         ...busyRunners(rejected),
@@ -574,10 +571,6 @@ export function createRemoteAgentRunner(options: {
       quotaOnlyRefusal(rejected.map(({ code }) => code)),
     );
   }
-  /**
-   * Places a handed-over run. With no eligible runner the run waits where it is, keeping its
-   * turn, says why once, and is placed as soon as a runner fits or the run stops.
-   */
   async function selectAfterHandover(
     itemId: string,
     placement: WorkPlacement,
@@ -601,7 +594,6 @@ export function createRemoteAgentRunner(options: {
         if (!move.waiting) {
           move.waiting = true;
           const why = handoverWaitReason(move, rejected, error, placement.profile?.agent);
-          // The runner card shows the reason Linear gets on the session's row.
           if (move.from && runId) {
             const note = {
               runId,
@@ -620,11 +612,6 @@ export function createRemoteAgentRunner(options: {
       await delay(interval * 20, undefined, { signal: placement.signal });
     }
   }
-  /**
-   * A placement that went stale before assignment, usually a runner restarting, is not a run
-   * failure. Nothing was assigned, so the item waits for a runner like an offline one and is
-   * placed again with the runner-wait backoff, on the same runner once it is back or another.
-   */
   async function placementRace(itemId: string, runnerId: string, error: PlacementRaceError) {
     const name = await runnerName(runnerId);
     journal(
@@ -666,11 +653,9 @@ export function createRemoteAgentRunner(options: {
       `${name}: the agent no longer offers ${model}`,
     );
   }
-  /** Whether any runner has already run work, not just preparation, for the item. */
   function startedWork(itemId: string) {
     return store.run((q) => itemStartedRunnerWorkSteps(q, itemId));
   }
-  /** Reservations per runner whose run has no runner_work row there yet. */
   function unassigned(excludeRunId = "") {
     return store.run((q) => unassignedSteps(q, excludeRunId));
   }
@@ -869,10 +854,9 @@ export function createRemoteAgentRunner(options: {
     }
     return null;
   }
-  /**
-   * The open work a runner kept for the item. A Closeout review or check run passes its prompt,
-   * which names the heads it covers: it attaches only to the same command, and cancels other open
-   * work no attempt here is reading so it can be placed again.
+  /* Why: The open work a runner kept for the item. A Closeout review or check run passes its
+   * prompt, which names the heads it covers: it attaches only to the same command, and cancels
+   * other open work no attempt here is reading so it can be placed again.
    */
   async function attachedWork(
     itemId: string,
@@ -946,7 +930,6 @@ export function createRemoteAgentRunner(options: {
           : {}),
       },
       assigned: command,
-      // A response task without a repository has no commit.
       baseSha: command.repository?.baseSha,
       mainSha: command.type === "task" ? undefined : command.repository.mainSha,
       deadline:
@@ -990,11 +973,8 @@ export function createRemoteAgentRunner(options: {
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
         const responseTask = isResponseTaskMode(mode);
-        // A Closeout review or check run: work that continues no session and runs while verifying.
         const closeoutWork =
           !responseTask && (isChecks || input.role === "reviewer" || input.checkpoint === false);
-        // Only a real implementer run tracks a `runner_session_move` row; Closeout checks,
-        // reviews, preflight probes, and other synthetic run IDs have no `run` row.
         const sessionMoveRunId =
           !closeoutWork &&
           !input.prepareOnly &&
@@ -1008,7 +988,6 @@ export function createRemoteAgentRunner(options: {
           const left = await store.run((q) => handedOverFromSteps(q, itemId, runId));
           if (left) Object.assign(move, left);
         }
-        // The control plane keeps no worktree for the item: its head is a ref in the bare mirror.
         const itemCandidate = (repository: { owner: string; repo: string }) => ({
           mirror: mirrorPath(input.pawsRoot, repository.owner, repository.repo),
           ref: candidateRef(input.itemId),
@@ -1098,7 +1077,6 @@ export function createRemoteAgentRunner(options: {
           ...(preferRunnerId ? { preferRunnerId } : {}),
           ...(move.from ? { handedOverFrom: move.from } : {}),
           ...(session ? { session } : {}),
-          // A moved run prefers a runner that can continue its saved agent session.
           ...(profile &&
           pinnedRunnerId &&
           runId &&
@@ -1122,8 +1100,6 @@ export function createRemoteAgentRunner(options: {
             : {}),
           signal: input.signal,
         };
-        // Work a runner kept through a Paws restart is read from where it stopped. A response
-        // task binds its Linear session again below, before any event is read.
         const attached = input.prepareOnly
           ? undefined
           : await attachedWork(
@@ -1550,8 +1526,7 @@ export function createRemoteAgentRunner(options: {
             );
             return undefined;
           };
-          /**
-           * Brings a WIP commit a runner published after the item's candidate into it, so a
+          /* Why: Brings a WIP commit a runner published after the item's candidate into it, so a
            * restarted turn starts from the work a stopped or lost one saved.
            */
           const importCheckpoint = async (
@@ -1617,7 +1592,6 @@ export function createRemoteAgentRunner(options: {
               () => false,
             );
             if (known) return;
-            // A commit Paws already holds is its own history; only a runner's checkpoint is new.
             const local = await git([
               "--git-dir",
               mirror,
@@ -1638,7 +1612,9 @@ export function createRemoteAgentRunner(options: {
               )) === wip;
             if (hidden) return { sha: wip, branch: scoped.item.branchName };
             if (local) return;
-            // The turn must start from the saved work; a checkout without it would lose it.
+            /* Invariant: The turn must start from the saved work; a checkout without it would
+             * lose it.
+             */
             try {
               await check();
               await options.fetchCandidate({
@@ -1661,7 +1637,6 @@ export function createRemoteAgentRunner(options: {
               );
             }
           };
-          /** Pushes a head GitHub lacks, else falls back; returns the handoff for lost commits. */
           const remoteStart = async (
             scoped: {
               item: { branchName: string };
@@ -1670,10 +1645,8 @@ export function createRemoteAgentRunner(options: {
             networkGit: (args: string[]) => Promise<string>,
           ) => {
             const checkpoint = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint;
-            // A handoff saved by an earlier fallback still goes out until a runner receives it.
             const pending = checkpoint?.lostCommits;
             if (!scoped.repository || !scoped.item.branchName) return pending;
-            // A first run starts from the mirror's commit, which came from GitHub.
             if (
               !checkpoint?.baseSha ||
               (await candidateHead(scoped.repository)) === checkpoint.baseSha
@@ -1687,7 +1660,7 @@ export function createRemoteAgentRunner(options: {
               lost: string[];
             }) => {
               const note = lostCommitsNote(fallback.start, fallback.lost);
-              // A stop after this save but before the reset repeats the same fallback.
+              // Invariant: A stop after this save but before the reset repeats the same fallback.
               repeated = pending?.includes(note) === true;
               lostCommits = repeated ? pending : pending ? `${pending}\n${note}` : note;
               await saveCheckpoint(ownedStore, itemId, {
@@ -1719,7 +1692,6 @@ export function createRemoteAgentRunner(options: {
                     networkGit,
                   })
             ).catch((error: unknown) => {
-              // No runner gets a commit GitHub may lack; the item retries later.
               if (error instanceof RemoteStartUnverified)
                 journal(`item ${itemId}: ${error.message}`);
               throw error;
@@ -1754,7 +1726,9 @@ export function createRemoteAgentRunner(options: {
               await lane(false);
               const scoped =
                 taskScope ?? (await work.scope(selected.runId, selected.workspaceId, true));
-              // A runner's saved WIP comes first; then the head it gives must be on GitHub.
+              /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
+               * GitHub.
+               */
               let restoreCheckpoint =
                 !taskScope && input.role === "implementer" && input.networkGit
                   ? await importCheckpoint(input.networkGit)
@@ -1773,7 +1747,6 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) => recordItemCandidateSteps(q, candidate));
               }
               phase("start_commit");
-              // A run that leaves its pinned runner may continue its saved agent session there.
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
                 !taskScope &&
@@ -1805,7 +1778,9 @@ export function createRemoteAgentRunner(options: {
                       () => true,
                       () => false,
                     );
-              // A session snapshot is conversation state, never authority for an unverified start.
+              /* Security: A session snapshot is conversation state, never authority for an
+               * unverified start.
+               */
               if (restorePlan?.eligible && head && !(await descends(restorePlan.commitSha, head)))
                 restorePlan = { eligible: false, failure: "no_snapshot" };
               const baseSha = taskScope
@@ -1902,7 +1877,7 @@ export function createRemoteAgentRunner(options: {
                   }
                 }
               }
-              // A runner command does not carry the caller's session, so a resume replays.
+              // Why: A runner command does not carry the caller's session, so a resume replays.
               const localSessionId =
                 !isChecks &&
                 profile &&
@@ -2040,7 +2015,9 @@ export function createRemoteAgentRunner(options: {
               )
                 throw new Error("Run attribution App bot authority changed");
               const boundRepository = taskScope?.repository ?? scoped.repository;
-              // The command schema refuses a trailing slash, so a folder entry goes as its path.
+              /* Why: The command schema refuses a trailing slash, so a folder entry goes as its
+               * path.
+               */
               const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
                 entry.replace(/\/$/, ""),
               );
@@ -2070,8 +2047,9 @@ export function createRemoteAgentRunner(options: {
                     ...("testMoved" in selected && selected.testMoved
                       ? { pinnedRunnerId: undefined, skipAdmission: true }
                       : {}),
-                    // Session grace chooses the initial runner. Recheck the selected runner's
-                    // authority without starting a new grace wait during preparation.
+                    /* Invariant: Session grace chooses the initial runner. Recheck the selected
+                     * runner's authority without starting a new grace wait during preparation.
+                     */
                     session: undefined,
                     reserved: await unassigned(selected.runId),
                   })
@@ -2348,11 +2326,9 @@ export function createRemoteAgentRunner(options: {
               phase("issue");
               for (const notice of runtimeNotices)
                 await emit({ type: "progress", text: `${notice}\n` });
-              // One start line names the runner, the repository and the runtimes it installs.
               const where = `${await runnerName(selected.id)}${
                 boundRepository ? ` in ${boundRepository.owner}/${boundRepository.repo}` : ""
               }${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
-              // One notice per move. A restore waits for the runner to say whether it loaded.
               const restoreNotice =
                 restorePlan && pinnedRunnerId && profile
                   ? {
@@ -2371,7 +2347,6 @@ export function createRemoteAgentRunner(options: {
                     }
                   : undefined;
               if (restoreNotice) {
-                // An eligible restore waits for the runner's session_restore event.
                 if (restorePlan && !restorePlan.eligible) {
                   journal(
                     `session-restore item=${itemId} from=${restoreNotice.from} to=${restoreNotice.to} outcome=${restorePlan.failure}`,
@@ -2536,7 +2511,9 @@ export function createRemoteAgentRunner(options: {
             }
           };
           using watch = waker.watch(assigned.runId);
-          // One pass always runs once the deadline is reached, so a result stored before it is read.
+          /* Why: One pass always runs once the deadline is reached, so a result stored before it
+           * is read.
+           */
           for (let pastDeadline = false; ;) {
             if (now() >= deadline && !recovering && (await liveness())?.lostAt != null)
               await awaitingPublication();
@@ -2558,7 +2535,6 @@ export function createRemoteAgentRunner(options: {
                 await pause();
                 continue;
               }
-              // The runner's heartbeat no longer names this work, so it is gone, not just quiet.
               if ((await liveness())?.lostAt != null) {
                 const recovered = await owned(function* (q) {
                   return (
@@ -2781,7 +2757,6 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              // Runners from before the start line named the runtimes still report the install.
               if (
                 event.type === "progress" &&
                 !(event.notice && /^Installed runtimes /.test(event.text))
@@ -2798,7 +2773,9 @@ export function createRemoteAgentRunner(options: {
                   journalCaught(caughtError3, "runner-backend.forItem.reply", itemId);
                   return undefined;
                 });
-              // A replay after a restart keeps the stored answer instead of publishing again.
+              /* Invariant: A replay after a restart keeps the stored answer instead of publishing
+               * again.
+               */
               const answered =
                 (event.type === "artifact" ||
                   event.type === "closeout_policy" ||
@@ -2981,7 +2958,9 @@ export function createRemoteAgentRunner(options: {
                     throw error;
                   });
                 publishedEffects = true;
-                // Store the outcome before a shutdown stops the read, so a replay does not publish again.
+                /* Why: Store the outcome before a shutdown stops the read, so a replay does not
+                 * publish again.
+                 */
                 await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
@@ -3102,8 +3081,9 @@ export function createRemoteAgentRunner(options: {
                   });
                   signal.throwIfAborted();
                   questionAnswer = answer.answer;
-                  // Replays have distinct journal sequences. Answer every outstanding copy,
-                  // including copies consumed by an attachment before this one.
+                  /* Invariant: Replays have distinct journal sequences. Answer every outstanding
+                   * copy, including copies consumed by an attachment before this one.
+                   */
                   const unanswered = await store.run((q) =>
                     unansweredRunnerQuestionsSteps(q, currentCommand, ["question"]),
                   );
@@ -3142,7 +3122,6 @@ export function createRemoteAgentRunner(options: {
             }
             if (pendingEvents.length) heardAt = now();
             if (complete && pendingEvents.length < 64) break;
-            // More stored events or a result that just landed take another pass, even past the deadline.
             if (
               pendingEvents.length === 64 ||
               (!complete &&
@@ -3159,9 +3138,6 @@ export function createRemoteAgentRunner(options: {
               if (!recovering) break;
               pastDeadline = false;
             }
-            // A long silence is checked against the runner. A question waits on a person, so its
-            // wait is not silence. A runner that still names the command in its heartbeat keeps a
-            // quiet tool call until the hung bound, where the agent is stopped all the same.
             if (question) heardAt = now();
             if (
               options.placement &&
@@ -3254,8 +3230,6 @@ export function createRemoteAgentRunner(options: {
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
-          // A handover can stop the agent while Paws still posts its question, whether the
-          // handover then succeeds or fails after the interrupt; the question stays either way.
           if (complete.failureReason !== "worker_stalled") {
             await check();
             if (question && (complete.handedOver || complete.handoverFailure)) await question;
@@ -3423,7 +3397,6 @@ export function createRemoteAgentRunner(options: {
                 });
               });
             }
-            // The checkpoint keeps the work so far; the task waits for the reset.
             if (
               disposition?.usageLimit &&
               complete.stopReason !== "end_turn" &&
@@ -3450,9 +3423,6 @@ export function createRemoteAgentRunner(options: {
             command = undefined;
             throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
           }
-          // The runner stopped the session at a safe point and Paws holds its WIP commit: another
-          // runner continues it there with its session. A run still waiting on its question keeps
-          // it; one whose question was answered moves like any other.
           if (
             complete.handedOver &&
             assigned.type === "run" &&
@@ -3473,8 +3443,9 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           }
-          // A bundle on the worker is insufficient: its push can be refused. Require the
-          // final stop checkpoint delivered for this generation before consuming the retry.
+          /* Invariant: A bundle on the worker is insufficient: its push can be refused. Require
+           * the final stop checkpoint delivered for this generation before consuming the retry.
+           */
           const stopCheckpoint = complete.interrupted
             ? (
                 await store.run(function* (q) {
@@ -3492,8 +3463,6 @@ export function createRemoteAgentRunner(options: {
                 .filter((event) => event.type === "checkpoint" && event.reason === "stop")
                 .at(-1)
             : undefined;
-          // A stop with no sha means the worktree equals the base, so restarting from the base
-          // loses nothing; a failed or unprovable save sets `dropped`.
           const interruptionSaved =
             stopCheckpoint?.type === "checkpoint" &&
             stopCheckpoint.dropped === undefined &&
@@ -3556,8 +3525,10 @@ export function createRemoteAgentRunner(options: {
             signal.throwIfAborted();
             await work.currentAsync(assigned.runId, assigned.generation);
           }
-          // Keep the handoff through cancellation, lost runners and failed candidate imports.
-          // Only a successfully completed implementer command proves the agent received it.
+          /* Invariant: Keep the handoff through cancellation, lost runners and failed candidate
+           * imports. Only a successfully completed implementer command proves the agent received
+           * it.
+           */
           const delivered = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint;
           if (
             assigned.type === "run" &&
@@ -3627,9 +3598,6 @@ export function createRemoteAgentRunner(options: {
         } finally {
           if (starting) await phaseStep(starting.end);
           try {
-            // A Paws restart leaves implementer work and response tasks running on the runner, and
-            // a verifying item's Closeout review or check run; the startup resume or re-verify
-            // reattaches to them.
             const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
             const detached =
               claimLost ||
@@ -3659,8 +3627,6 @@ export function createRemoteAgentRunner(options: {
               } catch (error) {
                 journalCaught(error, "runner-backend.cleanup.agentWait", itemId);
               }
-            // A stop Paws asked for keeps the turn's work: the runner publishes it as a WIP commit
-            // first, and the next turn starts from it.
             try {
               if (
                 command?.type === "run" &&
@@ -3771,7 +3737,6 @@ export type StoredCheckpoint = {
   repository: string;
   candidateSha: string;
   baseSha: string;
-  /** Pushes the bundle to `ref`; false when its stored bytes fail verification. */
   publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
 export { createRemoteSessionAgentRunner } from "./helpers";
@@ -3808,7 +3773,6 @@ const HANDOVER_FAILURE_STEP = {
   publication: "publish its work in progress and session",
 } as const;
 
-/** A run's handover within one failover call: the runner it left, and whether Linear heard why it waits. */
 type HandoverMove = { from?: string; repository?: string; waiting?: boolean; exclude?: string[] };
 
 function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
@@ -3817,15 +3781,10 @@ function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
   );
 }
 
-/**
- * Whether the run still waits on a question it asked. A question asked outside the question
- * store, as in a fake, counts as waiting; a stored one counts until it is answered or cancelled.
- */
 function waitsOnQuestion(store: Db, runId: string): Promise<boolean> {
   return store.run((q) => runWaitsOnQuestionSteps(q, runId));
 }
 
-/** Why no runner can take a handed-over run yet. */
 function handoverWaitReason(
   move: HandoverMove,
   rejected: readonly PlacementRefusal[],
@@ -3847,7 +3806,6 @@ function handoverWaitReason(
           : "No other runner can take this work.";
 }
 
-/** The wait reason as Linear hears it, posted once while the run waits. */
 async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): Promise<string> {
   const from = move.from
     ? ((await store.run((q) => runnerNameSteps(q, move.from!))) ?? move.from)

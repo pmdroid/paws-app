@@ -145,7 +145,6 @@ export function* itemWaitsSteps(
   return waits;
 }
 
-/** `waiting for PAS-1 to merge (both change provider.ts)`, file names without their directories. */
 export function overlapLine(blocker: string, files: readonly string[], start?: true): string {
   return `waiting for ${blocker} to ${start ? "start" : "merge"}${bothChange(files)}`;
 }
@@ -171,9 +170,8 @@ export function waitingLine(wait: ItemWait): string | null {
   return null;
 }
 
-/**
- * An item sent back to rebase and held behind another item that changes the same files says so
- * once per blocker, after its pull request response. The key adds the item to the
+/* Why: An item sent back to rebase and held behind another item that changes the same files says
+ * so once per blocker, after its pull request response. The key adds the item to the
  * `merge-hold:<generation>:<blocker>` the activity gate lets through, because outbox keys are
  * unique across sessions and two items can wait for one blocker. Not `terminal`: the session goes
  * on. A blocker that has not started yet gets its line when it starts.

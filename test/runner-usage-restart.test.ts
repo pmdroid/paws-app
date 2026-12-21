@@ -92,12 +92,10 @@ test("a restart between the usage receipt commit and candidate processing still 
   const result = await usageLimitScenario(true);
   expect(result.shutdown, result.detail).toBeInstanceOf(PawsShutdown);
   expect(result.detachedCancels, result.detail).toBe(0);
-  // The resumed backend enters the same pause, with the reset recorded before the restart.
   expect(result.paused, result.detail).toEqual({ resetsAt: result.limitedAt + 120_000 });
   expect(result.cancelAcknowledged, result.detail).toBe(true);
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
   expect(result.head, result.detail).toBe(result.candidateSha);
-  // The replay repeats the decision without counting the execution or its quota again.
   expect(result.limitedReceipt, result.detail).toEqual(result.receiptBeforeRestart);
   expect(result.policyAtPause, result.detail).toEqual(result.policyBeforeRestart);
   expect(result.receipts, result.detail).toBe(2);
@@ -342,7 +340,6 @@ async function usageLimitScenario(
           const disposition = yield* placement.finishedSteps(q, input);
           if (input.commandId === limitedCommand && !limitedAt) {
             limitedAt = input.finishedAt;
-            // Paws stops right after the usage receipt commits.
             if (restart) shutdown.abort(new PawsShutdown());
           }
           return disposition;
@@ -486,7 +483,6 @@ async function usageLimitScenario(
         pauseNotices.push(event.text);
       }
     },
-    // GitHub, served from the bare origin, so the run never reaches the network.
     networkGit: (args: string[]) => git(args.map((arg) => (arg === GITHUB_URL ? origin : arg))),
     signal,
   });
@@ -509,7 +505,6 @@ async function usageLimitScenario(
       detachedCancels = await count(
         sql`SELECT count(*) AS count FROM runner_command WHERE kind='cancel'`,
       );
-      // The restarted process opens the same database: new services over the same store.
       services = await open();
       sim.paused = false;
     }

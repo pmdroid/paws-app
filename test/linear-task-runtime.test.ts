@@ -829,7 +829,6 @@ test.each(["answer", "artifact"] as const)(
       const inputs = [...prompt.matchAll(/\.paws-linear-inputs\/([0-9a-f]+)\/([^\s"\\)]+)/g)];
       expect(new Set(inputs.map((input) => input[2])).size).toBe(2);
       expect(new Set(inputs.map((input) => input[1])).size).toBe(1);
-      // An answer does not finish the issue; a delivered artifact does.
       expect(f.tracker.statuses).toEqual(
         mode === "artifact" ? [{ linearIssueId: "parent", stateType: "completed" }] : [],
       );

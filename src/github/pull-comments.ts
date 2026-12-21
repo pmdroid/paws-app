@@ -8,7 +8,6 @@ export type MergedPull = {
   title: string;
   url: string;
   mergedAt: string;
-  /** The commit the merge put on the base branch. */
   mergeCommitSha: string | null;
 };
 
@@ -70,10 +69,6 @@ export async function readRecentPullFeedback(input: ReadInput & { number: number
   );
 }
 
-/**
- * Pull requests merged at or after `since`, most recently updated first. Reads closed pull
- * requests by update time and stops at the first page older than `since`.
- */
 export async function listMergedPullsSince(
   input: ReadInput & { since: Date },
 ): Promise<MergedPull[]> {
@@ -109,7 +104,6 @@ export async function listMergedPullsSince(
   return pulls;
 }
 
-/** One pull request, or null when it does not exist or is not merged. */
 export async function readMergedPull(
   input: ReadInput & { number: number },
 ): Promise<MergedPull | null> {
@@ -126,7 +120,6 @@ export async function readMergedPull(
   return mergedPull(read.body);
 }
 
-/** The pull request's top-level conversation comments, oldest first. */
 export async function readPullComments(
   input: ReadInput & { number: number },
 ): Promise<PullComment[]> {

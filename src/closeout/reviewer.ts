@@ -1,9 +1,6 @@
 import type { EarlierFinding, ReviewProducer } from "../closeout-spec";
 import type { CandidateIdentity, Finding } from "./types";
 
-/**
- * The gate evaluates independence from the producer recorded by the reviewer.
- */
 export type ReviewRequest = {
   worktree: string;
   taskId: string;

@@ -3,8 +3,6 @@ import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../runner-protocol";
 import { credentialSecrets } from "./run/env";
 import { createStreamScrubber } from "./run/scrub";
 
-// Running checks surface these snapshots on the next dashboard refresh. Keep the first
-// output prompt without shipping a new snapshot for every individual process chunk.
 const INTERVAL_MS = 2_000;
 
 export type LiveCommandOutput = {
@@ -38,7 +36,6 @@ export function trackCommandOutput(publish: (output: LiveCommandOutput) => void)
           excess -= code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
           start += code < 0x10000 ? 1 : 2;
         }
-        // A final newline terminates the oversized line itself.
         const newline = tail.indexOf("\n", start);
         if (tail[start - 1] !== "\n" && newline >= 0 && newline < tail.length - 1) {
           excess -= Buffer.byteLength(tail.slice(start, newline + 1));

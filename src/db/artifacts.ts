@@ -256,7 +256,6 @@ export function* artifactPublicationReadySteps(q: Q, itemId: string) {
       ),
   ))!;
   if (attempts.pending !== 0) return false;
-  // A correlated NOT EXISTS over the same table under a second alias.
   const uploads = (yield* q.one(
     q.orm
       .select({ pending: count() })

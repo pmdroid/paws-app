@@ -1,4 +1,3 @@
-// Shared helpers for the loop end-to-end tests.
 import { generateKeyPairSync } from "node:crypto";
 
 import { execFile } from "node:child_process";
@@ -146,7 +145,6 @@ export async function runGitHubQueue(
   summaries: string[];
   questions: string[];
   prompts: string[];
-  /** The dashboard's GitHub merge queue line for the item, each time GitHub acted. */
   dashboard: (string | null)[];
   detail: string;
 }> {
@@ -206,7 +204,6 @@ export async function runGitHubQueue(
         async request(req) {
           const answered = await queue.respond(req);
           if (answered) return answered;
-          // GitHub keeps one pull request per branch, so a later pass gets the same number.
           if (req.method === "POST" && req.path.endsWith("/pulls")) {
             const head = (req.body as { head: string }).head;
             const known = pulls.get(head);
@@ -278,8 +275,6 @@ export async function runGitHubQueue(
         const parsed = parseIssueDetailResponse(await response!.json());
         if (!parsed.ok) throw new Error("Invalid issue detail");
         dashboard.push(parsed.response.issue.githubQueue?.line ?? null);
-        // The pull request waits in GitHub's queue: act as GitHub, then let the parked merge job
-        // read it again now instead of after its poll interval.
         onQueued(queue, pull, rounds, queue.enqueued.length);
         rounds += 1;
         await wakeJobs(db, JOB_KIND.merge);
@@ -310,7 +305,6 @@ export async function runGitHubQueue(
 export async function runCiFix(options: {
   rebaseAfterPr?: boolean;
   ciFixAttempts?: number;
-  /** How many distinct head commits report a failing `test` check, in order. */
   failRounds: number;
   answer?: string;
   rateLimitFirstLaunch?: boolean;
@@ -319,11 +313,9 @@ export async function runCiFix(options: {
   classification?: string;
   agentSettings?: AgentSettings;
   profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
-  /** What the reviewer reports in its `round`th review, from 1. Empty by default. */
   findings?: (round: number) => Finding[];
   publicUrl?: string;
   config?: string;
-  /** `.agents/paws.yaml` committed on main before the run. */
   repositoryConfig?: string;
   liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
@@ -343,7 +335,6 @@ export async function runCiFix(options: {
   live: ActionDetails[];
   questions: string[];
   prompts: string[];
-  /** Each pull request body Paws published, in order. */
   pullBodies: string[];
   closeouts: string[][];
   merged: number;
@@ -720,7 +711,6 @@ export async function runRebaseConflict(
       | { jobs: { reason?: string; handoff?: string }[]; upstreamMain: string }
       | undefined;
     if (mode === "linear") {
-      // The pull request is open, and Linear's review page sends "Fix merge conflicts".
       await enqueueOutboxOnce(db, {
         target: "linear",
         op: "activity",

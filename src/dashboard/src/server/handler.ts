@@ -54,7 +54,6 @@ import { handleAgentTranscriptRequest } from "./transcript";
 import { DASHBOARD_PATH, dashboardPath, isDashboardPath } from "../../../dashboard-links";
 
 export interface StatusProvider {
-  /** One check's whole output. Null, or no reader, answers 404. */
   checkLog?(request: CheckLogRequest): CheckOutput | null | Promise<CheckOutput | null>;
   issues?(): IssueListResponse | Promise<IssueListResponse>;
   issue?(id: string): IssueDetailResponse | null | Promise<IssueDetailResponse | null>;
@@ -72,20 +71,9 @@ export interface StatusProvider {
 export interface StatusServerOptions {
   sessionIds?: readonly string[];
   trustedOrigin?: string;
-  /**
-   * Live reader for the dashboard resources.
-   * Omit it and pass `store` to read the engine database. Omit both for empty
-   * live resources (`source: "live"`, no items).
-   */
   provider?: StatusProvider;
-  /** Opened engine database. Ignored when `provider` is set. */
   store?: Db;
-  /**
-   * Directory from `bun run build:dashboard` (`index.html`, `assets/`).
-   * Omit it to use `src/dashboard/dist` when that build exists. Pass `null` to skip files.
-   */
   staticDir?: string | null;
-  /** Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   csrfToken?: string;
   closeoutHome?: string;
@@ -97,14 +85,8 @@ export interface StatusServerOptions {
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
   checkActivity?: LiveStatusOptions["checkActivity"];
-  /** Clock for the live resources' time-derived fields. Defaults to the system clock. */
   now?: LiveStatusOptions["now"];
-  /** Where resource response sizes go. Defaults to the process's per-minute journal line. */
   responseSizes?: ResponseSizeJournal;
-  /**
-   * Reuses each built resource body for a second; the engine passes `dashboardResources`.
-   * Omit it to build the body on every request.
-   */
   resourceCache?: ResourceCache;
 }
 
@@ -150,10 +132,6 @@ const CORS: Record<string, string> = {
   "Access-Control-Max-Age": "86400",
 };
 
-/**
- * Status routes only. Returns null for every other path so the engine can
- * keep routing webhooks itself.
- */
 export async function handleStatusRequest(
   request: Request,
   options: StatusServerOptions,
@@ -270,15 +248,13 @@ function artifactHome(options: StatusServerOptions): string | null {
   return null;
 }
 
-/** How long a built resource answers repeated polls before it is built again. */
 export const RESOURCE_REUSE_MS = 1_000;
 
 type Built<T> = { value: T } | { error: string };
 
-/**
- * Built resource bodies, per data source, resource, parameters and reader, so a dashboard polling
- * from several tabs builds each body at most once a second. A poll that arrives while one is
- * being built waits for it.
+/* Invariant: Built resource bodies, per data source, resource, parameters and reader, so a
+ * dashboard polling from several tabs builds each body at most once a second. A poll that arrives
+ * while one is being built waits for it.
  */
 export interface ResourceCache {
   get<T>(source: object, key: string, build: () => Promise<Built<T>>): Promise<Built<T>>;
@@ -307,7 +283,6 @@ export function createResourceCache(
       const built = build();
       const entry: Entry = { at: null, built };
       readers.set(reader, entry);
-      // A failed build is not reused: the next poll tries again.
       void built.then(
         (result) => {
           if (readers.get(reader) !== entry) return;
@@ -323,12 +298,10 @@ export function createResourceCache(
   };
 }
 
-/** The process's cache, shared by every status request the engine serves. */
 export const dashboardResources = createResourceCache();
 
 const UNCACHED: ResourceCache = { get: (_source, _key, build) => build() };
 
-/** Status bodies built without a database or provider share this source. */
 const EMPTY_SOURCE = {};
 
 function cacheKey(resource: string, parameters: string, options: StatusServerOptions): string {
@@ -626,7 +599,6 @@ async function readCheckLog(
   return { id, attempt, checkId, ci, full: query.get("full") === "1", output };
 }
 
-/** The last `CHECK_LOG_TAIL_BYTES` of `output`, starting on a whole UTF-8 character. */
 function tail(output: string): string {
   const bytes = new TextEncoder().encode(output);
   if (bytes.length <= CHECK_LOG_TAIL_BYTES) return output;
@@ -715,7 +687,6 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   });
 }
 
-/** Pages the dashboard no longer has. They 404 instead of falling back to the app. */
 const REMOVED_PAGES = ["projects"];
 
 function removedPage(relative: string): boolean {
@@ -764,7 +735,6 @@ function pageHtml(staticDir: string | null, name: string, csrfToken?: string): R
   return html(injectCsrf(withBase(body), csrfToken));
 }
 
-/** Engine pages live at `/dashboard`, so relative asset URLs need that base. */
 function withBase(body: string): string {
   const tag = `<base href="${DASHBOARD_PATH}/" />`;
   if (body.includes('<base href="/" />')) return body.replace('<base href="/" />', tag);
@@ -807,7 +777,6 @@ function conditional(
   return served(sizes, request, body, headers);
 }
 
-/** A 200 JSON body whose size counts toward the minute's largest response. */
 function served(
   sizes: ResponseSizeJournal,
   request: Request,

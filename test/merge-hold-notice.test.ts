@@ -54,7 +54,6 @@ async function item(
   await saveChangedPaths(db, { itemId: id, head: `head-${id}`, paths, recordedAt: 1 });
 }
 
-/** A file that caused a merge-queue conflict lately, so the overlap gate holds work on it. */
 async function hot(db: Db, files: string[]): Promise<void> {
   await insertItem(db, "earlier", "merged", 0);
   await recordRebaseReturn(db, {

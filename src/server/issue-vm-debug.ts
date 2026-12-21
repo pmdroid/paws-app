@@ -84,8 +84,9 @@ export function createIssueVmDebug(options: {
     if (!/^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/.test(identifier))
       return json({ error: "Enter a Linear issue identifier, for example TEST-123." }, 400);
 
-    // Deliberately read-only. The operator delegates in Linear, as themselves, so
-    // the ordinary Paws intake, placement and budget rules still apply.
+    /* Why: Deliberately read-only. The operator delegates in Linear, as themselves, so the
+     * ordinary Paws intake, placement and budget rules still apply.
+     */
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
     try {
       if (!(await options.member(options.scope, access.principal, signal)))

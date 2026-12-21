@@ -4,7 +4,6 @@ import type { StatusMergedTimes, StatusStateTime, StatusStateTimes } from "../co
 
 type Change = Pick<WorkItemEventRow, "at" | "fromState" | "toState">;
 
-/** One item's time in each state, in ms, from `start` until it finished or `now`. */
 export interface StateTotals {
   start: number;
   end: number;
@@ -12,11 +11,6 @@ export interface StateTotals {
   states: Map<WorkItemState, number>;
 }
 
-/**
- * Splits an item's life into its states. Before its first change it was in that change's
- * `fromState`; after its last it is in `current` up to `now`, unless that state is terminal.
- * A change recorded before the previous one adds no time, so the states add up to `end - start`.
- */
 export function stateTotals(
   start: number,
   changes: readonly Change[],
@@ -50,10 +44,6 @@ export function toStateTimes(totals: StateTotals): StatusStateTimes {
   };
 }
 
-/**
- * Median and nearest-rank p90 of the merged items' time from delegation to merge, and their
- * average time in each state. Null when none merged.
- */
 export function mergedTimes(
   merged: readonly StateTotals[],
   since: number,

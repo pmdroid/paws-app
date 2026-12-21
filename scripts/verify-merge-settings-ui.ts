@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Merging against the real settings handler and in-memory settings, and a run
-// page whose pull request waits in the GitHub merge queue.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-merge-settings-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +23,6 @@ queuedItem.githubQueue = {
   line: "Second in the acme/platform GitHub merge queue, waiting for checks.",
 };
 const audits: string[] = [];
-/** Keys of each PUT /api/settings/merging body the page sent. */
 const saves: string[][] = [];
 const POINTER = "Repository merge settings live in merge: in each repository's .agents/paws.yaml.";
 const { store, close } = await openPawsStore({
@@ -92,8 +88,6 @@ try {
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     await expect(order).toBeVisible();
     await expect(page.locator("#merge-repository-settings")).toHaveText(POINTER);
-    // No per-repository control is left: repository rows, high-risk paths, review apps,
-    // ignored comments or suggested findings.
     for (const gone of [
       "#merge-repositories-projects-group",
       "#merge-ignored-comments-group",

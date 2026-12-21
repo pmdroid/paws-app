@@ -37,13 +37,11 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", monospace;
 
-  /* type scale: 4 steps */
   --t-meta: 12px; /* metadata, column heads, chips, kbd */
   --t-body: 13px; /* rows, controls, body */
   --t-head: 15px; /* section titles */
   --t-title: 20px; /* page / issue title */
 
-  /* spacing: 4px base */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -51,7 +49,6 @@
   --s-5: 24px;
   --s-6: 32px;
 
-  /* neutrals (light) */
   --g0: #ffffff;
   --g1: #fafafb;
   --g2: #f4f4f6;
@@ -63,7 +60,6 @@
   --g8: #4a4a55;
   --g9: #17171c;
 
-  /* one accent */
   --accent: #5b5bd6;
   --accent-hover: #4f4fc4;
   --accent-bg: #eeeefb;
@@ -253,7 +249,6 @@ html.dark
   opacity: 0.7;
 }
 
-/* ANSI SGR output in Closeout check logs (src/dashboard/src/client/ansi.ts). */
 .ansi-bold {
   font-weight: 700;
 }
@@ -427,7 +422,6 @@ html.dark
   color: #fdfdfb;
 }
 
-/* Closeout evidence thumbnails on the evidence page (src/dashboard/src/client/evidence.ts). */
 .evidence-more {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
@@ -936,7 +930,6 @@ dialog.review-draw {
   }
 }
 
-/* The issue page: facts as label and value pairs that wrap at any width. */
 .issue-facts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
@@ -976,7 +969,6 @@ dialog.review-draw {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
-/* The issue page's time in each state: a bar sized by time, then the same as a list. */
 .state-times {
   display: flex;
   min-width: 0;
@@ -1183,7 +1175,6 @@ dialog.review-draw {
   color: var(--g8);
   padding-inline-start: var(--s-4);
 }
-/* The lifecycle: a dot in the `to` state's color (set by theme.tsx), then `event → state`. */
 .timeline-list {
   list-style: none;
   margin: 0;
@@ -1232,7 +1223,6 @@ dialog.review-draw {
 .merge-steps > li[data-step="done"] .merge-step-mark {
   color: var(--state-ok);
 }
-/* Findings in rule and risk decisions. */
 .bypass-finding {
   margin: 0.5rem 0;
   border: 1px solid var(--border);
@@ -1243,7 +1233,6 @@ dialog.review-draw {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* The high-risk paths the head changes, on the Risk card. */
 .risk-paths {
   margin: 0.25rem 0 0.75rem;
   padding-left: 1.25rem;
@@ -1262,7 +1251,6 @@ dialog.review-draw {
   border-bottom: 1px solid var(--border);
 }
 
-/* Repository rules on the issue page (src/dashboard/src/client/rules.ts). */
 .rules-section > p {
   margin: 0;
 }
@@ -1327,7 +1315,6 @@ dialog.review-draw {
   }
 }
 
-/* The Visual review card on the item page (src/dashboard/src/client/visual-review.ts). */
 .visual-review-ask {
   display: flex;
   flex-direction: column;
@@ -1413,7 +1400,6 @@ a.visual-review-frame:focus-visible {
   margin: 0.5rem 0;
 }
 
-/* The Risk card on the item page (src/dashboard/src/client/risk.ts). */
 .risk-paths {
   display: flex;
   flex-direction: column;
@@ -1533,7 +1519,6 @@ a.visual-review-frame:focus-visible {
   }
 }
 
-/* Dashboard design system */
 .ds-glyph {
   display: block;
   flex: none;

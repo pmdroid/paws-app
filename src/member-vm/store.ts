@@ -175,14 +175,12 @@ export async function startMemberVmDelete(
   return vm;
 }
 
-/** True when it added a job; the caller wakes the job loop after the transaction commits. */
 function* ensureDeleteJobSteps(q: Q, id: string, now: number): Steps<boolean> {
   if (yield* openMemberVmJobSteps(q, MEMBER_VM_DELETE_QUEUE, id)) return false;
   yield* enqueueJobSteps(q, { queue: MEMBER_VM_DELETE_QUEUE, payload: { memberVmId: id }, now });
   return true;
 }
 
-/** True when it added a job; the caller wakes the job loop after the transaction commits. */
 function* ensureJobSteps(q: Q, id: string, now: number): Steps<boolean> {
   if (yield* openMemberVmJobSteps(q, MEMBER_VM_QUEUE, id)) return false;
   yield* enqueueJobSteps(q, { queue: MEMBER_VM_QUEUE, payload: { memberVmId: id }, now });
@@ -198,7 +196,6 @@ function* requireOwnerSteps(q: Q, member: MemberRef): Steps<void> {
     throw new Error("Active workspace membership is required to own a runner.");
 }
 
-/** The first name Paws has not used, after `after` when exe.dev refused that one. */
 export function* freeVmNameSteps(q: Q, member: MemberRef, after?: string): Steps<string> {
   const user = yield* workspaceUserContactSteps(q, member.userId);
   const base =

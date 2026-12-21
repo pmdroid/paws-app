@@ -100,7 +100,6 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
   });
 }
 
-/** Apply a plugin option without rewriting the limits saved by another request. */
 export function patchIssueVmPluginOptions(path: string, options: StoredIssueVmSettings) {
   return saveSettingsSections(path, (stored) => {
     const previous = stored["issue_vm"];

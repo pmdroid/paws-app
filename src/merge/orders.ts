@@ -81,12 +81,6 @@ const CI_FIX_SOURCE = {
     "GitHub's merge queue removed the pull request because a check failed on the combined commit it tested with the pull requests ahead of it. Main may have changed since this branch was made.",
 };
 
-/**
- * A changes-requested review or a pull request comment that has not reached the agent yet holds
- * the merge. Checked before the merge work and again, synchronously, right before the squash or
- * enqueue call ({@link mergeHeld}): webhook ingestion runs on the same thread, so feedback
- * recorded before that call always wins.
- */
 export function reviewHold(
   store: Db,
   itemId: string,
@@ -129,7 +123,6 @@ export async function feedbackHold(
   return reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
 }
 
-/** All merge paths use the same durable first-failure window, including fresh squash reads. */
 export function collectCiFailure(
   merge: MergeContext,
   pullNumber: number,
@@ -236,7 +229,6 @@ export async function observeHeldCi(
   if (enqueued) emitJobReady(store);
 }
 
-/** Whether the merge call must not be made now: stopped, artifacts missing, or a review pending. */
 export async function mergeHeld({ store, item, caps }: MergeContext): Promise<boolean> {
   const stoppedSteps = caps.stoppedSteps;
   return (
@@ -284,25 +276,18 @@ export type OrderCapabilities = {
   stopped(): Promise<boolean>;
   stoppedSteps?(q: Q): Steps<boolean>;
   session(item: WorkItemRecord): string | null;
-  /** Fetch main into the item's worktree. Main's commit, or null without a worktree. */
   fetchMain(item: WorkItemRecord): Promise<string | null>;
   ciFixAttempts(item: WorkItemRecord): Promise<number>;
-  /** The comment wait of the item's repository. */
   feedbackWait(item: WorkItemRecord): Promise<PullFeedbackWait>;
   feedbackNoticed?(q: Q, itemId: string, now: number): Steps<void>;
   readPullCi(item: WorkItemRecord, pull: { number: number; head: string }): Promise<PullCi>;
   ownComment?(repository: string): OwnComment;
-  /** GitHub's `mergeable` for the item's pull request, read again while GitHub computes it. */
   readPull(item: WorkItemRecord, pullNumber: number): Promise<PullMergeable | null>;
-  /**
-   * Null when the task's Linear dependencies let it merge. Otherwise the identifiers of the
-   * blockers it waits for, empty when none can be named. A held task takes no place in the queue.
+  /* Invariant: Null when the task's Linear dependencies let it merge. Otherwise the identifiers
+   * of the blockers it waits for, empty when none can be named. A held task takes no place in the
+   * queue.
    */
   dependencyHold(q: Q, itemId: string): Steps<readonly string[] | null>;
-  /**
-   * The merge-queue lane the task joins in its repository, from `mergeLaneKey`: `''` for the
-   * repository-wide lane.
-   */
   mergeLane(item: WorkItemRecord): Promise<string>;
   mergeParallel?(): number;
   restart?: MergeRestart;
@@ -397,7 +382,6 @@ export function* ciRoundSteps(
   });
 }
 
-/** {@link ciRound} on the store, for a caller outside a synchronous transaction. */
 export function ciRoundAsync(
   merge: MergeContext,
   head: string,
@@ -450,7 +434,6 @@ export async function mergeQueueTurn(
   );
   const place = await store.run((q) => mergeQueuePositionSteps(q, item.id, held));
   if (place === null) return undefined;
-  // A busy task ahead keeps its place but does not hold the lane: the first ready task moves.
   const nextId = place.nextItemId;
   const next = nextId ? await store.run((q) => getWorkItemSteps(q, nextId)) : null;
   const first = `${next?.linearIdentifier ?? "The task ahead"} merges first.`;
@@ -485,7 +468,9 @@ async function reviewWait(
     yield* leaveMergeQueueSteps(q, item.id);
     if (held) yield* wakeMergesBehindSteps(q, caps.now());
   });
-  // Reviewers do not approve a conflicting pull request, so the rebase does not wait for them.
+  /* Why: Reviewers do not approve a conflicting pull request, so the rebase does not wait for
+   * them.
+   */
   const conflict = await waitConflict(merge, pull.number, {
     for: "a review",
   });
@@ -523,12 +508,6 @@ export async function reviewBeforeGit(
   return "kind" in wait ? wait : { kind: "wait", ...wait };
 }
 
-/**
- * A pull request waiting for a review or for CI that no longer merges into main goes back to
- * rebase, through the lane's conflict return and rebase budget; with the budget spent Paws asks.
- * GitHub runs no CI on a conflicting pull request, so a CI wait would never end. Null when it
- * merges cleanly, GitHub has not computed `mergeable`, or this head already went back once for this main.
- */
 export async function waitConflict(
   merge: MergeContext,
   prNumber: number,
@@ -662,8 +641,9 @@ export async function mergeThroughGitHubQueue(
     await markMergeWait(store, item.id, head, "review_ended", caps.now());
   if (result.outcome === "queued" && !watch.queued)
     await markMergeWait(store, item.id, head, "enqueued", caps.now());
-  // The review job may take the pull request out of GitHub's queue meanwhile; that removal is
-  // the review's, not a person's or a failed check's.
+  /* Invariant: The review job may take the pull request out of GitHub's queue meanwhile; that
+   * removal is the review's, not a person's or a failed check's.
+   */
   if (result.outcome !== "merged") {
     const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
     if (held) return held;

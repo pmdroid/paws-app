@@ -4,7 +4,7 @@ import { lstat, mkdir, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { git } from "./git";
 
-/** Paws' folder for Linear attachments in a task worktree. It is never committed. */
+// Security: Paws' folder for Linear attachments in a task worktree. It is never committed.
 export const LINEAR_INPUT_DIRECTORY = ".paws-linear-inputs";
 
 export async function excludeInputs(workspace: string, name: string): Promise<void> {

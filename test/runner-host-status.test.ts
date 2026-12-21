@@ -607,7 +607,6 @@ test("the host sampler reports processes of the runner user outside the runner's
   const root = temporary();
   const proc = join(root, "proc");
   mkdirSync(proc);
-  // pid (comm) state ppid ... utime(14) stime(15) ... starttime(22), in clock ticks.
   const entry = (pid: number, name: string, parent: number, cpu: number, started: number) => {
     mkdirSync(join(proc, String(pid)), { recursive: true });
     const fields = ["S", parent, ...Array(9).fill(0), cpu, 0, ...Array(6).fill(0), started];
@@ -625,7 +624,6 @@ test("the host sampler reports processes of the runner user outside the runner's
     rootPid: 100,
     uid: process.getuid!(),
   });
-  // On first sight, CPU is the average over the process lifetime: 400 s of 800 s.
   expect(sampleHost().strayProcesses).toEqual([
     { pid: 200, name: "bun", ageSeconds: 800, cpuPercent: 50 },
     { pid: 201, name: "bg.sh", ageSeconds: 200, cpuPercent: 0 },
@@ -818,12 +816,10 @@ test("a heartbeat with runtimes stores them and the runner list returns them", a
   const list = (await runner.list()) as unknown as { runners: { runtimes: unknown }[] };
   expect(list.runners[0]!.runtimes).toEqual(expected);
 
-  // A heartbeat without the field, from a runner that has not installed any, keeps the rows.
   runner.advance(15_000);
   expect((await runner.heartbeat(sample))?.status).toBe(200);
   expect(await listRunnerRuntimes(runner.db, runner.runnerId)).toEqual(expected);
 
-  // The next report replaces the last one.
   expect(
     (
       await runner.heartbeat({
@@ -871,7 +867,6 @@ test("first activation ignores sign-in probes and remembers work after its lease
     );
   await command("login", "login_check");
   expect(await hasRunWork()).toBe(false);
-  // Commands retain the assignment history when runner_work is replaced during failover.
   await command("review", "review");
   expect(await hasRunWork()).toBe(true);
 });

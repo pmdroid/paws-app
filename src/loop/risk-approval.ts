@@ -28,53 +28,30 @@ import type { RiskApproval } from "../merge";
 import { LINK_ASK_REPLY, shortCommit } from "../questions";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
 
-/** Why Settings › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
 
-/** What Paws posts when a Linear reply on the risk approval became a change request. */
 export const RISK_REPLY_NOTE = LINK_ASK_REPLY;
 
-/** Why a Linear reply from someone else does not request changes on the risk approval. */
 export const RISK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can answer this risk approval. The task keeps waiting.";
 
-/** Whether the risk gate is on: only a Paws with an https dashboard link can ask for the approval. */
 export function riskGateOn(publicUrl: string | null | undefined): boolean {
   return linkAskAvailable(publicUrl);
 }
 
-/** The files a fix changed since `approved`, and which of them a high-risk glob matched. */
 export type FixRisk = { changed: string[]; paths: string[] };
 
-/**
- * Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws
- * whose risk gate is off, needs nothing. A high-risk or unclassified head needs a person's
- * approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`),
- * as after a rebase. With automatic approval enabled, clean stored reviews of this exact head
- * and policy can also satisfy the gate. That evidence never carries over to another head.
- * A Linear reply never approves, so only `approve` decisions count for manual approvals.
- *
- * A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when
- * none of the files the fix itself changed since the approved head is a high-risk path. A fix
- * is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The
- * comparison is recorded for S either way: it names the approved head and why the approval
- * carried over, or the high-risk paths the next ask lists.
- */
 export async function riskApprovalFor(
   store: Db,
   input: {
     itemId: string;
     head: string;
     publicUrl: string | null | undefined;
-    /** Whether `approved` carries the same patch as S against `base`. */
     samePatch: (approved: string, base: string) => Promise<boolean>;
-    /** What the fix from `approved` to S changed, against main's `base`. Null when unreadable. */
     fixRisk?: (approved: string, base: string) => Promise<FixRisk | null>;
     autoApproveHighRisk?: boolean;
-    /** Reports the human approval the lane actually matched, for display only. */
     onHumanApproval?: (head: string, kind: "exact" | "same_patch" | "fix") => void;
-    /** Current policy digest supplied by the merge caller; unreadable means no automatic approval. */
     policyDigest?: string | null;
     policyPaths?: readonly string[] | null;
     journal?: (line: string) => void;
@@ -105,7 +82,7 @@ export async function riskApprovalFor(
     humanApproved(exact.headCommit, "exact");
     return "approved";
   }
-  // Recompute from stored evidence on every read. Never persist an automatic approval.
+  // Security: Recompute from stored evidence on every read. Never persist an automatic approval.
   if (input.autoApproveHighRisk === true && risk?.tier === "high") {
     try {
       if ((await store.run((q) => automaticRiskApprovalSteps(q, risk, input))).eligible)
@@ -143,10 +120,10 @@ export async function riskApprovalFor(
   return "missing";
 }
 
-/**
- * Compares S with the approved ask and records the result. It runs on every read: the high-risk
- * paths come from Settings and `.paws/high-risk-paths`, which can change before S merges, so a
- * stored comparison is never trusted. A fix Paws cannot read drops any earlier record of S.
+/* Security: Compares S with the approved ask and records the result. It runs on every read: the
+ * high-risk paths come from Settings and `.paws/high-risk-paths`, which can change before S
+ * merges, so a stored comparison is never trusted. A fix Paws cannot read drops any earlier
+ * record of S.
  */
 async function fixSinceApproval(
   store: Db,
@@ -177,12 +154,10 @@ async function fixSinceApproval(
   return row;
 }
 
-/** "`a.ts`, `b.ts` and 3 more", as `riskLine` lists paths. */
 function listedPaths(paths: string[]): string {
   return riskLine({ tier: "high", paths }).replace(/^Risk: high — /, "");
 }
 
-/** Risk link asks a signed-in person approved on the item page, oldest first. */
 export function* riskApprovalsSteps(q: Q, itemId: string): Steps<LinkAsk[]> {
   return (yield* listLinkAsksSteps(q, itemId)).filter(isRiskApproval);
 }
@@ -191,16 +166,11 @@ function isRiskApproval(ask: LinkAsk): boolean {
   return ask.kind === "risk" && ask.decision === "approve" && ask.decidedBy !== null;
 }
 
-/** The open risk ask of the item, if any. */
 async function openRiskAsk(store: Db, itemId: string): Promise<LinkAsk | null> {
   const asks = await store.run((q) => openLinkAsksSteps(q, itemId));
   return asks.find((ask) => ask.kind === "risk") ?? null;
 }
 
-/**
- * "High-risk paths changed: `src/auth/session.ts`." for Linear and the Risk card. After an
- * approval only the fix's own high-risk paths since the approved head are listed.
- */
 export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = null): string {
   if (fix !== null && fix.paths.length > 0)
     return `High-risk paths the fix changed since the approved ${shortCommit(fix.approvedHead)}: ${listedPaths(fix.paths)}.`;
@@ -210,11 +180,6 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
     : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
 }
 
-/**
- * Holds high-risk head S out of the merge queue and asks the delegator or the project lead to
- * approve it on the item page: one elicitation with a Markdown body and no options, the link on
- * the session while it is open, and one reminder after 24 hours. Asks bound to other heads close.
- */
 export async function askRiskApproval(
   store: Db,
   input: {
@@ -250,10 +215,6 @@ export async function askRiskApproval(
   return "asked";
 }
 
-/**
- * A person approved S on the item page: the item verifies S again from Closeout's recorded
- * results and, once accepted, joins the merge queue, where `mergeable(S)` finds the approval.
- */
 export function* approveRiskSteps(
   q: Q,
   linkAsk: LinkAsk,
@@ -277,10 +238,6 @@ export function* approveRiskSteps(
   return { applied: true, jobReady: job.inserted };
 }
 
-/**
- * Stop on the Risk card: the item stops and its pull request stays open. Posts the stop
- * response in Linear. Returns whether the item stopped.
- */
 export function* stopForRiskSteps(
   q: Q,
   linkAsk: LinkAsk,
@@ -301,7 +258,6 @@ export function* stopForRiskSteps(
   )).applied;
 }
 
-/** The line Paws posts once a person approved or requested changes on the Risk card. */
 export function riskDecidedNote(
   linkAsk: LinkAsk,
   decision: "approve" | "changes",
@@ -316,10 +272,6 @@ export function riskDecidedNote(
   return note ? `${what}\n\n${note}` : what;
 }
 
-/**
- * The handoff for a Linear reply on the risk approval: the reply is the change request, as
- * Request changes on the Risk card, and approves nothing.
- */
 export function riskReplyHandoff(linkAsk: LinkAsk, reply: string): string {
   return [
     "Handoff from the previous session.",
@@ -328,11 +280,6 @@ export function riskReplyHandoff(linkAsk: LinkAsk, reply: string): string {
   ].join("\n");
 }
 
-/**
- * A risk decision on the session. Posted after the pull request response, so the key carries
- * the `risk-approval:` prefix the activity gate lets through: a `response` for an approval and
- * a `thought` for a change request.
- */
 type RiskActivity = {
   sessionId: string;
   item: WorkItemRecord;

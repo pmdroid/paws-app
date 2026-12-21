@@ -10,9 +10,7 @@ export interface AdapterCommand {
   args: string[];
 }
 
-/** Package that ships the `claude-agent-acp` bin. The Zed package name is deprecated. */
 export const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
-/** Package that ships the `codex-acp` bin. The Zed package name is deprecated. */
 export const CODEX_ACP_PACKAGE = "@agentclientprotocol/codex-acp";
 
 export const CLAUDE_AGENT_ACP_BIN = "claude-agent-acp";
@@ -21,10 +19,8 @@ export const CODEX_ACP_BIN = "codex-acp";
 export const OPENCODE_PACKAGE = "@opencode/cli";
 export const OPENCODE_ACP_BIN = "opencode";
 
-/**
- * Grok Build ACP entry. Flags stay in this order.
- * `--always-approve` / `--yolo` are never included: tool permission goes
- * through Paws `session/request_permission`.
+/* Security: Grok Build ACP entry. Flags stay in this order. `--always-approve` / `--yolo` are
+ * never included: tool permission goes through Paws `session/request_permission`.
  */
 export const GROK_AGENT_ARGS = ["--no-auto-update", "agent", "stdio"] as const;
 
@@ -65,7 +61,6 @@ export type OpencodeCommand = {
   error: string | null;
 };
 
-/** Checkout root that contains the paws `package.json`. */
 export function pawsPackageRoot(start: string = import.meta.dir): string {
   if (compiled()) return assetPath(".");
   let dir = start;
@@ -82,14 +77,8 @@ export function pawsPackageRoot(start: string = import.meta.dir): string {
   throw new Error(`paws package root was not found from ${start}`);
 }
 
-/** Runner install root: releases under `releases/`, `current` points at one, agent launchers in `bin/`. */
 export const RUNNER_BASE = "/opt/paws-runner";
 
-/**
- * The installed launcher for `bin` when `root` is a runner release, which has no agents in its own
- * `node_modules` (`deploy/linux/install.py` installs them). The launcher runs the agent's current
- * version and holds that version for the session.
- */
 function installedLauncher(root: string, bin: string, base: string): string | null {
   if (!root.startsWith(`${base}/releases/`) && root !== `${base}/current`) return null;
   if (existsSync(join(root, "node_modules", ".bin", bin))) return null;
@@ -97,7 +86,6 @@ function installedLauncher(root: string, bin: string, base: string): string | nu
   return existsSync(launcher) ? launcher : null;
 }
 
-/** Absolute path of the package bin, or a runner's installed launcher. This does not search PATH. */
 export function adapterBinPath(
   role: AgentRole,
   root: string = pawsPackageRoot(),
@@ -107,11 +95,6 @@ export function adapterBinPath(
   return installedLauncher(root, bin, runnerBase) ?? join(root, "node_modules", ".bin", bin);
 }
 
-/**
- * The `claude` or `codex` CLI the runner starts for a sign-in check or a usage read. On a runner
- * release this is the installed launcher's absolute path, so it does not depend on `PATH`. In a
- * checkout it stays the bare name: the developer's own CLI from their `PATH`.
- */
 export function providerCliPath(
   cli: "claude" | "codex",
   root: string = pawsPackageRoot(),
@@ -120,7 +103,6 @@ export function providerCliPath(
   return installedLauncher(root, cli, runnerBase) ?? cli;
 }
 
-/** Versions installed by `bun install`, for doctor. */
 export function adapterVersions(root: string = pawsPackageRoot()): AdapterVersions {
   const opencode = installedVersionOrNull(root, OPENCODE_PACKAGE);
   return {
@@ -138,12 +120,6 @@ export function pinnedAdapters(root: string = pawsPackageRoot()): Record<AgentRo
   };
 }
 
-/**
- * Claude Code, Grok, or Codex for the implementer. Codex stays the reviewer.
- * Claude and Codex default to the absolute `node_modules/.bin` path.
- * Paws does not search PATH for those two unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set.
- * Grok and OpenCode always use the pinned packages.
- */
 export function resolveAdapter(
   role: AgentRole,
   env: NodeJS.ProcessEnv = process.env,
@@ -169,7 +145,6 @@ export function resolveAdapter(
   return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
 }
 
-/** Pinned `@xai-official/grok` in `node_modules/.bin`. */
 export function resolveGrokCommand(
   packageRoot: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,

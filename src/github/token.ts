@@ -24,7 +24,6 @@ const ALLOWED_PERMISSIONS = new Set([
   "workflows",
   "statuses",
 ]);
-// Actions read lets Paws read job logs; an installation without it falls back.
 const OPTIONAL_PERMISSIONS: Record<string, string>[] = [
   { actions: "read", workflows: "write", statuses: "read" },
   { actions: "read", workflows: "write" },
@@ -47,10 +46,6 @@ export type MintedToken = {
   expiresAt: Date;
 };
 
-/**
- * Mint a fresh installation token for one repository.
- * Call this for each push and each merge. Do not cache the result.
- */
 export async function mintInstallationToken(input: {
   client: GitHubClient;
   appId: string;
@@ -142,7 +137,6 @@ export function assertScopedToken(
     throw new GitHubTokenError("installation token must cover exactly one repository");
   }
   const only = body.repositories[0];
-  // GitHub owner and repository names are case-insensitive.
   if (
     !isRecord(only) ||
     typeof only.name !== "string" ||
@@ -230,7 +224,6 @@ export type GitHubAppOptions = {
   now?: () => Date;
 };
 
-/** Foundation seam. Every call mints a fresh one-repository token. */
 export function createGitHubApp(options: GitHubAppOptions): GitHubApp {
   return {
     async mintInstallationToken(input: MintTokenInput): Promise<InstallationToken> {

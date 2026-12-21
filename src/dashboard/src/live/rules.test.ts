@@ -38,11 +38,6 @@ const HEAD = "c".repeat(40);
 const DIGEST = "sha256:" + "e".repeat(64);
 const PROBE_SHA = "sha256:" + "a".repeat(64);
 
-/**
- * A fake Closeout result as `src/closeout-spec` writes it: one command check, then each rule's
- * probe as a command step with `probeArgv`, an evidence record listing the probe's hash, a rule
- * whose paths matched nothing, and the bypass ask Paws opened for the failed rules.
- */
 async function seed(): Promise<{ db: Db; home: string }> {
   const { db, close } = await tempStore();
   open.push(close);

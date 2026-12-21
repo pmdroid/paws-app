@@ -157,7 +157,6 @@ async function setup() {
     if (child.exitCode !== 0) throw new Error(child.stderr.toString());
     return child.stdout.toString().trim();
   };
-  // Paws' bare mirror of the repository, and the runner's checkout of the same repository.
   const source = join(root, "source");
   git(["init", "-q", "-b", "main", source]);
   writeFileSync(join(source, "result.txt"), "base");
@@ -168,7 +167,6 @@ async function setup() {
   git(["clone", "-q", "--bare", source, paws]);
   const runner = join(root, "runner-worktree");
   git(["clone", "-q", source, runner]);
-  /** The item's head on the Paws side: its candidate ref in the mirror. */
   const head = (id: string) => `${candidateRef(`display-${id}`)}`;
   const backend = createRemoteAgentRunner({
     store: db,
@@ -178,7 +176,6 @@ async function setup() {
     health,
     now,
     pollIntervalMs: 1,
-    // Through networkGit in production; here Paws fetches the WIP commit from the runner's checkout.
     async fetchCandidate(candidate) {
       git(["-C", candidate.mirror, "fetch", "-q", runner, candidate.candidateSha]);
       git(["-C", candidate.mirror, "update-ref", candidate.ref, candidate.candidateSha]);
@@ -253,13 +250,11 @@ async function setup() {
     });
     return { id, runId: run.id };
   }
-  /** One turn of `item` on the fake runner; `runner` drives the runner's side. */
   async function turn(
     record: { id: string; runId: string },
     drive: (command: RunCommand) => Promise<void>,
     askTeam?: (question: string, context: AskTeamContext) => Promise<{ answer: string }>,
     signal?: AbortSignal,
-    /** A turn Paws stops ends as cancelled or with the abort, like the orchestrator sees it. */
     stopped = false,
   ) {
     const notices: string[] = [];
@@ -342,7 +337,6 @@ async function setup() {
       },
     });
   }
-  /** What the runner does on a handover: commit the worktree, seal the session, end handedOver. */
   async function handOver(command: RunCommand) {
     const handover = await next();
     expect(handover).toMatchObject({
@@ -374,7 +368,6 @@ async function setup() {
       commitSha: wip,
       turn: command.generation,
     });
-    // The runner commits to the handover before it publishes the result.
     await events(command, [{ type: "handover", handedOver: true }]);
     await submit(command, { handedOver: true, candidateSha: wip });
     return wip;
@@ -426,7 +419,6 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
         wip = await context.handOver(command);
         outcome = await handing;
       } finally {
-        // A is the only runner, so the session waits for another one until the run stops.
         stop.abort();
       }
     },
@@ -435,7 +427,6 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
   );
   await expect(turn).rejects.toThrow();
   expect(outcome).toEqual({ status: "handed_over", wipCommit: wip });
-  // Paws' candidate ref holds the runner's worktree exactly.
   const ref = context.head(record.id);
   expect(git(["--git-dir", paws, "rev-parse", ref])).toBe(wip);
   expect(git(["--git-dir", paws, "rev-parse", `${ref}^{tree}`])).toBe(
@@ -446,7 +437,6 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
     baseSha: context.base,
     wipCommit: wip,
   });
-  // The session another runner restores is the one sealed with the WIP commit and the turn.
   const { generation } = await context.runnerWork(record.runId);
   expect(await context.sessions.snapshot(record.runId, generation)).toMatchObject({
     status: "sealed",
@@ -469,7 +459,6 @@ test("a session waiting on ask_team hands over without losing its question", asy
       ]);
       while (!asked.length) await delay(1);
       const handing = context.backend.handOverItem(record.id);
-      // The runner hands over while Paws is still posting the question.
       await context.handOver(command);
       await delay(20);
       posted();
@@ -484,7 +473,6 @@ test("a session waiting on ask_team hands over without losing its question", asy
     },
   );
   expect(result.handedOver).toBe(true);
-  // Paws finished posting the question; the handover never cancelled it.
   expect(asked).toEqual([
     { question: "Which color should the button be?", abortedWhilePosting: false },
   ]);
@@ -504,7 +492,6 @@ test("a handover that fails after the interrupt while Paws posts a question keep
       while (!asked.length) await delay(1);
       const handing = context.backend.handOverItem(record.id);
       await context.next();
-      // The snapshot fails after the interrupt while Paws is still posting the question.
       await context.events(command, [
         { type: "handover_interrupted" },
         { type: "handover", handedOver: false, reason: "snapshot" },
@@ -522,7 +509,6 @@ test("a handover that fails after the interrupt while Paws posts a question keep
       return { answer: "Question posted to the team." };
     },
   );
-  // The run ends as a failed handover, not as an error, and the question was posted in full.
   expect(result.handoverFailure).toBe("snapshot");
   expect(asked).toEqual([
     { question: "Which color should the button be?", abortedWhilePosting: false },
@@ -537,7 +523,6 @@ test("a handover the runner cannot finish within 2 minutes is reported and the s
     await context.next();
     await context.events(command, [{ type: "handover", handedOver: false, reason: "timeout" }]);
     outcome = await handing;
-    // The session went on and finished its turn on the same runner.
     writeFileSync(join(context.runner, "result.txt"), "finished");
     context.git(["-C", context.runner, "commit", "-q", "-am", "Finish"]);
     await context.submit(command, {
@@ -568,7 +553,6 @@ test("a handover that fails after the interrupt is reported with its reason, and
   expect(outcome).toEqual({ status: "failed", reason: "snapshot" });
   expect(result.handedOver).toBeUndefined();
   expect(result.handoverFailure).toBe("snapshot");
-  // The session id stays with this runner, so the next turn loads it here.
   expect(result.sessionId).toBe("claude-session");
   expect(notices).toContain(
     "A stopped this session for a move but couldn't save its agent session, so it stays there and goes on with its next turn.\n",
@@ -642,19 +626,16 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
   const { result } = await context.turn(
     record,
     async (command) => {
-      // The agent commits twice in one long turn and never ends it.
       writeFileSync(join(runner, "contract.ts"), "export type Finding = {};\n");
       git(["-C", runner, "add", "-A"]);
       git(["-C", runner, "commit", "-q", "-m", "Add the findings contract"]);
       interval = git(["-C", runner, "rev-parse", "HEAD"]);
-      // An interval checkpoint becomes the item's checkpoint while the turn runs.
       await context.events(command, [{ type: "checkpoint", reason: "interval", sha: interval }]);
       while ((await getWorkItem(db, record.id))?.checkpoint?.wipCommit !== interval) await delay(1);
       writeFileSync(join(runner, "findings.tsx"), "<Findings />\n");
       git(["-C", runner, "add", "-A"]);
       git(["-C", runner, "commit", "-q", "-m", "Show the findings"]);
       writeFileSync(join(runner, "notes.txt"), "next: tests");
-      // What the runner publishes: a WIP commit on top of both, with the uncommitted file.
       git(["-C", runner, "add", "-A"]);
       snapshot = git([
         "-C",
@@ -666,7 +647,6 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
         "-m",
         "Save work in progress so far",
       ]);
-      // The time cap asks in Linear, and Paws stops the agent.
       await seed(db, (q) =>
         q.orm
           .update(q.t.workItem)
@@ -688,7 +668,6 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
         generation: command.generation,
       });
       await context.events(command, [{ type: "checkpoint", reason: "stop", sha: snapshot }]);
-      // Only then does Paws cancel the run.
       expect(await context.next()).toMatchObject({ type: "cancel", runId: command.runId });
     },
     undefined,
@@ -717,7 +696,6 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
     }),
   ]);
 
-  // The auto-retry restarts the item; its turn starts from the saved work.
   await seed(
     db,
     (q) =>
@@ -750,7 +728,6 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
 test("a restarted turn whose saved work cannot be fetched fails instead of starting from an older head", async () => {
   const { db } = context;
   const record = await context.item();
-  // A checkpoint the runner published that Paws no longer can fetch.
   const lost = "f".repeat(40);
   await saveCheckpoint(db, record.id, {
     phase: "running",
@@ -820,10 +797,9 @@ test("a stop while a handover is under way is cancelled at once, leaving the che
   const { result } = await context.turn(
     record,
     async (command) => {
-      // The handover waits for a result that never comes; the stop ends the turn first.
       void context.backend.handOverItem(record.id).catch(() => undefined);
       expect(await context.next()).toMatchObject({ type: "handover", runId: command.runId });
-      // The handover publishes the WIP commit; a stop checkpoint would race it.
+      // Invariant: The handover publishes the WIP commit; a stop checkpoint would race it.
       stop.abort();
       expect(await context.next()).toMatchObject({ type: "cancel", runId: command.runId });
     },

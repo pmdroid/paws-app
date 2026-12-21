@@ -88,15 +88,12 @@ export const RunnerResultSchema = z.strictObject({
       sessionId: z.string().max(256).optional(),
     })
     .optional(),
-  /** The run stopped for a handover: `candidateSha` is its WIP commit, if the worktree changed. */
   handedOver: z.literal(true).optional(),
-  /** The handover stopped the agent, then failed; the next turn resumes the session here. */
   handoverFailure: z.enum(RUNNER_HANDOVER_FAILURES).optional(),
   pushFailure: z
     .strictObject({
       branch: z.string().min(1).max(256),
       error: z.string().min(1).max(4096),
-      /** The branch moved and rebasing the candidate onto it conflicted in these files. */
       conflicts: z.array(z.string().min(1).max(4096)).max(100).optional(),
     })
     .optional(),
@@ -140,8 +137,6 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
         Buffer.byteLength(JSON.stringify(text)) <= RUNNER_RESULT_BODY_LIMIT - resultMetadataBudget,
     ),
   replies: z.array(z.string().min(1).max(4000)).min(1).max(5).optional(),
-  /** The plan of a conversation turn that called `start_work`. The field is accepted from runner
-   * 0.1.74; conversations run from 0.1.77, the first runner whose guard allows the call. */
   startWork: z.string().min(1).max(4000).optional(),
   probe: RunnerProbeResultSchema.optional(),
 });

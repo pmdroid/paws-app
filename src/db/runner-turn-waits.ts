@@ -42,7 +42,6 @@ function openWaits(q: Q, runId: string) {
   );
 }
 
-/** Parks the wait for a dispatched command; a key already used by this run and generation is reopened for it. */
 export function* parkRunnerTurnWaitSteps(q: Q, wait: NewRunnerTurnWait): Steps<number> {
   const { job } = q.t;
   yield* closeWaitsSteps(
@@ -111,7 +110,6 @@ export function* closeRunnerTurnWaitSteps(
   );
 }
 
-/** Closes every open wait of a run that ended or was lost, whatever its generation. */
 export function* closeRunnerTurnWaitsForRunSteps(
   q: Q,
   runId: string,
@@ -215,7 +213,6 @@ export function* dueRunnerTurnWaitSteps(
   return { wait, owner, ownerGone };
 }
 
-/** The claim on `job` is unexpired and it is still the wait for its run's open command. */
 export function* runnerTurnWaitClaimedSteps(q: Q, job: Job, now: number): Steps<boolean> {
   const { runId } = (job.payload ?? {}) as { runId?: unknown };
   if (typeof runId !== "string") return false;
@@ -230,11 +227,6 @@ export function* runnerTurnWaitClaimedSteps(q: Q, job: Job, now: number): Steps<
   return (yield* runnerTurnWaitSteps(q, runId))?.jobId === job.id;
 }
 
-/**
- * Holds a claimed wait whose command is still outstanding: it parks again `recheckMs` later, so it
- * stays parked rather than due. Returns false for a wait that no longer matches the run's open
- * command; the job loop then completes it.
- */
 export function* holdRunnerTurnWaitSteps(
   q: Q,
   job: Job,

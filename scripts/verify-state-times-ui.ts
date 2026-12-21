@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The issue page's time bar, the overview's ages and its Last 24 hours, against the real status
-// handler, in light and dark mode.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-state-times-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -108,7 +105,6 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
-      // The bar sits in the History section, folded until opened.
       const timeline = page.getByRole("button", { name: /^Every event/ });
       if ((await timeline.getAttribute("aria-expanded")) === "false") await timeline.click();
       const bar = page.locator("section.state-times");

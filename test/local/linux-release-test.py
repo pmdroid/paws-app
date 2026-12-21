@@ -882,7 +882,6 @@ class AgentInstallation(unittest.TestCase):
         process, answer = self.session("codex-acp")
         self.assertEqual(answer["result"]["version"], "2.0.0")
         self.finish(process)
-        # A request already applied is not applied again.
         self.registry.requests.clear()
         self.process([self.request("codex", "2.0.0", "update-1", native="2.0.0")])
         self.assertEqual(self.registry.requests, [])
@@ -903,7 +902,6 @@ class AgentInstallation(unittest.TestCase):
         for content in ('{"format": 1, "requests": [{"id": "x", "agent": "left-pad", "version": "1.0.0", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "../1", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "2.0.0", "integrity": "sha1-abc", "nativeVersion": null, "packages": []}]}'):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 release.parse_agent_requests(content)
-        # Every request carries the agent package's sha512 and at least one checked package.
         for request in ({**self.request("grok", "2.0.0", "x"), "integrity": None}, {**self.request("grok", "2.0.0", "x"), "packages": []}):
             content = json.dumps({"format": 1, "requests": [request]})
             with self.subTest(content=content), self.assertRaises(ValueError):
@@ -955,7 +953,7 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
         self.assertIn("@openai/codex@2.0.0 does not carry the integrity Paws checked", status["agents"]["codex"]["request"]["error"])
         self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        # Paws must name the native package's integrity, not only its version.
+        # Why: Paws must name the native package's integrity, not only its version.
         status = self.process([self.request("codex", "2.0.0", "native-missing", native="2.0.0", packages=[self.agent_pin("codex", "2.0.0")])])
         self.assertIn("Paws sent no integrity for @openai/codex@2.0.0", status["agents"]["codex"]["request"]["error"])
         self.assertEqual(self.current("codex"), "1.0.0")
@@ -975,8 +973,7 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(status["agents"]["codex"]["request"]["status"], "installed")
         self.assertEqual(self.current("codex"), "2.0.0")
         self.assertEqual(self.registry.requests, [])
-        # A folder with no record (installed before records existed) is refused unless the installed
-        # release's agents.json names that version.
+        # Why: A folder with no record (installed before records existed) is refused unless the installed release's agents.json names that version.
         (self.base / "agents/grok/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).unlink()
         status = self.process([self.request("grok", "2.0.0", "no-record")])
         self.assertIn("without a record of its integrity", status["agents"]["grok"]["request"]["error"])
@@ -1075,7 +1072,7 @@ WantedBy=default.target
         self.log.touch()
         self.members = root / "docker-members"
         self.members.write_text("".join(name + "\n" for name in members))
-        # paws-runner is the test's own user, so the data directory can be given to it without root.
+        # Why: paws-runner is the test's own user, so the data directory can be given to it without root.
         uid, gid = os.getuid() or 60980, os.getgid() or 60980
         self.accounts = {"paws-runner": SimpleNamespace(pw_name="paws-runner", pw_uid=uid, pw_gid=gid), "paws-agent": SimpleNamespace(pw_name="paws-agent", pw_uid=uid + 1, pw_gid=60979)}
         self.groups = {"paws-runner": [gid, []], "paws-agent": [60979, ["paws-runner"]], "paws-results": [60981, ["paws-runner", "paws-agent"]], "docker": [60988, None], "sudo": [27, []]}
@@ -1101,7 +1098,6 @@ WantedBy=default.target
         (root / "usr/lib/systemd/user").mkdir(parents=True)
         (root / "usr/lib/systemd/user/dbus.socket").write_text("[Socket]\n")
         self.probe = "ready"
-        # Each (account, socket) probed. Only the account a daemon runs as reaches its socket, unless `shared`.
         self.probes = []
         self.shared = False
 
@@ -1223,7 +1219,7 @@ class DockerAccess(unittest.TestCase):
         data = host.path("/var/lib/paws-runner-docker").lstat()
         self.assertTrue(stat.S_ISDIR(data.st_mode))
         self.assertEqual((data.st_uid, data.st_gid, stat.S_IMODE(data.st_mode)), (host.accounts["paws-runner"].pw_uid, host.accounts["paws-runner"].pw_gid, 0o700))
-        # The highest range ends at 310000; the next 65536-aligned id is 327680. An empty file starts at 100000.
+        # Why: The highest range ends at 310000; the next 65536-aligned id is 327680. An empty file starts at 100000.
         self.assertEqual(host.path("/etc/subuid").read_text(), "pascal:100000:65536\nbuilder:300000:10000\npaws-runner:327680:65536\n")
         self.assertEqual(host.path("/etc/subgid").read_text(), "paws-runner:100000:65536\n")
         self.assertEqual(host.commands(), ["usermod --add-subuids 327680-393215 paws-runner", "usermod --add-subgids 100000-165535 paws-runner", "systemctl daemon-reload", "systemctl enable -- paws-docker.service", "systemctl restart -- paws-docker.service"])
@@ -1235,7 +1231,7 @@ class DockerAccess(unittest.TestCase):
 
     def test_grant_with_agent_user_paws_agent_sets_up_a_separate_daemon_for_paws_agent(self):
         host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "agent", agent_user="paws-agent")
-        # paws-agent is the test's own user here too, so its data directory can be given to it without root.
+        # Why: paws-agent is the test's own user here too, so its data directory can be given to it without root.
         host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=host.accounts["paws-runner"].pw_uid, pw_gid=host.accounts["paws-runner"].pw_gid)
         report = self.configure("grant", host)
         self.assertEqual((report["status"], report["changed"]), ("granted", True), report)
@@ -1249,7 +1245,6 @@ class DockerAccess(unittest.TestCase):
         self.assertFalse(host.path("/var/lib/paws-runner-docker").exists())
         self.assertEqual(host.path("/etc/subuid").read_text(), "paws-agent:100000:65536\n")
         self.assertEqual(host.commands(), ["usermod --add-subuids 100000-165535 paws-agent", "usermod --add-subgids 100000-165535 paws-agent", *host.agent_commands()])
-        # paws-agent reaches its daemon; paws-runner is refused at its socket.
         self.assertEqual(host.probes, [("paws-agent", "/run/paws-agent-docker/docker.sock"), ("paws-runner", "/run/paws-agent-docker/docker.sock")])
 
     def test_switching_agent_user_moves_docker_to_the_new_account_and_back(self):
@@ -1514,7 +1509,6 @@ class DockerAccess(unittest.TestCase):
             script = root / "postrm"
             script.write_text(package.postrm(units, str(root)))
             run = lambda argument: subprocess.run(["/bin/sh", str(script), argument], env={"PATH": f"{root / 'bin'}:/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
-            # dpkg runs postrm remove, then postrm purge.
             for argument in ("remove", "purge") if action == "purge" else ("remove",):
                 result = run(argument)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
@@ -1967,8 +1961,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(installer, "configure_docker_access", self.record("docker", {"status": "absent"})),
             mock.patch.object(installer, "configure_agent_linger", self.record("linger", {"status": "enabled"})),
             mock.patch.object(installer.shutil, "rmtree", self.contained(installer.shutil.rmtree)),
-            # Python 3.14 cleans temporary directories through shutil.rmtree, so configure's own
-            # temporary directory must live under the test root too.
+            # Why: Python 3.14 also uses the patched shutil.rmtree to clean temporary directories.
             mock.patch.object(tempfile, "tempdir", str(self.root)),
         ]
 
@@ -2060,7 +2053,6 @@ class RunnerUpgrade(unittest.TestCase):
 
     def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
         def prepare_agents(artifact):
-            # The new release is complete beside the running one, which still runs from current.
             self.assertTrue((self.base / "releases/1.2.3/src/runner-cli/main.ts").is_file())
             self.assertEqual((self.base / "releases/1.2.3/bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
             self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
@@ -2082,7 +2074,6 @@ class RunnerUpgrade(unittest.TestCase):
     def test_the_agent_tools_folder_points_at_the_current_release_and_switches_with_it(self):
         agent_bin = self.base / "agent-bin"
         def prepare_agents(artifact):
-            # In place before the stop, still naming the running release.
             self.assertEqual(os.readlink(agent_bin), "current/agent-bin")
             self.assertEqual(agent_bin.resolve(), self.base / "releases/1.2.2/agent-bin")
             self.assertEqual(sorted(path.name for path in (self.base / "releases/1.2.3/agent-bin").iterdir()), ["gh"])
@@ -2247,7 +2238,6 @@ class RunnerUpgrade(unittest.TestCase):
             self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
             with self.assertRaisesRegex(ValueError, "Active agent executions"):
                 self.deb.stop("1.2.3")
-            # Removing the package still stops the runner first.
             self.systemctl.active = b""
             self.systemctl.calls.clear()
             self.deb.stop(None)
@@ -2260,7 +2250,6 @@ class RunnerUpgrade(unittest.TestCase):
             self.installer.extract_verified(self.artifact, destination)
         self.assertEqual(fsync.call_count, 0)
         self.assertEqual((destination / "bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
-        # The real syncfs(2), on the temp root's filesystem.
         self.installer.sync_filesystem(destination)
 
     def tree(self, folder, versions, current):
@@ -2279,7 +2268,6 @@ class RunnerUpgrade(unittest.TestCase):
         outside.mkdir()
         (outside / "keep").write_text("not Paws")
         releases = self.base / "releases"
-        # setUp made 1.2.2, the release before 1.2.3.
         self.tree(releases, ["1.0.0", "1.1.0", "1.2.3"], None)
         (releases / "1.0.0/link").symlink_to(outside)
         (releases / "0.9.0").symlink_to(outside)
@@ -2290,7 +2278,6 @@ class RunnerUpgrade(unittest.TestCase):
         codex = self.base / "agents/codex"
         self.tree(codex, ["2.1.1", "2.5.0"], "2.5.0")
         (self.base / "agents/grok").symlink_to(outside)
-        # A launcher's shared lock marks 0.88.0 in use.
         holder = os.open(claude / "0.88.0", os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, holder)
         fcntl.flock(holder, fcntl.LOCK_SH)
@@ -2500,7 +2487,7 @@ class AgentStateHandover(unittest.TestCase):
         self.home = self.root / "agent"
         agent_home_fixture(self.home)
         self.modes = {path: stat.S_IMODE(path.lstat().st_mode) for path in [self.home, *self.home.rglob("*")]}
-        # Ownership is simulated: every entry starts as paws-runner:paws-agent, as `adopt_tree` leaves it.
+        # Why: Ownership is simulated: every entry starts as paws-runner:paws-agent, as `adopt_tree` leaves it.
         self.owners = {}
 
     def lstat(self, path):
@@ -2954,7 +2941,7 @@ class ControlPlaneRpmTests(unittest.TestCase):
             cp.unlink()
             self.assertEqual(run("preun", "0"), ["systemctl disable --now paws.service"])
             self.assertEqual(run("postun", "0"), ["systemctl daemon-reload"])
-            # Without a running systemd, as in a container image build, the unit is enabled but never started.
+            # Why: Without a running systemd, as in a container image build, the unit is enabled but never started.
             (root / "run/systemd/system").rmdir()
             self.assertEqual(run("post", "1")[-1], "systemctl enable paws.service")
             self.assertNotIn("systemctl daemon-reload", run("post", "1"))

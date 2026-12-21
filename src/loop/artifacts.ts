@@ -169,7 +169,6 @@ export function* publishedEvidenceSteps(q: Q, itemId: string): Steps<PublishedEv
     }));
 }
 
-/** Where Closeout videos and screenshots go. `src/index.ts` passes the evidence store. */
 export type EvidenceSink = {
   save(input: {
     itemId: string;
@@ -192,13 +191,8 @@ function refuseUnpublishable(request: PublishArtifactRequest | undefined, mimeTy
 
 const MB = 1024 * 1024;
 
-/** The largest evidence files Paws uploads to Linear. Larger ones keep only the Paws link. */
 export const EVIDENCE_INLINE_LIMITS = { image: 10 * MB, video: 50 * MB };
 
-/**
- * The files Closeout counts for each check: the latest per display name, without rejected ones.
- * Pull request screenshots pick their files the same way.
- */
 function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
   const rejected = yield* rejectedEvidenceIdsSteps(q, itemId);
   const latest = new Map<string, StoredEvidence>();
@@ -207,7 +201,6 @@ function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
   return [...latest.values()].filter((row) => !rejected.has(row.id));
 }
 
-/** "16 screenshots" or "1 video and 2 screenshots". */
 function evidenceCount(rows: readonly StoredEvidence[]): string {
   const videos = rows.filter((row) => row.mediaType.startsWith("video/")).length;
   const screenshots = rows.length - videos;
@@ -217,14 +210,12 @@ function evidenceCount(rows: readonly StoredEvidence[]): string {
   ].join(" and ");
 }
 
-/** The item page's evidence gallery in Paws. */
 export function evidenceSectionUrl(publicUrl: string, item: WorkItemRecord): string | null {
   const page = pawsIssueUrl(publicUrl, item);
   return page && `${page}#evidence-gallery`;
 }
 
-/**
- * One thought per evidence check at `head`: "Closeout evidence for `visual-proof`: 16
+/* Why: One thought per evidence check at `head`: "Closeout evidence for `visual-proof`: 16
  * screenshots. See them in Paws: <link>". A check without files gets none. The key names the
  * check and the head, so a later round at the same head posts nothing new. The images stay in
  * Paws and on the pull request.
@@ -246,11 +237,6 @@ export async function evidenceThoughts(
   });
 }
 
-/**
- * The one "Closeout evidence" card on the issue, linking to the item's evidence in Paws. One row
- * per head: Linear updates the attachment with the same URL on the same issue, so a new head
- * changes the subtitle ("16 screenshots at b7c55c8") and adds no card.
- */
 export async function enqueueEvidenceCard(
   store: Db,
   input: {
@@ -335,20 +321,12 @@ export function evidenceFileUrl(publicUrl: string, id: string): string {
   return `${publicUrl.replace(/\/+$/, "")}/evidence/${encodeURIComponent(id)}`;
 }
 
-/**
- * Keeps a video or screenshot published with a Closeout check id in the evidence store. Nothing
- * is posted per file: Closeout posts one thought per check, and one card after the PR response.
- * With `uploads`, a file of a visual review check within `EVIDENCE_INLINE_LIMITS` is uploaded to
- * Linear (`linear.evidence`) so the review question can embed it.
- * Every other artifact goes to `linear`, unchanged.
- */
 export async function createEvidenceArtifactPublisher(options: {
   store: Db;
   evidence: EvidenceSink;
   publicUrl: string;
   itemId: string;
   sessionId: string;
-  /** Upload evidence to Linear. The outbox handler needs the Linear file transfer. */
   uploads?: boolean;
   reviewed?: (checkId: string) => Promise<boolean>;
   linear?: PublishArtifactHook;
@@ -730,7 +708,7 @@ export async function importLinearUploadManifests(
     try {
       const manifest = JSON.parse(new TextDecoder().decode(await readPrivate(path, 64 * 1024)));
       const expiresAt = manifest?.expiresAt ?? now + UPLOAD_GRANT_MS;
-      // Keep a manifest Paws can't read on disk rather than store a made-up destination.
+      // Security: Keep a manifest Paws can't read on disk rather than store a made-up destination.
       if (typeof manifest?.assetUrl !== "string" || !manifest.assetUrl.startsWith("https://"))
         throw new Error(`Linear upload manifest ${name} has no asset URL`);
       if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt))
@@ -758,8 +736,6 @@ export async function importLinearUploadManifests(
         );
         return true;
       });
-      // Saved now, or the database already holds this upload or no longer holds the artifact:
-      // either way the file on disk is no longer the record of it.
       if (saved) imported++;
       await unlink(path);
       if (secretFileExists(grantPath)) await removeSecret(grantPath);

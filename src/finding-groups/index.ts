@@ -94,7 +94,6 @@ export function groupingPrompt(
   ].join("\n\n");
 }
 
-/** Keep a complete JSON document below the signed helper command limit. Rotate overflow daily. */
 export function groupingBatch(
   findings: readonly GroupingInput[],
   issues: readonly FindingIssueTitle[],
@@ -205,7 +204,6 @@ export async function createFindingGrouping(options: {
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  // A previous process cannot still own a helper after the maximum command lifetime.
   await recoverFindingGroupRuns(store, now());
   return {
     async run(workspaceId: string, signal: AbortSignal): Promise<void> {
@@ -214,7 +212,9 @@ export async function createFindingGrouping(options: {
       const at = now();
       await store.run((q) => recoverFindingGroupRunsSteps(q, at));
       const day = new Date(at).toISOString().slice(0, 10);
-      // Persist the daily claim before any external read or helper dispatch, including failures.
+      /* Invariant: Persist the daily claim before any external read or helper dispatch, including
+       * failures.
+       */
       const findings = await options.sources(workspaceId);
       const fingerprint =
         "id:" +
@@ -295,7 +295,7 @@ export async function createFindingGrouping(options: {
           nextIssueCursor = batch.nextIssueCursor;
           if (batch.partial) selectedIds = batch.open.map((f) => f.id);
           const issues = batch.issues;
-          // A partial snapshot must be revisited even if no finding changes tomorrow.
+          // Invariant: A partial snapshot must be revisited even if no finding changes tomorrow.
           if (!batch.cycleComplete)
             await store.run((q) =>
               setFindingGroupRunFingerprintSteps(q, runId, `${fingerprint}:partial`),
@@ -311,14 +311,13 @@ export async function createFindingGrouping(options: {
           groups = validateGroups(result.text, batch.open, issues);
           tokens = result.tokens ?? null;
         }
-        // Read the source snapshot before acquiring the SQLite writer lock.
+        // Invariant: Read the source snapshot before acquiring the SQLite writer lock.
         const current = new Set(
           (await options.sources(workspaceId)).filter((f) => f.status === "open").map((f) => f.id),
         );
         await store.transaction(function* (q) {
           if (!(yield* findingGroupRunIsRunningSteps(q, runId)))
             throw new Error("Finding grouping run no longer owns this result.");
-          // Preserve the unprocessed members of earlier groups during a partial snapshot.
           if (selectedIds !== null)
             yield* dropProcessedFindingGroupMembersSteps(q, workspaceId, selectedIds, [...current]);
           else yield* deleteUntouchedFindingGroupsSteps(q, workspaceId);

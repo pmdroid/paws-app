@@ -1,6 +1,5 @@
 import type { QuestionOption } from "./channel";
 
-/** Body of a Linear elicitation. Options ride on the `select` signal; free text stays open. */
 export function elicitationBody(
   question: string,
   context?: string,

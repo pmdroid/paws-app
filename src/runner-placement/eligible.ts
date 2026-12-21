@@ -123,7 +123,6 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   return runners;
 }
 
-/** A rejection reason as placement reports it: an outdated runner names the release it needs. */
 export function eligibleReasonText({
   reason,
   upgradingTo,
@@ -155,11 +154,6 @@ function* runnerNameOrIdSteps(q: Q, runnerId: string) {
   return (yield* runnerNameSteps(q, runnerId)) ?? runnerId;
 }
 
-/**
- * Why `ownerUserId` has no runner Paws may use for `agent`, from `eligibleRunners` with purpose
- * `work`. Null when a runner is eligible, busy or not, or one the owner may use is only offline,
- * paused or outdated, so placement waits and names it.
- */
 export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
@@ -198,7 +192,6 @@ export function* runnerSetupNeedSteps(
   return { reason: "no-runner" };
 }
 
-/** The workspace, team and owner of a work item, or null when one is unknown. */
 export function* itemOwnerScopeSteps(q: Q, itemId: string) {
   const found = yield* itemOwnerScopeOutcomeSteps(q, itemId);
   return "missing" in found ? null : found;
@@ -237,11 +230,6 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
   return { scope, runners };
 }
 
-/**
- * Whether the person who owns a work item has a runner they may use for its work right now, by
- * the same check placement uses. Null when the item has no Linear session,
- * workspace, team or owner yet, so the caller keeps its usual behavior.
- */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   if (!found) return null;
@@ -250,10 +238,6 @@ export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   return found.runners.some((runner) => runner.eligible);
 }
 
-/**
- * Why the owner of a work item has no runner Paws may use, as `runnerSetupNeed` decides it. Null
- * when a runner is usable or only offline, or when the item's scope is not known yet.
- */
 export function* itemOwnerRunnerSetupNeedSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   return found === null
@@ -261,11 +245,6 @@ export function* itemOwnerRunnerSetupNeedSteps(q: Q, input: ItemRunnerInput) {
     : yield* runnerSetupNeedSteps(q, found.runners, found.scope, input.agent);
 }
 
-/**
- * A runner the owner of a work item may use for its work right now, for the line that says where
- * a held item starts. The owner's own runner comes first, then by name. Placement still makes
- * its own choice among every eligible runner. Null when none is eligible or the scope is unknown.
- */
 export function* itemOwnerEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   if (!found) return null;

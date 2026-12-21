@@ -628,7 +628,6 @@ describe("improvement delivery", () => {
       intent: { kind: "link", issueId: "issue-open" },
     });
     w.linear.issues.set("issue-open", { ...w.linear.issues.get("issue-open")!, state: "closed" });
-    // Accepted while closed: the reviewer confirmed the closed target.
     const confirmed = await acceptRetro(w, {
       key: "r1/c",
       intent: { kind: "link", issueId: "issue-open" },

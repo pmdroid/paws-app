@@ -1,4 +1,3 @@
-/** The parts of a `[data-log]` element a repaint reads and restores. */
 export interface LogNode {
   getAttribute(name: string): string | null;
   hasAttribute(name: string): boolean;
@@ -13,7 +12,6 @@ export interface LogRoot {
 
 export type LogScroll = { key: string; top: number; stick: boolean };
 
-/** Where each log sits before a repaint. A log at its bottom follows new lines. */
 export function captureLogs(root: LogRoot): LogScroll[] {
   const logs: LogScroll[] = [];
   for (const node of root.querySelectorAll("[data-log]")) {
@@ -25,10 +23,6 @@ export function captureLogs(root: LogRoot): LogScroll[] {
   return logs;
 }
 
-/**
- * Puts each log back where the reader left it. A `data-follow` log seen for
- * the first time starts at its newest line.
- */
 export function restoreLogs(root: LogRoot, logs: readonly LogScroll[]): void {
   for (const node of root.querySelectorAll("[data-log]")) {
     const saved = logs.find((entry) => entry.key === node.getAttribute("data-log"));

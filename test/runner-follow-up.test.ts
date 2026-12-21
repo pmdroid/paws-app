@@ -170,7 +170,6 @@ test("check results that finished by the turn's end go into one follow-up prompt
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain("test passed.\nlint failed: lint failed (exit 1).");
   expect(interrupted).toBe(false);
-  // Both prompts share one Closeout session, so results and failed attempts carry over.
   expect(carries[0]).toBeDefined();
   expect(carries[1]).toBe(carries[0]);
   expect(result.stopReason).toBe("end_turn");

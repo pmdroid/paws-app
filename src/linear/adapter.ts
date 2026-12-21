@@ -30,10 +30,6 @@ export type TrackerRequestOptions = {
   isCurrent?: () => Promise<boolean>;
 };
 
-/**
- * Tracker port. Linear is the first implementation; later trackers use the same methods.
- * `onAnswer` is inbound (the webhook), not a call on this interface.
- */
 export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAgentIssueMethods>> {
   readBriefIssue?(
     identifier: string,
@@ -57,10 +53,6 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
   projectOverview?(issueId: string, options?: TrackerRequestOptions): Promise<ProjectOverviewRead>;
   projectTeams?(projectId: string, options?: TrackerRequestOptions): Promise<LinearProject | null>;
   addRepositoryLabel?: LinearRepositoryAdapter["addRepositoryLabel"];
-  /**
-   * File approved drafts under the parent with `blocks` relations and the repository label.
-   * Idempotent per `key`; returns the filed issues in draft order.
-   */
   createSubIssues?(
     request: SubIssueRequest,
     options?: TrackerRequestOptions,
@@ -69,17 +61,11 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
     request: PlanProjectRequest,
     options?: TrackerRequestOptions,
   ): Promise<PlanProjectFiled>;
-  /** Delegate the issue to Paws unless it already has a delegate. */
   delegatePlanIssue?(issueId: string, options?: TrackerRequestOptions): Promise<void>;
-  /**
-   * File an issue from a pre-existing review finding next to the related issue, in Triage and
-   * not delegated. Idempotent per `key`.
-   */
   fileFindingIssue?(
     request: FindingIssueRequest,
     options?: TrackerRequestOptions,
   ): Promise<FiledFindingIssue>;
-  /** The issue's project and labels, matched by Settings → Merging when a task starts. */
   issueMergeContext?(id: string, options?: TrackerRequestOptions): Promise<LinearMergeContext>;
   supportsActivityReconciliation?: true;
   loadEpic(linearIssueId: string): Promise<EpicSnapshot>;

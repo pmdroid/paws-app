@@ -118,7 +118,6 @@ export async function sessionRepositoriesAllowed(
   return store.run((q) => sessionRepositoriesAllowedSteps(q, sessionIds, repositories));
 }
 
-/** Whether the session belongs to the workspace and its team may use the repository. */
 export function* workspaceSessionRepositoryAllowedSteps(
   q: Q,
   workspaceId: string,

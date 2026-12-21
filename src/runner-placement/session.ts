@@ -34,7 +34,6 @@ type SessionHolder = {
   account?: { accountId: string; bindingId: string };
 };
 
-/** The runner and agent holding the item's last resumable session. */
 export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder | undefined> {
   const rows = yield* itemSessionResultsSteps(q, itemId);
   for (const row of rows) {
@@ -55,7 +54,6 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
       sessionId?: string;
       errorMessage?: string;
     };
-    // An errored session may hold the prompt that failed; a usage-limit stop does not.
     const resumable =
       result.stopReason !== "error" ||
       (result.errorMessage !== undefined &&
@@ -79,15 +77,6 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
   return undefined;
 }
 
-/**
- * Where a command for the run goes. A turn that continues the agent session is pinned to the
- * run's runner. Merge-queue work that continues no session, such as a re-verify's checks and
- * review, is not pinned: it prefers the run's runner and takes any eligible one. So when such
- * work last ran on another runner, the merge-queue item's next turn is pinned to the runner
- * holding its session. A run that moved because its runner went away keeps its new runner.
- * A turn whose agent differs from the one holding the item's last session continues no session,
- * so it is not pinned either: it prefers the run's runner and takes any eligible one.
- */
 export function* runRunnerSteps(
   q: Q,
   input: {
@@ -95,7 +84,6 @@ export function* runRunnerSteps(
     runId: string;
     continuesSession: boolean;
     sessionRunnerId?: string;
-    /** The item's last session belongs to another agent. */
     agentChanged?: boolean;
   },
 ): Steps<{ pinnedRunnerId?: string; preferRunnerId?: string }> {

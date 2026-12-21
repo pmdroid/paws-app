@@ -172,7 +172,6 @@ export class RunnerTeardownPending extends Error {
 
 const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;
 
-/** Before a command expires: the runner's stop checkpoint and the polling and delivery after it. */
 export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
 type RepositoryPackages = { packages: string[]; error?: string };
@@ -213,7 +212,6 @@ export function createRunnerWork(options: {
     repositoryVms.set(repository, entry);
     return entry.vm;
   }
-  /** Registered skills a runner should have installed. Removed ones are left out, so runners delete them. */
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
       .filter((skill) => skill.removedAt === null)
@@ -247,8 +245,6 @@ export function createRunnerWork(options: {
   ): Steps<{ item: WorkItemRecord; sessionId: string }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
-    // A run Paws stops for a cap or a restart publishes its WIP commit first: until that
-    // checkpoint request expires, its runner may still send the commit and push it.
     const checkpointing =
       item?.currentRunId === runId &&
       (yield* runnerCheckpointPendingSteps(q, runId, now())) &&
@@ -365,8 +361,6 @@ export function createRunnerWork(options: {
     const identity = yield* runnerSteps(q, runnerId);
     const work = yield* runnerWorkAssignmentSteps(q, runId);
     const lapsed = work !== null && work.leaseUntil <= at && !settled;
-    // A lapsed lease keeps its grace while the runner still reports the run, however full the
-    // runner is: a busy Paws answers the renewing heartbeat late. Capacity decides the rest.
     if (
       !work ||
       work.runnerId !== runnerId ||
@@ -376,7 +370,6 @@ export function createRunnerWork(options: {
       work.endedAt !== null ||
       (lapsed &&
         (work.leaseUntil + RUNNER_LEASE_GRACE_MS <= at ||
-          // Whether the runner's latest heartbeat named this run among the work it still runs.
           (!(reported ?? (yield* runnerWorkStillReportedSteps(q, runnerId, runId))) &&
             !(yield* runnerHasCapacitySteps(q, runnerId, at, runId)))))
     )
@@ -724,7 +717,6 @@ export function createRunnerWork(options: {
         yield* runnerSteps(q, runnerId);
         const signed: SignedRunnerCommand[] = [];
         let claudeModels: Array<{ id: string; name: string }> | null | undefined;
-        // A sign-in someone is waiting on goes out before probes and sign-in checks queued earlier.
         const routine = yield* nextRoutineHealthCommandSteps(q, runnerId, now());
         let ordinal = 0;
         while (signed.length < 16) {
@@ -1041,14 +1033,6 @@ export function createRunnerWork(options: {
       )
         throw new Error("Runner command is unknown.");
     },
-    /**
-     * `ceiling` comes from runners that apply the desired concurrency from the reply. `installed`
-     * comes from runners that install skills; only they get the skill manifest back. `runtimes`
-     * comes from runners that have installed task runtimes with mise. `agents` comes from runners
-     * whose coding agents the installer manages; only they get the agent versions asked for back.
-     * `reported` comes from runners that name the work they still run: only that work is renewed,
-     * and acknowledged work without a result that the runner no longer runs is fenced as lost.
-     */
     async heartbeat(
       runnerId: string,
       capacity = 1,
@@ -1072,7 +1056,6 @@ export function createRunnerWork(options: {
           ?.filter((run) => run.renew === false)
           .map((run) => `${run.runId}:${run.generation}`),
       );
-      // The capacity, repository and slot-wait writes that wake jobs say so once they commit.
       let woke = false;
       const reply = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
@@ -1121,8 +1104,9 @@ export function createRunnerWork(options: {
             if (parsed.success) targets.push(parsed.data);
           }
         }
-        // A receipt ACK and an expired command never confirm worker termination.
-        // Only a generation/command-bound broker confirmation releases cleanup ownership.
+        /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only
+         * a generation/command-bound broker confirmation releases cleanup ownership.
+         */
         for (const entry of terminated ?? [])
           yield* confirmRunnerWorkTeardownSteps(q, { ...entry, runnerId, at });
         const rows = yield* openRunnerAssignmentsSteps(q, runnerId);
@@ -1176,8 +1160,10 @@ export function createRunnerWork(options: {
             fenced.push({ runId: row.runId, generation: row.generation });
           }
         }
-        // A run Paws already ended that the runner still names keeps its process alive there, so
-        // a conversation blocked on its cleanup stays blocked until a report leaves it out.
+        /* Why: A run Paws already ended that the runner still names keeps its process alive
+         * there, so a conversation blocked on its cleanup stays blocked until a report leaves it
+         * out.
+         */
         if (reported && terminated) yield* noteRunnerTerminationsSteps(q, runnerId, at);
         if (reported) {
           yield* noteRunnerLiveReportSteps(q, runnerId, at);
@@ -1228,7 +1214,6 @@ export function createRunnerWork(options: {
       const packages = [...new Set(repositoryPackages.flat())];
       return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
     },
-    /** The registered bundle a runner may download: only the current pin of a skill that is not removed. */
     skillBundle(runnerId: string, name: string, version: string, durable = false) {
       return store.run(function* (q) {
         const { workspaceId } = yield* runnerSteps(q, runnerId);
@@ -1344,7 +1329,6 @@ export function createRunnerWork(options: {
 }
 export type RunnerWork = ReturnType<typeof createRunnerWork>;
 
-// Use the same monotonic lease extension as heartbeat renewal.
 export function recoverRunnerWorkStall(
   store: Db,
   startedAt: number,

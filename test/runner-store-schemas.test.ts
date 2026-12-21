@@ -17,7 +17,6 @@ import { openRunnerRetroRuntime } from "../src/runner-retro-runtime";
 import { createRetroStore } from "../src/runner-retro-runtime/retro-ddl";
 import { retroExecution } from "../src/runner-retro-runtime/retro-schema";
 
-/** The statements today's runners ran, kept here as written so a changed bootstrap fails. */
 const OLD_COMMANDS_BOOTSTRAP = [
   "CREATE TABLE IF NOT EXISTS command_receipt (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT",
   "CREATE TABLE IF NOT EXISTS pending_command (id TEXT PRIMARY KEY REFERENCES command_receipt(id), payload TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0,1,2))) STRICT",

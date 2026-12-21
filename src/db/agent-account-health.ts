@@ -240,7 +240,6 @@ export function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
   );
 }
 
-/** When to look again at the quota limit a command's result recorded. */
 export function* quotaRecheckAtSteps(q: Q, commandId: string, workspaceId: string) {
   const { agentAccountHealth: h } = q.t;
   const row = yield* q.one(
@@ -311,7 +310,6 @@ export async function bindingAccountHealth(
   return store.run((q) => bindingAccountHealthSteps(q, bindingId, model));
 }
 
-/** Attempts still running on the binding's account (or the binding itself) that began at or after `since`. */
 export function* accountAttemptsInFlightSteps(
   q: Q,
   binding: string | { accountId: string },

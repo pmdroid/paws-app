@@ -15,7 +15,6 @@ import {
 } from "./types";
 
 export type FakeExeDevCall =
-  /** `command` is the `new` line the real client would send. */
   | { operation: "createVm"; vm: string; command: string | null }
   | { operation: "deleteVm"; vm: string }
   | { operation: "pauseVm"; vm: string }
@@ -40,9 +39,7 @@ export type FakeFailure = {
 export type FakeExeDev = ExeDev & {
   readonly calls: FakeExeDevCall[];
   readonly vms: Map<string, ExeDevVm>;
-  /** What `pool list` answers. `new --pool` and `pool adopt` refuse a pool not listed here. */
   readonly pools: Map<string, ExeDevPool>;
-  /** The pool each VM was created in or moved to. */
   readonly placement: Map<string, string>;
   addPool(name: string, pool?: Partial<Omit<ExeDevPool, "name">>): ExeDevPool;
   addVm(name: string, vm?: Partial<Omit<ExeDevVm, "name">>): ExeDevVm;
@@ -114,7 +111,6 @@ export function createFakeExeDev(): FakeExeDev {
     existing(operation, vm).status = operation === "pauseVm" ? "paused" : "running";
   }
 
-  /** exe.dev's refusal of a pool it does not know, as the real client reports it. */
   function unknownPool(operation: "createVm" | "adoptVm", pool: string): ProvisioningError {
     return new ProvisioningError(
       operation,

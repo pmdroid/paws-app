@@ -18,37 +18,25 @@ import { dashboardIssuePath } from "../dashboard-links";
 
 const SEVERITIES: readonly Finding["severity"][] = ["P0", "P1", "P2", "P3"];
 
-/** One review round stored in a task's evidence. */
 export type ReviewRecord = { itemId: string; attempt: number; findings: readonly Finding[] };
 
-/** A finding text longer than this is cut, so each finding stays one line. */
 const TEXT_LIMIT = 160;
 
-/** A review finding that did not block the accepted head. */
 export type OpenFinding = {
   reviewId: string;
   severity: Finding["severity"];
   location: string;
   explanation: string;
-  /** In code the change did not touch, or reported only because it is below the review's `failOn`. */
   why: "pre-existing" | "below failOn";
   decision?: { decision: "fixed" | "declined"; reason: string; head: string | null };
 };
 
-/** What is still open at an accepted head, and where a person checks it. */
 export type OpenItems = {
   findings: readonly OpenFinding[];
   risk: RiskClassification | null;
-  /** The item's Paws issue page, or null without a public dashboard URL. */
   link: string | null;
 };
 
-/**
- * The non-blocking review findings of the item's accepted head: the latest accepted Closeout run
- * on `head`, or the last accepted one when `head` was not evaluated itself. Each review's latest
- * round at that head counts. A finding that met `failOn` in changed code is not listed: Closeout
- * accepted the head only because something waived it.
- */
 export async function openFindings(
   store: Db,
   item: WorkItemRecord,
@@ -61,7 +49,6 @@ export async function openFindings(
   return nonBlockingFindings(accepted.reviews, records);
 }
 
-/** The review rounds an accepted run counted: each review's latest record at its attempt. */
 export function acceptedReviewRecords(
   reviews: AcceptedCloseoutReviews["reviews"],
   records: readonly ReviewRecord[],
@@ -74,7 +61,6 @@ export function acceptedReviewRecords(
   });
 }
 
-/** The findings of an accepted run's reviews that did not block it. */
 export function nonBlockingFindings(
   reviews: AcceptedCloseoutReviews["reviews"],
   records: readonly ReviewRecord[],
@@ -140,7 +126,6 @@ export function reviewFindingGroups(reviews: readonly ReviewFindings[]): ReviewF
   return groups;
 }
 
-/** `<publicUrl>/dashboard/issues/<identifier>`, or null without a public URL. */
 export function pawsIssueUrl(
   publicUrl: string | null | undefined,
   item: WorkItemRecord,
@@ -150,10 +135,6 @@ export function pawsIssueUrl(
   return `${base}${dashboardIssuePath(item.linearIdentifier ?? item.id)}`;
 }
 
-/**
- * "2 findings still open (1 P1 pre-existing, 1 P2 below failOn) and risk high (`a.ts`). Check
- * them: <link>". Empty when no finding is open and the risk is not high.
- */
 export function openFindingsLine(open: OpenItems): string {
   const high = open.risk?.tier === "high";
   if (open.findings.length === 0 && !high) return "";
@@ -176,7 +157,6 @@ export function openFindingsLine(open: OpenItems): string {
     : `${lead} Check them on the Paws dashboard.`;
 }
 
-/** The pull request's `## Open findings` section: the line and one line per finding. */
 export function openFindingsSection(open: OpenItems): string {
   const line = openFindingsLine(open);
   if (line === "") return "";
@@ -185,7 +165,6 @@ export function openFindingsSection(open: OpenItems): string {
     .join("\n\n");
 }
 
-/** "- P1 `src/a.ts:12` Text cut to one line (independent-review, pre-existing)" */
 function findingLine(finding: OpenFinding): string {
   const text = oneLine(finding.explanation);
   return `- ${finding.severity} ${codeSpan(oneLine(finding.location))}${text ? ` ${inertMarkdown(text)}` : ""} (${inertMarkdown(finding.reviewId)}, ${finding.why}${decisionNote(finding.decision)})`;
@@ -198,10 +177,6 @@ function decisionNote(decision: OpenFinding["decision"]): string {
   return `; fixed${decision.head ? ` in ${decision.head.slice(0, 7)}` : ""}, pending verification`;
 }
 
-/**
- * Model text made inert in GitHub and Linear Markdown: no emphasis, link, image, HTML, entity,
- * mention, issue reference or bare URL that the text spells out renders as one.
- */
 export function inertMarkdown(text: string): string {
   return text
     .replace(/[\\`*_[\]<>|~&!]/g, "\\$&")

@@ -1,10 +1,7 @@
-/** Marks a person draws on review screenshots. No DOM, so the page markup can show them. */
-
 export type Stroke = (readonly [number, number])[];
 
 export const INK = "#e5484d";
 
-/** Marks drawn on each open review, by question and screenshot, kept until they are sent. */
 const drawn = new Map<string, Map<string, Stroke[]>>();
 
 export function strokesOf(
@@ -17,12 +14,10 @@ export function strokesOf(
   return marks;
 }
 
-/** The strokes drawn on one screenshot of an open review. */
 export function drawnStrokes(questionId: string, evidenceId: string): readonly Stroke[] {
   return drawn.get(questionId)?.get(evidenceId) ?? [];
 }
 
-/** How many marks a person drew on the review's screenshots so far. */
 export function drawnMarkCount(questionId: string): number {
   return [...(drawn.get(questionId)?.values() ?? [])].reduce((sum, list) => sum + list.length, 0);
 }
@@ -31,7 +26,6 @@ export function forgetDrawnMarks(questionId: string): void {
   drawn.delete(questionId);
 }
 
-/** SVG strokes over a screenshot, in the image's own 0..1 coordinates. */
 export function strokesOverlay(strokes: readonly Stroke[]): string {
   if (!strokes.length) return "";
   const lines = strokes

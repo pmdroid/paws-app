@@ -1,5 +1,3 @@
-// Screenshots Settings → Agent instructions → Hooks at desktop width and 390 px, after adding a hook
-// through the form. Run `bun run build:dashboard` first. Prints the output directory.
 import { chromium } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -119,7 +117,6 @@ try {
         tableBox: box?.clientWidth ?? 0,
       };
     });
-  // Put the Hooks heading just below the sticky header, then capture the viewport.
   const shoot = async (name: string) => {
     await section.evaluate((node) => {
       const element = node as unknown as { getBoundingClientRect(): { top: number } };

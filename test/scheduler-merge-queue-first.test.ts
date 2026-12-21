@@ -23,8 +23,6 @@ const BACKOFF = NOW + 4 * 60_000;
 
 const exec = (db: Db, query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
 
-// Runners A and B have one slot each, both held by busy work. N is queued with the highest Linear
-// priority. Merge-queue items join with `mergeItem`.
 async function fixture() {
   const { db, close } = await tempStore();
   const userId = await putWorkspaceUser(db, {
@@ -65,7 +63,6 @@ async function fixture() {
   await insertQueuedItem(db, { id: "N", now: 1 });
   await db.run((q) => saveSchedulingContextSteps(q, { itemId: "N", priority: 1 }));
 
-  /** An item that Closeout accepted, ran on A and joined the merge queue at `readyAt`. */
   const mergeItem = async (id: string, readyAt: number) => {
     await insertQueuedItem(db, { id, now: 2 });
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: id, priority: 4 }));
@@ -78,7 +75,6 @@ async function fixture() {
     await joinMergeQueue(db, { itemId: id, repository: "acme/app", now: readyAt });
     return runId;
   };
-  /** The item re-verifies; its job waits for a slot on `runnerIds`, all busy. */
   const reverify = async (id: string, runnerIds: string[]) => {
     await applyWorkItemEvent(db, id, "reverify_requested");
     return await enqueueJob(db, {
@@ -113,7 +109,6 @@ test("a freed slot goes to the merge-queue re-verify, not to a queued item with 
     const job = await reverify("M", ["A", "B"]);
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
     expect(await runAt(job)).toBe(BACKOFF);
-    // The re-verify is not pinned: B's freed slot is its, and N keeps waiting.
     await free("B", NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await runAt(job)).toBe(NOW + 2);
@@ -149,7 +144,6 @@ test("a pinned merge-queue wait keeps to its runner, ahead of a queued item with
   try {
     await mergeItem("M", NOW - 120_000);
     const job = await reverify("M", ["A"]);
-    // B frees: M's agent turn is pinned to A, so N may take B.
     await free("B", NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["N"]);
     expect(await runAt(job)).toBe(BACKOFF);
@@ -163,7 +157,6 @@ test("a conflict fix sent back from the merge queue is admitted before a queued 
   const { db, close, mergeItem, free } = await fixture();
   try {
     await mergeItem("M", NOW - 120_000);
-    // M's owner already runs both busy items; N's owner runs nothing.
     await exec(
       db,
       sql`UPDATE work_item SET owner_user_id='user-1' WHERE id IN ('M','busy-A','busy-B')`,

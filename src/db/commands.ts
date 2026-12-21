@@ -64,15 +64,7 @@ export async function applyLinearCommand(
   store: Db,
   command: LinearCommand,
   now = command.requestedAt,
-  /** Replaces the default "Stopped." or "Cancelled from Linear." lead of the response. */
   response?: string,
-  /**
-   * `keepPullRequest`: the stop leaves the item's pull request open, as Stop on the Risk card does.
-   * A stop from Linear (stop button, `/paws stop`, an archived session) keeps it unless the caller
-   * passes `false`, as a fresh re-delegation does.
-   * `closePullRequest`: the cancel closes the item's open pull request whatever its state, and the
-   * close job first posts `comment` on it, as an issue canceled in Linear does.
-   */
   options: CommandOptions = {},
 ): Promise<{ applied: boolean; deferred?: boolean }> {
   const notifications = { ready: false };
@@ -114,7 +106,9 @@ export function* applyCommandRowsSteps(
     const item = yield* getWorkItemSteps(tx0, command.itemId);
     if (item === null) return { applied: false };
     if (!isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id))) {
-      // The command row is the durable request. Do not fence the lane before it records GitHub's fact.
+      /* Invariant: The command row is the durable request. Do not fence the lane before it
+       * records GitHub's fact.
+       */
       const enqueued = yield* enqueueJobOnceSteps(tx0, {
         queue: JOB_KIND.command,
         jobKey: `cmd:${command.type}:${command.itemId}:${command.requestedAt}`,
@@ -259,7 +253,6 @@ export function* applyCommandRowsSteps(
       outcome: "stopped",
       now,
     });
-    // The issue's status stays with people and the GitHub integration.
     return { applied: true };
   });
 }
@@ -304,10 +297,6 @@ export function* pauseFromLinearSteps(
   return { applied: true };
 }
 
-/**
- * A person takes the item over: Paws halts it, applies `take_over` and ends the session with
- * one response. Nothing restarts, verifies or merges the item afterwards.
- */
 export function* takeOverItemSteps(
   q: Q,
   itemId: string,
@@ -443,7 +432,6 @@ export function* submitCommandSteps(
       (before !== "paused" && after?.state === "paused"),
   };
 }
-/** Enqueue the command and apply it before returning, ahead of the main loop. */
 export async function submitCommand(
   store: Db,
   bus: CommandBus,

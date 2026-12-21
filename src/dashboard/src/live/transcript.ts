@@ -54,7 +54,6 @@ function* parseTranscript(
       { at: string; title: string; text: string; session: number }
     >();
     const tools = new Map<string, { title?: string; kind?: string }>();
-    // A line without a time belongs to the session around it, not to the run's start.
     let lastAt = fallbackAt;
     const session = () => Math.max(1, sessions.started);
     if (lines.at(-1) === "") lines.pop();
@@ -64,7 +63,6 @@ function* parseTranscript(
         try {
           record = JSON.parse(line);
         } catch (parseError) {
-          // The writer may still be appending the last line.
           if (index === lines.length - 1) continue;
           throw parseError;
         }

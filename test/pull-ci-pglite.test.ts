@@ -66,7 +66,6 @@ describePglite((open) => {
       ]);
       expect(await db.run((q) => getPullCiFailureSteps(q, "a", "h9"))).toBeNull();
 
-      // A dropped head seen again opens a fresh failure.
       expect(
         (await db.run((q) => recordPullCiFailureSteps(q, failure("h1", 130), wait))).observation,
       ).toBe("recorded");

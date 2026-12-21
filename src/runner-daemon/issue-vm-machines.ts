@@ -12,18 +12,12 @@ const KEPT_STATES = new Set(["creating", "awake", "asleep", "unknown"]);
 const SLEEP_CHECK_OUTPUT = "/run/paws-issue-vm-sleep-check";
 const MAX_REFUSAL = 300;
 
-/**
- * Sent with the unit report so Paws answers with the VM disk size, bootstrap tokens and holds.
- * Runners released before it parse the answer strictly, so Paws adds those only when asked, and
- * a Paws release that doesn't know the query ignores it and answers without them.
- */
 export const ISSUE_VM_DISKS_QUERY = "disks=1&resources=1";
 
 export type IssueVmUnits = {
   active(): Promise<string[]>;
   start(unit: string): Promise<void>;
   stop(unit: string): Promise<void>;
-  /** Runs the sign-in check in the VM; null when it may stop, otherwise why not. */
   sleepCheck(unit: string): Promise<string | null>;
 };
 
@@ -71,13 +65,6 @@ function machine(unit: string): IssueVmMachine | null {
   };
 }
 
-/**
- * Brings the host's units, and its disks when `disks` is given, in line with Paws's view. A
- * creating VM's disk is cloned before its first start, and a disk whose VM Paws lists as deleting
- * or no longer lists is removed once its unit stopped. Both need the VM disk size, which Paws sends
- * only with a unit report that asks for it, except on a runner Paws says is no VM host: there every
- * VM is gone, so once their units stopped all the disks go too.
- */
 export async function reconcileIssueVms(
   units: IssueVmUnits,
   host: IssueVmHostView,

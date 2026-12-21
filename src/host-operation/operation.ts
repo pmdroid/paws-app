@@ -13,7 +13,6 @@ function leave(name: string): void {
   else active.delete(name);
 }
 
-/** Measure synchronous work only; the operation context survives awaits. */
 export function measureHostOperation<T>(run: () => T): T {
   const operation = context.getStore();
   if (!operation) return run();

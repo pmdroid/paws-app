@@ -52,3 +52,7 @@ Repository documentation is for people installing, configuring and using Paws. R
 ## Dashboard design
 
 Before changing markup, CSS or copy under `src/dashboard/src/client`, follow the existing dashboard components. Use the dashboard tokens for colours, font sizes, radii and shadows. Capture a 1440x900 screenshot and compare it with the matching mockup.
+
+## Code comments
+
+Remove narration, commented-out code and JSDoc. Keep required tooling directives intact. In TypeScript, use `// Why: …` for a non-obvious decision, `// Security: …` for a security constraint, or `// Invariant: …` for a safety condition. For multiple lines use a single block starting with `/* Why: …`, `/* Security: …` or `/* Invariant: …`. In Python use the same labels after `#`. Explain what could go wrong if the code changes. Delete redundant comments instead of labelling them.

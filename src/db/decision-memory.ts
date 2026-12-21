@@ -107,7 +107,6 @@ function searchFragment(q: Q, query: string) {
 
 type DecisionSearch = {
   workspaceId: string;
-  /** FTS5 syntax that `websearch_to_tsquery` also reads: `"word" OR "word"`. */
   query: string;
   limit: number;
   activeOnly?: boolean;
@@ -271,11 +270,6 @@ export function* openDecisionSuggestionSteps(q: Q, id: string, questionId: strin
   return row ?? null;
 }
 
-/**
- * Accepts an open suggestion once. The update only matches while `accepted_at` is null, so of
- * two concurrent transactions the second waits on the row lock, re-checks the condition after
- * the first commits and matches nothing. Returns whether this call accepted it.
- */
 export function* acceptDecisionSuggestionSteps(q: Q, id: string, acceptedBy: string, now: number) {
   const { decisionSuggestion: s } = q.t;
   const rows = yield* q.all(

@@ -12,16 +12,14 @@ import {
 } from "./layout";
 import { checkEvidence } from "./validate";
 
-/**
- * Persistence for command and review records.
- *
- * The root matches a reference `.closeout/` directory: `evidence/<digest>/<head>/<item-id>/<attempt>.json`
- * and `logs/<digest>/<head>/<item-id>/<attempt>.log`. Digest directories are the 64 hex characters
- * after `sha256:`. Artifact paths are relative to this root, so a copy keeps the paths and hashes.
- * Attempt numbers are one sequence for a policy, head, and item, shared by every base and task.
+/* Why: Persistence for command and review records. The root matches a reference `.closeout/`
+ * directory: `evidence/<digest>/<head>/<item-id>/<attempt>.json` and
+ * `logs/<digest>/<head>/<item-id>/<attempt>.log`. Digest directories are the 64 hex characters
+ * after `sha256:`. Artifact paths are relative to this root, so a copy keeps the paths and
+ * hashes. Attempt numbers are one sequence for a policy, head, and item, shared by every base and
+ * task.
  */
 export type EvidenceStoreOptions = {
-  /** Directory that contains `evidence/` and `logs/`. Tests pass a temporary directory. */
   root: string;
   objects?: EvidenceRecordObjects | null;
 };
@@ -53,9 +51,7 @@ export type LogWrite = AttemptKey & {
 
 export type PawsEvidenceStore = EvidenceStore & {
   readonly root: string;
-  /** Next attempt for this policy, head, and item, across every base and task. */
   nextAttempt(key: AttemptKey): Promise<number>;
-  /** Write a command log and return its portable path and SHA-256. Does not overwrite. */
   writeLog(input: LogWrite): Promise<Artifact>;
 };
 
@@ -277,10 +273,6 @@ async function walkJson(dir: string): Promise<{ files: string[]; unreadable: boo
   return { files, unreadable: false };
 }
 
-/**
- * Write a temporary file in the destination directory, then rename it into place.
- * An existing attempt is left untouched.
- */
 async function writeAtomic(destination: string, body: string): Promise<void> {
   await mkdir(dirname(destination), { recursive: true });
   const temporary = join(

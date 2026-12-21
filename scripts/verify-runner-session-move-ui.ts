@@ -1,5 +1,3 @@
-// Move a running session from the runner card, as an owner and as a member.
-// Usage: bun run build:dashboard && bun scripts/verify-runner-session-move-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -135,7 +133,6 @@ try {
     await page.goto(url);
     const slots = page.getByRole("list", { name: "Running issues" });
     await expect(slots.getByText("Sign in to Claude on another runner.")).toBeVisible();
-    // The running and the kept session can move; the waiting and the Closeout one cannot.
     await expect(slots.getByRole("button", { name: "Move to another runner" })).toHaveCount(2);
     expect(await page.evaluate(noScroll)).toBe(true);
     await page

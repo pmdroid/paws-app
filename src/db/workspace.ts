@@ -247,7 +247,6 @@ export function* applyLinearUserChangeSteps(q: Q, input: LinearUserChange) {
   const workspace = yield* workspaceForOrganizationSteps(q, input.organizationId);
   const member = workspace && (yield* workspaceLinearMemberSteps(q, workspace.id, input.userId));
   if (!member) return false;
-  // A Linear guest has no access to Paws, the same as a deactivated account.
   if (input.active === false || input.guest === true)
     return yield* syncWorkspaceMemberSteps(q, {
       workspaceId: member.workspaceId,
@@ -477,7 +476,6 @@ export function* workspaceInLinearOrganizationSteps(
   return row !== undefined;
 }
 
-/** Linear membership and the administrator's access decision are independent. */
 export function workspaceMemberUsable<
   T extends { active: boolean | number; revokedAt: number | null },
 >(member: T | null | undefined): member is T {

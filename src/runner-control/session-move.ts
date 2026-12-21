@@ -15,7 +15,6 @@ import {
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
-/** What the runner backend's `handOverItem` answers, as far as the runner card tells it. */
 export type SessionHandoverOutcome =
   | { status: "handed_over" | "finished" | "timed_out" | "unanswered" }
   | { status: "not_running" }
@@ -38,21 +37,14 @@ const FAILED_STEP = {
   publication: "publish its work in progress and session",
 } as const;
 
-/**
- * `POST /api/runners/:runnerId/sessions/:runId/move`: an admin asks the runner to hand
- * one running session over. Paws then resumes it on another eligible runner, and the runner card
- * shows the move from `runner_session_move`. The server checks the session, CSRF and origin.
- */
 export function createRunnerSessionMoves(options: {
   store: Db;
   handOver(itemId: string, signal?: AbortSignal): Promise<SessionHandoverOutcome>;
   now?: () => number;
-  /** Aborted at shutdown: Paws stops waiting for the runner's answer. */
   signal?: AbortSignal;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  /** Settles once the runner answered; the route does not wait for it. */
   const pending = new Set<Promise<void>>();
   async function settle(runId: string, runnerId: string, itemId: string) {
     let outcome: SessionHandoverOutcome;
@@ -63,7 +55,6 @@ export function createRunnerSessionMoves(options: {
       if (options.signal?.aborted) return;
       outcome = { status: "unanswered" };
     }
-    // A handed-over run is moving until it lands; the backend says while it waits why.
     if (outcome.status === "handed_over") return;
     const reason =
       outcome.status === "finished"
@@ -84,7 +75,6 @@ export function createRunnerSessionMoves(options: {
         });
     });
   }
-  /** Records the move of `runId` unless it already moves; null when it does. */
   function* requestSteps(
     q: Q,
     runId: string,
@@ -109,7 +99,6 @@ export function createRunnerSessionMoves(options: {
     });
     return runId;
   }
-  /** Runs the handover the route asked for; the route does not wait for the runner. */
   function start(runId: string, runnerId: string, itemId: string) {
     const settling = settle(runId, runnerId, itemId)
       .catch((error: unknown) => {
@@ -118,7 +107,6 @@ export function createRunnerSessionMoves(options: {
       .finally(() => pending.delete(settling));
     pending.add(settling);
   }
-  /** The admin check every move route shares; a refusal is audited. */
   function* adminSteps(q: Q, principal: WorkspacePrincipal, subject: string, at: number) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     if (workspaceMemberUsable(member) && isWorkspaceAdmin(member.role)) return true;
@@ -131,7 +119,6 @@ export function createRunnerSessionMoves(options: {
     });
     return false;
   }
-  /** `POST /api/runners/:runnerId/sessions/move`: Move running work off a draining runner. */
   async function moveAll(runnerId: string, principal: WorkspacePrincipal): Promise<Response> {
     const at = now();
     const decision = await store.transaction(function* (q) {
@@ -139,7 +126,6 @@ export function createRunnerSessionMoves(options: {
         return "denied" as const;
       if ((yield* workspaceRunnerStatusSteps(q, runnerId, principal.workspaceId)) !== "draining")
         return "not_draining" as const;
-      // One move per session, as Move to another runner asks it.
       const moving = [];
       for (const session of yield* liveRunnerSessionsSteps(q, {
         runnerId,
@@ -198,7 +184,6 @@ export function createRunnerSessionMoves(options: {
       start(runId, runnerId, decision.itemId);
       return jsonResponse({ ok: true, moving: true }, 202);
     },
-    /** Waits for every handover the route started, as tests and shutdown do. */
     async settled() {
       while (pending.size) await Promise.allSettled([...pending]);
     },

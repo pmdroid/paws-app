@@ -29,7 +29,6 @@ type Phase =
   | "merging"
   | "completed";
 
-/** At most one plan and one summary per session go to Linear in this window. */
 const METADATA_INTERVAL_MS = 120_000;
 
 const CI_STEP = "Wait for GitHub CI";
@@ -206,8 +205,6 @@ export function* linearSessionProgressSteps(
       phase = latest.phase ?? "merging";
   }
 
-  // Plan and summary are latest-wins: a pending row takes the new payload, and a new row
-  // waits until METADATA_INTERVAL_MS after the last one went out. A final update is due now.
   function* publish(q: Q, op: string, update: SessionUpdate, final = false): Steps<void> {
     const metadata =
       op === "linear.session.plan"
@@ -335,7 +332,6 @@ export function* linearSessionProgressSteps(
       milestones.push({ content, status: "inProgress" });
       const pullRequest = yield* afterPr(q);
       if (!pullRequest) phase = "fixing";
-      // Due now, with the summary below: the turn's new step should not lag it by the interval.
       yield* publishPlan(q, true);
       const status = pullRequest
         ? reason === "ci"
@@ -417,10 +413,6 @@ export function* linearSessionProgressSteps(
       if (current === next || current === "waiting_ci" || current === "completed") return;
       yield* this.phase(q, next);
     },
-    /**
-     * The keepalive line: the agent's current plan step while it works, else the last
-     * line it posted, else the phase name.
-     */
     *keepalive(q: Q, lastLine: string | null): Steps<string> {
       const running = itemId ? yield* runningCloseoutSteps(q, itemId) : null;
       if (running) return closeoutKeepaliveLine(running, now());
@@ -458,7 +450,9 @@ export function* linearSessionProgressSteps(
       if (!(yield* afterPr(q))) yield* this.status(q, text);
     },
     *link(q: Q, label: string, url: string): Steps<void> {
-      // Links are not throttled, so they sort ahead of a plan or summary that is still waiting.
+      /* Why: Links are not throttled, so they sort ahead of a plan or summary that is still
+       * waiting.
+       */
       if (yield* sessionLinkQueuedSteps(q, sessionId, generation, url)) return;
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",

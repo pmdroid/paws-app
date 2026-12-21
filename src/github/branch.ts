@@ -1,6 +1,5 @@
 const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,80}$/;
 
-/** Branch pushed for one issue: `paws/<issue>`. */
 export function branchForIssue(issue: string): string {
   if (!ISSUE_KEY.test(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `paws/${issue}`;
@@ -10,7 +9,6 @@ export function ciBranchForIssue(issue: string): string {
   return `paws-ci/${branchForIssue(issue).slice("paws/".length)}`;
 }
 
-/** Linear closes the issue when the PR body contains this line. */
 export function fixesLine(issue: string): string {
   if (!ISSUE_KEY.test(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `Fixes ${issue}`;

@@ -5,7 +5,6 @@ export type LinearEventAction = "created" | "prompted" | "other";
 
 export type LinearEventSource = "webhook" | "poll";
 
-/** One Linear agent-session event after it has been verified or polled. */
 export type AcceptedLinearEvent = {
   dedupeKey: string;
   deliveryId: string | null;

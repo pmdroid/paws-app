@@ -9,7 +9,6 @@ import {
 } from "../core";
 import type { QuestionOption } from "../questions";
 
-/** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
 export const PLAN_PROMPT = [
   "Plan the requested work as sub-issues of this Linear issue. Do not change any files; this turn is read-only.",
   "Read the repository first, including its Closeout policy in .agents/closeout.yaml when it exists, so every sub-issue is small enough for one pull request and names how Closeout proves it done.",
@@ -49,7 +48,6 @@ function planDrafts(entries: unknown): SubIssueDraft[] {
   );
 }
 
-/** Read the summary and the drafts from the plan turn's final message. */
 export function parsePlanResult(text: string): PlanResult {
   const { summary, value } = planBlock(text, "sub-issues");
   const subIssues =
@@ -75,11 +73,6 @@ export function planOptions(count: number, project = false): QuestionOption[] {
 
 export type PlanDecision = "create" | "create-delegate" | "discard" | "edit-ask" | "edit";
 
-/**
- * Only an exact choice files or discards: the button label, or the bare word
- * Create or Discard. A bare Edit asks what to change. Any other reply, even one
- * that starts with "Create a fourth sub-issue", is an edit for the next turn.
- */
 function planText(answer: string): string {
   return answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
 }
@@ -96,7 +89,6 @@ export function planDecision(answer: string, count: number, project = false): Pl
 export const PLAN_EDIT_QUESTION =
   "What should change in the proposed sub-issues? Your reply starts the next planning turn. You can also reply Create or Discard.";
 
-/** The elicitation body: the proposal, in blocks order, then the choice. */
 export function planProposalBody(identifier: string, plan: PlanResult): string {
   const { project } = plan;
   const lines = project
@@ -126,7 +118,6 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
   return lines.join("\n");
 }
 
-/** The next turn after an edit: the proposal on the table and the requested change. */
 export function planEditHandoff(
   drafts: readonly SubIssueDraft[],
   change: string,
@@ -140,7 +131,6 @@ export function planEditHandoff(
   ].join("\n");
 }
 
-/** The one response that ends the session after Create. */
 export function planFiledResponse(identifier: string, filed: readonly FiledSubIssue[]): string {
   const links = filed.map((issue) =>
     issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,

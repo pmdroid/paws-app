@@ -55,10 +55,6 @@ const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app"
 
 type Membership = { active: boolean; guest: boolean; teamIds: string[] };
 
-/**
- * A Linear API that counts every request it answers: app-token GraphQL, the user's OAuth code
- * exchange and the user's identity read. `item` counts what the ledger attributed to ENG-1.
- */
 function countingLinear() {
   const issue = {
     id: "issue",
@@ -234,7 +230,6 @@ function countingLinear() {
     issue,
     membership,
     operations,
-    /** Every request so far, and the ones the ledger attributed to ENG-1. */
     get total() {
       return operations.length;
     },
@@ -271,7 +266,6 @@ function signed(body: Record<string, unknown>, delivery: string): Request {
   });
 }
 
-/** One online runner owned by `ownerId`, with both agents signed in. */
 type Rows = Record<string, unknown>[];
 const rows = async (db: Db, query: SQL) => {
   const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
@@ -312,7 +306,6 @@ async function firstDelegation(
     tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now())),
     now: now(),
   });
-  // The owner's runner is online and free the whole time. Nova may not use it.
   await addRunner(db, "owners", owner, now());
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
@@ -336,7 +329,6 @@ async function firstDelegation(
     appUserId: "app",
     stopSession: () => syncSteps(() => {}),
   });
-  // As `src/index.ts` wires them for a public dashboard.
   const assignments = createWorkspaceAssignments({
     store: db,
     origin: ORIGIN,
@@ -451,10 +443,8 @@ async function firstDelegation(
       if ((await jobs.tick()) === null) return;
     }
   };
-  /** Runs every due job and outbox row, then lets `minutes` of fake time pass with nothing due. */
   const settle = async (minutes = 1) => {
     for (let minute = 0; minute < minutes; minute++) {
-      // Runners heartbeat on their own; that is a database write, not a Linear request.
       await rows(db, sql`UPDATE runner SET last_seen_at=${clock.now()}`);
       await runDue();
       clock.advance(60_000);
@@ -462,7 +452,6 @@ async function firstDelegation(
     }
   };
   try {
-    // 1. An unknown Linear user delegates ENG-1.
     const response = await handleLinearWebhook(
       signed(
         {
@@ -496,13 +485,11 @@ async function firstDelegation(
     expect(elicitation, server.operations.join(", ")).toBeDefined();
     const held = server.total;
 
-    // 2. Waiting most of the link's day for sign-in costs nothing.
     await settle(60);
     clock.advance(22 * 60 * 60_000);
     await settle(2);
     const waitingForSignIn = server.total - held;
 
-    // 3. The delegator follows the link and signs in with Linear.
     const link = (elicitation!.payload as { auth: { url: string } }).auth.url;
     const start = (await access.handle(new Request(link)))!;
     expect(start.status).toBe(303);
@@ -517,7 +504,6 @@ async function firstDelegation(
     const signedIn = server.total;
     options.afterSignIn?.(server);
 
-    // 4. The hold resumes and intake runs. Nova has no runner yet.
     await settle(2);
     const resumed = server.total;
     const item = (await listWorkItems(db))[0];
@@ -539,13 +525,11 @@ async function firstDelegation(
       reason: "no-agent-account",
     });
 
-    // 5. Waiting a day for a runner costs nothing.
     await settle(60);
     clock.advance(23 * 60 * 60_000);
     await settle(2);
     const waitingForRunner = server.total - resumed;
 
-    // 6. Nova's runner comes online; the task starts, runs, opens its PR and merges.
     await addRunner(
       db,
       "novas",
@@ -606,14 +590,10 @@ test("a first delegation from an unknown user stays within 31 Linear requests, a
   expect(result.pullRequest).toBe(1);
   expect(result.phases.waitingForSignIn, operations).toBe(0);
   expect(result.phases.waitingForRunner, operations).toBe(0);
-  // 30 plus the new run's turn summary.
   expect(
     result.server.total,
     `${JSON.stringify(result.phases)}\n${operations}`,
   ).toBeLessThanOrEqual(31);
-  // The hold: the session, issue, epic and membership, the access check's issue read, the first
-  // activity and the one sign-in action. The resume reuses the stored snapshot and re-reads only
-  // the issue and the membership, then says once that Nova has no runner.
   expect(result.phases, operations).toEqual({
     hold: 7,
     waitingForSignIn: 0,
@@ -622,8 +602,6 @@ test("a first delegation from an unknown user stays within 31 Linear requests, a
     waitingForRunner: 0,
     run: 18,
   });
-  // The Linear ledger counts every app request toward ENG-1. Only the delegator's own OAuth code exchange
-  // and identity read, made with their token, are outside the app's ledger.
   expect(result.server.item).toBe(result.server.total - 2);
   expect(result.usage).toEqual([{ item: "ENG-1", requests: result.server.item }]);
 }, 60_000);
@@ -656,11 +634,8 @@ for (const [change, reason, apply] of [
     const result = await firstDelegation({ afterSignIn: apply });
     expect(result.refused).toBe(true);
     if (!result.refused) return;
-    // The issue and membership re-check, then the one refusal.
     expect(result.errors).toEqual([`Paws did not start this work. ${reason}`]);
     expect(result.delivered).toEqual(["sent"]);
-    // The issue re-check (and the membership re-check when the issue is unchanged), then the one
-    // error activity after the delivery access check.
     expect(result.resume, result.server.operations.join("\n")).toBe(
       reason.startsWith("This issue") ? 5 : 6,
     );

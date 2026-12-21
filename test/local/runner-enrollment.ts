@@ -322,7 +322,6 @@ export async function probeRunnerEnrollment(
   }
 }
 
-/** `enroll` on the daemon posts once, stores the identity, and is a no-op once paired. */
 export async function probeDaemonEnrollment(
   root: string,
   observe: (name: string, passed: boolean, observed: unknown) => void,

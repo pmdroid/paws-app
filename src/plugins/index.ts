@@ -40,14 +40,12 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
     const schema = definition.configSchema;
     let validate;
     try {
-      // Compile even without config. References are local to each registration's schema.
       ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false });
       validate = ajv.compile(schema);
       if ("$async" in validate) throw new Error("Async config schemas aren't supported.");
     } catch (error) {
       throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
     }
-    // Repository selections will validate their own config when they are introduced.
     if (config !== undefined && !validate(config)) {
       throw new Error(`Plugin "${name}" has invalid startup config.`);
     }

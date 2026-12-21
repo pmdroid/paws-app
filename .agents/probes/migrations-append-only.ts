@@ -25,7 +25,6 @@ function git(...args: string[]): { ok: boolean; out: string; err: string } {
   return { ok: ran.status === 0, out: ran.stdout, err: ran.stderr };
 }
 
-/** `[status, path]` pairs. Renames are a deletion and an addition. */
 function changes(): [string, string][] {
   const ran = git("diff", "--name-status", "--no-renames", "-z", base!, head!, "--", DRIZZLE);
   if (!ran.ok) throw new Error(`git diff failed: ${ran.err.trim()}`);

@@ -183,7 +183,6 @@ test("removes leftover worktrees of runner-backed items unless their work runs h
     "ENG-4": false,
     "ENG-5": true,
   });
-  // Removed through git, so the mirror no longer lists them and their branches stay.
   const listed = await git(["--git-dir", fixture.mirror, "worktree", "list", "--porcelain"]);
   expect(listed).not.toContain(worktreePath(fixture.pawsRoot, "ENG-1"));
   expect(listed).toContain(worktreePath(fixture.pawsRoot, "ENG-5"));

@@ -535,7 +535,6 @@ describe("partial repository access", () => {
     const admin = await w.api("admin", "/api/improvements");
     expect(admin.body.counts.total).toBe(2);
 
-    // Retro evidence stays limited to the sessions the reader may open.
     const none = await w.api("ada", "/api/improvements", undefined, []);
     expect(none.body.items).toEqual([]);
   });

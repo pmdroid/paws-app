@@ -239,7 +239,6 @@ function* readsSteps(q: Q, itemId: string) {
   return { edges, states, identifiers: new Map<string, string>(), evidence: {} };
 }
 
-/** Record the evidence a real merge writes before a fixture enters merged. */
 export async function confirmFakeMergePg(db: Db, itemId: string): Promise<void> {
   await recordConfirmedRemoteMerge(db, {
     itemId,

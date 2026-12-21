@@ -780,7 +780,6 @@ export function* reserveImprovementDeliveryRemoteSteps(q: Q, input: RemoteReserv
   return rows.length === 1;
 }
 
-/** A delivery that is due: open and unblocked past its retry time, or claimed past its lease. */
 function deliveryDue(q: Q, now: number) {
   const { improvementDelivery: d } = q.t;
   return or(
@@ -931,7 +930,6 @@ export function* claimableImprovementDeliveriesSteps(
 ) {
   const { limit, operation } = options;
   const { improvement, improvementDelivery: d } = q.t;
-  // A comment waits for its link; filtering here keeps waiting comments out of the batch.
   const link = alias(d, "evidence_link");
   const query = q.orm
     .select(getTableColumns(d))

@@ -271,7 +271,7 @@ export function createHootIntegration(options: {
         await links.invalidate(request).catch(() => false);
         return fail(401, "Reconnect your Linear account.");
       }
-      // Do not expose provider response text or user credentials.
+      // Security: Do not expose provider response text or user credentials.
       return unavailable();
     } finally {
       active--;

@@ -15,13 +15,8 @@ import type {
   StatusVerdict,
 } from "../contract";
 
-/** The evidence record of a rule result is a few kilobytes; anything larger is not one. */
 const RECORD_LIMIT_BYTES = 256 * 1024;
 
-/**
- * Closeout records a rule's probe as a command step whose argv is `probeArgv`: the probe, then
- * `--base`, `--head` and `--repo .` at the candidate. No policy command ends that way.
- */
 export function isRuleStep(
   step: Pick<CloseoutStepRecord, "kind" | "command">,
   row: Pick<CloseoutProgressRecord, "base" | "head">,
@@ -30,7 +25,6 @@ export function isRuleStep(
   return step.command.endsWith(` --base ${row.base} --head ${row.head} --repo .`);
 }
 
-/** Rules of a Closeout run whose paths matched none of the change, by id. */
 export function skippedRules(row: CloseoutProgressRecord): string[] {
   return row.steps
     .filter(
@@ -42,10 +36,6 @@ export function skippedRules(row: CloseoutProgressRecord): string[] {
     .map((step) => step.id);
 }
 
-/**
- * The item detail's rule rows with the probe hash from each result's evidence record, and the
- * bypass a person made or is asked to make for each failed rule on that head.
- */
 export async function withRuleDetail(
   store: Db,
   itemId: string,
@@ -96,10 +86,6 @@ export async function withRuleDetail(
 
 type RuleDecision = { checkId: string; head: string; approval: StatusRuleApproval };
 
-/**
- * Each check a bypass ask of the item offered: bypassed with who and why, or waiting while the
- * ask is open. The latest ask for a check and head wins.
- */
 async function ruleDecisions(store: Db, itemId: string): Promise<RuleDecision[]> {
   const decisions: RuleDecision[] = [];
   for (const ask of (await store.run((q) => listLinkAsksSteps(q, itemId))).reverse()) {
@@ -142,7 +128,6 @@ async function ruleDecisions(store: Db, itemId: string): Promise<RuleDecision[]>
   return decisions;
 }
 
-/** The probe hash a rule result's evidence record lists for the probe it ran. */
 function probeHash(
   row: CloseoutProgressRecord,
   check: StatusCheck,

@@ -49,10 +49,6 @@ export type PullMerge =
   | { merged: false }
   | { merged: true; sha: string | null; url: string | null };
 
-/**
- * Whether pull request `number` merged into this repository's main, by the merge lane or by a
- * person on GitHub. An open or closed-unmerged pull request, or one on another base, is not merged.
- */
 export async function readPullMerge(input: {
   client: GitHubClient;
   owner: string;

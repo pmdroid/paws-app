@@ -4,10 +4,6 @@ import {
   withRuleResults,
   withRulecheckFindings,
 } from "../../src/dashboard/test/fixtures";
-// Captures the run page's Repository rules at desktop and 390 px in light and dark: a pass, a probe
-// failure, rulecheck findings, a rule waiting for approval, an approval and a bypass. Fails on horizontal scroll or
-// page errors.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/rule-results-browser.ts <evidence-directory>
 import { chromium } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -67,7 +63,7 @@ try {
       for (const text of ["tests/no-fixed-sleep", "src/merge/lane.ts:12:15", "4 rules · 2 pass"])
         await section.getByText(text).first().waitFor();
       await section.getByText("· from main").waitFor();
-      // A string expression, because this file type-checks without the DOM library.
+      // Why: A string expression, because this file type-checks without the DOM library.
       const overflow = Number(
         await page.evaluate(
           "document.documentElement.scrollWidth - document.documentElement.clientWidth",

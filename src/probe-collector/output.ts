@@ -7,15 +7,9 @@ import type { Candidate, ProposedRule, SkippedCandidate } from "./types";
 
 export const DEFAULT_OUT = "probes.proposed.yaml";
 
-/** Marks the commented copy of a probe script under its rule. */
 const SCRIPT_START = "# probe script begin";
 const SCRIPT_END = "# probe script end";
 
-/**
- * The proposed `probes:` list in the repository config format, as one file. Every entry carries
- * `# source:` notes with the comment or doc line it came from, `# check:` notes with what its
- * probe did, and the probe script itself as a comment block, since a rule is nothing without it.
- */
 export function renderProposal(input: {
   repository: string;
   main: string;
@@ -59,7 +53,6 @@ function scriptComment(bytes: Uint8Array): string[] {
   ];
 }
 
-/** The probe scripts in a proposal file, by the `probe:` path of the rule above each one. */
 export function proposalScripts(yaml: string): Map<string, string> {
   const scripts = new Map<string, string>();
   let probe: string | null = null;
@@ -99,7 +92,6 @@ export function checkNotes(rule: Pick<ProposedRule, "check">): string[] {
   return notes;
 }
 
-/** The status line the CLI prints for a rule. */
 export function statusLabel(rule: Pick<ProposedRule, "check">): string {
   switch (rule.check.status) {
     case "checked":
@@ -113,10 +105,6 @@ export function statusLabel(rule: Pick<ProposedRule, "check">): string {
   }
 }
 
-/**
- * Validate the proposal as repository config, with each probe saved from its commented copy
- * in the file. Returns null when it validates, else what is wrong.
- */
 export async function validateProposal(
   yaml: string,
   rules: readonly ProposedRule[],
@@ -142,7 +130,6 @@ export async function validateProposal(
   }
 }
 
-/** A line per candidate, for `--dry-run` and for the person choosing which to keep. */
 export function formatCandidate(candidate: Candidate): string {
   const head = `${candidate.decidable ? "+" : "-"} ${candidate.id}: ${candidate.summary}`;
   const lines = [candidate.decidable ? head : `${head}\n    skipped: ${candidate.reason}`];

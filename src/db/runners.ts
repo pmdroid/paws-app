@@ -122,14 +122,12 @@ export type RunnerHostSample = {
   runnerVersion?: string;
   upgradingTo?: string;
   miseVersion?: string;
-  /** Absent when the runner does not report them. */
   strayProcesses?: RunnerStrayProcess[];
   filesystems?: RunnerFilesystem[];
   agentUser?: RunnerAgentUser;
   healthFailure?: string | null;
 };
 
-/** A process of the runner user outside the runner's process tree, as last reported. */
 export type RunnerStrayProcess = {
   pid: number;
   name: string;
@@ -140,7 +138,6 @@ export type RunnerStrayProcess = {
 type RunnerOverview = RunnerRecord & {
   isolation: string;
   hasRunWork: boolean;
-  /** The owner's display name, so the Runners page can say whose host it is. */
   ownerName: string | null;
   metrics: {
     cpuPercent: number | null;
@@ -152,7 +149,6 @@ type RunnerOverview = RunnerRecord & {
     load15: number | null;
     diskTotalBytes: number | null;
     diskFreeBytes: number | null;
-    /** Null when the runner release does not report them. */
     strayProcesses: RunnerStrayProcess[] | null;
     reportedAt: number;
   } | null;
@@ -161,18 +157,13 @@ type RunnerOverview = RunnerRecord & {
   agentUser: RunnerAgentUser | null;
   unhealthy: string | null;
   idle: boolean;
-  /** Its last 3 helper commands went unacknowledged past the acknowledgement window. */
   helpersUndelivered: boolean;
   slots: { used: number; total: number };
-  /** Desired is set in Paws; applied and ceiling are what the runner last reported. */
   concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
   conversations: { used: number; total: number } | null;
-  /** Sessions holding a live work lease on this runner, oldest first. */
   running: RunnerSession[];
   skills: RunnerSkillView[];
-  /** Runtimes mise installed for tasks on this runner, and failed installs, as last reported. */
   runtimes: RunnerRuntimeStatus[];
-  /** Coding agent versions as last reported, and the version asked for from the Runners page. */
   codingAgents: RunnerAgentView[];
   repositories: RunnerRepositoryLists;
 };
@@ -184,9 +175,7 @@ type RunnerSession = {
   title: string;
   phase: RunnerSessionPhase;
   startedAt: number;
-  /** The runner can hand it over now: its work lease is live, not only its Closeout slot. */
   movable: boolean;
-  /** Its move off this runner; null once it lands on another runner. */
   move: RunnerSessionMove | null;
 };
 
@@ -252,7 +241,6 @@ function* listRunnerSessionsSteps(
   return sessions;
 }
 
-/** Keeps only the latest host sample per runner. */
 export async function recordRunnerHostStatus(
   store: Db,
   runnerId: string,
@@ -368,7 +356,6 @@ export function* runnerAgentUsageSteps(q: Q, runnerId: string, agent: string) {
     : null;
 }
 
-/** Runners with their latest host sample. Idle means no open work and no pending command. */
 export async function listRunnerOverview(
   store: Db,
   workspaceId: string,
@@ -600,9 +587,7 @@ type RunnerEnrollmentRequest = {
   expiresAt: number;
   now: number;
   adminRepositories?: readonly string[];
-  /** The issue VM this token enrolls; minting one replaces the VM's earlier unused tokens. */
   issueVmId?: string;
-  /** Fence for bootstrap credentials transmitted as provider startup data. */
   issueVmGeneration?: number;
   kind?: RunnerEnrollmentKind;
   vmHostSettings?: VmHostSettings;
@@ -670,11 +655,6 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
   );
 }
 
-/**
- * Confirm the exact issuance in immutable, provider-owned first-boot data under
- * the same create-claim lock that guards consumption. Only the provider driver
- * calls this, after verifying the firewall and exact owned server.
- */
 export function* confirmIssueVmStartupSteps(
   q: Q,
   input: {
@@ -736,9 +716,6 @@ type RunnerEnrollment = {
   vmHostSettings: string | null;
 };
 
-/**
- * The unused, unexpired enrollment for `tokenHash` whose member is still active, or null.
- */
 export function* findRunnerEnrollmentSteps(
   q: Q,
   tokenHash: string,
@@ -785,11 +762,6 @@ type RunnerEnrollInput = {
   now: number;
 };
 
-/**
- * Use an enrollment: create the runner owned by the enrollment's member, store its certificate,
- * mark the token used and audit `runner.paired` with that member as actor. Throws, writing
- * nothing, when the token is used, expired or its member may no longer own a runner.
- */
 export async function enrollRunner(store: Db, input: RunnerEnrollInput): Promise<RunnerEnrollment> {
   return store.transaction((q) => enrollRunnerSteps(q, input));
 }
@@ -906,7 +878,9 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   return enrollment;
 }
 
-/** The latest certificate is the last one written; Postgres has no rowid, so the newest by validity. */
+/* Why: The latest certificate is the last one written; Postgres has no rowid, so the newest by
+ * validity.
+ */
 export function* isCurrentRunnerCertificateSteps(q: Q, fingerprint: string): Steps<boolean> {
   const { runnerCertificate: certificate } = q.t;
   const latest = aliasedTable(certificate, "latest");
@@ -1147,7 +1121,6 @@ export type RunnerAvailability = {
   lastSeenAt: number | null;
 };
 
-/** The runner that holds a run's remote work, as last reported. */
 export async function runRunnerAvailability(
   store: Db,
   runId: string,
@@ -1335,7 +1308,6 @@ export type UsableRunner = {
   status: string;
 };
 
-/** The runner, unless it is revoked or its owner can no longer use the workspace. */
 export function* usableRunnerSteps(q: Q, runnerId: string): Steps<UsableRunner | null> {
   const { runner, workspaceMember: member } = q.t;
   const row = yield* q.one(
@@ -1372,7 +1344,6 @@ export type RunnerIdentity = {
   lastSeenAt: number | null;
 };
 
-/** The runner's workspace, owner, standing and fence. */
 export function* runnerIdentitySteps(q: Q, runnerId: string): Steps<RunnerIdentity | null> {
   const { runner } = q.t;
   const row = yield* q.one(
@@ -1391,10 +1362,8 @@ export function* runnerIdentitySteps(q: Q, runnerId: string): Steps<RunnerIdenti
   return row ?? null;
 }
 
-/** The newest usage row first when `ended_at` or `started_at` ties. */
 const usageNewest = (q: Q) => desc(q.t.runnerExecutionUsage.commandId);
 
-/** What placement admitted a runner against: its identity, policy, capacity and owner's standing. */
 export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: string) {
   const { runner, runnerAgentPolicy, runnerCapacity, workspaceMember, workspaceUserTeam } = q.t;
   const identity = yield* q.one(
@@ -1470,7 +1439,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
   };
 }
 
-/** Start and end of each execution on a runner that ended in `(from, to]`. */
 export function* runnerExecutionHistorySteps(q: Q, runnerId: string, from: number, to: number) {
   const { runnerExecutionUsage: u } = q.t;
   const rows = yield* q.all(
@@ -1497,7 +1465,6 @@ export function* recentReviewerExecutionSteps(q: Q, itemId: string, since: numbe
   );
 }
 
-/** The runner and resolved model of an item's latest successful implementer turn. */
 export function* lastSuccessfulImplementationSteps(q: Q, itemId: string) {
   const { runnerExecutionUsage: u } = q.t;
   const row = yield* q.one(
@@ -1538,7 +1505,6 @@ export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; a
   );
 }
 
-/** Charge one placement to a runner's agent, creating its policy row on first use. */
 export function* chargeRunnerAgentSteps(
   q: Q,
   input: { runnerId: string; agent: string; at: number },
@@ -1574,7 +1540,6 @@ export function* insertRunnerExecutionUsageSteps(q: Q, input: RunnerExecutionSta
   yield* q.exec(q.orm.insert(q.t.runnerExecutionUsage).values(input));
 }
 
-/** The usage receipt a finished command settles, or null when it is not this runner's. */
 export function* runnerExecutionReceiptSteps(q: Q, commandId: string, runnerId: string) {
   const { runnerExecutionUsage: u } = q.t;
   const row = yield* q.one(
@@ -1615,12 +1580,10 @@ export type RunnerAgentSettlement = {
   runnerId: string;
   agent: string;
   quota: { state: string; resetsAt: number | null; cooldownUntil: number } | null;
-  /** A successful non-preparation turn clears a recorded quota limit. */
   clearQuota: boolean;
   model: string | null;
 };
 
-/** Apply what a finished turn showed about the runner's agent; anything it did not show stays. */
 export function* settleRunnerAgentSteps(q: Q, input: RunnerAgentSettlement) {
   const { runnerAgentPolicy: p } = q.t;
   const { quota, clearQuota, model } = input;
@@ -1652,7 +1615,6 @@ export function* setRunnerAgentCooldownSteps(
   );
 }
 
-/** The people who own a runner in this workspace that is not revoked. */
 export function* activeRunnerOwnersSteps(q: Q, workspaceId: string): Steps<string[]> {
   const { runner } = q.t;
   const rows = yield* q.all(
@@ -1677,7 +1639,6 @@ type AvailableRunnerIdentity = {
   status: string;
 };
 
-/** The runner, unless it is revoked or its owner can no longer use the workspace. */
 export function* availableRunnerIdentitySteps(
   q: Q,
   runnerId: string,
@@ -1720,7 +1681,6 @@ export function* noteRunnerLiveReportSteps(q: Q, runnerId: string, at: number): 
   yield* q.exec(q.orm.update(r).set({ liveReportedAt: at }).where(eq(r.id, runnerId)));
 }
 
-/** Keeps the moment termination reports began; later reports leave it. */
 export function* noteRunnerTerminationsSteps(q: Q, runnerId: string, at: number): Steps<void> {
   const { runner: r } = q.t;
   yield* q.exec(

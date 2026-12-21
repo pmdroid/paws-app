@@ -20,7 +20,6 @@ import {
 import { plainTask, render, timelineGroups } from "./render";
 import { themedMarkup } from "./theme";
 
-/** ENG-101 delegated twice: the current session shares a Linear session with ENG-102. */
 function redelegated(): FullStatus {
   const snapshot = fullStatusFixture();
   const item = snapshot.items.find((entry) => entry.id === "ENG-101")!;

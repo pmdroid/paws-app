@@ -94,7 +94,6 @@ function* restartQuestionQueuedSteps(q: Q, itemId: string): Steps<boolean> {
   return row !== undefined;
 }
 
-/** Whether the item is held for a restart question, and whether this call armed its ask job. */
 export function* ensureRestartQuestionSteps(
   q: Q,
   item: WorkItemRecord,

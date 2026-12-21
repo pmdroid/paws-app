@@ -42,9 +42,10 @@ export async function openHetznerUiProfile(store: Db, source: EnvSource) {
   const saved = await stored();
   const active = saved ? (JSON.parse(saved) as Profile) : null;
   const legacy = active ? null : loadHetznerIssueVmConfig(source);
-  // Removing or changing the approved profile must not break the original
-  // allocation's cleanup. The host may renew quotes and release pins without
-  // changing the account namespace, VM shape or firewall assignment.
+  /* Invariant: Removing or changing the approved profile must not break the original allocation's
+   * cleanup. The host may renew quotes and release pins without changing the account namespace,
+   * VM shape or firewall assignment.
+   */
   const approved = active ? approvedProfile(active.name, active.config, "cleanup") : null;
   const profiles = legacy ? new Map<string, Profile>() : readProfiles(raw, approved !== null);
   const refresh = approved ? profiles.get(approved.name) : null;

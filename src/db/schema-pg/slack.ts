@@ -58,8 +58,6 @@ export const slackMessage = pgTable(
     replyTo: text("reply_to"),
     state: text().notNull(),
     text: text().notNull(),
-    // Sources (repository, Linear issue, connection) an answer's content derives from. Channel
-    // chat reuses only answers without any until grants behind them are rechecked (PAS-3680).
     sources: jsonb().$type<string[]>().notNull().default([]),
     editedTs: text("edited_ts"),
     invalidatedAt: bigint("invalidated_at", { mode: "number" }),

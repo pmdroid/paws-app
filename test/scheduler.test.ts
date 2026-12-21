@@ -109,7 +109,7 @@ test("Scheduler dispatch orders, retracts and recurs durably", async () => {
 test("A failing scheduler contender names its error in the assertion", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-scheduler-contender-"));
   try {
-    // A file where the contender expects its directory: it cannot read the database URL.
+    // Security: A file where the contender expects its directory: it cannot read the database URL.
     writeFileSync(join(root, "file"), "");
     await assert.rejects(
       contenderExited(spawnContender(join(root, "file"), 0)),

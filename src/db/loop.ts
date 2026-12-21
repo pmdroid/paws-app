@@ -21,7 +21,6 @@ import {
   type Job,
 } from "./jobs";
 
-/** Idle backstop. Enqueue and a due `run_at` wake the claimer sooner. */
 export const JOB_IDLE_CLAIM_MS = 1_000;
 
 const JOB_READY_CHANNEL = "paws_job_ready";
@@ -30,20 +29,13 @@ export function jobIdleClaimMs(store: Db): number {
   return idleBackstopMs(store, JOB_IDLE_CLAIM_MS);
 }
 
-/**
- * A due job older than this, with a worker free and no recent claim, is the stall signal.
- * Busy timeout is 5s and the idle claim is at most 10s, so a live loop claims well inside the minute.
- */
 export const JOB_PROGRESS_STALE_MS = 60_000;
 
 export type JobLoopLiveness = {
-  /** Workers have entered `run`. False until then, including while Paws is still starting. */
   polling: boolean;
   lastTickAt: number | null;
   lastClaimAt: number | null;
-  /** General handlers executing now. A claim that has not reached a handler does not count. */
   inFlight: number;
-  /** General slots. The control slot is extra and is not part of this capacity. */
   workerCount: number;
 };
 
@@ -70,7 +62,6 @@ const jobSlots = new AsyncLocalStorage<JobSlot>();
 
 const HELD = async (): Promise<void> => {};
 
-/** Frees the job's general slot during `work`, then waits for a free slot before continuing. */
 export async function whileJobSlotReleased<T>(work: () => Promise<T>): Promise<T> {
   const reacquire = jobSlots.getStore()?.release() ?? HELD;
   try {
@@ -128,11 +119,6 @@ export function* cancelUnhandledJobSteps(q: Q, claimed: Job, reason: string, now
 export class JobLoop {
   private readonly handlers = new Map<string, JobHandler>();
   private readonly inflight = new Set<Promise<void>>();
-  /**
-   * Renews the lease of each job this loop is still running. A lease that lapsed while the
-   * process was busy (event-loop lag) let the next claim take the running job again, and that
-   * second activation ended the first one's claim (PAS-1491).
-   */
   private readonly renewals = new Map<
     number,
     { job: Job; signal: AbortSignal; renew: () => Promise<boolean> }
@@ -146,7 +132,7 @@ export class JobLoop {
   private polling = false;
   private lastTickAt: number | null = null;
   private lastClaimAt: number | null = null;
-  /** Set when a claim throws, so the claimer waits out the lock instead of spinning or dying. */
+  // Why: Set when a claim throws, so the claimer waits out the lock instead of spinning or dying.
   private claimFailed = false;
   private heldBackByFairShare = false;
   constructor(
@@ -168,7 +154,6 @@ export class JobLoop {
     return this.options.pollMs ?? JOB_IDLE_CLAIM_MS;
   }
 
-  /** What `/health` reads. Independent of the HTTP listener still accepting connections. */
   liveness(): JobLoopLiveness {
     const concurrency = this.options.concurrency ?? 1;
     return {
@@ -197,7 +182,6 @@ export class JobLoop {
     return launched.job;
   }
 
-  /** Closeout time counts only while a job holds the item, so settle it at each claim and end. */
   private async settleAwake(job: Job, boundary: "claimed" | "ending"): Promise<void> {
     try {
       await accrueAtJobBoundary(this.store, job, boundary, this.clock.mono(), this.clock.now());
@@ -213,13 +197,12 @@ export class JobLoop {
     const concurrency = this.options.concurrency ?? 1;
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new Error("Invalid job concurrency");
-    // run() starts after prepare has registered the complete handler set.
+    // Invariant: run() starts after prepare has registered the complete handler set.
     for (const job of await this.removeUnknownRecurring())
       journal(
         `job ${job.id} ${job.queue} recurring definition removed: No handler for ${job.queue}`,
       );
     this.polling = true;
-    // One claimer fills free slots. The control slot still runs when every general slot is busy.
     const stopWake = onJobReady((db) => {
       if (db.orm === this.store.orm) this.wake();
     });
@@ -252,18 +235,18 @@ export class JobLoop {
       if (await this.store.run((q) => jobInstanceElsewhereSteps(q, instanceId, now))) return [];
       return await this.store.run((q) => removeUnknownRecurringJobsSteps(q, registered));
     } catch (error) {
-      // The same lock that used to reject tick also rejected run() before workers existed.
       journalCaught(error, "loop.run.removeUnknownRecurring", null);
       return [];
     }
   }
 
-  /** Claim until every free slot has a job or nothing due is claimable. */
   private async fill(signal: AbortSignal, concurrency: number): Promise<void> {
     this.noteTick();
     const queues = () => [...this.handlers.keys()];
     while (this.anyInFlight < concurrency && !signal.aborted) {
-      // The control slot claims other queues and must not look like progress on this one.
+      /* Invariant: The control slot claims other queues and must not look like progress on this
+       * one.
+       */
       if ((await this.launch(queues(), "any", true)) === null) break;
     }
     if (this.anyInFlight < concurrency || this.controlInFlight > 0 || signal.aborted) return;
@@ -289,19 +272,15 @@ export class JobLoop {
     return Math.min(delta, this.pollMs);
   }
 
-  /** Claim one job and start it. It counts as in flight before the claimer resumes. */
   private async launch(
     queues: readonly string[],
     lane: "any" | "control",
     notesClaim: boolean,
   ): Promise<{ job: Job; done: Promise<void> } | null> {
     const now = this.clock.now();
-    // Renewed after `now`, so a claim at `now` cannot see a job of this loop as expired.
+    // Why: Renewed after `now`, so a claim at `now` cannot see a job of this loop as expired.
     await this.renewLeases();
     for (const settle of [...this.settlements.values()]) await settle();
-    // claimNextJob used to sit outside the handler try. A locked or closed database rejected
-    // the claimer permanently; the process kept serving HTTP and renewed nothing. The job
-    // already claimed by another slot keeps its lease and its handler.
     let job: Job | null;
     try {
       const options: ClaimOptions = {
@@ -369,7 +348,6 @@ export class JobLoop {
     return slot;
   }
 
-  /** A turn taking its slot back goes before new claims, and only when a slot is free. */
   private grantSlots(): void {
     const concurrency = this.options.concurrency ?? 1;
     while (this.slotWaiters.length > 0 && this.anyInFlight < concurrency) {
@@ -384,7 +362,6 @@ export class JobLoop {
     this.wake();
   }
 
-  /** One query renews every live lease. A lease it missed goes through its job's own renewal. */
   private async renewLeases(): Promise<void> {
     const leases = [...this.renewals].filter(([, lease]) => !lease.signal.aborted);
     if (leases.length === 0) return;

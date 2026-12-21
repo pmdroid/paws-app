@@ -27,10 +27,6 @@ export type ItemHoldReason =
   | "workspace"
   | "overlap"
   | "paused";
-/**
- * `blockers` names the blocking issues, or for `overlap` the item it waits for to merge. `files`
- * is set only for `overlap`: the conflict-prone files both items change.
- */
 export type ItemHold = {
   itemId: string;
   reason: ItemHoldReason;

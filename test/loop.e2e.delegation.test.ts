@@ -189,8 +189,9 @@ test.each([false, true, "cap"] as const)(
       running = tickWithRestarts(jobs, orchestrator, db);
       for (let i = 0; i < 1_000 && !existsSync(entered); i++) await Bun.sleep(10);
       expect(existsSync(entered), await debug(layout, db)).toBe(true);
-      // Plan and summary are throttled to one request per 30 seconds, so check the newest
-      // version queued for Linear rather than waiting for it to be sent.
+      /* Why: Plan and summary are throttled to one request per 30 seconds, so check the newest
+       * version queued for Linear rather than waiting for it to be sent.
+       */
       const metadata = async (op: string) =>
         (await listOutbox(db)).findLast((row) => row.op === op && row.status !== "dropped")
           ?.payload as SessionUpdate | undefined;
@@ -221,7 +222,6 @@ test.each([false, true, "cap"] as const)(
       for (const heartbeat of heartbeats) heartbeat();
       await orchestrator.flushPosts();
       while ((await outbox.tick()).length > 0) await outbox.idle();
-      // The keepalive names the agent's current step ahead of the fix-round line.
       expect(tracker.progress.at(-1)?.body).toBe("Step 1 of 1: Repair missing output.");
       const response = await handleStatusRequest(
         new Request("http://localhost/api/issues/ENG-302"),
@@ -565,7 +565,6 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     await tickWithRestarts(jobs, orchestrator, db);
     expect(await stateOf(db, "ENG-303"), await debug(layout, db)).toBe("merge_queue");
     const fixes = tracker.progress.filter((update) => update.body.startsWith("Fixing Closeout"));
-    // Evidence checks have no attempt limit, so only the 35 fix rounds bound this repair.
     expect(fixes.map((update) => update.body)).toEqual([
       "Fixing Closeout findings for ENG-303, fix attempt 1 of 35.",
     ]);
@@ -573,7 +572,6 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     expect(prompts.get("fix")).toContain('publish_artifact with checkId "visual-proof"');
     const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-303")!;
     expect(await listEvidence(db, item.id)).toHaveLength(16);
-    // One thought for the check, with the count and the Paws link; the images stay in Paws.
     const link = "https://paws.example/dashboard/issues/ENG-303#evidence-gallery";
     const evidence = tracker.progress.filter((update) => update.body.includes("Closeout evidence"));
     expect(evidence.map((update) => [update.kind, update.body])).toEqual([
@@ -1060,7 +1058,6 @@ test.each(["claude", "codex", "grok"])(
     await running;
     expect(await stateOf(db, "ENG-9")).toBe("paused");
     expect((await listRuns(db)).some((run) => run.status === "active")).toBe(false);
-    // A stop from Linear leaves the issue's status to people.
     expect(tracker.statuses.filter((update) => update.stateType === "canceled")).toEqual([]);
     expect(tracker.progress.at(-1)).toMatchObject({
       kind: "response",
@@ -1422,7 +1419,6 @@ for (const recovery of [
     const client = githubClient(layout.bare, github);
     const reopen = await reopenable(layout);
     let { store: db, close } = await reopen();
-    // Bypass is decided on the item page, which needs a link a person can open.
     const publicUrl = recovery === "guidance" ? null : "https://paws.example";
     await write(db, (q) =>
       q.orm
@@ -1544,7 +1540,6 @@ for (const recovery of [
         expect(await decide("pascal", [{ checkId: "test", reason }])).toBe("answered");
       }
       if (recovery === "reply bypass") {
-        // The reply goes to the agent as guidance and Paws answers with the link.
         expect(
           (await listJobs(db)).filter(
             (job) => job.status === "pending" && job.queue === JOB_KIND.reverify,

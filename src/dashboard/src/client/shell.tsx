@@ -144,7 +144,6 @@ function ShortcutsHelp({
   );
 }
 
-/** Pages whose entry carries a count, such as the tasks waiting to merge. */
 export type NavigationCounts = Partial<Record<Route["view"], number>>;
 
 export function Navigation({

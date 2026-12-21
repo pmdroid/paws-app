@@ -48,7 +48,6 @@ test("reconciliation runs while every execution worker holds a handler open", as
     now: clock.now(),
   });
   expect(await Promise.race([reconciliation, Bun.sleep(1000).then(() => false)])).toBe(true);
-  // The loop awaits the database after the handler returns, so completion lands a few ticks later.
   for (let attempt = 0; attempt < 50 && (await getJob(db, id))?.status !== "done"; attempt++)
     await Bun.sleep(1);
   expect((await getJob(db, id))?.status).toBe("done");

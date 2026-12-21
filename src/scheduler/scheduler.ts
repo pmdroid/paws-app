@@ -137,13 +137,7 @@ export type SchedulerOptions = {
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
   sessionFor?: (q: Q, itemId: string) => Steps<string | null>;
   onWaiting?: (itemIds: readonly string[]) => unknown;
-  /**
-   * Whether the item's owner has a runner they may use. False keeps the item out of the slot
-   * line: no runner slot would ever be theirs, so it waits for runner setup instead. Null or
-   * unset counts as true. Database work only.
-   */
   ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | "no-agent-account" | null>;
-  /** Queued items whose owner has no runner they may use, after every admission pass. */
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
   onWaits?: (waits: readonly ItemWait[]) => unknown;
   itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdictsOutcome | null>;
@@ -155,10 +149,8 @@ export type SchedulerOptions = {
   ) => QueueWaitingFor;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   ownerCap?: number | null;
-  /** Hot files in `owner/repo` that never hold work, from `merge.parallel_files` in its paws.yaml. */
   parallelFiles?: (repository: string) => readonly string[];
   overlapHold?: boolean;
-  /** How many merge-queue conflicts in how many days make a file hot. Without it nothing is hot. */
   conflictProne?: ConflictProneRule;
   log?: (line: string) => void;
 };
@@ -189,11 +181,10 @@ function holdLine(hold: ItemHold): string {
 
 type Overlap = { blocker: Item; files: string[]; start?: true };
 
-/**
- * An item that depends on the candidate, directly or through other issues, never holds it: it cannot merge
- * before the candidate does, so both would wait forever. For the same reason a candidate that
- * keeps its merge-queue place, such as one sent back for a conflict, is held only by an item
- * ahead of it in that queue: anything behind it, or not queued yet, merges after it.
+/* Why: An item that depends on the candidate, directly or through other issues, never holds it:
+ * it cannot merge before the candidate does, so both would wait forever. For the same reason a
+ * candidate that keeps its merge-queue place, such as one sent back for a conflict, is held only
+ * by an item ahead of it in that queue: anything behind it, or not queued yet, merges after it.
  */
 function* overlapGate(
   q: Q,
@@ -231,14 +222,12 @@ function* overlapGate(
     (a.pullOpenedAt ?? a.createdAt) - (b.pullOpenedAt ?? b.createdAt) ||
     a.id.localeCompare(b.id);
   const ordered = [...waiters].sort(compare);
-  /** Whether `other` merges before `item` in the serial lane, by the order the queue uses. */
   const mergesFirst = (other: Item, item: Item): boolean => {
     const mine = places.get(item.id);
     if (mine === undefined) return true;
     const theirs = places.get(other.id);
     return theirs !== undefined && (theirs < mine || (theirs === mine && other.id < item.id));
   };
-  /** Every issue that waits for `issueId`, at any depth. */
   const dependents = (issueId: string): Set<string> => {
     const found = new Set<string>();
     const next = [issueId];
@@ -316,7 +305,6 @@ export function schedulerPaths(paths: readonly string[]): string[] {
 type SchedulingContext = {
   itemId: string;
   projectId?: string | null;
-  /** Linear user id of the project lead. Unknown keeps the saved lead. */
   projectLeadId?: string | null;
   priority?: number;
   paths?: readonly string[] | null;
@@ -341,7 +329,6 @@ export function* saveSchedulingContextSteps(q: Q, input: SchedulingContext): Ste
   });
 }
 
-/** Linear user id of the item's project lead as last saved from Linear, or null. */
 export async function projectLeadId(store: Db, itemId: string): Promise<string | null> {
   return await schedulingProjectLead(store, itemId);
 }
@@ -439,19 +426,11 @@ function hostRefusals(verdicts: readonly ItemRunnerVerdicts[]): RunnerHostRefusa
 type PinnedWait = {
   itemId: string;
   jobId: number;
-  /** The pinned runner, or for unpinned merge-queue work every busy runner it may use. */
   runnerIds: readonly string[];
   closeoutSince?: number;
   accountLimits?: readonly RunnerAccountLimit[] | undefined;
 };
 
-/**
- * Items whose resume or reverify job waits for a runner slot. A wait for the runner its run is
- * pinned to holds that runner's next free slot. A wait on an offline pinned runner, or one past
- * its hold, holds nothing: placement then may move the run. Merge-queue work that is not pinned,
- * such as a re-verify that only runs the checks and the review, holds the next slot that frees on
- * any of the runners it waits for.
- */
 function* pinnedWaits(q: Q, now: number): Steps<PinnedWait[]> {
   return (yield* pendingRunnerWaitsSteps(q, now - RUNNER_SEEN_MS)).flatMap(
     ({ payload, runnerId, online, merging, verifying, ...wait }): PinnedWait[] => {
@@ -505,7 +484,6 @@ function fairOrder(
   const order: { item: Item; capped: boolean }[] = [];
   while (lines.size) {
     const head = (turn: string) => rank.get(lines.get(turn)![0]!.id)!;
-    // Merge-queue work leads its owner's line and goes before any owner's other work.
     const merging = (turn: string) => lines.get(turn)![0]!.mergeAt !== null;
     const ahead = (turn: string, best: string) => {
       if (merging(turn) !== merging(best)) return merging(turn);
@@ -710,9 +688,10 @@ async function admit(
     const outages = new Map(
       (yield* listPolicyOutagesSteps(q)).map((row) => [row.repository.toLowerCase(), row]),
     );
-    // A runner-setup hold waits for the delegator, not for a slot: it is neither started nor
-    // counted as waiting, so no queue notice or start timeout reaches it. Only the
-    // `runner_setup.check` job ends it, after a runner write, never this tick.
+    /* Why: A runner-setup hold waits for the delegator, not for a slot: it is neither started nor
+     * counted as waiting, so no queue notice or start timeout reaches it. Only the
+     * `runner_setup.check` job ends it, after a runner write, never this tick.
+     */
     for (const item of items)
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
         const provisional =
@@ -800,8 +779,6 @@ async function admit(
         held.push(entry);
       }
     const depth = yield* depths(q, items);
-    // Merge-queue work goes first, in merge order: finished pull requests never wait behind new
-    // implementation work.
     const rank = (a: Item, b: Item) =>
       Number(a.mergeAt === null) - Number(b.mergeAt === null) ||
       (a.mergePosition ?? Number.MAX_SAFE_INTEGER) - (b.mergePosition ?? Number.MAX_SAFE_INTEGER) ||
@@ -946,11 +923,6 @@ async function admit(
       : [];
     let pinned = 0;
     const reservedSlots = new Map<number, PinnedSlot>();
-    // Pinned waits ranked ahead of `before` take their runner's next free slot, and are woken
-    // when that slot is free now. On a full runner the wait holds the slot that frees next. The
-    // reservation is saved on the wait's job, so runner placement keeps queued work off it. An
-    // unpinned merge-queue wait takes a free slot on any of its runners; while all are full it
-    // holds nothing, and the next tick gives it the first slot that frees.
     function* claimPinned(before?: Item): Steps<void> {
       for (; pinned < pins.length; pinned += 1) {
         const pin = pins[pinned]!;
@@ -972,7 +944,6 @@ async function admit(
         if (runnerId === undefined) continue;
         const open = slots!.open.get(runnerId) ?? 0;
         slots!.open.set(runnerId, open - 1);
-        // Queued work ranked ahead already took every free slot; this wait waits its turn.
         if (open > 0 && free <= 0) continue;
         reservedSlots.set(pin.jobId, { runnerId, order: pinned });
         if (open <= 0) continue;
@@ -1091,8 +1062,10 @@ async function admit(
       if (!vms.has(itemId)) vms.set(itemId, yield* options.issueVm(q, itemId));
       return vms.get(itemId)!;
     }
-    // An item whose latest VM is still live keeps it, so its session doesn't move. This reads the
-    // VM directly and creates nothing: a new VM is only requested when no runner slot is open.
+    /* Why: An item whose latest VM is still live keeps it, so its session doesn't move. This
+     * reads the VM directly and creates nothing: a new VM is only requested when no runner slot
+     * is open.
+     */
     function* liveVmFor(itemId: string): Steps<IssueVmPlacement | null> {
       if (!options.issueVm || vms.has(itemId)) return vms.get(itemId) ?? null;
       const latest = yield* latestItemIssueVmSteps(q, itemId);
@@ -1257,8 +1230,6 @@ async function admit(
         continue;
       yield* claimPinned(item);
       const releasedTo = yield* releaseUnusedVm(item);
-      // The owner's runners come first; a new issue VM is only for overflow or no runner at all,
-      // never when the item is pinned to a busy runner or blocked by account/policy refusals.
       let vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
         vmWaits.set(item.id, vm.wait);
@@ -1295,7 +1266,9 @@ async function admit(
         outcomes.set(item.id, "issue");
         continue;
       }
-      // Work admitted earlier in this tick runs too; check overlap before creating a new VM.
+      /* Invariant: Work admitted earlier in this tick runs too; check overlap before creating a
+       * new VM.
+       */
       const overlap = yield* overlapping(item, occupants);
       if (overlap) {
         if (overlap.start || !overlaps.get(item.id)?.start) overlaps.set(item.id, overlap);

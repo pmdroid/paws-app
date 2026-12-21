@@ -1,6 +1,3 @@
-/**
- * Awake-time cap (3 hours). Sleep does not count.
- */
 export const DEFAULT_MAX_AWAKE_MS = 3 * 60 * 60 * 1000;
 
 export const TIME_STAGES = ["implementation", "fixes", "closeout"] as const;
@@ -54,7 +51,6 @@ export function stageLimitReached(stage: TimeStage, limitMs: number): string {
   return `${STAGE_SUBJECT[stage]} reached its ${minutes(Math.max(60_000, limitMs))} limit`;
 }
 
-/** How a task's time was spent. Waiting and re-checks of accepted work do not count. */
 export type AwakeBreakdown = {
   agentMs: number;
   implementMs: number;
@@ -64,10 +60,8 @@ export type AwakeBreakdown = {
   recheckMs: number;
 };
 
-/** The time-limit answer that sends the accepted work to the merge queue without another turn. */
 export const TIME_LIMIT_MERGE = "Merge the accepted work";
 
-/** Once Closeout accepted the work, the cap asks this instead of failing a resumed agent. */
 export const TIME_LIMIT_CONTINUE = "Continue";
 
 export const TIME_LIMIT_OPTIONS = [TIME_LIMIT_MERGE, TIME_LIMIT_CONTINUE, "Stop"] as const;
@@ -77,7 +71,6 @@ export const UNACCEPTED_TIME_LIMIT_OPTIONS = [TIME_LIMIT_CONTINUE, "Stop"] as co
 export const TIME_LIMIT_VERIFYING_REASON = "time_limit_verifying";
 export const TIME_LIMIT_IN_TURN_CLOSEOUT_REASON = "time_limit_in_turn_closeout";
 
-/** How much more awake time resuming accepted work paused at the time limit gives the agent. */
 export const TIME_LIMIT_EXTENSION_MS = 60 * 60 * 1000;
 
 export function capActivityText(
@@ -119,7 +112,6 @@ export function timeLimitQuestion(
   stage: TimeStage,
   limits: StageLimits,
   breakdown: AwakeBreakdown,
-  /** Whether the time limit held back a handoff the agent had not started, such as a review. */
   heldHandoff = false,
 ): string {
   return [

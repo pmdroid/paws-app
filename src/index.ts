@@ -587,7 +587,7 @@ export type PawsProcess = {
 };
 
 export type StartOptions = {
-  /** Trusted registrations supplied by the host, never by repository config. */
+  // Security: Trusted registrations supplied by the host, never by repository config.
   pluginInstallations?: readonly PluginInstallation[];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
@@ -596,9 +596,7 @@ export type StartOptions = {
   runnerTranscriptObjects?: RunnerTranscriptObjects;
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
-  /** Read npm once a day for the coding agent version catalog. Off in tests. */
   refreshAgentCatalog?: boolean;
-  /** Replaces the exe.dev client and VM bootstrap behind Create VM. Tests pass the fakes. */
   memberVm?: { exeDev: ExeDev; bootstrap: ExeDevBootstrap; pollMs?: number };
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
@@ -662,7 +660,6 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
   return runtime;
 }
 
-/** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
   const hootConfig = loadHootIntegration(envSource);
@@ -803,7 +800,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  // The upgrade drops saved reviewer fallback and helper defaults; journal what it dropped.
   let ignoredDefaults: string | undefined;
   try {
     await store.transaction((q) =>
@@ -824,8 +820,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
-  // The first-party VM providers are core infrastructure. The experimental flag
-  // only controls additional installations and never interrupts VM cleanup.
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
     const registry = pluginModule.createPluginRegistry([
@@ -844,12 +838,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       try {
         return readHetznerToken() !== null;
       } catch {
-        // Keep the installed driver available for cleanup once the operator restores the token.
         return false;
       }
     };
-    // This persistent, installation-scoped claim is never expired. If a firewall
-    // POST was ambiguous, a later create must recover the matching provider row.
+    /* Invariant: This persistent, installation-scoped claim is never expired. If a firewall POST
+     * was ambiguous, a later create must recover the matching provider row.
+     */
     const firewallClaimKey = `hetzner.firewall.claim.${hetznerConfig?.installationId}`;
     const hetzner = hetznerConfig
       ? pluginModule.createHetznerVmPlugin(
@@ -913,7 +907,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       save: async (actor, { apiToken }) => {
         if (!hetznerConfig || typeof apiToken !== "string" || !(await operator(actor)))
           throw new Error("Hetzner initial setup is not permitted.");
-        // Preserve the allocation account through cleanup; never rotate from UI.
+        // Security: Preserve the allocation account through cleanup; never rotate from UI.
         await saveSecret(hetznerTokenPath, apiToken, true);
       },
     } satisfies VmPluginSettings;
@@ -1062,7 +1056,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   );
   useGitReader(githubGitReader);
   if (components.worker) {
-    // Before this instance's runs can move to another one, store the profiles only its home has.
+    /* Invariant: Before this instance's runs can move to another one, store the profiles only its
+     * home has.
+     */
     await backfillRunProfiles(store, paths.home);
     await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
   }
@@ -1149,7 +1145,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
   if (agentCatalog) {
-    // Hourly checks keep the daily read on schedule across sleep and restarts.
     periodic.push({
       queue: "agent.catalog.refresh",
       everyMs: 60 * 60 * 1000,
@@ -1814,7 +1809,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
     listener: () => runnerHttp,
   });
-  // Pool read/adopt routes use the exe.dev pool API. VM operations use the plugin.
   const exeDevMemberProvider: VmProvider = {
     id: "exe-dev",
     createVm: (name, size, request) =>
@@ -1857,7 +1851,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return memberVmControl();
     },
   });
-  // A delegated parent runs each sub-issue in its own Linear session.
   const parents =
     workspace && linear?.tracker && linear.issueLifecycle
       ? createParentDelegations({
@@ -2077,8 +2070,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       }
     : unavailableRemoteExecution();
-  // Move to another runner on the runner card: the runner hands the session over and the
-  // failover in `forItem` resumes it on another eligible runner.
   const sessionMoves = remote
     ? createRunnerSessionMoves({
         store,
@@ -2349,7 +2340,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...(linear?.improvementDelivery ? { linear: linear.improvementDelivery } : {}),
           ...(linear?.startSession ? { startSession: linear.startSession } : {}),
           dashboardUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
-          // Old retro items stay readable only to members who may read their evidence.
+          // Security: Old retro items stay readable only to members who may read their evidence.
           retroEvidence: function* (q, principal, sessionIds, retroId) {
             return (
               (yield* retroReaderAccessSteps(q, retroArtifacts, principal, sessionIds, retroId))
@@ -2445,7 +2436,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       findingIssues: createFindingIssueRoute({
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
-        // Linear is called only when someone files an issue, never when the page loads.
         file: linear?.tracker?.fileFindingIssue
           ? (request, fileOptions) => linear.tracker!.fileFindingIssue!(request, fileOptions)
           : undefined,
@@ -2613,7 +2603,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         "webhook",
         workspaceWebhookDeliverer({ store, secretsDir: paths.secretsDir }),
       );
-      // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(
         JOB_KIND.runnerTurn,
         runnerTurnWaitHandler(store, {
@@ -3276,8 +3265,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       await registerScheduler(created.jobs, () => attached.reconcileExecution());
       await enqueueRunnerSetupChecks(store, Date.now());
-      // A conversation blocked on an unverified cleanup continues once its runner reports the
-      // old command gone.
       created.jobs.register("conversation.block.release", () => attached.releaseCleanupBlocks());
       await enqueueJobOnce(store, {
         queue: "conversation.block.release",
@@ -3405,8 +3392,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: 3_600_000,
         now: Date.now(),
       });
-      // Enqueued once by a migration; it seals transcript chunks stored before encryption. It is
-      // registered without runner placement too, since an unhandled job is cancelled, not kept.
       created.jobs.register(RUNNER_TRANSCRIPT_ENCRYPT_JOB, (_job, context) =>
         encryptRunnerTranscripts({
           store,
@@ -3647,8 +3632,7 @@ export function unavailableRemoteExecution(): NonNullable<OrchestratorOptions["r
   };
 }
 
-/**
- * What keeps a pull request comment from the agent: the Paws App's own comments and the
+/* Why: What keeps a pull request comment from the agent: the Paws App's own comments and the
  * repository's ignored bots. The App's bot login is read once per repository in the background,
  * so its comments are known by `performed_via_github_app` until then.
  */
@@ -3689,7 +3673,9 @@ function pullCommentFilter(
       return logins.get(key) ?? null;
     },
     ignoredComments: repositoryCommentFilter(readRepositoryConfig),
-    // Read on every delivery, so a change to the repository's paws.yaml applies to the next comment.
+    /* Why: Read on every delivery, so a change to the repository's paws.yaml applies to the next
+     * comment.
+     */
     async commentWait(repository) {
       const file = await readRepositoryConfig(repository).catch((error: unknown) => {
         journalCaught(error, "index.commentFilter.commentWait", null);
@@ -3847,16 +3833,11 @@ export function authProvider(
   }
 }
 
-/**
- * The workspace GitHub App installation as the loop sees it: does the App cover the item's
- * repository with the access it needs, and may the delegating member still use it.
- */
 export function createGitHubIntegration(input: {
   runtime: RuntimeConfig;
   env: EnvSource;
   resolveApp?: (repository: string) => Promise<ActiveGitHubApp>;
   repositoryForItem: (item: WorkItemRecord) => Promise<RepositoryBinding | null>;
-  /** False, or a `GitHubDenial` with the reason the session ends with, cancels the item. */
   authorizeItem?: (
     item: WorkItemRecord,
     signal: AbortSignal,
@@ -4130,7 +4111,6 @@ if (import.meta.main || compiled()) {
   try {
     await paws.ready;
   } catch (caughtError5) {
-    // A signal during startup stops what `ready` waits on; that shutdown chooses the exit code.
     if (exiting) await new Promise<never>(() => {});
     exiting = true;
     journalCaught(caughtError5, "Paws startup failed.", null);
@@ -4138,11 +4118,12 @@ if (import.meta.main || compiled()) {
     process.exit(1);
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
-  // One write so a piped reader cannot observe the ready line before the dashboard line exists.
+  /* Why: One write so a piped reader cannot observe the ready line before the dashboard line
+   * exists.
+   */
   console.log(`paws ready · ${origin}\ndashboard ${dashboardUrl(origin)}`);
 }
 
-/** One signed-in provider, shared by issues, comments, and git. */
 export function gitHostToken(provider: AuthTokenProvider): GitHubTokenProvider {
   return {
     mode: provider.source,

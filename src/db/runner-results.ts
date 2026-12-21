@@ -57,7 +57,6 @@ export function* insertRunnerResultSteps(q: Q, row: NewRunnerResult): Steps<bool
   return (yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt)) || turn;
 }
 
-/** Verification parked while the runner held its run looks again once the run's result arrives. */
 export function* wakeVerificationWaitsSteps(q: Q, runId: string, now: number): Steps<boolean> {
   const { job } = q.t;
   const parked = and(
@@ -171,7 +170,9 @@ export function* insertRunnerQuestionAnswerSteps(q: Q, row: NewRunnerAnswer, pol
     q.orm
       .insert(runnerPolicyAnswer)
       .values({ digest, answer: row.answer })
-      // Lock an existing payload until its new reference is inserted, without rewriting it.
+      /* Invariant: Lock an existing payload until its new reference is inserted, without
+       * rewriting it.
+       */
       .onConflictDoUpdate({
         target: runnerPolicyAnswer.digest,
         set: { digest },
@@ -311,7 +312,6 @@ export function* runnerFollowUpsAfterSteps(
   );
 }
 
-/** Runner events still stored as plaintext, after `after` in key order. */
 export function* plaintextRunnerEventsSteps(
   q: Q,
   after: readonly [runId: string, generation: number, sequence: number],
@@ -343,7 +343,6 @@ type SealedRunnerEvent = {
   reason: string | null;
 };
 
-/** Replaces a plaintext event's payload with its sealed columns, unless it is sealed already. */
 export function* sealRunnerEventSteps(
   q: Q,
   key: RunKey & { sequence: number },
@@ -374,10 +373,6 @@ function endedRunsBefore(cutoff: number) {
       AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=r.id AND w.ended_at IS NULL)`;
 }
 
-/**
- * Deletes up to `limit` events of runs that ended before `cutoff`, only those of `type` when
- * given, keeping the questions and artifacts nobody answered, and returns how many it deleted.
- */
 export function* pruneRunnerEventsSteps(
   q: Q,
   cutoff: number,
@@ -410,10 +405,6 @@ export function* pruneRunnerEventsSteps(
   return deleted.length;
 }
 
-/**
- * Deletes up to `limit` answers of runs that ended before `cutoff`, with the question events they
- * answered, and returns how many answers it deleted.
- */
 export function* pruneRunnerQuestionAnswersSteps(
   q: Q,
   cutoff: number,
@@ -477,7 +468,7 @@ export function* pruneOrphanedRunnerPolicyAnswersSteps(q: Q, limit: number): Ste
   );
   if (candidates.length === 0) return 0;
 
-  // A writer may have committed between the first query's snapshot and the lock.
+  // Invariant: A writer may have committed between the first query's snapshot and the lock.
   const deleted = yield* q.all(
     q.orm
       .delete(policy)
@@ -495,7 +486,6 @@ export function* pruneOrphanedRunnerPolicyAnswersSteps(q: Q, limit: number): Ste
   return deleted.length;
 }
 
-/** Deletes up to `limit` follow-ups of runs that ended before `cutoff`; returns how many. */
 export function* pruneRunnerFollowUpsSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { runnerFollowUp: f } = q.t;
   const deleted = yield* q.all(
@@ -511,10 +501,6 @@ export function* pruneRunnerFollowUpsSteps(q: Q, cutoff: number, limit: number):
   return deleted.length;
 }
 
-/**
- * Deletes up to `limit` results received before `cutoff` once a later generation of the same run
- * has a result for the same command kind, and returns how many it deleted.
- */
 export function* pruneSupersededRunnerResultsSteps(
   q: Q,
   cutoff: number,

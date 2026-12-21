@@ -293,7 +293,6 @@ test("an idle loop claims once per ceiling and sleeps until the earliest run_at"
     if (seen.length > 0 || requested.length > 4) controller.abort();
   });
   expect(seen).toEqual([2_500]);
-  // One claim at the start of each idle second, then a claim when the job is due.
   expect(claims.filter((at) => at < 2_500)).toEqual([0, 1_000, 2_000]);
   expect(requested.slice(0, 3)).toEqual([1_000, 1_000, 500]);
   expect(claims).toContain(2_500);

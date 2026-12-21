@@ -19,13 +19,6 @@ import {
 
 export { halt, restartSteps, type RestartHandoff } from "../db";
 
-/**
- * Open or queue one question and record why this item needs a person.
- * `pending` asks for a pending-human check inside `verifying`: the item keeps
- * its state while the other checks run, and enters `awaiting_input` through
- * {@link awaitQuestionSteps} once they are done. `workspace` asks about the workspace,
- * not the item: the question goes to the item's session and the item keeps its state.
- */
 type Asker = QuestionAsker & { pending?: boolean; workspace?: boolean };
 type AskArgs =
   Parameters<typeof openQuestionSteps> extends [unknown, unknown, ...infer Rest] ? Rest : never;

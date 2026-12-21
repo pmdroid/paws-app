@@ -141,10 +141,6 @@ export function placementWaitMs(attempt: number, pollIntervalMs = 250) {
   return pollIntervalMs * PLACEMENT_WAIT_POLLS[Math.min(attempt, PLACEMENT_WAIT_POLLS.length - 1)]!;
 }
 
-/**
- * How much earlier one recovering resume may run. Subtract it from the base delay (never add it):
- * a crowd of retries then wakes across a few seconds, and the wait stays inside the base delay.
- */
 export function resumeRetrySpreadMs(delayMs: number, random: () => number = Math.random): number {
   return Math.floor(random() * Math.min(delayMs / 5, 5_000));
 }
@@ -297,22 +293,12 @@ export class SavedWorkNotOnBranch extends Error {
   }
 }
 
-/**
- * Why the person who delegated a task has no runner Paws may start it on. `no-runner` means no
- * runner of theirs, or shared with them, could take the work. `agent-not-signed-in` names their
- * own runner whose agent still needs a sign-in.
- */
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
   | { reason: "no-agent-account"; agent: string; forReviews?: boolean }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
   | { reason: "sign-in-expired"; agent: string; accountLabel: string };
 
-/**
- * A first start found no runner the delegator may use, as opposed to usable runners that are
- * busy. The orchestrator holds the item until the delegator sets a runner up. It counts as
- * transient only so that the run's error handling hands it back to the orchestrator.
- */
 export class RunnerSetupRequired extends Error {
   override readonly name = "RunnerSetupRequired";
   constructor(readonly need: RunnerSetupNeed) {
@@ -326,7 +312,6 @@ export class RunnerSetupRequired extends Error {
   }
 }
 
-/** An agent turn that ended on a temporary error from the model provider's service. */
 export class AgentServiceError extends Error {
   override readonly name = "AgentServiceError";
 }
@@ -334,7 +319,6 @@ export class AgentServiceError extends Error {
 const AGENT_SERVICE_ERROR =
   /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b|\bmodel is at capacity\b/;
 
-/** Whether an agent's error message names a temporary provider failure rather than the task. */
 export function isAgentServiceError(message: string | undefined): boolean {
   return message !== undefined && AGENT_SERVICE_ERROR.test(message);
 }

@@ -24,20 +24,15 @@ export type CollectOptions = {
   repository: RepositoryBinding;
   pawsRoot: string;
   since: Date;
-  /** Stop after the candidates are printed: no probe session, no files. */
   dryRun: boolean;
-  /** The one file written: the proposed rules, each with its probe script as a comment. */
   out: string;
   github: { client: GitHubClient; tokenProvider: GitHubTokenProvider };
   turn: AgentTurn;
-  /** Clone and fetch with the repository token. Without it, plain `git`. */
   networkGit?: (args: string[]) => Promise<string>;
   findings: () => Promise<StoredFinding[]>;
-  /** The decidable candidates a person keeps, by id. */
   keep: (candidates: readonly Candidate[]) => Promise<string[]>;
   print: (text: string) => void;
   signal?: AbortSignal;
-  /** Names the worktree and agent runs. Defaults to the time. */
   runKey?: string;
 };
 
@@ -46,7 +41,6 @@ export type CollectResult = {
   candidates: Candidate[];
   rules: ProposedRule[];
   skipped: SkippedCandidate[];
-  /** The file written, or null for `--dry-run` or when no probe was written. */
   out: string | null;
 };
 

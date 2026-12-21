@@ -14,7 +14,6 @@ import {
 } from "./question-answer";
 import { routeHref } from "./route";
 
-/** The header badge for each link ask kind; the same headings as its decision card on the issue page. */
 const KIND_BADGES: Record<LinkAskKind, string> = {
   bypass: "Closeout bypass",
   screenshots: "Visual review",

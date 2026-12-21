@@ -9,10 +9,8 @@ import {
 } from "../credentials";
 import { type Db, type Q, type Steps } from "../db";
 
-/** Scopes for an install that can be delegated and mentioned. */
 export const LINEAR_APP_SCOPES = "read,write,app:assignable,app:mentionable";
 
-/** OAuth actor for the Paws app user. Install with this, not a user actor. */
 export const LINEAR_ACTOR = "app" as const;
 
 const TOKEN_URL = "https://api.linear.app/oauth/token";
@@ -27,11 +25,8 @@ export type LinearEnv = {
   clientSecret: string | null;
   accessToken: string | null;
   refreshToken: string | null;
-  /** `linear.webhooks`. Off unless `LINEAR_WEBHOOKS` is `1` or `true`. */
   webhooks: boolean;
-  /** Team id or key. `LINEAR_TEAM_ID`, then `LINEAR_TEAM`. */
   teamId: string | null;
-  /** App user id, used when a poll page has no `viewer`. */
   appUserId: string | null;
 };
 
@@ -52,13 +47,6 @@ export type LinearAuth = {
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-/**
- * Linear OAuth app settings this process expects:
- * actor=app, scopes read + write + app:assignable + app:mentionable.
- * Intake is polling. Webhooks are optional (`LINEAR_WEBHOOKS=true`).
- */
-
-/** Doctor (QM-20) skips webhook and public URL checks while this is false. */
 export function webhookChecksNeeded(source: EnvSource = process.env): boolean {
   return readLinearEnv(source).webhooks;
 }

@@ -30,7 +30,6 @@ export const DEFAULT_STOP_HOOK_REFUSALS = 3;
 export const DEFAULT_CLOSEOUT_UNAVAILABLE = 3;
 
 export const CLOSEOUT_STOP_TIMEOUT_SECONDS = 30;
-/** How long the stop hook waits for `closeout_finish`, inside the agent's own limit. */
 const CLOSEOUT_STOP_WAIT_SECONDS = 25;
 
 export const CLOSEOUT_UNAVAILABLE_MESSAGE =
@@ -113,7 +112,6 @@ export function codexStopHookTrustHash(command: string, timeoutSeconds: number):
   });
 }
 
-/** The `currentHash` Codex lists for a hook group: SHA-256 of its canonical JSON. */
 export function codexHookHash(body: Record<string, unknown>): string {
   return `sha256:${createHash("sha256").update(canonicalJson(body)).digest("hex")}`;
 }
@@ -126,7 +124,6 @@ export function codexConfigWithStopHook(
   return codexConfigWithTrustedHooks(source, [{ key: stateKey, hash: trustedHash }]);
 }
 
-/** Turn hooks on and trust each listed hook, the same way for Closeout's and the workspace's. */
 export function codexConfigWithTrustedHooks(
   source: string,
   trusted: readonly { key: string; hash: string }[],
@@ -190,9 +187,9 @@ export function codexConfigWithTrustedHooks(
   return `${lines.join("\n")}\n`;
 }
 
-/**
- * The stop hook the agent runs: a self-contained TypeScript file for Bun, importing only Node
- * built-ins, so it reads nothing from the Paws tree and a Paws update mid-run cannot change it.
+/* Why: The stop hook the agent runs: a self-contained TypeScript file for Bun, importing only
+ * Node built-ins, so it reads nothing from the Paws tree and a Paws update mid-run cannot change
+ * it.
  */
 export function closeoutStopScript(
   socketPath: string,
@@ -259,7 +256,6 @@ try {
 `;
 }
 
-/** The shell command Codex runs for the stop hook: Bun with the script. */
 export function closeoutStopCommand(bunPath: string, scriptPath: string): string {
   return `${shellQuote(bunPath)} ${shellQuote(scriptPath)}`;
 }
@@ -269,7 +265,7 @@ export async function installCloseoutStopHook(input: {
   runDirectory: string;
   socketPath: string;
   sourceEnv: NodeJS.ProcessEnv;
-  /** Registered workspace hooks. Each one runs after Closeout's, never in its place. */
+  // Invariant: Registered workspace hooks. Each one runs after Closeout's, never in its place.
   workspaceHooks?: readonly WorkspaceHook[];
   skillRoot?: string;
   codexSkills?: string;

@@ -52,7 +52,6 @@ test("a reused store drops the rows, extra objects and session changes a test le
         "SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgname = 'left_trigger'",
       ),
     ).toBe(0);
-    // The migrations' own triggers and functions still fire for the next test.
     expect(
       await scalar(
         second.db,

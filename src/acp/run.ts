@@ -83,10 +83,6 @@ export interface CheckOwnLoginOptions {
   signal?: AbortSignal;
 }
 
-/**
- * Spawn the adapter, read `initialize` / `authMethods`, and close.
- * Does not call `authenticate` and does not read credential files.
- */
 export async function checkOwnLogin(options: CheckOwnLoginOptions): Promise<AuthCheckResult> {
   const adapter = options.command
     ? { command: options.command, args: options.args ?? [] }
@@ -116,13 +112,6 @@ export async function checkOwnLogin(options: CheckOwnLoginOptions): Promise<Auth
   }
 }
 
-/**
- * `session/new` + `session/prompt` against the selected implementer
- * (Claude Code, Grok, or Codex) or the Codex reviewer.
- * Session updates are forwarded through `onEvent`.
- * Grok is authenticated with the advertised method id only. Paws does not
- * read `~/.grok/auth.json` or the API key value.
- */
 export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult> {
   if (options.signal?.aborted) {
     return {
@@ -1061,8 +1050,9 @@ function answerPermission(
     name: tool.name,
   });
   if (selected) return { outcome: { outcome: "selected", optionId: selected.optionId } };
-  // A "cancelled" outcome cancels the whole prompt turn in ACP. Without a matching
-  // option, fail only this tool call so the agent continues without it.
+  /* Why: A "cancelled" outcome cancels the whole prompt turn in ACP. Without a matching option,
+   * fail only this tool call so the agent continues without it.
+   */
   throw RequestError.internalError(
     { toolCallId: tool.toolCallId },
     `Paws refused this tool call: ${reason}`,

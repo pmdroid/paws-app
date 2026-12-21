@@ -97,19 +97,11 @@ export function suggestedFindingsSection(
   ].join("\n");
 }
 
-/** Which comments never reach the agent. */
 export type PullCommentFilter = {
-  /** The Paws GitHub App id for `owner/repo`; comments made through it are its own. */
   appId(repository: string): Promise<string | null>;
-  /** The Paws App's bot login for `owner/repo`, when known. */
   appLogin(repository: string): string | null;
-  /** Bot logins and literal markers that identify status comments on owner/repo. */
   ignoredComments(repository: string): IgnoredPullComments | Promise<IgnoredPullComments>;
   repositoryPermission?(repository: string, login: string): Promise<RepositoryPermission>;
-  /**
-   * How long comments and reviews on `owner/repo` are collected before one restart, from its
-   * `.agents/paws.yaml`; the defaults when missing.
-   */
   commentWait?(repository: string): Promise<PullFeedbackWait>;
 };
 
@@ -316,13 +308,6 @@ export async function preparePullCommentSync(
   };
 }
 
-/**
- * Record a new comment on a pull request Paws opened: a comment-only review, an inline review
- * comment or a conversation comment, from a person or another bot. Edits, deletions, the Paws
- * App's own comments, bots on the repository's ignore list, forks and ended items record nothing.
- * Filtering resolves before the receipt transaction, since callbacks may start provider work; the
- * returned Steps run inside it.
- */
 export async function prepareCommentDelivery(
   event: string,
   body: unknown,
@@ -330,7 +315,6 @@ export async function prepareCommentDelivery(
   filter: PullCommentFilter = NO_FILTER,
   options?: {
     owned(target: CommentTarget): Promise<boolean>;
-    /** The wait the caller already read for this repository, so it is read once. */
     wait?: PullFeedbackWait;
     trust?: FeedbackTrust | null;
   },
@@ -364,7 +348,6 @@ export async function prepareCommentDelivery(
     if (issue.pull_request === undefined) return null;
     target = { owner, repo, pullNumber };
   } else {
-    // Paws pushes its branch to the base repository; a fork can reuse the branch name.
     if (
       typeof branch !== "string" ||
       typeof headRepositoryId !== "number" ||
@@ -428,7 +411,6 @@ export type CommentReceipt = { recorded: boolean; enqueued: boolean };
 
 const NOT_RECORDED: CommentReceipt = { recorded: false, enqueued: false };
 
-/** Record the comment and, the first time, queue 👀 on it and tell the Linear session. */
 function* recordAndReactSteps(
   q: Q,
   comment: Parameters<typeof recordPullCommentSteps>[1],
@@ -452,12 +434,6 @@ export function* itemForPullSteps(
   return id === null ? null : yield* getWorkItemSteps(q, id);
 }
 
-/**
- * Act on an item's open comments together. Comments that a changes-requested review already
- * carries are covered. The rest wait until the item rests in the merge queue with nothing
- * running, then restart it once with every comment and its unresolved thread, or ask the team
- * when the fix rounds are spent.
- */
 export async function handlePullComments(
   store: Db,
   itemId: string,
@@ -479,11 +455,9 @@ export async function handlePullComments(
     ci === null
   )
     return "done";
-  // A changes-requested review still waiting takes these comments with it.
   if ((await store.run((q) => pendingChangeRequestsSteps(q, itemId))).length > 0) return "wait";
   const pullNumber = open.at(-1)?.pullNumber ?? ci!.pullNumber;
   if (item.state === "merge_queue") {
-    // Before waiting on anything: GitHub's own merge queue does not wait for Paws.
     const queue = await caps.leaveMergeQueue(item, pullNumber);
     if (queue === "merged" || queue === "closed") {
       await store.run(function* (q) {
@@ -601,10 +575,6 @@ export async function handlePullComments(
   return step;
 }
 
-/**
- * The comments and their unresolved threads, as the agent and the team read them. A review and
- * the inline comments submitted with it are one entry. Null when there is nothing to read.
- */
 export function commentDigest(
   comments: readonly PullCommentRecord[],
   threads: readonly ReviewThread[],

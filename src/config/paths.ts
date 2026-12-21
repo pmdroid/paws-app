@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-/** Directories under `~/.paws`. The developer's own checkout is never one of these. */
+// Security: Directories under `~/.paws`. The developer's own checkout is never one of these.
 export type PawsPaths = {
   home: string;
   pgliteDir: string;
@@ -12,9 +12,7 @@ export type PawsPaths = {
   runsDir: string;
   logsDir: string;
   evidenceDir: string;
-  /** Registered agent skill bundles, `skills/<name>/<version>/`. */
   skillsDir: string;
-  /** Temporary directories for credentialed Git, on the same disk as the rest of Paws's data. */
   tmpDir: string;
 };
 
@@ -34,7 +32,7 @@ export function pawsPaths(home: string): PawsPaths {
   };
 }
 
-/** Create the home layout. Secrets stay mode 0700; this does not write secret files. */
+// Security: Create the home layout. Secrets stay mode 0700; this does not write secret files.
 export function ensureLayout(paths: PawsPaths): void {
   const dirs = [
     paths.home,

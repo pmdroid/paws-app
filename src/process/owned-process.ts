@@ -4,8 +4,7 @@ import { EventEmitter } from "node:events";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-/**
- * Names the runner execution a process belongs to. The runner sets it on each worker, and
+/* Why: Names the runner execution a process belongs to. The runner sets it on each worker, and
  * every owned process inherits it, so the runner can find what an execution left behind.
  */
 export const EXECUTION_TAG_ENV = "PAWS_RUNNER_EXECUTION_TAG";

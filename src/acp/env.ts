@@ -1,7 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { journal, journalCaught } from "../journal";
 import { join } from "node:path";
-/** Variables an agent and its hooks may inherit. Everything else stays with Paws. */
 export const ALLOWED_AGENT_ENV: readonly string[] = [
   "HOME",
   "PATH",
@@ -39,11 +38,12 @@ export const ALLOWED_AGENT_ENV: readonly string[] = [
   "PIP_CACHE_DIR",
   "NODE_COMPILE_CACHE",
   "NODE_EXTRA_CA_CERTS",
-  // The runner's shared mise installs, which Paws sets in the runner worker's agent env.
   "MISE_DATA_DIR",
   "MISE_CACHE_DIR",
   "PAWS_RUNTIME_PATH",
-  // A local Docker socket only, such as the runner's rootless daemon; see `isLocalDockerHost`.
+  /* Security: A local Docker socket only, such as the runner's rootless daemon; see
+   * `isLocalDockerHost`.
+   */
   "DOCKER_HOST",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
@@ -78,15 +78,13 @@ const PROXY_ENV = new Set([
   "all_proxy",
 ]);
 
-/** True for tokens, cloud keys, and ssh-agent sockets that must not reach an agent. */
+// Invariant: True for tokens, cloud keys, and ssh-agent sockets that must not reach an agent.
 export function isBlockedEnv(key: string): boolean {
   return !ALLOWED_ENV.has(key);
 }
 
-/**
- * Environment for a spawned adapter.
- * `HOME` is kept so the adapter can use the developer's existing login.
- * This function does not read credential files or `~/.grok/auth.json`.
+/* Why: Environment for a spawned adapter. `HOME` is kept so the adapter can use the developer's
+ * existing login. This function does not read credential files or `~/.grok/auth.json`.
  */
 export function minimalAgentEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
@@ -100,7 +98,6 @@ export function minimalAgentEnv(base: NodeJS.ProcessEnv = process.env): Record<s
   return env;
 }
 
-/** A `unix://` socket path. A tcp or ssh endpoint would hand the agent another host's Docker. */
 function isLocalDockerHost(value: string): boolean {
   return /^unix:\/\/\/[A-Za-z0-9._/-]+$/.test(value) && !value.split("/").includes("..");
 }

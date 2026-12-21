@@ -10,13 +10,11 @@ import {
   type Steps,
 } from "../db";
 
-/** How long a due wait whose command is still outstanding parks before it is checked again. */
 export const RUNNER_TURN_WAIT_RECHECK_MS = 60_000;
 
 export type RunnerTurnWaitOptions = {
   now?: () => number;
   instanceId?: string;
-  /** Takes over `runId` from its gone owner while `guard` holds in the claiming transaction. */
   takeOver?: (only: { runId: string; guard: (q: Q) => Steps<boolean> }) => Promise<unknown>;
 };
 

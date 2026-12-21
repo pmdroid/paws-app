@@ -90,7 +90,6 @@ export function createIssueVmProgressReporter(
           });
         });
       } catch {
-        // Progress is advisory; normal polling and reconciliation still work.
         journal("issue_vm_provider_progress_not_recorded");
       }
     },

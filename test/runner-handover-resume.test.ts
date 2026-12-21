@@ -255,7 +255,6 @@ async function setup() {
     if (child.exitCode !== 0) throw new Error(child.stderr.toString());
     return child.stdout.toString().trim();
   };
-  // Paws' bare mirror of the repository, and runner A's checkout of the same repository.
   const source = join(root, "source");
   git(["init", "-q", "-b", "main", source]);
   writeFileSync(join(source, "result.txt"), "base");
@@ -283,7 +282,6 @@ async function setup() {
   const accountBindings = new Set<string>();
   const seen = new Set<string>();
   const runCommands = new Map<string, RunCommand>();
-  /** The next command for `runnerId`, or null once `attempts` polls found none. */
   async function next(runnerId: string, attempts = Infinity) {
     for (let index = 0; index < attempts; index++) {
       for (const envelope of await work.commands(runnerId)) {
@@ -379,10 +377,6 @@ async function setup() {
       },
     });
   }
-  /**
-   * Runner A commits its worktree, seals the session at that commit and ends handed over. With
-   * `handover`, A already took the handover command.
-   */
   async function handOver(command: RunCommand, handover?: RunnerCommand | null) {
     handover ??= await next(runners.a);
     expect(handover).toMatchObject({ type: "handover", runId: command.runId });
@@ -416,13 +410,8 @@ async function setup() {
     await submit(command, runners.a, { handedOver: true, candidateSha: wip });
     return wip;
   }
-  // A handed-over run waits for a runner until it stops, so every test stops its runs.
   const turns = new Set<{ stop: AbortController; running: Promise<unknown> }>();
   let sequence = 0;
-  /**
-   * Both runners active, online and signed in to Claude; only A is free until `start` places.
-   * With `alongside`, the runs already active keep running.
-   */
   async function item(alongside = false) {
     if (!alongside) {
       git(["-C", checkout, "reset", "-q", "--hard", base]);
@@ -492,7 +481,6 @@ async function setup() {
     });
     return { id, runId: run.id, sessionKey };
   }
-  /** One turn of `record`, which runs until a runner finishes it or `stop` aborts it. */
   function turn(
     record: { id: string; runId: string },
     notices: string[],
@@ -522,7 +510,6 @@ async function setup() {
         ...(question
           ? {
               askTeam: {
-                // The question store records the question, answered or still open.
                 async ask(request: { question: string }) {
                   if (question === "stale") throw new Error("Question owner is stale");
                   if (question === "waiting")
@@ -553,11 +540,6 @@ async function setup() {
     turns.add({ stop, running });
     return { running, stop };
   }
-  /**
-   * Starts a turn on A, which says something and is then handed over. `B` is paused until the
-   * turn lands on A, then `whileMoving` sets it up before Paws looks for another runner. With
-   * `question`, A asks first and the question is answered or still open at the handover.
-   */
   async function handOverTurn(
     whileMoving: (
       record: Awaited<ReturnType<typeof item>>,
@@ -719,7 +701,6 @@ test("a handed-over session continues on the second runner from its WIP commit, 
     },
   );
   const onB = (await context.next(runners.b)) as RunCommand;
-  // Same run, next generation, from the WIP commit, restoring the session A sealed there.
   expect(onB.runId).toBe(onA.runId);
   expect(onB.generation).toBe(onA.generation + 1);
   expect(onB.repository.baseSha).toBe(wip);
@@ -786,7 +767,6 @@ test("with no eligible runner the session waits, says why once, and moves when o
   const { onA, wip, notices, running } = await context.handOverTurn(() =>
     setAgentReady(db, runners.b, 0),
   );
-  // Neither runner gets the work while B is signed out, and the run does not fail.
   expect(await context.next(runners.b, 300)).toBeNull();
   expect(await context.next(runners.a, 10)).toBeNull();
   expect(notices.filter((notice) => notice.startsWith("Waiting"))).toEqual([
@@ -986,12 +966,10 @@ test("after a restart the handed-over run still avoids the runner it left and wa
     setRunner(db, runners.b, { status: "paused" }),
   );
   await until(() => notices.some((notice) => notice.startsWith("Waiting")));
-  // Paws stops while the run waits; a new call knows nothing of the first one.
   stop.abort();
   await running;
   const again: string[] = [];
   const resumed = context.turn(record, again);
-  // A is active and online, yet the run neither returns to it nor fails.
   expect(await context.next(runners.a, 300)).toBeNull();
   await until(() => again.length > 0);
   expect(again.filter((notice) => notice.startsWith("Waiting"))).toEqual([
@@ -1080,7 +1058,6 @@ test("non-run checks ids hitting handover wait skip runner_session_move while re
     );
   const short = context.base.slice(0, 7);
 
-  // 1. A real run records `runner_session_move` while waiting after handover and clears it once placed.
   const real = await context.handOverTurn(() => setRunner(db, runners.b, { status: "paused" }));
   await until(() => real.notices.some((notice) => notice.startsWith("Waiting")));
   expect(await moves(real.record.runId)).toEqual([{ status: "waiting" }]);
@@ -1092,8 +1069,6 @@ test("non-run checks ids hitting handover wait skip runner_session_move while re
   expect(await real.running).toMatchObject({ stopReason: "end_turn", candidateSha: real.wip });
   await endRun(db, real.record.runId);
 
-  // 2. A non-run Closeout check (`checkpoint: false`, `checks-command-...`) after a handover does
-  // not enter move tracking or trigger a `runner_session_move` FK error when no runner is eligible.
   const afterHandover = await context.handOverTurn(() =>
     setRunner(db, runners.b, { status: "paused" }),
   );
@@ -1120,8 +1095,6 @@ test("non-run checks ids hitting handover wait skip runner_session_move while re
   expect(closeoutWait).toBeInstanceOf(RunnerUnavailableError);
   expect(await moves(closeoutChecksId)).toEqual([]);
 
-  // 3. A non-run `checks-command-...` id that goes through `selectAfterHandover` while no runner is
-  // eligible waits without failing on the `runner_session_move` foreign key and completes on B.
   const record = await context.item();
   const syntheticRunId = `checks-command-${record.id}-${short}-1`;
   const notices: string[] = [];
@@ -1321,7 +1294,6 @@ test.each([
   }
 });
 
-/** Move to another runner on `runnerId`'s card, as the dashboard posts it. */
 function moveRequest(runnerId: string, runId: string) {
   return new Request(`https://paws.test/api/runners/${runnerId}/sessions/${runId}/move`, {
     method: "POST",
@@ -1330,7 +1302,6 @@ function moveRequest(runnerId: string, runId: string) {
   });
 }
 
-/** The sessions `runnerId`'s card lists. */
 async function card(runnerId: string) {
   return (
     (await listRunnerOverview(context.db, context.workspaceId, context.now)).find(
@@ -1339,7 +1310,6 @@ async function card(runnerId: string) {
   );
 }
 
-/** A turn running on A, with B paused until it lands there. */
 async function runningOnA(notices: string[] = []) {
   const { db, runners } = context;
   const record = await context.item();
@@ -1350,14 +1320,12 @@ async function runningOnA(notices: string[] = []) {
   return { record, running, onA };
 }
 
-/** A ends the turn at the base commit, so the next test starts with A free. */
 async function finish(onA: RunCommand, running: Promise<unknown>) {
   const base = context.base;
   await context.submit(onA, context.runners.a, { candidateSha: base });
   expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: base });
 }
 
-/** The move route over the fixture's backend; every request here is its route. */
 function sessionMoves() {
   const stop = new AbortController();
   const moves = createRunnerSessionMoves({
@@ -1386,7 +1354,6 @@ test("an admin moves a session from its runner card, and it continues on the sec
   const response = await moves.fetch(moveRequest(runners.a, record.runId), context.principal);
   expect(response.status).toBe(202);
   expect((await card(runners.a))[0]?.move).toEqual({ status: "moving", reason: null });
-  // Asking twice while it moves does not ask the runner again.
   expect((await moves.fetch(moveRequest(runners.a, record.runId), context.principal)).status).toBe(
     202,
   );
@@ -1397,7 +1364,6 @@ test("an admin moves a session from its runner card, and it continues on the sec
   expect(onB.runId).toBe(onA.runId);
   expect(onB.repository.baseSha).toBe(wip);
   expect(onB.prompt).toContain("Paws moved this session to another runner");
-  // It left A's card and shows on B's, with no move pending.
   expect(await card(runners.a)).toEqual([]);
   expect(await card(runners.b)).toMatchObject([{ runId: record.runId, movable: true, move: null }]);
   expect(await context.next(runners.a, 10)).toBeNull();
@@ -1434,7 +1400,6 @@ test("a member's or inactive admin's move request is refused and the runner is n
   const { db, runners } = context;
   const moves = sessionMoves();
   const { record, running, onA } = await runningOnA();
-  // An inactive admin is refused like a member: only an active admin may move work.
   for (const [name, role, active] of [
     ["member", "member", true],
     ["inactive", "admin", false],
@@ -1480,7 +1445,6 @@ test("a session that is not running on that runner is not moved", async () => {
   await finish(onA, running);
 });
 
-/** Move running work on `runnerId`'s card, as the dashboard posts it. */
 function moveAllRequest(runnerId: string) {
   return new Request(`https://paws.test/api/runners/${runnerId}/sessions/move`, {
     method: "POST",
@@ -1489,13 +1453,11 @@ function moveAllRequest(runnerId: string) {
   });
 }
 
-/** Two turns running on A, with B paused until both landed there. */
 async function twoRunningOnA(notices: string[] = []) {
   const { db, runners } = context;
   const turns = [];
   for (const alongside of [false, true]) {
     const record = await context.item(alongside);
-    // Each runner has two slots, so both sessions fit on A and then on B.
     for (const runnerId of Object.values(runners))
       await db.run((q) =>
         q.exec(
@@ -1512,7 +1474,6 @@ async function twoRunningOnA(notices: string[] = []) {
   return turns;
 }
 
-/** A takes both handover commands, in whichever order Paws sent them, and hands both over. */
 async function handOverBoth(turns: { onA: RunCommand }[]) {
   const handovers = [await context.next(context.runners.a), await context.next(context.runners.a)];
   const wips: string[] = [];
@@ -1537,12 +1498,10 @@ test("Move running work on a draining runner moves both sessions to the second r
   const response = await moves.fetch(moveAllRequest(runners.a), context.principal);
   expect(response.status).toBe(202);
   expect(await response.json()).toEqual({ ok: true, moving: 2 });
-  // One move per session, each through the same path as Move to another runner.
   expect((await card(runners.a)).map((session) => session.move)).toEqual([
     { status: "moving", reason: null },
     { status: "moving", reason: null },
   ]);
-  // Asking again while they move asks the runner for nothing more.
   expect(await (await moves.fetch(moveAllRequest(runners.a), context.principal)).json()).toEqual({
     ok: true,
     moving: 0,
@@ -1554,7 +1513,6 @@ test("Move running work on a draining runner moves both sessions to the second r
   await moves.settled();
   const runIds = turns.map(({ onA }) => onA.runId).sort();
   expect(landed.map((command) => command.runId).sort()).toEqual(runIds);
-  // Both left A's card, so it is drained, and B lists both with no move pending.
   expect(await card(runners.a)).toEqual([]);
   expect(
     (await card(runners.b))
@@ -1569,7 +1527,6 @@ test("Move running work on a draining runner moves both sessions to the second r
   });
   expect(await context.next(runners.a, 10)).toBeNull();
 
-  // B finishes both turns from their WIP commits.
   for (const [index, { onA, running }] of turns.entries()) {
     const onB = landed.find((command) => command.runId === onA.runId)!;
     await context.submit(onB, runners.b, { candidateSha: wips[index]! });
@@ -1589,7 +1546,7 @@ test("with no eligible runner both sessions stay on the draining card with the r
   await handOverBoth(turns);
   await moves.settled();
   await until(() => notices.filter((n) => n.startsWith("Waiting")).length === 2);
-  // Both stay listed with the reason, so the card counts two waiting instead of Drained.
+  // Why: Both stay listed with the reason, so the card counts two waiting instead of Drained.
   expect(
     (await card(runners.a))
       .map(({ runId, movable, move }) => ({ runId, movable, move }))
@@ -1652,7 +1609,6 @@ test("the work turn after start_work waits for a slot on the session's runner, t
   const earlier = (await context.next(runners.a)) as RunCommand;
   await context.submit(earlier, runners.a, { candidateSha: context.base });
   expect(await first.running).toMatchObject({ stopReason: "end_turn" });
-  // restart() ends the conversation's run; the work turn starts the item's next run.
   await endRun(db, record.runId);
   await setWorkItem(db, record.id, { state: "queued" });
   const next = {
@@ -1660,14 +1616,12 @@ test("the work turn after start_work waits for a slot on the session's runner, t
     runId: (await beginImplementRun(db, record.id, context.now)).run.id,
   };
 
-  // Another item takes A's only work slot; B stays paused.
   const busy = await context.item(true);
   await setRunner(db, runners.b, { status: "paused" });
   const other = context.turn(busy, []);
   const busyOnA = (await context.next(runners.a)) as RunCommand;
   expect(busyOnA.runId).toBe(busy.runId);
 
-  // With every work slot busy the turn takes none: the resume job waits in line for a slot.
   const waiting = context.turn(next, []);
   expect(String(await waiting.running)).toBe(
     `RunnerCapacityWait: Waiting for a free slot on runner ${runners.a}`,
@@ -1831,7 +1785,6 @@ test("replayed questions attach to the open answer without asking or cancelling 
   const event = { type: "question" as const, text: "Which delimiter?", options: [] };
   await context.events(command, runners.a, [event]);
   await until(() => asks > 0);
-  // Replay while the first ask is still waiting on its answer.
   await context.events(command, runners.a, [event, event]);
   expect(await context.next(runners.a, 50)).toBeNull();
   expect(asks).toBe(1);
@@ -1843,7 +1796,7 @@ test("replayed questions attach to the open answer without asking or cancelling 
     (await context.answers(command)).map(({ sequence, answer }) => ({ sequence, answer })),
   ).toEqual([1, 2, 3].map((sequence) => ({ sequence, answer: "Use commas." })));
   expect(await context.answers(command, 3)).toEqual([]);
-  // A later answered request must not be held behind an unanswered duplicate.
+  // Invariant: A later answered request must not be held behind an unanswered duplicate.
   await context.events(command, runners.a, [
     { type: "question", text: "Which encoding?", options: [] },
   ]);
@@ -1895,7 +1848,9 @@ test("a replay attaches to a question already stored by an earlier attachment", 
     body: "Which delimiter?",
     status: "open",
   });
-  // Opening the question bumped the item version; that alone must not make the replay stale.
+  /* Invariant: Opening the question bumped the item version; that alone must not make the replay
+   * stale.
+   */
   await db.run((q) =>
     q.exec(
       q.orm
@@ -1915,7 +1870,6 @@ test("a replay attaches to a question already stored by an earlier attachment", 
   ]);
   expect(await context.next(runners.a, 50)).toBeNull();
   expect(asks).toBe(0);
-  // The first sequence was consumed before Paws restarted; the runner replays at sequence 2.
   turn.stop.abort(new PawsShutdown());
   await turn.running;
   const resumed = context.turn(record, [], "stale");
@@ -1967,7 +1921,6 @@ for (const [owner, change] of [
       await stale();
       await answerQuestion(db, record.runId, "Too late.");
       expect(await context.next(runners.a)).toMatchObject({ type: "cancel" });
-      // The run's lease checks may refuse this turn before the question owner check does.
       expect(await turn.running).toBeInstanceOf(Error);
       expect(asks).toBe(0);
       expect(await questionAnswers(db, record.runId)).toEqual([]);

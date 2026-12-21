@@ -1,8 +1,7 @@
 import { createPrivateKey, createSign } from "node:crypto";
 
-/**
- * GitHub App JWT. `exp` stays inside the 10 minute window GitHub allows.
- * `iat` is 30 seconds in the past so a small clock skew still validates.
+/* Why: GitHub App JWT. `exp` stays inside the 10 minute window GitHub allows. `iat` is 30 seconds
+ * in the past so a small clock skew still validates.
  */
 export function signAppJwt(appId: string, privateKeyPem: string, now: Date = new Date()): string {
   if (!/^\d+$/.test(appId)) throw new Error("app id must be numeric");

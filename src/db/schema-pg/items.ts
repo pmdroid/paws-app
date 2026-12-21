@@ -38,7 +38,6 @@ export const run = pgTable(
   ],
 );
 
-/** The agent profiles, labels and candidate identity a run uses, readable by any instance. */
 export const runProfile = pgTable("run_profile", {
   runId: text("run_id")
     .primaryKey()

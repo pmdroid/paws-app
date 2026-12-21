@@ -26,10 +26,6 @@ export type WorktreeSweep = {
   pawsRoot: string;
   now: number;
   signal: AbortSignal;
-  /**
-   * Items run on remote runners, so the control plane keeps no worktree for them: a worktree an
-   * earlier release left goes as soon as no work on its items runs in this process.
-   */
   runnerBacked?: boolean;
   repositoryForItem(item: WorkItemRecord): Promise<RepositoryBinding | null>;
   busy(itemId: string): boolean;

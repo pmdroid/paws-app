@@ -10,7 +10,6 @@ import {
   setLinkAskStatus,
 } from "./link-ask";
 
-/** Keeps what a person typed or ticked in a link ask card across repaints. */
 export function rememberLinkAskDraft(target: EventTarget | null): void {
   if (!(target instanceof HTMLTextAreaElement) && !(target instanceof HTMLInputElement)) return;
   const review = target.closest<HTMLElement>("[data-visual-review-ask]")?.dataset[
@@ -67,7 +66,6 @@ export function linkAskBody(input: {
   return { questionId, decision, note: input.note };
 }
 
-/** Posts the decision with the CSRF token. Returns whether the event was a link ask form. */
 export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): boolean {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset["linkAsk"] === undefined) return false;
@@ -77,7 +75,6 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
   const decision = event.submitter instanceof HTMLButtonElement ? event.submitter.value : "approve";
   const note = form.querySelector<HTMLTextAreaElement>('textarea[name="note"]')?.value ?? "";
   const status = form.querySelector("[role=status]");
-  // A rule row's form has one reason: Approve bypasses the rule with it, Send back sends it.
   const rule = form.dataset["rule"];
   const ruleReason =
     rule === undefined

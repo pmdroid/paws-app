@@ -12,7 +12,6 @@ import { markRunSteps } from "./runs";
 import { jsonText } from "./json-text";
 import { getTaskModeSteps } from "./tasks";
 
-/** The sub-issues one plan run proposed, keyed by the question that asks to file them. */
 export type PlanProposal = {
   questionId: string;
   itemId: string;

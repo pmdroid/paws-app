@@ -66,7 +66,6 @@ export function insertWorkItem(db: Db, id: string, now = 0): Promise<void> {
   return db.run((q) => insertWorkItemSteps(q, id, now));
 }
 
-/** Seed rows without their parents: the tests below check one module's queries, not the schema. */
 export async function withoutForeignKeys(db: Db): Promise<void> {
   await rows(db, sql`SET session_replication_role = replica`);
 }
@@ -108,7 +107,6 @@ export function json(_db: Db, value: unknown): unknown {
   return value;
 }
 
-/** A runner `box` in workspace `acme` with a codex account `account` bound to it as `binding`. */
 export function* insertRunnerBindingSteps(q: Q) {
   yield* q.exec(
     q.orm.insert(q.t.runner).values({
@@ -171,7 +169,6 @@ export function githubDeliveryRows(db: Db) {
   );
 }
 
-/** A placeholder stored sign-in, so a central Claude or Codex account is placeable. */
 export function seedCredential(db: Db, accountId: string, agent: string, now = 0) {
   return seed(
     db,

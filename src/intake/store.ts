@@ -78,7 +78,6 @@ export function* findAcceptedIntakeSteps(
   return adopted === null ? null : { delegation: adopted, items: [] };
 }
 
-/** The active delegation of a parent issue whose sub-issues each run in their own session. */
 export function* readAdoptedParentSteps(
   q: Q,
   linearIssueId: string,
@@ -105,12 +104,10 @@ export function* insertRunningQueueSteps(
     title: string;
     ordered: readonly OrderNode[];
     briefs: ReadonlyMap<string, WorkBrief>;
-    /** Each issue's Linear project from the intake snapshot. Missing issues keep none. */
     projects?: ReadonlyMap<string, WorkItemLinearProject | null>;
     edges: readonly DependencyEdge[];
     now: number;
     sessionKey?: string | null;
-    /** Issues whose earlier item's branch and pull request the new item takes over. */
     continuations?: ReadonlyMap<string, EarlierAttempt>;
     pendingItem?: StoredWorkItem;
   },
@@ -170,19 +167,13 @@ export function* insertRunningQueueSteps(
   };
 }
 
-/** An earlier item of an issue that a new delegation may continue. */
 export type EarlierAttempt = {
   itemId: string;
   linearIssueId: string;
   linearIdentifier: string;
-  /** The branch the earlier item pushed, `paws/<key>`. */
   branchName: string;
 };
 
-/**
- * The latest earlier item of the issue that ran and did not land: its branch may hold work a
- * new delegation continues. Merged and completed items leave nothing to continue.
- */
 export function* readEarlierAttemptSteps(
   q: Q,
   linearIssueId: string,

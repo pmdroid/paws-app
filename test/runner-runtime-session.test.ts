@@ -120,7 +120,6 @@ async function fixture(
     profile: { agent: "claude", model: null },
     prompt: "Implement the assigned issue",
   };
-  // The store from the snapshot-store issue, with its fake object storage and a stub grant.
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
   const objects = createFakeAgentSessionObjects();
@@ -144,9 +143,7 @@ async function fixture(
   const posted: RunnerResult[] = [];
   let pending: RunnerCommand[] = [command];
   let execution = "";
-  /** The session bundle the job carried to the worker, read when the worker starts. */
   let carried: Buffer | null | undefined;
-  /** What Paws streams for a session read; tests set it. */
   const served: { bytes?: Buffer; header?: string; fail?: boolean; refuseOnce?: boolean } = {};
   const reads: unknown[] = [];
   const errors: string[] = [];
@@ -265,7 +262,6 @@ async function fixture(
       },
     });
   }
-  /** A refusal reaches the runner as HTTP 403, like the session routes answer it. */
   async function http<T>(call: () => Promise<T>): Promise<T> {
     try {
       return await call();
@@ -285,7 +281,6 @@ async function fixture(
     writeFileSync(join(directory, name), body);
     chmodSync(join(directory, name), 0o640);
   }
-  /** What the worker leaves when a turn ends: a bundle, its description and a result. */
   function finishWorker(
     id: string,
     bundle: Buffer | null,
@@ -427,7 +422,6 @@ test.skipIf(!linux)(
     try {
       await context.drive(runtime, () => context.started() !== "");
       const bundle = randomBytes(1_200_000);
-      // The connection drops on the second chunk; the next tick resumes there, not at zero.
       context.failAt.add(524_288);
       context.finishWorker(context.started(), bundle);
       await context.drive(runtime, () => context.posted.length > 0);
@@ -469,7 +463,6 @@ test.skipIf(!linux)(
   async () => {
     const context = await fixture({ claudeVersion: "2.1.7" });
     const bundle = randomBytes(1_200_000);
-    // The earlier process uploaded the first chunk, recorded it, and stopped.
     const journal = openExecutionJournal(context.root);
     const id = journal.admit(context.command, Date.now())!.id;
     journal.phase(id, "running");
@@ -485,7 +478,7 @@ test.skipIf(!linux)(
     journal.sessionUploaded(id, 0, 524_288);
     journal.close();
     context.finishWorker(id, bundle, { stopReason: "error", errorMessage: "The agent failed." });
-    // An optional snapshot must not delay failure delivery beyond five upload attempts.
+    // Invariant: An optional snapshot must not delay failure delivery beyond five upload attempts.
     context.failUploads(6);
     const runtime = await context.open();
     try {
@@ -502,7 +495,6 @@ test.skipIf(!linux)(
 );
 
 test.skipIf(!linux)("a session snapshot that fails never holds back the result", async () => {
-  // No installed Claude version to record, so the snapshot is skipped.
   const context = await fixture();
   const runtime = await context.open();
   try {
@@ -527,7 +519,6 @@ test.skipIf(!linux)("Paws refusing a chunk skips the snapshot and the run contin
     await context.drive(runtime, () => context.started() !== "");
     const bundle = randomBytes(1000);
     context.finishWorker(context.started(), bundle);
-    // Another bundle already began uploading for this generation, so Paws refuses this one.
     await context.sessions.upload(
       { runnerId: "runner", runId: "run", token: "token" },
       { generation: 3, offset: 0, sha256: sha(Buffer.from("x")), data: "eA==" },
@@ -583,7 +574,6 @@ test.skipIf(!linux)(
         { runId: "run", generation: 3, snapshotGeneration: 2, maxBytes: bundle.length },
       ]);
       expect(context.carried()?.equals(bundle)).toBe(true);
-      // The download is removed once the job holds its copy.
       expect(context.repositories().filter((name) => name.startsWith("session-"))).toEqual([]);
     } finally {
       await runtime.stop();
@@ -664,7 +654,6 @@ test.skipIf(!linux)(
       const request = (sequence: number) =>
         readRunnerAnswer(context.spool, id, runnerHandoverRequestId(sequence));
       expect(request(1)).toBeNull();
-      // The first request timed out on the worker; Paws asks again and the worker hears it too.
       const deadlines = [Date.now() + 120_000, Date.now() + 240_000];
       for (const [index, expiresAt] of deadlines.entries()) {
         context.queue({
@@ -681,7 +670,6 @@ test.skipIf(!linux)(
         expect(request(index + 1)?.answer).toBe(String(expiresAt));
       }
       expect(context.pending().some((command) => command.type === "handover")).toBe(false);
-      // The worker stopped at a safe point; a WIP commit equal to the base publishes nothing.
       const bundle = randomBytes(600_000);
       context.finishWorker(id, bundle, { stopReason: "cancelled", handedOver: true });
       await context.drive(runtime, () => context.posted.length > 0);
@@ -709,7 +697,6 @@ test.skipIf(!linux)(
 test.skipIf(!linux)(
   "a handed-over run whose session cannot be published ends as a handover failure and stays here",
   async () => {
-    // No current Claude on the runner: the session can't be sealed.
     const context = await fixture();
     const runtime = await context.open();
     try {

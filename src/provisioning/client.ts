@@ -23,7 +23,6 @@ import {
 
 export const EXE_DEV_ENDPOINT = "https://exe.dev/exec";
 
-/** exe.dev ends an exec that runs longer than this with HTTP 504. */
 export const EXE_DEV_EXEC_LIMIT_MS = 30_000;
 
 export type ExeDevFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -43,7 +42,7 @@ export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>>
   pauseVm: 120_000,
   getVm: 15_000,
   listVms: 10_000,
-  // A little past exe.dev's own limit, so its 504 arrives before Paws gives up.
+  // Why: A little past exe.dev's own limit, so its 504 arrives before Paws gives up.
   execVm: EXE_DEV_EXEC_LIMIT_MS + 5_000,
   listPools: 15_000,
   adoptVm: EXE_DEV_EXEC_LIMIT_MS + 5_000,
@@ -68,9 +67,7 @@ export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, 
 
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 const STATUS_WORD = /^[a-z][a-z0-9_-]{0,31}$/;
-/** A region or pool status as `pool list` shows it. */
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
-/** What `call` names when a request is about the team rather than one VM. */
 const TEAM = "the team";
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -116,7 +113,6 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
           response.status,
         );
       }
-      // For an exec, 422 means the command ran and exited non-zero; the stream still carries it.
       const ran = operation === "execVm" && response.status === 422;
       if (!response.ok && !ran) throw httpError(operation, vm, response.status, text);
       return { status: response.status, contentType: response.headers.get("content-type"), text };
@@ -430,11 +426,6 @@ function httpError(
 const SIZE_FLAGS = /^--(?:(?:cpu|memory|disk|image|pool)=|standalone$)/;
 const MAX_DETAIL = 300;
 
-/**
- * A `new` with size or pool flags that exe.dev refuses, for example over the plan's CPU limit
- * or for a pool it does not know, carries exe.dev's own message so the Runners page can say
- * which value to change. A bare `new` keeps the message without exe.dev's text.
- */
 function sizeRefusal(
   error: unknown,
   size: ExeDevVmSize | undefined,
@@ -448,7 +439,6 @@ function sizeRefusal(
   );
 }
 
-/** The fake throws the same error, so tests see what the Runners page shows. */
 export function sizeRefused(
   error: ProvisioningError & { detail: string },
   vm: string,
@@ -471,7 +461,6 @@ export function sizeRefused(
   );
 }
 
-/** exe.dev's own text on one line, without the token, ending in a full stop. */
 function exeDevSaid(detail: string, token: string | null): string {
   const trimmed = token?.trim();
   const said = (trimmed ? detail.replaceAll(trimmed, "[redacted]") : detail)
@@ -563,7 +552,6 @@ function listedVm(
   return { name: vm, status: state, sshDest, httpsUrl, region };
 }
 
-/** `pool list` as `{ "pools": [...] }` or a bare array, each pool named by `name`. */
 function parsePools(status: number, text: string): ExeDevPool[] {
   const body = parseJson(text);
   commandFailure("listPools", TEAM, status, body);
@@ -674,7 +662,6 @@ async function parseExec(
 }
 
 const KEY = /^[A-Za-z0-9_]{1,32}$/;
-/** Runs long enough to be a token, key or base64 output, in a line that is not JSON. */
 const TOKEN_LIKE = /[A-Za-z0-9+/=_.~-]{16,}/g;
 const SHAPE_LINES = 20;
 
@@ -682,11 +669,6 @@ function keyList(keys: readonly string[]): string {
   return keys.map((key) => (KEY.test(key) ? key : "?")).join(", ");
 }
 
-/**
- * One journal line on what an unexpected exec response looked like: its status, content type,
- * line count and each line's keys. A line that is not JSON shows its length and its first 80
- * characters without anything token-like. No stdout, stderr or error text is ever included.
- */
 function execShape(
   vm: string,
   status: number,

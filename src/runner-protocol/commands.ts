@@ -7,28 +7,13 @@ import { RunnerLivePreviewSchema } from "./preview";
 import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
-/** Maximum time granted by a work assignment or heartbeat renewal. */
 export const RUNNER_LEASE_MS = 60_000;
 export const RUNNER_LEASE_GRACE_MS = 5 * 60_000;
-/**
- * Work the runner acknowledged this long ago and no longer reports is lost. The margin covers a
- * heartbeat sampled just before the runner acknowledged the command.
- */
 export const RUNNER_LIVE_GRACE_MS = 30_000;
-/**
- * How much time Paws is unreachable does not count against a runner lease. `creditedLeaseUntil`
- * adds it, capped by this budget and the command's `expiresAt`.
- */
 export const RUNNER_OFFLINE_BUDGET_MS = 30 * 60_000;
-/** A handover waits this long for a safe point; after that the session keeps running. */
 export const RUNNER_HANDOVER_LIMIT_MS = 120_000;
-/**
- * Why a handover failed after the agent stopped: the WIP commit, the session snapshot or their
- * publication. The run then stays on its runner, and its next turn loads the session there.
- */
 export const RUNNER_HANDOVER_FAILURES = ["commit", "snapshot", "publication"] as const;
 export type RunnerHandoverFailure = (typeof RUNNER_HANDOVER_FAILURES)[number];
-/** A checkpoint before a stop has this long to commit and publish the worktree. */
 export const RUNNER_CHECKPOINT_LIMIT_MS = 90_000;
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -152,7 +137,6 @@ export const PullRequestLabelsSchema = z
   .transform((labels) => [...new Set(labels)]);
 const hookEvent = z.enum(["after_edit", "before_shell", "before_tool", "stop", "session_start"]);
 
-/** A workspace hook Paws signed into the run. The runner merges it after Closeout's Stop hook. */
 export const RunnerHookSchema = z
   .strictObject({
     id,
@@ -171,11 +155,6 @@ export const RunnerHookSchema = z
   })
   .refine((hook) => hook.matcher === null || hook.event === "before_tool");
 
-/**
- * A runtime from the task repository's mise config on origin/main, installed by the runner
- * before the agent starts. Any mise tool is carried: a registry short name or `backend:name`. It
- * cannot start with `-` or hold characters mise would read as options.
- */
 export const RunnerRuntimeSchema = z.strictObject({
   tool: z
     .string()
@@ -186,11 +165,6 @@ export const RunnerRuntimeSchema = z.strictObject({
 
 export const RunnerRuntimesSchema = z.array(RunnerRuntimeSchema).max(32);
 
-/**
- * A runtime as the runner reports it in its heartbeat. `installed`: mise installed it for a
- * task and every later task reuses it. `failed`: the last install of that version failed, and
- * `error` is the line the task failed with.
- */
 export const RunnerInstalledRuntimeSchema = z.object({
   ...RunnerRuntimeSchema.shape,
   status: z.enum(["installed", "failed"]),
@@ -285,7 +259,6 @@ export const RunnerCommandSchema = z
         })
         .optional(),
       closeoutChecks: z.literal("full").optional(),
-      /** `notify`: `run_check` returns at once and the result arrives as the next prompt. */
       closeoutCheckResults: z.literal("notify").optional(),
       closeoutStopLimits: z
         .strictObject({
@@ -324,7 +297,6 @@ export const RunnerCommandSchema = z
       questionEndsTurn: z.literal(true).optional(),
       resumeSessionId: id.optional(),
       livePreview: RunnerLivePreviewSchema.optional(),
-      /** The sealed session snapshot to unpack before the agent starts, when the run moved. */
       restoreSession: z
         .strictObject({
           generation: generation.min(1),
@@ -360,10 +332,6 @@ export const RunnerCommandSchema = z
       type: z.literal("review"),
       ...agentWork,
       fallback: z.literal(true).optional(),
-      /**
-       * Run the agent's own review command of `base..HEAD` in the checkout instead of an ACP
-       * turn: `codex exec review` or Claude `/code-review`. HEAD is `repository.baseSha`.
-       */
       reviewCommand: z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
@@ -451,9 +419,7 @@ export const RunnerCommandSchema = z
       type: z.literal("storage.cleanup"),
       ...RunnerStorageCleanupFields,
     }),
-    /** Stop the run's agent at a safe point and publish what another runner needs to continue. */
     z.strictObject({ ...common, type: z.literal("handover"), runId: id, generation }),
-    /** Publish the run's worktree as a WIP commit now, without stopping its agent. */
     z.strictObject({ ...common, type: z.literal("checkpoint"), runId: id, generation }),
     z.strictObject({
       ...common,

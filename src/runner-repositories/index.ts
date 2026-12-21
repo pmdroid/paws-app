@@ -115,7 +115,6 @@ export function createRunnerRepositories(options: {
         },
       )
     ).stdout;
-  /** Runs git where its exit status and output both matter: `merge-tree` exits 1 on a conflict. */
   async function spawnGit(
     args: string[],
     input: { stdin?: string; env?: Record<string, string>; signal?: AbortSignal } = {},
@@ -585,11 +584,6 @@ export function createRunnerRepositories(options: {
         }
       });
     },
-    /**
-     * Pushes a candidate to its branch and returns the commit the branch now has. With `rebase`, a
-     * push refused because the branch moved replays the candidate's own commits onto the new tip
-     * and pushes that instead, or throws {@link CandidateRebaseConflict}.
-     */
     async publish(
       input: WorkCommand,
       candidate: { bundle: Buffer; sha: string; branch: string; rebase?: boolean; ref?: string },
@@ -620,7 +614,6 @@ export function createRunnerRepositories(options: {
         writeFileSync(path, candidate.bundle, { mode: 0o600, flag: "wx" });
         try {
           await invoke(["--git-dir", mirror, "bundle", "verify", path], signal);
-          // A candidate bundle holds HEAD; a checkpoint bundle holds the one ref it was made from.
           const heads = (await invoke(["--git-dir", mirror, "bundle", "list-heads", path], signal))
             .trim()
             .split("\n")
@@ -754,8 +747,6 @@ export function createRunnerRepositories(options: {
             } catch (error) {
               if (!candidate.rebase || !branchMoved(error)) throw error;
               journalCaught(error, "runner-repositories.publish.branchMoved", null);
-              // The branch moved on GitHub while the turn ran (PAS-886): the turn's own commits go
-              // on top of the branch as it is now, with a lease on that tip, and no new turn.
               let rejection: unknown = error;
               for (let attempt = 0; attempt < CANDIDATE_REBASE_TRIES; attempt++) {
                 await network({
@@ -784,7 +775,9 @@ export function createRunnerRepositories(options: {
                     return "";
                   })
                 ).trim();
-                // Paws takes a candidate only on its assigned base or main, so the tip needs one.
+                /* Why: Paws takes a candidate only on its assigned base or main, so the tip needs
+                 * one.
+                 */
                 if (
                   !tip ||
                   !(await assertDescendsFromAny(
@@ -1045,16 +1038,13 @@ export async function fetchMissingObjects(
   return objects;
 }
 
-/** How often a candidate push refused because the branch moved is rebased and tried again. */
 const CANDIDATE_REBASE_TRIES = 3;
 
-/** GitHub refused a push because the branch is not where the push expected it (PAS-886). */
 function branchMoved(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /! \[rejected\][^\n]*\((stale info|non-fast-forward|fetch first)\)/.test(message);
 }
 
-/** The candidate's own commits conflict with the branch as it is on GitHub now. */
 export class CandidateRebaseConflict extends Error {
   readonly files: string[];
   constructor(files: string[]) {

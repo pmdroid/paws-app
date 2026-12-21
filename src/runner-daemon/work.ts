@@ -23,17 +23,12 @@ export const RunnerHeartbeatSchema = z.strictObject({
   observedAt: timestamp.optional(),
   leases: z.array(z.strictObject({ ...assignment.shape, expiresAt: timestamp })),
   fenced: z.array(assignment),
-  /** Concurrency chosen in Paws, sent only to runners that report a ceiling. */
   concurrency: z.number().int().min(1).max(16).optional(),
-  /** Registered skills, sent only to runners that report the skills they have installed. */
   skills: RunnerSkillManifestSchema.optional(),
-  /** Agent versions Paws asks for, sent only to runners that report their coding agents. */
   agents: RunnerAgentTargetsSchema.optional(),
   packages: RunnerPackageRequestsSchema.optional(),
-  /** Set together. While heartbeats fail, the runner passes them to `creditedLeaseUntil`. */
   offlineBudgetMs: z.number().int().positive().max(RUNNER_OFFLINE_BUDGET_MS).optional(),
   aliveAt: timestamp.optional(),
-  /** The control plane's level. */
   protocolLevel: z.string().max(32).optional(),
 });
 export const RunnerGrantRequestSchema = z.strictObject({ commandId: identifier, generation });

@@ -2,7 +2,6 @@ type ModelChoice = { id: string; name: string; description?: string };
 
 const LONG_CONTEXT = /\s*\(1M context\)\s*/i;
 
-/** True when an agent's model entry is a 1M context window variant. */
 export function longContextModel(model: ModelChoice): boolean {
   return (
     model.id.toLowerCase().endsWith("[1m]") ||
@@ -11,10 +10,6 @@ export function longContextModel(model: ModelChoice): boolean {
   );
 }
 
-/**
- * Labels each entry for people. A 1M entry reads "<model> · 1M context", named after its
- * standard entry when the agent lists one, so "opus[1m]" reads "Opus 5.5 · 1M context".
- */
 export function labelModels<T extends ModelChoice>(
   models: readonly T[],
 ): Array<T & { longContext: boolean }> {

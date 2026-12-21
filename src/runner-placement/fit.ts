@@ -576,7 +576,9 @@ export function* itemRunnerVerdictsOutcomeSteps(
   const pinned = new Set<string>();
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
-    // A new instance is safe here: session grace is kept per database, so this does not restart it.
+    /* Why: A new instance is safe here: session grace is kept per database, so this does not
+     * restart it.
+     */
     order = (yield* previewRunnerPlacementSteps(
       q,
       { store, now: () => input.now, ...checks },
@@ -594,7 +596,6 @@ export function* itemRunnerVerdictsOutcomeSteps(
       },
       precomputed,
     )).map((r) => r.id);
-    // Like the runner backend: the run's runner first, then any other eligible one.
     const prefer = placement.preferRunnerId;
     if (prefer)
       order = [...order.filter((id) => id === prefer), ...order.filter((id) => id !== prefer)];

@@ -205,7 +205,6 @@ describe("live status provider", () => {
 
   test("HTTP status exposes migrated failures and budget questions without obsolete item states", async () => {
     const db = await database();
-    // A spent budget once left an item in `exhausted`; the migration made those rows `failed`.
     await insertQueuedItem(db, { id: "legacy-budget" });
     await updateItem(db, "legacy-budget", { state: "failed" });
     await insertQueuedItem(db, { id: "budget-question" });
@@ -535,7 +534,6 @@ describe("live status provider", () => {
       const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
       const { run } = await beginImplementRun(db, item.id, 2);
       await db.run((q) => saveRunProfileSteps(q, run.id, profile(reviewer), 3));
-      // This instance cached ENG-1's profile before another instance changed its reviewer.
       if (index === 0) {
         mkdirSync(join(home, "runs", run.id), { recursive: true });
         writeFileSync(
@@ -796,7 +794,6 @@ describe("live status provider", () => {
       ["typecheck", "command", "passed"],
       ["adversarial-review", "review", "passed"],
     ]);
-    // The merge job has not run yet, so the task holds no place in its repository's queue.
     expect((await provider.mergeQueue()).entries).toEqual([
       expect.objectContaining({
         position: null,
@@ -929,7 +926,6 @@ describe("live status provider", () => {
       summary: "",
       findings: [],
     });
-    // The issue still passes the contract the client reads.
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
     expect(parsed.ok && parsed.response.questions[0]?.linkAsk?.risk).toEqual({
       paths: ["src/auth/session.ts"],
@@ -1066,7 +1062,6 @@ describe("live status provider", () => {
       JSON.parse(JSON.stringify(await createLiveStatusProvider(db).issue("ENG-7"))),
     );
     expect(parsed.ok && parsed.response.issue.riskCarryOver).toEqual(carried);
-    // A newer head has not been compared yet, so the old carry-over no longer shows.
     await risk("aaaa111122", now + 1);
     expect(
       (await createLiveStatusProvider(db).issue("ENG-7"))?.issue.riskCarryOver,
@@ -1403,7 +1398,6 @@ describe("live status provider", () => {
       await insertQueuedItem(db, { id, title: id, now: at - 1_000 });
       await applyWorkItemEvent(db, id, "cancel", { now: at });
     };
-    // Open for a week: open items stay whatever their age.
     await insertQueuedItem(db, { id: "ENG-OPEN", title: "Open", now: now - 7 * STATUS_RECENT_MS });
     await finish("ENG-OLD", now - STATUS_RECENT_MS - 60_000);
     await finish("ENG-RECENT", now - 60_000);
@@ -1412,7 +1406,6 @@ describe("live status provider", () => {
     expect(ids).toContain("ENG-OPEN");
     expect(ids).toContain("ENG-RECENT");
     expect(ids).not.toContain("ENG-OLD");
-    // An item that left the list still has its own page.
     const old = await provider.issue("ENG-OLD");
     expect(old && [old.issue, ...old.earlierSessions].map((item) => [item.id, item.state])).toEqual(
       [["ENG-OLD", "stopped"]],
@@ -1423,7 +1416,6 @@ describe("live status provider", () => {
     const capped = (await provider.issues()).issues;
     const finished = capped.filter((item) => item.state !== "queued").map((item) => item.id);
     expect(finished).toHaveLength(STATUS_RECENT_LIMIT);
-    // The most recently finished stay; the oldest of the window fall off.
     expect(finished).toContain("ENG-RECENT");
     expect(finished).toContain("ENG-100");
     expect(finished).not.toContain(`ENG-${100 + STATUS_RECENT_LIMIT + 4}`);
@@ -1529,7 +1521,6 @@ describe("live status provider", () => {
       );
       await finishCloseoutProgress(db, item.id, { ...identity, policyPath: null }, "rejected", at);
     }
-    // An issue was filed from the pre-existing finding, on this item or another one.
     await bindWorkItemRepository(db, item.id, {
       owner: "acme",
       repo: "widgets",
@@ -1555,7 +1546,6 @@ describe("live status provider", () => {
       now: () => new Date(now + 5000),
       pawsHome,
     });
-    // Findings are only in the item detail, never in the list.
     expect(JSON.stringify(await provider.issues())).not.toContain("token leaks");
     const [review] = (await provider.issue("ENG-11"))!.verdicts[0]!.reviews!;
     expect(review!.id).toBe("independent-review");
@@ -1842,10 +1832,8 @@ describe("live status provider", () => {
       stdout: "ENG-11 out",
       stderr: "unit failed",
     });
-    // `lint` is a check of ENG-12, not of ENG-11.
     expect(await provider.checkLog(request("ENG-11", "lint"))).toBeNull();
     expect(await provider.checkLog(request("ENG-11", "unit", 2))).toBeNull();
-    // Outside the reader's sessions, as if the issue did not exist.
     expect(await provider.checkLog(request("ENG-13", "unit"))).toBeNull();
 
     const get = (path: string) =>

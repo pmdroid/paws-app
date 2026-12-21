@@ -232,7 +232,6 @@ async function executionControlsFixture(
       "content-type": "application/json",
     };
   }
-  /** The delegation and version the dashboard shows for an item, as its controls send them. */
   async function snapshot(workItemId = "controlled") {
     return { workItemId, version: (await getWorkItem(db, workItemId))!.version };
   }

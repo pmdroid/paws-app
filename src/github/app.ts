@@ -10,7 +10,9 @@ export type MintTokenInput = {
   repository: string;
 };
 
-/** Mints a short-lived installation token for one repo. The private key never enters the agent env. */
+/* Security: Mints a short-lived installation token for one repo. The private key never enters the
+ * agent env.
+ */
 export interface GitHubApp {
   mintInstallationToken(input: MintTokenInput): Promise<InstallationToken>;
 }
@@ -39,7 +41,7 @@ export type MergeResult = {
   sha: string;
 };
 
-/** Opens and squash-merges PRs. `expectedHeadSha` is the fail-closed guard. */
+// Security: Opens and squash-merges PRs. `expectedHeadSha` is the fail-closed guard.
 export interface PullRequests {
   open(input: OpenPullRequest): Promise<PullRequestRef>;
   merge(input: MergePullRequest): Promise<MergeResult>;

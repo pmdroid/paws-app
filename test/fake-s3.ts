@@ -3,7 +3,6 @@ export const FAKE_S3_SECRET = "fake-s3-secret-access-key-do-not-print";
 export function startFakeS3(bucket = "paws-shared-test") {
   const objects = new Map<string, Uint8Array>();
   const requests: string[] = [];
-  /** How many more GETs of each key answer 503, as a flaky bucket would. */
   const failingReads = new Map<string, number>();
   const server = Bun.serve({
     port: 0,

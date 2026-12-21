@@ -31,7 +31,7 @@ export function workspaceReader(): string {
   return signedInReader;
 }
 
-/** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
+// Why: Sign-in always lands on the overview, so the page a signed-out reader opened is kept here.
 function rememberSignInReturn(): void {
   const path = `${location.pathname}${location.search}${location.hash}`;
   try {

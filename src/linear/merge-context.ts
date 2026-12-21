@@ -5,7 +5,6 @@ import { linearProjectFrom, projectOverviewFrom } from "./project-scope";
 import type { LinearProject, ProjectOverview } from "./project-scope";
 import { isRecord, readString } from "./read";
 
-/** What Merging settings match on: the issue's Linear project and label names. */
 export type LinearMergeContext = {
   projectId: string | null;
   labels: string[];

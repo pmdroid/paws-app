@@ -78,8 +78,9 @@ export const improvementIssueUuid = (workspaceId: string, improvementId: string)
 export const improvementCommentUuid = (workspaceId: string, improvementId: string) =>
   uuid(`paws:improvement:${workspaceId}:${improvementId}:evidence_comment`);
 
-// Written into every issue Paws creates. An issue found under the deterministic id is
-// recorded only when it carries this marker for the same workspace, improvement and repository.
+/* Invariant: Written into every issue Paws creates. An issue found under the deterministic id is
+ * recorded only when it carries this marker for the same workspace, improvement and repository.
+ */
 export const improvementIssueMarker = (improvement: Improvement) =>
   `paws-improvement:${improvement.workspaceId}:${improvement.id}:${improvement.repository.toLowerCase()}`;
 
@@ -200,7 +201,6 @@ type Context = {
   sourceUrl: (improvementId: string) => string;
   limits: Record<keyof typeof IMPROVEMENT_DELIVERY_LIMITS, number>;
   claims: number;
-  /** Checked before each write to Linear; an unsent claim lapses and the next pass reads back first. */
   signal: AbortSignal | undefined;
 };
 
@@ -361,8 +361,10 @@ async function deliverOne(
   }
 
   const target = claimed.targetIssueId!;
-  // The reviewer was authorized for this team when they accepted; delivery never follows
-  // the issue anywhere else, and a target that closed since then needs a new review choice.
+  /* Security: The reviewer was authorized for this team when they accepted; delivery never
+   * follows the issue anywhere else, and a target that closed since then needs a new review
+   * choice.
+   */
   const frozenTeam = claimed.targetTeamId ?? content.issue?.teamId ?? null;
   const remedy =
     claimed.operation === "link_issue"
@@ -463,7 +465,9 @@ export async function deliverImprovements(options: ImprovementDeliveryOptions): 
   )) {
     if (stopped()) return;
     const linear = await options.linearFor(workspaceId);
-    // One read per operation, so a comment whose link succeeded earlier in this pass is due now.
+    /* Why: One read per operation, so a comment whose link succeeded earlier in this pass is due
+     * now.
+     */
     for (const operation of ["create_issue", "link_issue", "evidence_comment"] as const) {
       if (stopped()) return;
       const now = ctx.now();

@@ -289,7 +289,9 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const paid = inArray(u.billing, ["extra_usage", "pay_per_use"]);
   const micros = sql`round(sum(${amount}))`;
   const paidMicros = sql`coalesce(round(sum(${amount}) filter (where ${paid})), 0)`;
-  // Round cumulative amounts so the split reconciles to the total and paid stays the same in both modes.
+  /* Why: Round cumulative amounts so the split reconciles to the total and paid stays the same in
+   * both modes.
+   */
   const knownMicros = sql`coalesce(round(sum(${amount}) filter (where ${or(paid, eq(u.billing, "included"))})), 0)`;
   const currency = sql<string | null>`case when ${canEstimate} then 'USD' else ${u.currency} end`;
   const grouping = costGrouping(

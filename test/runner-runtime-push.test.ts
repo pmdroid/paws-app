@@ -25,10 +25,6 @@ function git(args: string[], cwd: string) {
   return child.stdout.toString().trim();
 }
 
-/**
- * `rejection` is GitHub's refusal of a push, or null once GitHub takes pushes again. `moved` is a
- * commit someone else pushed to the branch on GitHub while the turn ran.
- */
 async function fixture(
   rejection: string | (() => string | null),
   moved?: { file: string; content: string },
@@ -289,7 +285,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const f = await fixture(() => (outage ? DENIED_TO_APP : null));
     try {
       await f.run(20);
-      // One push, then 1, 2, 5 and 10 minutes apart; nothing is posted and nothing is asked.
       expect(f.pushes).toEqual([0, 60_000, 180_000, 480_000, 1_080_000]);
       expect(f.posted).toEqual([]);
       outage = false;
@@ -370,7 +365,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       const head = f.remoteBranch("paws/fixture");
       expect(result!.candidateSha).toBe(head);
       expect(head).not.toBe(f.candidateSha);
-      // The agent's own commit, unchanged, on top of the commit the branch moved to.
       expect(f.remoteGit(["rev-parse", `${head}^`])).toBe(f.movedSha!);
       expect(f.remoteGit(["show", "-s", "--format=%s%n%an <%ae>%n%cn", head])).toBe(
         "candidate\nFixture <fixture@example.invalid>\nFixture",

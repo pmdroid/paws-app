@@ -1,7 +1,3 @@
-// Create VM on the Runners page against a real Paws with the fake exe.dev client and bootstrap.
-// Drives create, an install failure, Retry and ready, then the owner row and agent sign-in, a
-// Paws without an exe.dev token, and phone width.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/member-vm-browser.ts [evidence-directory]
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -129,7 +125,6 @@ async function pageFor(browser: Browser, manifest: Manifest, identity: "member")
 async function phoneWidth(page: Page, name: string) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(200);
-  // The callbacks run in the page; this file type-checks without the DOM library.
   const overflow = await page.evaluate(() => {
     const view = globalThis as unknown as {
       document: { documentElement: { scrollWidth: number } };
@@ -204,7 +199,6 @@ try {
   await member.screenshot({ path: join(output, "started-desktop.png"), fullPage: true });
   observe("pressing Create VM shows the four steps and replaces the button");
 
-  // The page polls; nothing reloads it from here on.
   await member
     .locator('[data-vm-step="install"][data-vm-state="failed"]')
     .waitFor({ timeout: STEP_WAIT_MS });

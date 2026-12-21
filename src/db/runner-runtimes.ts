@@ -1,12 +1,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
-/** A runtime as a runner last reported it in its heartbeat. */
 export type RunnerRuntimeStatus = {
   tool: string;
   version: string;
   status: "installed" | "failed";
-  /** Why the install failed; null when it is installed. */
   error: string | null;
   reportedAt: number;
 };
@@ -18,7 +16,6 @@ type ReportedRuntime = {
   error?: string;
 };
 
-/** Replace what the runner reported last; runtimes it no longer lists are gone from it. */
 export function* recordRunnerRuntimesSteps(
   q: Q,
   runnerId: string,

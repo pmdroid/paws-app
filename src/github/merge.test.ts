@@ -544,7 +544,6 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       const read = await readPullFacts(input);
       if (read.kind !== "facts") throw new Error("facts were not read");
       expect(read.containsMain).toBe(true);
-      // Another pull request merges while the CI and review reads were in flight.
       await commitFile(repo.wtB, "other.txt", "new main\n");
       await exec("git", ["-C", repo.wtB, "push", "origin", "HEAD:main"]);
       const moved = await remoteBranch(repo.bare, "main");
@@ -913,7 +912,6 @@ describe("Git transport failures and rejected pushes", () => {
       );
       const outage = pushOutageCause(error);
       expect(outage).toBeInstanceOf(PushOutageError);
-      // The held push still names the token and the permission GitHub said it lacked.
       expect(error instanceof Error ? error.message : "").toBe(
         'push rejected: GitHub denied the GitHub App push token for pmdroid/paws-demo (installation 22) acting as paws-helper[bot] with HTTP 403: it lacks "contents: write" on pmdroid/paws-demo',
       );
@@ -1045,7 +1043,6 @@ function lane(
   };
 }
 
-/** The head a merge readiness read asks about; undefined for the review read. */
 function readinessHead(req: { body?: unknown }): string | undefined {
   return (req.body as { variables?: { head?: string } }).variables?.head;
 }

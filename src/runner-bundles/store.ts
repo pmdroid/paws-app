@@ -35,11 +35,9 @@ const VERIFIED_KEPT = 256;
 
 export class RunBundleRefusedError extends Error {}
 export class RunBundleConflictError extends Error {}
-/** The stored bytes are not the bundle the receipt sealed; retrying can't change that. */
 export class RunBundleCorruptError extends RunFileStorageError {}
 
 export type RunBundleAccess = { runnerId: string; runId: string; token: string };
-/** A ready bundle: everything a replacement needs to rebuild and publish it from its base. */
 export type RunBundleReceipt = Omit<RunBundleRow, "status" | "storedBytes" | Sealed> & {
   [field in Sealed]: NonNullable<RunBundleRow[field]>;
 };
@@ -57,11 +55,6 @@ function unavailable(): never {
 const receiptOf = ({ status: _s, storedBytes: _b, ...receipt }: RunBundleRow) =>
   receipt as RunBundleReceipt;
 
-/**
- * Git bundles of a run's candidate or checkpoint, uploaded in sealed chunks under the run grant.
- * A ready row is the immutable receipt: any process with the same database, objects and key can
- * read the bundle back from it.
- */
 export function createRunBundles(options: {
   db: Db;
   work: RunnerWork;
@@ -74,7 +67,6 @@ export function createRunBundles(options: {
   const now = options.now ?? Date.now;
   const objectKey = (row: RunBundleRow, offset: number) =>
     `${S3_OBJECT_PREFIXES.runBundles}/${row.workspaceId}/${row.id}/${offset}`;
-  // The bundle id and offset bind each sealed chunk to its place in exactly one bundle.
   const binding = (row: RunBundleRow, offset: number) => ({
     ...{ runId: row.id, generation: row.generation, offset, sha256: "" },
   });
@@ -94,7 +86,6 @@ export function createRunBundles(options: {
       });
     }
   }
-  /** Reads up to READ_AHEAD chunks ahead; each read is handled at once, so none goes unhandled. */
   async function* chunks(row: RunBundleRow) {
     const digest = createHash("sha256");
     const pending: Promise<Buffer>[] = [];
@@ -114,8 +105,6 @@ export function createRunBundles(options: {
     }
     return digest.digest("hex");
   }
-  // One read-back per stored bundle: a finish retried while it runs, or before its seal commits,
-  // reuses it instead of a new scan. A failed read-back is dropped; the most recent digests stay.
   const verifying = new Map<string, Promise<string>>();
   function verify(row: RunBundleRow) {
     const at = `${row.id}:${row.storedBytes}`;
@@ -177,7 +166,7 @@ export function createRunBundles(options: {
         const row = yield* rowForSteps(q, access, address, true);
         if (chunk.offset < row.storedBytes) return { row, stored: true };
         if (row.status !== "uploading") conflict();
-        // A chunk reserved by an interrupted or concurrent write may be written again.
+        // Invariant: A chunk reserved by an interrupted or concurrent write may be written again.
         if (row.storedBytes !== chunk.offset) refused();
         yield* updateRunBundleSteps(q, row.id, { sizeBytes: end, reservedAt: now() });
         return { row, stored: false };
@@ -190,7 +179,6 @@ export function createRunBundles(options: {
         journalCaught(error, "runner-bundles.upload.write", null);
         unavailable();
       }
-      // Re-authorize: a bundle discarded meanwhile keeps the write reserved for the prune.
       const raced = await db.transaction(function* (q) {
         const row = yield* rowForSteps(q, access, address);
         if (row.id !== reserved.row.id) refused();
@@ -222,8 +210,9 @@ export function createRunBundles(options: {
       });
       if (initial.status === "ready") return receiptOf(initial);
       if ((await verify(initial)) !== finish.sha256) conflict();
-      // The grant authorized this finish above and may expire during a slow read-back; sealing
-      // needs only that the command and generation are still current.
+      /* Invariant: The grant authorized this finish above and may expire during a slow read-back;
+       * sealing needs only that the command and generation are still current.
+       */
       return db.transaction(function* (q) {
         const { command } = yield* work.currentSteps(q, access.runId, generation);
         const stored = yield* runBundleSteps(q, address, true);
@@ -241,7 +230,6 @@ export function createRunBundles(options: {
       return row?.status === "ready" && row.workspaceId === workspaceId ? receiptOf(row) : null;
     },
 
-    /** The item's latest ready bundle of a kind, by generation and then sequence; or of a commit. */
     async latest(
       itemId: string,
       workspaceId: string,
@@ -260,10 +248,6 @@ export function createRunBundles(options: {
         throw new RunBundleCorruptError("Run bundle does not match its receipt's digest");
     },
 
-    /**
-     * Discards stale bundles, then deletes the objects of discarded ones. A bundle that fails to
-     * delete is journaled and left for the next prune; the rest are still reclaimed.
-     */
     async prune(): Promise<number> {
       const at = now();
       const discarded = await db.transaction((q) => discardStaleRunBundlesSteps(q, at));

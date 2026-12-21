@@ -3,11 +3,6 @@ import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-/**
- * A path the checkout leaves out: a folder (`docs/archive/`), a file or folder (`CHANGELOG.md`),
- * or a simple glob of `*`, `**` and `?` (`fixtures/large/**`, `*.snap` below any folder). Paths
- * are relative to the repository root. `.git`, `.`, `..` and a glob of wildcards only are refused.
- */
 export function validateExclusion(entry: string): void {
   const body = entry.endsWith("/") ? entry.slice(0, -1) : entry;
   const parts = body.split("/");
@@ -22,12 +17,10 @@ export function validateExclusion(entry: string): void {
     throw new Error(`checkout exclusion would leave out every file: ${JSON.stringify(entry)}`);
 }
 
-/** Whether the entry uses `*` or `?`. Every other character is literal. */
 export function isGlobExclusion(entry: string): boolean {
   return /[*?]/.test(entry);
 }
 
-/** Non-cone sparse-checkout patterns: everything, then each entry anchored at the root. */
 export function exclusionPatterns(entries: readonly string[]): string[] {
   for (const entry of entries) validateExclusion(entry);
   return entries.length
@@ -41,10 +34,9 @@ export function exclusionPatterns(entries: readonly string[]): string[] {
     : [];
 }
 
-/** `git archive` / `git add` pathspecs that leave the entries out, relative to the top. */
 export function exclusionPathspecs(entries: readonly string[]): string[] {
   for (const entry of entries) validateExclusion(entry);
-  // A glob pathspec matches whole paths, so a glob that names a folder also needs `/**`.
+  // Why: A glob pathspec matches whole paths, so a glob that names a folder also needs `/**`.
   return entries.flatMap((entry) => {
     if (!isGlobExclusion(entry)) return [`:(top,exclude,literal)${entry.replace(/\/$/, "")}`];
     const glob = escapeGlob(entry.replace(/\/$/, ""));
@@ -54,7 +46,6 @@ export function exclusionPathspecs(entries: readonly string[]): string[] {
   });
 }
 
-/** Keep `[`, `]`, `{`, `}` and `!` literal, so only `*`, `**` and `?` match. */
 function escapeGlob(entry: string): string {
   return entry.replace(/([[\]{}!])/g, "\\$1");
 }

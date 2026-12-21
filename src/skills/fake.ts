@@ -1,10 +1,6 @@
 import type { SkillFiles } from "./bundle";
 import type { ResolvedSkill, SkillRequest, SkillResolver } from "./resolve";
 
-/**
- * Resolves without the network. Each source pins 1.0.0 first and a newer minor on every later
- * resolve, unless the request names an npm version. Calls are recorded in `calls`.
- */
 export function fakeSkillResolver(
   files: (request: SkillRequest) => SkillFiles = () =>
     new Map([["SKILL.md", new TextEncoder().encode("---\nname: fake\n---\nA fake skill.\n")]]),

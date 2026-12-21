@@ -49,7 +49,6 @@ type ItemValues = {
   checkpoint?: Checkpoint;
 };
 
-/** A work item in the given state. Runs and sessions are seeded without their parents. */
 async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkItemRecord> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, id);

@@ -28,7 +28,6 @@ export function* insertConnectionSteps(q: Q, row: NewConnectionRow) {
   return rows.length > 0;
 }
 
-/** Whether `memberId` belongs to `workspaceId`, so a personal grant can only name a member there. */
 export function* connectionMemberSteps(q: Q, workspaceId: string, memberId: string) {
   const { workspaceMember } = q.t;
   const row = yield* q.one(

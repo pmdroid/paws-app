@@ -9,9 +9,9 @@ const NAMES: Record<string, string> = {
   "linear.status": "Linear issue status",
 };
 
-/**
- * Dead outbox rows and dead jobs of one issue, each with a retry unless it is obsolete. A dead Linear delivery holds
- * every later update of its session, so the page names it instead of leaving the session quiet.
+/* Why: Dead outbox rows and dead jobs of one issue, each with a retry unless it is obsolete. A
+ * dead Linear delivery holds every later update of its session, so the page names it instead of
+ * leaving the session quiet.
  */
 export function deadDeliveriesSection(
   data: { dead?: readonly StatusDeadDelivery[] },

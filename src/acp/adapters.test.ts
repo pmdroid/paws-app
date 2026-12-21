@@ -96,7 +96,6 @@ test("a runner release without bundled agents runs the installed agent launchers
     args: [...GROK_AGENT_ARGS],
     error: null,
   });
-  // A checkout keeps its own node_modules/.bin even on a host with installed launchers.
   const checkout = mkdtempSync(join(tmpdir(), "paws-checkout-"));
   expect(adapterBinPath("implementer", checkout, base)).toBe(
     join(checkout, "node_modules", ".bin", "claude-agent-acp"),

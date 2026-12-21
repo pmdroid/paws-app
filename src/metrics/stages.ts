@@ -88,12 +88,10 @@ type CheckRow = {
   durationMs: number | null;
 };
 
-// The runner's command time; rows without it (older rows, local checks) fall back to wall time.
 function runMs(row: CheckRow): number {
   return row.durationMs ?? row.finishedAt! - row.startedAt!;
 }
 
-// Wall time beyond the command time: waiting for a runner slot or an agent's usage limit.
 function waitedMs(row: CheckRow): number {
   return Math.max(0, row.finishedAt! - row.startedAt! - runMs(row));
 }

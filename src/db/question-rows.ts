@@ -174,7 +174,6 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string)
   return values.find((value) => value.toLowerCase() === answer) ?? null;
 }
 
-/** Bodies of an item's answered questions with `reason` whose answer was `answer`. */
 export function* answeredItemQuestionBodiesSteps(
   q: Q,
   itemId: string,

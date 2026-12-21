@@ -4,15 +4,10 @@ import { PROBE_TIMEOUT_SECONDS, executeProbe } from "../closeout-spec";
 import type { MergedPull } from "../github";
 import type { BreakCheck, BreakRef, CheckStatus, ProbeCheck, ProbeRun } from "./types";
 
-/** Most characters of probe output a report keeps. */
 const MAX_OUTPUT_CHARS = 2_000;
 
 export type PullLookup = (number: number) => Promise<MergedPull | null>;
 
-/**
- * Run the probe on origin/main, base and head both `main`, then on every commit its sources say
- * broke the rule, base its first parent. `checkout` is a clean worktree; it is left at `main`.
- */
 export async function checkProbe(input: {
   probe: string;
   bytes: Uint8Array;
@@ -73,7 +68,6 @@ export async function checkProbe(input: {
 export function checkStatus(main: ProbeRun, breaks: readonly BreakCheck[]): CheckStatus {
   if (breaks.some((entry) => entry.run?.passed)) return "misses_bug";
   if (!main.passed) return "fails_on_main";
-  // Checked only when every commit the sources name was run and the probe failed on it.
   return breaks.length > 0 && breaks.every((entry) => entry.run !== null)
     ? "checked"
     : "unverified";

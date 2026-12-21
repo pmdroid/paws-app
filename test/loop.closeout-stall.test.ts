@@ -65,7 +65,6 @@ items:
     timeoutSeconds: 30
 `;
 
-/** PAS-629's verdict: the independent review failed and the fix did not land. */
 function fixFailed(head: string): CloseoutVerdict {
   const summary = "Closeout: fix_failed\nindependent-review: failed";
   return {
@@ -105,13 +104,11 @@ test("a fix_failed verdict after the live operation was aborted restarts the ite
   try {
     const item = (await listWorkItems(f.db))[0]!;
     expect(item.state).toBe("verifying");
-    // As for PAS-629, an item.start job for the same item waits while this job verifies it.
     const second = await enqueueJob(f.db, {
       queue: JOB_KIND.start,
       payload: { itemId: item.id },
       now: Date.now(),
     });
-    // Something aborts the live operation without moving the item out of verifying.
     const interrupted = (await f.interrupt()).done;
     f.gate.next = fixFailed(f.gate.runs[0]!.headSha);
     f.release();
@@ -121,7 +118,6 @@ test("a fix_failed verdict after the live operation was aborted restarts the ite
     expect((await getWorkItem(f.db, item.id))?.state).toBe("queued");
     expect(await restartReasons(f.db, item.id)).toEqual(["findings"]);
     const jobs = await listJobs(f.db);
-    // restart() fences the job that verified the item, and the pending item.start with it.
     expect(jobs.find((job) => job.id === f.jobId)?.status).toBe("cancelled");
     expect(jobs.find((job) => job.id === second)?.status).toBe("cancelled");
     expect(
@@ -146,7 +142,6 @@ test("a job that ends without a Closeout result re-verifies the same head after 
   try {
     const item = (await listWorkItems(f.db))[0]!;
     const head = f.gate.runs[0]!.headSha;
-    // The aborted Closeout run throws instead of returning a verdict.
     f.throwFromRun(new DOMException("The operation was aborted.", "AbortError"));
     const interrupted = (await f.interrupt()).done;
     const before = Date.now();
@@ -190,7 +185,6 @@ test("repeated Closeout faults on one head back off further and the fourth asks 
     f.release();
     await f.turn;
     await setJob(f.db, f.jobId, { status: "done", lockedBy: null });
-    // Every later re-verify ends without a Closeout result.
     (
       f.orchestrator as unknown as { candidateForItem: () => Promise<CandidateIdentity | null> }
     ).candidateForItem = async () => null;
@@ -269,7 +263,6 @@ test("a reverify waits beside the turn's own Closeout and survives its state cha
       maxAttempts: 1,
       now: Date.now(),
     });
-    // Reproduce a duplicate dispatched outside the ordinary same-item claim exclusion.
     await setJob(f.db, f.jobId, { queue: "held-test-turn" });
     await f.tickReverify();
     await setJob(f.db, f.jobId, { queue: JOB_KIND.start });
@@ -293,7 +286,6 @@ test("a reverify waits beside the turn's own Closeout and survives its state cha
     await setJob(f.db, jobId, { runAt: 0 });
     await f.tickReverify();
     expect((await listJobs(f.db)).find((job) => job.id === jobId)?.status).toBe("done");
-    // The run it waited for accepted the same head, so it starts no second run (PAS-1491).
     expect(f.gate.runs).toHaveLength(1);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("merge_queue");
   } finally {
@@ -315,7 +307,6 @@ test("a check run whose lease lapsed keeps its claim, and a reverify waiting on 
     f.gate.held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // As for PAS-1457: a closeout_fault re-verify runs the check run for the same head.
     const checkJob = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       payload: { itemId: item.id, reason: "closeout_fault", recheckHead: true },
@@ -328,8 +319,6 @@ test("a check run whose lease lapsed keeps its claim, and a reverify waiting on 
       payload: { itemId: item.id },
       now: Date.now(),
     });
-    // The renewal timer fell behind, so the running check job's lease lapsed, twice, across a
-    // claim and a reverify poll.
     for (let poll = 0; poll < 2; poll++) {
       await setJob(f.db, checkJob, { lockedUntil: Date.now() - 60_000 });
       await setJob(f.db, waiter, { runAt: 0 });
@@ -457,7 +446,6 @@ for (const hold of ["sibling", "live-decide"] as const)
         await f.restart();
       }
       const item = (await listWorkItems(f.db))[0]!;
-      // Reproduce the sibling context installed by the merge lane's hold().
       const contexts = (
         f.orchestrator as unknown as {
           jobContexts: Map<string, unknown>;
@@ -591,7 +579,6 @@ for (const scenario of ["imported", "retry", "terminal", "mismatch", "question",
           throw new DOMException("fixture question", "AbortError");
         }
         if (!importResult) throw new Error("fixture import interrupted");
-        // The fake gate imports the delivered result, just as the remote backend does.
         await setRunnerWork(f.db, runId, { endedAt: Date.now() });
         imported = true;
         return verify(input);
@@ -884,7 +871,6 @@ for (const state of ["verifying", "merge_queue"] as const)
         await f.restart();
         const item = (await listWorkItems(f.db))[0]!;
         const runId = item.currentRunId!;
-        // A rebased merge-queue head still needs a new round even with a verifying checkpoint.
         await setItem(f.db, item.id, {
           checkpoint: { ...(await checkpointOf(f.db, item.id)), phase: "verifying" },
         });
@@ -897,7 +883,6 @@ for (const state of ["verifying", "merge_queue"] as const)
           rounds++;
           await startRound(owned, head);
         };
-        // Restore the rows a process restart can leave behind, with no in-memory owner.
         await setRun(f.db, runId, { status: "active" });
         await setItem(f.db, item.id, { state: state });
         if (lease === "missing")
@@ -938,7 +923,7 @@ for (const state of ["verifying", "merge_queue"] as const)
             state,
             currentRunId: runId,
           });
-          // The same durable request must take over promptly once the lease expires.
+          // Invariant: The same durable request must take over promptly once the lease expires.
           await setRunnerWork(f.db, runId, {
             leaseUntil: Date.now() - RUNNER_LEASE_GRACE_MS - 1_000,
           });
@@ -1031,7 +1016,6 @@ for (const owner of ["acme-b", "acme-a"])
     }
   }, 90_000);
 
-/** Review attempts ran out at `head`: the independent review is exhausted, the rest passed. */
 function reviewExhausted(head: string): CloseoutVerdict {
   const verdict = fixFailed(head);
   const summary = "Closeout: exhausted\nindependent-review: exhausted";
@@ -1077,7 +1061,6 @@ test("running out of review attempts asks on the item page instead of failing", 
       link: "https://paws.example/dashboard/issues/ENG-7#review-rounds",
       rounds: { limit: 4, handoff: "Fix the P1 review finding." },
     });
-    // The recovery row keeps the retry baseline a Rethink or Keep going grants.
     expect((await listCloseoutRecoveries(f.db, item.id)).map((entry) => entry.questionId)).toEqual([
       question.id,
     ]);
@@ -1107,7 +1090,6 @@ test("a Paws without a public link asks in Linear when review attempts run out",
   }
 }, 90_000);
 
-/** `api-contract`, a rule set to `onFail: approve`, broke at `head`; the `test` check passed or failed. */
 function ruleBroke(head: string, check: "passed" | "failed" = "passed"): CloseoutVerdict {
   const verdict = fixFailed(head);
   const summary = "Closeout: exhausted\napi-contract: failed";
@@ -1283,7 +1265,6 @@ async function deliverRunnerResult(db: Db, runId: string): Promise<void> {
   );
 }
 
-/** One item whose turn ended and whose Closeout run is held open by the fake gate. */
 async function verifyingWithHeldGate(
   options: { publicUrl?: string; remote?: boolean; instanceId?: string } = {},
 ) {
@@ -1391,7 +1372,6 @@ async function verifyingWithHeldGate(
     paws: layout.pawsRoot,
     jobId,
     release: () => release(),
-    /** The held run throws this instead of returning its verdict. */
     throwFromRun(error: Error | null) {
       thrown = error;
     },

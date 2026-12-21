@@ -10,19 +10,6 @@ import {
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
 
-/**
- * A question whose elicitation died twice is asked again, so the person always has
- * something to answer.
- *
- * A plain question goes through {@link ask}: the stale one is cancelled and the new one
- * gets its own id and so a fresh delivery. A question that other records are tied to by id
- * (a visual review, a Closeout recovery, a repository choice, a decision, a GitHub hold)
- * keeps its id, because its answer is read through those records; it is delivered again.
- *
- * `jobId` is the re-ask job; it records the question it produced, so that question's death
- * counts against the same allowance. Returns the question id now waiting for an answer,
- * or null when the item or the question has moved on.
- */
 export async function reaskDeadQuestion(
   store: Db,
   input: { itemId: string; questionId: string; jobId: number; now: number },

@@ -152,7 +152,6 @@ export function questionEffects(
     question: StoredQuestion,
     body: string,
     jobKey: string,
-    /** Handoffs the time limit held back, handed over before the answers. */
     held: readonly HeldHandoff[] = [],
     freshRun = false,
     recoveryAgent?: string,
@@ -236,7 +235,9 @@ export function questionEffects(
       recoveryAgent,
     );
   }
-  /** A reply is guidance for the agent. It never bypasses a check: that is decided on the item page. */
+  /* Security: A reply is guidance for the agent. It never bypasses a check: that is decided on
+   * the item page.
+   */
   function* closeoutHelp(q: Q, question: StoredQuestion): Steps<void> {
     const recovery = (yield* listCloseoutRecoveriesSteps(q, question.itemId)).find(
       (entry) => entry.questionId === question.id,
@@ -314,7 +315,6 @@ export function questionEffects(
     }
     const foreign = question.reason === FOREIGN_COMMITS_REASON;
     const answer = (question.answer ?? "").trim().toLowerCase();
-    // Keep verifies again, accepting the listed commits; Reset stops; a typed reply goes to the agent.
     if (foreign && answer === RESET_FOREIGN_COMMITS.toLowerCase()) {
       yield* consumeTurn(q, question);
       const item = yield* getWorkItemSteps(q, question.itemId);
@@ -351,11 +351,6 @@ export function questionEffects(
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     yield* mergeAcceptedWorkSteps(q, question.itemId, { now: input.now });
   }
-  /**
-   * Merge sends the accepted head to the merge queue without another turn. Continue, or a typed
-   * reply, resumes the agent, or a stopped Closeout run, with a fresh budget. Stop ends the task;
-   * the work stays.
-   */
   function* timeLimit(q: Q, question: StoredQuestion): Steps<void> {
     if ((question.answer ?? "").trim().toLowerCase() === TIME_LIMIT_MERGE.toLowerCase()) {
       yield* consumeTurn(q, question);
@@ -381,7 +376,6 @@ export function questionEffects(
               : yield* agentTurnStageSteps(q, question.itemId),
         now: input.now,
       });
-      // A review or comment restart the time limit cut off reaches the agent with the answer.
       const held = yield* heldHandoffsSteps(q, question.itemId);
       if (plain && held.length === 0 && question.reason === TIME_LIMIT_VERIFYING_REASON)
         yield* verifyAgainSteps(q, question, { now: input.now });
@@ -400,11 +394,6 @@ export function questionEffects(
       { stoppedByAnswer: true },
     );
   }
-  /**
-   * A Linear answer to a review question asked before the link ask. It never
-   * approves: it restarts the item with the feedback, or asks whether to keep
-   * going after the round limit. Screens are approved only on the item page.
-   */
   function* visualReview(q: Q, question: StoredQuestion): Steps<void> {
     const review = yield* getVisualReviewSteps(q, question.id);
     if (review === null) return;
@@ -420,12 +409,6 @@ export function questionEffects(
       now: input.now,
     });
   }
-  /**
-   * Create completes the plan task and queues the filing, keyed on this
-   * question so a redelivered answer files nothing twice. Discard completes it
-   * with one response. A bare Edit asks what to change; any other reply is the
-   * next planning turn.
-   */
   function* planApproval(q: Q, question: StoredQuestion): Steps<void> {
     const proposal = yield* getPlanProposalSteps(q, question.id);
     const item = yield* getWorkItemSteps(q, question.itemId);
@@ -639,7 +622,6 @@ export function questionEffects(
     repository: resume,
     "ci-help": mergeHelp,
     "closeout-help": closeoutHelp,
-    // The workspace push outage question asks a person to look at GitHub; the item goes on.
     "push-outage": consumeTurn,
     "policy-outage": consumeTurn,
   };

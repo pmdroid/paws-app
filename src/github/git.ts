@@ -66,9 +66,8 @@ export function gitEnv(token?: string, base: NodeJS.ProcessEnv = process.env): N
   return env;
 }
 
-/**
- * Run git with a one-shot credential helper. The token stays in the child
- * environment. It is not written into the helper file or git config.
+/* Security: Run git with a one-shot credential helper. The token stays in the child environment.
+ * It is not written into the helper file or git config.
  */
 export async function withCredential<T>(
   token: string,

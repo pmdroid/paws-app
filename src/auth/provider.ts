@@ -3,19 +3,13 @@ import { createAppTokenProvider, createFetchGitHubClient } from "../github";
 import type { GitHubClient, TokenPurpose } from "../github";
 import { gitHubAppBot } from "./github-app";
 
-/** The only GitHub credential Paws uses. */
 export type GitHubAuthSource = "app";
 
 export type GitHubFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** Shown when GitHub App credentials are missing. Names the setup document. */
 export const MISSING_GITHUB_APP_MESSAGE =
   "GitHub App credentials are missing. Set GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY_PATH, or connect the App in Settings > Integrations. See docs/github-app.md.";
 
-/**
- * GitHub App installation token provider. `token()` mints an installation token,
- * `user()` and `botIdentity()` read the App bot account.
- */
 export type GitHubTokenProvider = {
   token(purpose?: TokenPurpose): Promise<string>;
   user(): Promise<{ login: string; id: number }>;
@@ -24,7 +18,6 @@ export type GitHubTokenProvider = {
 };
 
 export type GitHubTokenProviderConfig = {
-  /** Resolved `github.auth`. Only `app` exists. */
   auth?: GitHubAuthSource | null;
   repo?: string | null;
   access?: "read" | "write";

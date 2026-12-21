@@ -31,7 +31,6 @@ for (const [type, source] of [
       const command = { type, source, itemId: item.id, requestedAt: 5 };
       expect((await applyLinearCommand(db, command, 5)).applied).toBe(true);
       expect(await statusRows(db)).toEqual([]);
-      // Deliver everything the stop queued, as the outbox worker does.
       const tracker = createFakeTracker();
       for (let round = 0; round < 10; round += 1)
         for (const head of await claimOutboxHeads(db, { now: 10 + round })) {

@@ -358,7 +358,6 @@ export function* retroGenerationSteps(q: Q, retroId: string) {
     : ({ ...row, diagnostic: row.diagnostic as RetroGenerationDiagnostic } as RetroGenerationRow);
 }
 
-/** Why the dispatch for one attempt of a retro was released, or null when it was not. */
 export function* retroDispatchReleaseReasonSteps(q: Q, retroId: string, attempt: number) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -370,7 +369,6 @@ export function* retroDispatchReleaseReasonSteps(q: Q, retroId: string, attempt:
   return row?.reason ?? null;
 }
 
-/** The dispatch of a retro's latest attempt, finished or not. */
 export function* latestRetroDispatchSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -384,7 +382,6 @@ export function* latestRetroDispatchSteps(q: Q, retroId: string) {
   return row === undefined ? null : fromRow(q, row);
 }
 
-/** The latest dispatch before `attempt` that recorded a result. */
 export function* previousRetroResultDispatchSteps(q: Q, retroId: string, attempt: number) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -404,7 +401,6 @@ export function* previousRetroResultDispatchSteps(q: Q, retroId: string, attempt
   return row === undefined ? null : fromRow(q, row);
 }
 
-/** Whether any dispatch of the retro is still unreleased or unsettled. */
 export function* retroHasUnfinishedDispatchSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -417,10 +413,6 @@ export function* retroHasUnfinishedDispatchSteps(q: Q, retroId: string) {
   return row !== undefined;
 }
 
-/**
- * Retros the dispatcher advances, oldest first: those still to generate, unless their generation
- * failed for good, and those with a dispatch still to release or settle.
- */
 export function* retrosToAdvanceSteps(q: Q) {
   const { retro, retroGeneration: generation, retroDispatch } = q.t;
   const rows = yield* q.all(

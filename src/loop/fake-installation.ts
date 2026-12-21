@@ -1,10 +1,6 @@
 import { syncSteps, type Steps, type WorkItemRecord } from "../db";
 import type { GitHubDenial, GitHubIntegration } from "./github-integration";
 
-/**
- * A workspace GitHub App installation for tests. `installed` and `permitted` answer the checks;
- * a `GitHubDenial` in `permitted` denies with that reason. Every check is recorded in `checks`.
- */
 export class FakeGitHubIntegration implements GitHubIntegration {
   installed = true;
   permitted: boolean | GitHubDenial = true;

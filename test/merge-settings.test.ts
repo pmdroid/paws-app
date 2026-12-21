@@ -91,7 +91,6 @@ packages = ["apps/*", "packages/*"]
     expect(mergeLaneKey(item("C", null, "ann"))).toBe("C");
     expect(mergeLaneKey(item("D", PAWS, null))).toBe(`${PAWS}:`);
 
-    // The retired lane, no-project and comment wait keys still load, are ignored, and are not written back.
     const config = parseConfigToml(
       `[merge]\nlanes = ["person"]\nlane = "label"\nno_project = "lane"\ncomment_quiet_seconds = 120\ncomment_max_wait_seconds = 600\nreview_wait_max_seconds = 1200\n`,
     );
@@ -162,7 +161,6 @@ describe("Merging settings API", () => {
       const again = { default: read.default };
       expect((await handleMergeSettingsRequest(request("PUT", again), options))?.status).toBe(200);
     }
-    // A fresh page shows the default and saves it unchanged.
     const { options } = fixture();
     const view = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
       default: unknown;
@@ -286,7 +284,6 @@ describe("Merging settings API", () => {
     ]);
     expect(text).not.toContain("ci_fix_attempts");
 
-    // Saving the same settings again is not a change.
     await handleMergeSettingsRequest(request("PUT", body), options);
     expect(audits).toHaveLength(1);
   });

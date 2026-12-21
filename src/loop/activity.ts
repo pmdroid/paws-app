@@ -3,9 +3,8 @@ import type { AcpEvent, AcpEventOrigin } from "../acp";
 import type { ActionDetails, ActivityKind, ProgressUpdate, SessionPlanStep } from "../linear";
 import { scrubText } from "../closeout-spec";
 
-/**
- * Keepalive cadence. Linear marks an agent session stale after 30 minutes
- * without an activity, so this stays under that window with room for delivery lag.
+/* Invariant: Keepalive cadence. Linear marks an agent session stale after 30 minutes without an
+ * activity, so this stays under that window with room for delivery lag.
  */
 export const KEEPALIVE_MS = 25 * 60 * 1000;
 
@@ -14,7 +13,6 @@ export const LINEAR_STALE_MS = 30 * 60 * 1000;
 const ACTIVITY_PART_LENGTH = 3_500;
 type AcpActivity = Omit<ProgressUpdate, "sessionId">;
 
-/** The runner event an activity came from, and which part of it when the body is split. */
 export type ActivityOrigin = AcpEventOrigin & { part: number };
 
 export function activityFromAcpEvent(event: AcpEvent): AcpActivity | null {

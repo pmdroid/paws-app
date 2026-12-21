@@ -5,7 +5,6 @@ import { hostOperationOwner } from "../host-operation";
 
 let tempRoot: string | null = null;
 
-/** Where credentialed Git creates its per-call directories; `null` uses the system temp directory. */
 export function useGitTempDirectory(root: string | null): void {
   tempRoot = root;
 }

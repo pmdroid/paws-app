@@ -33,7 +33,6 @@ function claim(key: string) {
   return { key, finding, itemId: null, by: "someone", now: 10 };
 }
 
-/** A daily finding `id` whose improvement carries `sourceKey`, in review state `reviewState`. */
 function seedSourcedFinding(db: Db, id: number, sourceKey: string, reviewState: string) {
   return seed(
     db,

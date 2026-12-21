@@ -77,7 +77,6 @@ test("a burst of 20 sessions while every runner slot is busy and Linear rate-lim
       subIssues: [],
     })),
   );
-  // Linear answers 50 requests, then rate-limits for a minute.
   let requests = 0;
   let limitedUntil = 0;
   let rateLimited = 0;
@@ -226,7 +225,6 @@ test("a session that keeps failing retries on its own schedule while later sessi
     for (let n = 2; n < 8; n++) {
       const due = (await failing()).nextAttemptAt!;
       waits.push(due - clock);
-      // Not due yet: a wake admits the newer session and leaves the failing one alone.
       clock = due - 1;
       await store.commit(created(n));
       queue.wake();

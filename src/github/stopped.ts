@@ -5,13 +5,8 @@ import { readPullComments } from "./pull-comments";
 import { commentOnPullRequest } from "./review-replies";
 import type { GitHubClient } from "./types";
 
-/** Marks the comment Paws posts when it closes a stopped pull request, once per pull request. */
 const closedMarker = (pullNumber: number): string => `<!-- paws:closed:${pullNumber} -->`;
 
-/**
- * Close the open Paws pull request on `branch`. With a `comment`, post it first, unless an
- * earlier attempt of the same close already did. Returns false when no pull request is open.
- */
 export async function closeStoppedPull(input: {
   client: GitHubClient;
   owner: string;

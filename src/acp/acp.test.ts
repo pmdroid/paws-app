@@ -1626,14 +1626,12 @@ test("follow-up interrupts initialization without waiting for an agent response"
     command: process.execPath,
     args: fakeAgentArgs(files),
     env: agentEnv(),
-    // The agent exits on SIGTERM; the grace only matters when that is slow.
     cancelGraceMs: 1_000,
     signal: controller.signal,
     onEvent: (event) => {
       events.push(event);
     },
   });
-  // Wait for the agent to receive initialize; the test timeout bounds a loaded machine.
   while (
     !(await readResult(files.resultPath).catch(() => undefined))?.methods.includes("initialize")
   )
@@ -1828,7 +1826,6 @@ test("cancel still stops a grok session", async () => {
     cancelGraceMs: 1_000,
     signal: controller.signal,
     checkpoint: false,
-    // Cancel once the session exists, not after a fixed delay that parallel load can outrun.
     onEvent: (event) => {
       if (event.type === "session_started") controller.abort();
     },

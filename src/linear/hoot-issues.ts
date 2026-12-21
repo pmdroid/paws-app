@@ -183,7 +183,7 @@ export function createHootLinearUser(options: {
       actual !== GRANT_SCOPE.split(",").toSorted().join(",")
     )
       throw new HootLinearReconnect();
-    // End the local lifetime slightly before the provider's announced expiry.
+    // Invariant: End the local lifetime slightly before the provider's announced expiry.
     return {
       accessToken: access_token,
       refreshToken: refresh_token ?? null,
@@ -263,7 +263,6 @@ export function createHootLinearUser(options: {
           description: write.description,
           teamId: scope.teamId,
           projectId: scope.projectId,
-          // Linear tracks the accountable human independently from the agent delegate.
           assigneeId: actor.linearUserId,
           delegateId: appId,
         };
@@ -272,7 +271,7 @@ export function createHootLinearUser(options: {
           row = payload?.success === true ? (child(payload, "issue") ?? undefined) : undefined;
         } catch (error) {
           if (error instanceof HootLinearReconnect) throw error;
-          // A concurrent retry or lost provider response may have created this ID.
+          // Invariant: A concurrent retry or lost provider response may have created this ID.
           row = await read();
           if (!row) throw error;
         }

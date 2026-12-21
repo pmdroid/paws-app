@@ -69,7 +69,6 @@ export function* repositoryCommandRowSteps(q: Q, id: string): Steps<RepositoryCo
   return (row as RepositoryCommandRow | undefined) ?? null;
 }
 
-/** Expires every open command whose deadline has passed and returns their ids. */
 export function* expireDueRepositoryCommandsSteps(q: Q, at: number): Steps<string[]> {
   const command = q.t.runnerRepositoryCommand;
   const rows = yield* q.all(
@@ -82,7 +81,6 @@ export function* expireDueRepositoryCommandsSteps(q: Q, at: number): Steps<strin
   return rows.map((row) => row.id);
 }
 
-/** At a command's deadline: an open command expires, and any command loses its grant. */
 export function* expireRepositoryCommandSteps(q: Q, id: string): Steps<string | null> {
   const command = q.t.runnerRepositoryCommand;
   const row = yield* q.one(
@@ -98,7 +96,6 @@ export function* expireRepositoryCommandSteps(q: Q, id: string): Steps<string | 
   return row?.state ?? null;
 }
 
-/** Expires the command if it is still open, and says whether it was. */
 export function* cancelOpenRepositoryCommandSteps(q: Q, id: string): Steps<boolean> {
   const command = q.t.runnerRepositoryCommand;
   const rows = yield* q.all(
@@ -174,7 +171,6 @@ export function* completeRepositoryCommandSteps(q: Q, id: string, result: string
   );
 }
 
-/** Whether the command belongs to this runner and has left the pending state. */
 export function* repositoryCommandReachedRunnerSteps(
   q: Q,
   id: string,

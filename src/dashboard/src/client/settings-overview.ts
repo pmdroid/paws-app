@@ -58,7 +58,6 @@ function section(id: string, title: string, hint: string, rows: string[]): strin
   return `<section aria-labelledby="overview-${id}"><h2 class="ds-settings-section" id="overview-${id}">${title}</h2><p class="ds-hint settings-overview-hint">${hint}</p>${rows.join("")}</section>`;
 }
 
-/** Workspace destinations an admin may open. A member gets nothing: the page is admin-only. */
 export function renderOverview(summaries: Summaries): string {
   if (!settingsAreEditable()) return "";
   const workspace = openableSettingsPages().filter(

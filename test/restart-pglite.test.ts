@@ -9,7 +9,6 @@ import {
 } from "../src/db";
 import { describePglite, insertWorkItem, json, seed } from "./pglite-fixtures";
 
-/** SQLite's job trigger sets a new row's activation to its id, so seeds follow insertion order. */
 type JobRow = {
   queue?: string;
   key: string;
@@ -124,7 +123,6 @@ describePglite((open) => {
         limit: 3,
       });
       await seed(db, (q) => q.orm.update(q.t.job).set({ status: "done" }));
-      // Done, and no turn since: nothing to recover.
       expect(await db.run((q) => pendingRestartHandoffSteps(q, "item"))).toEqual({});
       await events(
         db,

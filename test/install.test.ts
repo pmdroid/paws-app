@@ -444,7 +444,6 @@ test("installer asks a non-root caller to rerun with --runner for a runner", asy
   });
 });
 
-// A host with dnf and without apt-get: PATH holds only the tools the installer runs, plus fakes.
 function dnfHost(directory: string, aptLog: string) {
   const bin = join(directory, "dnf-bin");
   mkdirSync(bin);

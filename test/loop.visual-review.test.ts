@@ -69,7 +69,6 @@ import { seedRunnerLease } from "./runner-lease-seed";
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const ASSET = "https://uploads.linear.app/workspace/evidence";
-/** The one reminder the shared link ask posts after 24 hours. */
 const REMINDED = "**Still waiting for your decision on";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
@@ -162,7 +161,6 @@ test("a Paws without an https dashboard link leaves the check unapproved and ask
   const f = await pausedForReview({ publicUrl: "http://127.0.0.1:8787" });
   try {
     await f.until(() => f.notes(VISUAL_REVIEW_NEEDS_LINK) === 1);
-    // Nothing in Linear can approve the screens: Closeout stays blocked on the check.
     expect(await listVisualReviews(f.db, (await listWorkItems(f.db))[0]!.id)).toEqual([]);
     expect(f.tracker.questions.every((question) => !question.options?.length)).toBe(true);
     expect(f.tracker.questions.map((question) => question.body.split("\n")[0])).toEqual([
@@ -270,7 +268,6 @@ test("Approve on the page records the approval, passes the check and opens the p
     );
     expect(body).toContain(`![shot-1.png](<${ASSET}>)`);
     expect(body).toContain(`![shot-2.png](<${ASSET}>)`);
-    // Approve completes the evaluation of the reviewed head: no agent turn.
     expect(f.prompts).toHaveLength(1);
     expect(f.tracker.questions).toHaveLength(1);
     expect((await getWorkItem(f.db, item.id))?.state).not.toBe("awaiting_input");
@@ -624,7 +621,6 @@ const NARROW: Rect[] = [
   { x: 10, y: 100, width: 120, height: 160, rgb: 0xff7a3d },
 ];
 
-/** Publishes PNG screens under their display names at turn `n`. */
 function publishScreens(worktree: string, n: number, screens: Record<string, Buffer>): Step[] {
   return Object.entries(screens).map(([displayName, png], index) => {
     const file = `screen-${n}-${index}.png`;
@@ -633,11 +629,6 @@ function publishScreens(worktree: string, n: number, screens: Record<string, Buf
   });
 }
 
-/**
- * Turn 1 publishes the first screens and waits for Accept. A follow-up starts
- * turn 2, which changes web/settings.html, so the review goes stale, and
- * turn 3 publishes `again`.
- */
 async function republishedAfterAcceptance(again: Record<string, Buffer>) {
   const f = await pausedForReview({
     paths: ["web/**"],
@@ -726,12 +717,10 @@ test("republished screenshots with identical bytes pass visual-proof with no que
 
 test("a screen within tolerance carries over, and a visibly changed one is asked", async () => {
   const { f, first } = await republishedAfterAcceptance({
-    // A clock in the corner moved: 80 of 120,000 pixels.
     "Settings desktop": screenshotPng(400, 300, [
       ...DESKTOP,
       { x: 350, y: 280, width: 10, height: 8, rgb: 0x333333 },
     ]),
-    // The button moved.
     "Settings 390": screenshotPng(200, 300, [
       NARROW[0]!,
       { x: 60, y: 100, width: 120, height: 160, rgb: 0xff7a3d },
@@ -789,7 +778,6 @@ test("a screen with a new name is always asked", async () => {
   }
 }, 180_000);
 
-/** Commands and the independent review passed on `head`; only the human check is open. */
 function pendingHuman(head: string): CloseoutVerdict {
   const items = [
     { id: "test", kind: "command", state: "passed" as const, message: "" },
@@ -827,7 +815,6 @@ function pendingHuman(head: string): CloseoutVerdict {
 
 const ACCEPTED: CloseoutVerdict = { decision: "accepted", exhausted: false, summary: "accepted" };
 
-/** A gate that holds its run open: the commands and the review are still running. */
 function heldGate() {
   const gate = createFakeCloseoutGate();
   let release!: () => void;
@@ -843,7 +830,6 @@ test("the visual review waits beside the commands and the independent review of 
   try {
     await f.until(() => f.tracker.questions.length === 1 && gate.runs.length === 1);
     const item = (await listWorkItems(f.db))[0]!;
-    // Both are in flight: the question is open while Closeout runs on the same head.
     expect(item.state).toBe("verifying");
     const open = (await findOpenQuestion(f.db, "ses_1"))!;
     expect(open.kind).toBe("link");
@@ -857,12 +843,10 @@ test("the visual review waits beside the commands and the independent review of 
     expect((await findOpenQuestion(f.db, "ses_1"))?.id).toBe(open.id);
     expect(await runnerHasCapacity(f.db, f.runnerId, Date.now())).toBe(true);
 
-    // The gate reads approvals: once the person accepts, later runs pass the check.
     gate.decided = ACCEPTED;
     gate.next = ACCEPTED;
     expect(await f.approve()).toBe("answered");
     await f.driveUntil(() => gate.decisions.length > 0);
-    // Accept completed the evaluation from the finished checks: no second run, no agent turn.
     expect(gate.runs).toHaveLength(1);
     expect(gate.decisions.map((entry) => entry.headSha)).toEqual([gate.runs[0]!.headSha]);
     await f.driveUntil(() => f.github.opened.length > 0);
@@ -888,7 +872,6 @@ test("Accept while the commands still run passes the check, and the evaluation c
     release();
     await f.turn;
     await f.driveUntil(() => gate.decisions.length > 0);
-    // The gate reads approvals: later runs, such as the merge lane's, pass the check.
     gate.next = ACCEPTED;
     expect(gate.runs).toHaveLength(1);
     expect(gate.decisions).toHaveLength(1);
@@ -925,11 +908,9 @@ test("Request changes while the commands still run restarts the item for review"
     ).toEqual([{ reason: "review" }]);
     release();
     await f.turn;
-    // The accepted verdict of the replaced head does not reach the merge queue.
     expect((await getWorkItem(f.db, item.id))?.state).not.toBe("merge_queue");
     expect(f.github.opened).toHaveLength(0);
     gate.next = pendingHuman("");
-    // The runner settles the stopped work, and the scheduler places the restarted item.
     await releaseRunCapacity(f.db, (await getWorkItem(f.db, item.id))!.currentRunId!, Date.now());
     await f.orchestrator.reconcileExecution();
     await f.driveUntil(() => f.prompts.length === 2);
@@ -939,7 +920,6 @@ test("Request changes while the commands still run restarts the item for review"
   }
 }, 120_000);
 
-/** Moves main forward and rebases the task's worktree onto it, as the merge lane does. */
 async function rebaseOntoNewMain(f: { bare: string; root: string }, worktree: string) {
   const other = path.join(f.root, `main-${Date.now()}`);
   await exec("git", ["clone", f.bare, other]);
@@ -964,7 +944,6 @@ async function headOf(worktree: string): Promise<string> {
   return (await exec("git", ["-C", worktree, "rev-parse", "HEAD"])).stdout.trim();
 }
 
-/** The item verifies its current head again, as after a rebase in the lane. */
 async function reverifyNow(db: Db, itemId: string, key: string): Promise<void> {
   await applyWorkItemEvent(db, itemId, "answer_received");
   await applyWorkItemEvent(db, itemId, "turn_ended");
@@ -1004,7 +983,6 @@ test("a rebase that keeps the patch-id keeps the pending visual review open for 
     expect((await findOpenQuestion(f.db, "ses_1"))?.id).toBe(open.id);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
 
-    // The gate reads approvals: once the person accepts, later runs pass the check.
     gate.decided = ACCEPTED;
     gate.next = ACCEPTED;
     expect(await f.approve()).toBe("answered");
@@ -1033,7 +1011,6 @@ test("a rebase that keeps the patch-id carries an accepted visual review to the 
   });
   try {
     const item = (await listWorkItems(f.db))[0]!;
-    // Accepted while Closeout still ran on the reviewed head; the head then moves.
     const open = (await findOpenQuestion(f.db, "ses_1"))!;
     await applyWorkItemEvent(f.db, item.id, "answer_received");
     await applyWorkItemEvent(f.db, item.id, "turn_ended");
@@ -1049,7 +1026,6 @@ test("a rebase that keeps the patch-id carries an accepted visual review to the 
       now: Date.now(),
     });
     await f.driveUntil(() => gate.decisions.length > 0);
-    // The gate reads approvals: later runs, such as the merge lane's, pass the check.
     gate.next = ACCEPTED;
     await f.driveUntil(() => f.github.opened.length > 0);
 
@@ -1103,7 +1079,6 @@ async function coverOnlyFirstShot(db: Db, itemId: string, questionId: string): P
   );
 }
 
-/** shot-1.png carries its acceptance over; only shot-2.png is asked. */
 function expectReviewOfSecondShot(question: { body: string; options?: readonly unknown[] }): void {
   expect(question.options).toContain("Request changes");
   expect(question.body).toContain(
@@ -1115,9 +1090,7 @@ async function pausedForReview(
   options: {
     paths?: string[];
     implement?: (worktree: string, n: number, prompt: string) => Step[];
-    /** The Closeout fake in place of the real gate. A held run returns before the turn ends. */
     gate?: FakeCloseoutGate;
-    /** The dashboard link the link ask points at. A localhost Paws cannot ask. */
     publicUrl?: string;
   } = {},
 ) {
@@ -1312,7 +1285,6 @@ async function pausedForReview(
     reminders() {
       return tracker.questions.filter((question) => question.body.startsWith(REMINDED)).length;
     },
-    /** The signed-in Paws account of Linear user `by`, for the Audit history row. */
     async actor(by: string) {
       const [existing] = await db.run((q) =>
         q.all(
@@ -1336,7 +1308,6 @@ async function pausedForReview(
       const workspaceId = workspace!.id;
       return { workspaceId, userId, name: by };
     },
-    /** Approve on the item page: the only way a person approves the screens. */
     async approve(by = "delegator-1", chosen?: string) {
       const questionId = chosen ?? (await findOpenQuestion(db, "ses_1"))?.id;
       if (questionId === undefined) throw new Error("No visual review is waiting");
@@ -1419,7 +1390,6 @@ function created(): AcceptedLinearEvent {
   };
 }
 
-/** A follow-up in the session after Accept: the work goes back to the agent. */
 function followUp(): AcceptedLinearEvent {
   return prompted("Also tighten the copy", "delegator-1", "activity:follow-up");
 }

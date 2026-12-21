@@ -8,14 +8,11 @@ import type { LinearMemberIdentity } from "../linear";
 
 export const isWorkspaceAdmin = (role: string): boolean => role === "admin";
 
-/** The whole answer to a Linear guest, at sign-in and on a delegation. */
 export const LINEAR_GUEST_REFUSAL = "Linear guests can't use Paws.";
 
 export type ActionActor = {
   id: string;
-  /** Omitted for callers that already verified the Linear event at the boundary. */
   identity?: LinearMemberIdentity;
-  /** null means a verified Linear member has never signed in to Paws. */
   member?: Pick<WorkspaceMember, "active" | "role" | "teamIds" | "revokedAt"> | null;
   teamId?: string;
 };
@@ -28,7 +25,6 @@ export type ActorEligibility =
   | { allowed: true }
   | { allowed: false; reason: string; signIn?: true; response?: true };
 
-/** Authorization policy only. Callers retain installation checks and race rechecks. */
 export function canAct(actor: ActionActor, action: ActorAction): ActorEligibility {
   if (!actor.id.trim() || actor.id === "unknown" || actor.id === "linear")
     return { allowed: false, reason: "Paws could not tell who is acting in this session." };

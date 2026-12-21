@@ -76,7 +76,6 @@ async function runtimesFor(
     pawsRoot: fixture.pawsRoot,
     tracker: createFakeTracker(),
     repositories: [fixture.repository],
-    // Reading .agents/paws.yaml refreshes the mirror; these tests pin the mirror as it was.
     readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),
     ...(options.remote
       ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }

@@ -52,7 +52,6 @@ async function seed() {
     teamId: "team",
     observedAtMs: now,
   });
-  // Reporting sessions are often already stopped when the daily job runs.
   await exec(db, sql`UPDATE linear_session SET stopped_at=${now - 1000}`);
   await exec(
     db,
@@ -365,7 +364,6 @@ test("one-runner foreground placement preempts grouping and fences its old lease
     expect((await f.helpers.current(maintenance.command.id)).command.purpose).toBe(
       "finding_groups",
     );
-    // Invalid dispatch must not fence maintenance either.
     await expect(
       f.helpers.dispatch({
         runnerId: "runner",
@@ -378,7 +376,7 @@ test("one-runner foreground placement preempts grouping and fences its old lease
     expect((await f.helpers.current(maintenance.command.id)).command.purpose).toBe(
       "finding_groups",
     );
-    // A failure after fencing must roll back the fence and usage changes as well.
+    // Invariant: A failure after fencing must roll back the fence and usage changes as well.
     await exec(
       f.db,
       sql`CREATE FUNCTION refuse_helper() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'Admission failed'; END $$ LANGUAGE plpgsql`,

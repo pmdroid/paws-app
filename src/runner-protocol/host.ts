@@ -9,7 +9,6 @@ export const RunnerReleaseVersionSchema = z
   .max(32)
   .regex(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/);
 const releaseVersion = RunnerReleaseVersionSchema;
-/** mise uses calendar versions such as `2026.10.18`. */
 const miseVersion = z
   .string()
   .max(32)
@@ -20,21 +19,20 @@ const osField = z
   .max(64)
   .regex(/^[A-Za-z0-9._~+-]+$/);
 
-/** A process running as the runner user outside the runner's own process tree. */
 export const RunnerStrayProcessSchema = z.object({
   pid: z
     .number()
     .int()
     .min(2)
     .max(2 ** 31),
-  /** The kernel's short process name, never the command line, which can hold secrets. */
+  // Security: The kernel's short process name, never the command line, which can hold secrets.
   name: z
     .string()
     .min(1)
     .max(64)
     .regex(/^[\x20-\x7e]+$/),
   ageSeconds: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  /** Percent of one core, so a busy multithreaded process can pass 100. */
+  // Why: Percent of one core, so a busy multithreaded process can pass 100.
   cpuPercent: z.number().min(0).max(409_600),
 });
 
@@ -43,10 +41,11 @@ export type RunnerStrayProcess = z.infer<typeof RunnerStrayProcessSchema>;
 export const RUNNER_AGENT_USERS = ["runner", "paws-agent"] as const;
 export type RunnerAgentUser = (typeof RUNNER_AGENT_USERS)[number];
 
-/** Host sample a runner sends with its heartbeat. The runner leaves out each field it cannot read. */
+/* Security: Host sample a runner sends with its heartbeat. The runner leaves out each field it
+ * cannot read.
+ */
 export const RunnerHostStatusSchema = z.object({
   cpuPercent: z.number().min(0).max(100).optional(),
-  /** Online CPUs, so load can be read against the core count. */
   cpuCount: z.number().int().min(1).max(4096).optional(),
   memoryTotalBytes: bytes.optional(),
   memoryAvailableBytes: bytes.optional(),
@@ -58,7 +57,6 @@ export const RunnerHostStatusSchema = z.object({
   osId: osField.optional(),
   osVersion: osField.optional(),
   runnerVersion: releaseVersion.optional(),
-  /** Version of the mise binary shipped next to the runner. */
   miseVersion: miseVersion.optional(),
   strayProcesses: z.array(RunnerStrayProcessSchema).max(20).optional(),
   agentUser: z.enum(RUNNER_AGENT_USERS).optional(),
@@ -99,7 +97,6 @@ export function filesystemAlmostFull(filesystem: RunnerFilesystem): string | nul
   return null;
 }
 
-/** The version from `mise --version` output such as `2026.10.18 linux-x64 (2026-10-23)`. */
 export function miseVersionFromOutput(output: string): string | null {
   const parsed = miseVersion.safeParse(output.trim().split(/\s+/, 1)[0]);
   return parsed.success ? parsed.data : null;
@@ -112,7 +109,6 @@ export function pendingUpgradeVersion(running: string, manifest: unknown): strin
   return runnerReleaseAtLeast(running, packaged) ? null : parsed.data;
 }
 
-/** Release version from an installed path such as `/opt/paws-runner/releases/1.2.3/bin/bun`. */
 export function releaseVersionFromPath(path: string): string | null {
   const match = /\/releases\/([^/]+)\//.exec(path.endsWith("/") ? path : `${path}/`);
   const parsed = releaseVersion.safeParse(match?.[1]);

@@ -115,10 +115,8 @@ test("a head whose push keeps failing starts from the PR branch head and names t
   );
   expect(result.thoughts, result.detail).toHaveLength(1);
   expect(result.thoughts[0], result.detail).toContain(result.localHead.slice(0, 8));
-  // The item keeps going: its checkpoint now names the commit GitHub holds.
   expect(result.state, result.detail).not.toBe("cancelled");
   expect(result.wipCommit, result.detail).toBe(result.prHead);
-  // The dispatched command carried the handoff, so the checkpoint no longer holds it.
   expect(result.pendingAfter, result.detail).toBeUndefined();
 });
 
@@ -163,7 +161,6 @@ test("a fallback whose dispatch fails still hands the lost commits to the next a
     failFirstDispatch: true,
   });
   const note = `Your commits after ${result.prHead.slice(0, 8)} didn't reach GitHub: Lost two; Lost one. Redo them.`;
-  // The first attempt saved the handoff before it failed; the retry finds HEAD already on GitHub.
   expect(result.pendingBetween, result.detail).toBe(note);
   expect(result.error, result.detail).toBeUndefined();
   expect(result.baseSha, result.detail).toBe(result.prHead);
@@ -236,7 +233,6 @@ test("the fallback and its handoff are saved before the candidate ref moves", as
       baseSha: base,
       async persistFallback(fallback) {
         saved.push(fallback);
-        // Paws stops here, after the save and before the reset.
         throw new Error("Paws stopped");
       },
       signal: new AbortController().signal,
@@ -504,9 +500,7 @@ async function startScenario(input: {
   fetch?: "fails";
   defaultBranch?: string;
   prBranch?: false;
-  /** The first attempt fails after the fallback, before any runner gets the command. */
   failFirstDispatch?: true;
-  /** Paws saved the fallback and stopped before it moved the candidate ref. */
   stoppedBeforeReset?: true;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: typeof ROUTE;
@@ -528,7 +522,6 @@ async function startScenario(input: {
   const root = mkdtempSync(join(tmpdir(), "paws-start-commit-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
-  // The item's commits are made in a scratch checkout; Paws holds them in the bare mirror only.
   const worktree = join(root, "worktree");
   const mirror = join(root, "repos", "acme", "fixture.git");
   const env = {
@@ -566,7 +559,6 @@ async function startScenario(input: {
   if (input.prBranch !== false)
     await git(["-C", worktree, "push", origin, `HEAD:refs/heads/${BRANCH}`]);
   const prHead = await git(["-C", worktree, "rev-parse", "HEAD"]);
-  // Commits Paws fetched from the runner whose push to GitHub was refused.
   for (const message of input.local) await commit(worktree, message);
   const earlierWip = await git(["-C", worktree, "rev-parse", "HEAD~1"]);
   if (input.mergeMain) {
@@ -604,7 +596,6 @@ async function startScenario(input: {
     } else if (input.hiddenCheckpoint.stored?.lost === "missing")
       await git(["--git-dir", origin, "update-ref", "-d", `refs/paws/checkpoints/${BRANCH}`]);
     if (input.hiddenCheckpoint.stored?.branchAdvanced) {
-      // Someone fast-forwards the issue branch while the runner is gone, without the saved work.
       await git(["-C", other, "checkout", "--detach", prHead]);
       await commit(other, "Pushed while the runner was gone");
       await git(["-C", other, "push", origin, `HEAD:refs/heads/${BRANCH}`]);
@@ -627,7 +618,6 @@ async function startScenario(input: {
     replacedWip = await git(["-C", other, "rev-parse", "HEAD"]);
   }
 
-  // GitHub, served from the bare repository; a refused push fails like the 403s did.
   let pushes = 0;
   const networkGit = async (args: string[]) => {
     if (
@@ -757,7 +747,6 @@ async function startScenario(input: {
     remoteUrl: GITHUB_URL,
   });
   await exec(sql`UPDATE work_item SET owner_user_id=${userId} WHERE id=${item.id}`);
-  // Paws recorded the last fetched commit as the item's head.
   await saveCheckpoint(db, item.id, {
     phase: "running",
     baseSha: base,
@@ -870,7 +859,6 @@ async function startScenario(input: {
             cancelled,
             authRequired: false,
             agentExited: true,
-            // The runner starts from the assigned commit and finishes there.
             ...(cancelled ? {} : { candidateSha: command.repository.baseSha }),
             identity: { session: `session-${command.id}`, model: "fixture", provider: "fixture" },
           },

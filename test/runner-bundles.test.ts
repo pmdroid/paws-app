@@ -252,7 +252,7 @@ describe("run bundles", () => {
       reads += 1;
       most = Math.max(most, ++inFlight);
       if (reads > 900) await held;
-      if (++finished % 8 === 0) clock += 500; // Eight GETs of 500 ms in flight.
+      if (++finished % 8 === 0) clock += 500;
       inFlight -= 1;
       const binding = { runId: id, generation: 1, offset: Number(offset), sha256: "" };
       return sealRunFileChunk(key, binding, part);
@@ -283,7 +283,7 @@ describe("run bundles", () => {
     const first = b.finish(access, done);
     await waitFor(() => reads > 900);
     const retried = b.finish(access, done);
-    await waitFor(() => authorized === 4); // Two uploads, the finish and its retry.
+    await waitFor(() => authorized === 4);
     release();
     const receipt = await first;
     expect(await retried).toEqual(receipt);
@@ -337,7 +337,6 @@ describe("run bundles", () => {
     const b = bundles.createRunBundles({ db, work, objects, key, now });
     const finish = (sequence: number, candidateSha: string, bytes: Uint8Array) =>
       put(b, at(access, "checkpoint", sequence), bytes).then(async (first) => {
-        // put() seals with a fixed candidate; reseal this address with its own commit.
         await seed(db, (q) =>
           q.orm.update(q.t.runBundle).set({ candidateSha }).where(eq(q.t.runBundle.id, first.id)),
         );
@@ -409,7 +408,6 @@ describe("run bundles", () => {
     sh(root, `git init -q -b main ${name} && cd ${name} && git commit -q --allow-empty -m base`);
     const origin = join(root, name);
     const base = sh(origin, "git rev-parse main");
-    // The candidate sits on a newer main the receipt's base doesn't contain.
     sh(origin, `git commit -q --allow-empty -m newer && git switch -q -c '${branch}'`);
     const candidate = sh(
       origin,
@@ -486,7 +484,6 @@ describe("run bundles", () => {
     expect(s.reads()).toBe(0);
 
     const hidden = "refs/paws/checkpoints/paws/item";
-    // An attempt that lost ownership while it read the bundle never pushes.
     const lost = s.publish(hidden, null, undefined, async () => {
       throw new Error("Paws no longer owns this run");
     });
@@ -504,7 +501,6 @@ describe("run bundles", () => {
     const { request } = s.client;
     s.client.request = async (call) => {
       const read = await request(call);
-      // Another publisher creates the ref at an ancestor right after this one saw it absent.
       if (!created && call.path.endsWith("/checkpoints/lease")) {
         created = true;
         sh(s.remote, `git update-ref ${hidden} ${s.base}`);

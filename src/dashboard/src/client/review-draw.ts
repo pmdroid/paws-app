@@ -41,7 +41,6 @@ export function reviewShots(
   const review = data.items
     .flatMap((item) => item.visualReviews ?? [])
     .find((entry) => entry.questionId === questionId);
-  // Screens that carried an approval over were not asked about.
   const carried = new Set((review?.carried ?? []).map((entry) => entry.evidenceId));
   return (review?.evidenceIds ?? []).flatMap((id) => {
     if (carried.has(id)) return [];
@@ -50,10 +49,6 @@ export function reviewShots(
   });
 }
 
-/**
- * Sends the change request: the note, and each screenshot with marks on it
- * drawn into the image. Throws with the server's message.
- */
 export async function sendReviewChanges(
   questionId: string,
   shots: readonly ReviewShot[],
@@ -98,11 +93,6 @@ export function reviewDrawMarkup(
   return `<dialog class="review-draw" aria-labelledby="review-draw-heading"><div class="dialog-body review-draw-body"><div class="between"><h2 id="review-draw-heading">${options.collect ? "Draw on screenshots" : "Request changes"}</h2><button class="btn" type="button" data-draw-close>Close</button></div><p class="sub">Draw on the screenshots to mark what needs work. The agent gets each marked screenshot with your note.</p>${shots.length > 1 ? `<ul class="review-draw-shots">${list}</ul>` : ""}<div class="review-draw-stage"><img data-draw-image src="${esc(shots[start]?.src ?? "")}" alt="${esc(shots[start]?.name ?? "")}" /><canvas data-draw-canvas aria-label="Draw on the screenshot"></canvas></div><div class="row"><button class="btn sm" type="button" data-draw-undo>Undo</button><button class="btn sm" type="button" data-draw-clear>Clear</button></div>${footer}</div></dialog>`;
 }
 
-/**
- * The drawing dialog. By default it sends the change request itself; with
- * `collect` it only keeps the marks for the card's Request changes, and
- * `done` runs when it closes.
- */
 export function openReviewDraw(
   questionId: string,
   shots: readonly ReviewShot[],

@@ -277,7 +277,6 @@ export async function probePublicationStop(
       undefined,
       { keepPullRequest: true },
     );
-    // Only an explicit request closes a stopped pull request now.
     await enqueueJob(db, {
       queue: JOB_KIND.closeStoppedPull,
       payload: { itemId: "item" },

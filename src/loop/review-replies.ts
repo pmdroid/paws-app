@@ -27,7 +27,7 @@ import {
   type PullCommentFilter,
 } from "./pull-comments";
 
-/** Marks a comment Paws posted as a review reply, so it never comes back as a new comment. */
+// Why: Marks a comment Paws posted as a review reply, so it never comes back as a new comment.
 export const REVIEW_REPLY_MARKER = "<!-- paws-review-reply -->";
 
 function botName(login: string): string {
@@ -86,11 +86,6 @@ export async function withoutUntrustedComments(
 
 const EXCERPT_CHARS = 160;
 
-/**
- * The comments one restart hands to the agent that each need a reply: the threads that belong to
- * these reviews and comments, the review bodies, and the conversation comments. Numbered from 1 in
- * the order the reviewer wrote them.
- */
 export function replyTargets(input: {
   pullNumber: number;
   threads: readonly ReviewThread[];
@@ -137,7 +132,6 @@ export function replyTargets(input: {
       ),
     });
   }
-  // An inline comment whose thread the read did not return is answered on its own.
   for (const comment of comments)
     if (comment.source === "inline" && !answered.has(comment.commentId))
       targets.push({
@@ -173,7 +167,6 @@ export function replyTargets(input: {
   return targets.map((target, index) => ({ ...target, number: index + 1 }));
 }
 
-/** The reply list the handoff ends with. Empty without targets. */
 export function replyListSection(targets: readonly NewReviewReply[]): string {
   if (targets.length === 0) return "";
   return [
@@ -194,16 +187,8 @@ function entryLine(target: NewReviewReply): string {
   return `R${target.number}. ${target.target === "thread" ? "Thread" : target.target === "review" ? "Review" : "Comment"} by ${target.author ? `@${target.author}` : "someone"}: ${target.excerpt}`;
 }
 
-/** Send-backs for missing replies in one round before Paws asks the team instead. */
 export const REPLY_SEND_BACKS = 2;
 
-/**
- * Check a fix turn's `Review replies` against its reply list before Closeout runs. `complete`
- * stores the replies and goes on. With an entry missing or without text, the reported replies are
- * stored, and the item goes back to the same session with the missing entries (`sent_back`, no fix
- * round spent), or after {@link REPLY_SEND_BACKS} in the round the team is asked and the run ends
- * (`asked`). One transaction: the stored replies and the send-back or question commit together.
- */
 type ReplyCheck = {
   item: WorkItemRecord;
   runId: string;
@@ -217,7 +202,6 @@ export async function checkReviewReplies(
   input: ReplyCheck,
 ): Promise<"complete" | "sent_back" | "asked" | "stale"> {
   const { item } = input;
-  // Most turn ends have no reply list: skip the write transaction for them.
   if ((await store.run((q) => unreportedReviewRepliesSteps(q, item.id))).length === 0)
     return "complete";
   try {
@@ -230,7 +214,6 @@ export async function checkReviewReplies(
   }
 }
 
-/** Another writer moved the item on while the turn ended; nothing of this check is kept. */
 class StaleTurnEnd extends Error {}
 
 function* checkOpenRepliesSteps(
@@ -247,15 +230,15 @@ function* checkOpenRepliesSteps(
   const complete = missing.length === 0 || input.sessionId === null;
   yield* reportReviewRepliesSteps(q, item.id, reports, now, !complete);
   if (complete) return { outcome: "complete", armed: false };
-  // The round is the restart that handed off the open entries. A later handoff deletes the open
-  // entries of earlier ones, so they share it; the newest row decides should that ever change.
+  /* Why: The round is the restart that handed off the open entries. A later handoff deletes the
+   * open entries of earlier ones, so they share it; the newest row decides should that ever
+   * change.
+   */
   const round = open.reduce((a, b) => (b.id > a.id ? b : a)).restartKey;
   const prefix = `review-replies:${round}:`;
   const sent = yield* restartsSinceHumanTurnSteps(q, item.id, prefix);
   const list = missing.map(entryLine).join("\n");
   if (sent < REPLY_SEND_BACKS) {
-    // restart() ends the run; the next turn resumes the same session. Null: the merge lane owns
-    // the item, so roll back the stored replies too.
     const job = yield* restartSteps(q, item, {
       reason: "follow_up",
       body: `Your turn ended without a reply to every entry of the reply list. ${EACH_ENTRY} End your final message with a \`Review replies\` section that answers these entries, one line each, as \`R<n> fixed: …\` or \`R<n> not changed: …\`:\n\n${list}`,
@@ -277,7 +260,6 @@ function* checkOpenRepliesSteps(
   return { outcome: "asked", armed: false };
 }
 
-/** Record the reply targets of the restart with job key `restartKey`. Call inside its transaction. */
 export async function recordReplyTargets(
   store: Db,
   itemId: string,
@@ -291,7 +273,6 @@ export async function recordReplyTargets(
 const LINE =
   /^[\s>*_-]*\**R(\d{1,3})\**[.:)]?\s*\**(fixed|answered|not[\s_-]?changed|declined|won't fix|wont fix)\**\s*[:.–—-]\s*(.+)$/i;
 
-/** The `R<n> <outcome>: <reply>` lines of an agent's final message, by entry number. */
 export function parseReviewReplies(
   text: string,
 ): Map<number, { outcome: Exclude<ReviewReplyOutcome, "unreported">; reply: string }> {
@@ -305,7 +286,6 @@ export function parseReviewReplies(
     const word = match[2]!.toLowerCase();
     const outcome = word === "fixed" ? "fixed" : word === "answered" ? "answered" : "not_changed";
     const reply = match[3]!.trim();
-    // A reply of only markup (`R2 fixed: **`) is no reply; a letter, digit or emoji is.
     if (/[\p{L}\p{N}\p{So}]/u.test(reply)) reports.set(Number(match[1]), { outcome, reply });
   }
   return reports;
@@ -345,11 +325,6 @@ export type ReviewReplyGitHub = {
   threads?(prNumber: number): Promise<readonly ReviewThread[]>;
 };
 
-/**
- * Post every reported reply on pull request `pullNumber`, once each, and resolve the threads the
- * agent fixed and the bot threads it answered. Failed replies stay unposted; failed resolutions
- * leave threads open. Process every row before reporting errors. Return the number of replies posted.
- */
 export async function postReviewReplies(
   store: Db,
   input: { itemId: string; pullNumber: number; head: string; now: () => number },

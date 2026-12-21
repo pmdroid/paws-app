@@ -246,7 +246,6 @@ test("admins change concurrency within one heartbeat and cannot exceed the ceili
   await runner.heartbeat({ capacity: 3, ceiling: 4 });
   expect((await runner.list()).slots.total).toBe(3);
 
-  // A lowered host ceiling caps the stored value without editing it.
   expect((await runner.heartbeat({ capacity: 2, ceiling: 2 })).concurrency).toBe(2);
   expect(
     await runner.db.run((q) =>

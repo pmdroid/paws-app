@@ -21,7 +21,6 @@ import {
   unknownKeysWarning,
 } from "./resolve";
 
-/** Decision message when the remote entry is absent. */
 export const NO_CLOSEOUT_POLICY = "no closeout policy";
 
 export type PolicyLoadOutcome =
@@ -29,16 +28,10 @@ export type PolicyLoadOutcome =
   | Extract<PolicyLoadResult, { ok: false }>;
 
 export type LoadPolicyInput = {
-  /** Candidate repository. Passed to {@link GitReader}. The work tree is not a policy source. */
   repo: string;
   git: GitReader;
 };
 
-/**
- * Load the acceptance policy for `repo`.
- *
- * The entry is `.agents/closeout.yaml` on `refs/heads/main` of `origin`.
- */
 export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutcome> {
   const confirmed = await confirmedOriginMain(input);
   if (!confirmed.ok) return blocked("repo", confirmed.message, confirmed);
@@ -71,7 +64,6 @@ export function loadTreePolicy(root: string): PolicyLoadOutcome {
   };
 }
 
-/** `published` is the task's videos and screenshots, which Paws adds for the agent session. */
 export type PolicyFilesLoad =
   | { ok: true; absent: true }
   | {
@@ -110,20 +102,12 @@ export function treeFiles(root: string): PolicyFilesLoad {
   };
 }
 
-/** Largest repository-root file {@link loadOriginMainRootFiles} reads. */
 export const ROOT_FILE_MAX_BYTES = 65_536;
 
 export type RootFilesLoad =
   | { ok: true; files: ReadonlyMap<string, Uint8Array> }
   | { ok: false; message: string };
 
-/**
- * Read the named files at the repository root of `origin/main`, through the
- * same confirmed fetch and `ls-remote` answer as the Closeout policy. The work
- * tree and local refs are not read. A name that is absent is left out of the
- * result. A name that is a symlink, a directory or larger than
- * {@link ROOT_FILE_MAX_BYTES} fails the load.
- */
 export async function loadOriginMainRootFiles(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   names: readonly string[],
@@ -170,10 +154,6 @@ export async function loadFileAt(
   return { ok: true, bytes: read.bytes };
 }
 
-/**
- * The policy committed at `commit` in `repo`, read from local objects only: no fetch, no
- * `ls-remote`. `null` policy means the commit has no entry.
- */
 export async function loadCommitPolicy(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   commit: string,
@@ -211,7 +191,6 @@ export async function filled<T extends { ok: boolean }>(
   }
 }
 
-/** The `origin/main` commit when the fetch and `ls-remote` name the same one. */
 export async function confirmedOriginMain(
   input: Pick<LoadPolicyInput, "repo" | "git">,
 ): Promise<{ ok: true; commit: string } | ({ ok: false; message: string } & PolicyReadError)> {

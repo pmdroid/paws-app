@@ -160,8 +160,6 @@ test("remote session output survives result transport, persistence and the live 
     const detail = (await provider.issue((await provider.issues()).issues[0]!.id))!;
     const verdict = detail.verdicts[0]!;
     const check = verdict.checks[0]!;
-    // Neither the issue list nor the issue detail carries check output; the issue page loads it
-    // per check.
     expect(check.stdout).toBeUndefined();
     const log = (await provider.checkLog({
       itemId: verdict.itemId,

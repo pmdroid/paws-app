@@ -1,18 +1,3 @@
-/**
- * List candidate bugs that got past Closeout review.
- *
- * Takes the pull requests Paws merged in the window (author: the Paws GitHub
- * App) and every pull request merged after each one. For the lines a later
- * pull request removes or changes, `git blame` on its parent names the commit
- * that last wrote them. When that commit is a Paws squash, the later pull
- * request is a candidate fix of the Paws one.
- *
- * Pull requests come from `gh pr list` by default. `--source git` reads the
- * squash and merge commits on the local branch instead, for a machine without
- * `gh`. Blame always runs on the local clone, so fetch `main` first.
- *
- * Confirmed cases live in evals/review-escapes.jsonl.
- */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,9 +57,7 @@ export type ReviewEscape = {
   bug: string;
   confirmedBy: string;
   confirmedAt: string;
-  /** `likely` when the person confirming is less sure, so a score can report it apart. */
   confidence: "confirmed" | "likely";
-  /** Anything a replay or a scorer should know, such as why the script cannot find the case. */
   note?: string;
 };
 
@@ -103,12 +86,10 @@ export function gitIn(cwd: string): Git {
   };
 }
 
-/** True when a pull request author is the Paws GitHub App, as `gh` or git names it. */
 export function isAppAuthor(author: string, app: string): boolean {
   return author === app || author === `app/${app}` || author === `${app}[bot]`;
 }
 
-/** Reads the PR number from a squash subject `Title (#12)` or `Merge pull request #12 from`. */
 export function pullNumberFromSubject(subject: string): number | null {
   const squash = /\(#(\d+)\)\s*$/.exec(subject);
   if (squash) return Number(squash[1]);
@@ -116,7 +97,6 @@ export function pullNumberFromSubject(subject: string): number | null {
   return merge ? Number(merge[1]) : null;
 }
 
-/** Base and Head from the Closeout trailer Paws writes into its squash message. */
 export function closeoutTrailer(body: string): { base?: string; head?: string } {
   const base = /^Base: ([0-9a-f]{40})$/m.exec(body)?.[1];
   const head = /^Head: ([0-9a-f]{40})$/m.exec(body)?.[1];
@@ -125,7 +105,7 @@ export function closeoutTrailer(body: string): { base?: string; head?: string } 
 
 export function fixKind(pull: Pick<MergedPull, "title" | "body">): FixKind {
   if (/^revert\b/i.test(pull.title) || /^This reverts commit /m.test(pull.body)) return "revert";
-  // Only the title: Paws bodies start with "Fixes PAS-123" for every issue.
+  // Why: Only the title: Paws bodies start with "Fixes PAS-123" for every issue.
   return /\b(fix(es|ed)?|bug|regress\w*|broken|crash\w*|races?|flak\w*|wrong|incorrect|leak\w*|hangs?|stale)\b/i.test(
     pull.title.replace(/-/g, " "),
   )
@@ -165,7 +145,6 @@ export function parseGitPulls(log: string): MergedPull[] {
     if (!sha || !SHA.test(sha) || subject === undefined) continue;
     const number = pullNumberFromSubject(subject);
     if (number === null) continue;
-    // GitHub's merge commit keeps the branch in the subject and the title in the body.
     const merge = /^Merge pull request #\d+ from \S+?\/(\S+)$/.exec(subject);
     const mergeTitle = body?.split("\n")[2]?.trim();
     pulls.push({
@@ -182,7 +161,6 @@ export function parseGitPulls(log: string): MergedPull[] {
   return pulls;
 }
 
-/** Removed or changed line ranges per old path, from `git diff -U0 -M`. */
 export function removedRanges(diff: string): Map<string, Array<[number, number]>> {
   const ranges = new Map<string, Array<[number, number]>>();
   let file: string | null = null;
@@ -205,7 +183,6 @@ export function removedRanges(diff: string): Map<string, Array<[number, number]>
   return ranges;
 }
 
-/** Commit, original file and original line for each line of `git blame --line-porcelain`. */
 export function parseBlame(output: string): BlamedLine[] {
   const lines: BlamedLine[] = [];
   let commit = "";
@@ -270,7 +247,6 @@ export function listPulls(git: Git, options: Options): MergedPull[] {
   return parseGhPulls(result.stdout);
 }
 
-/** `isOriginal` picks the pull requests whose lines are blamed; Paws squashes by default. */
 export function findCandidates(
   git: Git,
   pulls: readonly MergedPull[],
@@ -291,7 +267,6 @@ export function findCandidates(
   const found = new Map<string, Candidate>();
   for (const pull of present) {
     const parent = `${pull.mergeCommit}^1`;
-    // A root commit changes no earlier line.
     if (!git(["rev-list", "--parents", "-n", "1", pull.mergeCommit]).trim().includes(" ")) continue;
     const diff = git([
       "diff",
@@ -359,7 +334,6 @@ export function findCandidates(
   );
 }
 
-/** The case line to append to evals/review-escapes.jsonl once a person confirms it. */
 export function draftEscape(
   candidate: Candidate,
   line = candidate.lines[0],

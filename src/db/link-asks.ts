@@ -4,7 +4,6 @@ import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import type { linkAsk as linkAskTable } from "./schema-pg";
 
-/** What a link ask wants a signed-in person to decide on the item page. */
 export type LinkAskKind =
   | "bypass"
   | "screenshots"
@@ -14,14 +13,6 @@ export type LinkAskKind =
   | "rule"
   | "spend";
 
-/**
- * `approve` bypasses, accepts or approves (on `rule`, the break of a rule set to
- * `onFail: approve`, with a reason); `changes` sends the item back with a note;
- * `answer` answers a question kind. `rethink`, `continue` and `stop` answer the
- * `rounds` kind once review attempts ran out; `stop` also stops a `risk` ask with its pull
- * request left open. A Linear reply is none of the first three; on a `rounds` ask it is
- * `rethink` with the reply as the note.
- */
 export type LinkAskDecision =
   | "approve"
   | "changes"
@@ -31,7 +22,6 @@ export type LinkAskDecision =
   | "split"
   | "stop";
 
-/** The decisions each kind takes on the item page. */
 export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]> = {
   bypass: ["approve", "changes", "stop"],
   screenshots: ["approve", "changes"],
@@ -42,13 +32,10 @@ export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]>
   spend: ["continue", "split", "stop"],
 };
 
-/** Decisions that need a note: what to change, or the answer. */
 export const LINK_ASK_NOTE_REQUIRED: ReadonlySet<LinkAskDecision> = new Set(["changes", "answer"]);
 
-/** One failed review round: the commit reviewed and how many findings it got. */
 export type ReviewRound = { head: string; findings: number; lines?: number; files?: number };
 
-/** A finding the last round still reported, with the class of bug its explanation starts with. */
 export type OpenReviewFinding = {
   severity: string;
   location: string;
@@ -56,18 +43,13 @@ export type OpenReviewFinding = {
   sentence?: string;
 };
 
-/** What a `rounds` ask shows: each round, the open findings, and the class that recurs most. */
 export type LinkAskRounds = {
   rounds: ReviewRound[];
   open: OpenReviewFinding[];
-  /** The bug class seen on two or more heads that an open finding has. Null otherwise. */
   bugClass: string | null;
-  /** Rounds a Keep going grants: the policy's `maxFailedReviewAttempts`. Null when unknown. */
   limit: number | null;
-  /** The findings as the fixer gets them, for the restart. */
   handoff: string;
   split?: number;
-  /** Why the question recommends Split, shown to the person. Split leads the options when set. */
   recommendSplit?: string;
   early?: number;
   seen?: string[];
@@ -95,7 +77,6 @@ export type LinkAskSpend = {
 
 export type LinkAskClosed = "decided" | "guidance" | "head_moved" | "cancelled";
 
-/** A question answered on the item page, bound to one head commit. Keyed by its question. */
 export type LinkAsk = {
   questionId: string;
   itemId: string;
@@ -104,7 +85,6 @@ export type LinkAsk = {
   link: string;
   title: string;
   detail: string;
-  /** Linear user ids that may decide: the delegator and the project lead. */
   answerers: string[];
   createdAt: number;
   decision: LinkAskDecision | null;
@@ -113,7 +93,6 @@ export type LinkAsk = {
   decidedAt: number | null;
   closedReason: LinkAskClosed | null;
   closedAt: number | null;
-  /** Set on the `rounds` kind only. */
   rounds: LinkAskRounds | null;
   spend: LinkAskSpend | null;
   pendingLinearChoice: typeof linkAskTable.$inferSelect.pendingLinearChoice;
@@ -185,7 +164,6 @@ export async function getLinkAsk(store: Db, questionId: string): Promise<LinkAsk
   return store.run((q) => getLinkAskSteps(q, questionId));
 }
 
-/** Link asks of the item that nobody decided and nothing closed, oldest first. */
 export function* openLinkAsksSteps(q: Q, itemId: string) {
   const { linkAsk } = q.t;
   const rows = yield* q.all(
@@ -210,7 +188,6 @@ export async function openLinkAsks(store: Db, itemId: string): Promise<LinkAsk[]
   return store.run((q) => openLinkAsksSteps(q, itemId));
 }
 
-/** Every link ask of the item, oldest first. */
 export function* listLinkAsksSteps(q: Q, itemId: string) {
   const { linkAsk } = q.t;
   const rows = yield* q.all(
@@ -228,7 +205,6 @@ type LinkAskDecisionInput = {
   now: number;
 };
 
-/** Records who decided what. Returns false when the ask was already closed. */
 export function* recordLinkAskDecisionSteps(q: Q, questionId: string, input: LinkAskDecisionInput) {
   const { linkAsk } = q.t;
   const rows = yield* q.all(
@@ -288,7 +264,6 @@ type LinkAskCloseInput = {
   now: number;
 };
 
-/** Closes the ask without a decision. A guidance reply keeps its text as the note. */
 export function* closeLinkAskSteps(q: Q, questionId: string, input: LinkAskCloseInput) {
   const { linkAsk } = q.t;
   const rows = yield* q.all(

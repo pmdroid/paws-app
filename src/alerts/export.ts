@@ -27,12 +27,9 @@ function shouldSend(row: ExportedAlertRow & { event: string }, filter: AlertFilt
   );
 }
 
-// Older Paws saved alert settings, with the admin's workspace, under this key. The export
-// still reads that workspace; any other stored field, such as the retired `muted`, is ignored.
 const STORED_ALERT_SETTINGS_KEY = "settings.alerts";
 const storedAlertSettings = z.object({ workspaceId: z.string().optional() });
 
-/** The workspace stored with the saved alert settings, if any, that scopes the alert export. */
 export async function readAlertExportWorkspaceId(db: Db): Promise<string | undefined> {
   const stored = await readSetting(db, STORED_ALERT_SETTINGS_KEY);
   if (stored === null) return undefined;

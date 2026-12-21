@@ -239,7 +239,6 @@ test("finish answers from recorded results while a new report would take a minut
       "Cannot finish yet. Check test is not finished. Call list_checks before using run_check.",
   };
   try {
-    // Listed before any change, so nothing is required yet; the change below makes test apply.
     spawnSync("git", ["add", "."], { cwd: repo });
     spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
     spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
@@ -531,7 +530,6 @@ test("the Claude stop hook runs the script with this process's Bun", async () =>
 
 test("installing the stop hook needs no python3 on PATH", async () => {
   const root = temp();
-  // Nothing is on PATH: a lookup for python3, or anything else, finds nothing.
   const which = spyOn(Bun, "which").mockReturnValue(null);
   try {
     for (const agent of ["claude", "codex"] as const)
@@ -603,7 +601,6 @@ test(
   (CLOSEOUT_STOP_TIMEOUT_SECONDS + 5) * 1000,
 );
 
-/** Run the generated hook against a fake socket that answers `answer`, or never when null. */
 async function hookWithAnswer(
   answer: string | null,
   waitMs?: number,
@@ -935,7 +932,6 @@ for (const exitCode of [0, 1]) {
     const call = async (tool: string, args = {}) =>
       JSON.parse(await callTool(socketPath, tool, args)).answer as string;
     try {
-      // A pending check nobody started still holds the turn.
       expect(JSON.parse(await call("closeout_finish"))).toMatchObject({
         decision: "block",
         reason: expect.stringContaining("Check test is not finished."),
@@ -945,7 +941,6 @@ for (const exitCode of [0, 1]) {
       for (let attempt = 0; attempt < 5; attempt++)
         expect(await call("closeout_finish")).toBe("{}");
       expect(bridge.checkResults("{}")).toBeUndefined();
-      // The check finishes while the turn still runs; the result waits for the turn's end.
       writeFileSync(release, "done");
       await waitFor(async () => JSON.parse(await call("list_checks")).running.length === 0);
       const report = await bridge.closeoutReport();
@@ -1018,7 +1013,6 @@ test("a check-result prompt keeps the turn's Closeout results and failed attempt
     expect(await testCheck(call)).toMatchObject({ status: "passed", failed_attempts: 1 });
     expect(await call("closeout_finish")).toEqual({});
   });
-  // A stopped turn ends the shared session; the next prompt starts a new one.
   stopped.abort();
   await turn("four", carry, async (call) => {
     expect(await testCheck(call)).toMatchObject({ status: "missing", failed_attempts: 0 });

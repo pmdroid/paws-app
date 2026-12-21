@@ -100,7 +100,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       reporter?: VmLifecycleReporter,
     ) {
       await reporter?.report({ stage: "allocating" });
-      // An unspecified size lets a snapshot supply the size instead of forcing the default.
       const size =
         cpu !== undefined || memoryGb !== undefined || diskGb !== undefined
           ? { cpu, memoryGb, diskGb }

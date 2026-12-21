@@ -383,12 +383,10 @@ test.each([
     try {
       const old = (await getWorkItem(f.db, f.oldId))!;
       const now = Date.now();
-      // The run failed on agentbox with a cleanup error, then the item was cancelled.
       await blockConversation(f.db, f.oldId, now);
       await seed(f.db, (q) =>
         q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, f.oldId)),
       );
-      // The runner's first heartbeat after its restart. Foreign keys are off only for its rows.
       const reported = now + RUNNER_LIVE_GRACE_MS;
       await withoutForeignKeys(f.db);
       await seed(

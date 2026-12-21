@@ -29,13 +29,8 @@ export type QueueConflictCapabilities = Pick<
   voice: Pick<OrderCapabilities["voice"], "thought" | "flush">;
 };
 
-/** The sweep's payload: the repository as the merge queue names it, and main's new commit. */
 export type QueueConflictSweep = { repository: string; main: string | null };
 
-/**
- * Main moved in `repository`: check the queued pull requests behind the front once for this main
- * commit. A redelivered webhook, or the lane's merge and its webhook, share the one job.
- */
 export async function mainMoved(
   store: Db,
   input: QueueConflictSweep & { now: number },
@@ -65,12 +60,6 @@ export function queueConflictSweep(payload: unknown): QueueConflictSweep | null 
   return { repository, main: typeof main === "string" ? main : null };
 }
 
-/**
- * Send every queued pull request behind the front that now conflicts with main back for its
- * rebase, through the lane's conflict return and rebase budget, keeping its place in the queue.
- * The front is the lane's own; a pull request only behind main waits for the lane to update it.
- * Each head goes back once. The ids sent back or asked about.
- */
 export async function returnQueuedConflicts(
   store: Db,
   sweep: QueueConflictSweep,
@@ -86,8 +75,6 @@ export async function returnQueuedConflicts(
     if (read === null || !read.open || read.merges !== "conflict") continue;
     if (await store.run((q) => rebaseReturnedForSteps(q, item.id, read.head))) continue;
     const conflict: RebaseConflict = { base: sweep.main, files: null };
-    // The read awaited GitHub: the item may have reached the front, or its merge may have started.
-    // Judge that again in the transaction that sends it back or asks.
     const owned = function* (q: Q): Steps<boolean> {
       return (yield* behindFrontSteps(q, sweep.repository)).includes(item.id);
     };
@@ -160,7 +147,6 @@ function askSpentBudget(
   });
 }
 
-/** {@link behindFront}, read through the store. */
 function queuedBehindFront(store: Db, repository: string): Promise<string[]> {
   return store.run((q) => behindFrontSteps(q, repository));
 }

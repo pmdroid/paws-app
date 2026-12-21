@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 
-/** Runners upgrade in place with live state, so these statements are the store's only migration. */
 export function createCommandStore(db: Database, credentials = "main") {
   db.run(
     "CREATE TABLE IF NOT EXISTS command_receipt (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT",

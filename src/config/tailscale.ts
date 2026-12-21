@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { readSecretFile, secretFileExists } from "../credentials";
 import { pawsPaths } from "./paths";
 
-/** The Tailscale auth key a Create VM VM joins the Paws tailnet with. */
 export const TAILSCALE_AUTHKEY_FILE = "tailscale-authkey";
 
 export function tailscaleAuthKeyPath(home: string): string {
@@ -29,7 +28,6 @@ export function tailscaleAuthKeyStatus(home: string): TailscaleAuthKeyStatus {
   }
 }
 
-/** Whether `url` names a host inside a Tailscale tailnet (MagicDNS `*.ts.net`). */
 export function isTailnetUrl(url: string | null): boolean {
   if (url === null) return false;
   try {

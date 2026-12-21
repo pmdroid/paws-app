@@ -149,7 +149,6 @@ export async function probeRunnerOrchestration(
     ]);
     const leaseScenario = scenario.endsWith("-lease");
     const initialLease = scenario === "start-lease" || scenario === "resume-lease";
-    // runner-wait: the task's runner is paused when Closeout starts and resumes later.
     const runnerWait = scenario === "runner-wait";
     const clock =
       leaseScenario || mergeDependencyYield || runnerWait ? new FakeClock(Date.now()) : systemClock;
@@ -404,7 +403,6 @@ export async function probeRunnerOrchestration(
     let changed = false;
     let laterDispatches = 0;
     const crashed = scenario.startsWith("crashed-");
-    // These scenarios check that a rebase before the merge runs Closeout again on the runner.
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
     useMemorySettings(home, mergeSettings);
     const orchestrator = attachOrchestrator({
@@ -527,7 +525,6 @@ export async function probeRunnerOrchestration(
               const reviewing = options.role === "reviewer" && !options.prepareOnly;
               if (reviewing) {
                 assert.deepEqual([...(options.checkoutExclusions ?? [])], []);
-                // The live gate's review is the agent's review command on this runner.
                 assert.match(options.reviewCommand?.base ?? "", /^[a-f0-9]{40}$/);
                 assert.equal(options.readOnly, true);
                 assert(!options.prompt.includes("Reply with a JSON array of findings"));
@@ -932,7 +929,6 @@ export async function probeRunnerOrchestration(
               })
             ).id;
             mkdirSync(join(home, "runs", foreignRunId), { recursive: true, mode: 0o700 });
-            // A run saved before the database kept profiles has only this instance's file.
             writeFileSync(
               join(home, "runs", foreignRunId, "agent-profile.json"),
               JSON.stringify(originalProfile),
@@ -1005,7 +1001,9 @@ export async function probeRunnerOrchestration(
           assert(clock instanceof FakeClock);
           clock.advance(30001);
         }
-        // Reverify ownership scenarios require a fresh review rather than reuse of the accepted head.
+        /* Why: Reverify ownership scenarios require a fresh review rather than reuse of the
+         * accepted head.
+         */
         rmSync(join(home, "closeout", "evidence", itemPathId(item)), {
           recursive: true,
           force: true,
@@ -1032,8 +1030,6 @@ export async function probeRunnerOrchestration(
             });
         assert.equal((await tickWithRestartsPg(jobs, orchestrator, db))?.id, reverifyId);
         if (rebase) {
-          // The lane only rebases: the new head goes back to verifying, Closeout runs it in the
-          // reverify job, and a later lane turn merges it.
           assert.equal((await getWorkItem(db, item.id))?.state, "verifying");
           assert.equal(
             calls.filter((call) => call.checks && call.reverifying).length,
@@ -1103,7 +1099,6 @@ export async function probeRunnerOrchestration(
             checks: reverifyChecks.length,
           });
         } else if (scenario === "merge") {
-          // Nothing changed since Closeout accepted the head, so the lane squashes it as it is.
           assert.equal(verified.state, "merged");
           assert.equal(reviewRunId, "");
           assert.equal(laterDispatches, 0);

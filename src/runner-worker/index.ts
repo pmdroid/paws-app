@@ -237,7 +237,6 @@ export interface RunnerWorkerOptions {
   repositoryBundle?: string;
   repositoryBlobs?: string;
   repositorySnapshot?: string;
-  /** The session snapshot a moved run restores, when the runner could download it. */
   sessionBundle?: string;
   inputs?: RunnerJobInputs;
   outputDirectory: string;
@@ -246,7 +245,6 @@ export interface RunnerWorkerOptions {
   resultsGid: number;
   owners?: RunnerAccountOwners;
   signal?: AbortSignal;
-  /** Agent execution adapter; defaults to the ACP runner. */
   runAgent?: (options: RunAgentOptions) => Promise<RunAgentResult>;
   launch?: Pick<RunAgentOptions, "command" | "args" | "env">;
   answer?: (requestId: string, signal: AbortSignal) => Promise<{ answer: string }>;
@@ -258,45 +256,27 @@ export interface RunnerWorkerOptions {
   resume?: boolean;
   preserveStalled?: boolean;
   skills?: string;
-  /** The mise binary and install cap. Tests point these at a fake. */
   mise?: { path?: string; timeoutMs?: number };
-  /** Where the `claude` and `codex` CLIs are. Defaults to the runner's installed launchers. */
   providerCli?: (cli: "claude" | "codex") => string;
-  /** The largest gzipped Claude session bundle. Tests lower it. */
   sessionSnapshotMaxBytes?: number;
-  /**
-   * Resolves once Paws asks for the `sequence`th handover of this run, with the time (ms since
-   * the epoch) by which that handover must finish.
+  /* Invariant: Resolves once Paws asks for the `sequence`th handover of this run, with the time
+   * (ms since the epoch) by which that handover must finish.
    */
   handover?: (sequence: number, signal: AbortSignal) => Promise<{ deadline: number }>;
-  /** How long each step after a handover's interrupt may take. Tests lower it. */
   handoverStepTimeoutMs?: number;
-  /** Resolves once Paws asks for the `sequence`th checkpoint of this run; the first stops it. */
   checkpoint?: (sequence: number, signal: AbortSignal) => Promise<void>;
-  /**
-   * The commit the runner pushed as this run's `sequence`th checkpoint, or null while it has not.
-   * Without it, every emitted checkpoint counts as published.
-   */
   checkpointPublished?: (sequence: number) => string | null;
-  /** How often a running turn publishes a WIP commit when its worktree changed. Tests lower it. */
   checkpointIntervalMs?: number;
   livePreviewSystem?: LivePreviewSystem;
   githubRead?: GitHubReadSource;
-  /** Why the runner could not hand this turn a read token so far. */
   githubReadFailures?: () => readonly GitHubReadFailure[];
-  /** How long the turn waits for its first read token before dropping the `gh` line. Tests lower it. */
   githubReadConfirmMs?: number;
 }
 
-/** A turn that runs this long loses at most this much work to a runner crash or upgrade. */
 export const CHECKPOINT_INTERVAL_MS = 20 * 60_000;
 
 export { CHECKPOINT_COMMIT_MESSAGE };
 
-/**
- * Each step after a handover stopped the agent, the WIP commit, the session snapshot and the
- * candidate bundle, has this long. The handover's own deadline only bounds the safe-point wait.
- */
 export const HANDOVER_STEP_TIMEOUT_MS = 60_000;
 
 export const CONVERSATION_RESULT_MARGIN_MS = 30_000;
@@ -304,7 +284,6 @@ export const CONVERSATION_RESULT_MARGIN_MS = 30_000;
 const CONVERSATION_PREAMBLE =
   "A person wrote about this item. This turn is read-only: read the checkout and answer with the reply tool. Edits, commits and pushes are refused. Call start_work only when the person asked for a change or agreed to one; it ends this turn, and a work turn resumes this session with edits allowed. Its plan holds at most 4,000 characters: summarize what you will change and point at the person's messages instead of quoting them. Never claim to have changed code in this turn.";
 
-/** Time for start_work's answer to reach the agent before its conversation turn stops. */
 const START_WORK_GRACE_MS = 500;
 
 export const HANDOVER_COMMIT_MESSAGE =
@@ -317,7 +296,6 @@ const QUESTION_TOOL_GRACE_MS = 2_000;
 export const RESUME_PROMPT =
   "The agent process stopped unexpectedly. Check git status and the workspace, then continue where you left off.";
 
-/** A follow-up source that never delivers: only the turn's check results continue it. */
 function noFollowUp(_sequence: number, signal: AbortSignal): Promise<string> {
   return new Promise((_, reject) =>
     signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
@@ -360,7 +338,6 @@ export async function runWithFollowUps(
         if (notify) carry = {};
         continue;
       }
-      // Results of checks the turn started go into the same session once the turn has ended.
       if (checkResults && !agent.signal?.aborted) {
         writeJournal(
           `item ${agent.itemId} run ${agent.runId} follow_up source=check_results bytes=${Buffer.byteLength(checkResults)}`,
@@ -851,7 +828,6 @@ function outputFile(directory: string, name: string, resultsGid: number): number
   }
 }
 
-/** Write `name` in the output directory through a staging file, replacing an earlier copy. */
 function replaceOutputFile(
   options: { outputDirectory: string; resultsGid: number },
   name: string,
@@ -945,7 +921,9 @@ function spoken(ms: number): string {
   return said.length > 0 ? said.join(" ") : "0 seconds";
 }
 
-/** Removes an earlier command's checkout of the same run, so the new one is never merged into it. */
+/* Why: Removes an earlier command's checkout of the same run, so the new one is never merged into
+ * it.
+ */
 function addedRepositoriesRoot(workRoot: string, executionId: string): string {
   return join(workRoot, ".paws", "runs", executionId);
 }
@@ -963,7 +941,9 @@ function removeLeftoverCheckout(path: string): void {
   function remove(entry: string): void {
     const entryInfo = lstatSync(entry);
     if (!entryInfo.isDirectory()) return unlinkSync(entry);
-    // Agents may leave read-only folders; never follow a link while making them removable.
+    /* Security: Agents may leave read-only folders; never follow a link while making them
+     * removable.
+     */
     chmodSync(entry, 0o700);
     for (const name of readdirSync(entry)) remove(join(entry, name));
     rmdirSync(entry);
@@ -971,11 +951,6 @@ function removeLeftoverCheckout(path: string): void {
   remove(path);
 }
 
-/**
- * Bundles the Claude, Codex or Grok session a run's turn used into the output directory, with a
- * description the runner runtime uploads. A bundle over the cap is skipped with a notice. Any
- * other failure is logged without contents and never fails the run.
- */
 async function snapshotAgentSession(
   options: RunnerWorkerOptions,
   executionId: string,
@@ -1066,7 +1041,6 @@ async function snapshotAgentSession(
   }
 }
 
-/** The agents whose native session a run snapshots at turn end and restores on a move. */
 type SessionAgent = "claude" | "codex" | "grok";
 const SESSION_TOO_LARGE: Record<SessionAgent, string> = {
   claude: CLAUDE_SESSION_TOO_LARGE,
@@ -1100,11 +1074,6 @@ export function reviewCommandEnv(
   return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME) } : env;
 }
 
-/**
- * A reviewer turn as the agent's own review command of `base..HEAD`, run in the run's checkout
- * with the runner's login: `codex exec review` or Claude `/code-review`. The command's
- * read-only review is the sandbox. The parsed findings are the review text.
- */
 async function reviewCommandTurn(input: {
   agent: "claude" | "codex";
   model: string;
@@ -1349,8 +1318,9 @@ export async function executeRunnerCommand(
     )
       throw new Error("Agent provider folder is not shared with the agent group");
   }
-  // A run's Codex home links each entry of `.codex`; a missing `sessions` folder would leave
-  // the rollout in that run's own folder, where the turn-end snapshot can't find it.
+  /* Invariant: A run's Codex home links each entry of `.codex`; a missing `sessions` folder would
+   * leave the rollout in that run's own folder, where the turn-end snapshot can't find it.
+   */
   if (!checks) {
     mkdirSync(join(home, ".codex", "sessions"), { recursive: true, mode: 0o700 });
     options.signal?.throwIfAborted();
@@ -1425,7 +1395,6 @@ export async function executeRunnerCommand(
     });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    // Keep repeated live snapshots out of the bounded append-only journal.
     const snapshot = redactedJson(parsed.data, githubRead?.tokens());
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
@@ -1503,7 +1472,6 @@ export async function executeRunnerCommand(
       if (!checks && options.owners && process.env.HOME)
         shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
     }
-    // A run checks out at one path on every runner so cwd-keyed agent sessions keep their key.
     const worktree = join(
       options.workRoot,
       command.type === "run" ? command.runId : (talk?.runId ?? job.executionId),
@@ -1725,8 +1693,9 @@ export async function executeRunnerCommand(
         writeFileSync(join(worktree, file.path), file.bytes, { flag: "wx", mode: 0o600 });
       }
     }
-    // Runtime declarations come from trusted main. Carry its configuration into an older
-    // candidate on retry too, but preserve configuration edited by the agent or checkpoint.
+    /* Security: Runtime declarations come from trusted main. Carry its configuration into an
+     * older candidate on retry too, but preserve configuration edited by the agent or checkpoint.
+     */
     if (
       repository &&
       command.type !== "review" &&
@@ -1839,11 +1808,11 @@ export async function executeRunnerCommand(
         : undefined;
     const mise = runnerMiseDirectories(options.home);
     const providerCli = options.providerCli ?? ((cli: "claude" | "codex") => providerCliPath(cli));
-    // The runner's own bin folder (its Bun, mise, launchers) never reaches the task. Paws starts
-    // those by absolute path; a repo that needs Bun declares it in mise.toml.
+    /* Security: The runner's own bin folder (its Bun, mise, launchers) never reaches the task.
+     * Paws starts those by absolute path; a repo that needs Bun declares it in mise.toml.
+     */
     const agentEnv = minimalAgentEnv({
       PATH: "/usr/local/bin:/usr/bin:/bin",
-      // The rootless Docker daemon's socket, which the supervisor passes when it is set up.
       ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
       ...options.launch?.env,
       ...homeEnv,
@@ -1865,7 +1834,6 @@ export async function executeRunnerCommand(
           report: (reason) => emit({ type: "github_read_failed", reason }),
         },
       );
-    // The prompt says `gh` is signed in only once a token reached gh's config.
     const readDelivered =
       command.type === "run" && command.githubRead && !resumed
         ? ((await githubRead?.delivered(
@@ -1873,11 +1841,11 @@ export async function executeRunnerCommand(
             options.signal,
           )) ?? false)
         : true;
-    // The runner's agent tools (its `gh`) go last, after the runtime bin folders Closeout prepends.
-    // The worker may inherit unrelated runtimes; session resumes must use the same
-    // explicit base as a fresh agent turn.
+    /* Invariant: The runner's agent tools (its `gh`) go last, after the runtime bin folders
+     * Closeout prepends. The worker may inherit unrelated runtimes; session resumes must use the
+     * same explicit base as a fresh agent turn.
+     */
     const closeoutBasePath = withAgentBin(agentEnv.PATH);
-    // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
     if (installed.binPaths.length) agentEnv.PAWS_RUNTIME_PATH = installed.binPaths.join(":");
     else delete agentEnv.PAWS_RUNTIME_PATH;
@@ -1900,8 +1868,9 @@ export async function executeRunnerCommand(
     const conversationPrompt = talk ? `${CONVERSATION_PREAMBLE}\n\n${prompt}` : undefined;
     if (resumed && !options.preserveStalled)
       emit({ type: "progress", text: "The agent restarted after a crash." });
-    // A moved run unpacks its saved session at the same paths before the agent starts. Paws
-    // learns once whether the agent loaded it; otherwise the run starts a new session.
+    /* Invariant: A moved run unpacks its saved session at the same paths before the agent starts.
+     * Paws learns once whether the agent loaded it; otherwise the run starts a new session.
+     */
     const restoreRequest =
       command.type === "run" && !resumed && command.profile.agent === command.restoreSession?.agent
         ? command.restoreSession
@@ -1950,8 +1919,10 @@ export async function executeRunnerCommand(
         }
       phase("session_restore");
     }
-    // A handover stops the agent only when no tool call runs but ask_team calls waiting for a
-    // person. A call is ask_team when the agent names it so; any other must finish first.
+    /* Invariant: A handover stops the agent only when no tool call runs but ask_team calls
+     * waiting for a person. A call is ask_team when the agent names it so; any other must finish
+     * first.
+     */
     const toolCalls = new Map<string, { askTeam: boolean }>();
     const waits = agentWaitTracker(emit);
     const withTestPermit =
@@ -2398,7 +2369,6 @@ export async function executeRunnerCommand(
                 worktree,
                 executable: providerCli(agentName),
                 env: input.env ?? agentEnv,
-                // The runtime renews authority and aborts the worker when it ends.
                 timeoutMs: input.signal
                   ? 2_147_483_647
                   : Math.max(1, command.expiresAt - Date.now()),
@@ -2414,7 +2384,6 @@ export async function executeRunnerCommand(
           : (options.runAgent ?? runAgent);
     const runCommand = command.type === "run" ? command : undefined;
     const stepTimeout = options.handoverStepTimeoutMs ?? HANDOVER_STEP_TIMEOUT_MS;
-    /** A step after the interrupt, cut off after its own timeout rather than the deadline. */
     const bounded = async <T>(step: string, work: (signal: AbortSignal) => Promise<T>) => {
       const timeout = AbortSignal.timeout(stepTimeout);
       const signal = AbortSignal.any([timeout, ...(options.signal ? [options.signal] : [])]);
@@ -2429,12 +2398,6 @@ export async function executeRunnerCommand(
         ),
       ]);
     };
-    /**
-     * Waits for the next handover Paws asks for, then for a safe point until that request's
-     * deadline, and interrupts the turn. Returns true once it interrupted, or false when the turn
-     * ended first. A request with no safe point in time is reported, the session keeps running,
-     * and the watch goes on with the next request.
-     */
     const watchHandover = (interrupt: AbortController, watch: AbortSignal) =>
       (async (): Promise<boolean> => {
         for (let sequence = 1; ; sequence++) {
@@ -2442,7 +2405,6 @@ export async function executeRunnerCommand(
           while (!safePoint() && Date.now() < deadline)
             await delay(50, undefined, { signal: watch });
           if (safePoint() && Date.now() < deadline) {
-            // The same interrupt a follow-up uses: the agent stops, its session stays intact.
             writeJournal(
               `item ${runCommand!.itemId} run ${runCommand!.runId} interrupt source=handover`,
             );
@@ -2459,10 +2421,6 @@ export async function executeRunnerCommand(
           journalCaught(error, "runner-worker.executeRunnerCommand.handover", runCommand!.itemId);
         return false;
       });
-    /**
-     * The interrupted turn's WIP commit and its session snapshot. Both always run once the agent
-     * stopped; a step that fails or runs out of time names the failure.
-     */
     const prepareHandover = async (turn: RunAgentResult): Promise<RunnerHandoverFailure | null> => {
       try {
         await bounded("commit", (signal) =>
@@ -2527,12 +2485,10 @@ export async function executeRunnerCommand(
         return "snapshot";
       }
     };
-    /** The worktree state this turn last emitted, and the commit it emitted for it. */
     let checkpointed: string | undefined = restoredCheckpoint ? "restored" : undefined;
     let checkpointedSha: string | undefined;
     const published = new Set<string>();
     let acknowledged = 0;
-    /** Whether the runner pushed `sha`; an unpublished checkpoint is tried again. */
     const wasPublished = (sha: string | undefined) => {
       if (!options.checkpointPublished) return true;
       for (let pushed = options.checkpointPublished(acknowledged + 1); pushed;) {
@@ -2563,15 +2519,14 @@ export async function executeRunnerCommand(
           );
         let saved = await snapshot(false);
         const key = `${saved.head}:${saved.tree}`;
-        // Only an interval skips what this turn already emitted: its push may have failed, so a
-        // stop always publishes the worktree as it is.
+        /* Why: Only an interval skips what this turn already emitted: its push may have failed,
+         * so a stop always publishes the worktree as it is.
+         */
         if (reason === "interval" && key === checkpointed && wasPublished(checkpointedSha))
           return true;
         if (saved.sha === run.repository.baseSha) {
-          // The base is already the item's checkpoint, unless this turn saved work since.
           if (checkpointed === undefined) {
             if (reason === "stop") {
-              // The snapshot skips what the index marks unchanged, so "nothing new" is unproven.
               const tracked = await invokeGit(["-C", worktree, "ls-files", "-v", "-z"]);
               const hidden = tracked
                 .split("\0")
@@ -2585,14 +2540,14 @@ export async function executeRunnerCommand(
             }
             return true;
           }
-          // A worktree back at the base replaces the earlier checkpoint with a WIP commit of it,
-          // so a restart does not bring back what the agent discarded.
+          /* Why: A worktree back at the base replaces the earlier checkpoint with a WIP commit of
+           * it, so a restart does not bring back what the agent discarded.
+           */
           saved = await snapshot(true);
         }
         const name = `checkpoint-${saved.sha}.bundle` as const;
         const path = join(options.outputDirectory, name);
         const ref = `refs/paws/checkpoint-${randomUUID()}`;
-        // A stop that republishes an unchanged clean head reuses its bundle.
         if (!existsSync(path)) {
           await invokeGit(["-C", worktree, "update-ref", ref, saved.sha]);
           try {
@@ -2643,7 +2598,6 @@ export async function executeRunnerCommand(
         return true;
       } catch (error) {
         journalCaught(error, "runner-worker.executeRunnerCommand.checkpoint", run.itemId);
-        // No sha alone means nothing new to save; a failed save has to say so.
         if (reason === "stop")
           emit({ type: "checkpoint", reason, dropped: "The runner could not save the worktree." });
         return false;
@@ -2651,11 +2605,6 @@ export async function executeRunnerCommand(
     };
     const checkpoint = (reason: "stop" | "interval") =>
       (checkpointing = checkpointing.then(() => checkpointWorktree(reason)));
-    /**
-     * The interval checkpoints, taken while the agent works, and the ones Paws asks for before it
-     * stops the run. A stop halts the agent first and snapshots once its turn ended, so nothing it
-     * does while the commit is published can miss the checkpoint.
-     */
     const watchCheckpoints = (watch: AbortSignal, halt: AbortController, turnDone: Promise<void>) =>
       Promise.allSettled([
         (async () => {
@@ -2669,7 +2618,6 @@ export async function executeRunnerCommand(
         (async () => {
           if (!options.checkpoint) return;
           await options.checkpoint(1, watch);
-          // The same interrupt a follow-up uses: the agent stops, its session stays intact.
           writeJournal(
             `item ${runCommand!.itemId} run ${runCommand!.runId} interrupt source=stop_checkpoint`,
           );
@@ -2748,8 +2696,9 @@ export async function executeRunnerCommand(
       });
     if (toolchainQuestion) {
       if (!options.answer) throw new Error("Runner question channel is unavailable");
-      // Restoring a checkpoint leaves its edits dirty over HEAD. Save them before the
-      // question can end this turn; a commit failure must not publish the older HEAD.
+      /* Invariant: Restoring a checkpoint leaves its edits dirty over HEAD. Save them before the
+       * question can end this turn; a commit failure must not publish the older HEAD.
+       */
       await bounded("commit", (signal) =>
         commitCheckpoint(
           worktree,
@@ -2800,7 +2749,9 @@ export async function executeRunnerCommand(
     endTurn();
     turnFinished = true;
     waits.stop();
-    // A turn halted for a stop leaves its work in the stop checkpoint, never in a candidate.
+    /* Invariant: A turn halted for a stop leaves its work in the stop checkpoint, never in a
+     * candidate.
+     */
     if (halt.signal.aborted) run = { ...run, cancelled: true, interrupted: false };
     clearTimeout(lifetimeTimer);
     if (lifetime.signal.aborted && !options.signal?.aborted)
@@ -2809,7 +2760,7 @@ export async function executeRunnerCommand(
       run = { ...run, stopReason: "end_turn", cancelled: false, interrupted: false };
     watch.abort();
     const interrupted = (await handover) === true;
-    // A checkpoint in progress finishes before the turn's own commit and result.
+    // Invariant: A checkpoint in progress finishes before the turn's own commit and result.
     await checkpoints;
     await checkpointing;
     if (
@@ -2845,8 +2796,6 @@ export async function executeRunnerCommand(
       );
       run = { ...run, stopReason: "end_turn", cancelled: false, interrupted: false };
     }
-    // An unsolicited ACP cancellation has no controller waiting to save its work.
-    // Publish through the same checkpoint path as a requested stop before returning it.
     if (
       runCommand &&
       runCommand.checkpoint !== false &&
@@ -2884,14 +2833,11 @@ export async function executeRunnerCommand(
       handoverFailure = await prepareHandover(run);
       handoverReady = handoverFailure === null;
     }
-    // A failed handover ends the run here as an interrupted turn: its session stays on this
-    // runner, and Paws resumes it there with session/load.
     const failHandover = (failure: RunnerHandoverFailure) => {
       handoverFailure = failure;
       run = { ...run, cancelled: false, interrupted: true, handoverFailure: failure };
     };
     if (handoverFailure) failHandover(handoverFailure);
-    // The agent never opened a session, so the restored one did not load either.
     if (restored) reportRestore({ restored: false, reason: "load" });
     if (eventFailure) throw eventFailure;
     if (command.type === "review" && Buffer.byteLength(reviewText) > 524_288)
@@ -3086,7 +3032,6 @@ export async function executeRunnerCommand(
       if (command.type === "run" && result.candidateSha === command.repository.baseSha)
         delete result.candidateSha;
     } else if (command.type === "run" && handoverReady) {
-      // The WIP commit is published like a candidate; the next runner starts from it.
       try {
         await bounded("publication", () => recordCandidate());
         if (result.candidateSha === command.repository.baseSha) delete result.candidateSha;
@@ -3114,8 +3059,6 @@ export async function executeRunnerCommand(
       emit({ type: "handover", handedOver: false, reason: handoverFailure });
     }
     const handedOver = result.run.handedOver === true;
-    // A turn that ended, not a cancel or a crash, leaves a session another runner can load. An
-    // earlier attempt's bundle never stands in for this one; a handover already took its own.
     if (command.type === "run" && !handedOver && !options.preserveStalled)
       for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
         rmSync(join(options.outputDirectory, name), { force: true });
@@ -3219,12 +3162,6 @@ export async function executeRunnerCommand(
 
 class RuntimeInstallFailure extends Error {}
 
-/**
- * Install the command's runtimes with mise before the agent starts. Returns the one line
- * that fails the task when an install fails or runs past its cap, and otherwise each
- * runtime's pinned bin dir for the agent's and Closeout's `PATH`.
- * The install time goes to the runner's log; the start line in Linear names the runtimes.
- */
 async function installCommandRuntimes(
   command: RunnerJob["command"],
   executionId: string,
@@ -3264,7 +3201,7 @@ async function installCommandRuntimes(
           }),
     }),
   );
-  // Installs run in order and stop at the first failure, so the ones before it are installed.
+  // Why: Installs run in order and stop at the first failure, so the ones before it are installed.
   const report: RunnerInstalledRuntime[] = result.ok
     ? runtimes.map((runtime) => ({ ...runtime, status: "installed" }))
     : [
@@ -3293,7 +3230,7 @@ async function installCommandRuntimes(
     );
   }
   if (!result.ok) return { failure: result.message.slice(0, 500), binPaths: [] };
-  // Paws names the runtimes in its start line, so a successful install posts nothing more.
+  // Why: Paws names the runtimes in its start line, so a successful install posts nothing more.
   return { binPaths: result.binPaths };
 }
 

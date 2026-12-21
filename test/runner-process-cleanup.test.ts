@@ -52,12 +52,10 @@ async function pidFrom(path: string): Promise<number> {
   return pid;
 }
 
-/** A sandbox that ignores SIGTERM, records its pid, and keeps running. */
 function sandbox(pidFile: string): string {
   return `process.on("SIGTERM", () => {}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
 }
 
-/** Starts a sandbox in its own session with an empty environment, then exits, like a detaching sandbox launcher. */
 function orphan(pidFile: string): string {
   return `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(sandbox(pidFile))}], { detached: true, stdio: "ignore", env: {} }).unref(); process.exit(0);`;
 }
@@ -149,9 +147,8 @@ test.skipIf(process.platform !== "linux")(
     await run.supervisor.start(run.executionId);
     const started = await run.sandboxes();
     process.kill(run.workerPid(), "SIGKILL");
-    // Killing the worker alone is enough: its anchor stops every descendant on disconnect.
     await until(() => started.every((pid) => !running(pid)));
-    // The anchor itself may still be exiting, so the sweep can find it; nothing comes back.
+    // Why: The anchor itself may still be exiting, so the sweep can find it; nothing comes back.
     await run.supervisor.sweep!();
     expect(started.filter(running)).toEqual([]);
   },

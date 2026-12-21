@@ -356,7 +356,6 @@ describe("local agent settings API", () => {
     const text = readConfigText(options.home);
     expect(text).toContain("[queue]\nstart_timeout_hours = 6");
     expect(text).toContain("ci_fix_attempts = 5");
-    // Saving profiles or merge settings without the queue keeps the stored value.
     await handleAgentSettingsRequest(
       request(undefined, "PUT", { ...settings, merge: { ciFixAttempts: 5 } }),
       options,

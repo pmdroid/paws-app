@@ -93,10 +93,6 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
   const until = async (marker: string, signal: AbortSignal) => {
     while (!events().includes(marker)) await delay(10, undefined, { signal });
   };
-  /**
-   * Paws asks for one handover once the worker's journal holds `marker`, with `limitMs` to
-   * finish it; it never asks again.
-   */
   const requestWhen =
     (marker: string, limitMs = 120_000) =>
     async (sequence: number, signal: AbortSignal) => {
@@ -107,7 +103,6 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
   async function execute(
     steps: FakeScript["steps"],
     extra: Partial<Parameters<typeof executeRunnerCommand>[0]> = {},
-    /** Steps for the agent's next spawns, after `steps`. */
     later: FakeScript["steps"][] = [],
   ) {
     writeFileSync(
@@ -115,7 +110,6 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
       JSON.stringify({
         model: "fixture-model",
         sessionId: SESSION,
-        // A runner's Grok signs in with its cached `grok login` token.
         ...(agent === "grok" ? { authMethods: [{ id: "cached_token", name: "Grok login" }] } : {}),
         steps,
         ...(later.length ? { sessions: [steps, ...later] } : {}),
@@ -154,10 +148,8 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
         : { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status },
     ...(delayMs ? { delayMs } : {}),
   });
-  /** What the clone of the WIP commit holds, read from the published candidate bundle. */
   async function published(sha: string) {
     const clone = join(root, "published");
-    // The bundle leaves out the base, which Paws already holds.
     await git(["clone", "-q", source, clone]);
     await git(["-C", clone, "fetch", "-q", join(output, "candidate.bundle"), "HEAD"]);
     await git(["-C", clone, "checkout", "-q", "FETCH_HEAD"]);
@@ -260,7 +252,6 @@ test.skipIf(!linux)(
         context.sessionFile,
         { type: "write_file", path: join(context.checkout, "started.txt"), content: "started\n" },
         context.toolCall("in_progress", 400),
-        // Written while the tool call runs, after Paws asked for the handover.
         { type: "write_file", path: join(context.checkout, "tool.txt"), content: "tool output\n" },
         context.toolCall("completed"),
         { type: "hang" },
@@ -276,7 +267,6 @@ test.skipIf(!linux)(
     const sha = result.candidateSha!;
     expect(sha).toMatch(/^[a-f0-9]{40}$/);
     expect(sha).not.toBe(context.baseSha);
-    // The WIP commit is exactly the runner's worktree: nothing is left uncommitted.
     expect((await git(["-C", context.checkout, "rev-parse", "HEAD"])).trim()).toBe(sha);
     expect((await git(["-C", context.checkout, "status", "--porcelain"])).trim()).toBe("");
     expect((await git(["-C", context.checkout, "log", "-1", "--format=%s"])).trim()).toBe(
@@ -286,7 +276,6 @@ test.skipIf(!linux)(
     expect(readFileSync(join(clone, "started.txt"), "utf8")).toBe("started\n");
     expect(readFileSync(join(clone, "tool.txt"), "utf8")).toBe("tool output\n");
     expect((await git(["-C", clone, "diff", "--stat", sha])).trim()).toBe("");
-    // The same snapshot a turn end takes, with the WIP commit and the turn.
     const metadata = JSON.parse(readFileSync(join(context.output, "session.json"), "utf8"));
     expect(metadata).toMatchObject({
       agent: "claude",
@@ -402,7 +391,6 @@ test.skipIf(!linux)(
       { handover: context.requestWhen('"toolCallId":"tool-1"', 150) },
     );
     expect(context.events()).toContain('{"type":"handover","handedOver":false,"reason":"timeout"}');
-    // The agent finished its turn on this runner, as if no handover had been asked for.
     expect(result.run.handedOver).toBeUndefined();
     expect(result.run.stopReason).toBe("end_turn");
     expect(result.run.cancelled).toBe(false);
@@ -434,7 +422,6 @@ test.skipIf(!linux)(
       ],
       {
         handover: context.requestWhen('"type":"question"'),
-        // Paws answers the Closeout policy request; nobody answers the question.
         answer: (requestId, signal) =>
           context
             .events()
@@ -460,7 +447,6 @@ test.skipIf(!linux)(
   },
 );
 
-/** Paws posts the question and acknowledges it at once; the Closeout policy request gets none. */
 const POSTED = "Question posted to the team. End your turn now.";
 const postQuestion = (events: () => string) => async (requestId: string, signal: AbortSignal) =>
   events().includes(`{"type":"closeout_policy","requestId":"${requestId}","offset":0}`)
@@ -544,7 +530,6 @@ test.skipIf(!linux)(
       ],
       {
         handover: context.requestWhen('"type":"question"', 300),
-        // The question is answered once the handover gave up, so the turn can end.
         answer: async (requestId, signal) => {
           if (
             context
@@ -614,7 +599,6 @@ test.skipIf(!linux)(
         if (sequence > 1)
           await new Promise((_, reject) => signal.addEventListener("abort", reject));
         await context.until('"thinking"', signal);
-        // The safe point is there at once; the commit and snapshot outlast this deadline.
         deadline = Date.now() + 20;
         return { deadline };
       },
@@ -635,7 +619,6 @@ test.skipIf(!linux)(
   "a snapshot that fails after the interrupt ends the run with its reason, and the run stays on this runner",
   async () => {
     const context = await fixture();
-    // Claude left no session file to save.
     const result = await context.execute(thinking(context, false), {
       handover: context.requestWhen('"thinking"'),
     });
@@ -646,12 +629,10 @@ test.skipIf(!linux)(
     expect(context.events()).not.toContain('"handedOver":true');
     expect(result.run.handedOver).toBeUndefined();
     expect(result.run.handoverFailure).toBe("snapshot");
-    // An interrupted turn, not a cancel: Paws keeps its session holder on this runner.
     expect(result.run.cancelled).toBe(false);
     expect(result.run.interrupted).toBe(true);
     expect(result.run.sessionId).toBe(SESSION);
     expect(existsSync(join(context.output, "session.json"))).toBe(false);
-    // The WIP commit is still published, so the next turn here starts from it.
     const clone = await context.published(result.candidateSha!);
     expect(readFileSync(join(clone, "work.txt"), "utf8")).toBe("work\n");
     expect(await git(["-C", clone, "log", "--format=%s"])).toContain(HANDOVER_COMMIT_MESSAGE);

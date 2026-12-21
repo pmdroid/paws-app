@@ -30,7 +30,9 @@ export function queueWaitSince(
   });
 }
 
-/** Forget when an item began waiting for a slot, so its start timeout counts from the next wait. */
+/* Why: Forget when an item began waiting for a slot, so its start timeout counts from the next
+ * wait.
+ */
 export function clearQueueWait(db: Db, itemId: string): Promise<void> {
   return db.run(function* (q) {
     const { itemWait } = q.t;
@@ -40,10 +42,8 @@ export function clearQueueWait(db: Db, itemId: string): Promise<void> {
   });
 }
 
-/** A queued item's place among the items waiting for a runner slot. */
 export type QueuePosition = {
   itemId: string;
-  /** 1 is next in line. */
   position: number;
   busySlots: number;
   totalSlots: number;
@@ -51,7 +51,6 @@ export type QueuePosition = {
   waitingFor: QueueWaitingFor | null;
 };
 
-/** Replace the waiting line. The scheduler writes it after every admission pass. */
 export function saveQueuePositions(
   db: Db,
   waiting: readonly string[],

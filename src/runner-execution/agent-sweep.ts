@@ -66,7 +66,7 @@ export function* removeSweepRoot(
     throw new Error("Invalid sweep work directory");
   const flags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
   const parent = fs.openSync(root, flags);
-  const pathOnly = 0o10000000; // Linux O_PATH can open a directory before its mode is repaired.
+  const pathOnly = 0o10000000; // Why: Linux O_PATH can open a directory before its mode is repaired.
   const dev = fs.fstatSync(parent).dev;
   function* remove(path: string, top = false): Generator<number, void> {
     const info = fs.lstatSync(path);

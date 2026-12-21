@@ -82,7 +82,6 @@ const PATH = "/api/settings/skills";
 
 const intro = '<div class="settings-label"><h2>Skills</h2></div>';
 
-/** An npm package (optionally `name@version`) or a git URL, read from the one source field. */
 export function parseSkillSource(
   text: string,
   ref = "",
@@ -443,7 +442,6 @@ export function createSkillSettings(): {
     const input = event.target as HTMLInputElement;
     if (input.name !== "skill-upload" || !input.files?.length || view.busy) return;
     const files = [...input.files];
-    // Browsers prefix every path with the chosen folder's name; the skill starts inside it.
     const folder = files[0]!.webkitRelativePath.split("/")[0] || "skill";
     const form = new FormData();
     form.append("folder", folder);

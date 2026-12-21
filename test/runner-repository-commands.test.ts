@@ -41,7 +41,6 @@ function setBranch(db: Db, branchName: string) {
 
 const stores: (() => Promise<void>)[] = [];
 
-// Each test's store closes after it, with no poll or expiry still querying it.
 afterEach(async () => {
   for (const close of stores.splice(0)) await close();
 });
@@ -175,8 +174,6 @@ async function fixture(store?: Db) {
       }),
       runnerId,
     );
-  // A rebase enqueues its command without being awaited; on a server the next query can run
-  // before that insert commits, so wait for the runner's nth command to exist.
   const enqueued = async (count: number) => {
     for (let attempt = 0; attempt < 500; attempt++) {
       const rows = await db.run(function* (q) {
@@ -445,7 +442,6 @@ test("a rebase whose result arrives on another instance resolves within a second
     expect(await rebasing).toEqual({ outcome: "rebased", head: "c".repeat(40) });
     expect(performance.now() - started).toBeLessThan(1_000);
   } finally {
-    // A rebase left waiting by a failed assertion stops before its store closes.
     stop.abort(new Error("test ended"));
     await rebased.catch(() => undefined);
     await other.close();

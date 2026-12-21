@@ -16,7 +16,6 @@ function data(): MergeSettingsView {
   };
 }
 
-/** What the server still sends for repository merge settings, which the page ignores. */
 const REPOSITORY_SETTINGS = {
   repositories: {
     "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"], suggestedFindings: false },

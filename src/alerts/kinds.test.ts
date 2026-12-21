@@ -110,8 +110,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     failures,
     causes,
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],
-    [], // Later test passes
-    [], // Merged paths
+    [],
+    [],
     [
       {
         name: "job.run",
@@ -150,8 +150,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       { current: false, count: 30, medianFiles: 10, medianSecondsPerFile: 3 },
     ],
     [],
-    [{ version: "git:abcdef" }], // Revision availability
-    [{ version: "git:abcdef" }], // Running refs
+    [{ version: "git:abcdef" }],
+    [{ version: "git:abcdef" }],
     [{ id: "r", name: "runner", version: "1.0.0" }],
   ];
   const db = { run: async () => facts.shift() } as unknown as Db;

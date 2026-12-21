@@ -31,7 +31,6 @@ export function* toolGrantsSteps(q: Q, workspaceId: string) {
   );
 }
 
-/** Appends one decision and drops the workspace's decisions older than `keepSince`. */
 export function* insertToolGrantAuditSteps(q: Q, row: ToolGrantAuditRow, keepSince: number) {
   const { toolGrantAudit: audit } = q.t;
   yield* q.exec(

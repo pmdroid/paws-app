@@ -335,7 +335,9 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
       options?.signal?.throwIfAborted();
       const data = await client.query(STATES_QUERY, { id: update.linearIssueId }, options);
       options?.signal?.throwIfAborted();
-      // Cancel moves only an issue Paws left In Progress. A person who already moved it wins.
+      /* Invariant: Cancel moves only an issue Paws left In Progress. A person who already moved
+       * it wins.
+       */
       if (update.stateType === "canceled" && currentStateType(data) !== "started") return;
       const stateId = pickStateId(data, update.stateType);
       if (stateId === null) {

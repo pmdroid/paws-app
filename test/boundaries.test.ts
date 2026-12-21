@@ -7,15 +7,10 @@ const SRC = new URL("../src/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
-/** Directories under `src/` that have no boundary file: their files count as `root`. */
 const UNCHECKED = ["account-management", "probe-collector", "rulecheck-shadow"];
 
 type ModuleName = string;
 
-/**
- * Who may import whose public index, one file per module in `test/boundaries/`.
- * Enforced so parallel issues stay in their directory.
- */
 const ALLOWED: Record<ModuleName, readonly ModuleName[]> = {};
 for (const file of readdirSync(BOUNDARIES).sort()) {
   if (!file.endsWith(".ts")) continue;

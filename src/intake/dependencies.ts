@@ -327,10 +327,8 @@ function blockerMerged(
   const states = new Map<string, string>(JSON.parse(saved.linearStates));
   const byId = new Map(current.siblings.map((entry) => [entry.linearIssueId, entry]));
   return function* (q, id) {
-    // A blocker cancelled in Linear no longer blocks, the same as a completed one.
     if (issueDropped(states.get(id))) return true;
     const blocker = byId.get(id);
-    // A blocker outside the delegation follows its Paws work, or its Linear state without any.
     if (!blocker)
       return yield* managedBlockerSatisfiedSteps(q, target, id, states.get(id) === "completed");
     if (blocker.cancelRequested || blocker.state === "cancelled") return false;

@@ -38,7 +38,6 @@ import type {
   StatusVerdict,
 } from "../src/dashboard/src/contract";
 
-/** The issue list, with each listed issue's detail as the issue page loads it. */
 type Status = {
   items: StatusItem[];
   runs: StatusRun[];
@@ -164,11 +163,6 @@ async function acceptVerdict(
   });
 }
 
-/**
- * The status list, with each listed issue's detail and every check's output read through
- * `checkLog`, as the issue page shows a check once its row has loaded the log. Neither
- * `/api/issues` nor the detail carries check output.
- */
 async function snapshotOf(db: Db, now: number, env: NodeJS.ProcessEnv = {}): Promise<Status> {
   const provider = createLiveStatusProvider(db, { now: () => new Date(now), env });
   const list = await provider.issues();
@@ -254,7 +248,6 @@ describe("live closeout ui", () => {
       q.orm.update(q.t.workItem).set({ sessionKey: null }).where(eq(q.t.workItem.id, id)),
     );
     await seedVerifying(db, id, sha("b"), now);
-    // Closeout time counts while a job verifies the item.
     await enqueueJob(db, { queue: "run.reverify", payload: { itemId: id }, now });
     await claimNextJob(db, { now, leaseMs: 60_000, queues: ["run.reverify"] });
     await accrueAwake(db, id, 0, now);

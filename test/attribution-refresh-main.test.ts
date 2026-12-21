@@ -147,7 +147,6 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   const ask = async (rejected: Error) =>
     f.internal.askForeignCommits!((await getWorkItem(f.db, "item"))!, rejected);
   const rejection = (sha: string) => new Error(error!.message.replace(foreign.slice(0, 12), sha));
-  // Not on the remote branch, or in a head Paws published: the agent's own commit.
   await expect(ask(error!)).rejects.toThrow("attribution rejected");
   await expect(ask(rejection("0123456789ab"))).rejects.toThrow("attribution rejected");
   expect(await findOpenQuestion(f.db, "session")).toBeNull();
@@ -157,7 +156,9 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   expect(question.body).toContain("Someone else committed to `paws/item`");
   expect(question.options).toEqual([KEEP_FOREIGN_COMMITS, "Reset to Paws's head"]);
   expect((await getWorkItem(f.db, "item"))!.state).toBe("awaiting_input");
-  // Asked already: the item no longer verifies, so the rejection stands instead of a second ask.
+  /* Why: Asked already: the item no longer verifies, so the rejection stands instead of a second
+   * ask.
+   */
   await expect(ask(error!)).rejects.toThrow("attribution rejected");
   await expect(ask(new Error("GitHub is down"))).rejects.toThrow("GitHub is down");
   const reply = { sessionId: "session", deliveryId: "keep", body: KEEP_FOREIGN_COMMITS };
@@ -170,7 +171,6 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   );
   expect((await getWorkItem(f.db, "item"))!.state).toBe("verifying");
   await f.check(foreign);
-  // Reset stops the item; Paws never force-pushes over the person's commits.
   onBranch.add("0a0a0a0a0a0a");
   expect(await ask(rejection("0a0a0a0a0a0a"))).toBeNull();
   await f.db.transaction((q) =>

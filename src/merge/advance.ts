@@ -104,9 +104,7 @@ import { githubQueueWatch } from "./wait";
 
 export type MergePublication = MergePull & {
   github: GitHubBinding & { gitExec: GitExec };
-  /** The item worktree, or the bare mirror of a runner-backed item. */
   worktree: string;
-  /** The candidate ref that names the head in the mirror; `HEAD` of the worktree when unset. */
   ref?: string;
   storedCandidate?: boolean;
   branchKey: string;
@@ -141,13 +139,8 @@ export type MergeCapabilities = OrderCapabilities & {
     signal: AbortSignal,
   ): Promise<RunnerRebase>;
   publish(item: WorkItemRecord): Promise<MergePublication | MergeStep>;
-  /** The pull request already open at the item's accepted head, read without any git work. */
   openPull?(item: WorkItemRecord): Promise<MergePull | null>;
   settings(item: WorkItemRecord, signal: AbortSignal): Promise<TaskMergeSettings>;
-  /**
-   * Closeout's policy digest for the item's worktree or mirror now, and the digest of its checks marked
-   * `recheck: true`: `""` without a policy or such a check, null when the policy is unreadable.
-   */
   policyDigests(item: WorkItemRecord, worktree: string): Promise<PolicyRead>;
   holdForPolicy?(
     item: WorkItemRecord,
@@ -165,22 +158,11 @@ export type MergeCapabilities = OrderCapabilities & {
     worktree: string,
     heads: { base: string; head: string },
   ): Promise<string | undefined>;
-  /** `merge.packages` in the repository's `.agents/paws.yaml`, the package roots `overlap` compares by. */
   packages(repository: string): Promise<string[]>;
   mirrorsOff?(): boolean;
   assertReady(item: WorkItemRecord): Promise<void>;
-  /** Whether head S needs, and has, a person's risk approval in Paws. */
   riskApproval(item: WorkItemRecord, published: MergePublication): Promise<RiskApproval>;
-  /**
-   * Asks for the risk approval of S on the item page. The item leaves the merge queue and waits
-   * in `awaiting_input`. `asked`, or `failed` when Paws could not ask.
-   */
   askRiskApproval(item: WorkItemRecord, published: MergePublication): Promise<MergeStep>;
-  /**
-   * The merge GitHub reports for the pull request Paws opened for the item, when it merged by
-   * hand outside the lane. Null confirms it is unmerged or has no pull; `unknown` means
-   * GitHub could not confirm either outcome.
-   */
   mergedOutsideLane(
     item: WorkItemRecord,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown">;
@@ -310,13 +292,6 @@ async function rerunInfrastructureFailure(
   return { kind: "wait", reason: "ci", message, base, head };
 }
 
-/**
- * One merge lane turn for an item in `merge_queue`. The lane squashes head S only when
- * `mergeable(S)` holds, with GitHub's expected-head guard on S. A head behind main is rebased and
- * pushed. With `[merge] main_moved = "closeout"` the new head goes back to `verifying`; with `ci`
- * and `overlap` it carries Closeout's acceptance of the head it was rebased from and merges once
- * its CI is green. `overlap` merges a head main's new commits do not touch without a rebase.
- */
 export async function advanceMerge(
   store: Db,
   input: { itemId: string; payload: unknown; jobId: number },
@@ -342,7 +317,6 @@ export async function advanceMerge(
     await completeMerged(store, item, caps, caps.announceMerged);
     return { kind: "obsolete" };
   }
-  // A pull request merged by hand on GitHub merges the item: publishing again would open another.
   const outside = await mergedOutsideLane(store, item, caps);
   if (outside) return outside;
   const gates = await store.run(function* (q) {
@@ -399,9 +373,6 @@ export async function advanceMerge(
     });
     if (wait && "kind" in wait) return wait;
     if (wait?.reason === "ahead" && (await recheckChanged(store, item, caps, published.worktree))) {
-      // A change to a check marked `recheck: true` spent every waiting acceptance; each
-      // re-verifies now, in parallel up to the free slots, and keeps its place instead of
-      // waiting for its turn at the front.
       await reverify(
         merge,
         { kind: "reverify", head: published.head, base: "", rebased: false },
@@ -562,7 +533,7 @@ export async function advanceMerge(
     return {
       kind: "wait",
       reason: "review",
-      queued: true, // Park without a CI deadline while the person reviews and merges on GitHub.
+      queued: true,
       message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
       manualReview: {
         pullNumber: pull.number,
@@ -575,8 +546,6 @@ export async function advanceMerge(
     };
   }
   if (turn.kind === "stopped" && turn.result.outcome === "unknown") return pendingMergeOutcome();
-  // A review recorded during the turn stopped the squash or rebase; it goes to the agent first.
-  // A turn that already rebased goes on to re-verify the pushed head.
   if ((turn.kind === "stopped" || turn.kind === "blocked") && !(await caps.stopped())) {
     const late = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
     if (late) return late;
@@ -610,7 +579,6 @@ export async function advanceMerge(
       yield* wakeMergesBehindSteps(q, caps.now());
     });
   }
-  // The pushed head carries the acceptance whatever happens to this turn next.
   const acceptedHead = (await store.run((q) => getWorkItemSteps(q, item.id)))?.acceptedHead ?? null;
   if (step.kind === "carry" && acceptedHead !== null)
     await store.run((q) =>
@@ -625,7 +593,6 @@ export async function advanceMerge(
   if (step.kind === "wait" && step.reason === "ci") {
     if (await caps.stopped()) return { kind: "obsolete" };
     if (turn.kind !== "blocked" || turn.block !== "ci_pending") return step;
-    // GitHub runs no CI on a conflicting pull request: send it back instead of waiting forever.
     const returned = await waitConflict(merge, pull.number, { for: "CI", main: turn.pull.base });
     if (returned === null) return step;
     await store.run(function* (q) {
@@ -659,7 +626,7 @@ export async function advanceMerge(
       }),
     );
   }
-  // A deferred stop owns the next step after an unsent or unsuccessful squash.
+  // Invariant: A deferred stop owns the next step after an unsent or unsuccessful squash.
   if (turn.kind !== "merged" && (await store.run((q) => mergeStopRequestedSteps(q, item.id))))
     return { kind: "obsolete" };
   if (await caps.stopped()) {
@@ -764,7 +731,7 @@ export async function advanceMerge(
     }
     await ciRoundAsync(merge, head, roundChecks, "failed", ciFixLimit, null);
   }
-  // A person merged the pull request on GitHub during the turn, so the lane found it closed.
+  // Why: A person merged the pull request on GitHub during the turn, so the lane found it closed.
   const late = await mergedOutsideLane(store, item, caps);
   if (late) return late;
   if (refusedForMergeQueue(result)) {
@@ -1038,15 +1005,10 @@ async function rebaseOnRunner(
   return rebaseOntoMain(asked.outcome === "rebased" ? { ...lane, expectedHead: asked.head } : lane);
 }
 
-/** The repository as the merge queue names it. */
 function queueName(repository: { owner: string; repo: string }): string {
   return `${repository.owner}/${repository.repo}`;
 }
 
-/**
- * Records the merge of a pull request merged outside the lane, and takes the item out of the
- * queue. The `merged` step completes it like a lane merge, which cancels its queued merge jobs.
- */
 async function mergedOutsideLane(
   store: Db,
   item: WorkItemRecord,
@@ -1087,7 +1049,6 @@ async function completeMerged(
   if (completed) await caps.completed();
 }
 
-/** Unknown remote outcomes wait without spending the CI deadline or leaving the queue. */
 function pendingMergeOutcome(): MergeStep {
   return {
     kind: "wait",
@@ -1096,9 +1057,9 @@ function pendingMergeOutcome(): MergeStep {
   };
 }
 
-/**
- * GitHub does not show the merge that may have been in flight when Paws stopped, so the merge
- * fails closed: Closeout checks the head again before the lane does, and the item keeps its place.
+/* Why: GitHub does not show the merge that may have been in flight when Paws stopped, so the
+ * merge fails closed: Closeout checks the head again before the lane does, and the item keeps its
+ * place.
  */
 async function reverifyAfterRestart(
   store: Db,
@@ -1120,11 +1081,6 @@ async function reverifyAfterRestart(
   journal(`item ${item.linearIdentifier} re-verifies: its merge call may have been in flight`);
 }
 
-/**
- * A task whose Linear dependencies have not merged makes no lane attempt: it neither publishes nor
- * takes a place in the queue, so the blocker queued behind it merges first. Its merge job parks
- * without a deadline and wakes when a task merges.
- */
 async function dependencyWait(
   store: Db,
   item: WorkItemRecord,
@@ -1141,11 +1097,6 @@ async function dependencyWait(
   return { kind: "wait", message, queued: true, reason: "dependencies" };
 }
 
-/**
- * Closeout accepted the item under a policy that differs from the readable one now in a check
- * marked `recheck: true`, or under a run that did not record those checks. A change to any other
- * check leaves the acceptance standing.
- */
 async function recheckChanged(
   store: Db,
   item: WorkItemRecord,
@@ -1162,10 +1113,6 @@ async function recheckChanged(
   return accepted.recheck !== current.recheck;
 }
 
-/**
- * The facts `mergeable(S)` judges: GitHub's and Git's read, plus Closeout's accept row for S.
- * Under `ci` and `overlap`, a head the lane rebased from the accepted head carries its row.
- */
 async function mergeFacts(
   store: Db,
   itemId: string,
@@ -1221,8 +1168,10 @@ async function mergeFacts(
         : pull.review === "changes_requested"
           ? "changes_requested"
           : "satisfied",
-    // The approval was read for the published head. A head the lane rebased from it onto main
-    // is the same patch on a newer main, so it keeps the approval; any other head has none yet.
+    /* Why: The approval was read for the published head. A head the lane rebased from it onto
+     * main is the same patch on a newer main, so it keeps the approval; any other head has none
+     * yet.
+     */
     riskApproval:
       pull.head === risk.head || (carried && risk.head === acceptedHead)
         ? risk.approval
@@ -1230,7 +1179,6 @@ async function mergeFacts(
   };
 }
 
-/** Takes the item out of the merge queue and asks for the risk approval of S. */
 async function holdForRisk(
   store: Db,
   item: WorkItemRecord,
@@ -1242,10 +1190,6 @@ async function holdForRisk(
   return caps.askRiskApproval(item, published);
 }
 
-/**
- * Send the item back to `verifying` for Closeout on `head`, keeping its place in the queue. After
- * a rebase only the session title moves; the next merge job carries the accepted new head.
- */
 async function reverify(
   { store, item, caps }: MergeContext,
   step: Extract<SerialMergeStep, { kind: "reverify" }>,
@@ -1261,7 +1205,6 @@ async function reverify(
     });
   });
   if (job.inserted) emitJobReady(store);
-  // Busy now, it no longer holds the lane: the ready tasks behind it look again.
   await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
   if (step.rebased)
     await store.run((q) =>

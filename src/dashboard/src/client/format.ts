@@ -64,7 +64,6 @@ export function clock(iso: string): string {
   return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(date);
 }
 
-/** Hours and minutes in UTC, as the Linear pause line shows them. */
 export function utcClock(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(11, 16);
@@ -134,7 +133,6 @@ const PLACES = [
   "Tenth",
 ];
 
-/** "Second in the acme/platform queue". Matches the Linear update. */
 export function mergeQueueLine(queue: { position: number; repository: string }): string {
   const tens = queue.position % 100;
   const suffix =
@@ -188,7 +186,6 @@ export function capLine(item: Pick<StatusItem, "project">, cap: number): string 
   return `its ${item.project ? "project" : "owner"} already runs ${cap} ${cap === 1 ? "item" : "items"}, the most at once`;
 }
 
-/** "Queued, 2nd in line. 4 of 4 runner slots are busy." Matches the Linear thought. */
 export function queueLine(queue: StatusQueuePosition): string {
   const tens = queue.position % 100;
   const suffix =
@@ -208,7 +205,6 @@ export function skillVersionLabel(version: string): string {
   return /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
 }
 
-/** Hours and minutes on a 24-hour clock in local time, such as 22:40. */
 export function clock24(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";

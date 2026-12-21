@@ -12,7 +12,6 @@ export type RunFileChunkRow = {
 
 type RunFileChunkAddress = { kind: RunFileChunkKind; runId: string; generation: number };
 
-/** Both kinds store the same chunk columns; only the agent session key ID is declared required. */
 function chunkTable(q: Q, kind: RunFileChunkKind) {
   return (
     kind === "transcript" ? q.t.runnerTranscriptChunk : q.t.agentSessionSnapshotChunk
@@ -64,7 +63,6 @@ export function* listRunFileChunksSteps(q: Q, file: RunFileChunkAddress): Steps<
   );
 }
 
-/** Records a stored chunk and moves the file's size to `end`; the caller holds the transaction. */
 export function* recordRunFileChunkSteps(
   q: Q,
   file: RunFileChunkAddress,
@@ -85,7 +83,6 @@ export function* recordRunFileChunkSteps(
   );
 }
 
-/** Records the key of a chunk stored before encryption, once it is sealed in place. */
 export function* setRunFileChunkKeySteps(
   q: Q,
   file: RunFileChunkAddress,

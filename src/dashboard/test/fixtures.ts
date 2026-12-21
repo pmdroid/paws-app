@@ -1,4 +1,3 @@
-// Test data for dashboard rendering. Never imported by production code.
 import {
   issueListItem,
   parseOverviewResponse,
@@ -32,10 +31,6 @@ import {
 import type { CloseoutView } from "../src/client/closeout";
 import type { Route } from "../src/client/route";
 
-/**
- * Every field of the fixture items, as the provider reads them before a resource picks its
- * fields: `issueList`, `issueResource`, `overviewOf`, `mergeQueueOf` and `questionReaders`.
- */
 export interface FullStatus {
   source: StatusSource;
   generatedAt: string;
@@ -406,12 +401,10 @@ const FIXTURE: FullStatus = {
   ],
 };
 
-/** The fixture with every Closeout attempt, check and finding, before the list trims them. */
 export function fullStatusFixture(): FullStatus {
   return structuredClone(FIXTURE);
 }
 
-/** What `GET /api/issues/<id>` carries of `full` for the issue `id`. */
 export function issueCiFixture() {
   const head = "b7e21aa".padEnd(40, "0");
   const at = "2026-10-09T20:40:00.000Z";
@@ -488,7 +481,6 @@ export function issueResource(full: FullStatus, id: string): IssueDetailResponse
   };
 }
 
-/** What `GET /api/issues` carries of `full`: one row per item. */
 export function issueList(full: FullStatus): IssueListResponse {
   return structuredClone({
     source: full.source,
@@ -587,13 +579,8 @@ function check(
   return { id, kind, state, command, detail };
 }
 
-/** The probe hash every fixture rule ran with. */
 export const FIXTURE_PROBE_SHA = `sha256:${"3f9a1c27e4b0".repeat(5)}d2c4`;
 
-/**
- * ENG-100's last Closeout attempt with repository rules: a pass, a probe failure, a rule waiting
- * for approval, an approval, a bypass, and a rule whose paths matched none of the change.
- */
 export function withOpenP1(full: FullStatus): FullStatus {
   const finding = {
     severity: "P1" as const,
@@ -738,10 +725,6 @@ export function withRulecheckFindings(full: FullStatus): FullStatus {
   return full;
 }
 
-/**
- * The data the dashboard has on `route`: the list of `full`, and on an issue page that issue's
- * detail.
- */
 export function pageData(
   full: FullStatus,
   route: Route,
@@ -844,7 +827,6 @@ export function questionReaders(
   };
 }
 
-/** What `GET /api/overview` carries of `full`, through the response parser. */
 export function overviewOf(full: FullStatus): OverviewResponse {
   const mergeEntries = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry]));
   const runs = new Map(full.runs.map((run) => [run.id, run]));
@@ -888,10 +870,6 @@ export function overviewOf(full: FullStatus): OverviewResponse {
   return parsed.response;
 }
 
-/**
- * A dashboard provider over `full`: the issue list, each issue's page, Overview, Questions, the
- * merge queue and check logs.
- */
 export function fixtureProvider(full: FullStatus | (() => FullStatus)): {
   issues(): IssueListResponse;
   issue(id: string): IssueDetailResponse | null;
@@ -917,7 +895,6 @@ export function fixtureProvider(full: FullStatus | (() => FullStatus)): {
     question: (id) => questionReaders(read()).question(id),
     checkLog: ({ itemId, attempt, checkId }) => {
       const status = read();
-      // A verdict without recorded attempts is one attempt, as the issue page shows it.
       const attempts = status.verdicts
         .filter((verdict) => verdict.itemId === itemId)
         .flatMap((verdict) =>
@@ -935,7 +912,6 @@ export function fixtureProvider(full: FullStatus | (() => FullStatus)): {
 
 const ISSUE_FOLDS = /^section\n(rules|risk|history|pr):/;
 
-/** A Closeout view with the issue page's folded sections open, as after a person opens them. */
 export function openedView(given: Record<string, boolean> = {}): CloseoutView {
   const open = new Proxy(
     { ...given },

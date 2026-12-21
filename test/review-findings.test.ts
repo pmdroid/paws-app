@@ -31,10 +31,6 @@ const REPOSITORY = {
 
 type Raw = { severity: "P0" | "P1" | "P2" | "P3"; location: string; explanation: string };
 
-/**
- * One accepted Closeout run of `itemId` at `head`: an `independent-review` record with `findings`
- * in the task's evidence, its step marked with `failOn` and the pre-existing indexes.
- */
 async function accept(
   db: Db,
   home: string,
@@ -190,7 +186,6 @@ test("the same finding on another item updates its count and last seen instead o
       pawsRoot: home,
       now: 1000,
     });
-    // Reworded only in case, spacing and the final period: the same finding.
     const again = {
       ...STALE,
       explanation: "Unchecked null:  the handler reads the user before the check",
@@ -208,7 +203,6 @@ test("the same finding on another item updates its count and last seen instead o
       pawsRoot: home,
       now: 2000,
     });
-    // Item b's next accepted head reports it once more; it is still two items.
     await accept(db, home, {
       itemId: "item-b",
       head: "d".repeat(40),
@@ -257,7 +251,6 @@ test("a finding a later accepted review of its path no longer reports is gone, a
       now: 1000,
     });
     await accept(db, home, { itemId: "item-b", head: "c".repeat(40), at: 200, findings: [] });
-    // Another review's silence and an untouched path say nothing about it.
     await recordAcceptedFindings(db, {
       itemId: "item-b",
       head: "c".repeat(40),
@@ -342,7 +335,6 @@ test("dismiss, reopen and filed set the status with who changed it and when", as
       statusReason: "Legacy module, removed next quarter.",
     });
     expect(await listReviewFindings(db, { status: "open" })).toEqual([]);
-    // A dismissed finding reported again keeps its status.
     await recordAcceptedFindings(db, {
       itemId: "item-a",
       head: "a".repeat(40),

@@ -115,7 +115,6 @@ describe("Findings page", () => {
     expect(html).toContain('<summary class="btn sm">Dismiss</summary>');
     expect(html).toContain('data-finding-dismiss="1"');
     expect(html).not.toContain("File an issue");
-    // The markup goes through the dashboard theme.
     expect(() => renderToStaticMarkup(themedMarkup(html))).not.toThrow();
   });
 
@@ -143,7 +142,6 @@ describe("Findings page", () => {
     expect(html).toContain("Dismissed by Ada 2026-10-28 10:00 UTC: Legacy, removed next quarter.");
     expect(html).toContain('Filed as <span class="lin-id">PAS-950</span> by Ben');
     expect(html).not.toContain('data-finding-dismiss="');
-    // Another origin's engine can be read but not changed.
     expect(renderFindings(view({ local: false }))).not.toContain("data-finding-dismiss");
   });
 

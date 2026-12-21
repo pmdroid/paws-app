@@ -112,7 +112,7 @@ describePglite((open) => {
   });
 
   test("the table accepts every link ask decision", async () => {
-    // Keyed by the union, so a new decision fails typecheck until it is listed here.
+    // Why: Keyed by the union, so a new decision fails typecheck until it is listed here.
     const decisions: Record<LinkAskDecision, true> = {
       approve: true,
       changes: true,

@@ -36,7 +36,6 @@ async function fixture() {
   await run(["clone", "--quiet", "--bare", publisher, remote]);
   await run(["-C", publisher, "push", "--quiet", remote, "HEAD:refs/heads/paws/task"]);
   await run(["clone", "--quiet", "--no-hardlinks", remote, worktree]);
-  // The checkout only makes commits; the item's head is the candidate ref in its Git directory.
   const mirror = join(worktree, ".git");
   const adopt = () => run(["--git-dir", mirror, "update-ref", REF, "HEAD"]);
   await adopt();

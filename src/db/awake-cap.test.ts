@@ -81,7 +81,6 @@ async function jobStatuses(db: Db): Promise<Record<string, string>> {
   );
 }
 
-/** Claims a job for the item, as one holds it while Closeout verifies. */
 async function verifyingJob(db: Db, itemId: string, now: number) {
   await enqueueJob(db, { queue: JOB_KIND.reverify, payload: { itemId }, now });
   return (await claimNextJob(db, {
@@ -127,7 +126,7 @@ test("the job loop bills only active agent and Closeout work across every waitin
   const accrue = async () => (await accrueAwake(db, item.id, clock.mono(), clock.now())).item;
   await accrue();
   clock.advance(60 * MINUTE);
-  expect((await accrue()).awakeMs).toBe(0); // queued
+  expect((await accrue()).awakeMs).toBe(0);
   jobs.register(JOB_KIND.start, async (job) => {
     const { run } = await beginImplementRun(db, item.id, clock.now());
     expect((await accrue()).awakeMs).toBe(0);
@@ -181,7 +180,7 @@ test("the job loop bills only active agent and Closeout work across every waitin
     });
     await applyWorkItemEvent(db, item.id, "closeout_accepted");
     clock.advance(60 * MINUTE);
-    expect((await accrue()).awakeMs).toBe(10 * MINUTE); // merge queue, even while the job is held
+    expect((await accrue()).awakeMs).toBe(10 * MINUTE);
   });
   const id = await enqueueJob(db, {
     queue: JOB_KIND.start,
@@ -189,7 +188,7 @@ test("the job loop bills only active agent and Closeout work across every waitin
     now: clock.now(),
   });
   await admit(db, item.id, id, clock.now());
-  clock.advance(60 * MINUTE); // The claim must settle queued time even without a supervisor tick.
+  clock.advance(60 * MINUTE); // Invariant: The claim must settle queued time even without a supervisor tick.
   expect(await jobs.tick([JOB_KIND.start])).not.toBeNull();
   expect(await getWorkItem(db, item.id)).toMatchObject({
     state: "merge_queue",
@@ -411,7 +410,6 @@ describe("awake-time cap after Closeout accepted the work", () => {
         now: clock.now(),
       });
       const handling = new Promise<void>((resolve) => (started = resolve));
-      // The claim is awaited; the handler then holds the job until finish().
       const running = jobs.tick([JOB_KIND.reverify]);
       await handling;
       return { running };
@@ -431,7 +429,6 @@ describe("awake-time cap after Closeout accepted the work", () => {
     await accrue();
     await applyWorkItemEvent(db, item.id, "turn_ended");
 
-    // Two idle hours in verifying, then a job claims the item before the next accrual.
     clock.advance(2 * 60 * MINUTE);
     let { running } = await verify();
     expect(await getWorkItem(db, item.id)).toMatchObject({
@@ -440,7 +437,6 @@ describe("awake-time cap after Closeout accepted the work", () => {
     });
     clock.advance(10 * MINUTE);
     await accrue();
-    // The job ends between accruals: its last five minutes still count.
     clock.advance(5 * MINUTE);
     finish();
     await running;
@@ -684,7 +680,6 @@ describe("awake-time cap after Closeout accepted the work", () => {
       leaseMs: 60 * MINUTE,
       queues: [JOB_KIND.reverify],
     }))!;
-    // A late old writer cannot start a wait for its replacement.
     await markJobAwakeWait(db, job, true, clock.mono(), clock.now());
     clock.advance(MINUTE);
     expect((await accrueAwake(db, item.id, clock.mono(), clock.now())).item.closeoutMs).toBe(

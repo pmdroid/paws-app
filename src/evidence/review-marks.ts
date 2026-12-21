@@ -31,7 +31,6 @@ export type VisualReviewChanges = (input: {
   answeredBy: string;
   note: string;
   marks: readonly VisualReviewMark[];
-  /** The Paws account for the Audit history row. */
   actor: { workspaceId: string; userId: string; name: string };
 }) => Promise<"answered" | "forbidden" | "rejected">;
 

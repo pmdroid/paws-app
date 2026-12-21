@@ -6,14 +6,9 @@ import { repoApiPath } from "./client";
 import { GitHubHttpError, type GitHubClient } from "./types";
 import { gitHubReadFault } from "./workspace-fault";
 
-/** Reads of a pull request while GitHub still computes `mergeable`. */
 export const PULL_MERGEABLE_READS = 4;
 export const PULL_MERGEABLE_RETRY_MS = 2_000;
 
-/**
- * Whether an open pull request's head merges into its base, as GitHub computed it. `conflict` is
- * `mergeable: false` or `mergeable_state: dirty`; `unknown` is GitHub not having computed it yet.
- */
 export type PullMergeable = {
   head: string;
   open: boolean;
@@ -28,9 +23,8 @@ const pullSchema = z.object({
   head: z.object({ sha: z.string() }),
 });
 
-/**
- * Read the pull request's `mergeable`. GitHub computes it lazily after main moves, so a null is
- * read again a few times. Null when the pull request cannot be read.
+/* Why: Read the pull request's `mergeable`. GitHub computes it lazily after main moves, so a null
+ * is read again a few times. Null when the pull request cannot be read.
  */
 export async function readPullMergeable(
   input: {

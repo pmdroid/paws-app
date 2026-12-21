@@ -46,7 +46,6 @@ test("workers get DOCKER_HOST only when the rootless Docker socket exists", asyn
 test("paws-agent executions get their own daemon's socket while its runtime directory exists", () => {
   expect(AGENT_DOCKER_SOCKET).toBe("/run/paws-agent-docker/docker.sock");
   const root = temporary("paws-agent-docker-");
-  // paws-runner cannot enter paws-agent's runtime directory, so only the directory is looked at.
   const socket = join(root, "paws-agent-docker", "docker.sock");
   expect(agentDockerEnv(socket)).toEqual({});
   writeFileSync(join(root, "paws-agent-docker"), "not a directory");

@@ -33,30 +33,22 @@ import { json, localRequest, readJson, sameToken } from "./handler";
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
-  /** Invalidate cached risk policy inputs after a settings write. */
   changed?: () => void;
   home: string;
   csrfToken: string;
   store?: Db;
-  /** Records each change in the audit history. */
   audit?: (action: string, subject: string) => Promise<void>;
   upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
-  /**
-   * Whether a high-risk pull request waits for an approval in Paws, and why not. The gate needs
-   * a dashboard link a person can open, so a Paws without an https public URL keeps it off.
-   */
   riskGate?: { on: boolean; reason?: string };
-  /** The files with at least `conflicts` merge-queue conflicts in the last `days` days, shown read-only. */
   hotFiles?: (rule: { conflicts: number; days: number }) => Promise<HotFileView[]>;
   readRepositoryConfig?: RepositoryConfigReader;
-  /** Current overlap holds: `held` waits for `holder` to merge because both change `files`. */
+  // Why: Current overlap holds: `held` waits for `holder` to merge because both change `files`.
   overlapHolds?: () => Promise<OverlapHoldView[]>;
 };
 
 export type OverlapHold = { held: string; holder: string };
 export type OverlapHoldView = OverlapHold & { repository: string; files: string[] };
 
-/** One conflict-prone file under Settings › Merging. */
 export type HotFileView = {
   repository: string;
   path: string;
@@ -176,8 +168,6 @@ export async function handleMergeSettingsRequest(
         conflictProne[field] = count;
         body = rest;
       }
-    // Retired: lanes split by project and person, an item without a project merges on its own,
-    // and the comment wait is a repository's `.agents/paws.yaml`. An older dashboard still sends them.
     if (isRecord(body)) {
       const { lanes: _lanes, noProject: _noProject, commentWait: _commentWait, ...rest } = body;
       body = rest;
@@ -204,7 +194,6 @@ export async function handleMergeSettingsRequest(
       400,
     );
   }
-  // A malformed saved file is repaired by this write.
   let current: StoredMerge = {};
   let before: MergeSettings | null = null;
   const deployment = readSettingsDefaults(options.home) ?? loadDeploymentDefaults();
@@ -380,7 +369,6 @@ async function hotFileView(
   };
 }
 
-/** One line per changed choice, for the audit history. */
 export function mergeChanges(
   before: Pick<MergePolicy, "default"> | null,
   after: Pick<MergePolicy, "default">,

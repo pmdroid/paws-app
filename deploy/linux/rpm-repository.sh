@@ -1,7 +1,5 @@
 set -euo pipefail
 set +x
-# Add the RPMs under $3 to the dnf repository at $2, sign each new package with rpmsign, regenerate the metadata
-# from every retained package with createrepo_c and sign repodata/repomd.xml (detached, armored). Signs with the only secret key in GNUPGHOME.
 mode=$1
 root=$2
 incoming=${3:-}

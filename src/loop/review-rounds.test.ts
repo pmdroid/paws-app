@@ -144,7 +144,6 @@ test("one elicitation with options names the recurring bug class and links to th
       ],
     },
   ]);
-  // Nobody answered yet, so no new round budget.
   expect((await recoveryOptions(db, itemId)).retryBaseline).toEqual([]);
 });
 
@@ -323,7 +322,6 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
   expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
     "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.",
   ]);
-  // The page cannot decide again once the reply did.
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,
@@ -451,7 +449,6 @@ test("Split is recommended over 600 lines or after new P1s, and only when Split 
     newP1sInLatestRound(runs, "item", runs.at(-1)!.head);
   expect(fresh(...series("a", "b"))).toBe(true);
   expect(fresh(...series("a", "a"))).toBe(false);
-  // The budget-ending round is published as exhausted with its findings.
   expect(fresh(round("h1", 1, "P1@a.ts:1"), exhausted("h2", 2, "P1@b.ts:2"))).toBe(true);
   expect(fresh(round("h1", 1, "P1@a.ts:1"), round("h2", 2, "P1@a.ts:1 P2@c.ts:3"))).toBe(false);
 });

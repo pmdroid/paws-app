@@ -182,7 +182,9 @@ test("criteria reconciliation preserves manual ownership and commits mixed sibli
       .get("parent")!
       .subIssues.filter((child) => child.linearIssueId !== "removed");
 
-    // An error after sibling changes must roll back briefs, questions, jobs and activities together.
+    /* Invariant: An error after sibling changes must roll back briefs, questions, jobs and
+     * activities together.
+     */
     await execute(
       db,
       sql`CREATE FUNCTION fail_criteria_activity() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected activity failure'; END $$ LANGUAGE plpgsql`,
@@ -252,7 +254,6 @@ test("criteria reconciliation preserves manual ownership and commits mixed sibli
     await reconciler.reconcile({ itemId: manualId, workspaceId: "workspace" });
     expect(await notices()).toHaveLength(1);
     expect(await jobs()).toEqual(afterJobs);
-    // Another edit needs another activity even though manual ownership keeps version 7.
     tracker.epics
       .get("parent")!
       .subIssues.find((child) => child.linearIssueId === "manual")!.description =

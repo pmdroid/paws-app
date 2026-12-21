@@ -171,18 +171,12 @@ type Active = {
   workMs: number;
   workLimitMs: number;
   stallDeadline?: number;
-  /** Monotonic time of the heartbeat that reported the server lease and alive mark. */
   agreedAt?: number;
-  /** Wall time of that heartbeat. */
   agreedWallAt?: number;
-  /** Paws alive mark from that heartbeat. Absent when Paws did not offer offline credit. */
   serverAliveAt?: number;
-  /** Lease expiry Paws reported then, before offline credit. */
   serverLeaseUntil?: number;
-  /** Budget from that heartbeat. */
   offlineBudgetMs?: number;
   grant?: RunnerGrant;
-  /** When `grant` was issued, so it is renewed halfway through its lifetime. */
   grantedAt?: number;
   task?: Promise<void>;
   delivering?: Promise<void>;
@@ -202,30 +196,23 @@ type Active = {
   restarts?: number;
   pushTries?: number;
   pushAt?: number;
-  /** Candidate pushes GitHub refused in a push outage; they never count toward `pushTries`. */
+  /* Invariant: Candidate pushes GitHub refused in a push outage; they never count toward
+   * `pushTries`.
+   */
   outageTries?: number;
   repositories?: {
     offset: number;
     requested: Set<string>;
     adding?: Promise<void>;
   };
-  /** Set once the worker's runtime install report is in the inventory. */
   runtimesRecorded?: boolean;
   sessionTries?: number;
-  /**
-   * Handovers Paws asked for: the deadline of one the worker has not heard yet, and how many it
-   * was sent. Each request goes to the worker on its own, so a timed-out one can be asked again.
-   */
   handover?: { pending?: number; sent: number };
-  /** Checkpoints Paws asked for before a stop, and how many the worker was sent. */
   checkpoints?: { asked: number; sent: number };
   checkpointSha?: string;
   handoff?: { sha256: string; offset: number; sealed: boolean };
-  /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
-  /** The one checkpoint bundle upload in flight; the next interval push waits for it. */
   checkpointUpload?: Promise<void>;
-  /** Releases a push waiting for that upload when a stop or handover arrives. */
   checkpointWait?: () => void;
   githubRead?: {
     sent: number;
@@ -233,7 +220,6 @@ type Active = {
     nextAt: number;
     failures: number;
     fetching?: Promise<void>;
-    /** Failure reasons already handed to the worker, each once. */
     reported?: Set<GitHubReadFailure>;
   };
 };
@@ -242,7 +228,6 @@ const GITHUB_READ_REFRESH_MS = 10 * 60_000;
 const GITHUB_READ_RECHECK_MS = 5 * 60_000;
 const GITHUB_READ_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
 
-/** The session description the worker writes next to its bundle. */
 const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   generation: true,
   agentVersion: true,
@@ -306,24 +291,20 @@ export async function openRunnerRuntime(options: {
   repositoryRoot: string;
   home: string;
   broker?: RunnerBrokerClient;
-  /** Installs registered skills from the heartbeat manifest and reports what is installed. */
   skills?: RunnerSkillInstaller;
-  /** Reports the coding agent versions and forwards the ones Paws asks for to the installer. */
   agents?: RunnerAgents;
   onFinishedRuns?: (runIds: readonly string[]) => void;
   networkGit?: Parameters<typeof createRunnerRepositories>[0]["networkGit"];
   now?: () => number;
   monotonic?: () => number;
   onError?: (error: Error) => void;
-  /** Read before admitting work, so a lowered value holds back new work without stopping any. */
+  // Why: Read before admitting work, so a lowered value holds back new work without stopping any.
   concurrency?: number | (() => number);
   stopWaitMs?: number;
   cleanupAttemptMs?: number;
   cleanupRetryMs?: number;
   deliveryWaitMs?: number;
-  /** The first wait before a session upload is retried during restart recovery; it doubles. */
   sessionRetryMs?: number;
-  /** First delay between stored-result attempts, doubling up to one minute. */
   resultRetryMs?: number;
 }) {
   if (options.daemon.status().phase !== "paired")
@@ -365,7 +346,6 @@ export async function openRunnerRuntime(options: {
     attemptWaiters.delete(id);
   }
   const runtimes = openRunnerRuntimeInventory({ root: options.root, now, onError: report });
-  /** Move the worker's runtime install report into the inventory once it exists. */
   function collectRuntimes(entry: Active) {
     if (entry.runtimesRecorded) return;
     let raw: Buffer;
@@ -549,10 +529,6 @@ export async function openRunnerRuntime(options: {
         ),
       );
   }
-  /**
-   * While Paws is unreachable, move the deadline with `creditedLeaseUntil` and the alive mark
-   * from the last heartbeat. No credit leaves the clamped deadline from that heartbeat.
-   */
   function accountWork(entry: Active) {
     const at = monotonic();
     const elapsed = Math.max(0, at - entry.accountedAt);
@@ -605,8 +581,9 @@ export async function openRunnerRuntime(options: {
   }
   async function grant(entry: Active) {
     check(entry);
-    // Renewed halfway through its lifetime: a busy Paws can take many seconds to answer a
-    // request, and a grant that expires while the request waits refuses it with 403.
+    /* Why: Renewed halfway through its lifetime: a busy Paws can take many seconds to answer a
+     * request, and a grant that expires while the request waits refuses it with 403.
+     */
     const at = now();
     if (
       !entry.grant ||
@@ -763,7 +740,6 @@ export async function openRunnerRuntime(options: {
             : "fetch";
       if (read.reported?.has(reason)) return;
       try {
-        // The worker turns it into one github_read_failed event; the reason is all it carries.
         publishRunnerAnswer(options.spool, entry.execution.id, {
           requestId: runnerGitHubReadFailedId(GITHUB_READ_FAILURES.indexOf(reason) + 1),
           answer: reason,
@@ -1270,7 +1246,6 @@ export async function openRunnerRuntime(options: {
         /grant.*(invalid|expired)/i.test(error.reason ?? "")
       )
         throw error;
-      // Artifact refusal is not result refusal. Paws still needs the run's failure result.
     }
     for (let attempt = 1; ; attempt++) {
       try {
@@ -1288,10 +1263,6 @@ export async function openRunnerRuntime(options: {
       }
     }
   }
-  /**
-   * Uploads the agent session the worker bundled at the end of a run's turn, from the offset the
-   * journal holds, then seals it with the runner's installed agent version.
-   */
   async function uploadSession(
     execution: Execution,
     token: () => Promise<string>,
@@ -1366,7 +1337,6 @@ export async function openRunnerRuntime(options: {
       return false;
     }
   }
-  /** A snapshot that cannot be saved never holds back or fails the run. */
   function skipSession(execution: Execution, error: unknown) {
     journal.sessionDone(execution.id, "skipped");
     report(
@@ -1388,7 +1358,7 @@ export async function openRunnerRuntime(options: {
     return entry.quiesced;
   }
   function expired(entry: Active) {
-    // A running worker may bridge an unavailable control plane, but never a refusal.
+    // Security: A running worker may bridge an unavailable control plane, but never a refusal.
     if (
       (unreachable || pulsing !== undefined) &&
       entry.execution.phase === "running" &&
@@ -1489,7 +1459,7 @@ export async function openRunnerRuntime(options: {
           journalCaught(error, "runner-runtime.pulse.installed", null);
           report(error);
         }
-        // Paws renews only the work named here, so a restart that lost a command fences it.
+        // Why: Paws renews only the work named here, so a restart that lost a command fences it.
         const response = await options.daemon.heartbeat(
           options.skills?.installed(),
           runtimes.installed(),
@@ -1531,7 +1501,7 @@ export async function openRunnerRuntime(options: {
             journalCaught(error, "runner-runtime.pulse.apply", null);
             report(error);
           }
-        // Downloads can take longer than a heartbeat, so they run beside the lease renewal.
+        // Why: Downloads can take longer than a heartbeat, so they run beside the lease renewal.
         if (response.skills && options.skills)
           void options.skills
             .sync(response.skills)
@@ -1623,10 +1593,6 @@ export async function openRunnerRuntime(options: {
     });
     return pulsing;
   }
-  /**
-   * Downloads the session snapshot a moved run restores, checked against the signed size and
-   * sha256. Any failure leaves no file, and the worker starts a new session and says why.
-   */
   async function downloadSession(entry: Active): Promise<string | undefined> {
     const command = entry.execution.command;
     if (command.type !== "run" || !command.restoreSession) return undefined;
@@ -1941,8 +1907,9 @@ export async function openRunnerRuntime(options: {
             );
           }
         } catch (error) {
-          // 422 is Paws refusing this artifact, such as one past the count limit. The event goes
-          // out marked dropped so the agent gets a tool error; auth and fencing stay fatal.
+          /* Why: 422 is Paws refusing this artifact, such as one past the count limit. The event
+           * goes out marked dropped so the agent gets a tool error; auth and fencing stay fatal.
+           */
           if (!(error instanceof RunnerRequestError) || error.status !== 422) throw error;
           journalCaught(
             error,
@@ -1970,7 +1937,6 @@ export async function openRunnerRuntime(options: {
           const sha = delivery.event.sha;
           checkpoint = { sha, bundle: await publishCheckpoint(entry, sha) };
         } catch (error) {
-          // A control-plane outage retries the delivery; a refused push only goes unrecorded.
           if (
             entry.abort.signal.aborted ||
             (error instanceof RemoteFailure && !(error instanceof GitHubFailure))
@@ -2005,7 +1971,6 @@ export async function openRunnerRuntime(options: {
       check(entry);
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
-      // The checkpoint is on GitHub and reported; its bundle reaches Paws after, off this path.
       if (checkpoint) uploadCheckpoint(entry, delivery.sequence, checkpoint.sha, checkpoint.bundle);
     }
     if (entry.execution.command.type === "checks") return;
@@ -2077,7 +2042,6 @@ export async function openRunnerRuntime(options: {
     });
     return bundle;
   }
-  /** Waits for the upload in flight, unless the run is stopping or starts to stop meanwhile. */
   async function checkpointUploaded(entry: Active) {
     const upload = entry.checkpointUpload;
     if (!upload || checkpointStopping(entry)) return;
@@ -2088,7 +2052,6 @@ export async function openRunnerRuntime(options: {
     await Promise.race([upload, stop]);
     entry.checkpointWait = undefined;
   }
-  /** A stop or handover keeps the pushed checkpoint on GitHub and never waits for its upload. */
   function checkpointStopping(entry: Active) {
     return (
       closed ||
@@ -2097,9 +2060,8 @@ export async function openRunnerRuntime(options: {
       (entry.checkpoints?.asked ?? 0) > 0
     );
   }
-  /**
-   * Uploads a pushed checkpoint's bundle under its journal sequence, which only increases for a
-   * generation, so an earlier ready receipt is never replaced. A failure is journaled: the
+  /* Why: Uploads a pushed checkpoint's bundle under its journal sequence, which only increases
+   * for a generation, so an earlier ready receipt is never replaced. A failure is journaled: the
    * checkpoint stays on GitHub, just without a receipt.
    */
   function uploadCheckpoint(entry: Active, sequence: number, sha: string, bundle: Buffer) {
@@ -2108,7 +2070,7 @@ export async function openRunnerRuntime(options: {
     const { runId } = command;
     const at = { generation: command.generation, kind: "checkpoint" as const, sequence };
     const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-    // Checked inside the callback, so a renewal or retry cannot start a request after a stop.
+    // Why: Checked inside the callback, so a renewal or retry cannot start a request after a stop.
     const send = <T>(request: (token: string) => Promise<T>) =>
       withGrant(entry, (token) => {
         if (checkpointStopping(entry)) throw new Error("Runner is stopping the run");
@@ -2250,7 +2212,9 @@ export async function openRunnerRuntime(options: {
     collectRuntimes(entry);
     check(entry);
     await deliver(entry);
-    // The result ends the assignment and its grants, so a normal end lets the upload finish first.
+    /* Why: The result ends the assignment and its grants, so a normal end lets the upload finish
+     * first.
+     */
     if (entry.checkpointUpload && !checkpointStopping(entry)) return;
     const publication =
       journal.publication(entry.execution.id) ??
@@ -2271,13 +2235,10 @@ export async function openRunnerRuntime(options: {
       );
     } catch (error) {
       if (entry.abort.signal.aborted) throw error;
-      // An outage retries on the next tick from the stored offset, a few times at most.
       entry.sessionTries = (entry.sessionTries ?? 0) + 1;
       if (error instanceof RemoteFailure && entry.sessionTries < SESSION_UPLOAD_TRIES) throw error;
       skipSession(entry.execution, error);
     }
-    // A handover whose session could not be published is no handover: the run stays here, and
-    // its next turn loads the session on this runner. Checked on every pass, as delivery repeats.
     if (
       result.handedOver &&
       journal.sessionCursor(entry.execution.id).state !== "sealed" &&
@@ -2309,7 +2270,6 @@ export async function openRunnerRuntime(options: {
       if (!credential.branch) throw new Error("Runner publication branch is missing");
       entry.publicationBranch = credential.branch;
       try {
-        // A push refused because the branch moved is rebased onto it here, not sent back (PAS-886).
         result.candidateSha = await repositories.publish(
           entry.execution.command,
           {
@@ -2335,8 +2295,6 @@ export async function openRunnerRuntime(options: {
         }
         if (!(error instanceof GitHubFailure)) throw error;
         journalCaught(error, "runner-runtime.complete.publish", entry.execution.command.itemId);
-        // A push outage keeps the finished turn's candidate here and retries the push until
-        // GitHub takes it, so Paws never sees a candidate GitHub doesn't have (PAS-867).
         if (isPushOutage(error.message)) {
           const waited = entry.outageTries ?? 0;
           entry.outageTries = waited + 1;
@@ -2345,7 +2303,6 @@ export async function openRunnerRuntime(options: {
         }
         const tries = (entry.pushTries ?? 0) + 1;
         entry.pushTries = tries;
-        // Staging fails on the runner before any push, so a retry fails the same way.
         const staging = error.message.indexOf(PUBLICATION_STAGING_FAILURE);
         const permanent = staging >= 0 || PERMANENT_PUSH_REJECTION.test(error.message);
         if (!permanent && tries <= CANDIDATE_PUSH_RETRY_MS.length) {
@@ -2423,8 +2380,9 @@ export async function openRunnerRuntime(options: {
         !entry &&
         !journal.terminationPending(command.runId, command.generation)
       ) {
-        // No admitted execution or in-flight preparation can start this generation.
-        // Persist proof before acknowledging receipt, including across a lost heartbeat.
+        /* Invariant: No admitted execution or in-flight preparation can start this generation.
+         * Persist proof before acknowledging receipt, including across a lost heartbeat.
+         */
         journal.confirmTermination(command);
       }
       if (command.type === "handover") {
@@ -2435,7 +2393,6 @@ export async function openRunnerRuntime(options: {
         } else
           report(new Error(`Runner has no running session of run ${command.runId} to hand over`));
       }
-      // A run that already ended has its work in its candidate; nothing is left to checkpoint.
       if (
         command.type === "checkpoint" &&
         entry?.execution.command.type === "run" &&
@@ -2815,8 +2772,9 @@ export async function openRunnerRuntime(options: {
           ...resultDeliveries.values(),
           ...[...active.values()].flatMap((entry) => [entry.task, entry.delivering]),
         ]);
-        // Return after a bounded shutdown without erasing unresolved cleanup. Keep
-        // the journal open until callbacks settle; a new process restores the same rows.
+        /* Invariant: Return after a bounded shutdown without erasing unresolved cleanup. Keep the
+         * journal open until callbacks settle; a new process restores the same rows.
+         */
         void draining.then(() => journal.close());
         await settle([draining]);
       })();

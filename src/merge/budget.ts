@@ -1,23 +1,17 @@
-/** Returns allowed in a row for known-main conflicts and genuine push conflicts. */
 export const MAX_REBASE_RETURNS = 3;
-/** Returns allowed in any hour, whatever caused them, so a busy main cannot loop forever. */
 export const MAX_REBASE_RETURNS_PER_HOUR = 6;
 export const REBASE_RETURN_WINDOW_MS = 60 * 60 * 1000;
 
-/** A conflict with main: the main commit and files, when known. */
 export type RebaseConflict = {
   base: string | null;
   reason?: "merge" | "github_queue" | "linear" | "push";
   files: readonly string[] | null;
 };
 
-/** A return already spent on a conflict, oldest first. */
 export type SpentRebaseReturn = RebaseConflict & { recordedAt: number | null };
 
 export type RebaseBudget = { allowed: true; spent: number } | { allowed: false; message: string };
 
-/** Known-main returns share one consecutive budget until a person replies.
- * Push conflicts share that budget; other unknown-main returns count only toward the rolling hour. */
 export function rebaseBudget(
   spent: readonly SpentRebaseReturn[],
   conflict: RebaseConflict,

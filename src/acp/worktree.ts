@@ -46,11 +46,9 @@ async function revParse(gitDir: string, ref: string): Promise<string | undefined
   }
 }
 
-/**
- * Bare clone under `~/.paws/repos/<owner>/<repo>.git`.
- *
- * Fetch stores remote branches at `origin/*` so a worktree can be added from
- * `origin/main` without moving a branch that is already checked out.
+/* Why: Bare clone under `~/.paws/repos/<owner>/<repo>.git`. Fetch stores remote branches at
+ * `origin/*` so a worktree can be added from `origin/main` without moving a branch that is
+ * already checked out.
  */
 const mirrorWork = new Map<string, Promise<unknown>>();
 
@@ -183,18 +181,12 @@ export async function resolveStartRef(
   return undefined;
 }
 
-/**
- * `git worktree add ~/.paws/worktrees/<item> -b paws/<item> origin/main`.
- * An existing worktree for the item is reused. The caller's checkout is never used.
- */
 export async function createWorktree(options: {
   owner: string;
   repo: string;
   itemId: string;
   pawsRoot: string;
-  /** Where a new worktree starts. Missing means main; a given ref that does not exist throws. */
   startRef?: string;
-  /** The run's agent exclusions. Missing means nothing is left out. */
   checkoutExclusions?: readonly string[];
   cloneFrom?: string;
   remoteUrl?: string;
@@ -206,7 +198,6 @@ export async function createWorktree(options: {
   return onMirror(gitDir, () => addWorktree(gitDir, options));
 }
 
-/** An independent item checkout for installations that disable shared mirrors. */
 export async function createItemCheckout(options: {
   remoteUrl: string;
   itemId: string;
@@ -359,8 +350,10 @@ async function addWorktree(
     throw new Error(`worktree path ${path} already exists and is not a worktree of ${gitDir}`);
   }
 
-  // An explicit start ref is the work to build on, such as a continued branch's tip. Starting
-  // from main instead would push over that branch's commits, so a missing one is an error.
+  /* Why: An explicit start ref is the work to build on, such as a continued branch's tip.
+   * Starting from main instead would push over that branch's commits, so a missing one is an
+   * error.
+   */
   if (options.startRef && !(await revParse(gitDir, options.startRef))) {
     throw new Error(`mirror ${gitDir} has no ${options.startRef} to start the worktree from`);
   }
@@ -402,22 +395,15 @@ async function addWorktree(
 
 export interface CandidateHead {
   mirrorPath: string;
-  /** `refs/paws/candidates/<item>` in the mirror. */
   ref: string;
   head: string;
 }
 
-/**
- * The head of a runner-backed item, which has no worktree: its candidate ref in the bare mirror.
- * A new ref starts where {@link createWorktree} would start the worktree: the item's branch an
- * earlier worktree left, else `startRef`, else main. An existing ref is kept.
- */
 export async function ensureCandidateRef(options: {
   owner: string;
   repo: string;
   itemId: string;
   pawsRoot: string;
-  /** Where a new ref starts. Missing means main; a given ref that does not exist throws. */
   startRef?: string;
 }): Promise<CandidateHead> {
   const gitDir = mirrorPath(options.pawsRoot, options.owner, options.repo);
@@ -435,7 +421,7 @@ export async function ensureCandidateRef(options: {
       : await resolveStartRef(gitDir, options.startRef);
     const head = start && (await revParse(gitDir, `${start}^{commit}`));
     if (!head) throw new Error(`mirror ${gitDir} has no origin/main, main, or HEAD to start from`);
-    // An empty old value creates the ref only if it is still absent.
+    // Invariant: An empty old value creates the ref only if it is still absent.
     await git(["--git-dir", gitDir, "update-ref", ref, head, ""]);
     return { mirrorPath: gitDir, ref, head };
   });
@@ -516,7 +502,6 @@ export async function restoreCandidateRef(options: {
   });
 }
 
-/** Deletes a runner-backed item's candidate ref. */
 export async function removeCandidateRef(options: {
   owner: string;
   repo: string;

@@ -129,10 +129,6 @@ export const LOGIN_CHECK_KINDS: readonly string[] = ["login_check"];
 
 const RUNNER_HEALTH_RESULTS_KEPT = 50;
 
-/**
- * Deletes up to `limit` health results beyond each runner's latest 50 whose command expired
- * before `cutoff` and no unfinished model probe waits on, and returns how many it deleted.
- */
 export function* pruneRunnerHealthResultsSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { runnerHealthResult: h } = q.t;
   const prunable = sql`

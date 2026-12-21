@@ -14,12 +14,6 @@ import {
 import { dirname, join } from "node:path";
 import type { FakeResult, FakeScript, FakeStep } from "./script";
 
-/**
- * Stdio ACP agent used by tests. It speaks JSON-RPC newline messages.
- * `authenticate` is answered when a Grok script asks for it; Claude scripts
- * leave that method unused.
- */
-
 const resultPath = process.argv[2];
 const scriptPath = process.argv[3];
 const script: FakeScript = scriptPath
@@ -49,7 +43,6 @@ const state: FakeResult = {
   terminals: [],
 };
 
-/** `sessions` scripts successive spawns; a counter next to the script picks one. */
 const spawnSteps = (() => {
   if (!script.sessions?.length || !scriptPath) return script.steps;
   const counter = `${scriptPath}.spawns`;
@@ -392,12 +385,10 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
           ],
         });
       } catch (error) {
-        // Like a real agent, a failed permission request fails only that tool call.
         outcome = { error: error instanceof Error ? error.message : String(error) };
       }
       state.permissions.push({ toolCallId: step.toolCall.toolCallId, outcome });
       persist();
-      // A cancelled outcome means the client cancelled the prompt turn.
       if ((outcome as { outcome?: { outcome?: string } }).outcome?.outcome === "cancelled") {
         send({ jsonrpc: "2.0", id: prompt, result: { stopReason: "cancelled" } });
         return true;

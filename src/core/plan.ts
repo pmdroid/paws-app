@@ -1,6 +1,5 @@
-/**
- * One proposed sub-issue from a plan run. `blockedBy` holds the positions of
- * earlier drafts in the same proposal that must merge first.
+/* Invariant: One proposed sub-issue from a plan run. `blockedBy` holds the positions of earlier
+ * drafts in the same proposal that must merge first.
  */
 export type SubIssueDraft = {
   title: string;
@@ -9,7 +8,6 @@ export type SubIssueDraft = {
   blockedBy: readonly number[];
 };
 
-/** One sub-issue the tracker filed for a draft, in draft order. */
 export type FiledSubIssue = { id: string; identifier: string; url: string | null };
 
 export type PlanProject = { name: string; description: string; mocks: string[] };
@@ -18,10 +16,9 @@ export type PlanProjectFiled = { id: string; url: string | null; issues: FiledSu
 
 export const MAX_SUB_ISSUE_DRAFTS = 12;
 
-/**
- * Check drafts from a plan run or from storage. Titles are one line, every
- * draft names at least one acceptance criterion, and `blockedBy` only points
- * at earlier drafts, so the blocks order has no cycle.
+/* Why: Check drafts from a plan run or from storage. Titles are one line, every draft names at
+ * least one acceptance criterion, and `blockedBy` only points at earlier drafts, so the blocks
+ * order has no cycle.
  */
 export function validateSubIssueDrafts(value: unknown): SubIssueDraft[] {
   if (!Array.isArray(value) || value.length === 0)

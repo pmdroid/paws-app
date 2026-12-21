@@ -61,10 +61,6 @@ export function* itemReadinessSteps(
   }
 }
 
-/**
- * Identifiers of the issues that keep `itemId` held as "blocked". Empty only when readiness holds
- * it for something other than a blocker, which is an inconsistency for the caller to report.
- */
 export function* blockingIssuesSteps(
   q: Q,
   itemId: string,

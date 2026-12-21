@@ -23,7 +23,7 @@ test.each([
     output.watch();
     const [tick, interval] = timer.mock.calls[0]!;
     expect(interval).toBe(2_000);
-    // A timer firing slightly early must not defer the first output to a second tick.
+    // Invariant: A timer firing slightly early must not defer the first output to a second tick.
     now.mockReturnValue(1_999);
     tick();
     expect(published.map((text) => Buffer.byteLength(text))).toEqual([Buffer.byteLength(expected)]);

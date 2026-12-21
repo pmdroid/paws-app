@@ -60,7 +60,6 @@ import { parentSummaryMessage, type SummaryIssue, type SummarySubIssue } from ".
 import { issueDropped, openSubIssue } from "./scope";
 import { dashboardUrl } from "../dashboard-links";
 
-/** Refusal for a Linear event on a sub-issue that already runs in another session. */
 export const PARENT_REFUSAL = {
   outcome: "refused" as const,
   reason: "This issue is a sub-issue of a delegated parent and continues in its earlier session.",
@@ -88,22 +87,13 @@ type SubIssue = {
   delegationId: string | null;
 };
 
-/** A sub-issue of a delegated parent and what it still waits for before its session opens. */
 export type ParentSubIssueProgress = SubIssue & { waitingFor: string[] };
 
-/**
- * A delegated parent issue whose sub-issues each run in their own Linear session (one issue,
- * one run, one session). Intake adopts the parent; a recurring job opens each sub-issue's
- * session once its blockers finish and ends the parent's session with one summary. The parent's
- * delegation id groups the sub-issues; each sub-issue keeps its own delegation.
- */
 export function createParentDelegations(input: {
   store: Db;
   tracker: Pick<TrackerAdapter, "listDeps">;
   lifecycle: Pick<LinearIssueLifecycle, "inspect">;
-  /** Absent when Paws cannot open Linear sessions; parents then run in their own session. */
   startSession?: ReturnType<typeof createSessionStarter>;
-  /** Re-run intake for a sub-issue session whose intake did not finish. */
   resumeSession: (sessionId: string) => Promise<void>;
   origin: string;
   now?: () => number;
@@ -146,7 +136,6 @@ export function createParentDelegations(input: {
     });
     return { outcome: "refused" as const, reason };
   }
-  /** A sub-issue whose earlier attempt failed may start again in a new session. */
   function* restartableSteps(q: Q, parent: Parent, sub: SubIssue): Steps<boolean> {
     return (
       parent.stoppedAt === null &&
@@ -230,10 +219,6 @@ export function createParentDelegations(input: {
       waiting.push(yield* identifierForSteps(q, parent, blockerId));
     return waiting.sort();
   }
-  /**
-   * End the parent's own session with one response once its sub-issue sessions are open:
-   * each sub-issue, whether it started, and the unfinished issues it waits for.
-   */
   async function summarize(
     parent: Parent,
     signal: AbortSignal,
@@ -507,7 +492,6 @@ export function createParentDelegations(input: {
 
   return {
     adoptParentSteps,
-    /** The sub-issues of a delegated parent, in blocks order, and what each waits for. */
     progress(parentDelegationId: string): Promise<ParentSubIssueProgress[]> {
       return store.run(function* (q): Steps<ParentSubIssueProgress[]> {
         const parent = yield* readParentSteps(q, parentDelegationId);

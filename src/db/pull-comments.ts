@@ -24,7 +24,6 @@ export type PullCommentRecord = {
   commentId: number;
   itemId: string;
   pullNumber: number;
-  /** The review an inline comment was submitted with; the review's own id for a review. */
   reviewId: number | null;
   author: string | null;
   body: string;
@@ -37,18 +36,9 @@ export type PullCommentRecord = {
 
 type Row = Q["t"]["pullComment"]["$inferSelect"];
 
-/**
- * Quiet time after the last comment or changes-requested review before they go to the agent
- * together, unless `[merge] comment_quiet_seconds` says otherwise.
- */
 export const PULL_COMMENT_SETTLE_MS = 60_000;
-/**
- * The longest a steady stream of comments and reviews delays the restart, unless
- * `[merge] comment_max_wait_seconds` says otherwise.
- */
 export const PULL_COMMENT_MAX_SETTLE_MS = 5 * 60_000;
 
-/** How long comments and reviews are collected: `quietMs` after the latest, `maxMs` at most. */
 export type PullFeedbackWait = {
   quietMs: number;
   maxMs: number;
@@ -70,11 +60,6 @@ export function greatest(q: Q, ...values: SQL[]): SQL<number> {
   return sql`${sql.raw("GREATEST")}(${sql.join(values, sql`, `)})`;
 }
 
-/**
- * Move the item's pending comment job and changes-requested review jobs to a quiet minute after
- * `receivedAt`, never past five minutes after each job was created. A review and the comments and
- * bot reviews that follow it then reach the agent in one restart. The number of jobs moved.
- */
 export function* deferPullFeedbackSteps(
   q: Q,
   itemId: string,
@@ -98,7 +83,6 @@ export function* deferPullFeedbackSteps(
   return moved.length;
 }
 
-/** The item's pending comment job and the jobs of its open reviews. */
 function pullFeedbackJobs(q: Q, itemId: string) {
   const { job } = q.t;
   return or(
@@ -110,7 +94,6 @@ function pullFeedbackJobs(q: Q, itemId: string) {
   );
 }
 
-/** The job keys of this item's reviews that are still open. */
 export function openReviewJobs(q: Q, itemId: string): SQL {
   const { job, pullReview } = q.t;
   return inArray(
@@ -122,12 +105,6 @@ export function openReviewJobs(q: Q, itemId: string): SQL {
   );
 }
 
-/**
- * Record a pull request comment once by its source and GitHub id, and make sure one pending job
- * gathers the item's comments. A comment moves that job and the item's pending review jobs to a
- * minute after this comment, so comments and reviews close together become one restart. False when the
- * comment was already recorded. Call inside a transaction. `enqueued`: this call added the job.
- */
 export function* recordPullCommentSteps(
   q: Q,
   comment: Omit<PullCommentRecord, "handledAt" | "outcome">,
@@ -173,7 +150,6 @@ export async function recordPullComment(
   return recorded;
 }
 
-/** Defer the item's feedback jobs, and enqueue the comment job unless one is pending. True when this call enqueued it. */
 export function* gatherPullFeedbackSteps(
   q: Q,
   itemId: string,
@@ -223,7 +199,6 @@ export function* pullFeedbackDueSteps(q: Q, itemId: string) {
   return row === undefined ? null : Number(row.runAt);
 }
 
-/** This item's comments that have not reached the agent or the team yet, oldest first. */
 export function* pendingPullCommentsSteps(q: Q, itemId: string) {
   const { pullComment } = q.t;
   const rows = yield* q.all(
@@ -250,7 +225,6 @@ export async function pendingPullComments(store: Db, itemId: string): Promise<Pu
   return store.run((q) => pendingPullCommentsSteps(q, itemId));
 }
 
-/** Settle the given comments that are still open. The number settled. */
 export function* settlePullCommentsSteps(
   q: Q,
   comments: readonly Pick<PullCommentRecord, "source" | "commentId">[],
@@ -344,7 +318,6 @@ export function* pullReviewCheckWaitSteps(q: Q, itemId: string) {
     : null;
 }
 
-/** The newest item still in flight with this pull request on this repository. */
 export function* openItemIdForPullSteps(q: Q, owner: string, repo: string, pullNumber: number) {
   const { itemPullRequest, workItem, workItemRepository } = q.t;
   const row = yield* q.one(

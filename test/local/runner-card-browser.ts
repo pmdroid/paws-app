@@ -1,6 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../../src/dashboard/test/fixtures";
-// Captures the runner card at desktop and 390 px in light and dark, for visual proof.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/runner-card-browser.ts <evidence-directory> [prefix]
 import { chromium } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -188,7 +186,7 @@ try {
         const card = page.locator(`[data-runner-card="${id}"]`);
         await card.waitFor();
         await page.locator("#runner-history-heading + div table").waitFor();
-        // A string expression, because this file type-checks without the DOM library.
+        // Why: A string expression, because this file type-checks without the DOM library.
         const overflow = Number(
           await page.evaluate(
             "document.documentElement.scrollWidth - document.documentElement.clientWidth",
@@ -200,7 +198,6 @@ try {
           ),
         );
         const name = `${prefix}-${id === busy ? "busy" : "calm"}-${width}-${scheme}.png`;
-        // The sticky toolbar covers a scrolled card on phones, so phones capture the whole page.
         if (width < 768) await page.screenshot({ path: join(directory, name), fullPage: true });
         else await card.screenshot({ path: join(directory, name) });
         observations.push({ name, width, scheme, overflow, tableOverflow, errors });

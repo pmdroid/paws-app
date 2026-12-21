@@ -27,7 +27,6 @@ import { journalCaught } from "../journal";
 import { findingView, type FindingsOptions } from "./findings";
 import { FINDING_GROUPS_API_PATH, type FindingGroupsResponse } from "../finding-groups";
 
-/** Linear writes are injected by process composition; the dashboard owns no tracker client. */
 export type FindingGroupServices = {
   issues: {
     file(input: {
@@ -229,7 +228,9 @@ export async function handleFindingGroupsRequest(
     );
   if (activeActions.has(group.id))
     return Response.json({ error: "This group action is still running." }, { status: 409 });
-  // Store the chosen action before the network write. Stable Linear ids make retries safe.
+  /* Invariant: Store the chosen action before the network write. Stable Linear ids make retries
+   * safe.
+   */
   const claimed = await claimFindingGroupAction(
     store,
     group.id,
@@ -301,7 +302,9 @@ export async function handleFindingGroupsRequest(
     return Response.json({ ok: true, identifier });
   } catch (error) {
     journalCaught(error, "finding-groups.action", null);
-    // The adapter checks the stable Linear id before a definitive refusal, including on retries.
+    /* Invariant: The adapter checks the stable Linear id before a definitive refusal, including
+     * on retries.
+     */
     if (error instanceof Error && "noFindingWrite" in error && error.noFindingWrite === true)
       await releaseFindingGroupAction(store, group.id, action.action);
     if (error instanceof Error && "findingConflict" in error)

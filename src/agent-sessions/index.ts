@@ -28,7 +28,6 @@ export {
 export { createAgentSessionsHttp } from "./http";
 export { RunFileStorageError as AgentSessionStorageError } from "../run-files";
 
-// Snapshots are the `agent_session` kind of run file; these name its key and objects.
 export type AgentSessionObjects = RunFileObjects;
 export const AGENT_SESSION_KEY_FILE = RUN_FILE_KINDS.agent_session.keyFile;
 export const loadAgentSessionKey = (path: string) => loadRunFileKey("agent_session", path);

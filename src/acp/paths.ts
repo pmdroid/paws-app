@@ -19,16 +19,11 @@ export function worktreePath(root: string, itemId: string): string {
   return join(root, "worktrees", itemId);
 }
 
-/** `paws/eng-n` — the item id is lowercased, the worktree directory is not. */
 export function branchName(itemId: string): string {
   assertSafeSegment(itemId, "item id");
   return `paws/${itemId.toLowerCase()}`;
 }
 
-/**
- * `refs/paws/candidates/<item>`: the head of a runner-backed item in the bare mirror, which keeps
- * no worktree for it.
- */
 export function candidateRef(itemId: string): string {
   assertSafeSegment(itemId, "item id");
   return `refs/paws/candidates/${itemId}`;

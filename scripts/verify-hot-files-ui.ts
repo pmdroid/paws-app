@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Merging lists the conflict-prone files and what each holds, without per-file controls,
-// and an issue the scheduler holds for one shows which item it waits for.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-hot-files-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +28,6 @@ const settings = useMemorySettings(home, '[merge]\norder = "queue"\nmain_moved =
 const repositoryConfig = createFakeRepositoryConfigReader({
   "acme/platform": "version: 1\nmerge:\n  parallel_files: [src/dashboard/src/server/handler.ts]\n",
 });
-/** Keys of each PUT /api/settings/merging body the page sent. */
 const saves: string[][] = [];
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -112,7 +108,6 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     const merging = `http://127.0.0.1:${server.port}/dashboard/workspace/merging`;
-    /** Opens the Conflict-prone files fold and returns its section. */
     const open = async () => {
       const group = page.locator("#merge-hot-files-group");
       await expect(group.locator("> summary")).toContainText("Conflict-prone files");
@@ -133,7 +128,6 @@ try {
     );
     await expect(section.getByText("Show all 12")).toBeVisible();
     await section.getByText("Show all 12").click();
-    // Which files run in parallel is a repository setting now: no per-file hold control.
     await expect(section.locator("textarea, select")).toHaveCount(0);
     await expect(section.locator('input[type="checkbox"]')).toHaveCount(1);
     await expect(section.locator("li")).toHaveCount(12);

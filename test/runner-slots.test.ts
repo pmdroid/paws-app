@@ -235,7 +235,6 @@ test("a session moving off a runner shows its move there, and not once it landed
     status: "moving",
     reason: null,
   });
-  // Handed over and waiting: the slot is held, the lease ended, and the row says why.
   await endWork(db, runId, now);
   await noteRunnerSessionMove(db, {
     runId,
@@ -249,7 +248,6 @@ test("a session moving off a runner shows its move there, and not once it landed
     movable: false,
     move: { status: "waiting", reason: "Every other runner is busy." },
   });
-  // It lands on runner-2: it leaves runner-1's list and shows on runner-2's with no move.
   await seed(
     db,
     (q) =>

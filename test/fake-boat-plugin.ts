@@ -1,7 +1,6 @@
 import { createBoatVmPlugin } from "../src/plugins";
 import { isProvisioningError, type FakeBoat } from "../src/provisioning";
 
-/** Wrap the existing mutable test transport without capturing methods replaced by a test. */
 export function fakeBoatAdapter(
   boat: FakeBoat,
   verifyInboundPolicy: (name: string, requireEnforced: boolean) => Promise<void> = async () => {},

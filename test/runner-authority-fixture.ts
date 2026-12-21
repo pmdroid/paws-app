@@ -8,10 +8,6 @@ function hexDigest(label: string): string {
   return createHash("sha256").update(label).digest("hex");
 }
 
-/**
- * In-memory runner authority for non-TLS tests. Avoids spawning four `openssl` subprocesses
- * per runner enrollment while returning unique deterministic fingerprints and serials.
- */
 export function createFakeRunnerAuthority(): RunnerAuthority {
   const id = ++sequence;
   const certificate = `-----BEGIN CERTIFICATE-----\nFAKE-PAWS-AUTHORITY-${id}\n-----END CERTIFICATE-----\n`;

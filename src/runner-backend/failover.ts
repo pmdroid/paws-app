@@ -14,7 +14,6 @@ export class RetryableRunnerError extends Error {
     readonly publishedEffects = false,
     readonly usageLimit?: { resetsAt: number | null; recheckAt?: number },
     readonly restarted = false,
-    /** The runner stopped the session at a safe point so another runner continues it. */
     readonly handedOver = false,
     readonly bindingId?: string,
     readonly runnerFault = false,
@@ -29,10 +28,8 @@ export class RunnerTurnTimedOut extends RetryableRunnerError {
   }
 }
 
-/** Paws continues a minute after the reset, or tries again every 15 minutes without one. */
 export const USAGE_LIMIT_RESUME_SLACK_MS = 60_000;
 
-/** No runner can take the work until the agent's usage limit resets. */
 export class UsageLimitPause extends Error {
   override readonly name = "UsageLimitPause";
   constructor(
@@ -59,7 +56,6 @@ export type FailoverAttempt = (
   recovery?: { error: RetryableRunnerError; basePrompt: string },
 ) => Promise<RunAgentResult>;
 
-/** Waits out a usage limit. It returns at the resume time or throws when the run stops. */
 export type UsageLimitWait = {
   now(): number;
   pause(limit: UsageLimitPause, profilesChanged?: () => Promise<boolean>): Promise<void>;
@@ -352,7 +348,7 @@ export async function runWithFailover(
       }
       prompt = [
         basePrompt,
-        // A handed-over session may be restored on the new runner, so it is not always fresh.
+        // Why: A handed-over session may be restored on the new runner, so it is not always fresh.
         error.handedOver ? "" : "Continue in a fresh agent session.",
         error.message,
       ]

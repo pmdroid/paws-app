@@ -53,12 +53,10 @@ const runner: Runner = {
   codingAgents: [{ agent: "claude", current: "1", pending: null, reportedAt: now }],
   agents: [{ agent: "claude", state: "signed-in" }],
 };
-/** The single status line under the runner name. */
 function statusLine(html: string): string | undefined {
   return /<p class="runner-status">(.*?)<\/p>/.exec(html)?.[1];
 }
 
-/** One gauge's markup, from its `data-gauge` wrapper to the closing tag. */
 function gauge(html: string, name: string): string {
   return (
     new RegExp(`<div class="runner-gauge" data-gauge="${name}"[^>]*>(?:(?!</div>).)*</div>`).exec(
@@ -242,7 +240,6 @@ describe("runner list rows", () => {
     const tiles = text(runnerTilesMarkup(list, row));
     expect(tiles).toContain("Online 2/3");
     expect(tiles).toContain("Slots in use 4/10");
-    // The offline runner shows a bad tag.
     expect(tiles).toContain("Needs attention 1");
     expect(runnerTilesMarkup(list, row)).toContain("text-state-awaiting");
     expect(runnerTilesMarkup(list.slice(0, 2), row)).not.toContain("text-state-awaiting");
@@ -424,7 +421,6 @@ describe("what a runner is running now", () => {
         runnerDetailMarkup(busy, { ...view, userId: "someone", role }),
       )?.[0] ?? "";
     const admin = slotsOf("admin");
-    // Only the session with a live lease can be handed over now.
     expect(admin.match(/data-session-move=/g)).toHaveLength(1);
     expect(admin).toContain(
       `<button class="btn" data-session-move="run-1" data-runner="${runner.id}" data-focus="move:run-1">Move to another runner</button>`,
@@ -474,7 +470,6 @@ describe("what a runner is running now", () => {
       { runnerId: runner.id, busy: true },
     );
     expect(stayed).toContain("Not moved. The runner did not answer in time.");
-    // It can be asked again, but not while another change is in flight.
     expect(stayed).toContain('data-focus="move:run-1" disabled>Move to another runner</button>');
   });
 
@@ -501,7 +496,6 @@ describe("what a runner is running now", () => {
       );
       expect(before).not.toContain("Drained");
 
-      // Paws asked one move per session: the card counts them and offers nothing more to move.
       const moving = slotsOf(
         runnerDetailMarkup(
           draining(
@@ -514,7 +508,6 @@ describe("what a runner is running now", () => {
       expect(moving).not.toContain("data-runner-move-all");
       expect(moving.match(/Moving to another runner/g)).toHaveLength(2);
 
-      // One landed on the second runner; the other is still on its way.
       const one = slotsOf(
         runnerDetailMarkup(
           draining([{ ...two[1]!, move: { status: "moving", reason: null } }]),
@@ -573,7 +566,6 @@ describe("what a runner is running now", () => {
       const active = { ...draining(two), status: "active" as const };
       expect(runnerDetailMarkup(active, view)).not.toContain("Move running work");
       expect(runnerDetailMarkup(active, view)).not.toContain("runner-drain");
-      // Busy with another change: shown, but not usable.
       expect(runnerDetailMarkup(draining(two), { ...view, busy: true })).toContain(
         'data-focus="move-all:01JRUNNER0000000000000000A" disabled>Move running work</button>',
       );

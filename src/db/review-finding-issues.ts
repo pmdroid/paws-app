@@ -3,16 +3,10 @@ import { createHash } from "node:crypto";
 import { reviewFindingKey as coreFindingKey } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 
-/** Where a finding points: its path and its line, or `first-last`. */
 export type ReviewFindingPlace = { path: string; lines: string };
 
-/** The Linear issue filed from a pre-existing review finding. */
 export type ReviewFindingIssue = Q["t"]["reviewFindingIssue"]["$inferSelect"];
 
-/**
- * The path and lines of `path:line`, `path:line:column` or `path:first-last`, read as
- * Closeout reads a finding location. Null for anything else.
- */
 export function reviewFindingPlace(location: string): ReviewFindingPlace | null {
   const match = /^(.+?):(\d+)(?:-(\d+)|:\d+)?$/.exec(location.trim());
   if (!match) return null;
@@ -24,10 +18,6 @@ export function reviewFindingPlace(location: string): ReviewFindingPlace | null 
   return { path, lines: last > first ? `${first}-${last}` : String(first) };
 }
 
-/**
- * The key a filed issue is stored under: the repository, path, line range and finding text.
- * Null when the location names no line.
- */
 export function reviewFindingKey(input: {
   repository: string;
   location: string;
@@ -49,7 +39,6 @@ export function* getReviewFindingIssueSteps(q: Q, key: string): Steps<ReviewFind
   );
 }
 
-/** The filed issues of `keys`, by key. */
 export function* reviewFindingIssuesSteps(
   q: Q,
   keys: readonly string[],
@@ -67,7 +56,6 @@ export function* reviewFindingIssuesSteps(
   return found;
 }
 
-/** Stores the filed issue unless one is already stored for its key; returns the stored one. */
 export function* saveReviewFindingIssueSteps(
   q: Q,
   issue: ReviewFindingIssue,
@@ -97,7 +85,6 @@ type ReviewFindingIssueClaimInput = {
   now: number;
 };
 
-/** Run inside a transaction: the accepted check and the claim are one step. */
 export function* claimReviewFindingIssueSteps(
   q: Q,
   input: ReviewFindingIssueClaimInput,

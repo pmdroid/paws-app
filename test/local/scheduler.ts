@@ -77,7 +77,6 @@ export function spawnContender(directory: string, contender: number) {
   );
 }
 
-/** Waits for a contender and fails with its exit code, signal, stderr and stdout. */
 export async function contenderExited(child: ReturnType<typeof spawnContender>): Promise<void> {
   const [exit, stdout, stderr] = await Promise.all([
     child.exited,

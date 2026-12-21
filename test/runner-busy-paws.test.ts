@@ -30,7 +30,6 @@ const repository = {
   baseSha: "a".repeat(40),
 };
 
-/** One run leased to a runner whose only slot is full, at a clock the test moves. */
 async function fixture(checks = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-busy-"));
   const clock = { at: Date.now() };
@@ -207,7 +206,6 @@ test("a heartbeat 70 s late for a run the runner reports, on a full runner, rene
       ).fenced,
     ).toEqual([]);
     f.clock.at += 60_000 + 70_000;
-    // Before the late heartbeat lands, the run's own requests still see it as reported.
     const renewed = await f.work.issueGrant({
       runnerId: f.runnerId,
       runId: f.run.id,

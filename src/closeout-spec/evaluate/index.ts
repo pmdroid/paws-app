@@ -1,10 +1,3 @@
-/**
- * Closeout draft 0.1 acceptance decision.
- *
- * `evaluate` is a pure function. Policy loading, command execution, and
- * review intake stay outside this module and pass their results in.
- */
-
 export { evaluate, decisionExit, INVALID_INVOCATION_EXIT } from "./evaluate";
 export type { EvaluateRequest } from "./evaluate";
 

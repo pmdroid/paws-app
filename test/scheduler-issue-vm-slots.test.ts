@@ -202,11 +202,9 @@ test("pinned busy runners and account-blocked runners do not overflow to issue V
           return syncSteps(() => ({ wait: "Waiting for its issue VM" }));
         },
       });
-    // Occupy the runner's single slot first.
     expect(await pass()).toEqual(["running-slot"]);
     requested.length = 0;
 
-    // Now queue a pinned item and a quota-blocked item: neither should overflow to a new issue VM.
     for (const id of ["pinned-item", "quota-item"]) await queue(id);
     expect(await pass()).toEqual([]);
     expect(requested).toEqual([]);
@@ -243,9 +241,6 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
       recordedAt: NOW,
     });
     const setupItems: string[] = [];
-    // `a-first` has a personal runner (admitted in this tick); `b-overlap` has no personal runner
-    // so it enters `order` (as a deferred overlap waiter) and hits the `setup` pre-pass before
-    // `overlapping(item, occupants)` holds it behind `a-first`.
     const admitted = await dispatch(db, {
       now: NOW,
       admission: workspaceAdmission(db),
@@ -275,8 +270,6 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
         }),
     });
     expect(admitted).toEqual(["a-first"]);
-    // Owner has a VM provider so `b-overlap` is not put on runner_setup_hold,
-    // AND no issue_vm row was created eagerly in the setup pre-pass or before the overlap check.
     expect(setupItems).toEqual([]);
     expect(await db.run((q) => latestItemIssueVmSteps(q, "a-first"))).toBeNull();
     expect(await db.run((q) => latestItemIssueVmSteps(q, "b-overlap"))).toBeNull();

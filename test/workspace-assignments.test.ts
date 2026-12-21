@@ -357,7 +357,6 @@ async function fixture({
       now: () => clock.now(),
       log: (line) => logs.push(line),
       fetch: (async (input, init) => {
-        // A fake GitHub OAuth: Paws never reaches github.com in tests.
         if (String(input) === "https://github.com/login/oauth/access_token") {
           githubCalls.push("token");
           return Response.json({ access_token: "ghu_onboardingFixture", scope: "" });
@@ -429,7 +428,6 @@ async function fixture({
     });
   }
   const delivered = new Set<number>();
-  /** Sends every queued Linear write to the fake tracker, as the outbox would. */
   async function deliver() {
     for (const row of await listOutbox(db))
       if (row.status === "pending" && !delivered.has(row.id)) {
@@ -483,7 +481,6 @@ async function fixture({
     get sessionReads() {
       return sessionReads;
     },
-    /** Linear reads made by the assignment decisions themselves, not by intake. */
     get decisionReads() {
       return { session: sessionReads, issue: issueReads, epic: epicReads };
     },
@@ -620,8 +617,6 @@ for (const change of [
       const jobs = f.jobs();
       await jobs.tick();
       await jobs.tick();
-      // The resume reads only the issue and the membership. A changed description is caught at
-      // intake, which reads the epic anyway and compares it with the stored snapshot.
       expect(f.calls).toBe(change === "spec" ? 1 : 0);
       expect(f.continuations).toEqual([]);
       expect(await listWorkItems(f.db)).toHaveLength(0);
@@ -895,7 +890,6 @@ test("a Linear guest's delegation is ignored, and the session's response says gu
     expect(f.tracker.progress.slice(1).map((update) => [update.kind, update.body])).toEqual([
       ["response", "Linear guests can't use Paws."],
     ]);
-    // A linked member who became a guest loses access, the same as a deactivated account.
     expect((await workspaceLinearMember(f.db, "workspace", "member"))?.active).toBe(false);
   } finally {
     await f.close();
@@ -1025,7 +1019,6 @@ test("the resume reuses the stored snapshot and reads only the issue and the mem
     await jobs.tick();
     await jobs.tick();
     expect(f.continuations).toEqual([f.event.dedupeKey]);
-    // One issue read and one membership read before resume; the continuation reads neither.
     expect(f.decisionReads).toEqual({ session: 1, issue: 2, epic: 1 });
     expect(f.linearRequests - before).toBe(1);
   } finally {
@@ -1196,7 +1189,6 @@ test("an unknown delegator sees the first thought, then one sign-in action, and 
   }
 });
 
-/** The Paws session cookie a callback set, ready for a cookie header. */
 function sessionCookie(response: Response): string {
   const cookie = response.headers
     .getSetCookie()
@@ -1249,7 +1241,6 @@ test("the creator's link sign-in resumes the held session and lands on its onboa
     expect(html).toContain("You can close this tab.");
     expect(html).toContain('<meta http-equiv="refresh" content="15">');
 
-    // Closing the page changes nothing: the hold continues on its own and Linear hears nothing new.
     const jobs = f.jobs();
     await jobs.tick();
     await jobs.tick();
@@ -1257,7 +1248,6 @@ test("the creator's link sign-in resumes the held session and lands on its onboa
     expect(await listWorkItems(f.db)).toHaveLength(1);
     expect(await elicitations(f)).toHaveLength(1);
 
-    // Reopening after a restart shows the current state from SQLite.
     await f.restart();
     const outbox = (await listOutbox(f.db)).length;
     const reopened = await fetch(`${f.local}${onboardPath(link)}`, {
@@ -1411,7 +1401,6 @@ test("a finished link opened without a Paws session is 404, even for its creator
     expect(opened.headers.get("location")).toBeNull();
     expect(opened.headers.get("set-cookie")).toBeNull();
     expect(await opened.text()).not.toContain("TEST-1");
-    // The creator signs in from the dashboard and the link shows their page again.
     const back = await f.callback(await fetch(`${f.local}/auth/linear`, { redirect: "manual" }));
     expect(back.status).toBe(303);
     const page = await f.begin(link, { cookie: sessionCookie(back) });
@@ -1571,7 +1560,6 @@ test("at deploy a pending hold without a link gets one link and one new-form act
   }
 });
 
-/** Signs the creator in through their link and lets the held session resume. */
 async function onboarded(f: Awaited<ReturnType<typeof fixture>>) {
   await f.assignments.authorize(f.event);
   const link = await f.link();
@@ -1618,7 +1606,6 @@ test("an onboarding without a GitHub link resumes and starts with no commit cred
     const html = await (await fetch(`${f.local}${path}`, { headers: { cookie } })).text();
     expect(html).toContain("Link GitHub to get credit on commits and pull requests (optional).");
     expect(formFields(html)).toEqual({ action: `${path}/github`, csrf: expect.any(String) });
-    // The optional step never counts as remaining work.
     expect(html).toContain("2 more steps before Paws starts");
     expect(await delegatorCommitCredit(f.db, itemId)).toBeNull();
     expect(f.githubCalls).toEqual([]);
@@ -1778,7 +1765,6 @@ test("a pending hold past one day posts one final response, ends the session and
     expect(await holdStatus(f)).toBe("invalid");
     expect(await listWorkItems(f.db)).toHaveLength(0);
 
-    // The link, a late callback and a later sign-in from the dashboard cannot start the work.
     expect((await f.begin(link)).status).toBe(404);
     expect((await f.callback(start)).status).toBe(400);
     const dashboard = await fetch(`${f.local}/auth/linear`, { redirect: "manual" });
@@ -1846,7 +1832,7 @@ test("onboarding starts are limited per client IP and per link, and a 429 writes
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
     expect(limited.headers.get("set-cookie")).toBeNull();
-    // Unknown links count against the same address, so ids cannot be guessed past the limit.
+    // Why: Unknown links count against the same address, so ids cannot be guessed past the limit.
     expect(
       (await f.begin("https://paws.example.invalid/onboard/AAAAAAAAAAAAAAAAAAAAAAAAAA", ip)).status,
     ).toBe(429);
@@ -1854,7 +1840,6 @@ test("onboarding starts are limited per client IP and per link, and a 429 writes
     f.clock.advance(60_000);
     expect((await f.begin(link, ip)).status).toBe(303);
 
-    // 12 starts so far for this link; 8 more reach its daily limit from fresh addresses.
     for (let attempt = 0; attempt < 8; attempt++)
       expect((await f.begin(link, { "x-test-ip": `198.51.100.${attempt}` })).status).toBe(303);
     const perLink = await f.begin(link, { "x-test-ip": "198.51.100.200" });
@@ -1903,7 +1888,6 @@ test("five failed callbacks from one IP in ten minutes block the sixth without a
     expect(await holdStatus(f)).toBe("pending");
     expect(f.logs).toEqual(["Paws rate limit reached: linear.callback.failed.ip"]);
 
-    // The state stays unused, so the same start completes once the window has passed.
     f.clock.advance(5 * 60_000);
     const later = await f.begin(await f.link(), ip);
     f.clock.advance(5 * 60_000 + 1);

@@ -33,10 +33,9 @@ export function pullReviewJobKey(reviewId: number): string {
   return `pull-review:${reviewId}`;
 }
 
-/**
- * Record a submitted review once by its GitHub id and enqueue the job that acts on it a quiet
- * minute later. False when the id was already recorded, so a redelivered webhook does nothing.
- * Call inside a transaction. `enqueued`: this call added the job.
+/* Why: Record a submitted review once by its GitHub id and enqueue the job that acts on it a
+ * quiet minute later. False when the id was already recorded, so a redelivered webhook does
+ * nothing. Call inside a transaction. `enqueued`: this call added the job.
  */
 export function* recordPullReviewSteps(
   q: Q,
@@ -61,10 +60,13 @@ export function* recordPullReviewSteps(
       .returning({ reviewId: pullReview.reviewId }),
   );
   if (inserted.length === 0) return { recorded: false, enqueued: false };
-  // A review waits out the same quiet minute as comments, so the bot reviews and comments that
-  // follow it reach the agent in the same restart.
+  /* Why: A review waits out the same quiet minute as comments, so the bot reviews and comments
+   * that follow it reach the agent in the same restart.
+   */
   yield* deferPullFeedbackSteps(q, review.itemId, review.receivedAt, wait);
-  // No `itemId` in the payload: a restart cancels the item's jobs, and this one must outlive them.
+  /* Invariant: No `itemId` in the payload: a restart cancels the item's jobs, and this one must
+   * outlive them.
+   */
   const { inserted: enqueued } = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.pullReview,
     jobKey: pullReviewJobKey(review.reviewId),
@@ -97,7 +99,6 @@ export async function getPullReview(store: Db, reviewId: number): Promise<PullRe
   return store.run((q) => getPullReviewSteps(q, reviewId));
 }
 
-/** Changes-requested reviews of this item that have not reached the agent or the team yet. */
 export function* pendingChangeRequestsSteps(q: Q, itemId: string) {
   const { pullReview } = q.t;
   const rows = yield* q.all(
@@ -123,7 +124,6 @@ export async function pendingChangeRequests(
   return store.run((q) => pendingChangeRequestsSteps(q, itemId));
 }
 
-/** Run this item's pending review jobs now, for a merge that waits on them. */
 export function* wakePullReviewsSteps(
   q: Q,
   itemId: string,
@@ -198,7 +198,6 @@ function mapRow(row: Row): PullReviewRecord {
   };
 }
 
-/** Items still in flight on this repository, newest first. */
 export function* openItemIdsForRepositorySteps(q: Q, owner: string, repo: string) {
   const { workItem, workItemRepository } = q.t;
   const rows = yield* q.all(

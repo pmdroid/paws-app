@@ -90,10 +90,6 @@ test("a second missing-objects failure fails the item naming the objects", async
   expect(result.detail).toContain(`needs objects this runner can't read: ${"b".repeat(40)}`);
 }, 90_000);
 
-/**
- * The remote runner hands the run over: it optionally asks, then Paws holds the WIP commit. With
- * `failure`, the first turn's handover fails after the interrupt instead.
- */
 async function handOver(options: {
   ask?: string;
   attribution?: number;
@@ -152,7 +148,6 @@ async function handOver(options: {
                   signal: input.signal!,
                 },
               );
-            // What the remote backend leaves after importing the runner's WIP commit.
             writeFileSync(
               path.join(input.worktreePath, "wip.txt"),
               `half done, turn ${prompts.length}\n`,
@@ -263,7 +258,6 @@ async function handOver(options: {
     const started = () => handed;
     while (Date.now() < deadline && !started()) {
       const job = await tickWithRestartsPg(jobs, orchestrator, db);
-      // The follow-up after a failed handover waits for admission like any resumed turn.
       await orchestrator.reconcileExecution();
       await jobs.tick(["run.resume"]);
       if (job === null) {
@@ -271,7 +265,6 @@ async function handOver(options: {
         await Bun.sleep(20);
       }
     }
-    // Let the turn that handed over settle and its outbox rows post.
     for (let index = 0; index < 50; index++) {
       const job = await tickWithRestartsPg(jobs, orchestrator, db);
       await outbox.tick();

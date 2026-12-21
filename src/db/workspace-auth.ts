@@ -236,10 +236,6 @@ export async function replaceWorkspaceRepositories(
   await store.transaction((q) => replaceWorkspaceRepositoriesSteps(q, input));
 }
 
-/**
- * Every repository a workspace can use, `owner/repo`: the ones mapped to its Linear teams and the
- * ones its stored GitHub App connection approved. Without `workspaceId`, every workspace's.
- */
 export function* listWorkspaceRepositoryNamesSteps(q: Q, workspaceId?: string): Steps<string[]> {
   const { workspaceGithubConnection: connection, workspaceRepository: repository } = q.t;
   const mapped = yield* q.all(

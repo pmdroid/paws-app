@@ -251,7 +251,6 @@ test("a killed refresh process replays the consumed Linear token after restart a
   let second: ReturnType<typeof spawn> | undefined;
   try {
     const reader = first.stdout.getReader();
-    // The fixture starts Bun and connects to the database first; a loaded CI runner took over 3s.
     const ready = await Promise.race([
       reader.read(),
       Bun.sleep(10_000).then(() => {

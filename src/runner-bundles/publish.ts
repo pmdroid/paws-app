@@ -26,7 +26,6 @@ export type StoredBundlePublication = {
   expected: string | null;
   remoteUrl?: string;
   gitExec?: GitExec;
-  /** Runs after the bundle is read and checked, right before the push; throwing cancels it. */
   beforePush?: (candidate: { git: (args: string[]) => Promise<string> }) => Promise<void>;
 };
 
@@ -103,10 +102,6 @@ export async function publishStoredBundle(
   }
 }
 
-/**
- * The commits a bundle declares it needs (`-<id>` header lines). The runner leaves out main as
- * well as the base, so fetching only the receipt's base can miss one.
- */
 async function prerequisites(bundle: string): Promise<string[]> {
   const file = await open(bundle, "r");
   let header = "";

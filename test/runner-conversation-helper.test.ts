@@ -329,7 +329,6 @@ test(
   "Claude's permission requests for mcp__paws__reply and mcp__paws__start_work are allowed in the read-only turn",
   () =>
     withFixture(async (fixture) => {
-      // The Claude adapter names an MCP tool `mcp__<server>__<tool>` and asks before each call.
       const ask = (toolCallId: string, name: string, rawInput: Record<string, string>) => ({
         type: "permission" as const,
         toolCall: { toolCallId, name, title: name, kind: "other", rawInput },
@@ -384,7 +383,6 @@ test(
         ok: true,
         text: expect.stringContaining("Not started: plan needs 1 to 4000 characters"),
       });
-      // Claude's call under the paws server name is allowed, so the refusal names the limit.
       expect(calls.permissions[0].outcome).toEqual({
         outcome: { outcome: "selected", optionId: "allow" },
       });

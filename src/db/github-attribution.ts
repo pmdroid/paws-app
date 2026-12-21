@@ -11,13 +11,11 @@ import { dashboardPath } from "../dashboard-links";
 export type VerifiedGitHubAttribution = { id: number; login: string; name: string; email: string };
 export type AttributionBinding = { workspaceId: string; userId: string; sessionHash: string };
 
-/** Where a GitHub credit link returns when nothing else is stored. */
 export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/account");
 const ONBOARDING_RETURN = /^\/onboard\/[A-Za-z0-9]{26}$/;
 
-/**
- * The page a GitHub credit callback may return to: Settings → Account or one onboarding page.
- * Anything else, including a forged or damaged stored value, becomes Settings → Account.
+/* Security: The page a GitHub credit callback may return to: Settings → Account or one onboarding
+ * page. Anything else, including a forged or damaged stored value, becomes Settings → Account.
  */
 export function attributionReturnPath(value: string | null | undefined): string {
   return typeof value === "string" && ONBOARDING_RETURN.test(value)
@@ -64,7 +62,7 @@ type BeginInput = {
   stateHash: string;
   browserHash: string;
   now: number;
-  /** Set by the server from the route that started the link, never from the URL. */
+  // Security: Derive the callback target from the initiating route, never from the callback query.
   returnPath?: string;
 };
 
@@ -144,7 +142,6 @@ export function* consumeGitHubAttributionRequestSteps(
   return { revision: pending.revision, returnPath: attributionReturnPath(pending.returnPath) };
 }
 
-/** Uses up one pending link and says where its callback returns. */
 export async function consumeGitHubAttributionRequest(
   store: Db,
   binding: AttributionBinding,

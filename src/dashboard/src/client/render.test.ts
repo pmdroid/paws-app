@@ -18,7 +18,6 @@ import { parseRoute, routeHref } from "./route";
 import { checkKey } from "./closeout";
 import { clock24, esc } from "./format";
 
-/** `snapshot` is the full fixture; the model gets its list and, on an issue page, its detail. */
 function model(
   patch: Omit<Partial<RenderModel>, "snapshot"> & { snapshot?: FullStatus | null } = {},
 ): RenderModel {

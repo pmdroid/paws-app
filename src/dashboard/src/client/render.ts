@@ -113,7 +113,6 @@ import {
   toolbar,
 } from "./ui/design-markup";
 
-/** The Findings page loads its own data into this root. */
 const FINDINGS_ROOT = `${pageHeading("findings")}<div id="findings-page"></div>`;
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
   improvements: `${pageHeading("improvements")}<div id="improvements-page"></div>`,
@@ -219,7 +218,6 @@ function viewIssues(
       })),
       "",
     )}`;
-  // The issue page renders from its own detail; the list does not carry its Closeout attempts.
   if (selected) return issuePending();
   const phases = new Map(merge?.issues.map((item) => [item.id, item.mergePhase]));
   const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
@@ -366,10 +364,6 @@ function issueLinks(ids: readonly string[], separator = ""): string {
     .join(separator);
 }
 
-/**
- * Everything about one issue: its state, the timeline of every engine run, Closeout, reviews,
- * questions, fix rounds, and the pull request and merge.
- */
 function issuePage(
   snapshot: IssueDetailResponse,
   closeout: CloseoutView,
@@ -683,7 +677,6 @@ function agentChecksSection({ agentChecks, generatedAt }: IssueDetailResponse): 
   return `<section aria-labelledby="agent-checks-heading"><h2 id="agent-checks-heading">Checks in the agent's turn</h2>${rows.join("")}</section>`;
 }
 
-/** The kept approval, unless a risk ask on the item is open again. */
 function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): string {
   if (!item.riskCarryOver) return "";
   const asking = snapshot.questions.some(
@@ -805,7 +798,6 @@ const RESTART_REASON_LABELS: Record<string, string> = {
   answer: "an answer",
 };
 
-/** Every committed state change of the item and its agent's CI re-runs, oldest first. */
 function itemTimeline(item: StatusItem): string {
   if (!item.timeline?.length) return "";
   return `<section class="item-timeline" aria-labelledby="item-timeline-heading"><h3 id="item-timeline-heading">State changes</h3>
@@ -842,7 +834,6 @@ export function timelineGroups(entries: readonly StatusItemEvent[]): StatusItemE
 
 const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
-/** `event → state` in mono: what happened and the state it led to. */
 function timelineMove(event: string, to: string, extra = ""): string {
   return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(to as ItemState) ?? to.replaceAll("_", " "))}</span>${extra}</p>`;
 }
@@ -851,7 +842,6 @@ function timelineTime(at: string): string {
   return `<time datetime="${esc(at)}" title="${esc(at)}">${esc(clock24(at))}</time>`;
 }
 
-/** The dot takes its `to` state's color in the theme, as the state badge does. */
 function timelineDot(to: string): string {
   return `<span class="timeline-dot" data-state="${esc(to)}" aria-hidden="true"></span>`;
 }
@@ -998,7 +988,6 @@ function historySection(
   return `<section class="issue-line-section history-section" aria-label="History"><div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
 }
 
-/** CI reads that failed on the pull request, and what Paws did next. */
 function fixRounds(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -1028,7 +1017,6 @@ function activityLog(key: string, run: StatusRun): string {
   return `<div class="log" data-log="${esc(key)}" data-follow="">${run.activity.map((line) => `<div class="ln ${esc(line.kind)}"><span class="ts">${esc(clock(line.at))}</span><span class="ty">${esc(line.kind)}</span><span class="tx">${esc(plainTask(line.text))}</span></div>`).join("")}</div>`;
 }
 
-/** The run of this attempt. An issue delegated twice has one run per Linear session. */
 function itemRun(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -1060,7 +1048,6 @@ function inRun(run: StatusRun, id: string): boolean {
   return run.id === id || (run.attempts?.includes(id) ?? false);
 }
 
-/** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
 export function plainTask(text: string): string {
   return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
 }
@@ -1093,12 +1080,10 @@ export function runSetupSection(setup: StatusRunSetup): string {
   return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Skills and hooks</h3><div class="run-setup-group"><h4>Skills</h4>${skills}</div><div class="run-setup-group"><h4>Hooks</h4>${hooks}</div></section>`;
 }
 
-/** The client asks which controls apply; `data-version` and `data-no-controls` spare that question. */
 function executionControls(item: StatusItem, run: StatusRun): string {
   return `<div id="execution-controls" data-item="${esc(run.itemId)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
 }
 
-/** The run waits for its agent's usage limit to reset. Resume now and Stop sit beside the heading. */
 function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsagePause): string {
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
@@ -1122,7 +1107,6 @@ function hostDiskFullNotice(item: StatusItem): string {
   return `<section class="closeout-result blocked" aria-labelledby="disk-${esc(item.id)}" data-host-disk-full><span class="result-icon" aria-hidden="true">!</span><div><h3 id="disk-${esc(item.id)}">${esc(item.hostDiskFull)}</h3><p>Paws retries when space is free.</p></div></section>`;
 }
 
-/** Where a queued item stands while every runner slot is busy. */
 function queueNotice(item: StatusItem, generatedAt: string): string {
   if (item.state !== "queued") return "";
   const held = heldLine(item);
@@ -1149,7 +1133,6 @@ function blockerCheck(item: StatusItem, generatedAt: string): string {
   return `<div id="blocker-check" class="row wrap"><span class="muted" data-blocker-checked>${esc(`${checked}; checked every minute while blocked, every 5 minutes while Linear's request budget is low.`)}</span><button class="btn sm" type="button" data-check-blockers="${esc(item.id)}" hidden>Check blockers now</button><span class="muted" role="status" data-blocker-message></span></div>`;
 }
 
-/** The transcript and the run's own links, as one row of buttons above the log. */
 function activityActions(transcriptHref: string | null, links: StatusLink[]): string {
   const transcript =
     transcriptHref === null

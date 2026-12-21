@@ -30,7 +30,6 @@ async function plan(changed: string): Promise<TestPlan> {
   });
 }
 
-// Tests with a non-literal import always run, whatever changed.
 function graphSelected(selected: TestPlan): string[] {
   expect(selected.selection.mode).toBe("selected");
   if (selected.selection.mode !== "selected") return [];
@@ -53,7 +52,6 @@ const proofTests = [
 test("an unrelated browser script does not pull in the proof harness tests", async () => {
   const selected = await plan("scripts/verify-dashboard-ui.ts");
   expect(graphSelected(selected)).toEqual([]);
-  // graphSelected filters out tests that reach dynamic imports. Check the actual targets too.
   if (selected.selection.mode === "selected") {
     for (const file of proofTests) expect(selected.selection.targets).not.toContain(file);
   }

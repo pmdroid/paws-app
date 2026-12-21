@@ -100,7 +100,6 @@ const withEnvironment = (config: Record<string, unknown>) => ({
   ...environmentConfig(),
 });
 
-/** The transcript S3 bucket from `PAWS_S3_*` or the stored configuration, or null when transcripts are stored locally. */
 export function loadRunnerTranscriptS3(home: string) {
   try {
     return s3From(currentText(home));
@@ -323,10 +322,6 @@ export async function checkRunnerStorageSettings(
     throw new Error("The test object read back differently from what was written.");
 }
 
-/**
- * Transcript chunks: `objects` is the S3 bucket when one is configured and the local directory
- * otherwise. `stores` lists each store that may hold a chunk.
- */
 export function loadRunnerTranscriptStores(home: string, s3 = loadRunnerTranscriptS3(home)) {
   const local = createLocalRunnerTranscriptObjects(join(home, "runner-transcripts"));
   startedWith ??= fingerprint(currentText(home));

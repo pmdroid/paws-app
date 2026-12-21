@@ -46,17 +46,13 @@ import {
 import { workspaceTokenHash } from "./session";
 
 const QUEUE = "workspace.assignment";
-/** How long a first delegation waits for its delegator to sign in. */
 export const ONBOARDING_HOLD_MS = 24 * 60 * 60_000;
-/** The one final response when a hold outlives ONBOARDING_HOLD_MS. */
 export const ONBOARDING_EXPIRED_BODY =
   "This sign-in link expired. Delegate the issue again to retry.";
 const LINK_ID = /^[A-Za-z0-9]{26}$/;
 const LINK_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** A random onboarding address. It is not a secret: Linear OAuth decides who may use it. */
 function onboardingLinkId(): string {
-  // 32 symbols divide 256, so `& 31` keeps every symbol equally likely.
   return [...randomBytes(26)].map((byte) => LINK_ALPHABET[byte & 31]).join("");
 }
 
@@ -67,24 +63,20 @@ export function assignmentSignInBody(identifier: string): string {
   ].join("\n\n");
 }
 
-/** A signed-in hold: whose onboarding it is and for which issue. Shown only to its creator. */
 export type AssignmentOnboarding = {
   hash: string;
   linkId: string;
   workspaceId: string;
-  /** The Linear user who started the session. Only they may see the page. */
   actorId: string;
   identifier: string;
   teamId: string;
   teamName: string | null;
   issueUrl: string | null;
-  /** Paws handed the session back to intake. */
   started: boolean;
 };
 
 export type AssignmentLink =
   | { state: "pending"; link: string; hash: string }
-  /** Onboarding finished. Only the session creator may see where the task stands. */
   | (AssignmentOnboarding & {
       state: "done";
     });
@@ -115,7 +107,7 @@ const refused = (reason: string, response?: true): Refusal => ({
 const retry = (reason: string): Refusal => ({ outcome: "retry", reason });
 
 const SIGN_IN = "It waits until you sign in to Paws with your Linear account.";
-// The session already shows the one sign-in action, so a held delegation posts no error.
+// Why: The session already shows the one sign-in action, so a held delegation posts no error.
 const HELD: Refusal = { outcome: "refused", reason: SIGN_IN, quiet: true };
 const ENDED = "Paws stopped waiting for this sign-in. Delegate the issue again to retry.";
 const STOPPED = "This session was stopped or replaced by a newer delegation.";
@@ -128,7 +120,6 @@ const UNRECORDED = retry(
 
 type Hold = WorkspaceAssignmentHold;
 
-/** The issue's team and page as Linear reported them when the hold was written. */
 function holdIssue(hold: Pick<Hold, "fingerprint">) {
   const fingerprint = JSON.parse(hold.fingerprint) as {
     installation?: { teamId?: unknown };
@@ -139,7 +130,7 @@ function holdIssue(hold: Pick<Hold, "fingerprint">) {
   return {
     teamId: text(fingerprint.installation?.teamId) ?? "",
     teamName: text(fingerprint.issue?.teamName),
-    // Only Linear's own pages become a link on the onboarding page.
+    // Security: Only Linear's own pages become a link on the onboarding page.
     issueUrl: url !== null && url.startsWith("https://linear.app/") ? url : null,
   };
 }
@@ -150,7 +141,6 @@ function holdIdentifier(hold: Pick<Hold, "fingerprint">): string {
   return typeof value === "string" && value !== "" ? value : "this issue";
 }
 
-/** The delegator's name from the verified webhook that created the hold. */
 function creatorName(hold: Pick<Hold, "event" | "actorId">): string {
   try {
     const event = JSON.parse(hold.event) as { payload?: unknown };
@@ -173,8 +163,7 @@ export function createWorkspaceAssignments(options: {
   origin: string;
   clientId: string | (() => Promise<string>);
   memberships: LinearMembershipReads;
-  /**
-   * Uncached membership reads for the one re-check before a held delegation resumes, so a
+  /* Why: Uncached membership reads for the one re-check before a held delegation resumes, so a
    * membership lost after sign-in is seen. Defaults to `memberships`.
    */
   resumeMemberships?: LinearMembershipReads;
@@ -195,7 +184,6 @@ export function createWorkspaceAssignments(options: {
   const holdsSteps = (q: Q, sessionId: string) => latestWorkspaceAssignmentSteps(q, sessionId);
   const holds = (sessionId: string) => store.run((q) => holdsSteps(q, sessionId));
   const byTokenSteps = (q: Q, tokenHash: string) => workspaceAssignmentByTokenSteps(q, tokenHash);
-  /** The hold for this token, only while it is the session's latest generation. */
   function* currentHoldSteps(q: Q, tokenHash: string) {
     const hold = yield* byTokenSteps(q, tokenHash);
     return hold && (yield* holdsSteps(q, hold.sessionId))?.tokenHash === tokenHash ? hold : null;
@@ -204,11 +192,6 @@ export function createWorkspaceAssignments(options: {
   const invalidateSteps = (q: Q, hold: Hold) =>
     invalidateWorkspaceAssignmentSteps(q, hold.tokenHash);
   const invalidate = (hold: Hold) => store.run((q) => invalidateSteps(q, hold));
-  /**
-   * Ends a pending hold that outlived its link: one final response that completes the Linear
-   * session, a stopped session, and a hold that can no longer start. Runs inside a write
-   * transaction.
-   */
   function* expireSteps(q: Q, hold: Hold) {
     yield* invalidateSteps(q, hold);
     const at = now();
@@ -351,7 +334,9 @@ export function createWorkspaceAssignments(options: {
       now: now(),
     });
   }
-  /** Stores the hold and its one sign-in action. A session generation never gets a second one. */
+  /* Invariant: Stores the hold and its one sign-in action. A session generation never gets a
+   * second one.
+   */
   function* issueActionSteps(
     q: Q,
     hold: Omit<Hold, "tokenHash" | "linkId" | "linkExpiresAt" | "expiresAt" | "status">,
@@ -367,12 +352,6 @@ export function createWorkspaceAssignments(options: {
     });
     if (inserted) yield* postSignInSteps(q, hold, link);
   }
-  /**
-   * Lets a pending hold continue once its creator has a member row that may delegate here,
-   * however that row was made: the link, a dashboard sign-in, or a membership sync. Runs inside
-   * a write transaction and reads only the database. `queued` says whether it added the job, so
-   * the caller wakes the job loop after the commit.
-   */
   function* releaseSteps(q: Q, hold: Hold) {
     const held = { released: false, queued: false };
     if (hold.status !== "pending" || expired(hold) || !(yield* currentSteps(q, hold))) return held;
@@ -397,7 +376,6 @@ export function createWorkspaceAssignments(options: {
     });
     return { released: true, queued: job.inserted };
   }
-  /** Holds written before link ids existed get one link and one new-form sign-in action. */
   async function upgrade() {
     const tokens = await store.run((q) =>
       pendingWorkspaceAssignmentTokensSteps(q, { linked: false }),
@@ -445,7 +423,6 @@ export function createWorkspaceAssignments(options: {
           now: before,
         }),
       );
-    // A guest's delegation is ignored; the one line is the session's answer.
     if (identity.guest) return { ...refused(LINEAR_GUEST_REFUSAL), response: true };
     const eligibility = canAct(
       {
@@ -456,17 +433,10 @@ export function createWorkspaceAssignments(options: {
       },
       "delegate",
     );
-    // A valid Linear member without a Paws sign-in enters the onboarding hold below.
     return eligibility.allowed || eligibility.signIn
       ? null
       : refused(eligibility.reason, eligibility.response);
   }
-  /**
-   * The one re-check before a held delegation resumes. It reuses the snapshot stored with the
-   * hold and reads only two things from Linear: the issue (team, state and delegate) and a fresh
-   * membership. Everything else is a database fact. The epic is compared again at intake, which
-   * reads it anyway (`authorizeIntake`).
-   */
   async function resumeCheck(
     hold: Hold,
     event: AcceptedLinearEvent,
@@ -518,10 +488,6 @@ export function createWorkspaceAssignments(options: {
     if (refusal) return refusal;
     return (await current(hold)) ? verified : refused(STOPPED);
   }
-  /**
-   * Ends a hold that may not resume and tells the session why, once. A stopped or replaced
-   * session hears nothing: its generation moved on.
-   */
   async function refuseHold(hold: Hold, reason: string, response = false) {
     await store.transaction(function* (q) {
       const latest = yield* holdsSteps(q, hold.sessionId);
@@ -544,11 +510,6 @@ export function createWorkspaceAssignments(options: {
       });
     });
   }
-  /**
-   * A reply from the session creator while the hold waits is kept as a pending
-   * Linear turn, so the resumed request delivers it. It posts nothing to Linear.
-   * Replies from anyone else are refused and recorded nowhere.
-   */
   async function keepCreatorReply(event: AcceptedLinearEvent, hold: Hold) {
     if (
       event.action !== "prompted" ||
@@ -617,8 +578,6 @@ export function createWorkspaceAssignments(options: {
       if (hold) {
         if (!continuations.has(event) || hold.status !== "accepted" || !(await current(hold)))
           return hold.status === "invalid" ? refused(ENDED) : HELD;
-        // The job that runs this continuation just re-checked the issue and the membership
-        // against the stored snapshot, so this reads only the database.
         const { teamId } = holdIssue(hold);
         const { workspaceId, actorId } = hold;
         const member = await store.run((q) => workspaceLinearMemberSteps(q, workspaceId, actorId));
@@ -683,12 +642,10 @@ export function createWorkspaceAssignments(options: {
         (await store.run((q) => getLinearSessionAccessSteps(q, sessionId))) === "allowed"
       );
     },
-    /** The issue a hold waits on, for counting its Linear requests. Grants nothing. */
     async issueIdentifier(hash: string): Promise<string | null> {
       const hold = await store.run((q) => byTokenSteps(q, hash));
       return hold ? holdIdentifier(hold) : null;
     },
-    /** Resolves an /onboard/<link id> address. The id alone grants nothing. */
     async open(link: string): Promise<AssignmentLink | null> {
       if (!LINK_ID.test(link)) return null;
       const tokenHash = await store.run((q) => workspaceAssignmentTokenForLinkSteps(q, link));
@@ -698,7 +655,6 @@ export function createWorkspaceAssignments(options: {
         return !expired(hold) && (await current(hold))
           ? { state: "pending", link, hash: hold.tokenHash }
           : null;
-      // A stopped or replaced session ends its onboarding page too.
       if (hold.status === "invalid" || !(await current(hold))) return null;
       return {
         state: "done",
@@ -711,11 +667,6 @@ export function createWorkspaceAssignments(options: {
         started: hold.status === "continued",
       };
     },
-    /**
-     * Finishes a link sign-in. Only the session creator moves the hold; anyone else learns whose
-     * link it is and changes nothing. A creator who signs in again after the hold moved on is sent
-     * back to their onboarding page. Throws when the hold can no longer continue.
-     */
     async complete(
       hash: string,
       workspaceId: string,
@@ -752,7 +703,6 @@ export function createWorkspaceAssignments(options: {
       if (queued) emitJobReady(store);
       return completion;
     },
-    /** A dashboard sign-in releases the signer's own pending holds without a new action. */
     async releaseFor(workspaceId: string, linearUserId: string): Promise<void> {
       const tokens = await store.run((q) =>
         pendingWorkspaceAssignmentTokensSteps(q, { workspaceId, actorId: linearUserId }),
@@ -765,16 +715,7 @@ export function createWorkspaceAssignments(options: {
         if (queued) emitJobReady(store);
       }
     },
-    /**
-     * Registers the sweep and the resume job, then arms the sweep and links old holds. Handlers
-     * are registered before it returns, because the job loop starts right after; the returned
-     * promise settles when the startup writes are done.
-     */
     register(jobs: JobLoop): Promise<void> {
-      // Waiting writes nothing to Linear. This sweep ends holds whose session moved on, lets a
-      // hold continue once its creator has a member row (for example after signing in from the
-      // dashboard instead of the link), and gives a hold past ONBOARDING_HOLD_MS its one final
-      // response.
       jobs.register(`${QUEUE}.expire`, async () => {
         await upgrade();
         const tokens = await store.run((q) =>
@@ -810,7 +751,6 @@ export function createWorkspaceAssignments(options: {
         )
           return;
         const event: AcceptedLinearEvent = JSON.parse(hold.event);
-        // Every Linear request of the resume counts toward the issue in the Linear usage ledger.
         await linearItem(holdIdentifier(hold), async () => {
           const verified = await resumeCheck(hold, event, context.signal).catch(
             journalRejection(
@@ -868,7 +808,6 @@ export function createWorkspaceAssignments(options: {
               }),
             );
           } catch (error) {
-            // A refusal is final for this hold: say why once instead of retrying the job.
             if (!(error instanceof LinearIntakeRefusedError)) throw error;
             journalCaught(error, "assignments.register.continue", null);
             if (error.quiet) await invalidate(hold);

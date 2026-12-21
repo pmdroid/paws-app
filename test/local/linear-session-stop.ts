@@ -160,7 +160,6 @@ export async function probeLinearSessionStop(root: string) {
         id: `webhook-${field}`,
         sessionKey: `webhook-${field}`,
       });
-      // The item waits in the merge queue with an open pull request.
       for (const step of ["dispatched", "turn_ended", "closeout_accepted"] as const)
         await applyWorkItemEvent(db, old.id, step);
       await recordItemPullRequest(db, {
@@ -231,7 +230,6 @@ export async function probeLinearSessionStop(root: string) {
         }
         assert.equal((await getWorkItem(db, old.id))?.state, "paused");
         assert.equal((await getWorkItem(db, replacement.id))?.state, "queued");
-        // A stop or archive from Linear leaves the pull request and the issue status alone.
         assert.ok(
           !(await listJobs(db)).some(
             (job) =>

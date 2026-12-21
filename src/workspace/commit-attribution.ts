@@ -7,10 +7,6 @@ import {
   type Db,
 } from "../db";
 
-/**
- * The delegating member's linked GitHub identity, or null when they have not linked one.
- * A local lookup: Paws reads nothing from Linear or GitHub to credit the run.
- */
 export async function delegatorCommitCredit(
   store: Db,
   itemId: string,

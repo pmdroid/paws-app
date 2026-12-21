@@ -5,7 +5,6 @@ import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
 type Minutes = { implementationMinutes?: number };
-/** Only the implementation stage has a time limit; fix rounds and Closeout are not limited. */
 const STAGES = ["implementation"] as const;
 type TimeStage = (typeof STAGES)[number];
 export type TimeLimitSettings = {

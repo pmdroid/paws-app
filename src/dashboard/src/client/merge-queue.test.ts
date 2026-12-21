@@ -57,7 +57,6 @@ function entry(
   };
 }
 
-/** acme/platform queues three issues; acme/web merges each when green. */
 function twoRepositories(): FullStatus {
   const snapshot = fullStatusFixture();
   snapshot.generatedAt = NOW;
@@ -141,7 +140,6 @@ function page(
   }).content;
 }
 
-/** The text of one table row, tags stripped. */
 function rowText(html: string, itemId: string): string {
   const row = new RegExp(`<tr data-merge-item="${itemId}">(.*?)</tr>`).exec(html)?.[1] ?? "";
   return row
@@ -150,7 +148,6 @@ function rowText(html: string, itemId: string): string {
     .trim();
 }
 
-/** The text of one head card, tags stripped. */
 function cardText(html: string, itemId: string): string {
   const card =
     new RegExp(`<section class="card merge-head" data-merge-head="${itemId}"(.*?)</section>`).exec(

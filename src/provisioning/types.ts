@@ -19,7 +19,6 @@ export type ProvisioningErrorCode =
   | "invalid_response"
   | "unauthorized"
   | "conflict"
-  /** exe.dev keeps the VM name for someone else, so another name may still work. */
   | "name_unavailable"
   | "missing"
   | "rate_limited"
@@ -29,7 +28,6 @@ export class ProvisioningError extends Error {
   readonly operation: ProvisioningOperation;
   readonly code: ProvisioningErrorCode;
   readonly status: number | null;
-  /** exe.dev's own `error` text. Kept out of `message`, which may be logged or shown. */
   readonly detail: string | null;
   readonly retryAfterMs: number | null;
 
@@ -78,11 +76,6 @@ export type ExeDevExecOptions = {
 
 export type ExeDevDeleteResult = "deleted" | "missing";
 
-/**
- * Size and placement flags for `new`, as `ssh exe.dev help new` names them: `--cpu`,
- * `--memory`, `--disk`, `--image` and `--pool`. A missing field sends no flag, so exe.dev uses
- * its default size and the team's VM placement.
- */
 export type ExeDevVmSize = {
   cpu?: number;
   memoryGb?: number;
@@ -92,11 +85,9 @@ export type ExeDevVmSize = {
   standalone?: true;
 };
 
-/** One row of `pool list`: vCPU and memory reserved in one region. */
 export type ExeDevPool = {
   name: string;
   region: string | null;
-  /** For example `active`, or `pending` until exe.dev support activates it. */
   status: string | null;
 };
 
@@ -142,11 +133,8 @@ export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
   getVm(name: string): Promise<ExeDevVm & ProviderVm>;
   pauseVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
-  /** `ls`: every VM the token's team can see. */
   listVms(): Promise<ExeDevVm[]>;
-  /** `pool list`. */
   listPools(): Promise<ExeDevPool[]>;
-  /** `pool adopt --vm=<vm> --pool=<pool>`: admins only, and the move can take minutes. */
   adoptVm(name: string, pool: string): Promise<void>;
 };
 

@@ -179,7 +179,6 @@ export function* answerQuestionSteps(
   if (!updated) return null;
   yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
-  // The same kinds that announce question.opened, so every answered event had an opened one.
   if (answered !== null && (answered.kind === "agent" || answered.kind === "clarification"))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.answered",
@@ -205,7 +204,6 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   yield* promoteNextSteps(q, question.sessionId, now);
 }
 
-// Opaque agent questions and infrastructure/human holds are not known to be obsolete.
 const CRITERIA_QUESTIONS: Record<QuestionKind, boolean> = {
   agent: false,
   clarification: false,
@@ -234,7 +232,6 @@ const CRITERIA_LINK_ASKS: Record<LinkAskKind, boolean> = {
   rule: true,
 };
 
-/** The criteria scope retires candidate/plan decisions and preserves unrelated holds. */
 export function* cancelItemQuestionsSteps(
   q: Q,
   itemId: string,
@@ -341,7 +338,7 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
       ...(question.kind === "visual-review"
         ? { body: question.body, ...(JSON.parse(question.context ?? "{}") as VisualReviewShown) }
         : question.kind === "link"
-          ? // The Markdown body carries the link; the context only feeds the session link.
+          ? // Why: The Markdown body carries the link; the context only feeds the session link.
             { body: question.body }
           : {
               body: elicitationBody(question.body, question.context ?? undefined, question.options),

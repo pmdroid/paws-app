@@ -1,13 +1,3 @@
-/**
- * Check `MINIMUM_RUNNER_VERSION` against runner releases.
- *
- * Usage: bun scripts/check-runner-versions.ts <major.minor.patch>
- *        bun scripts/check-runner-versions.ts --since-latest-release
- *
- * A release must be at least the minimum, or Paws refuses the runner it just shipped. Between
- * releases the minimum must name a runner that has shipped, and must not drop below the minimum
- * the latest release carried.
- */
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol/versions";
 
 type Version = readonly number[];

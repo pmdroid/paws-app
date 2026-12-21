@@ -75,8 +75,9 @@ export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendin
 
 const hootWriteKey = (issueId: string) => `integration.hoot.write:${issueId}`;
 
-/** Reserve the deterministic Linear issue ID before the write. This is also the
- * permanent review-only provenance, so never prune it with connection grants. */
+/* Invariant: Reserve the deterministic Linear issue ID before the write. This is also the
+ * permanent review-only provenance, so never prune it with connection grants.
+ */
 export function reserveHootWrite(store: Db, id: string, digest: string) {
   const key = hootWriteKey(id);
   return store.transaction(function* (q) {
@@ -91,7 +92,6 @@ export function reserveHootWrite(store: Db, id: string, digest: string) {
   });
 }
 
-/** Persist derived review-only IDs before a split can delegate them upstream. */
 export function* markHootSplitSteps(
   q: Q,
   parent: { linearIssueId: string; sessionKey: string | null },
@@ -113,7 +113,6 @@ export function* markHootSplitSteps(
   );
 }
 
-/** The originating Hoot issue and its Paws rows share review-only provenance. */
 export function* hootReviewOnlySteps(
   q: Q,
   item: { linearIssueId: string; sessionKey: string | null },
@@ -145,7 +144,7 @@ export function* hootReviewOnlySteps(
   while (issues.length > 0) {
     const id = issues.pop()!;
     if (seen.has(id)) continue;
-    if (seen.size >= 32) return true; // An unbounded ancestry must not permit an automatic merge.
+    if (seen.size >= 32) return true; // Invariant: An unbounded ancestry must not permit an automatic merge.
     seen.add(id);
     if ((yield* readSettingSteps(q, hootWriteKey(id))) !== null) return true;
     const split = yield* q.one(
@@ -160,7 +159,6 @@ export function* hootReviewOnlySteps(
   return false;
 }
 
-/** Minimal Hoot projection, scoped to the live issue's verified Linear installation. */
 export async function hootItemState(
   store: Db,
   scope: { organizationId: string; teamId: string; projectId: string; id: string },

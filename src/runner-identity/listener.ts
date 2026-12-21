@@ -17,7 +17,6 @@ export type RunnerListener = {
 export const RUNNER_IDENTITY_REJECTED = "Runner identity is revoked or expired.";
 export const RUNNER_REVOKED_FENCED = "Runner is revoked; its work is fenced.";
 
-/** The peer is not, or no longer, an authorized runner. Only this is answered with 403. */
 class RunnerAuthorizationError extends Error {
   override readonly name = "RunnerAuthorizationError";
 }
@@ -45,7 +44,6 @@ export async function startRunnerListener<Runner>(options: {
   fetch(request: Request, peer: RunnerPeer, runner: Runner): Promise<Response>;
   now?: () => number;
   log?: (line: string) => void;
-  /** Extra text for the log line of a logged response. */
   takeLogDetail?: (response: Response) => string;
   observe?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
 }): Promise<RunnerListener> {
@@ -116,7 +114,6 @@ export async function startRunnerListener<Runner>(options: {
     });
     return server;
   }
-  /** A failing authorization check (a busy database) throws as itself, so it answers 503. */
   async function isRevoked(peer: RunnerPeer): Promise<boolean> {
     try {
       return (await options.revoked?.(peer)) === true;

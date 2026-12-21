@@ -70,7 +70,6 @@ async function evidence(db: Db, itemId: string, runId: string) {
     });
 }
 
-/** The item verifies head S with its screenshots published; Paws can hand out an https link. */
 async function reviewing() {
   const { db, close } = await tempStore();
   open.push(close);
@@ -121,7 +120,6 @@ async function reviewing() {
 
 test("the visual review is a link ask with options, reminded once from the shared link ask", async () => {
   const { db, itemId, question } = await reviewing();
-  // Asked beside the other checks: the item keeps verifying.
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect(question.kind).toBe("link");
   expect(await getLinkAsk(db, question.id)).toMatchObject({
@@ -183,7 +181,6 @@ test("Approve on the page passes the check for that head and those files", async
       return yield* dueVisualReviewSteps(q, itemId, [REQUIREMENT], approvals);
     }),
   ).toBeNull();
-  // The evaluation still running on S picks the approval up; nothing restarts.
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   const notes = (await listOutbox(db)).filter((row) => row.op === "activity");

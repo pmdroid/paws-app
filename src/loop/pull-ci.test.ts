@@ -106,9 +106,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     readable: true,
     ciReads: [] as string[],
     limit: 3,
-    /** The pull request's head as the feedback jobs read it; null when GitHub cannot be read. */
     pullHead: HEAD as string | null,
-    /** Runs while a feedback job awaits GitHub, before it reads the head. */
     during: null as (() => Promise<void>) | null,
   };
   const client: GitHubClient = {
@@ -243,7 +241,6 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     const steps: string[] = [];
     for (const job of (await feedbackJobs()).filter((due) => due.runAt <= clock)) {
       const payload = job.payload as { reviewId?: number; pullCommentsFor?: string };
-      // Claimed like the scheduler does: a running job is no longer the pending one to gather into.
       await jobStatus(job.id, "running");
       const step =
         payload.reviewId !== undefined

@@ -295,7 +295,6 @@ export function* deleteItemReconciliationEffectSteps(
   );
 }
 
-/** False when the item already has a request from another workspace. */
 export function* requestItemReconciliationSteps(
   q: Q,
   itemId: string,
@@ -323,7 +322,6 @@ type ChangedIssue = {
   parentIssueId?: string | null;
 };
 
-/** Open items with a live session. An `issue` narrows them to the items that issue can affect. */
 export function* listReconciliationTargetsSteps(
   q: Q,
   issue?: ChangedIssue,
@@ -378,7 +376,6 @@ export function* countDelegationReconciliationChangeSteps(q: Q, itemId: string):
   );
 }
 
-/** A delegation is due when it was never reconciled, changed since, or last ran by `cutoff`. */
 export function* itemReconciliationDueSteps(q: Q, itemId: string, cutoff: number): Steps<boolean> {
   const { delegationReconciliation: r, workItem: i } = q.t;
   const row = yield* q.one(
@@ -402,7 +399,6 @@ export function* itemReconciliationDueSteps(q: Q, itemId: string, cutoff: number
 
 type RelationItemFilter = { blockedOnly: boolean; itemId?: string };
 
-/** Open items with a saved dependency snapshot, in `work_item.id` order. */
 export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps<RelationItem[]> {
   const {
     itemDependencySnapshot: d,

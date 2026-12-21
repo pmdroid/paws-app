@@ -4,7 +4,6 @@ import { isRecord, readString } from "./read";
 
 export type ProjectDocument = { title: string; content: string };
 
-/** A Linear project's description and documents. Linear holds them; Paws only reads them. */
 export type ProjectOverview = { name: string; content: string; documents?: ProjectDocument[] };
 
 export type LinearProject = { id: string; teamIds: string[] };
@@ -18,7 +17,6 @@ export const PROJECT_OVERVIEW_MAX = 12_000;
 const PROJECT_OVERVIEW_DOCUMENT_MIN = 200;
 const PROJECT_OVERVIEW_OMITTED_RESERVE = 64;
 
-/** Every query that feeds `projectOverviewFrom` selects these same project fields. */
 const OVERVIEW_QUERY = `query PawsIssueProjectOverview($id: String!) {
   issue(id: $id) { project { id name content documents(first: 10, orderBy: updatedAt) { nodes { title content } } teams(first: 50) { nodes { id } } } }
 }`;
@@ -37,7 +35,6 @@ export function linearProjectFrom(project: unknown): LinearProject | null {
   return { id, teamIds: nodes.filter(isRecord).flatMap((node) => readString(node, "id") ?? []) };
 }
 
-/** Null when the project has neither a description nor a document with text. */
 export function projectOverviewFrom(project: unknown): ProjectOverview | null {
   if (!isRecord(project)) return null;
   const name = readString(project, "name");

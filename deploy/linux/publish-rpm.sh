@@ -1,6 +1,5 @@
 set -euo pipefail
 set +x
-# Publish the control-plane RPMs to the dnf repository under rpm/ in the apt repository's bucket.
 for name in PAWS_APT_R2_ACCOUNT_ID PAWS_APT_R2_ACCESS_KEY_ID PAWS_APT_R2_SECRET_ACCESS_KEY PAWS_APT_R2_BUCKET PAWS_APT_SIGNING_KEY PAWS_APT_SIGNING_PASSPHRASE; do
   if [[ -z "${!name:-}" ]]; then
     echo 'Skipping dnf publication: protected release environment secrets are incomplete.'

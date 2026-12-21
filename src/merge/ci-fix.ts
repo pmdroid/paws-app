@@ -1,10 +1,7 @@
-/** Messages for a CI fix round: the agent handoff, the Linear line, and the question when attempts run out. */
-
 export type FailedCiCheck = {
   name: string;
   url: string | null;
   logTail?: string | null;
-  /** The same check also failed on main. */
   failsOnBase?: boolean;
 };
 
@@ -24,7 +21,7 @@ export function ciFixHandoff(
   ].join("\n");
 }
 
-/** The end of a failing check's log, fenced so its text cannot close the block. */
+// Why: The end of a failing check's log, fenced so its text cannot close the block.
 function logSection(check: FailedCiCheck): string[] {
   if (!check.logTail) return [];
   const fence = "`".repeat(
@@ -40,7 +37,6 @@ function logSection(check: FailedCiCheck): string[] {
   ];
 }
 
-/** One line per round, for example "CI: `check / test` failed. Sent back to the agent, fix 1 of 3." */
 export function ciFixRoundLine(
   checks: readonly FailedCiCheck[],
   attempt: number,

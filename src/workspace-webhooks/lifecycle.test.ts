@@ -210,10 +210,6 @@ const OTHER_PROJECT = "33333333-3333-4333-8333-333333333333";
 const issueId = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`;
 const context = { signal: new AbortController().signal, isCurrent: async () => true };
 
-/**
- * One workspace with a mapped project, a second project it has not mapped and an issue with no
- * project, plus a second workspace. `subscribe` creates, tests and enables a subscription.
- */
 async function fixture() {
   const { db, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "paws-webhooks-"));
@@ -336,13 +332,11 @@ async function fixture() {
       subscription: { id: string; projectId: string | null };
     };
     secrets.set(result.subscription.id, result.secret);
-    // The fake transport reads the secret by subscription ID, which a test request also carries.
     expect((await call("POST", `/${result.subscription.id}/test`)).status).toBe(200);
     expect((await call("POST", `/${result.subscription.id}/enable`)).status).toBe(200);
     return result.subscription;
   };
   const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, transport });
-  /** Delivers every queued webhook row once and returns the parsed events by subscription. */
   const flush = async () => {
     received.length = 0;
     const dropped: string[] = [];
@@ -420,7 +414,6 @@ test("a subscription with no project covers the whole workspace and a project on
       sent
         .filter((entry) => entry.subscription === subscription)
         .map((entry) => entry.event.data.issue_key);
-    // The other workspace's issue reaches neither subscription.
     expect(got(scoped.id)).toEqual([mapped.key]);
     expect(got(wide.id)).toEqual([mapped.key, unmapped.key, bare.key]);
     const [toScoped, toWide] = [scoped.id, wide.id].map(
@@ -429,7 +422,6 @@ test("a subscription with no project covers the whole workspace and a project on
           (entry) => entry.subscription === id && entry.event.data.issue_key === mapped.key,
         )!.event,
     );
-    // An issue with a project keeps today's exact payload, whichever subscription receives it.
     expect(toScoped).toEqual({
       version: 1,
       id: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -452,7 +444,6 @@ test("a subscription with no project covers the whole workspace and a project on
       sent.find((entry) => entry.event.data.issue_key === unmapped.key)!.event.project_id,
     ).toBe(OTHER_PROJECT);
 
-    // Disabling fences a queued delivery for a subscription with no project too.
     const next = await f.item({ project: null });
     await f.db.transaction((q) =>
       enqueueWorkspaceWebhookSteps(q, {
@@ -535,7 +526,6 @@ test("the added events fire once at their point with only their listed data and 
 
     const { events: sent, dropped } = await f.flush();
     expect(dropped).toEqual([]);
-    // A subscription that selected only the two original events receives nothing new.
     expect(sent.filter((entry) => entry.subscription === legacy.id)).toEqual([]);
     const linear = (key: string) => `https://linear.app/issue/${key}`;
     const data = (type: string) => sent.filter((entry) => entry.event.type === type);
@@ -579,7 +569,6 @@ test("the added events fire once at their point with only their listed data and 
     ]);
     expect(JSON.stringify(sent)).not.toContain("Private");
 
-    // A failed item that was restarted before delivery no longer sends its failure.
     const restarted = await f.item({});
     await applyWorkItemEvent(f.db, restarted.id, "run_failed", { now: 20 });
     await f.db.run((q) =>
@@ -590,7 +579,6 @@ test("the added events fire once at their point with only their listed data and 
           .where(eq(q.t.workItem.id, restarted.id)),
       ),
     );
-    // A pull request record replaced by another number no longer sends the first one.
     const replaced = await f.item({});
     await recordItemPullRequest(f.db, {
       itemId: replaced.id,

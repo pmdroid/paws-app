@@ -142,8 +142,9 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
     for (let i = 0; i < 1_000 && ticks.length === 0; i++) await Bun.sleep(10);
     expect(ticks).toHaveLength(1);
 
-    // Before the agent has a plan, the keepalive would repeat its last post_update line, which
-    // the session already shows, so it names the phase instead.
+    /* Why: Before the agent has a plan, the keepalive would repeat its last post_update line,
+     * which the session already shows, so it names the phase instead.
+     */
     await waitUntil(() => thoughts().includes("Found the cause in the scheduler."), {
       timeoutMs: 10_000,
       what: "the agent's first update",

@@ -19,7 +19,6 @@ export {
 
 export type PlacementPurpose = "prepare" | "work" | "helper";
 
-/** Why a runner may or may not run a person's work. `own` and `issue-vm` are eligible. */
 export type EligibleRunnerReason =
   | "own"
   | "issue-vm"
@@ -38,14 +37,11 @@ export type EligibleRunnerReason =
   | "owner-inactive";
 export type EligibleRunnersInput = {
   workspaceId: string;
-  /** The Linear team of the issue. */
   teamId: string;
-  /** The `workspace_user` who owns the work. */
   ownerUserId: string | null;
   agent?: string;
   purpose: PlacementPurpose;
   now?: number;
-  /** Include revoked runners in rejection diagnostics. They remain ineligible. */
   includeRevoked?: boolean;
   checkPaused?: boolean;
 };
@@ -98,7 +94,6 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  /** Workspace maintenance helpers run only on active admins own runners. */
   findingGroups?: boolean;
   helperPurpose?: string;
   itemId?: string;
@@ -107,30 +102,18 @@ export type PlacementRequest = {
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
   purpose: PlacementPurpose;
-  /** Failed hosts to avoid for new placement; an online pin retries a fresh session there. */
   excludeRunnerIds?: readonly string[];
-  /** Runner assigned to this run. Work moves only when unavailable; preparation is unpinned. */
   pinnedRunnerId?: string;
-  /** For unpinned work: the runner tried first when it has a free slot, the run's own. */
   preferRunnerId?: string;
-  /** The runner a handed-over run left: the pin no longer holds there, and the run avoids it. */
   handedOverFrom?: string;
-  /** The runner holding the item's last agent session, for implementer work. */
   session?: { runnerId: string; bindingId?: string };
-  /**
-   * For implementer work leaving its pinned runner: whether `runnerId` may restore the run's
-   * sealed session snapshot, and whether it runs the agent version that wrote it. Null when it
-   * may not, or there is no snapshot.
-   */
   restore?: (
     q: Q,
     runnerId: string,
     account?: PlacementAccount,
   ) => Steps<{ sameVersion: boolean } | null>;
-  /** Slots the caller holds per runner for runs it placed but has not assigned yet. */
   reserved?: ReadonlyMap<string, number>;
   skipAdmission?: boolean;
-  /** Reports policy and ranking rejections for this selection, without credentials. */
   onRejected?: (refusal: PlacementRefusal) => void;
   signal?: AbortSignal;
 };
@@ -162,10 +145,6 @@ export type PlacementDisposition = {
 export type RunnerPlacement = {
   candidates(input: PlacementRequest): Promise<readonly PlacementCandidate[]>;
   previewSteps?(q: Q, input: PlacementRequest): Steps<readonly PlacementCandidate[]>;
-  /**
-   * Why the person who owns the work has no runner Paws may use, or null when one is eligible
-   * (busy or not) or one of theirs is only offline, paused or outdated.
-   */
   setupNeed?(input: PlacementRequest): Promise<RunnerSetupNeed | null>;
   repositoryRefusals?(
     input: PlacementRequest,
@@ -174,7 +153,6 @@ export type RunnerPlacement = {
   finishedSteps(q: Q, input: PlacementFinish): Steps<PlacementDisposition>;
 };
 
-/** Why placement ranked a runner ahead of the others, recorded with its usage. */
 export type PlacementReason = "session_restore" | "extra_usage";
 
 export {

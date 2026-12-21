@@ -9,7 +9,6 @@ import { esc } from "./format";
 
 const MINUTE = 60_000;
 
-/** Engine states in the order the issue duration bar lists them. */
 const STATE_ORDER = [
   "planning",
   "queued",
@@ -28,7 +27,6 @@ const STATE_NAMES: Record<string, string> = {
   merge_queue: "merge queue",
 };
 
-/** States where nobody is working on the item: it waits for a slot, a person, a crash or a merge. */
 const WAITING_STATES = new Set([
   "queued",
   "recovering",
@@ -43,12 +41,10 @@ export function stateName(state: string): string {
   return STATE_NAMES[state] ?? state.replace(/_/g, " ");
 }
 
-/** Whole minutes, such as "187 min". */
 export function minutesLabel(ms: number): string {
   return `${Math.round(ms / MINUTE)} min`;
 }
 
-/** Hours and minutes, such as "3 h 10 min", "2 h" or "45 min". */
 export function hoursLabel(ms: number): string {
   const { hours, rest } = durationParts(ms);
   if (hours === 0) return `${rest} min`;
@@ -91,7 +87,6 @@ function age(times: StatusStateTimes): number {
   return Date.parse(times.until) - Date.parse(times.since);
 }
 
-/** The waiting state the item spent longest in, while that is at least a minute. */
 export function biggestWait(times: StatusStateTimes): StatusStateTime | null {
   let biggest: StatusStateTime | null = null;
   for (const entry of times.states)
@@ -100,7 +95,6 @@ export function biggestWait(times: StatusStateTimes): StatusStateTime | null {
   return biggest;
 }
 
-/** An open item's age and its biggest waiting state, such as "3 h 10 min · 2 h recovering". */
 export function itemAgeLine(item: Pick<StatusItem, "stateTimes">): string | null {
   const times = item.stateTimes;
   if (!times || times.current === null) return null;
@@ -111,10 +105,6 @@ export function itemAgeLine(item: Pick<StatusItem, "stateTimes">): string | null
   ].join(" · ");
 }
 
-/**
- * The issue page's time bar: one segment per state the item spent time in, sized by that time
- * and labelled with its minutes, then the same as a list. The current state counts up to now.
- */
 export function stateTimeBar(times: StatusStateTimes | undefined): string {
   const states = times ? ordered(times.states) : [];
   if (!times || states.length === 0) return "";

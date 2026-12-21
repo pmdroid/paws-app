@@ -1,5 +1,3 @@
-/** API contract probe. Reads committed source as data using trusted base dependencies. */
-
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";

@@ -6,7 +6,6 @@ import type {
   StatusRun,
 } from "../contract";
 
-/** An issue's runs and the evidence they published. */
 export type RunEvidenceSource = {
   runs: readonly StatusRun[];
   evidence?: readonly StatusEvidence[];
@@ -16,7 +15,6 @@ import { checkHash } from "./closeout";
 import { esc } from "./format";
 import { routeHref } from "./route";
 
-/** What the browser learned from the loaded file. The store keeps neither. */
 export interface MediaInfo {
   durationMs?: number;
   width?: number;
@@ -58,7 +56,6 @@ export function filterEvidence(
   return filter === "all" ? [...list] : list.filter((entry) => entry.kind === filter);
 }
 
-/** `GET /api/evidence/<id>` on the engine that served the page. */
 export function evidenceFileUrl(id: string, engineUrl: string | null): string {
   const path = `/api/evidence/${encodeURIComponent(id)}`;
   const engine = parseEngineUrl(engineUrl ?? "");
@@ -69,7 +66,6 @@ export function evidencePageHref(id: string): string {
   return routeHref({ view: "evidence", id });
 }
 
-/** The issue page, opened on the check that published the evidence. */
 export function closeoutOutputHref(evidence: StatusEvidence): string {
   return `${routeHref({ view: "issues", id: evidence.itemId })}${checkHash(evidence.attempt, evidence.checkId)}`;
 }
@@ -96,7 +92,6 @@ export function timeLabel(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-/** Duration of a video or dimensions of an image, once the browser has read it. */
 export function measureLabel(kind: EvidenceKind, info: MediaInfo | undefined): string {
   if (kind === "video") return info?.durationMs !== undefined ? timeLabel(info.durationMs) : "";
   return info?.width && info.height ? `${info.width}×${info.height}` : "";
@@ -106,13 +101,11 @@ export function kindLabel(kind: EvidenceKind): string {
   return kind === "video" ? "Video" : "Image";
 }
 
-/** "Video · 0:42", or just "Video" until the browser has read the file. */
 export function mediaSummary(kind: EvidenceKind, info: MediaInfo | undefined): string {
   const measure = measureLabel(kind, info);
   return measure ? `${kindLabel(kind)} · ${measure}` : kindLabel(kind);
 }
 
-/** The media element of a thumbnail. Images carry their display name as alt text. */
 export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | null): string {
   const src = esc(evidenceFileUrl(evidence.id, engineUrl));
   const fit = "block h-full w-full object-cover";
@@ -121,7 +114,6 @@ export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | nul
   return `<video src="${src}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" class="${fit}" data-evidence-media="${esc(evidence.id)}"></video>`;
 }
 
-/** The run page placeholder. A run without evidence has no Evidence section at all. */
 export function evidenceSlot(data: RunEvidenceSource, runId: string): string {
   return runEvidence(data, runId).length
     ? `<div id="evidence-gallery" data-run="${esc(runId)}"></div>`
@@ -178,9 +170,7 @@ export function renderEvidencePage(
     <section class="flex flex-col gap-2" aria-label="More from this issue"><h3>More from this issue</h3>${more}</section>`;
 }
 
-/**
- * Missing and forbidden look the same, so the page names no issue, repository or file.
- */
+// Why: Missing and forbidden look the same, so the page names no issue, repository or file.
 export function noEvidenceAccess(): string {
   return `<h1 class="sr-only">Evidence</h1><section class="card" aria-label="No access"><h2>You don't have access to this evidence</h2><p class="muted">Ask a workspace admin for access to the repository, or sign in with another account. Then open the link again.</p><div class="row"><a class="btn" href="${esc(routeHref({ view: "settings", page: "account" }))}">Switch account</a><a class="btn" href="${esc(routeHref({ view: "overview" }))}">Back to Overview</a></div></section>`;
 }

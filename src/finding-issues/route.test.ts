@@ -54,7 +54,6 @@ function review(id = "independent-review"): StatusReview {
   };
 }
 
-/** `null` leaves the signed-in user out of the workspace, the way a Linear guest never becomes a member. */
 async function setup(role: WorkspaceRole | null = "member") {
   const db = (await tempStore()).db;
   for (const id of ["PAS-633", "PAS-700"]) {
@@ -166,11 +165,9 @@ test("filing creates one issue in the item's team and project, in Triage, labell
   expect(body).toContain("- **Review:** `independent-review`");
   expect(body).toContain("- **Found at:** `91fd0c4e5b2a` in `acme/widgets`");
   expect(body).toContain(`- **Paws issue:** [PAS-633 in Paws](${ORIGIN}/dashboard/issues/PAS-633)`);
-  // Model text sits in code blocks, where Linear makes no mention or link of it.
   expect(body).toContain(`\`\`\`text\n${OLD.explanation}\n\`\`\``);
   expect(body).toContain(`\`\`\`text\n${OLD.evidence}\n\`\`\``);
   expect(body.replace(/```text\n[\s\S]*?\n```/g, "")).not.toMatch(/@alice|evil\.example|PAS-1\b/);
-  // Not delegated: the request carries no assignee or delegate.
   expect(Object.keys(tracker.findingIssueRequests[0]!).sort()).toEqual([
     "description",
     "key",
@@ -227,7 +224,6 @@ test("two clicks at once file one issue", async () => {
   expect(tracker.findingIssueRequests).toHaveLength(1);
 });
 
-// A Linear guest never gets a workspace session, so the route only has to refuse a revoked member.
 test("a revoked member gets 403 and nothing is filed", async () => {
   const revoked = await setup();
   await syncWorkspaceMember(revoked.db, {

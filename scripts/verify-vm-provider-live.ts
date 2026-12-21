@@ -77,7 +77,6 @@ export async function verifyLifecycle({
     throw new Error("State transition timed out.");
   }
 
-  // The two reads use different provider commands: targeted status and team inventory.
   async function absent() {
     return (await port.status(name)) === "missing" && !(await port.listed(name));
   }
@@ -87,7 +86,6 @@ export async function verifyLifecycle({
     phase("delete");
     try {
       if (!createConfirmed) {
-        // No second create. A timed-out create can arrive late, so use the same exact name.
         let appeared = false;
         for (let i = 0; i < 25; i++) {
           if ((await port.status(name)) !== "missing" && (await port.listed(name))) {
@@ -99,8 +97,9 @@ export async function verifyLifecycle({
         if (!appeared) return false;
       }
 
-      // A delete response alone is not evidence of deletion. Even if it was lost, verify
-      // both provider reads; a second observation also avoids a transient empty listing.
+      /* Invariant: A delete response alone is not evidence of deletion. Even if it was lost,
+       * verify both provider reads; a second observation also avoids a transient empty listing.
+       */
       await port.delete(name).catch(() => "response-lost");
       let absentReads = 0;
       for (let i = 0; i < 20; i++) {
@@ -109,7 +108,7 @@ export async function verifyLifecycle({
         if (i + 1 < 20) await wait();
       }
     } catch {
-      // An unavailable read is never treated as proof of deletion.
+      // Invariant: An unavailable read is never treated as proof of deletion.
     }
     return false;
   }
@@ -145,7 +144,7 @@ export async function verifyLifecycle({
     if (!(await port.exec(name))) throw new Error("Probe command failed after wake.");
     signal.throwIfAborted();
   } catch {
-    // Do not log provider errors: they can contain account names or response bodies.
+    // Security: Do not log provider errors: they can contain account names or response bodies.
     failed = stage;
   } finally {
     cleanupVerified = await cleanup();
@@ -193,7 +192,6 @@ async function main() {
   const { adapter } = createExeDevVmPlugin(
     {
       ...client,
-      // Explicitly pin the approved pool. The provider, not this script, enforces spend.
       createVm: (vm, size, request) => client.createVm(vm, { ...size, pool }, request),
     },
     missing,

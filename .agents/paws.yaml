@@ -1,4 +1,5 @@
 version: 1
+rulecheck: { mode: enforce }
 closeout: { test: runner, check_results: notify }
 agents:
   implementer: { agent: claude, model: claude-opus-5-5, effort: medium }

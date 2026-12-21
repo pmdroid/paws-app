@@ -104,10 +104,8 @@ function killRecorded(pid: number): void {
   }
 }
 
-/** The rootless Docker daemon's socket that `paws-docker.service` (deploy/linux/install.py) runs for agents as paws-runner (`agentUser: "runner"`). */
 export const RUNNER_DOCKER_SOCKET = "/run/paws-docker/docker.sock";
 
-/** `DOCKER_HOST` for runner work when the rootless Docker daemon's socket exists. */
 export function runnerDockerEnv(socket = RUNNER_DOCKER_SOCKET): Record<string, string> {
   try {
     return lstatSync(socket, { throwIfNoEntry: false })?.isSocket()
@@ -119,13 +117,12 @@ export function runnerDockerEnv(socket = RUNNER_DOCKER_SOCKET): Record<string, s
   }
 }
 
-/** The socket of `paws-agent-docker.service`, the rootless daemon for agents that run as paws-agent. */
 export const AGENT_DOCKER_SOCKET = "/run/paws-agent-docker/docker.sock";
 
-/**
- * `DOCKER_HOST` for a paws-agent execution while its own daemon runs, and never paws-runner's: a
- * container could mount the runner's files. Only paws-agent can enter the socket's directory, so
- * the directory, which systemd removes when the daemon stops, stands for the socket.
+/* Why: `DOCKER_HOST` for a paws-agent execution while its own daemon runs, and never
+ * paws-runner's: a container could mount the runner's files. Only paws-agent can enter the
+ * socket's directory, so the directory, which systemd removes when the daemon stops, stands for
+ * the socket.
  */
 export function agentDockerEnv(socket = AGENT_DOCKER_SOCKET): Record<string, string> {
   try {
@@ -154,7 +151,6 @@ export function workerSpawn(
     executionId,
     ...(resume ? ["--resume"] : []),
   ];
-  // The packaged launcher passes `--no-env-file --config=/dev/null`; the worker keeps the same Bun flags.
   const args =
     script && /\.(ts|js|mjs|cjs)$/.test(script) ? [...process.execArgv, script, ...worker] : worker;
   const env: NodeJS.ProcessEnv = {
@@ -188,11 +184,8 @@ export function createDirectWorkerSupervisor(options: {
   agentUser?: RunnerAgentUser;
   systemctl?: RunnerSystemctl;
   agentEnvRoot?: string;
-  /** The home every agent runs from. */
   agentHome?: string;
-  /** Where run and review checkouts live, under the agent home. */
   workRoot?: string;
-  /** Installs current skills into a home before its worker starts, and pins them for the run. */
   skills?: Pick<RunnerSkillInstaller, "prepareHome" | "hold" | "release">;
   restoreCredentials?: (commandId: string) => void;
   prepareCredentials?: (commandId: string) => Promise<void>;
@@ -201,7 +194,6 @@ export function createDirectWorkerSupervisor(options: {
     home: string,
     log: number,
     resume?: boolean,
-    /** Environment that marks the worker and everything it starts as this execution's. */
     tag?: Record<string, string>,
     skills?: string,
   ) => {
@@ -274,8 +266,7 @@ export function createDirectWorkerSupervisor(options: {
     ExecutionIdSchema.parse(executionId);
     return join(options.stateRoot, `${executionId}.user`);
   }
-  /**
-   * The user an execution was admitted as. It keeps that user across resumes and stops, so a
+  /* Why: The user an execution was admitted as. It keeps that user across resumes and stops, so a
    * checkout and results written before agentUser changed stay its own. An execution with no
    * record was admitted before the setting existed, as paws-runner.
    */
@@ -365,7 +356,6 @@ export function createDirectWorkerSupervisor(options: {
       await stopExecutionProcesses(scope, (id) => id === executionId);
       release(executionId);
     },
-    /** Stops processes left by executions whose worker is gone, such as before a restart. */
     sweep: () => stopExecutionProcesses(scope, (id) => !alive(id)),
   };
   async function stopUnit(executionId: string) {
@@ -419,7 +409,9 @@ export function createDirectWorkerSupervisor(options: {
       await stopUnit(executionId);
       throw new Error("Runner worker did not start");
     }
-    // MainPID is 0 once the worker has exited; its outcome is in its results, as after a crash.
+    /* Why: MainPID is 0 once the worker has exited; its outcome is in its results, as after a
+     * crash.
+     */
     return { pid: pid > 1 ? pid : undefined };
   }
   async function admit(executionId: string, resume: boolean) {

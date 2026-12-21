@@ -116,7 +116,6 @@ export async function splitLimit(
   store: Db,
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
-  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
   settings: SplitSettings,
 ): Promise<number> {
   return tracker?.createSubIssues && settings.enabled && !(await isSubIssue(store, tracker, item))
@@ -168,7 +167,6 @@ export type SplitToolsInput = {
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
-  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
   settings: SplitSettings;
   now: () => number;
   onProposed: (runId: string) => void;

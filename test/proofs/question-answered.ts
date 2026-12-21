@@ -170,7 +170,6 @@ export default {
         QUESTION.includes('rust = "stable"'),
       QUESTION,
     );
-    // Relay the worker's actual question through the scripted local tracker fixture.
     await proof.delegate();
     const asked = await proof.waitFor(
       "the question is asked and the item waits for input",

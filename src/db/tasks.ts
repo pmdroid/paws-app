@@ -222,7 +222,6 @@ function* completeResultTaskSteps(
     payload: { sessionId: item.sessionKey, itemId, kind: "response", body: response },
     now,
   });
-  // An answer does not finish the issue; a delivered artifact does.
   if (mode === "artifact")
     yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   if (finish.announce) yield* finish.announce(q);

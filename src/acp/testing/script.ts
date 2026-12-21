@@ -24,10 +24,8 @@ export type FakeStep =
   | { type: "permission"; toolCall: FakeToolCall; options?: FakePermissionOption[] }
   | { type: "fs_read"; path: string }
   | { type: "fs_write"; path: string; content: string }
-  /** The agent writes a file itself, like its own session files, without the client. */
   | { type: "write_file"; path: string; content: string }
   | { type: "terminal"; command: string; args?: string[]; cwd?: string }
-  /** The agent itself starts a process, like a sandbox; `detached` moves it to its own session. */
   | {
       type: "spawn";
       command: string;
@@ -91,12 +89,9 @@ export interface FakeScript {
   ignoreCancel?: boolean;
   hangInitialize?: boolean;
   loadSession?: boolean;
-  /** session/load reads this file, like Claude reads its session, and fails when it is missing. */
   loadFile?: string;
-  /** session/load answers with this error. */
   loadError?: string;
   steps: FakeStep[];
-  /** Steps for each successive spawn of the agent; the last entry repeats. */
   sessions?: FakeStep[][];
 }
 
@@ -108,7 +103,6 @@ export interface FakeResult {
   fastSelection?: unknown;
   argv?: string[];
   cwd?: string;
-  /** The cwd the client sent with session/new or session/load. */
   sessionCwd?: string;
   authenticate?: unknown;
   temp?: (string | undefined)[];
@@ -130,7 +124,6 @@ export interface FakeResult {
   }>;
   sessionMeta?: unknown;
   loaded?: unknown;
-  /** What session/load read from `loadFile`. */
   loadedFile?: string;
   codexHome?: string;
   codexAuthPath?: string;

@@ -20,10 +20,6 @@ export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, 
   return (yield* q.one(lock ? query.for("update") : query)) ?? null;
 }
 
-/**
- * The item's latest ready bundle of a kind, optionally in one generation. Ordered by generation,
- * then sequence: the order the runner sealed them in, which readyAt does not follow across retries.
- */
 export function* latestReadyRunBundleSteps(
   q: Q,
   where: {
@@ -51,10 +47,6 @@ export function* updateRunBundleSteps(q: Q, id: string, set: Partial<RunBundleIn
   yield* q.exec(q.orm.update(q.t.runBundle).set(set).where(eq(q.t.runBundle.id, id)));
 }
 
-/**
- * Discards uploads whose run authority ended, and ready bundles of items that reached a terminal
- * state. A failed item keeps its bundles, since it can be restarted. Returns how many it discarded.
- */
 export function* discardStaleRunBundlesSteps(q: Q, at: number) {
   const { runBundle: b, runnerWork: w, workItem: i } = q.t;
   const one = { one: sql`1` };
@@ -75,9 +67,8 @@ export function* discardStaleRunBundlesSteps(q: Q, at: number) {
   return discarded.length;
 }
 
-/**
- * Discarded bundles with no reservation or discard since `reservedBefore`, so a chunk write that
- * may still land keeps its objects. In id order after `after`.
+/* Why: Discarded bundles with no reservation or discard since `reservedBefore`, so a chunk write
+ * that may still land keeps its objects. In id order after `after`.
  */
 export function* reclaimableRunBundlesSteps(q: Q, reservedBefore: number, after: string) {
   const b = q.t.runBundle;

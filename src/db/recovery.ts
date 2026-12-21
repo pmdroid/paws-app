@@ -50,7 +50,6 @@ import { dropSchedulerAdmissionSteps } from "./scheduling";
 import { jsonField } from "./json-text";
 import type { Db, Q, Steps } from "./db";
 
-/** Commit dirty files on the item branch. Shutdown awaits it before the database closes. */
 export type ShutdownWipCommit = (item: WorkItemRecord) => void | Promise<void>;
 
 const STARTUP_STATES = [
@@ -70,16 +69,9 @@ export type RecoveryOptions = {
   role?: InstanceRole;
   offlineBudgetMs?: number;
   beforeClaim?: () => Promise<void>;
-  /** Takes over only this run, and only while `guard` holds in the claiming transaction. */
   only?: { runId: string; guard: (q: Q) => Steps<boolean> };
 };
 
-/**
- * On process start, resume a live run once or ask whether to start it again. An item in the merge
- * queue keeps its place; one whose merge call may have been in flight asks GitHub before it moves.
- * Downtime of the instance that owned a run, up to `offlineBudgetMs`, does not count against its
- * open runner lease while no other instance was alive.
- */
 export function* recoverOnStartupSteps(
   q: Q,
   now: number,
@@ -246,7 +238,6 @@ function* decideRecoverySteps(
     runActive: yield* runActiveSteps(q, item),
     ...(item.resumedAt === null ? {} : { sinceResumeMs: now - item.resumedAt }),
   });
-  // A re-verify the shutdown cut short attaches to the runner's Closeout work itself.
   const followed =
     decision.type === "resume"
       ? decision.reattach === true && (yield* hasPendingResumeSteps(q, item.id, "process_restart"))
@@ -285,7 +276,6 @@ function* finishRecoverySteps(
   if (inserted) wake.armed = true;
 }
 
-/** A capacity wait already has its next attempt; restarting neither spends recovery nor adds a job. */
 function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {
   if (item.cancelRequested || !["running", "recovering", "verifying"].includes(item.state))
     return false;
@@ -378,15 +368,6 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   }
 }
 
-/**
- * SIGINT / SIGTERM. Commit WIP on each in-flight item branch, then move running
- * work to recovering. A run this instance owns and cuts short gives back its resume
- * attempt, so the next start resumes it without asking. Work a runner still
- * holds keeps its state: an agent turn, or a verifying item's Closeout review or
- * check run. An item waiting in
- * the merge queue keeps its state and its place for the next start to pick up; one
- * whose run is still active is left for a re-verify.
- */
 export async function prepareShutdown(
   store: Db,
   now = Date.now(),
@@ -400,7 +381,6 @@ export async function prepareShutdown(
         await commitWip(item);
       } catch (caughtError1) {
         journalCaught(caughtError1, "recovery.prepareShutdown.commitWip", item.id);
-        // The lease move still happens. A missing worktree is not a reason to skip shutdown.
       }
     }
   }
@@ -424,7 +404,6 @@ function* runnerHoldsWorkSteps(q: Q, item: WorkItemRecord, now: number) {
 
 const ORPHAN_GRACE_MS = 5 * 60_000;
 
-/** Whether a running job, or a pending one for the item's version, moves work item `i`. */
 function progressJobSql(q: Q, running: SQL = sql`j.status = 'running'`): SQL {
   return sql`EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
     AND (${running} OR (j.status = 'pending' AND (j.item_version IS NULL
@@ -468,14 +447,8 @@ function* hasPendingAnswerResumeSteps(q: Q, itemId: string): Steps<boolean> {
   return row !== undefined;
 }
 
-/** Item or run ids a recovery pass changed, and whether it armed a job to wake the loop for. */
 type RecoveryResult = { ids: string[]; armed: boolean };
 
-/**
- * Queue work again for an in-flight item nothing is moving: no pending or running job, no live
- * runner work, and no job finished within the grace period. A merge in progress fails closed into
- * a re-verify, as on startup, so Closeout checks the head before the merge job is queued again.
- */
 export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResult> {
   const orphans = yield* q.all(
     q.orm
@@ -666,10 +639,9 @@ export async function requeueOrphanedWork(store: Db, now: number): Promise<strin
   return result.ids;
 }
 
-/**
- * Close abandoned runner work once per scheduler dispatch. Live job owners handle their own
- * runner failures; delivered results remain available for import. The item follows its existing
- * lease-expiry transition atomically with the run and slot cleanup.
+/* Invariant: Close abandoned runner work once per scheduler dispatch. Live job owners handle
+ * their own runner failures; delivered results remain available for import. The item follows its
+ * existing lease-expiry transition atomically with the run and slot cleanup.
  */
 export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<RecoveryResult> {
   const { runnerWork, runnerWorkGrant } = q.t;
@@ -722,7 +694,6 @@ export async function closeExpiredRunnerLeases(store: Db, now: number): Promise<
   return result.ids;
 }
 
-/** Whether the follow-up armed a job. */
 function* followExpiredLeaseSteps(
   q: Q,
   before: WorkItemRecord,

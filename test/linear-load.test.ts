@@ -32,7 +32,6 @@ import { tempStore } from "./pglite";
 const TASKS = 40;
 const QUESTIONS = 4;
 const SLOTS = 8;
-// One runner's worth of tasks waits; the rest run first.
 const STARTED = TASKS - SLOTS;
 const STEP_MS = 30_000;
 const WAIT_STEP_MS = 5 * 60_000;
@@ -173,7 +172,6 @@ test("40 tasks stay under 680 Linear requests and spend one per 25 minutes while
     for (let steps = 0; steps < 200 && !(await done()); steps++) await step();
   };
   try {
-    // Tasks arrive a runner's worth at a time: every dispatch scans the whole queue.
     for (let start = 0; start < STARTED; start += SLOTS) {
       const end = Math.min(start + SLOTS, STARTED);
       for (let index = start; index < end; index++)
@@ -193,7 +191,6 @@ test("40 tasks stay under 680 Linear requests and spend one per 25 minutes while
     const waiting = {
       queued: await count("queued"),
       requests: requests - before.requests,
-      // A waiting task's only Linear request is its "still in line" ephemeral at minutes 25 and 50.
       spent: new Set(
         [...after].map(([itemId, spent]) => spent - (before.perTask.get(itemId) ?? 0)),
       ),

@@ -72,7 +72,6 @@ describe("advanceMerge and a changes-requested review", () => {
     const h = await start();
     await h.addItem("ENG-1");
     const recorded: Promise<boolean>[] = [];
-    // The webhook lands after the first guard, during the readiness reads.
     h.state.ci = () => {
       if (recorded.length === 0)
         recorded.push(
@@ -226,7 +225,6 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("verifying");
     expect(await reverifyJobs(h)).toEqual([`reverify:ENG-1:${rebased}:merge:1`]);
     expect(h.github.merged).toEqual([]);
-    // After the pull request only the title moves.
     expect(h.bodies("status")).toEqual([`Rebased onto main ${main.slice(0, 7)}, re-verifying.`]);
     expect(h.bodies("thought")).toEqual([]);
     expect(h.bodies("afterPullRequest")).toEqual([]);
@@ -412,7 +410,6 @@ describe("advanceMerge and a pull request merged outside the lane", () => {
         q.all(q.orm.select({ itemId: q.t.mergeQueueEntry.itemId }).from(q.t.mergeQueueEntry)),
       ),
     ).toEqual([]);
-    // What the job runner does with a merged step: the item is merged and its merge work stops.
     await completeMergedItem(h.db, { itemId: "ENG-1", now: h.clock.now() });
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merged");
     expect((await listJobs(h.db)).find((job) => job.id === later)?.status).toBe("cancelled");
@@ -472,7 +469,6 @@ describe("advanceMerge on a rebase conflict", () => {
     await h.git(added.worktree, "reset", "-q", "--hard", "refs/paws/upstream-main");
     await Bun.write(`${added.worktree}/ok.txt`, "agent\n");
     await h.git(added.worktree, "commit", "-qam", "Resolve the conflict with main");
-    // Publication pushes the agent's resolution; the lane itself never pushes a head it merges.
     await h.git(added.worktree, "push", "-qf", "origin", "HEAD:paws/ENG-1");
     await backInQueue(h, "ENG-1");
     expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
@@ -693,7 +689,6 @@ for (const changedIdentity of [false, true]) {
       "rejected",
       Date.now(),
     );
-    // An old database can still contain the superseded accepted_head.
     await markCloseoutAccepted(h.db, item.id, item.accepted);
     expect(await h.pass(item.id)).toEqual({ kind: "returned" });
     expect(h.github.merged).toEqual([]);
@@ -724,7 +719,6 @@ describe("advanceMerge on a conflicting pull request waiting for CI", () => {
     h.state.ci = pendingCi;
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
     expect(await h.pass("ENG-2")).toMatchObject({ kind: "wait", reason: "ahead" });
-    // GitHub reports the front conflicting with its base and runs no CI on it.
     h.state.mergeState = "dirty";
     h.state.ci = () => [];
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });

@@ -51,10 +51,6 @@ import {
 } from "../db";
 
 export const SWEEP_FULL_REFRESH_MS = 6 * 60 * 60_000;
-/**
- * Linear's webhooks cover no issue relation resource, so open items' blockers are re-read this
- * often, and every `BLOCKED_RELATIONS_POLL_MS` while an item waits only on blockers.
- */
 export const RELATIONS_POLL_MS = 5 * 60_000;
 export const BLOCKED_RELATIONS_POLL_MS = 60_000;
 
@@ -152,7 +148,6 @@ const ISSUE_BRIEF_KEYS = [
   "acceptanceCriteria",
 ];
 
-/** The value's own keys, those named in `order` first and in that order. */
 function inKeyOrder(value: unknown, order: readonly string[]): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
@@ -163,12 +158,6 @@ function inKeyOrder(value: unknown, order: readonly string[]): unknown {
   return Object.fromEntries(keys.map((key) => [key, record[key]]));
 }
 
-/**
- * The hash of a stored brief, for an item whose specification hash is not stored yet.
- * Postgres keeps `work_item.brief` as jsonb, which reorders object keys, so the brief is put back
- * in the order `brief()` writes before hashing: unchanged content then hashes like `specHash`
- * of the brief intake built. Stored hashes keep their format, so no item reports a change on upgrade.
- */
 function storedBriefHash(text: string | null): string {
   const value = inKeyOrder(JSON.parse(text ?? "null"), BRIEF_KEYS);
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -587,11 +576,6 @@ export function createItemReconciler(input: {
     await Promise.all([...targets.values()].map((target) => reconcile({ ...target, signal })));
   }
 
-  /**
-   * Reads the relations of the open items in `scope` and reconciles the delegations whose
-   * blockers no longer match `task_block`. One request per poll where the tracker reads relations
-   * in a batch, against the epic, child and status reads of a full reconcile.
-   */
   function pollRelations(
     options: { signal?: AbortSignal; scope?: RelationsScope } = {},
   ): Promise<Target[]> {

@@ -71,7 +71,6 @@ function jsonText(payload: string, key: string): string {
   return `(${payload}->>'${key}')`;
 }
 
-/** A field of a JSON payload is `true` or `1`. */
 function jsonOne(payload: string, key: string): string {
   return `COALESCE((${payload}->'${key}') IN ('true'::jsonb, '1'::jsonb), false)`;
 }
@@ -143,10 +142,6 @@ function outboxReadyAt(q: Q, ...times: number[]): void {
   });
 }
 
-/**
- * Insert in the same transaction as the transition that caused the effect.
- * A duplicate idempotency key throws; wake notes use {@link enqueueOutboxOnce}.
- */
 export async function enqueueOutbox(store: Db, row: NewOutbox): Promise<number> {
   return store.transaction((q) => enqueueOutboxSteps(q, row));
 }
@@ -159,7 +154,6 @@ export function* enqueueOutboxSteps(q: Q, row: NewOutbox) {
   return inserted;
 }
 
-/** Store the row once. A repeat of the same idempotency key returns the original id. */
 export async function enqueueOutboxOnce(store: Db, row: NewOutbox): Promise<number> {
   return store.transaction((q) => enqueueOutboxOnceSteps(q, row));
 }
@@ -182,7 +176,9 @@ export function* enqueueOutboxOnceSteps(q: Q, row: NewOutbox) {
 
 export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
   const { outbox } = q.t;
-  // Byte order on both: Postgres compares text by the database collation unless told otherwise.
+  /* Why: Byte order on both: Postgres compares text by the database collation unless told
+   * otherwise.
+   */
   const key = sql`${outbox.idempotencyKey}${sql.raw(' COLLATE "C"')}`;
   const rows = yield* q.all(
     q.orm
@@ -289,11 +285,6 @@ export function* listDashboardOutboxSteps(q: Q, scope: DashboardOutboxScope) {
   return rows.map((row) => mapOutbox(row));
 }
 
-/**
- * Claim the ready head of each ordering key. A dead or in-flight head blocks
- * only that key. Rows with a null ordering key are independent.
- * Status stays `pending` while the lease is held; 001 has no inflight status.
- */
 export async function claimOutboxHeads(
   store: Db,
   options: OutboxClaimOptions = {},
@@ -404,7 +395,6 @@ export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
   return (yield* currentOutboxIdsSteps(q, [row])).has(row.id);
 }
 
-/** The ids of the claimed rows that are still current, read in one statement. */
 export function* currentOutboxIdsSteps(q: Q, rows: readonly OutboxRow[]) {
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return new Set<number>();
@@ -519,7 +509,6 @@ export function* stopOutboxSessionSteps(
     : yield* advanceOutboxSessionSteps(q, target, orderingKey, { stop: true, now });
 }
 
-/** `locked_by = ?` as the raw SQL wrote it: a null lease holder matches no row. */
 function heldBy(q: Q, lockedBy: string | null) {
   return sql`${q.t.outbox.lockedBy} = ${lockedBy}`;
 }
@@ -781,7 +770,6 @@ type DispatchOptions = OutboxClaimOptions & {
   deliver?: (row: OutboxRow) => void;
 };
 
-/** Claim ready heads and, when `deliver` is set, mark each sent or schedule a retry. */
 export async function dispatchOutbox(
   store: Db,
   options: DispatchOptions = {},
@@ -805,7 +793,6 @@ export async function dispatchOutbox(
   return claimed;
 }
 
-/** Whether a claimed row may absorb its session's later rows: session updates, or thoughts. */
 function coalescing(row: OutboxRow, options: { thoughts?: boolean }): { session: boolean } | null {
   if (row.target !== "linear" || row.orderingKey === null) return null;
   const session = row.op.startsWith("linear.session.") && mergeableSession(row);
@@ -813,7 +800,6 @@ function coalescing(row: OutboxRow, options: { thoughts?: boolean }): { session:
   return { session };
 }
 
-/** `coalesceOutbox` for async callers: no transaction when nothing coalesces. */
 export async function coalesceOutbox(
   store: Db,
   row: OutboxRow,
@@ -1001,15 +987,9 @@ function followingThoughts(head: OutboxRow, others: readonly OutboxRow[]): Outbo
   return merged;
 }
 
-/** Suffix of the one fresh delivery a dead elicitation gets. */
 const ELICITATION_REDELIVERY_SUFFIX = ":redelivery";
-/** Suffix of the delivery that replaces a twice-dead elicitation of a question with linked records. */
 export const ELICITATION_REASK_SUFFIX = ":reask";
 
-/**
- * The work item an outbox row belongs to: the payload's item, the run that wrote it,
- * the question it asks, or the item whose session it is ordered on.
- */
 export const OUTBOX_ITEM_SQL = (row: string) => `COALESCE(
   (SELECT i.id FROM work_item i WHERE i.id = ${jsonText(`${row}.payload`, "itemId")}),
   (SELECT r.item_id FROM run r WHERE r.id = ${row}.activity_run_id),
@@ -1033,13 +1013,6 @@ export function oneLine(text: string, max = 200): string {
   return text.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-/**
- * A row just went dead. Journal it, and give an elicitation whose item still waits for
- * an answer one fresh delivery, so the person has something to answer. The dead row is
- * dropped in its favour; otherwise it would block the session's ordering key.
- * When the redelivery dies too, a job asks the question again, once per question lineage.
- * Anything still dead is listed on the issue page with a retry.
- */
 function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number): Steps<boolean> {
   const { job, outbox, question, workItem } = q.t;
   const itemId = yield* outboxItemIdSteps(q, row.id);
@@ -1075,7 +1048,6 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
       return false;
     };
     if (!open) return stays();
-    // One re-ask per question lineage: a question a re-ask produced counts as its origin.
     const reasked = yield* q.one(
       q.orm
         .select({ origin: jsonField(job.payload, "questionId") })
@@ -1282,12 +1254,6 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
   return inserted.id;
 }
 
-/**
- * A Linear thought whose body equals the session's last sent or pending thought in the same
- * phase is not stored again; the id of that earlier thought is returned instead. A response,
- * an error or a question starts a new phase. An ephemeral line may repeat an ephemeral line:
- * Linear replaces the one it shows, and a pending one is superseded by the newer.
- */
 function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
   const payload = row.payload as { kind?: unknown; body?: unknown; ephemeral?: unknown };
   if (
@@ -1488,15 +1454,10 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
   return row !== undefined;
 }
 
-/** The current delivery generation of a Linear session, 0 before its first fence. */
 export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
   return (yield* getFenceSteps(q, "linear", sessionId)).generation;
 }
 
-/**
- * Whether this generation has its final response: a pull request ready, merged or closed message.
- * With `rowId`, only a final response queued before that row or already sent counts.
- */
 export function* sessionHasFinalResponseSteps(
   q: Q,
   sessionId: string,

@@ -51,7 +51,6 @@ export type OpenedSession = {
   sessionId: string;
   generation: number;
   body: string;
-  /** Runs whose Connections reads the body may carry, copied to the completion response; absent on rows saved before it. */
   readRunIds?: string[];
   openedAt: number;
 };

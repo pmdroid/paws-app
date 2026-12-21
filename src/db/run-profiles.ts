@@ -1,10 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
-/**
- * A run's agent profile snapshot and an item's admission labels live in the database, so the
- * instance that takes over a run reads what the instance that started it saved.
- */
 export function* saveRunProfileSteps(q: Q, runId: string, snapshot: object, now: number) {
   const { runProfile } = q.t;
   yield* q.exec(
@@ -15,10 +11,6 @@ export function* saveRunProfileSteps(q: Q, runId: string, snapshot: object, now:
   );
 }
 
-/**
- * Saves a snapshot only when the run exists and has none, so an older copy never replaces a newer
- * one.
- */
 export function* insertRunProfileIfMissingSteps(
   q: Q,
   runId: string,
@@ -36,7 +28,6 @@ export function* insertRunProfileIfMissingSteps(
   );
 }
 
-/** The current runs of items that are not finished and have no stored profile. */
 export function* currentRunsWithoutProfileSteps(q: Q): Steps<string[]> {
   const { workItem, runProfile } = q.t;
   const rows = yield* q.all(

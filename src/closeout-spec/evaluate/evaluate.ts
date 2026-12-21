@@ -1,11 +1,3 @@
-/**
- * Pure Closeout draft 0.1 evaluator. Spec section 8.
- *
- * Given a resolved policy, evidence records, the candidate, and a trust set,
- * this returns a decision document. It does not read the disk, spawn a
- * process, or load YAML. Callers supply changed paths and any read errors.
- */
-
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
@@ -44,10 +36,6 @@ import { POLICY_SCHEMA_SUMMARY } from "../policy/schema-summary";
 import { anyPathMatches } from "./paths";
 import { producerTrusted, type EvaluateTrust } from "./trust";
 
-/**
- * Exit 2 is an invalid invocation. It is not a decision document.
- * {@link decisionExit} maps a document to 0, 1, or 3.
- */
 export const INVALID_INVOCATION_EXIT = 2;
 
 const MESSAGE_LIMIT = 4000;
@@ -62,33 +50,6 @@ const BLOCKING: readonly ItemState[] = [
   "independence",
 ];
 
-/**
- * What to judge. `task` overrides `candidate.task` when both are set.
- *
- * `changedPaths` is the diff between `base` and `head`. Leave it unset when
- * the diff could not be read: requirements that have `paths` are `invalid`,
- * not `skipped`, and the decision message starts with
- * `changed paths are unavailable`.
- *
- * `evidenceError` blocks the decision before any requirement is judged. Use
- * it when the evidence directory cannot be read or a file fails the schema.
- *
- * `policyLoadError` blocks the decision with `policy.absent` false and null
- * path and digest. The policy argument is not consulted.
- *
- * `published` is the task's videos and screenshots at `head` or an ancestor
- * of it. An `evidence` requirement counts them. Without it, that requirement
- * fails.
- *
- * `changedLineRanges` maps `base..head` to the head lines added or changed in
- * that range. A review finding at a readable `path:line` outside the lines of
- * its record's range is pre-existing: it neither fails the item nor counts
- * toward the retry budget. A record whose range is absent keeps every finding.
- *
- * `approvals` are the reviews of this task's files. An `approval: human`
- * requirement with enough files and no approval covering all of them is
- * `missing`, which blocks the decision without starting a fix round.
- */
 export type EvaluateRequest = {
   base: string;
   head: string;
@@ -110,10 +71,6 @@ export type EvaluateRequest = {
 
 export const POLICY_VALID_ID = "policy-valid";
 
-/**
- * A rule judged like a command at `beforePR`. Its record's argv is {@link probeArgv} at that
- * record's own base and head, and the record lists the probe it ran with the policy's hash.
- */
 export type RuleRequirement = ResolvedRule & { kind: "rule" };
 
 export function ruleRequirement(rule: ResolvedRule): RuleRequirement {
@@ -195,7 +152,6 @@ export function evaluate(
     if (item.gate !== request.gate) continue;
     let result = judgeItem(item, policy, records, request, trust, skips);
     if (result.message === "changed paths are unavailable") pathsUnreadable = true;
-    // §5.4: a missing review stays missing. Only a later command is skipped.
     if (
       setupFailed &&
       item.kind === "command" &&
@@ -335,13 +291,10 @@ function judgeItem(
 type RetryTally = {
   retry: RetryPolicy;
   failed: number;
-  /** Distinct heads with a failed review attempt, per finding location. */
   repeats: Map<string, number>;
-  /** The finding locations of the latest failed review attempt. */
   latest: Set<string>;
 };
 
-/** Failed attempts for `item` under its retry policy, counted as {@link retryBlock} counts them. */
 function retryTally(
   item: Judged,
   retry: RetryPolicy | undefined,
@@ -433,11 +386,6 @@ export function retryBlock(
   );
 }
 
-/**
- * Failed attempts `item` may still record before it is exhausted, if it keeps failing the way it
- * last failed. A review keeps failing on the locations of its latest failed attempt. `null` when
- * the evidence cannot be counted.
- */
 export function attemptsLeft(
   item: Judged,
   retry: RetryPolicy | undefined,
@@ -531,7 +479,6 @@ function countedEvidence(
   return published.filter((entry) => entry.checkId === item.id && item.media.includes(entry.media));
 }
 
-/** Files published for this requirement in an allowed media kind. */
 export function countEvidence(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
@@ -539,10 +486,6 @@ export function countEvidence(
   return countedEvidence(item, published).length;
 }
 
-/**
- * The latest approval of this task's check that names every counted file.
- * A file published after the review, or one without an id, has no approval.
- */
 export function approvalFor(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
@@ -583,10 +526,8 @@ export function previewAcceptFor(
   return latest;
 }
 
-/** Shown with an `approval: human` requirement. */
 export const VISUAL_REVIEW_HINT = "Publish the screenshots, then a person reviews them in Paws.";
 
-/** What the agent does to satisfy an evidence requirement. */
 export function evidenceRequest(item: ResolvedEvidence): string {
   const parts = [
     item.hint,
@@ -644,16 +585,11 @@ export function turnMessage(at: number): string {
   return `passed in the agent's turn at ${new Date(at).toISOString()}`;
 }
 
-/** How a result taken from CI reads: "from CI run <url>: `test (0/4)` success, …". */
 export function ciMessage(ci: CiProvenance): string {
   const checks = ci.checks.map((check) => `\`${check.name}\` ${check.conclusion}`).join(", ");
   return `from CI run ${ci.run ?? "(no link)"}: ${checks}`;
 }
 
-/**
- * A rule result passes when the policy's probe exited 0 against a clean checkout at its head. A
- * non-zero exit is a finding at the rule's `failOn`.
- */
 function judgeRule(
   item: RuleRequirement,
   record: CommandRecord,
@@ -679,7 +615,7 @@ function judgeRule(
     return row(item, "passed", turnMessage(record.turn.at), attempt);
   if (judged.state !== "failed") return judged;
   const message = judged.message.replace(/^command /, "probe ");
-  // A probe that never finished judged nothing, so its failure is not a finding.
+  // Why: A probe that never finished judged nothing, so its failure is not a finding.
   if (record.exec.timedOut || record.exec.exitCode === null)
     return row(item, "failed", `${message}; the rule was not judged: ${item.summary}`, attempt);
   return row(item, "failed", `${message}; ${item.failOn} finding: ${item.summary}`, attempt);
@@ -724,7 +660,6 @@ function judgeReview(
   return row(item, "passed", `review findings satisfy the policy${preExisting}`, attempt);
 }
 
-/** Findings that can fail the item, judged against the record's own `base..head`. */
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {
   const changed = request.changedLineRanges?.get(`${record.base}..${record.head}`);
   if (changed === undefined) return record.findings;
@@ -767,7 +702,6 @@ function independenceFailure(
   return undefined;
 }
 
-/** Both values must be non-empty after trimming, and they must differ. */
 function distinct(left: string, right: string): boolean {
   return left.trim().length > 0 && right.trim().length > 0 && left !== right;
 }

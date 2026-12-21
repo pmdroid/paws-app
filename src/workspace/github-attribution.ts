@@ -47,7 +47,6 @@ export function createGitHubAttributionLink(options: {
     appClient && secretsDir !== undefined
       ? createGitHubUserGrants({ ...options, client: appClient, secretsDir, fetch: http, now })
       : undefined;
-  /** Records one pending link and builds GitHub's authorize address for it. */
   async function begin(
     client: { clientId: string; clientSecret: string },
     binding: AttributionBinding,
@@ -77,15 +76,9 @@ export function createGitHubAttributionLink(options: {
     };
   }
   return {
-    /** The page offers the link only when the server has GitHub App client metadata. */
     configured: options.client !== undefined,
     githubUserToken: (workspaceId: string, userId: string) =>
       grants?.token(workspaceId, userId) ?? Promise.resolve(null),
-    /**
-     * Starts a consented link from a server-rendered page form (the onboarding page). The caller
-     * decides `returnPath` from the route it verified; nothing in the request names it. The form
-     * carries the session's CSRF token and the consent box, and the answer is a redirect to GitHub.
-     */
     async startFromPage(request: Request, returnPath: string): Promise<Response> {
       const url = new URL(request.url);
       if (request.method !== "POST") return reply({ error: "Method not allowed" }, 405);
@@ -324,7 +317,9 @@ export function createGitHubAttributionLink(options: {
         return new Response(null, {
           status: 303,
           headers: {
-            // Stored when the link started; checked against the allow-list once more here.
+            /* Security: Stored when the link started; checked against the allow-list once more
+             * here.
+             */
             location: `${origin}${attributionReturnPath(returnPath)}`,
             "cache-control": "no-store",
             "referrer-policy": "no-referrer",
@@ -352,7 +347,6 @@ function sameSecret(received: string | null, expected: string): boolean {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-/** A small `application/x-www-form-urlencoded` body from a page form. */
 async function readForm(request: Request): Promise<URLSearchParams> {
   if (
     request.headers.get("content-type")?.split(";")[0]?.trim() !==

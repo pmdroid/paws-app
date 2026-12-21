@@ -75,24 +75,18 @@ export type FakeTracker = LinearSessionAdapter &
     projectTeamsFailures: Error[];
     projectTeams(projectId: string, options?: TrackerRequestOptions): Promise<LinearProject | null>;
     repositoryLabels: { issueId: string; repository: string }[];
-    /** Every createSubIssues call, including retries, in order. */
     subIssueRequests: SubIssueRequest[];
-    /** Filed sub-issues per parent; a retried key returns the same issues. */
     subIssues: Map<string, (FiledSubIssue & { key: string; blockedBy: readonly string[] })[]>;
     createSubIssues(
       request: SubIssueRequest,
       options?: TrackerRequestOptions,
     ): Promise<FiledSubIssue[]>;
-    /** Team, project and workflow states of each issue a finding issue is filed next to. */
     findingIssueTargets: Map<
       string,
       { teamId: string; projectId: string | null; states: FindingIssueTeamState[] }
     >;
-    /** Issue labels; filing a finding issue creates `review finding` in the team when missing. */
     labels: { id: string; name: string; teamId: string | null }[];
-    /** Every fileFindingIssue call, including retries, in order. */
     findingIssueRequests: FindingIssueRequest[];
-    /** Issues filed from findings, with what Linear would hold for each. */
     findingIssues: (FiledFindingIssue & {
       key: string;
       teamId: string;
@@ -103,20 +97,16 @@ export type FakeTracker = LinearSessionAdapter &
       description: string;
       relations: { type: "related"; relatedIssueId: string }[];
     })[];
-    /** Errors the next fileFindingIssue calls throw, first first. */
     findingIssueFailures: Error[];
     fileFindingIssue(
       request: FindingIssueRequest,
       options?: TrackerRequestOptions,
     ): Promise<FiledFindingIssue>;
-    /** Project and labels per issue. A missing issue has neither. */
     mergeContexts: Map<string, LinearMergeContext>;
     issueMergeContext(id: string, options?: TrackerRequestOptions): Promise<LinearMergeContext>;
     epics: Map<string, EpicSnapshot>;
-    /** Child issue id to parent issue id, for one brief preview read. */
     briefParents: Map<string, string>;
     briefCreators: Map<string, string>;
-    /** Identifiers passed to `readBriefIssue`, in order. */
     briefReads: string[];
     readBriefIssue(
       identifier: string,
@@ -130,7 +120,6 @@ export type FakeTracker = LinearSessionAdapter &
     questions: SessionElicitation[];
     elicitationInputs: Record<string, unknown>[];
     statuses: StatusUpdate[];
-    /** Current state type per issue id; an unset issue reads as `started`. */
     issueStateTypes: Map<string, string>;
     sessionUpdates: SessionUpdate[];
     issueSessions: SessionOnIssue[];

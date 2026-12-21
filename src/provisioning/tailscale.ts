@@ -1,10 +1,5 @@
 import type { TailscalePlatform, TailscaleRelease } from "./bootstrap";
 
-/**
- * The Tailscale static release a Create VM VM installs to join the Paws tailnet. The SHA-256 is of
- * `https://pkgs.tailscale.com/stable/tailscale_<version>_<platform>.tgz`, checked on the VM before
- * anything is unpacked.
- */
 export const PINNED_TAILSCALE_VERSION = "1.104.2";
 
 export const PINNED_TAILSCALE: Readonly<Record<TailscalePlatform, TailscaleRelease>> = {

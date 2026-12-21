@@ -74,7 +74,6 @@ test("a task back with the agent or waiting for an answer holds no place", async
   expect((await mergeQueuePosition(db, "b"))?.position).toBe(1);
   await setState(db, "a", "awaiting_input");
   expect((await mergeQueuePosition(db, "b"))?.position).toBe(1);
-  // The first task runs Closeout again after main moved and keeps its place.
   await setState(db, "a", "verifying");
   expect((await mergeQueuePosition(db, "b"))?.position).toBe(2);
 });

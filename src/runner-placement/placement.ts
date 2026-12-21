@@ -78,7 +78,6 @@ import {
   type AccountRefusal,
 } from "./fit";
 
-/** Receipt outcomes whose first `finished()` call returned `retryable: true`. */
 const UNUSABLE_PIN = new Set([
   BINDING_REASON_TEXT.removed,
   BINDING_REASON_TEXT.revoked,
@@ -93,28 +92,19 @@ const RETRYABLE_OUTCOMES = new Set([
   "model_conflict",
 ]);
 
-/**
- * The runner placement chose is no longer the one it admitted: the runner restarted, re-reported
- * its agents, another placement on it started first, or the admission expired. The work was not
- * assigned, so placing it again is safe.
- */
 export class PlacementRaceError extends Error {
   override readonly name = "PlacementRaceError";
 }
 
-/** How long a continuing task waits for the busy runner that holds its agent session. */
 const PINNED_ELSEWHERE = "run pinned to another online runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 export const SESSION_GRACE_MS = 2 * 60_000;
-/** How far back finished executions count toward a runner's recent load. */
 export const LOAD_HISTORY_MS = 6 * 60 * 60_000;
-/** Finished work loses half its weight in recent load every hour. */
 export const LOAD_HALF_LIFE_MS = 60 * 60_000;
 const CPU_SATURATED_PERCENT = 85;
 const CPU_REPORT_MAX_AGE_MS = 2 * 60_000;
 
-/** Placement authority cannot currently authorize this task. */
 export class PlacementUnavailableError extends Error {
   constructor(
     message: string,
@@ -125,7 +115,7 @@ export class PlacementUnavailableError extends Error {
 }
 
 type SessionWait = { runnerId: string; since: number; seen: number };
-// Admission previews and execution must observe the same session grace period.
+// Invariant: Admission previews and execution must observe the same session grace period.
 const sessionWaitsByDatabase = new WeakMap<Db, Map<string, SessionWait>>();
 
 export type PlacementPrecomputed = {
@@ -155,7 +145,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       expiresAt: number;
     }
   >();
-  // Per item: since when placement has held a task for its busy session runner.
   const sessionWaits = sessionWaitsByDatabase.get(store) ?? new Map<string, SessionWait>();
   sessionWaitsByDatabase.set(store, sessionWaits);
   function admissionKey(
@@ -245,12 +234,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       installation: yield* linearSessionInstallationSteps(q, current.session.sessionId),
     });
   }
-  /**
-   * Load per runner, both as a share of its slots. `current` counts leased work, helpers, slots
-   * held between commands, and the caller's unassigned reservations. `recent` is the busy time of
-   * executions that finished within LOAD_HISTORY_MS, decayed by age. `slots` is the runner's
-   * slot count.
-   */
   function* runnerLoadSteps(
     q: Q,
     runnerIds: readonly string[],
@@ -276,7 +259,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     }
     return load;
   }
-  /** Who the work belongs to and where, for `eligibleRunners`. Throws when nobody may run it. */
   function* eligibilitySteps(q: Q, current: Scope) {
     const teamId = (yield* linearSessionInstallationSteps(q, current.session.sessionId))?.teamId;
     if (!teamId)
@@ -422,9 +404,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
     const binding = preview ? "" : yield* authoritySteps(q, current);
     const at = now();
-    // A task runs on the runners of the person who delegated it, or on a runner that gives
-    // each issue its own VM.
-    // Preparation probes identities without moving a checkout or resuming an agent session.
     const pinnedRunnerId = input.purpose === "prepare" ? undefined : input.pinnedRunnerId;
     const pinned =
       pinnedRunnerId && pinnedRunnerId !== input.handedOverFrom
@@ -590,8 +569,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         reject(repositoryRefusal);
         continue;
       }
-      // Retry exclusions avoid failed hosts for unpinned work. A live run retries a fresh
-      // session on its pinned host instead of moving its checkout and held slot.
+      /* Invariant: Retry exclusions avoid failed hosts for unpinned work. A live run retries a
+       * fresh session on its pinned host instead of moving its checkout and held slot.
+       */
       if (input.excludeRunnerIds?.includes(runner.id) && !pinnedOnline) {
         reject("excluded after failed attempt");
         continue;
@@ -645,9 +625,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
         fit = resolved;
       }
-      // Preparation must probe fresh identities; preflight compares them against each other.
-      // A fresh session may correct a reported model mismatch. The work receipt still rejects
-      // actual implementer-model reuse, and failover bounds the number of attempts.
+      /* Invariant: Preparation must probe fresh identities; preflight compares them against each
+       * other. A fresh session may correct a reported model mismatch. The work receipt still
+       * rejects actual implementer-model reuse, and failover bounds the number of attempts.
+       */
       if (
         !(pinnedOnline && input.excludeRunnerIds?.includes(runner.id)) &&
         input.purpose !== "prepare" &&
@@ -663,9 +644,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       const rank = (helper?.preempts ? 1000 : 0) + reviewRank * 10 + (runner.own ? 0 : 1);
       ranked.push({ runner, ...fit, rank, extra: runner.quotaState === "spent_extra" });
     }
-    // A run leaving its pinned runner goes first to a free runner that can restore its saved
-    // agent session, the agent version that wrote it ahead of other versions. It never waits
-    // for a busy one: the others follow, and the restore falls back there with its reason.
     const restore =
       pinnedRunnerId && !pinnedOnline && input.role === "implementer" && input.purpose === "work"
         ? input.restore
@@ -869,7 +847,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ).test(result?.errorMessage ?? ""),
         )
       : undefined;
-    // A replay after a restart repeats the recorded decision without counting usage again.
+    /* Invariant: A replay after a restart repeats the recorded decision without counting usage
+     * again.
+     */
     if (usage.endedAt !== null)
       return {
         ...(missing ? { modelMissing: missing } : {}),

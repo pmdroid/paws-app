@@ -50,11 +50,6 @@ const block = (entries: unknown[]) =>
 
 const PROJECT = { name: "Team board", description: "A board for the team.", mocks: [MOCK] };
 
-/**
- * Planning sessions are gone, so no new project proposal is made. A project proposal saved before
- * the upgrade can still be created or discarded: the plan turn proposes sub-issues and the test
- * turns the saved proposal into such a project proposal.
- */
 async function setup(plans: string[]) {
   const home = tempHome();
   const root = join(home, "paws");

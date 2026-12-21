@@ -68,33 +68,23 @@ import {
 import { decideVisualReviewSteps, postNoteSteps, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
 
-/** A Paws that only listens on localhost has no link a person can open, so it cannot ask this way. */
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
 
-/** What Paws posts when a reply in Linear answers a rounds ask. */
 export const REVIEW_ROUNDS_REPLY_NOTE =
   "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.";
 
 const ENDED = new Set(["cancelled", "merged", "failed", "completed"]);
 
-/** Whether this Paws can hand out a link the delegator can open. */
 export function linkAskAvailable(publicUrl: string | null | undefined): publicUrl is string {
   return typeof publicUrl === "string" && publicUrl.startsWith("https://");
 }
 
-/** `https://paws.example/dashboard/issues/PAS-633#closeout` */
 export function linkAskUrl(publicUrl: string, item: WorkItemRecord, kind: LinkAskKind): string {
   const issue = dashboardIssuePath(item.linearIdentifier ?? item.id);
   return `${publicUrl.replace(/\/+$/, "")}${issue}#${LINK_ASK_ANCHORS[kind]}`;
 }
 
-/**
- * Asks the delegator or the project lead for a decision on the item page:
- * the elicitation and the link on the
- * session, and one reminder after 24 hours. `pending` asks while the item
- * keeps verifying, as a pending-human check does.
- */
 type AskWithLink = {
   item: WorkItemRecord;
   runId: string | null;
@@ -105,7 +95,6 @@ type AskWithLink = {
   publicUrl: string | null;
   now: number;
   pending?: boolean;
-  /** The item version the ask was decided on; a newer item makes the ask stale. */
   version?: number;
   rounds?: LinkAskRounds;
   findings?: string;
@@ -169,7 +158,6 @@ export function* askWithLinkSteps(
   return opened;
 }
 
-/** Posts the one reminder while the ask is still open. Returns whether it posted. */
 export async function remindLinkAsk(store: Db, questionId: string, now: number): Promise<boolean> {
   return await store.transaction(function* (q) {
     const question = yield* getQuestionSteps(q, questionId);
@@ -197,13 +185,8 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
   });
 }
 
-/**
- * What an `approve` did: `applied` false falls back to handing the decision to
- * the agent; `jobReady` wakes the job queue once the decision commits.
- */
 export type LinkAskEffectResult = { applied: boolean; jobReady: boolean };
 
-/** What an `approve` does for one kind, inside the decision's transaction. */
 export type LinkAskEffects = Partial<
   Record<
     LinkAskKind,
@@ -211,7 +194,6 @@ export type LinkAskEffects = Partial<
   >
 >;
 
-/** One failed check a person bypasses on the item page, with their reason. */
 export type LinkAskBypass = { checkId: string; reason: string };
 
 export const BYPASS_REPLY_NOTE =
@@ -224,24 +206,16 @@ export function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): bool
   return canAnswer({ kind: "link", allowedIds: linkAsk.answerers }, { id: answeredBy });
 }
 
-/**
- * A signed-in person decided on the item page. Checks `canAnswer` against the
- * delegator and the project lead, writes the Audit history row, closes the
- * ask, posts what was decided, and hands the item on. `stop` is Stop on the
- * Risk card: the item stops and its pull request stays open.
- */
 export async function decideLinkAsk(
   store: Db,
   input: {
     questionId: string;
     decision: LinkAskDecision;
     note: string | null;
-    /** The checks a bypass approval bypasses, each with its reason. */
     bypasses?: readonly LinkAskBypass[];
     answeredBy: string;
     eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
-    /** Screenshots a person drew on to request changes on a visual review. */
     marks?: readonly VisualReviewMark[];
     now: number;
   },
@@ -269,7 +243,6 @@ export async function decideLinkAsk(
     if (input.decision === "stop" && linkAsk.kind === "risk")
       return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
-    // Approving a rule break needs a reason; it covers every rule the ask holds.
     const approvingRule = linkAsk.kind === "rule" && input.decision === "approve";
     if (approvingRule && !input.note?.trim()) return "rejected";
     const bypasses = bypassing
@@ -281,7 +254,6 @@ export async function decideLinkAsk(
           }))
         : null;
     if ((bypassing || approvingRule) && !bypasses?.length) return "rejected";
-    // The reasons are the note of a bypass: Audit history, the session note and the handoff carry them.
     const note =
       bypasses && bypassing
         ? bypasses.map((entry) => `${entry.checkId}: ${entry.reason}`).join("; ")
@@ -325,7 +297,9 @@ export async function decideLinkAsk(
       now,
     });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
-    // A risk ask comes after the pull request response, so it posts through the risk gate's keys.
+    /* Why: A risk ask comes after the pull request response, so it posts through the risk gate's
+     * keys.
+     */
     if (linkAsk.kind === "risk" && (input.decision === "approve" || input.decision === "changes"))
       yield* postRiskActivitySteps(q, {
         sessionId: question.sessionId,
@@ -362,7 +336,7 @@ export async function decideLinkAsk(
     )
       return "answered";
     const current = (yield* getWorkItemSteps(q, item.id))!;
-    // The approval binds to the ask's head; it never goes to the agent.
+    // Security: The approval binds to the ask's head; it never goes to the agent.
     if (input.decision === "approve" && linkAsk.kind === "risk") {
       jobReady = (yield* approveRiskSteps(q, linkAsk, current, now)).jobReady;
       return "answered";
@@ -414,14 +388,12 @@ export async function decideLinkAsk(
   return outcome;
 }
 
-/** The rules a `rule` ask holds that nobody approved yet. */
 function* heldRulesSteps(q: Q, linkAsk: LinkAsk): Steps<string[]> {
   return (yield* listCloseoutBypassChecksSteps(q, linkAsk.questionId))
     .filter((check) => check.approvedAt === null)
     .map((check) => check.checkId);
 }
 
-/** On a `rule` ask, the findings a send back or a reply in Linear hands the agent. */
 function* ruleFindingsSteps(q: Q, linkAsk: LinkAsk): Steps<{ findings?: string }> {
   if (linkAsk.kind !== "rule") return {};
   const findings = (yield* listCloseoutBypassChecksSteps(q, linkAsk.questionId))
@@ -431,10 +403,6 @@ function* ruleFindingsSteps(q: Q, linkAsk: LinkAsk): Steps<{ findings?: string }
   return findings ? { findings } : {};
 }
 
-/**
- * Stop on the Risk card, inside the decision's transaction: answers and closes the ask, writes
- * the Audit history row and stops the item with its pull request left open.
- */
 function* stopRiskAskSteps(
   q: Q,
   store: Db,
@@ -493,10 +461,6 @@ function* stopRiskAskSteps(
   return "answered";
 }
 
-/**
- * The checks a bypass may waive: at least one, each offered by this ask and
- * not decided yet, each once, each with a reason. Null otherwise.
- */
 function* validBypassesSteps(
   q: Q,
   linkAsk: LinkAsk,
@@ -521,11 +485,6 @@ function* validBypassesSteps(
   return chosen;
 }
 
-/**
- * A person bypassed checks on the item page: the item verifies the same head
- * again, and the bypass rows (bound to that head and policy digest) waive the
- * checks, as `recoveryOptions` reads them.
- */
 export function* reverifyBypassedSteps(
   q: Q,
   linkAsk: LinkAsk,
@@ -553,10 +512,6 @@ export function* reverifyBypassedSteps(
   return { applied: true, jobReady: inserted };
 }
 
-/**
- * Hands a guidance reply to the agent. On a visual review or risk approval
- * the reply is the change request, as Request changes on the page.
- */
 export async function guideLinkAsk(
   store: Db,
   input: { questionId: string; eventKey: string; body: string; answeredBy: string; now: number },
@@ -569,7 +524,6 @@ export async function guideLinkAsk(
     if (linkAsk === null || linkAsk.closedAt !== null || question?.status !== "open") return false;
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
-    // On a rounds ask the reply is Rethink the approach, with the reply as the note.
     const rethink = linkAsk.kind === "rounds";
     const split = rethink && !!linkAsk.rounds?.split && /^\s*split[.!]?\s*$/i.test(input.body);
     const answered = yield* answerQuestionSteps(q, question.id, {
@@ -664,12 +618,6 @@ export async function guideLinkAsk(
   return guided;
 }
 
-/**
- * Head `head` is the item's candidate now. Every open link ask bound to
- * another commit closes undecided; the next one is asked about `head`.
- * `keep` names asks whose commit has the same patch as `head`, which stay
- * open. Returns how many closed.
- */
 export async function closeLinkAsksOnHead(
   store: Db,
   itemId: string,
@@ -702,7 +650,6 @@ export async function closeLinkAsksOnHead(
   });
 }
 
-/** Stop on a rounds ask: the item fails as asked, and the branch keeps the work. */
 function* stopAfterRoundsSteps(
   q: Q,
   item: WorkItemRecord,
@@ -805,7 +752,6 @@ function* handBackSteps(
   body: string,
   now: number,
   notifications: { ready: boolean },
-  /** A risk change request restarts the item as a changes-requested review does. */
   reason: "answer" | "review" = "answer",
   carried?: Record<string, unknown>,
 ): Steps<void> {

@@ -23,7 +23,6 @@ test("task classification accepts supported modes and explicit clarification", (
   expect(parseTaskClassification('{"mode":"code"}')).toEqual({ mode: "code" });
   expect(parseTaskClassification('```json\n{"mode":"answer"}\n```')).toEqual({ mode: "answer" });
   expect(parseTaskClassification('{"mode":"artifact"}')).toEqual({ mode: "artifact" });
-  // A plan always reads the repository it splits the work for.
   expect(parseTaskClassification('{"mode":"plan"}')).toEqual({ mode: "plan", repository: true });
   expect(parseTaskClassification('{"mode":"plan","repository":false}')).toEqual({
     mode: "plan",

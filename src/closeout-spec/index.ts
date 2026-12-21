@@ -1,11 +1,3 @@
-/**
- * Closeout draft 0.1 seam.
- *
- * Public surface is the frozen types, the spec pin (`SPEC_VERSION`,
- * `SPEC_COMMIT`), and the operations the gate calls: `validate`, `run`,
- * `addReview` and `decision`.
- */
-
 export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
 
 export type {

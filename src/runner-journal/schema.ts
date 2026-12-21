@@ -1,9 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-// Mirrors the tables that `ddl` creates in each runner's local executions.db.
-// Every table is STRICT there; Drizzle has no way to say so, and schema.test.ts checks it.
-
 export const execution = sqliteTable("execution", {
   id: text("id").primaryKey(),
   commandId: text("command_id").notNull().unique(),

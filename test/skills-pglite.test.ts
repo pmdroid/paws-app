@@ -105,7 +105,6 @@ describePglite((connect) => {
         10,
       ),
     );
-    // A tombstone stays while a live runner still has the skill.
     expect((await db.run(listSkillsSteps)).map((entry) => entry.name)).toEqual([
       "lint",
       "ship",

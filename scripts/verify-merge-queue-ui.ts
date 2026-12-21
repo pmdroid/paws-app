@@ -1,6 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The run page of a task second in its repository's merge queue, against the real status handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-merge-queue-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

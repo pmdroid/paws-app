@@ -1108,18 +1108,13 @@ export type OrchestratorOptions = {
   instanceId?: string;
   jobs: JobLoop;
   outbox: OutboxDispatcher;
-  /** False on a web process: workers admit and dispatch; their job handlers and 30 s tick pick up its writes. */
   executes?: boolean;
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
-  /** Builds the Closeout gate for one evaluation. Tests pass the Closeout fake. */
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
-  /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
   reviewRequirements?: typeof reviewRequirements;
-  /** How often a merge-queue re-check or a deferred `test` reads CI while it waits, and how long. */
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
-  /** Minimum time between CI reads when a delivery wakes the same merge head. */
   ciReadDebounceMs?: number;
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
@@ -1143,15 +1138,10 @@ export type OrchestratorOptions = {
     snapshot: EpicSnapshot,
     edges: readonly DependencyEdge[],
   ) => Steps<boolean>;
-  /** The workspace GitHub App installation. Repository reads and pull requests wait for it. */
   githubInstallation?: GitHubIntegration;
   files?: LinearFileTransfer | null;
   secretsDir?: string;
   linearArtifactObjects?: LinearArtifactObjects;
-  /**
-   * Closeout videos and screenshots. Links are `<publicUrl>/evidence/<id>`. With `root` and
-   * `files`, the files are also uploaded to Linear and shown inline.
-   */
   evidence?: {
     store: EvidenceSink;
     publicUrl: string;
@@ -1160,7 +1150,6 @@ export type OrchestratorOptions = {
   } | null;
   closeoutEvidenceObjects?: EvidenceObjects;
   closeoutLogs?: EvidenceStorage;
-  /** The HTTPS dashboard origin (`PAWS_PUBLIC_URL`). Without it Paws cannot ask with a link. */
   publicUrl?: string | null;
   catchUp?: () => Promise<void>;
   repositories?: readonly RepositoryBinding[];
@@ -1178,10 +1167,6 @@ export type OrchestratorOptions = {
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
-  /**
-   * Paws runs without local mirrors and passes false. Tests that work on local fixture
-   * repositories leave it out and still go through a mirror.
-   */
   githubMirrors?: boolean;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy | undefined>;
   pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
@@ -1190,9 +1175,7 @@ export type OrchestratorOptions = {
     dispatchOnAssignment?: boolean;
     cancelItem?(itemId: string): Promise<void>;
     slotFree?(): Promise<boolean>;
-    /** An importer already owns this run, including backend preparation before attachment. */
     runInProgress?(runId: string): Promise<boolean>;
-    /** `onLaneWait` reports when the helper waits for a runner's helper lane, which is not work. */
     agentForSession(
       sessionId: string,
       purpose: "classify" | "select_repository",
@@ -1204,13 +1187,8 @@ export type OrchestratorOptions = {
       itemId: string,
       onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,
     ): (options: RunAgentOptions) => Promise<RunAgentResult>;
-    /**
-     * Whether the runners the item ran on report all of its commands gone since `since`, so a
-     * conversation blocked on their cleanup can continue. SQLite only.
-     */
     commandsGone?(q: Q, itemId: string, since: number): Steps<boolean>;
   };
-  /** How often Closeout rechecks an unavailable runner, and when it asks the team. */
   runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   testLaneWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   publicationReady?: (
@@ -1222,10 +1200,6 @@ export type OrchestratorOptions = {
   admission?: ItemAdmission;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
-  /**
-   * Whether the item's owner has a runner they may use for this agent. False keeps a queued
-   * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
-   */
   ownerHasRunner?: (
     q: Q,
     itemId: string,
@@ -1262,10 +1236,6 @@ export type OrchestratorOptions = {
     now: number,
     options?: { create?: boolean; repository?: RepositoryBinding | null; probeAgent?: string },
   ) => Steps<IssueVmPlacement | null>;
-  /**
-   * Why the item's owner has no runner they may use for this agent, for the runner-setup hold
-   * and its thought. Null when a runner is usable or only offline. SQLite only.
-   */
   runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
   ownRunnerFree?: (
     q: Q,
@@ -1283,10 +1253,6 @@ export type OrchestratorOptions = {
     agent: string,
     signal: AbortSignal,
   ) => Promise<{ runner: string; signedIn: boolean } | null>;
-  /**
-   * A runner the item's owner may use for this agent now, for the line that resumes a
-   * runner-setup hold. Null when none is eligible. SQLite only.
-   */
   eligibleRunner?: (
     itemId: string,
     agent: string,
@@ -1306,12 +1272,7 @@ export type OrchestratorOptions = {
   liveLineMs?: number;
   placementPollMs?: number;
   random?: () => number;
-  /** Runs publication Git (push, fetch, rebase) in place of the owned Git. Tests pass a wrapper. */
   publicationGitExec?: GitExec;
-  /**
-   * The page where a delegator without a usable runner creates a VM, adds a host or signs an
-   * agent in. Missing means the local Runners page.
-   */
   runnersUrl?: string;
 };
 
@@ -1342,10 +1303,6 @@ const LINEAR_ACCESS_CHANGED: IntakeDecision = {
 
 type RunCheckout = { agent: string[]; checks: string[] };
 
-/**
- * One process loop: intake, one item at a time, ACP, Closeout, pull request, serial merge.
- * Linear effects go through the outbox. State changes go through `transition()`.
- */
 export class Orchestrator {
   readonly bus = new CommandBus();
   readonly store: Db;
@@ -1355,7 +1312,6 @@ export class Orchestrator {
   private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly trustedMains = new Map<string, string>();
   private readonly linearFiled = new Map<string, Map<string, number>>();
-  /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
   private readonly itemIdentifiers = new Map<string, string>();
@@ -1385,7 +1341,6 @@ export class Orchestrator {
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
   private readonly turnWaiters = new Map<string, Set<number>>();
-  /** Why the current job dropped the item's Closeout result while the item stays in `verifying`. */
   private readonly verifyingStops = new Map<string, string>();
   private readonly reviewerFaults = new Map<
     string,
@@ -1429,7 +1384,6 @@ export class Orchestrator {
 
   private readonly riskDisplayReader: RiskDisplayReader;
 
-  /** The dashboard reads through this callback without importing the loop or loading config. */
   riskDisplay(itemId: string, head?: string): Promise<RiskDisplay | null> {
     return this.riskDisplayReader.read(itemId, head);
   }
@@ -1824,7 +1778,6 @@ export class Orchestrator {
         .filter((item) => item.state !== "merged" && item.state !== "completed")
         .map((item) => this.options.remoteExecution?.cancelItem?.(item.id)),
     ]);
-    // A previous session's agent the runner reports gone no longer holds up a new delegation.
     for (const item of items) {
       const conversation = await this.store.run((q) => getConversationSteps(q, item.id));
       if (conversation.blocked && !(await this.releaseCleanupBlock(item.id)))
@@ -2167,7 +2120,6 @@ export class Orchestrator {
               }
             : {}),
           id: update.id ?? crypto.randomUUID(),
-          // Delivered later from the outbox, so it keeps the issue it counts toward.
           ...(linearIdentifier === undefined ? {} : { linearIdentifier }),
         },
         ...(initialActivity
@@ -2473,10 +2425,6 @@ export class Orchestrator {
     ];
   }
 
-  /**
-   * What GitHub holds for an earlier item's branch. Without a repository or GitHub binding the
-   * branch reads as empty, so the new item starts fresh.
-   */
   private async inspectEarlierBranch(earlier: EarlierAttempt): Promise<EarlierBranch> {
     const previous = await this.store.run((q) => getWorkItemSteps(q, earlier.itemId));
     const repository = previous ? await this.repositoryForItem(previous) : null;
@@ -2496,7 +2444,6 @@ export class Orchestrator {
     issueIds: readonly string[],
     incomingSessionId: string,
     isCurrent: () => Promise<boolean>,
-    /** The new delegation may continue the stopped session's branch, so its pull request stays. */
     stop: { keepPullRequest: boolean },
   ): Promise<void> {
     if (!this.tracker?.getSession) return;
@@ -2568,7 +2515,6 @@ export class Orchestrator {
       this.itemIdentifiers.set(item.id, item.linearIdentifier);
       return linearItem(item.linearIdentifier, run, item.id);
     }
-    // A write for a session that has no item yet, such as a first delegation's sign-in action.
     const identifier = readString(payload, "linearIdentifier");
     return identifier ? linearItem(identifier, run) : run();
   }
@@ -2931,7 +2877,6 @@ export class Orchestrator {
         (await this.store.run((q) => getConfirmedRemoteMergeSteps(q, item.id)))
       )
         return;
-      // A re-delegation that took over the branch owns its pull request now.
       if (item.linkedPull || (await this.store.run((q) => itemContinuedSteps(q, item.id)))) return;
       await this.joinChangedItems([item.id]);
       const repository = await this.repositoryForItem(item);
@@ -3034,7 +2979,6 @@ export class Orchestrator {
     });
   }
 
-  /** GitHub and Linear for a review or comments on the item's pull request. */
   private pullFeedbackCapabilities(signal?: AbortSignal): PullReviewCapabilities {
     return {
       now: () => this.now(),
@@ -3245,11 +3189,6 @@ export class Orchestrator {
     });
   }
 
-  /**
-   * GitHub answered the merge attempt with a 5xx. A pull request that conflicts with main gets the
-   * same answer on every retry, so one `mergeable` read decides: a conflict goes back to rebase
-   * instead of retrying. False leaves the retry as it was.
-   */
   private async sendBackAfterServerError(
     payload: unknown,
     error: unknown,
@@ -3371,7 +3310,9 @@ export class Orchestrator {
     const storage = this.evidenceStorage();
     const reads = await this.responseReads(message);
     let withheld = false;
-    // Rechecked right before the post, after delivery preparation and any reconciliation lookup.
+    /* Invariant: Rechecked right before the post, after delivery preparation and any
+     * reconciliation lookup.
+     */
     const publishable =
       reads &&
       (async () => {
@@ -3404,10 +3345,6 @@ export class Orchestrator {
     if (withheld && reads) await this.withholdResponse(message, reads.itemId);
   }
 
-  /**
-   * The runs a response body came from, when it may carry Connections reads. A pull request
-   * response saved before rows recorded `readRunIds` falls back to every run of the item.
-   */
   private async responseReads(
     message: OutboxRow,
   ): Promise<{ itemId: string; runIds: string[] } | null> {
@@ -3427,7 +3364,6 @@ export class Orchestrator {
     return runIds.length ? { itemId, runIds } : null;
   }
 
-  /** Posts the fixed withheld notice in place of the saved body, then asks while the item can still take an answer. */
   private async withholdResponse(message: OutboxRow, itemId: string): Promise<void> {
     const now = this.now();
     const session = (item: WorkItemRecord) => this.activitySession(item);
@@ -3678,8 +3614,9 @@ export class Orchestrator {
       }
       const wait = await nextRunnerWait(waits, job, error);
       if (wait) {
-        // Settle the attempt before the park. The parked interval is waiting, not a lease expiry,
-        // and the item keeps this run (PAS-898).
+        /* Invariant: Settle the attempt before the park. The parked interval is waiting, not a
+         * lease expiry, and the item keeps this run (PAS-898).
+         */
         await settleItemAwake(waits, item.id);
         if (
           (await waitForRunnerSlot(
@@ -3826,7 +3763,9 @@ export class Orchestrator {
           `Stopped after ${job.attempts} attempts. ${message}`,
           error,
         );
-      // A start is only claimed while its item is queued, so its retries continue as a resume.
+      /* Why: A start is only claimed while its item is queued, so its retries continue as a
+       * resume.
+       */
       else if (job.queue === JOB_KIND.start && item.state === "running") {
         await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
@@ -3858,11 +3797,6 @@ export class Orchestrator {
     }
   }
 
-  /**
-   * Put the item back in the queue under a runner-setup hold and say once what is missing. The
-   * scheduler skips held items, so nothing retries, times out or writes to Linear until the hold
-   * ends. False when the item can no longer be held, so the caller retries as before.
-   */
   private async holdForRunnerSetup(item: WorkItemRecord, need: RunnerSetupNeed): Promise<boolean> {
     const now = this.now();
     const held = await this.store.transaction((q) =>
@@ -3947,10 +3881,6 @@ export class Orchestrator {
     return true;
   }
 
-  /**
-   * Write the runner-setup hold of a queued item and post its thought, once per hold. Runs in
-   * the caller's transaction.
-   */
   private *queuedRunnerSetupHoldSteps(
     q: Q,
     itemId: string,
@@ -3981,8 +3911,9 @@ export class Orchestrator {
       runId,
       now,
     });
-    // A runner may have become usable while placement decided to hold. Check once now, so the
-    // hold does not wait for a later write.
+    /* Why: A runner may have become usable while placement decided to hold. Check once now, so
+     * the hold does not wait for a later write.
+     */
     if (hold.ownerUserId !== null) yield* enqueueRunnerSetupCheckSteps(q, hold.ownerUserId, now);
     this.options.journal?.(`item ${current.linearIdentifier} held: runner setup (${need.reason})`);
     if (hold.notifiedAt !== null) return;
@@ -4003,11 +3934,6 @@ export class Orchestrator {
     yield* markRunnerSetupNotifiedSteps(q, current.id, now);
   }
 
-  /**
-   * The `runner_setup.check` job: resume each hold of `ownerUserId` whose owner now has a runner
-   * they may use. A resume ends the hold, posts one thought and lets the scheduler start the
-   * item, which places it by its normal checks. Reads SQLite only, never Linear.
-   */
   private async checkRunnerSetup(ownerUserId: string): Promise<void> {
     const eligibleRunner = this.options.eligibleRunner;
     if (!eligibleRunner) return;
@@ -4284,10 +4210,6 @@ export class Orchestrator {
     return `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`;
   }
 
-  /**
-   * Parks a merge job whose push GitHub refused in a push outage, or that the outage held. The
-   * item keeps its state and its work, and the attempt is not spent. False for any other error.
-   */
   private async holdForPushOutage(job: Job, error: unknown): Promise<boolean> {
     const refused = pushOutageCause(error);
     const itemId = readString(job.payload, "itemId");
@@ -4304,7 +4226,6 @@ export class Orchestrator {
       installationUrl: github ? installationSettingsUrl(github.installationId) : null,
       now: this.now(),
     });
-    // The outage ended between the hold and now: look again shortly.
     if (outage === null) {
       if ((await waitForMergeTurn(this.store, job, this.now())) === "lost") throw error;
       return true;
@@ -4415,7 +4336,6 @@ export class Orchestrator {
     if (
       job.attempts >= job.maxAttempts &&
       item &&
-      // A push outage holds the item; it never fails it (PAS-867).
       !pushOutageCause(error) &&
       !(error instanceof SquashServerError) &&
       (reason !== "merge" || githubRateLimitResetAt(error, this.now()) === null) &&
@@ -4548,7 +4468,6 @@ export class Orchestrator {
       if (paused !== null) throw new StartupPaused(paused);
       const refused = await this.options.repositoryRefusals?.(item.id, this.now());
       if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
-      // A rule matches the issue's labels as they are when the task starts.
       await this.mergeSettingsFor(item, await this.signalForItem(item.id)).catch((caughtError3) => {
         journalCaught(
           caughtError3,
@@ -4649,7 +4568,6 @@ export class Orchestrator {
     const split = readString(payload, "spendSplit");
     if (split && (await this.store.run((q) => spendSplitGrantedSteps(q, split)))) return null;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["item_limits"]));
-    // Only a limit the workspace turned on needs the repository's file, which can change its value.
     const on = itemLimitsOn(settings);
     if (turn ? !on.turns : !on.turns && !on.spendUsd) return null;
     if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return null;
@@ -5093,7 +5011,6 @@ export class Orchestrator {
       await this.dispatch();
       return false;
     }
-    // Code stays code, and a plan stays a plan through its edits and questions.
     if (saved === "code" || saved === "plan") return true;
     if (this.options.conversations && sessionKey) {
       const turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey));
@@ -5624,8 +5541,6 @@ export class Orchestrator {
           isTransient(error) ||
           isTransientDatabaseError(error)
         ) {
-          // A temporary failure before the agent starts retries with backoff. A person is asked
-          // only once the retries are spent.
           if (typeof error === "object" && error !== null) this.preparationFailures.add(error);
           throw error;
         }
@@ -5726,14 +5641,11 @@ export class Orchestrator {
           await this.fail(finished, "auth", message);
         return;
       }
-      // A run handed over to another runner keeps its question; the item waits for the answer.
       if (executed.run.handedOver && this.askedRuns.has(run.id)) {
         await this.keepAskedWork(finished.id, run.id);
         return;
       }
       if (executed.run.handoverFailure && !this.askedRuns.has(run.id)) {
-        // The handover stopped the agent, then failed: the session stays on its runner, and the
-        // next turn loads it there and goes on from the WIP commit.
         await restart(this.store, finished, {
           reason: "follow_up",
           body: HANDOVER_FAILED_PROMPT,
@@ -5822,9 +5734,10 @@ export class Orchestrator {
       if (!(await this.store.run((q) => artifactPublicationReadySteps(q, item.id))))
         throw new Error("A requested artifact has not been uploaded successfully");
       await this.store.run((q) => saveRunResultSteps(q, run.id, activity.resultBody(), this.now()));
-      // A fix turn for pull request comments must reply to each one it was handed before Closeout.
-      // Not complete: restart() or ask() has ended the run, or another writer moved the item on
-      // (`stale`, nothing stored). Closeout does not start.
+      /* Invariant: A fix turn for pull request comments must reply to each one it was handed
+       * before Closeout. Not complete: restart() or ask() has ended the run, or another writer
+       * moved the item on (`stale`, nothing stored). Closeout does not start.
+       */
       const replies = await checkReviewReplies(this.store, {
         item: finished,
         runId: run.id,
@@ -6135,12 +6048,6 @@ export class Orchestrator {
     });
   }
 
-  /**
-   * The Closeout evaluation of head S. Pending-human checks are asked first
-   * and wait beside the command checks and the independent review. When only
-   * they are left the item waits on the person; once they are answered,
-   * `decide` completes S from the recorded results, falling back to a full run.
-   */
   private async evaluateHead(
     item: WorkItemRecord,
     worktree: string,
@@ -6267,7 +6174,6 @@ export class Orchestrator {
         options.reverifyJobId,
       ).catch((error: unknown) => this.askForeignCommits(item, error));
       if (result === null) return;
-      // A finished verdict may decide an aborted but still-owned run (PAS-771).
       await assertOwned();
       const owner = this.options.remoteExecution
         ? (await this.store.run((q) => getWorkItemSteps(q, item.id)))!
@@ -6516,7 +6422,6 @@ export class Orchestrator {
     return true;
   }
 
-  /** Stores the accepted head's non-blocking findings for the Findings page. */
   private async recordFindings(
     item: WorkItemRecord,
     worktree: string,
@@ -6594,14 +6499,13 @@ export class Orchestrator {
           const reattach = yield* reattachable(q, current);
           if (reattach) journalLine(`run ${prior.id} reattached item=${current.id}`);
           if (reattach || (yield* runnerWorkHasResultSteps(q, prior.id))) {
-            // Keep the original run so the backend can import its delivered result.
+            // Why: Keep the original run so the backend can import its delivered result.
             if (current.state === "merge_queue")
               yield* applyWorkItemEventSteps(q, current.id, "reverify_requested");
             ownedRunId = prior.id;
             return (yield* getWorkItemSteps(q, current.id))!;
           }
           if ((yield* holder(q, current)) === "runner") throw new VerificationHeld();
-          // An abandoned run did not finish cleanly. Preserve that in its history.
           yield* closeActiveRunSteps(q, prior.id, now(), "lost");
           yield* releaseRunCapacitySteps(q, prior.id, now());
         } else if (prior.status !== "ended" && prior.status !== "lost")
@@ -6619,7 +6523,6 @@ export class Orchestrator {
         });
         ownedRunId = run.id;
         yield* carryConnectionReadsSteps(q, prior.id, run.id);
-        // The recheck run verifies the same candidate with the same profiles.
         yield* saveRunProfileSteps(q, run.id, snapshot, now());
         yield* setCurrentRunSteps(q, current.id, run.id);
         return (yield* getWorkItemSteps(q, current.id))!;
@@ -6785,7 +6688,6 @@ export class Orchestrator {
       ),
     );
     let pull: Awaited<ReturnType<Orchestrator["branchRead"]>> | undefined;
-    // A GitHub read that fails leaves the commit to the ordinary check, which may ask about it.
     const memberCommit = async (sha: string) => {
       if (kept(sha)) return true;
       if (members.length === 0) return false;
@@ -6835,18 +6737,12 @@ export class Orchestrator {
       );
   }
 
-  /**
-   * Ask once about commits someone other than Paws pushed to the pull request branch. A rejected
-   * commit that isn't on the remote branch, or is in a head Paws published, is the agent's own, so
-   * its rejection stands; so does one found after the item left verification.
-   */
   private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
     const message = error instanceof Error ? error.message : "";
     const rejected = identityRejectedCommits(message, undefined);
     if (rejected.length === 0) throw error;
     const branch = await this.branchRead(item, AbortSignal.timeout(30_000)).catch(() => null);
     const published = await this.store.run((q) => getPublishedHeadSteps(q, item.id));
-    // Someone else's commit is on the remote branch but not in a head Paws published itself.
     const foreign = async (sha: string) =>
       branch !== null &&
       (await branchContains({ ...branch.read, sha })).contains &&
@@ -7102,8 +6998,10 @@ export class Orchestrator {
             await assertCurrent();
             return result;
           },
-          // No runProbe: Closeout runs each rule's policy probe here, against its own worktree
-          // of the candidate, so a rule never waits on a result the runner may not report.
+          /* Why: No runProbe: Closeout runs each rule's policy probe here, against its own
+           * worktree of the candidate, so a rule never waits on a result the runner may not
+           * report.
+           */
         }
       : undefined;
     const live = [...this.live.values()].find((entry) => entry.itemId === item.id);
@@ -7187,7 +7085,6 @@ export class Orchestrator {
       pullRequest: () => this.savedDraft(item.id),
       reviewer: {
         async review(request) {
-          // A runner-backed item's review runs on its runner; the mirror has no files to narrow.
           if (!mirror)
             await checkoutPatterns(request.worktree, exclusionPatterns(checkoutExclusions));
           return reviewer.review(request);
@@ -7326,7 +7223,6 @@ export class Orchestrator {
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
       recordLaneWait: (id: string, elapsed: number) => void;
-      /** Checks Closeout took from CI, which the runner leaves alone. */
       fromCi?: readonly string[];
       carried?: readonly string[];
       since?: CiSince;
@@ -7632,11 +7528,6 @@ export class Orchestrator {
     return lane;
   }
 
-  /**
-   * Holds the Closeout checks while the task's runner is paused, revoked or
-   * offline. The waiting step shows why, Linear gets one thought, and no
-   * attempt is used. A long wait asks the team whether to move the task.
-   */
   private async waitForTaskRunner(
     item: WorkItemRecord,
     head: string,
@@ -8125,9 +8016,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /**
-   * Record re-verification metadata. A rebase does not authorize new attempts.
-   */
   private async startCloseoutRound(item: WorkItemRecord, head: string): Promise<void> {
     if (head === "" || head === item.checkpoint?.wipCommit) return;
     const rounds = await this.store.run((q) => listCloseoutRoundsSteps(q, item.id));
@@ -8156,7 +8044,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  /** Ask a person about a preparation that kept failing before the agent started. */
   private async askPreparationHelp(item: WorkItemRecord, summary: string): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return;
@@ -8169,17 +8056,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await this.askCloseoutHelp(current, undefined, summary);
   }
 
-  /**
-   * CI on the head of a merge-queue re-check (a CI or conflict fix, or a re-verify). Null for a
-   * first Closeout run, or a policy that maps no check to CI.
-   */
   private async recheckCi(
     item: WorkItemRecord,
     worktree: string,
     head: string,
   ): Promise<CiRecheck | null> {
-    // Closeout accepted an earlier head and its pull request is open: the item is in the merge
-    // queue, back from a CI or conflict fix, or re-verified there. A first run has no accepted head.
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     if (
       pull === null ||
@@ -8208,8 +8089,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             ...this.gitHubCredentials(github),
           });
         },
-        // GitHub runs no CI on a conflicting pull request (PAS-990). Only a conflict on this
-        // head counts, so unknown or unreadable keeps waiting.
         conflicts: async () => {
           await this.assertJobCurrent(item.id);
           const read = await readPullMergeable({
@@ -8236,11 +8115,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     ).finally(() => this.statusLines.end(item.id, "recheck"));
   }
 
-  /**
-   * A merge-queue re-check's pull request conflicts with main: the item goes back to rebase, as
-   * the merge lane's conflict return does, within the shared rebase budget. False when the head
-   * already went back once, main cannot be fetched or the budget is spent, so the checks run.
-   */
   private async sendBackForConflict(
     item: WorkItemRecord,
     head: string,
@@ -8309,10 +8183,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { armed: restarted.armed };
   }
 
-  /**
-   * CI failed on a merge-queue re-check's head: a CI fix round, as the merge lane would send.
-   * False when no fix round is left, so the checks run and the usual way asks.
-   */
   private async sendBackForCi(
     item: WorkItemRecord,
     head: string,
@@ -8469,7 +8339,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const checks = result?.decision?.items ?? [];
     const rulecheckUnjudged =
       result?.rulecheck?.mode === "enforce" && result.rulecheck.outcome === "unjudged";
-    // A failed rule set to `onFail: approve` is not the agent's to fix: it waits for a person.
     const held = result?.ruleApprovals ?? [];
     const free = checks.filter((check) => !held.some((rule) => rule.id === check.id));
     const failed = free.some((check) => check.state === "failed");
@@ -8652,7 +8521,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ),
       ].join("\n\n"),
     };
-    // Only held rules failed: ask about them, whatever fix rounds are left; none is used.
     const rules =
       !failed && !exhausted && !setupFailed && result?.outcome === "exhausted" ? held : [];
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
@@ -8661,7 +8529,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const help = { ...context, summary: result?.handoff ?? summary };
       const options = { now: this.now(), version: current.version, reviews: escalate };
       if (await askRouteEscalation(this.store, sessionId, help, options)) return this.flush();
-      // The route changed under the ask: recover as if it had never qualified.
       if (stop === null) return restartWithFindings();
     }
     if (
@@ -8748,11 +8615,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return run ? reviewsFailedTwice(rounds, checks, run.createdAt) : [];
   }
 
-  /**
-   * Review attempts ran out: ask on the item page whether to rethink, keep going
-   * or stop. Returns false when Paws has no link a person can open, so the
-   * caller asks in Linear instead.
-   */
   private async askReviewRounds(
     item: WorkItemRecord,
     sessionId: string,
@@ -9014,7 +8876,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(reason ? { verificationWaitReason: reason } : {}),
           verificationWaitSince: since,
           verificationWaitRunId: current.currentRunId,
-          // The accepted head when the wait began, kept across polls (PAS-1491).
           verificationWaitAccepted:
             "verificationWaitAccepted" in payload
               ? payload.verificationWaitAccepted
@@ -9026,11 +8887,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  /**
-   * The check run this re-verify parked behind accepted `head`, so it needs no second run
-   * (PAS-1491). A head that was already accepted when the wait began still runs, and so does a
-   * decide request.
-   */
   private acceptedWhileWaiting(payload: unknown, item: WorkItemRecord, head: string): boolean {
     const record = payload as Record<string, unknown>;
     return (
@@ -9235,7 +9091,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const current = read !== null && !("ok" in read) ? read : null;
         policyDigest = current?.digest ?? null;
         policyPaths = current?.paths ?? null;
-        // A runner-backed item has no checkout to observe; its head already names its files.
         const roots = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
         policyFiles = this.riskDisplayReader.observeFiles(
           roots.flatMap((root) =>
@@ -9266,7 +9121,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
     let settings: Promise<TaskMergeSettings> | undefined;
-    // The lane calls this again after async publication checks, so keep digest reads fresh.
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
     };
@@ -9417,7 +9271,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /** The merge of the item's pull request when a person merged it on GitHub, outside the lane. */
   private async mergedOutsideLane(
     item: WorkItemRecord,
     run?: MergeRun,
@@ -9539,7 +9392,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       signal: live.controller.signal,
       publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
-      // During a push outage only the probe pushes; the first push that works ends it.
       push: {
         before: () => holdPush(this.store, repositoryName, run.jobId),
         after: () => this.pushWorked(repositoryName),
@@ -9965,12 +9817,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /**
-   * Classifies the head about to be published and stores its tier. The settings globs are read
-   * on every publication, so a change in Settings › Merging applies to the next head. When the
-   * paths cannot be read the head gets no stored tier and the pull request says the risk is
-   * unknown; a head without a stored tier is unclassified, never normal.
-   */
   private async classifyRisk(
     item: WorkItemRecord,
     worktree: string,
@@ -10129,10 +9975,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return carried;
   }
 
-  /**
-   * The files the fix from the approved head to the published head changed, and which of them
-   * are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths` at
-   * `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
+  /* Security: The files the fix from the approved head to the published head changed, and which
+   * of them are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths`
+   * at `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
    * it, or when git cannot read it, so the head asks again rather than carrying over.
    */
   private async fixRisk(
@@ -10447,7 +10292,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.readItemPull(item, pullNumber, await this.signalForItem(item.id)),
       restart: (q, item, handoff) => this.restartWithStoredFeedbackSteps(q, item, handoff),
       dependencyHold: function* (q, id) {
-        // Only unmet dependencies; a pending reconciliation keeps its own retry in mergeAttempt.
         const admitted = yield* admission.canMerge(q, id);
         if (admitted.ok || admitted.held !== "blocked") return null;
         return yield* blockingIssuesSteps(q, id);
@@ -10495,7 +10339,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /** Progress is quiet once the pull request is open, so this posts like the pull request note. */
   private postAfterPullRequest(item: WorkItemRecord, body: string, key: string): void {
     const details = { id: randomUUID() };
     void this.queuePost(item.id, (q) =>
@@ -10516,7 +10359,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return yield* postSteps(state, q, item, "response", body, key, details, "ordered");
   }
 
-  /** `[queue] start_timeout_hours`, read on every dispatch. Missing or unreadable means 24. */
   private queueStartTimeoutHours(): number {
     try {
       return readQueueSettings(loadSettings(this.options.pawsRoot)).startTimeoutHours;
@@ -10536,10 +10378,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.options.appLogin?.(`${repository.owner}/${repository.repo}`) ?? null;
   }
 
-  /**
-   * `merge.parallel_files` for each repository with a conflict-prone file, read before dispatch so
-   * its transaction never waits on a repository read. Keyed by lowercased `owner/repo`.
-   */
   private async hotParallelFiles(merge: MergeSettings): Promise<Map<string, readonly string[]>> {
     try {
       const rule = { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays };
@@ -10559,7 +10397,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  /** The repository's `merge` section of `.agents/paws.yaml` on main; defaults when unreadable. */
   private async repositoryMerge(
     itemId: string | null,
     repository: string | { owner: string; repo: string },
@@ -10569,7 +10406,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return resolveRepositoryMergeSettings(await this.readRepositoryFile(itemId, { owner, repo }));
   }
 
-  /** The item's repository `splits` from `.agents/paws.yaml`, or the defaults without one. */
   private async splitSettings(item: WorkItemRecord) {
     const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
     return resolveRepositorySplitSettings(
@@ -10596,10 +10432,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return budget ?? 3;
   }
 
-  /**
-   * The limit a fix-attempt line names for this round. Closeout findings also end when a failed
-   * check spends its attempts, so their restart records whichever limit stops the item first.
-   */
   private fixAttemptLimit(item: WorkItemRecord, reason: string): Promise<number> {
     return this.store.run((q) => this.fixAttemptLimitSteps(q, item, reason));
   }
@@ -10611,7 +10443,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return Math.min(rounds, (yield* restartLimitSteps(q, item.id)) ?? rounds);
   }
 
-  /** The comment wait from the item's repository `.agents/paws.yaml`, or the defaults. */
   private async feedbackWait(item: WorkItemRecord): Promise<PullFeedbackWait> {
     const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
     return feedbackWaitOf(
@@ -10664,11 +10495,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return readMergeSettings(loadSettings(this.options.pawsRoot));
   }
 
-  /**
-   * Settings → Merging for this task: the workspace default, kept with the task together with the
-   * issue's Linear project and labels once Linear answers. A failed Linear read tries again next
-   * time.
-   */
   private async mergeSettingsFor(
     item: WorkItemRecord,
     signal?: AbortSignal,
@@ -10833,11 +10659,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  /**
-   * A rejected candidate push of accepted work: when the branch on GitHub is the accepted head or
-   * contains it, the item goes to the merge queue instead of asking. Anything else, or a failed
-   * read, goes on to the question and the conflict handling.
-   */
   private async acceptedOnRemote(
     item: WorkItemRecord,
     rejected: { branch: string },
@@ -10873,10 +10694,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /**
-   * A resume that brings nothing new for work Closeout accepted, while that head is the pull
-   * request's head on GitHub, goes to the merge queue instead of starting an implement turn.
-   */
   private async mergeInsteadOfTurn(job: Job, context: JobContext): Promise<boolean> {
     const itemId = readString(job.payload, "itemId");
     const item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
@@ -10961,7 +10778,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     let current = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!current || current.state === "cancelled" || current.cancelRequested) return;
-    // Accepted work that went to the merge queue keeps its accepted head, not the rejected turn's.
     if (current.state === "merge_queue" && current.checkpoint?.wipCommit === current.acceptedHead)
       return;
     const sessionId = this.activitySession(current);
@@ -11089,8 +10905,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return this.answerVisualReview(open, review, event.dedupeKey, answer, answeredBy);
     }
     if (open.kind === "link") {
-      // On a visual review or a risk approval the reply requests changes, so only the delegator
-      // or the lead may send it.
       const linkAsk = await this.store.run((q) => getLinkAskSteps(q, open.id));
       const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
       if (
@@ -11137,7 +10951,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.flush();
       return guided ? "answered" : "rejected";
     }
-    // The installation check answers its own waiting question when the App returns.
     if (open.kind === "github-auth") return "rejected";
     if (!canAnswer({ kind: open.kind }, user)) return "rejected";
     if (
@@ -11532,7 +11345,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           continue;
         }
         if (item.state === "manual") {
-          // Intake saved the new brief in this transaction. Human ownership keeps its fence.
           yield* cancelItemQuestionsSteps(q, itemId, this.now(), "criteria");
           if (
             !(yield* canReportSessionProgressSteps(
@@ -11698,13 +11510,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await this.joinChangedItems([itemId]);
   }
 
-  /**
-   * Stops the item's live agent and its runner work, and nothing else. Its GitHub
-   * authorization and merge work stay, so accepted work keeps publishing and merging.
-   */
   async stopAgent(itemId: string): Promise<void> {
-    // Like ask_team: an answer to the time-limit question does not enqueue the
-    // resume itself. The stopped run enqueues it when its operation finishes.
     for (const [runId, live] of this.live) if (live.itemId === itemId) this.askedRuns.add(runId);
     this.abortItem(itemId);
     await this.options.remoteExecution?.cancelItem?.(itemId);
@@ -12204,12 +12010,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return yield* applyModelAnswersSteps(q, item.id, profiles);
   }
 
-  /**
-   * A queued item whose owner has no runner they may use is not in the slot line. It gets no
-   * queue notice and no start timeout. When Paws can tell what is missing, the item gets a
-   * runner-setup hold and its session hears it once; the scheduler starts it on its own once the
-   * owner has a usable runner. A runner that is only offline gets the general line.
-   */
   private async noteRunnerSetup(
     itemIds: readonly string[],
     config: ReturnType<typeof loadSettings>,
@@ -12325,8 +12125,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.claimRun(existing.id);
         return existing;
       }
-      // A runner-setup hold stopped this run before any work. The resume continues it, so the
-      // task keeps one run.
+      /* Why: A runner-setup hold stopped this run before any work. The resume continues it, so
+       * the task keeps one run.
+       */
       if (
         existing?.status === "lost" &&
         (await this.store.run((q) => takeRunnerSetupResumeSteps(q, item.id, existing.id)))
@@ -12355,7 +12156,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       false,
       refusals,
     );
-    // Only an unannounced switch carries over, while it still changes the agent.
     const recoveryAgent = readString(payload, "recoveryAgent");
     const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
     if (switched) {
@@ -12710,7 +12510,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /** Whether a run may go on with its saved profiles. Posts the profile notes once. */
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
@@ -13090,7 +12889,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  /** The item opened a pull request in some generation of its session. A new turn starts a new generation. */
   private async hasOpenedPullRequest(itemId: string): Promise<boolean> {
     return await this.store.run(function* (q) {
       return (
@@ -13647,7 +13445,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       current.state === "queued" &&
       !current.cancelRequested;
     if (alreadyQueued(item)) return;
-    // The reply waits as a pending turn until the old agent is known to be gone.
     if (
       (await this.store.run((q) => getConversationSteps(q, item.id))).blocked &&
       !(await this.releaseCleanupBlock(item.id))
@@ -13655,7 +13452,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.tellCleanupBlocked(item.id, sessionId);
       return;
     }
-    // Linear's "Fix merge conflicts" on the open pull request is a rebase-conflict return.
     const upstream =
       item.id === routed?.id &&
       (await this.hasOpenedPullRequest(item.id)) &&
@@ -13867,10 +13663,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /**
-   * Fetch main into the item's worktree, or the bare mirror of a runner-backed item, as a merge
-   * pass does before a rebase-conflict return. Returns main's commit, or null without either.
-   */
   private async fetchUpstreamMain(item: WorkItemRecord): Promise<string | null> {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
@@ -13933,10 +13725,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return true;
   }
 
-  /**
-   * Clears conversation blocks whose old agent is gone, as the runner it ran on reports, and
-   * delivers the replies that waited on them.
-   */
   releaseCleanupBlocks(): Promise<void> {
     if (this.releasingBlocks) return this.releasingBlocks;
     const releasing = (async () => {
@@ -13949,10 +13737,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return releasing;
   }
 
-  /**
-   * A person vouches that the item's old agent is gone. Refused while Paws itself runs the item.
-   * `onCommitted` runs inside the transaction that clears the block.
-   */
   async clearStuckAgent(
     itemId: string,
     canAct?: (q: Q) => Steps<boolean>,
@@ -13997,7 +13781,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId))).length
     )
       return;
-    // In line with the session's Linear events, so a reply arriving now is delivered once.
+    // Why: In line with the session's Linear events, so a reply arriving now is delivered once.
     const done = (this.sessionEvents.get(sessionId) ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => this.resumeLinearSession(sessionId));
@@ -14135,12 +13919,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  /**
-   * Why a finished Closeout result must not move the item, or null when it must. Unlike
-   * {@link stopped}, an aborted live operation alone does not drop the result: an abort that
-   * leaves the item in `verifying` would otherwise leave nobody to accept, restart or ask
-   * (PAS-771). A drop that keeps the item in `verifying` is noted for {@link settleVerifying}.
-   */
   private async closeoutStopped(itemId: string, preparation = false): Promise<string | null> {
     const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (current === null || current.state === "cancelled") return "the task was cancelled";
@@ -14161,11 +13939,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return reason;
   }
 
-  /**
-   * An execution job that ends with its item still in `verifying` leaves nothing running for
-   * it. Journal why, and ask for Closeout help unless other work still moves the item: a
-   * re-verification, a Linear follow-up, an open question, a stop or a shutdown (PAS-771).
-   */
   private async settleVerifying(job: Job, context: JobContext): Promise<void> {
     const itemId = readString(job.payload, "itemId");
     if (itemId === null) return;
@@ -14543,10 +14316,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /**
-   * One thought per evidence check Closeout recorded at the verdict's head, with the file count
-   * and a link to Paws. After the pull request response, the issue's evidence card instead.
-   */
   private async postEvidence(item: WorkItemRecord, verdict: GateResult): Promise<void> {
     const link = this.options.evidence && evidenceSectionUrl(this.options.evidence.publicUrl, item);
     if (!link || !verdict.head) return;
@@ -14565,7 +14334,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.post(item, "thought", body, key);
   }
 
-  /** The issue's one "Closeout evidence" card once the pull request response exists. */
   private async attachEvidence(item: WorkItemRecord, head: string): Promise<void> {
     const sessionId = this.activitySession(item);
     const link = this.options.evidence && evidenceSectionUrl(this.options.evidence.publicUrl, item);
@@ -14595,12 +14363,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return required.ok ? required.items : [];
   }
 
-  /**
-   * Opens the pending-human check of head S, bound to S and its files. An
-   * open review of a head with the same patch against main stays open; a
-   * different patch cancels it and asks again with the latest files.
-   * Returns whether a review is open for S.
-   */
   private async openVisualReviewCheck(
     item: WorkItemRecord,
     worktree: string,
@@ -14630,7 +14392,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       base,
     );
     let carriedOver = false;
-    // A check whose screens all carried an approval over passes; the next check may still be due.
     for (let pass = 0; pass <= requirements.length; pass++) {
       const due = await this.store.run((q) =>
         dueVisualReviewSteps(q, item.id, requirements, approvals),
@@ -14699,11 +14460,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return false;
   }
 
-  /**
-   * Only pending-human checks are left on head S: the item waits in
-   * awaiting_input on the open review and gives its runner back. Returns
-   * false when every check is approved, so the evaluation can complete.
-   */
   private async awaitVisualReview(
     item: WorkItemRecord,
     worktree: string,
@@ -14731,10 +14487,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return waiting;
   }
 
-  /**
-   * Another check failed on head S, so its pending-human check is moot.
-   * Returns whether a review was open; its verdict thoughts were held back.
-   */
   private async cancelVisualReview(item: WorkItemRecord): Promise<boolean> {
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending)
@@ -14744,10 +14496,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return pending !== null;
   }
 
-  /**
-   * The open visual review link ask stays open on head S when the commit it
-   * asks about has the same patch against main, as after a rebase.
-   */
   private async samePatchVisualReview(
     item: WorkItemRecord,
     worktree: string,
@@ -14762,7 +14510,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : [];
   }
 
-  /** A decision made on the item page. `effects` are what an approval does per kind. */
   async decideLinkAsk(
     input: Omit<Parameters<typeof decideLinkAsk>[1], "now">,
     effects: LinkAskEffects = {},
@@ -14881,7 +14628,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const open = await this.store.run((q) => getQuestionSteps(q, input.questionId));
     const review = open ? await this.store.run((q) => getVisualReviewSteps(q, open.id)) : null;
     if (open?.status !== "open" || review?.kind !== "review") return "rejected";
-    // A visual review asked with a link is decided like every link ask, with the marks.
     if (open.kind === "link")
       return input.actor
         ? this.decideLinkAsk({
@@ -14928,7 +14674,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     const outcome = await this.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, open.itemId);
-      // A pending-human check is answered while the other checks still run.
       const waiting =
         item?.state === "awaiting_input" ||
         (item?.state === "verifying" && review.kind === "review");
@@ -14959,7 +14704,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return answered.status === "answered" ? ("answered" as const) : ("rejected" as const);
     });
     emitJobReady(this.store);
-    // Changes requested while the other checks ran restart the item: stop that evaluation.
     if (
       outcome === "answered" &&
       (await this.store.run((q) => getWorkItemSteps(q, open.itemId)))?.state === "queued"
@@ -15025,7 +14769,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return resumed;
   }
 
-  /** The delegator and the project lead answer a visual review. */
   private async canAnswerVisualReview(item: WorkItemRecord, actorId: string): Promise<boolean> {
     return canAnswer(
       {
@@ -15202,11 +14945,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /**
-   * Reply on the pull request to each comment the last fix turn was handed, and resolve the threads
-   * it addressed. The head is on GitHub by now. A failure leaves the rest for the next publication
-   * and does not hold the merge.
-   */
   private async postReviewReplies(
     item: WorkItemRecord,
     github: GitHubBinding,
@@ -15283,7 +15021,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.post(item, "thought", summary, `${runId}:missing-candidate-identity`);
       const base = commits?.base ?? item.checkpoint?.baseSha ?? "";
       const head = commits?.head ?? item.checkpoint?.wipCommit ?? "";
-      // Nothing was committed: a fresh implementation turn, once per human turn, not a question.
       const humanTurn = await this.store.run((q) => latestHumanTurnSteps(q, item.id));
       const jobKey = `restart:no-implementation:${item.id}:${humanTurn}`;
       if (
@@ -15359,11 +15096,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.store.run((q) => this.profileSnapshotSteps(q, runId));
   }
 
-  /**
-   * A run's profile snapshot comes from the database, so an instance that takes over the run reads
-   * what the instance that started it saved. A run saved before the database kept it has only the
-   * file in this instance's home; reading that file stores it.
-   */
   private *currentSnapshotSteps(
     q: Q,
     itemId: string,
@@ -15465,7 +15197,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         Bun.deepEquals(saved.requestedModels, selection.requestedModels)
       )
         continue;
-      // Keep the original agent through repeated saves before the next turn.
       const previousAgent = saved.settingsSwitch?.previousAgent ?? saved.profiles.implementer.agent;
       const settingsSwitch =
         previousAgent !== profiles.implementer.agent
@@ -15594,7 +15325,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       pawsRoot: this.options.pawsRoot,
       ...(startRef ? { startRef } : {}),
     };
-    // A runner-backed item gets its candidate ref in the mirror, not a worktree.
     const worktree = this.options.remoteExecution
       ? {
           path: runnerWorkspace(this.runnerWaitState(), runId),
@@ -15711,7 +15441,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await this.saveProfileSnapshot(runId, { ...latest, profiles });
   }
 
-  /** The Closeout policy and the runtime list, both read from origin/main and never the work tree. */
   private async trustedRunInputs(
     item: WorkItemRecord,
     input: RunAgentOptions,
@@ -15903,11 +15632,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.runtimeLists.read(item.id, runId, repo, source);
   }
 
-  /**
-   * What the item's current run leaves out of its checkouts: `agent` for the agent's worktree and
-   * snapshot, `checks` for Closeout and review. A run leaves nothing out unless it stored
-   * exclusions before.
-   */
   private runCheckout(item: WorkItemRecord): Promise<RunCheckout> {
     return this.store.run(function* (q) {
       const runId = (yield* getWorkItemSteps(q, item.id))?.currentRunId ?? null;
@@ -15919,10 +15643,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   }
 
-  /**
-   * Where the item's head lives. A runner-backed item keeps no worktree on the control plane: its
-   * head is its candidate ref in the bare mirror. Local execution reads the worktree's HEAD.
-   */
   private async itemHead(item: WorkItemRecord) {
     return this.store.run((q) => this.itemHeadSteps(q, item));
   }
@@ -16678,7 +16398,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (!(await current())) return false;
         if (accessible) {
           await this.store.transaction((q) => bindWorkItemRepositorySteps(q, item.id, choice.bind));
-          // A runner posts its own start line naming the repository.
           if (!this.options.remoteExecution)
             await this.post(
               item,
@@ -16823,7 +16542,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 }
 
-/** The next turn after a handover that failed once the agent stopped. */
 const HANDOVER_FAILED_PROMPT =
   "Paws asked to move this session to another runner, but the move failed after your turn was stopped, so it stays here. Your work so far is committed. Continue where you left off.";
 
@@ -16978,7 +16696,6 @@ function brokenRuleOf(report: string | undefined): string | undefined {
   }
 }
 
-/** What a run saved about its agents, in `run_profile`. */
 type ProfileModelCatalog = {
   agent: AgentModelCatalog["agent"];
   models: readonly { id: string }[];
@@ -17042,7 +16759,6 @@ function profileDescription(profile: AgentProfile): string {
     .join(" ");
 }
 
-/** `label` is a source saved before label presets were retired. */
 type RouteSource = "label" | "repository" | "workspace" | "override" | "route";
 
 type MatchedRoute = RepositoryRoute & {
@@ -17058,7 +16774,6 @@ type ProfileSnapshot = ProfileSelection & {
   scopeRoute?: MatchedRoute;
   routeDisabled?: "scope_exceeded" | "escalated";
   routeEscalation?: "asked" | "kept";
-  /** The matched route when Paws asked the route escalation question. */
   escalationRoute?: MatchedRoute | { none: string };
   routeExceeded?: {
     runId: string;
@@ -17117,7 +16832,6 @@ function sameRunnerWait(
   return previous?.reason !== undefined && key(previous) === key(next);
 }
 
-/** A temporary owner conflict preserves the reverify request without spending attempts. */
 class VerificationHeld extends Error {
   constructor() {
     super("Verification is held by another operation or runner lease");

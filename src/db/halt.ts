@@ -27,7 +27,6 @@ export function* haltSteps(q: Q, item: WorkItemRecord, now: number) {
   return yield* getWorkItemSteps(q, item.id);
 }
 
-/** Fence old work and release all execution capacity. The caller applies its edge in this transaction. */
 export async function halt(
   store: Db,
   item: WorkItemRecord,

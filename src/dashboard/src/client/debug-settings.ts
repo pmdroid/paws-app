@@ -84,7 +84,6 @@ export function createDebugSettings() {
   let debugIdentifier = "";
   let debugResult: DebugResult | null = null;
   let debugBusy = false;
-  // Invalidates responses both across edits and when mounting another view.
   let debugCheck = 0;
   let debugMount = 0;
   const admin = () => settingsAreEditable();

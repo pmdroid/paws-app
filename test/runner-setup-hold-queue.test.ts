@@ -40,7 +40,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const START = 1_000;
 const ORIGIN = "https://paws.example";
 
-/** A workspace where `other` owns one online, free runner and `me` delegates PAS-1. */
 async function workspace(db: Db, role: "admin" | "member" = "member") {
   await seed(db, (q) =>
     q.orm
@@ -146,7 +145,6 @@ function isolate(db: Db, runnerId: string) {
   );
 }
 
-/** The orchestrator as `src/index.ts` wires it when work runs on runners. */
 function orchestrator(
   db: Db,
   clock: FakeClock,
@@ -203,8 +201,6 @@ test("a delegator without a runner, beside another member's free runner, is held
     expect(await thoughts(db)).toEqual([HOLD_LINE]);
     expect(await itemJobs(db, "mine")).toBe(0);
 
-    // A fake day later, with the other runner still online and free: no new write, no job, no
-    // failure.
     const outbox = (await listOutbox(db)).length;
     for (const step of [60_000, 60 * 60_000, DAY]) {
       clock.advance(step);
@@ -215,8 +211,6 @@ test("a delegator without a runner, beside another member's free runner, is held
     expect((await listOutbox(db)).length).toBe(outbox);
     expect(await itemJobs(db, "mine")).toBe(0);
 
-    // The scheduler tick alone never ends the hold. The delegator's own runner queues a check,
-    // and that job ends the hold and lets the scheduler start the item.
     await addRunner(db, "own", users.me!, clock.now(), 1);
     await paws.reconcileExecution();
     expect(await itemJobs(db, "mine")).toBe(0);
@@ -321,15 +315,10 @@ async function checkJobs(db: Db): Promise<string[]> {
     .map((job) => (job.payload as { ownerUserId: string }).ownerUserId);
 }
 
-/** Drop the checks that setting up a fixture queued, so a test sees only its own trigger. */
 function forgetChecks(db: Db) {
   return seed(db, (q) => q.orm.delete(q.t.job).where(eq(q.t.job.queue, JOB_KIND.runnerSetupCheck)));
 }
 
-/**
- * `me` holds PAS-1 for runner setup with the state `prepare` leaves, and no check is pending.
- * Returns the harness to fire one trigger and run the jobs it queued, once each.
- */
 async function held(
   prepare: (db: Db, users: Record<string, string>, now: number) => Promise<void>,
 ) {
@@ -342,7 +331,7 @@ async function held(
   expect(await getRunnerSetupHold(db, "mine")).not.toBeNull();
   await prepare(db, users, clock.now());
   while ((await jobs.tick([JOB_KIND.runnerSetupCheck])) !== null);
-  // The prepared state alone is not enough, or the fixture would have resumed already.
+  // Why: The prepared state alone is not enough, or the fixture would have resumed already.
   expect(await getRunnerSetupHold(db, "mine")).not.toBeNull();
   await forgetChecks(db);
   return {
@@ -350,7 +339,6 @@ async function held(
     clock,
     users,
     jobs,
-    /** Run every pending check once, as one job run each. */
     async runChecks() {
       let ran = 0;
       while ((await jobs.tick([JOB_KIND.runnerSetupCheck])) !== null) ran += 1;
@@ -380,8 +368,6 @@ const TRIGGERS: {
   {
     name: "their member VM reaches ready",
     async prepare(db, users, now) {
-      // The runner is up, but placement only reaches it once the VM job finishes. Its own writes
-      // are dropped here, so only the VM step queues a check.
       await addRunner(db, "vm", users.me!, now, 0);
       await seed(db, (q) =>
         q.orm.insert(q.t.memberVm).values({
@@ -531,7 +517,6 @@ test("two triggers at once resume the item once", async () => {
     await signIn(db, "own");
     await enqueueRunnerSetupCheck(db, users.me!, clock.now());
     expect(await checkJobs(db)).toEqual([users.me!]);
-    // Two checks running at the same time still resume it once.
     await enqueueJob(db, {
       queue: JOB_KIND.runnerSetupCheck,
       payload: { ownerUserId: users.me! },
@@ -550,5 +535,3 @@ test("two triggers at once resume the item once", async () => {
     await fixture.close();
   }
 });
-
-/** Acme's default implementer is Claude; the Codex preset is reachable only through its label. */

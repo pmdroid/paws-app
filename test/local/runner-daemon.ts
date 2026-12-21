@@ -470,7 +470,6 @@ export async function probeRunnerDaemon(
       const reported = { ...pending, waiting: 2 };
       await configured.heartbeat([reported]);
       assert.deepEqual((heartbeatBodies.at(-1) as { skills?: unknown }).skills, [pending]);
-      // A Paws release without runtimes refuses them; the skills still go through.
       const runtime = { tool: "node", version: "22", status: "installed" as const };
       const sent = heartbeatBodies.length;
       retryShapes();
@@ -491,7 +490,6 @@ export async function probeRunnerDaemon(
           [[pending], undefined],
         ],
       );
-      // A Paws release without coding agent updates refuses the agents; the rest still goes through.
       const agent = { agent: "claude" as const, version: "2.0.0", status: "current" as const };
       const agentStart = heartbeatBodies.length;
       retryShapes();

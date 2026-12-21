@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// A merge queue whose first task is re-checking: the Merge queue page and that task's issue page
-// show it keeps its place, and the ready task behind it moves. Against the real status handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-merge-recheck-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -90,7 +87,6 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/merge-queue`);
-    // Narrow screens drop the Detail column and keep the step.
     await expect(
       page.getByText(width > 600 ? "Re-checking, keeps its place" : "Closeout re-check").first(),
     ).toBeVisible();

@@ -45,7 +45,6 @@ import { worktreeBranch } from "./sources";
 
 const notifications = new WeakMap<Db, Map<string, Promise<void>>>();
 
-/** Where commands applied in a transaction forward from, and whether a job became ready. */
 type CommandContext = { self: string | undefined; notifications: { ready: boolean } };
 
 export async function handleLinearAdministration(
@@ -197,16 +196,6 @@ export type ClosedIssueTask = {
   outcome: "merged" | "cancelled";
 };
 
-/**
- * The issue moved to Done or Canceled in Linear. Every task of that issue that is still open,
- * failed tasks included, closes too, using only what the event delivered. A task whose own
- * branch has a confirmed merge completes as merged. Any other task is cancelled, its session
- * gets one response that completes it, and the journal says why. Tasks created after the issue
- * closed belong to a later delegation and stay. A task in the merge queue without a confirmed
- * merge is cancelled too: the cancel stops its merge job, and the stopped-pull job closes its
- * pull request unless a merge was recorded for it by then. An issue moved to Canceled or
- * Duplicate closes the task's open pull request in any state, with a comment that says why.
- */
 export async function closeClosedIssueTasks(
   store: Db,
   closed: LinearIssueClosed,
@@ -271,7 +260,6 @@ export async function closeClosedIssueTasks(
   return results;
 }
 
-/** The cancel for an issue canceled in Linear: it closes the pull request and says so. */
 function* cancelWithPullSteps(
   q: Q,
   command: LinearCommand,

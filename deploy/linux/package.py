@@ -16,7 +16,6 @@ spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__fil
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
-# Source directories only the control plane runs. The dashboard is built and served there, never on a runner.
 CONTROL_PLANE_ONLY = frozenset({("dashboard",)})
 
 
@@ -89,7 +88,6 @@ def runner_packages(manifest, modules):
         folder = modules / name
         if folder.is_symlink() or not folder.is_dir():
             continue
-        # The package and any copies nested under it, whose dependencies may be hoisted to the top.
         for current, directories, files in os.walk(folder, followlinks=False):
             directories[:] = [entry for entry in directories if not entry.startswith(".")]
             parts = pathlib.Path(current).relative_to(modules).parts

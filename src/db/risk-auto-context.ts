@@ -1,14 +1,13 @@
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
-/** Inputs observed by the lane, never an automatic approval. */
+// Invariant: Inputs observed by the lane, never an automatic approval.
 export type RiskAutoContext = {
   autoApproveHighRisk: boolean;
   policyDigest: string | null;
   policyPaths: readonly string[] | null;
   settingsKey?: string;
   policyFiles?: Array<{ path: string; digest: string | null }>;
-  /** An earlier human approval whose patch the lane checked against this head. */
   approvedHead?: string;
   approvalKind?: "exact" | "same_patch" | "fix";
 };
@@ -41,7 +40,6 @@ export function* saveRiskAutoContextSteps(
   );
 }
 
-/** An item keeps one row, so ordering by `head` only makes the pick deterministic. */
 export function* getRiskAutoContextSteps(q: Q, itemId: string) {
   const { riskAutoContext } = q.t;
   const row = yield* q.one(

@@ -1,7 +1,4 @@
 set -euo pipefail
-# Install, upgrade and remove the control-plane RPM in each container image given as an argument, with a fixture in
-# place of the Bun binary: first from the package files, then with install.sh through a signed dnf repository that
-# publish-rpm.sh builds and dnf upgrade. Needs rpmbuild, rpmsign, createrepo_c, gpg, python3 and Docker on the host.
 umask 022
 here=$(realpath "$(dirname "$0")")
 work=$(mktemp -d /tmp/paws-rpm.XXXXXXXX)
@@ -87,7 +84,6 @@ chmod +x "$work/bin/aws"
 export PATH="$work/bin:$PATH" AWS_TEST_REMOTE="$work/remote" AWS_TEST_LOG="$work/aws.log"
 export PAWS_APT_R2_ACCOUNT_ID=fixture PAWS_APT_R2_ACCESS_KEY_ID=fixture PAWS_APT_R2_SECRET_ACCESS_KEY=fixture PAWS_APT_R2_BUCKET=fixture
 mkdir "$work/first" "$work/second" "$work/one-arch"
-# A release carries both architectures; the host's own goes in $work/rpms, the other in $work/other-rpms.
 other=arm64
 [[ "$arch" == amd64 ]] || other=amd64
 for version in 1.0.0 1.0.1; do
@@ -99,9 +95,7 @@ cp "$work/rpms"/paws-control-plane-1.0.1-1.*.rpm "$work/one-arch/"
 if bash "$publisher" build "$work/one-arch"; then exit 1; fi
 test ! -s "$work/aws.log"
 bash "$publisher" build "$work/first"
-# The signed index goes up after the packages and metadata it lists.
 test "$(tail -n 3 "$work/aws.log" | awk '{ print $3 }' | tr '\n' ' ')" = 's3://fixture/rpm/paws.asc s3://fixture/rpm/repodata/repomd.xml.asc s3://fixture/rpm/repodata/repomd.xml '
-# The package entries in the primary metadata repomd.xml names; older metadata files stay beside it.
 packages_listed() {
   python3 -I - "$1" <<'LISTED'
 import gzip, pathlib, sys, xml.etree.ElementTree as tree
@@ -137,7 +131,6 @@ python3 -I -B "$here/rpm-package.py" --binary "$work/paws" --version 1.0.1 --arc
 if bash "$publisher" build "$rebuilt" 2>/dev/null; then exit 1; fi
 if bash "$here/rpm-repository.sh" build "$work/remote/rpm" "$rebuilt"; then exit 1; fi
 diff -r "$work/published-second" "$work/remote"
-# The metadata keeps the newest ten versions.
 cp -r "$work/published-second" "$work/retention"
 for version in 1.0.{2..10}; do
   python3 -I -B "$here/rpm-package.py" --binary "$work/paws" --version "$version" --architecture "$arch" --output "$work/retention-incoming" >/dev/null
@@ -161,7 +154,6 @@ GNUPGHOME="$work/foreign" gpg --batch --pinentry-mode loopback --passphrase '' -
 GNUPGHOME="$work/foreign" gpg --batch --yes --armor --detach-sign --output "$work/foreign-index/rpm/repodata/repomd.xml.asc" "$work/foreign-index/rpm/repodata/repomd.xml"
 GNUPGHOME="$work/foreign" gpgconf --kill gpg-agent
 
-# Serve one of the published trees at a time from $work/serve/rpm.
 mkdir "$work/serve"
 serve() { ln -sfn "$work/$1/rpm" "$work/serve/rpm"; }
 serve published-first

@@ -64,9 +64,8 @@ type MigrationObjects = { triggers: string[]; functions: string[] };
 
 let cachedMigrationObjects: MigrationObjects | undefined;
 
-/**
- * The triggers and functions the migrations own. A test may create its own, which the reset
- * drops, but these must survive a reset or a reused store loses the NOTIFY and setup hooks.
+/* Invariant: The triggers and functions the migrations own. A test may create its own, which the
+ * reset drops, but these must survive a reset or a reused store loses the NOTIFY and setup hooks.
  * Parsed lazily and cached on disk so normal test files never scan all migration SQL files.
  */
 function migrationObjects(): MigrationObjects {
@@ -75,9 +74,7 @@ function migrationObjects(): MigrationObjects {
     try {
       cachedMigrationObjects = JSON.parse(readFileSync(OBJECTS_CACHE, "utf8")) as MigrationObjects;
       return cachedMigrationObjects;
-    } catch {
-      // Rebuild cache if unreadable.
-    }
+    } catch {}
   }
   const triggers = new Set<string>();
   const functions = new Set<string>();
@@ -101,9 +98,7 @@ function migrationObjects(): MigrationObjects {
     } catch {
       rmSync(temporary, { force: true });
     }
-  } catch {
-    // Cache write is best-effort.
-  }
+  } catch {}
   return cachedMigrationObjects;
 }
 
@@ -160,11 +155,10 @@ CREATE EVENT TRIGGER _paws_test_ddl_drop ON sql_drop EXECUTE FUNCTION _paws_test
 ALTER EVENT TRIGGER _paws_test_ddl_drop ENABLE ALWAYS;
 `;
 
-/**
- * Empty a reused test database without rebuilding it. One transaction-owning block deletes
+/* Why: Empty a reused test database without rebuilding it. One transaction-owning block deletes
  * only the tables with rows, restarts their sequences, drops the objects a test created, and
- * leaves the session settings a test changed reset. Foreign keys are off for the deletes, so
- * the order of the tables does not matter.
+ * leaves the session settings a test changed reset. Foreign keys are off for the deletes, so the
+ * order of the tables does not matter.
  */
 let resetScript: string | undefined;
 
@@ -229,7 +223,9 @@ END $paws$`;
 type Execute = (text: string) => Promise<unknown>;
 type Scan = (text: string) => Promise<Record<string, unknown>[]>;
 
-/** A migrated store whose schema is still whole can be reset; one a test altered must be rebuilt. */
+/* Invariant: A migrated store whose schema is still whole can be reset; one a test altered must
+ * be rebuilt.
+ */
 async function schemaIntact(scan: Scan): Promise<boolean> {
   const tables = schemaTables();
   const objects = migrationObjects();
@@ -260,17 +256,13 @@ async function resetConnection(
 ): Promise<{ ok: boolean; cleaned: string[] }> {
   try {
     await exec("ROLLBACK");
-  } catch {
-    // No transaction is the usual case; a failed transaction is cleared before the reset.
-  }
+  } catch {}
   try {
     await exec("RESET ALL");
     try {
       const [fast] = await scan("SELECT _paws_test.fast_reset() AS cleaned");
       if (Array.isArray(fast?.cleaned)) return { ok: true, cleaned: fast.cleaned as string[] };
-    } catch {
-      // Fall back to full catalog scan when _paws_test is absent or altered.
-    }
+    } catch {}
     if (!(await schemaIntact(scan))) return { ok: false, cleaned: [] };
     await exec(resetDatabaseScript());
     await exec("RESET ALL");
@@ -310,11 +302,6 @@ export async function copyMigratedPglite(dir: string): Promise<void> {
 
 let dump: Promise<Blob> | undefined;
 
-/**
- * The migrated template as the tar PGlite loads at startup, with the _paws_test fast-reset
- * event triggers pre-installed. Writing it once to the cache turns every later worker's boot
- * into a fast read instead of a 1.3-2.3 s dump.
- */
 function migratedDump(): Promise<Blob> {
   dump ??= (async () => {
     const cached = Bun.file(DUMP);
@@ -364,13 +351,11 @@ export async function pgliteDb(
   return db;
 }
 
-/** Rows of a raw query on either Postgres driver: PGlite returns `{ rows }`, Bun's SQL an array. */
 export async function rows<T>(db: Db, query: Query): Promise<T[]> {
   const result = (await db.orm.execute(query)) as unknown as T[] | { rows: T[] };
   return Array.isArray(result) ? result : result.rows;
 }
 
-/** Rows of a raw statement with `?` placeholders, for tests that seed or read rows by hand. */
 export function sqlRows<T = Record<string, unknown>>(
   db: Db,
   text: string,
@@ -391,7 +376,9 @@ const pgliteDirtyResets = new WeakMap<PgliteDb, Map<string, number>>();
 const VACUUM_AFTER_RESETS = 25;
 
 let closingStores = false;
-/** Only the test runner keeps idle stores; a fixture script must close its client to exit. */
+/* Invariant: Only the test runner keeps idle stores; a fixture script must close its client to
+ * exit.
+ */
 let inTestRunner = false;
 
 async function acquirePglite(): Promise<PgliteDb> {
@@ -430,7 +417,6 @@ async function acquirePglite(): Promise<PgliteDb> {
   return pg ?? (await pgliteDb());
 }
 
-/** A migrated store, reused with a reset between tests instead of rebuilt. */
 export async function tempStore(
   env: Record<string, string | undefined> = process.env,
 ): Promise<{ db: Db; close(): Promise<void> }> {
@@ -460,9 +446,7 @@ try {
     for (const pg of idlePglite.splice(0)) await pg.$client.close().catch(() => {});
   });
   inTestRunner = true;
-} catch {
-  // Fixture processes import this module outside the test runner; they have no afterAll hooks.
-}
+} catch {}
 
 const EXTENDED = new Set([..."PBDECH"].map((type) => type.charCodeAt(0)));
 
@@ -522,7 +506,6 @@ function alive(pid: number): boolean {
   }
 }
 
-/** Databases whose worker has exited; a live worker keeps its connections open. */
 async function removeAbandonedDatabases(admin: SQL): Promise<void> {
   const abandoned = await admin<{ datname: string }[]>`
     SELECT d.datname FROM pg_database d
@@ -538,7 +521,6 @@ async function removeAbandonedDatabases(admin: SQL): Promise<void> {
 
 function migratedServerTemplate(base: string): Promise<string> {
   serverTemplate ??= onServer(base, async (admin) => {
-    // A previous file in this worker may have left a connection behind.
     await admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
       WHERE application_name = ${APPLICATION_NAME} AND pid <> pg_backend_pid()`;
     await removeAbandonedDatabases(admin);
@@ -555,9 +537,7 @@ function migratedServerTemplate(base: string): Promise<string> {
     await onServer(buildUrl, async (dbAdmin) => {
       try {
         await dbAdmin.unsafe(FAST_RESET_SETUP);
-      } catch {
-        // Non-superuser Postgres roles cannot install event triggers; slow reset remains the fallback.
-      }
+      } catch {}
     });
     try {
       await admin.unsafe(`ALTER DATABASE ${build} RENAME TO ${name}`);
@@ -583,7 +563,6 @@ function openPool(base: string, name: string, max?: number): PooledPostgres {
 const idlePostgres: PooledPostgres[] = [];
 let nextSlot = 0;
 
-/** Reset a pooled database, rebuilding it from the template when a test left its schema altered. */
 async function resetPooled(
   base: string,
   pooled: PooledPostgres,
@@ -593,7 +572,6 @@ async function resetPooled(
     (text) => pooled.pg.$client.unsafe(text),
     async (text) => (await pooled.pg.$client.unsafe(text)) as Record<string, unknown>[],
   );
-  // A fresh store, so nothing a module cached per store (such as merge queue answers) carries over.
   if (result.ok) return { ...pooled, store: postgresDb(pooled.pg) };
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
@@ -605,10 +583,6 @@ async function resetPooled(
   return openPool(base, name, max);
 }
 
-/**
- * A migrated database on the test server. Each worker clones one per concurrent store the
- * first time it needs it, then reuses it by a stable name and resets it before every test.
- */
 export async function serverPostgres(base: string, max?: number): Promise<TestPostgres> {
   closingStores = false;
   const idle = idlePostgres.findLastIndex((candidate) => candidate.max === max);
@@ -626,7 +600,6 @@ export async function serverPostgres(base: string, max?: number): Promise<TestPo
       }
     });
     entry = openPool(base, name, max);
-    // A previous file in this process may have used the same slot and left it dirty.
     if (!created) entry = await resetPooled(base, entry, max);
   }
   const pooled = entry;

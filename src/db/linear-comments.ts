@@ -290,7 +290,6 @@ export function* gatherLinearCommentsSteps(
   wait: PullFeedbackWait,
   jobKey: string,
 ): Steps<boolean> {
-  // Different comment keys still share one pending quiet window for this item.
   yield* q.exec(
     q.orm
       .select({
@@ -362,7 +361,6 @@ function mapRow(row: Q["t"]["linearComment"]["$inferSelect"]): LinearCommentReco
   };
 }
 
-/** Whether a webhook for this issue already carried the comment into an agent session. */
 export function* commentOpenedAgentSessionSteps(q: Q, issueId: string, commentId: string) {
   const { inboxEvent } = q.t;
   const { payload } = inboxEvent;

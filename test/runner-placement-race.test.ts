@@ -56,11 +56,6 @@ type Fixture = {
   placement: RunnerPlacement;
 };
 
-/**
- * One delegated item, one paired runner that answers probes and records the run commands it gets.
- * `wrap` replaces placement around the real one. Resolves once the runner received a run command
- * or the item failed.
- */
 async function runItem(
   wrap: (fixture: Fixture) => RunnerPlacement,
   stopWhen?: (db: Db, itemId: string) => Promise<boolean>,
@@ -191,7 +186,6 @@ async function runItem(
     tracker,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
-    // Waits for a runner are re-placed in milliseconds rather than seconds.
     placementPollMs: 1,
     retryBaseMs: 10,
     launch() {
@@ -314,8 +308,6 @@ test("a runner that restarts between selection and assignment gets the item agai
     ...placement,
     async candidates(request) {
       const chosen = await placement.candidates(request);
-      // The second work placement is the admission check just before assignment. The runner
-      // restarts right after it and reports its agent again, so the admission no longer holds.
       if (request.purpose === "work" && chosen.length && ++restarts === 2)
         await seed(db, (q) =>
           q.orm

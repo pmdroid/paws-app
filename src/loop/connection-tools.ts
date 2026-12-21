@@ -1,5 +1,4 @@
 import { connectionReadsSteps, type Db } from "../db";
-// Retiring Connections does not make previously restricted material publishable.
 export async function readsPublishable(input: {
   store: Db;
   itemId: string;

@@ -39,7 +39,7 @@ export function* deleteHookSteps(q: Q, id: string) {
   return hook;
 }
 
-/** Every registered hook, oldest first, so each agent runs them in the order they were added. */
+// Why: Every registered hook, oldest first, so each agent runs them in the order they were added.
 export async function listHooks(store: Db): Promise<WorkspaceHook[]> {
   return store.run((q) => listHooksSteps(q));
 }
@@ -48,7 +48,6 @@ export async function saveHook(store: Db, hook: WorkspaceHook, now: number): Pro
   await store.run((q) => saveHookSteps(q, hook, now));
 }
 
-/** Removes the hook. Runs that already started keep it until they end. */
 export async function deleteHook(store: Db, id: string): Promise<WorkspaceHook | null> {
   return store.run((q) => deleteHookSteps(q, id));
 }

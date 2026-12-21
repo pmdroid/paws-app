@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { type HookAgent, type HookEvent, type WorkspaceHook } from "../core";
 import { ALLOWED_AGENT_ENV } from "./env";
 
-/** Extra seconds the agent waits past the hook's own timeout, so the wrapper records the timeout first. */
+/* Why: Extra seconds the agent waits past the hook's own timeout, so the wrapper records the
+ * timeout first.
+ */
 const AGENT_TIMEOUT_GRACE_SECONDS = 5;
 
-/** Variables a hook keeps on top of the agent allowlist: the project dir and commit identity. */
 const HOOK_EXTRA_ENV = [
   "CLAUDE_PROJECT_DIR",
   "GIT_AUTHOR_NAME",
@@ -25,7 +26,6 @@ type AgentEvent = {
   matcher?: string;
 };
 
-/** Each agent's own hook event and tool matcher for a workspace hook. */
 export function agentHookEvent(
   agent: HookAgent,
   event: HookEvent,
@@ -53,15 +53,11 @@ export function agentHookEvent(
 export type InstalledWorkspaceHook = {
   hook: WorkspaceHook;
   event: AgentEvent;
-  /** Wrapper that runs the hook with the stripped environment. */
   scriptPath: string;
-  /** The `python3` that runs the wrapper. */
   interpreter: string;
-  /** What the agent waits for, in seconds. */
   timeout: number;
 };
 
-/** The hooks that apply to `agent`, in the order they were registered. */
 export function hooksForAgent(
   hooks: readonly WorkspaceHook[] | undefined,
   agent: string,
@@ -69,7 +65,6 @@ export function hooksForAgent(
   return (hooks ?? []).filter((hook) => (hook.agents as readonly string[]).includes(agent));
 }
 
-/** Write one wrapper per hook into the run directory. */
 export async function installWorkspaceHooks(input: {
   agent: HookAgent;
   hooks: readonly WorkspaceHook[];
@@ -109,9 +104,8 @@ export async function installWorkspaceHooks(input: {
 type HookGroup = { matcher?: string; hooks: Record<string, unknown>[] };
 export type AgentHooks = Partial<Record<AgentEvent["name"], HookGroup[]>>;
 
-/**
- * Closeout's Stop hook first, then each workspace hook in its own group.
- * A workspace hook only ever adds a group, so it cannot remove or take the place of Closeout's.
+/* Why: Closeout's Stop hook first, then each workspace hook in its own group. A workspace hook
+ * only ever adds a group, so it cannot remove or take the place of Closeout's.
  */
 export function mergeHooks(
   closeout: HookGroup,
@@ -129,7 +123,6 @@ export function mergeHooks(
   return merged;
 }
 
-/** `[hooks.state]` entries that trust each Codex hook, keyed the way Codex lists them. */
 export function codexHookTrust(
   hooksPath: string,
   document: AgentHooks,
@@ -159,7 +152,6 @@ export function codexHookTrust(
 
 export type HookFailure = { id: string; event: HookEvent; command: string; reason: string };
 
-/** Read failures the wrappers appended since `offset`. */
 export function readHookFailures(
   path: string,
   offset: number,
@@ -204,7 +196,6 @@ export function readHookFailures(
   }
 }
 
-/** Poll the run's failure file and report each failed hook once. */
 export function watchHookFailures(
   runDirectory: string,
   report: (failure: HookFailure) => void,
@@ -225,9 +216,8 @@ export function watchHookFailures(
   };
 }
 
-/**
- * The wrapper the agent runs for one workspace hook. It keeps only the agent allowlist in the
- * environment, enforces the timeout on the whole process group, drops `continue`/`stopReason`
+/* Why: The wrapper the agent runs for one workspace hook. It keeps only the agent allowlist in
+ * the environment, enforces the timeout on the whole process group, drops `continue`/`stopReason`
  * so a hook cannot end the session past Closeout, and records failures for the run page.
  */
 export function workspaceHookScript(input: {
@@ -311,7 +301,6 @@ if __name__ == "__main__":
 `;
 }
 
-/** A Python string literal holding `value` as JSON, so `null` and escapes survive. */
 function python(value: unknown): string {
   return JSON.stringify(JSON.stringify(value));
 }

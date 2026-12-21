@@ -3,34 +3,17 @@ import { JOB_KIND } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonField } from "./json-text";
 
-/**
- * A task's place in its lane of its repository's merge queue. A lane is a Linear project, or `''`
- * for the repository-wide lane; lanes move independently. The first task in `merge_queue` moves; the
- * others wait. A task `verifying` while Closeout runs again is busy: it keeps its place but blocks
- * nobody, and moves before the tasks behind it once it is back in `merge_queue`. A task that went
- * back to the agent, waits for an answer, or ended holds no place.
- */
 export type MergeQueuePosition = {
   itemId: string;
   repository: string;
-  /** The lane's Linear project id, or `''` for the repository-wide lane. */
   lane: string;
-  /** The lane's Linear project name, or null for the repository-wide lane or an unknown name. */
   laneName: string | null;
-  /** 1 is the front of the lane. */
   position: number;
   total: number;
   readyAt: number;
-  /** The task in front of this one, or null for the first. */
   aheadItemId: string | null;
-  /** Re-verifying: keeps its place, but does not hold the lane. */
   busy: boolean;
-  /**
-   * The nearest ready task in front of this one, which merges before it. Null when none is: then
-   * this task, if it is ready, is the one that moves.
-   */
   nextItemId: string | null;
-  /** The position Linear was last told about, or null. */
   notifiedPosition: number | null;
 };
 
@@ -52,10 +35,6 @@ export function* joinMergeQueueSteps(q: Q, input: JoinMergeQueue) {
   );
 }
 
-/**
- * Join the lane at the end, in the order tasks became ready. A task already in the queue keeps its
- * place and its lane. `lane` is a Linear project id, or `''` (the default) for the whole repository.
- */
 export async function joinMergeQueue(store: Db, input: JoinMergeQueue): Promise<void> {
   await store.run((q) => joinMergeQueueSteps(q, input));
 }
@@ -86,7 +65,6 @@ export function* inMergeQueueSteps(q: Q, itemId: string) {
   return row !== undefined;
 }
 
-/** Whether the task holds a place in a merge queue: `merge_queue`, or `verifying` in it. */
 export async function inMergeQueue(store: Db, itemId: string): Promise<boolean> {
   return store.run((q) => inMergeQueueSteps(q, itemId));
 }
@@ -127,10 +105,6 @@ export function* restartedFromMergeQueueSteps(q: Q, itemId: string) {
   return row !== undefined;
 }
 
-/**
- * Whether the task's latest restart sent it back to the agent from the merge queue, or from the
- * re-verify of a task in it: a CI, conflict, review or findings fix of a finished pull request.
- */
 export async function restartedFromMergeQueue(store: Db, itemId: string): Promise<boolean> {
   return store.run((q) => restartedFromMergeQueueSteps(q, itemId));
 }
@@ -159,7 +133,6 @@ export function* returnToMergeQueueSteps(q: Q, itemId: string) {
   );
 }
 
-/** Closeout accepted a new head: back to a kept place, or out of the queue to join at the end. */
 export async function returnToMergeQueue(store: Db, itemId: string): Promise<void> {
   await store.run((q) => returnToMergeQueueSteps(q, itemId));
 }
@@ -232,10 +205,9 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
   );
 }
 
-/**
- * Every lane of every queue, each in merge order. A task `held` says may not merge yet, such as one waiting for
- * its Linear dependencies, keeps its row and its `ready_at` but takes no place, so it blocks
- * nobody and returns to its place once released.
+/* Why: Every lane of every queue, each in merge order. A task `held` says may not merge yet, such
+ * as one waiting for its Linear dependencies, keeps its row and its `ready_at` but takes no
+ * place, so it blocks nobody and returns to its place once released.
  */
 export async function listMergeQueues(store: Db): Promise<MergeQueuePosition[]> {
   return store.run((q) => listMergeQueuesSteps(q));
@@ -273,7 +245,6 @@ export function* wakeMergesBehindSteps(q: Q, now: number) {
   );
 }
 
-/** A holder departed or changed eligibility: parked followers check again now. */
 export async function wakeMergesBehind(store: Db, now: number): Promise<void> {
   await store.run((q) => wakeMergesBehindSteps(q, now));
 }

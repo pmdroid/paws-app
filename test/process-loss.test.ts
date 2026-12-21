@@ -36,7 +36,6 @@ const LINEAR_SECRET = "acme-linear-webhook-secret";
 const GITHUB_SECRET = "acme-github-webhook-secret";
 const HEAD = "a".repeat(40);
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 1, baseSha: "base" };
-// Children see only these host variables; nothing else from the operator's shell or .env.
 const INHERITED = ["PATH", "TMPDIR", "LANG", "TZ"];
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -321,8 +320,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   });
   branch = worktreeBranch((await getWorkItem(db, "acme-1"))!);
   const { run } = await beginImplementRun(db, "acme-1", now, checkpoint);
-  // A live placeholder owns the run until the owner worker is up, so no worker's startup
-  // recovery can resume it; the only resume allowed is the survivor's takeover after the kill.
   const placeholder = await registerInstance(db, {
     role: "worker",
     host: "acme",
@@ -335,7 +332,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     linearArtifact(db, objects, artifactId),
   );
 
-  // No worker runs yet, so nothing web acknowledged can be finished before web is lost.
   const firstWeb = await spawnPaws("web", shared);
   const delegation = await post(firstWeb, linearDelegation("acme-linear-1", Date.now()));
   const ci = await post(firstWeb, ciUpdate("acme-github-1"));
@@ -361,10 +357,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
     timeoutMs: 60_000,
   });
-  // Retros need a workspace row, which retires the env GitHub App the CI read uses, so the
-  // digest is written once CI history is done and before the run's worker is lost.
   const writtenDigest = await withSharedObjects(s3.env, (objects) => retroDigest(db, objects));
-  // The survivor runs the takeover's resume; with no runner enrolled it ends in a transient retry.
   const resumes = () =>
     jobsOf(db, JOB_KIND.resume).then((jobs) =>
       jobs.filter((job) => {

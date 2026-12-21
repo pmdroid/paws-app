@@ -1,9 +1,8 @@
-/** One in-memory sliding-window counter. Keys are client IPs or link ids, never URLs. */
+// Security: One in-memory sliding-window counter. Keys are client IPs or link ids, never URLs.
 export type RateLimitRule = { name: string; limit: number; windowMs: number };
 
 export type RateLimitDecision = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
-/** Bounds memory when many distinct keys arrive; the oldest keys are dropped first. */
 const MAX_KEYS = 10_000;
 
 export function createRateLimiter(rule: RateLimitRule, now: () => number = Date.now) {
@@ -28,18 +27,15 @@ export function createRateLimiter(rule: RateLimitRule, now: () => number = Date.
   }
   return {
     rule,
-    /** Answers whether one more event fits, without counting it. */
     check(key: string): RateLimitDecision {
       return blocked(key, now());
     },
-    /** Counts one event when it fits. */
     take(key: string): RateLimitDecision {
       const at = now();
       const decision = blocked(key, at);
       if (decision.allowed) record(key, at);
       return decision;
     },
-    /** Counts one event that already happened, such as a failed callback. */
     record(key: string): void {
       record(key, now());
     },
@@ -48,7 +44,6 @@ export function createRateLimiter(rule: RateLimitRule, now: () => number = Date.
 
 export type RateLimiter = ReturnType<typeof createRateLimiter>;
 
-/** PAS-673 limits for the onboarding link and the Linear sign-in callback. */
 export const ONBOARDING_RATE_LIMITS = {
   startsPerIp: { name: "onboarding.start.ip", limit: 10, windowMs: 60_000 },
   startsPerLink: { name: "onboarding.start.link", limit: 20, windowMs: 24 * 60 * 60_000 },

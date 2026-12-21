@@ -1,6 +1,5 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** Mirrors the tables `createCommandStore` makes in the runner's `commands.db`. */
 export const commandReceipt = sqliteTable("command_receipt", {
   id: text("id").primaryKey(),
   expiresAt: integer("expires_at").notNull(),

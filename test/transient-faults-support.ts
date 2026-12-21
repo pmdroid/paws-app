@@ -1,4 +1,3 @@
-// Shared helpers for the loop end-to-end tests.
 import { generateKeyPairSync } from "node:crypto";
 
 import { writeFileSync } from "node:fs";
@@ -184,12 +183,9 @@ export async function runWithFault(fault: {
   signedIn?: boolean;
   tracker?: boolean;
   clock?: FakeClock;
-  /** Stops driving the loop once the fake clock has moved this far. */
   untilMs?: number;
-  /** Applies Stop once the fake clock has moved this far. */
   stopAtMs?: number;
   loseJobLease?: boolean;
-  /** Fails the session helper that classifies the task, before any agent turn. */
   atClassify?: boolean;
   pullRefusal?: string;
 }): Promise<{

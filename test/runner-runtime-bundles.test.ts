@@ -130,7 +130,6 @@ async function fixture(faults: Fault[] = []) {
   const posted: RunnerResult[] = [];
   let attempts = 0;
   let crashed = false;
-  // Checkpoint chunks wait on this while a test holds it, standing in for a slow Paws.
   let hold: Promise<void> | undefined;
   let cleanedUp = false;
   const stopping = Promise.withResolvers<void>();
@@ -430,7 +429,6 @@ test.skipIf(!linuxUser)(
       const [push, event] = f.log;
       expect(push).toBe("checkpoint push");
       const first = Number(/^checkpoint (\d+) event$/.exec(event!)![1]);
-      // The second checkpoint's push waits while the first upload is held.
       let ticks = 0;
       await f.until(() => ++ticks >= 10);
       expect(f.log).toEqual(["checkpoint push", `checkpoint ${first} event`]);
@@ -446,7 +444,6 @@ test.skipIf(!linuxUser)(
       expect(second).toBeGreaterThan(first);
       expect(f.log.slice(6, 8)).toEqual(["checkpoint push", `checkpoint ${second} event`]);
       expect(f.checkpointRef()).toBe(f.laterSha);
-      // Paws refused the later checkpoint's finish: the earlier receipt stays the ready one.
       await f.until(() => f.log.includes(`checkpoint ${second} chunk 1048576`));
       const rows = await f.receipts();
       const ready = rows.filter((row) => row.status === "ready");
@@ -473,9 +470,7 @@ test.skipIf(!linuxUser).each(["cancel", "checkpoint"] as const)(
       await f.until(() => f.log.length >= 2);
       expect(f.checkpointRef()).toBe(f.candidateSha);
       f.stop(stop);
-      // The upload is still held, yet the stop goes through: a cancel ends the run.
       await f.until(stop === "cancel" ? f.idle : f.acknowledged);
-      // The chunk already in flight lands; nothing after it is sent.
       release();
       await f.until(() => f.log.some((entry) => entry.endsWith(" chunk 0")));
       let ticks = 0;
@@ -501,7 +496,6 @@ test.skipIf(!linuxUser)(
       let ticks = 0;
       await f.until(() => ++ticks >= 10);
       expect(f.log).toHaveLength(2);
-      // The first upload never settles, yet the waiting push goes out once a stop is asked.
       f.stop("checkpoint");
       await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
       expect(f.log.at(-2)).toBe("checkpoint push");

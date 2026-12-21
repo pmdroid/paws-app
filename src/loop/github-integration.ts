@@ -36,15 +36,10 @@ export const TASK_ACCESS_TTL_MS = 5 * 60_000;
 
 export type GitHubInstallationPhase = "initial" | "publication";
 
-/**
- * A refusal that says why. The reason ends the Linear session in place of the default
- * "Cancelled from Linear." response.
- */
 export type GitHubDenial = { denied: true; reason: string };
 
 type Denied = { denied: true; reason: string | null };
 
-/** The team has no repository Paws may use: no mapping and none in the catalog. */
 export function noRepositoryDenial(team: string, administrators: readonly string[]): GitHubDenial {
   return {
     denied: true,
@@ -52,12 +47,10 @@ export function noRepositoryDenial(team: string, administrators: readonly string
   };
 }
 
-/** The team has repository mappings, and the item's repository is not one of them. */
 export function unmappedRepositoryDenial(repository: string, team: string): GitHubDenial {
   return { denied: true, reason: `${repository} isn't mapped to ${team} in Paws.` };
 }
 
-/** The delegator is not in the issue's team in Paws. */
 export function notTeamMemberDenial(team: string): GitHubDenial {
   return { denied: true, reason: `You're not a member of ${team} in Paws.` };
 }
@@ -69,15 +62,12 @@ function people(names: readonly string[]): string {
   return `${unique.slice(0, -1).join(", ")} or ${unique.at(-1)}`;
 }
 
-/** What the host knows about the workspace GitHub App installation for an item. */
 export type GitHubIntegration = {
   check(item: WorkItemRecord, signal: AbortSignal): Promise<boolean>;
-  /** False, or a `GitHubDenial` with its reason, cancels the item. */
   authorize?(item: WorkItemRecord, signal: AbortSignal): Promise<boolean | GitHubDenial>;
   administrators(q: Q, item: WorkItemRecord): Steps<readonly string[]>;
   recoveryUrl: string;
   identity(q: Q, item: WorkItemRecord): Steps<string>;
-  /** False, or a `GitHubDenial` with its reason, cancels the item without a read. */
   current?(q: Q, item: WorkItemRecord): Steps<boolean | GitHubDenial>;
   unavailableRetryMs?: readonly number[];
 };
@@ -110,9 +100,7 @@ type Stamp = {
   authority: string;
 };
 
-/**
- * Holds an item until the workspace GitHub App installation covers its repository.
- *
+/* Invariant: Holds an item until the workspace GitHub App installation covers its repository.
  * `ensure` returns true when the installation covers the repository with the needed access and
  * the delegating member is still permitted. Otherwise it posts one `github-auth` waiting question
  * and returns false; `recover` resumes the item when the installation returns. An item whose
@@ -507,7 +495,6 @@ export class GitHubInstallationCheck {
     return ready ? "ready" : "installation";
   }
 
-  /** Cancels the item once. A reason replaces the default "Cancelled from Linear." response. */
   private async deny(itemId: string, reason: string | null): Promise<void> {
     const notifications = { ready: false };
     await this.store.transaction((q) => this.denySteps(q, itemId, reason, notifications));

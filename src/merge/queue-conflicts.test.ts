@@ -45,7 +45,6 @@ async function sweeps(h: MergeHarnessPg) {
   return (await listJobs(h.db)).filter((job) => job.queue === JOB_KIND.queueConflicts);
 }
 
-/** Three tasks in the acme/app queue; the third changes the file main is about to change. */
 async function threeQueued(h: MergeHarnessPg): Promise<void> {
   await h.addItem("ENG-1");
   await h.addItem("ENG-2");
@@ -77,7 +76,6 @@ describe("queued pull requests that conflict with main", () => {
     const front: Promise<MergeStep> = h.pass("ENG-1");
     await until(() => h.state.squashing);
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
-    // The front's own CI wait reads its pull request; the sweep does not.
     const frontReads = h.state.pullReads.get(1);
 
     const main = await h.moveMain("ok.txt", "main moved\n");
@@ -118,7 +116,6 @@ describe("queued pull requests that conflict with main", () => {
     expect(await h.sweep(main)).toEqual([]);
     expect((await restarts(h)).map((payload) => payload.itemId)).toEqual(["ENG-3"]);
 
-    // Back in the queue on the same head: main moves again and it still conflicts.
     await h.requeue("ENG-3");
     await returnToMergeQueue(h.db, "ENG-3");
     const again = await h.moveMain("README.md", "main again\n");
@@ -168,7 +165,6 @@ describe("queued pull requests that conflict with main", () => {
     });
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4"]);
 
-    // The kept place is spent: a later return to the agent leaves the queue as before.
     await seed(h.db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "ENG-3")),
     );

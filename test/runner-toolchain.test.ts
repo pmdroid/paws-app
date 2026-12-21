@@ -218,7 +218,9 @@ for (const [
             mode: 0o755,
           },
         );
-        // Keep the original base: the retry must carry main's declaration into that checkout.
+        /* Invariant: Keep the original base: the retry must carry main's declaration into that
+         * checkout.
+         */
         question = "";
         const retryOutput = join(root, "retry-output");
         mkdirSync(retryOutput);

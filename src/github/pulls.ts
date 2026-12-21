@@ -28,7 +28,6 @@ import {
 export async function pushBranch(
   input: {
     worktree: string;
-    /** The ref that names the candidate in `worktree`; `HEAD` when unset. */
     ref?: string;
     candidate?: string;
     expected: string | null;
@@ -402,7 +401,7 @@ function pullFrom(body: unknown, fallbackBody: string): OpenedPull {
   };
 }
 
-/** Push `paws/<issue>` and open the PR only after Closeout has accepted. */
+// Invariant: Push `paws/<issue>` and open the PR only after Closeout has accepted.
 export async function publishAccepted(
   input: {
     accepted: boolean;

@@ -1,6 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Agents with a Claude catalog that offers a 1M context entry.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-agent-models-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

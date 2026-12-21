@@ -25,7 +25,6 @@ const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
 const RUNNER_API = new URL("https://runners.example.com:8788/api/runner/heartbeat");
 
-/** A Node-style system error as Bun's `node:https` reports it, carrying the token in its text. */
 function systemError(code: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(`${code} while sending token=${TOKEN}`), { code, ...extra });
 }
@@ -207,7 +206,6 @@ describe("runner failure causes", () => {
       expect(line).not.toContain(TOKEN);
       expect(line).not.toContain(TOKEN.slice(0, 16));
     }
-    // A token that looks like a plain sentence is still caught by the secret check.
     const lettersOnly = "Abcdefghijklmnopqrstuvwxyz";
     expect(describeRunnerFailure(new Error(lettersOnly), [lettersOnly])).toBe("Error.");
   });

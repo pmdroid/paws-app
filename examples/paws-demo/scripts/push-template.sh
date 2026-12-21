@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Push this directory to the paws-demo GitHub repo.
-# Linear issues are reset by scripts/demo-reset.ts in the Paws checkout.
 set -euo pipefail
 
 if [[ "${1:-}" != "--yes" ]]; then

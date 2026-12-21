@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 
-/** Creates and upgrades executions.db in place. Runners keep live state, so this never rewrites a table. */
+/* Why: Creates and upgrades executions.db in place. Runners keep live state, so this never
+ * rewrites a table.
+ */
 export function ddl(db: Database): void {
   db.run(
     "CREATE TABLE IF NOT EXISTS execution (id TEXT PRIMARY KEY, command_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, phase TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, prefix_hash TEXT NOT NULL DEFAULT '', answer_cursor INTEGER NOT NULL DEFAULT 0) STRICT",
@@ -22,7 +24,6 @@ export function ddl(db: Database): void {
   );
   if (!columns.has("transcript_offset"))
     db.run("ALTER TABLE execution ADD COLUMN transcript_offset INTEGER NOT NULL DEFAULT 0");
-  // The agent session upload: bytes Paws holds, and '' until it is sealed or skipped.
   if (!columns.has("session_offset"))
     db.run("ALTER TABLE execution ADD COLUMN session_offset INTEGER NOT NULL DEFAULT 0");
   if (!columns.has("session_state"))

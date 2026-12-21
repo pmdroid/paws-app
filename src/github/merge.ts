@@ -33,12 +33,7 @@ import {
 } from "./types";
 
 export type SerialMergeInput = {
-  /** The repository the lane's git commands run in: the item worktree or the bare mirror. */
   worktree: string;
-  /**
-   * The ref that names S in `worktree`; `HEAD` when unset. A runner-backed item has no worktree,
-   * so its S is its candidate ref in the bare mirror.
-   */
   ref?: string;
   storedCandidate?: boolean;
   expectedHead?: string;
@@ -54,14 +49,15 @@ export type SerialMergeInput = {
   privateKeyPem: string;
   client: GitHubClient;
   ownComment?: OwnComment;
-  /** When set, push and merge each ask this provider. Otherwise the App mint path is used. */
+  /* Invariant: When set, push and merge each ask this provider. Otherwise the App mint path is
+   * used.
+   */
   tokenProvider?: GitHubTokenProvider;
   remoteUrl?: string;
   now?: () => Date;
   gitExec?: GitExec;
-  /** Observability for the host. Do not log the token. */
+  // Security: Observability for the host. Do not log the token.
   onCredential?: (purpose: "push" | "merge", token: string) => void;
-  /** Runs after preparation, immediately before the squash PUT can reach GitHub. */
   beforeMergeCall?: (head: string) => Promise<void>;
   beforeSquash?: () => Promise<boolean>;
   commitTitle?: string;
@@ -69,31 +65,17 @@ export type SerialMergeInput = {
   commitEnv?: Record<string, string>;
   sleep?: (ms: number) => Promise<void>;
   isCancelled?: () => Promise<boolean>;
-  /**
-   * `[merge] main_moved = "overlap"`: compare main's new commits with the pull request's files,
-   * grouped by these package roots, when S is behind main.
-   */
   overlap?: { packages: readonly string[]; anyFiles?: boolean; fromGitHub?: boolean };
 };
 
-/** What the merge lane reads about the branch head S under the repository lock. */
 export type PullFacts = {
   branch: string;
-  /** S: the branch head Paws holds, which is the head the pull request should carry. */
   head: string;
-  /** Main as just fetched. */
   base: string;
   containsMain: boolean;
-  /**
-   * Only with `overlap`, for S behind main: main's new commits touch none of S's files or package
-   * roots, and GitHub does not require branches to be up to date. S may merge without a rebase.
-   */
   apart?: boolean;
-  /** With `overlap`: the files or package roots main's new commits share with S. */
   shared?: string[];
-  /** With `overlap`: GitHub requires branches to be up to date, so S is rebased anyway. */
   upToDateRule?: boolean;
-  /** CI and review threads for S, and whether the pull request still carries S. */
   readiness: Readiness;
   review: PullReview;
 };
@@ -102,16 +84,11 @@ export type PullFactsRead =
   | ({ kind: "facts" } & PullFacts)
   | { kind: "stopped"; result: SerialMergeResult };
 
-/**
- * Fetch main and read the facts `mergeable(S)` needs. Changes nothing: no rebase, no push, no
- * merge. CI that is still pending is read once and not waited for.
- */
 export async function readPullFacts(input: SerialMergeInput): Promise<PullFactsRead> {
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { kind: "stopped", result: branch };
   const gitExec = input.gitExec ?? defaultGitExec();
   const ref = input.ref ?? "HEAD";
-  // A bare mirror has no work tree to be dirty.
   const status = input.ref ? "" : await git(input.worktree, ["status", "--porcelain"], gitExec);
   if (status !== "")
     return {
@@ -171,10 +148,6 @@ async function mirrorHeads(
   return { base, head, containsMain };
 }
 
-/**
- * Whether S, behind main, may merge without a rebase under `overlap`. A shared file or package
- * root, GitHub's up-to-date rule, or a rule Paws cannot read all mean it may not.
- */
 async function readOverlap(
   input: SerialMergeInput,
   token: string,
@@ -212,10 +185,6 @@ export type RebaseResult =
   | { rebased: true; branch: string; base: string; head: string }
   | { rebased: false; result: SerialMergeResult };
 
-/**
- * Rebase the branch onto the fetched main and push it. The new head needs Closeout again, or
- * under `ci` and `overlap` carries the acceptance of the head it was rebased from.
- */
 export async function rebaseOntoMain(input: SerialMergeInput): Promise<RebaseResult> {
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
@@ -344,12 +313,6 @@ type GraphqlAnswer = {
 
 const UPDATE_BRANCH_READS = 10;
 
-/**
- * `[merge] main_moved = "ci"` without local mirrors: GitHub rebases the pull request onto
- * main through `updatePullRequestBranch`, guarded by the head the lane read. The head GitHub made is
- * adopted only when its patch-id matches the accepted head's. A conflict is the lane's conflict; any
- * other refusal leaves the branch where it was and is returned as `refused`.
- */
 export async function updateBranchOnGitHub(
   input: SerialMergeInput,
   heads: { head: string; base: string },
@@ -455,13 +418,8 @@ async function patchId(
   return stdout.trim().split(" ")[0] ?? "";
 }
 
-/**
- * Squash-merge the pull request only if main is still the `base` the facts were read against, CI and
- * review threads for `head` are still ready, and GitHub still carries `head`. GitHub's expected-head guard covers the pull request head only, so
- * main is fetched again first: a newer main is reported as `sha_moved` and the lane reads again.
- * GitHub refusing a moved head with 409 is `sha_moved` too. Neither is retried here. A pull request
- * GitHub reports as conflicting is not sent, and GitHub refusing it for a conflict is `conflict`. A
- * refusal because the base branch was modified is sent again after 30 s, up to three times.
+/* Why: GitHub guards only the head SHA. Recheck main before merging or the approval could apply
+ * to a different base.
  */
 export async function squashPull(
   input: SerialMergeInput,
@@ -491,8 +449,10 @@ export async function squashPull(
         head: expectedHead,
         message: "main moved before merge",
       };
-    // CI or review threads can change while main is fetched, and GitHub's expected-head guard only
-    // refuses a moved head. Read them once more for S; anything but ready stops the squash.
+    /* Invariant: CI or review threads can change while main is fetched, and GitHub's
+     * expected-head guard only refuses a moved head. Read them once more for S; anything but
+     * ready stops the squash.
+     */
     const recheck = await waitForMergeReadiness({
       ...input,
       head: expectedHead,
@@ -508,7 +468,7 @@ export async function squashPull(
         message: recheck.message,
         readiness: recheck,
       };
-    // A stop or withdrawn publication during the reads must still win.
+    // Invariant: A stop or withdrawn publication during the reads must still win.
     return (await input.isCancelled?.()) ? cancelled(branch) : null;
   };
   const stopped = await ready();
@@ -544,8 +504,10 @@ export async function squashPull(
     throw sent;
   }
   const merged = failed ? null : sent;
-  // A server error or an unreadable success response can arrive after GitHub committed the merge.
-  // Keep the caller's durable marker until a pull request read establishes the outcome.
+  /* Invariant: A server error or an unreadable success response can arrive after GitHub committed
+   * the merge. Keep the caller's durable marker until a pull request read establishes the
+   * outcome.
+   */
   if (
     merged === null ||
     merged.status >= 500 ||
@@ -571,8 +533,10 @@ export async function squashPull(
     const reason = denialReason(merged.body);
     if (merged.status === 405 && /merge conflict/i.test(reason ?? ""))
       return conflict(`GitHub refused the merge: ${reason}`);
-    // A required check can fail after the readiness read and before GitHub's merge call. Re-read
-    // it so the lane takes the CI-failed path instead of asking a person to retry the merge.
+    /* Why: A required check can fail after the readiness read and before GitHub's merge call.
+     * Re-read it so the lane takes the CI-failed path instead of asking a person to retry the
+     * merge.
+     */
     if (merged.status === 405 && REQUIRED_CHECK_FAILING.test(reason ?? "")) {
       const recheck = await waitForMergeReadiness({
         ...input,
@@ -711,10 +675,6 @@ function cancelled(branch: string): SerialMergeResult {
   return { merged: false, outcome: "blocked", branch, message: "merge cancelled" };
 }
 
-/**
- * A bare mirror has no work tree to rebase in. The rebase runs in a detached checkout of `ref`
- * under the Git temp directory, never under the worktrees, and `ref` moves to the pushed head.
- */
 async function rebaseInCheckout(
   input: SerialMergeInput,
   ref: string,
@@ -845,7 +805,6 @@ async function pushRebased(
         expected: input.expectedHead ?? before,
       });
     } catch (error) {
-      // The push waits out the outage: keep the head the lane started from, not one GitHub lacks.
       if (pushOutageCause(error) || error instanceof BranchMovedError)
         await git(input.worktree, ["reset", "--hard", before], gitExec);
       if (error instanceof BranchMovedError)
@@ -868,7 +827,6 @@ async function pushRebased(
     const head = await git(input.worktree, ["rev-parse", "HEAD"], gitExec);
     return { ok: true, base, head };
   } catch (error) {
-    // A push outage holds the push for the lane to retry; it is not a rejection of this head.
     if (isTransient(error) || pushOutageCause(error)) throw error;
     const message = redact(minted, error instanceof Error ? error.message : String(error));
     journalCaught(message, "merge.pushRebased", input.issue);
@@ -882,7 +840,6 @@ export type FetchUpstreamMainInput = Pick<
 > &
   Partial<Pick<SerialMergeInput, "appId" | "installationId" | "privateKeyPem">>;
 
-/** Fetch main into {@link UPSTREAM_MAIN_REF}, as a merge pass does before it rebases. Returns its sha. */
 export async function fetchUpstreamMain(input: FetchUpstreamMainInput): Promise<string> {
   const gitExec = input.gitExec ?? defaultGitExec();
   const token = await operationToken(input, "push");
@@ -991,7 +948,9 @@ async function squash(
     try {
       response = await input.client.request(request);
     } catch (error) {
-      // Cancellation belongs to the owner. It must retain the marker and propagate normally.
+      /* Invariant: Cancellation belongs to the owner. It must retain the marker and propagate
+       * normally.
+       */
       if (
         (await input.isCancelled?.()) ||
         (error instanceof Error && error.name === "AbortError") ||
@@ -999,7 +958,6 @@ async function squash(
       )
         throw error;
       if (!(error instanceof GitHubHttpError) || error.status < 500) {
-        // Only the PUT was attempted here. Preparation and request construction errors propagate.
         journalCaught(error, "merge.squash.request", input.issue);
         return null;
       }

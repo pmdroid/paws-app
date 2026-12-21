@@ -103,7 +103,6 @@ function* applyResumeSteps(
   })).inserted;
 }
 
-/** Already resumed once: ask in Linear. Any answer starts the task again through the answer resume. */
 function* applyAskRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
   if (item.sessionKey === null) {
     yield* failWorkItemSteps(
@@ -155,11 +154,6 @@ function* applyReverifySteps(
   })).inserted;
 }
 
-/**
- * The item stays in `merge_queue` with its place, and its merge job picks it up again. A job the
- * shutdown ended is queued again from its last payload. After a merge call that may have reached
- * GitHub, the job runs now and asks GitHub first: merged records the merge, anything else re-verifies.
- */
 function* applyKeepPlaceSteps(
   q: Q,
   item: WorkItemRecord,

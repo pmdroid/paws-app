@@ -22,7 +22,6 @@ type RevocationChange = {
   now: number;
 };
 
-/** Persist the access cut-off and stop its work in the same write transaction. */
 export function* changeWorkspaceRevocationSteps(
   q: Q,
   input: RevocationChange,
@@ -34,7 +33,9 @@ export function* changeWorkspaceRevocationSteps(
   if (!member) throw new Error("Choose a workspace member.");
   if (input.revoked && input.actorId === input.userId)
     throw new Error("You cannot revoke your own access.");
-  // The usable admin actor remains; refusing self-revocation also protects the last admin.
+  /* Invariant: The usable admin actor remains; refusing self-revocation also protects the last
+   * admin.
+   */
   if ((member.revokedAt !== null) === input.revoked) return [];
   yield* recordWorkspaceRevocationSteps(q, input);
   const stopped: string[] = [];
@@ -55,7 +56,6 @@ export function* changeWorkspaceRevocationSteps(
         self,
         notifications,
       );
-      // A merge call in flight queues the Stop durably; it applies once GitHub answers.
       if (result.deferred) continue;
       if (!result.applied)
         throw new Error("Work changed before access could be revoked. Try again.");

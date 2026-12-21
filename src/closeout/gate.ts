@@ -5,7 +5,6 @@ export type CloseoutDecision = "accepted" | "rejected" | "blocked" | "invalid";
 
 export type CloseoutRunInput = {
   taskId: string;
-  /** The Linear identifier the summary names, such as `PAS-367`. */
   taskLabel?: string;
   worktree: string;
   mirror?: CloseoutMirror;
@@ -22,27 +21,16 @@ export type CloseoutVerdict = {
   result?: GateResult;
 };
 
-/**
- * Runs native Closeout in the worktree.
- * Command items and the Codex review item stay on this gate seam.
- */
 export interface CloseoutGate {
   run(input: CloseoutRunInput): Promise<CloseoutVerdict>;
-  /**
-   * Decides the head from the evidence already recorded for it, without
-   * running commands or the review. Completes an evaluation that waited
-   * on a pending-human check.
-   */
   decide(input: CloseoutRunInput): Promise<CloseoutVerdict>;
 }
 
-/** The gate inputs that stay the same for every candidate the gate evaluates. */
 export type CloseoutGateOptions = Omit<
   GateInput,
   "worktree" | "mirror" | "taskId" | "taskLabel" | "base" | "head"
 >;
 
-/** Real gate. `run` evaluates once; a rejection is the host's to restart. */
 export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
   const evaluate =
     (gate: (input: GateInput) => Promise<GateResult>) =>

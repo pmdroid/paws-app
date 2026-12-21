@@ -3,7 +3,6 @@ import { readCsrfToken } from "./csrf";
 import { linkAskPending, setLinkAskDraft, setLinkAskStatus } from "./link-ask";
 import { openReviewDraw, sendReviewChanges, type ReviewShot } from "./review-draw";
 
-/** The screenshots on the Visual review card a person can draw on. */
 function cardShots(card: Element): ReviewShot[] {
   return [...card.querySelectorAll<HTMLElement>("[data-review-shot]")].map((frame) => ({
     id: frame.dataset["evidenceId"] ?? "",
@@ -12,10 +11,6 @@ function cardShots(card: Element): ReviewShot[] {
   }));
 }
 
-/**
- * Approve posts the link ask decision; Request changes sends the note with
- * each marked screenshot. Returns whether the event was the card's form.
- */
 export function submitVisualReviewAsk(event: SubmitEvent, reload: () => Promise<void>): boolean {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset["visualReviewAsk"] === undefined)
@@ -66,11 +61,6 @@ export function submitVisualReviewAsk(event: SubmitEvent, reload: () => Promise<
   return true;
 }
 
-/**
- * A click on a screenshot of the card opens the drawing dialog on it, when
- * the screenshots come from this origin so the marks can be drawn into them.
- * Stop stops the item through the execution controls. Returns whether it handled the click.
- */
 export function clickVisualReviewAsk(
   event: MouseEvent,
   local: boolean,

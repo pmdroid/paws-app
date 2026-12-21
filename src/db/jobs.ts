@@ -45,13 +45,11 @@ export type NewJob = {
   runAt?: number;
   maxAttempts?: number;
   recurringEveryMs?: number;
-  /** Clock injection for tests. Defaults to Date.now(). */
   now?: number;
 };
 
 export type Job = {
   id: number;
-  /** Immutable identity of this use of a durable logical job row. */
   activationId: number;
   queue: string;
   jobKey: string | null;
@@ -76,7 +74,6 @@ export type ClaimOptions = {
   workerId?: string;
   leaseMs?: number;
   now?: number;
-  /** When set, only these queues are eligible. An empty list claims nothing. */
   queues?: readonly string[];
   mergeParallel?: number;
   observeFairShare?: (state: FairShare) => void;
@@ -140,7 +137,6 @@ type JobReadySource = Db;
 
 const jobReadyListeners = new Set<(db: JobReadySource) => void>();
 
-/** Fires after a job row is inserted. The job loop wakes its claimer from this. */
 export function onJobReady(listener: (db: JobReadySource) => void): () => void {
   jobReadyListeners.add(listener);
   return () => {
@@ -148,7 +144,6 @@ export function onJobReady(listener: (db: JobReadySource) => void): () => void {
   };
 }
 
-/** Wake the job loop after a wrapper ran a …Steps that inserted a job row. */
 export function emitJobReady(db: JobReadySource): void {
   for (const listener of jobReadyListeners) {
     try {
@@ -159,7 +154,6 @@ export function emitJobReady(db: JobReadySource): void {
   }
 }
 
-/** The synchronous wrapper callers use until they become async. */
 function sqlLiteral(value: string): string {
   if (!/^[A-Za-z0-9._%:-]+$/.test(value)) throw new Error(`unsafe SQL literal: ${value}`);
   return `'${value}'`;
@@ -173,14 +167,6 @@ function executionSql(alias: string): string {
   return `(${alias}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
 }
 
-/**
- * Shared by the claim and by the health check, over `job AS candidate`.
- *
- * Queued starts and restarts need the scheduler's reservation. A start parked for a runner
- * slot already began, so it is claimed again without a new reservation (PAS-898). Jobs for
- * the same item cannot hold overlapping leases, and no more merge jobs of one merge lane than
- * `mergeParallel` can. Other items run independently.
- */
 function claimWhere(
   q: Q,
   now: number,
@@ -241,7 +227,6 @@ export function* actionableDueSteps(q: Q, now: number) {
   return { count: row?.count ?? 0, oldestRunAt: row?.oldest ?? null };
 }
 
-/** Due work the loop could claim right now. A start without a reservation is not included. */
 export async function actionableDue(
   store: Db,
   now: number,
@@ -280,19 +265,16 @@ export function* enqueueJobSteps(q: Q, input: NewJob) {
   return id;
 }
 
-/** Insert in the same transaction as the state change that needs the work. */
 export async function enqueueJob(store: Db, job: NewJob): Promise<number> {
   const id = await store.transaction((q) => enqueueJobSteps(q, job));
   emitJobReady(store);
   return id;
 }
 
-/**
- * Return the open row for this key when one exists. A finished key cannot be
- * inserted again while its row is kept (`job_key` is unique; a done or cancelled
- * one-off job is pruned a week after it finishes), so the existing id is returned
- * and the caller keeps the original row. `inserted` says whether this call added
- * the row.
+/* Why: Return the open row for this key when one exists. A finished key cannot be inserted again
+ * while its row is kept (`job_key` is unique; a done or cancelled one-off job is pruned a week
+ * after it finishes), so the existing id is returned and the caller keeps the original row.
+ * `inserted` says whether this call added the row.
  */
 export function* enqueueJobOnceSteps(q: Q, job: NewJob) {
   if (job.jobKey === undefined) return { id: yield* enqueueJobSteps(q, job), inserted: true };
@@ -326,11 +308,6 @@ export async function shortenRecurringJob(store: Db, id: number, interval: numbe
   });
 }
 
-/**
- * Explicitly arm a recurring logical operation. Active rows retain their payload and lease;
- * terminal rows receive fresh work and version fencing. Ordinary lifetime dedupe stays separate.
- * `armed` says whether this call made a row pending.
- */
 export function* reenqueueJobSteps(
   q: Q,
   input: NewJob & { jobKey: string },
@@ -386,8 +363,7 @@ export async function reenqueueJob(
   return { id, pending };
 }
 
-/**
- * Keep one keyed command: an open or finished row absorbs a replay, while a row its handler
+/* Why: Keep one keyed command: an open or finished row absorbs a replay, while a row its handler
  * cancelled as refused, or one that died, is armed again so a later request is checked afresh.
  */
 export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: string }) {
@@ -400,7 +376,6 @@ export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: strin
   if (armed) emitJobReady(store);
 }
 
-/** Make a dead job claimable again. A row another worker has re-armed or claimed is left alone. */
 export function* rearmDeadJobSteps(q: Q, id: number, now = Date.now()) {
   const { job } = q.t;
   const rows = yield* q.all(
@@ -516,15 +491,6 @@ export function* nextClaimableRunAtSteps(
   return row?.runAt ?? null;
 }
 
-/**
- * Earliest `run_at` among rows a claim could take, or null when none exist.
- * This does not claim. The job loop sleeps until this time.
- */
-
-/**
- * One `UPDATE … RETURNING`. Lower priority numbers run first, then earlier run_at.
- * A running row whose lease has expired is reclaimable.
- */
 function claimJobQuery(q: Q, options: ClaimOptions) {
   const { job } = q.t;
   const now = options.now ?? Date.now();
@@ -631,7 +597,6 @@ export function* completeJobSteps(q: Q, job: Job, now = Date.now()) {
   return true;
 }
 
-/** Succeeds only for the worker that holds the lease. A recurring row arms its next fire. */
 export async function completeJob(store: Db, job: Job, now = Date.now()): Promise<boolean> {
   return store.run((q) => completeJobSteps(q, job, now));
 }
@@ -736,8 +701,6 @@ export function* hasLiveJobSteps(q: Q, itemId: string, now: number, exceptJobId?
   );
   return row !== undefined;
 }
-
-/** Whether a claimed job with an unexpired lease, other than `exceptJobId`, is working on the item. */
 
 export function* pendingItemJobSteps(q: Q, queue: string, itemId: string) {
   const { job } = q.t;
@@ -968,17 +931,10 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
   return rows.length;
 }
 
-/**
- * Cancel open jobs for an item, the global merge lane, or the union of both scopes.
- * `itemId` alone cancels only that item; `mergeLane: true` includes every item's merge work.
- * Cancelling a job does not resolve a remote merge outcome or clear its durable marker.
- * `core.command` rows are left for the drain that is applying the command.
- */
 export async function cancelOpenJobs(store: Db, input: CancelOpenJobsInput): Promise<number> {
   return store.run((q) => cancelOpenJobsSteps(q, input));
 }
 
-/** Item jobs journal every outcome. Any job that goes dead journals, so none dies unseen. */
 function journalOutcome(job: Job): void {
   if (
     job.status !== "dead" &&
@@ -1040,7 +996,6 @@ export function* jobVersionCurrentSteps(q: Q, job: Pick<Job, "id" | "activationI
   return row !== undefined && (row.expected === null || row.expected === row.current);
 }
 
-/** The item's version when this job was created, checked before starting side effects. */
 export async function jobVersionCurrent(
   store: Db,
   job: Pick<Job, "id" | "activationId">,
@@ -1268,7 +1223,9 @@ export function* cancelMemberVmJobsSteps(q: Q, input: MemberVmJobCancel) {
   );
 }
 
-/** Cancel the item's start and resume jobs other than `exceptJobId`, because its work was accepted. */
+/* Why: Cancel the item's start and resume jobs other than `exceptJobId`, because its work was
+ * accepted.
+ */
 export function* cancelAcceptedWorkJobsSteps(
   q: Q,
   itemId: string,
@@ -1297,7 +1254,6 @@ export function* cancelAcceptedWorkJobsSteps(
   );
 }
 
-/** The summary on the item's newest merge job. */
 export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
@@ -1322,7 +1278,6 @@ export function* runningJobIdSteps(q: Q, queue: string, jobKey: string) {
   return row?.id ?? null;
 }
 
-/** Pending and running merge jobs, each with its payload as JSON text. */
 export function* openMergeJobsSteps(q: Q) {
   const { job } = q.t;
   return yield* q.all(

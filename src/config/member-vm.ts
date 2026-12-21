@@ -8,12 +8,11 @@ export type MemberVmSize = {
   memoryGb?: number;
   diskGb?: number;
   image?: string;
-  /** The exe.dev pool Create VM places runner VMs in, unless the member picks another. */
   pool?: string;
 };
 
 export type VmSizes = {
-  /** Read only so that an old saved value still loads; it is dropped from storage at startup. */
+  // Why: Read only so that an old saved value still loads; it is dropped from storage at startup.
   provider?: MemberVmProviderName;
   offProviders?: MemberVmProviderName[];
 };

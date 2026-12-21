@@ -39,10 +39,6 @@ describe("encrypting runner transcripts stored before encryption", () => {
   let local: RunFileObjects;
   let remote: ReturnType<typeof createFakeRunnerTranscriptObjects>;
 
-  /**
-   * Each run's transcript as PAS-865 found it, chunk rows without a key ID and plaintext objects,
-   * with the job the migration enqueues still pending.
-   */
   beforeEach(async () => {
     ({ db, close } = await tempStore());
     await withoutForeignKeys(db);
@@ -73,7 +69,6 @@ describe("encrypting runner transcripts stored before encryption", () => {
             .insert(q.t.runnerTranscriptChunk)
             .values({ runId, generation: 1, offset, sizeBytes: bytes.length, sha256: sha(bytes) }),
         );
-        // run-c was stored in S3; the others in the local directory.
         await (runId === "run-c" ? remote : local).write(objectName(runId, offset, bytes), bytes);
       }
     }
@@ -160,7 +155,6 @@ describe("encrypting runner transcripts stored before encryption", () => {
   });
 
   test("an interrupted conversion resumes and the transcript reads once it is done", async () => {
-    // The process stops after the third object is sealed, before its key ID is recorded.
     let writes = 0;
     const stopping: RunFileObjects = {
       ...local,
@@ -176,7 +170,6 @@ describe("encrypting runner transcripts stored before encryption", () => {
     ).rejects.toThrow("Paws stopped");
     expect(await unconverted()).toBe(4);
 
-    // A stop requested between chunks also leaves the rest for the next run.
     const abort = new AbortController();
     abort.abort();
     await expect(

@@ -18,24 +18,19 @@ import {
 
 export type RemoteSkillSource = Exclude<SkillSource, { kind: "upload" }>;
 
-/** What to resolve. `version` pins an npm version or dist-tag; omitted, the newest wins. */
 export type SkillRequest =
   | (Extract<SkillSource, { kind: "npm" }> & { version?: string })
   | (Extract<SkillSource, { kind: "git" }> & { path?: string });
 
 export type ResolvedSkill = {
   source: RemoteSkillSource;
-  /** Exact package version or full commit. */
   version: string;
-  /** Files of the skill folder, already re-rooted at the subfolder. */
   files: SkillFiles;
-  /** Name to fall back on when SKILL.md does not declare one. */
   suggestedName: string;
 };
 
 export type SkillPick = (tree: string[]) => readonly string[];
 
-/** Fetches a source once and pins it. Tests use `fakeSkillResolver`. */
 export type SkillResolver = {
   resolve(request: SkillRequest, signal?: AbortSignal, only?: SkillPick): Promise<ResolvedSkill>;
 };
@@ -109,7 +104,6 @@ async function resolveNpm(
   for (const [path, file] of await new Bun.Archive(bytes).files()) {
     size += file.size;
     if (size > context.limit) throw tooLarge(context.limit);
-    // npm packs everything under one top folder, normally `package/`.
     const inner = path.replace(/^[^/]+\//, "");
     if (inner !== path)
       files.set(inner, skillFile(new Uint8Array(await file.arrayBuffer()), modes.get(path) ?? 0));
@@ -280,7 +274,9 @@ async function remoteCommit(
   return found;
 }
 
-/** https, ssh, git, or a local path on this machine. Never a transport helper such as `ext::`. */
+/* Security: https, ssh, git, or a local path on this machine. Never a transport helper such as
+ * `ext::`.
+ */
 export function gitUrl(url: string): boolean {
   if (url.startsWith("-") || /\s/.test(url)) return false;
   if (/^(?:https|ssh|git|file):\/\/[^/]/.test(url)) return true;
@@ -296,7 +292,7 @@ async function git(context: GitContext, cwd: string, args: string[]): Promise<st
     stderr: "pipe",
     timeout: 120_000,
     ...(context.signal ? { signal: context.signal } : {}),
-    // Only what git needs to reach the developer's own credentials; no Paws secrets.
+    // Security: Only what git needs to reach the developer's own credentials; no Paws secrets.
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       ...(process.env.HOME ? { HOME: process.env.HOME } : {}),

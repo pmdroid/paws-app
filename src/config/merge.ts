@@ -9,22 +9,9 @@ export const MAX_CONFLICT_PRONE_AFTER = 20;
 export const DEFAULT_CONFLICT_PRONE_DAYS = 7;
 export const MAX_CONFLICT_PRONE_DAYS = 30;
 
-/**
- * How long collected pull request feedback waits for review apps still checking the head, counted
- * from the head's push.
- */
 export const REVIEW_WAIT_MAX_SECONDS = 900;
 
-/**
- * `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI.
- * Either way, a base branch with a GitHub merge queue merges through it.
- */
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
-/**
- * What happens when main moved before the merge. `ci` (default): rebase, and the new head merges
- * once its CI is green. `overlap`: merge without a rebase when main changed none of the pull
- * request's files or packages. `closeout`: rebase and run Closeout again on the new head.
- */
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
 export type MergeOrder = (typeof MERGE_ORDERS)[number];
 export type MainMoved = (typeof MAIN_MOVED)[number];
@@ -38,7 +25,6 @@ export type MergeSettings = MergePolicy & {
   conflictProneAfter: number;
   conflictProneDays: number;
 };
-/** The `[merge]` tables as written. Missing keys are not rendered. */
 export type StoredMerge = Partial<MergeChoice> & {
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
@@ -96,10 +82,6 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
   };
 }
 
-/**
- * The item's merge-queue lane in its repository: `<project id>:<owner id>`. An item without a
- * project merges in a lane of its own, its id. Labels play no part.
- */
 export function mergeLaneKey(item: {
   id: string;
   project: string | null;
@@ -108,10 +90,6 @@ export function mergeLaneKey(item: {
   return item.project === null ? item.id : `${item.project}:${item.owner ?? ""}`;
 }
 
-/**
- * Anything under `[merge.projects."…"]` and `[[merge.rules]]` loads and is ignored. The flat
- * `[merge]` keys are read in `file.ts`.
- */
 export function parseMergeTables(section: unknown): Pick<PawsConfigFile, "ignoredMergeOverrides"> {
   if (section === undefined) return {};
   const parsed = tomlSchema.safeParse({ merge: section });
@@ -129,7 +107,6 @@ export function parseMergeTables(section: unknown): Pick<PawsConfigFile, "ignore
     : {};
 }
 
-/** The Merging settings body: `{ default }`. */
 export function parseMergePolicy(value: unknown): MergePolicy {
   const result = policySchema.safeParse(value);
   if (!result.success) {
@@ -164,7 +141,6 @@ function defined(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 }
 
-/** Write Merging settings while keeping the other workspace settings. */
 export function writeMergePolicy(
   path: string,
   policy: MergePolicy,

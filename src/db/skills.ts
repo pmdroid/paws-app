@@ -3,28 +3,23 @@ import type { HookEvent } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
-/** Agents that load skills from their home directory. Every one of them supports skills today. */
 export const SKILL_AGENTS = ["claude", "codex", "grok"] as const;
 export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
-/** Where a skill came from. The resolved version lives on the pin, not here. */
 export type SkillSource =
   | { kind: "npm"; package: string; subfolder?: string }
   | { kind: "git"; url: string; ref?: string; subfolder?: string }
   | { kind: "upload"; folder: string };
 
-/** One registered skill, pinned to an exact version and bundle checksum. */
 export type SkillPin = {
   name: string;
   source: SkillSource;
-  /** Package version, full commit, or content checksum for an upload. */
   version: string;
   sha256: string;
   sizeBytes: number;
   agents: SkillAgent[];
   createdAt: number;
   updatedAt: number;
-  /** Set once removed; runners uninstall the skill and the row stays as the tombstone. */
   removedAt: number | null;
 };
 
@@ -54,7 +49,7 @@ function* pinsSteps(q: Q, name?: string) {
   }));
 }
 
-/** Every skill, removed ones included so runners can uninstall them. */
+// Why: Every skill, removed ones included so runners can uninstall them.
 export function* listSkillsSteps(q: Q): Steps<SkillPin[]> {
   return yield* pinsSteps(q);
 }
@@ -99,7 +94,6 @@ export function* saveSkillSteps(q: Q, skill: Omit<SkillPin, "createdAt" | "remov
   );
 }
 
-/** Insert or replace the pin. A re-added skill keeps its first `createdAt` and loses its tombstone. */
 export async function saveSkill(
   store: Db,
   skill: Omit<SkillPin, "createdAt" | "removedAt">,
@@ -157,7 +151,6 @@ export async function markSkillRemoved(store: Db, name: string, now: number): Pr
   await store.run((q) => markSkillRemovedSteps(q, name, now));
 }
 
-/** A skill as a runner last reported it in its heartbeat. */
 export type RunnerSkillStatus = {
   name: string;
   version: string;
@@ -227,7 +220,6 @@ export function* recordRunnerSkillsSteps(
           .where(and(eq(runnerSkill.runnerId, runnerId), eq(runnerSkill.name, name))),
       );
   }
-  // A removed skill's tombstone goes once no live runner still has it.
   yield* q.exec(
     q.orm
       .delete(agentSkill)
@@ -247,7 +239,6 @@ export function* recordRunnerSkillsSteps(
   );
 }
 
-/** Replace what the runner reported last; skills it no longer lists are gone from it. */
 export async function recordRunnerSkills(
   store: Db,
   runnerId: string,

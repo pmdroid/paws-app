@@ -202,7 +202,6 @@ test("two run commands of one run use the same cwd and replace the earlier check
   expect(first.result.run.stopReason).toBe("end_turn");
   expect(first.trace.sessionCwd).toBe(checkout);
   expect(readFileSync(join(checkout, "leftover.txt"), "utf8")).toBe("from the first command");
-  // A folder the agent left read-only is still removed.
   mkdirSync(join(checkout, "locked", "nested"), { recursive: true });
   writeFileSync(join(checkout, "locked", "nested", "file.txt"), "locked");
   chmodSync(join(checkout, "locked", "nested"), 0o500);

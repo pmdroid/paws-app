@@ -43,7 +43,7 @@ describe("status HTTP stub", () => {
 
   test("a check log is the last 64 KB of each stream unless the full log is asked for", async () => {
     const requests: unknown[] = [];
-    // Two-byte characters, so the cut has to land on a character boundary.
+    // Why: Two-byte characters, so the cut has to land on a character boundary.
     const stdout = `${"first line\n"}${"é".repeat(40_000)}`;
     const provider = {
       ...fakeStatusProvider(),

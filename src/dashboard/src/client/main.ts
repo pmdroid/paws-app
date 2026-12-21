@@ -113,7 +113,9 @@ const painted = new Map<string, string | ReactElement>();
 const closeout = emptyCloseoutView();
 const logRequests = new Map<string, symbol>();
 let linkedHash = "";
-/** The path and hash of the link ask card last scrolled to, so a repaint does not scroll again. */
+/* Why: The path and hash of the link ask card last scrolled to, so a repaint does not scroll
+ * again.
+ */
 let linkedCard = "";
 let phase: RenderModel["phase"] = "loading";
 let error: string | null = null;
@@ -298,7 +300,6 @@ function openIssue(route: Route): string | null {
   return route.view === "issues" ? route.id : null;
 }
 
-/** False when the session ended and the reader still has to sign in again. */
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
   workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
@@ -326,7 +327,6 @@ function readerChanged(): void {
   void reload();
 }
 
-/** The open issue's sessions, runs and evidence, which its media and review draw mount from. */
 function pageData(): (RunEvidenceSource & { items: StatusItem[] }) | null {
   const route = currentRoute();
   if (page.issue && openDetail({ route, issue: page.issue }))
@@ -401,7 +401,6 @@ function schedule(): void {
   stopPolling = null;
   const route = currentRoute();
   if (routeResource(route) === null) return;
-  // Stored evidence does not change, and a repaint would interrupt the video.
   if (route.view === "evidence") return;
   const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
   const stopLiveIssue = openIssue(route)
@@ -431,10 +430,6 @@ function schedule(): void {
   };
 }
 
-/**
- * Files a pre-existing finding in Linear, or reads the issue already filed from it. The button
- * shows the issue, or Linear's error beside it.
- */
 async function fileFindingIssue(
   itemId: string,
   reviewId: string,
@@ -725,7 +720,6 @@ function paint(): void {
   if (loadOpenLogs()) paint();
 }
 
-/** Screenshots from this origin can have marks drawn into them. */
 function drawsLocally(): boolean {
   return new URL(currentEngine()).origin === location.origin && source() === "live";
 }
@@ -748,7 +742,6 @@ function appPath(href: string): string | null {
   return matchRoute(path) ? `${path}${url.search}` : null;
 }
 
-/** The link a signed-out reader opened, so sign-in returns there instead of the overview. */
 function signInReturn(): string | null {
   const stored = takeSignInReturn();
   if (stored === null) return null;
@@ -785,7 +778,6 @@ function followLink(event: MouseEvent, target: Element): void {
   void router.navigate(`${path}${new URL(link.href).hash}`);
 }
 
-/** A link ask link (`/dashboard/issues/PAS-633#risk`) scrolls to its card once the card is drawn. */
 function scrollToLinkedCard(): void {
   const key = `${location.pathname}${location.hash}`;
   if (!linkAskAnchor(location.hash) || key === linkedCard) return;
@@ -1044,7 +1036,6 @@ function loadOpenLogs(refreshLive = false): boolean {
     const attempt = Number(row.dataset.attempt ?? "");
     const checkId = row.dataset.check ?? "";
     const check = closeoutChecks(itemId, attempt).find((entry) => entry.id === checkId);
-    // Evidence rows show no output, and a pending check has none yet.
     if (!check || check.kind === "evidence" || check.state === "pending") continue;
     const direct = row.dataset.action === "issue-check-select";
     const live = check.state === "running";
@@ -1122,7 +1113,6 @@ async function loadLog(
   paint();
 }
 
-/** One check's log from the open issue page's item. Null when the reader is signed out. */
 async function fetchLog(
   attempt: number,
   checkId: string,
@@ -1146,7 +1136,6 @@ async function fetchLog(
     : null;
 }
 
-/** Closeout attempts and checks are only in the open issue page's detail, not in the list. */
 function closeoutVerdict(itemId: string) {
   const data = openDetail({ route: currentRoute(), issue: page.issue }) ? page.issue : null;
   return data?.verdicts.find((entry) => entry.itemId === itemId);
@@ -1167,7 +1156,6 @@ function flashLabel(button: HTMLButtonElement | null, label: string): void {
   }, 1500);
 }
 
-/** A copied check link (`#check=<attempt>/<id>`) opens that attempt and row once, then scrolls to it. */
 function openLinkedCheck(): boolean {
   const hash = location.hash;
   if (hash === linkedHash) return false;

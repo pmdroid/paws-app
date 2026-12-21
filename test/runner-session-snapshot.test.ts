@@ -153,7 +153,7 @@ test.skipIf(!linux)(
       writeSession,
       bundle,
     } = await fixture();
-    // Everything around the session that must never leave the runner.
+    // Invariant: Everything around the session that must never leave the runner.
     mkdirSync(join(project, SESSION, "subagents"), { recursive: true });
     writeFileSync(join(home, ".claude", ".credentials.json"), '{"token":"secret"}');
     writeFileSync(join(home, ".claude", "settings.json"), "{}");
@@ -258,7 +258,6 @@ test.skipIf(!linux)(
       randomBytes(256 * 1024).toString("base64"),
     );
     writeFileSync(join(root, "bundle.gz"), "");
-    // A descriptor that refuses writes stands in for a full disk.
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(

@@ -119,8 +119,6 @@ function instance(input: {
       closeoutReport: await session.report({ probes: true }),
     };
   });
-  // Stands in for the runner backend's import: the runner pushed its branch to GitHub, and the
-  // control plane moved the candidate ref and recorded it.
   const runner = async (options: RunAgentOptions): Promise<RunAgentResult> => {
     const result = await clone(options);
     if (options.role !== "implementer" || options.checkpoint === false) return result;
@@ -280,7 +278,6 @@ test.each(["missing", "stale"])(
         await git("--git-dir", mirrorB, "update-ref", ref, main);
       }
 
-      // B has none of A's run files: the run's agent profile and candidate come from the database.
       expect(existsSync(path.join(b.pawsRoot, "runs", item.currentRunId!))).toBe(false);
       const question = (await findOpenQuestion(b.db, "ses_1"))!;
       expect(

@@ -109,7 +109,9 @@ async function readJsonLines(
   }
 }
 
-/** `executable` is the `claude` CLI to run. `/usage` is a local command, so it spends no tokens. */
+/* Why: `executable` is the `claude` CLI to run. `/usage` is a local command, so it spends no
+ * tokens.
+ */
 export function readClaudeRateLimits(
   env: NodeJS.ProcessEnv,
   executable = "claude",
@@ -137,7 +139,6 @@ export function readClaudeRateLimits(
   );
 }
 
-/** `executable` is the `codex` CLI to run. The runner passes its launcher's absolute path. */
 export function readCodexRateLimits(
   env: NodeJS.ProcessEnv,
   executable = "codex",

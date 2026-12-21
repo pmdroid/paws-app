@@ -189,7 +189,6 @@ test("unrelated settings writes retain the reason and status reads do not reload
 
 test("policy evidence saved with workspace high-risk globs is no longer valid", async () => {
   const f = await fixture();
-  // Saved before high-risk globs moved from the workspace settings to paws.yaml.
   const settingsKey = JSON.stringify([["acme/repo", ["new/**"]]]);
   await f.reader.remember(f.item.id, "head", { ...f.context, settingsKey });
   expect((await f.reader.read(f.item.id))?.detail).toContain("policy evidence is unavailable");

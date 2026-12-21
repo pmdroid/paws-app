@@ -51,7 +51,6 @@ export function sweepStaleRoots(parent: string, now = Date.now()): void {
         pid = Number.parseInt(recordedPid ?? "", 10);
         recordedNamespace = ns;
       } catch {}
-      // PIDs are comparable only within the same known namespace.
       const stale =
         pid && pid > 0 && namespace && recordedNamespace === namespace
           ? !alive(pid)
@@ -73,7 +72,6 @@ const populateRoot = () => {
 populateRoot();
 process.env.TMPDIR = root;
 process.env.GIT_CONFIG_GLOBAL = gitConfig;
-// Task runners may supply an App bot identity. Disposable test repositories use this fixture.
 for (const role of ["AUTHOR", "COMMITTER"]) {
   process.env[`GIT_${role}_NAME`] = "Paws Test";
   process.env[`GIT_${role}_EMAIL`] = "test@paws.invalid";

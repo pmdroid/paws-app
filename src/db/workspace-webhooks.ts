@@ -18,7 +18,6 @@ export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 export type WebhookSubscription = {
   id: string;
   url: string;
-  /** One Linear project, or null for every issue in the workspace. */
   projectId: string | null;
   events: WebhookEventType[];
   revision: number;
@@ -40,7 +39,6 @@ export type WebhookEnvelope = {
   type: WebhookEventType;
   occurred_at: string;
   workspace_id: string;
-  /** Null when the Linear issue has no project. */
   project_id: string | null;
   data: {
     issue_id: string;
@@ -170,11 +168,6 @@ const pull = (source: { url: string; pullNumber: number }) =>
   pullUrl.test(source.url) &&
   source.url.endsWith(`/${source.pullNumber}`);
 
-/**
- * The workspace a work item belongs to, through its Linear session's organization, and whether
- * that workspace has seen the item's project on the session's team. A subscription bound to a
- * project needs the mapping; a subscription with no project needs only the workspace.
- */
 export function* webhookItemScopeSteps(
   q: Q,
   item: { sessionKey: string; linearIssueId: string; linearProjectId: string | null },
@@ -211,7 +204,6 @@ export function* webhookItemScopeSteps(
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
 }
 
-/** True when a subscription's project choice covers an event from this project. */
 export const webhookCoversProject = (
   subscription: Pick<WebhookSubscription, "projectId">,
   projectId: string | null,
@@ -220,7 +212,7 @@ export const webhookCoversProject = (
 
 export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<void> {
   const item = yield* getWorkItemSteps(q, source.itemId);
-  // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
+  // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
   if (
     !item?.sessionKey ||

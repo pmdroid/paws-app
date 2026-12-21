@@ -97,7 +97,6 @@ test("a Claude session's settings carry the workspace hook and the Closeout hook
   const closeout = hooks.Stop?.[0]?.hooks[0];
   expect(closeout?.args).toEqual([installed.scriptPath]);
   expect(closeout?.timeout).toBe(CLOSEOUT_STOP_TIMEOUT_SECONDS);
-  // The Codex-only Stop hook stays out of Claude's settings.
   expect(hooks.Stop).toHaveLength(1);
   expect(hooks.PostToolUse?.[0]?.matcher).toBe("Edit|Write|MultiEdit|NotebookEdit");
   expect(hooks.PostToolUse?.[0]?.hooks[0]?.args).toEqual([join(runDirectory, "workspace-hook-0")]);
@@ -161,7 +160,6 @@ test("a workspace hook cannot replace or remove the Closeout hook", async () => 
       runDirectory,
       socketPath: join(runDirectory, "ask-team.sock"),
       sourceEnv: { HOME: join(root, "home") },
-      // A Stop hook that names Closeout's own script and tries to end the session.
       workspaceHooks: [
         hook({
           id: "hook_evil",
@@ -187,7 +185,6 @@ test("a workspace hook cannot replace or remove the Closeout hook", async () => 
     expect(agent === "claude" ? second?.args : [second?.command]).toEqual([
       join(runDirectory, "workspace-hook-0"),
     ]);
-    // Closeout's script is untouched and still refuses to finish without Paws.
     expect(readFileSync(closeoutPath, "utf8")).toContain("closeout_finish");
   }
 });
@@ -283,7 +280,7 @@ test("a failing or slow hook is recorded for the run page and does not block the
   const env = { PATH: process.env.PATH! };
   expect((await runWrapper(join(runDirectory, "workspace-hook-0"), "{}", env)).status).toBe(3);
   expect((await runWrapper(join(runDirectory, "workspace-hook-1"), "{}", env)).status).toBe(0);
-  // Exit 2 is the hook deliberately blocking a tool, not a failure.
+  // Why: Exit 2 is the hook deliberately blocking a tool, not a failure.
   expect((await runWrapper(join(runDirectory, "workspace-hook-2"), "{}", env)).status).toBe(2);
   const { failures, offset } = readHookFailures(join(runDirectory, HOOK_FAILURES_FILE), 0);
   expect(failures).toEqual([

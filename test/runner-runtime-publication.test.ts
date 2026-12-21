@@ -291,7 +291,6 @@ async function fixture(
       .at(-1)!
       .tick()
       .catch(() => {});
-  // Bounded by time, not tick count: a slow CI shard needs more ticks for the same steps.
   async function settle(until: () => boolean, ms = 10_000) {
     for (const deadline = Date.now() + ms; Date.now() < deadline && !until();) {
       await tick();

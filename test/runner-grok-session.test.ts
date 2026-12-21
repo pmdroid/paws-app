@@ -31,12 +31,10 @@ afterEach(() => {
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const EXECUTION = "01J00000000000000000000004";
 const RUN = "01J0000000000000000000RUN4";
-/** Grok names a session with a UUIDv7. */
 const SESSION = "01a17b95-40da-7871-aaa6-8c7e99b03e41";
 
 type Entry = { path: string; data: string };
 
-/** A bundle in the shape `writeGrokSessionBundle` writes. */
 function bundleOf(entries: Entry[]): Buffer {
   return gzipSync(
     entries
@@ -74,7 +72,6 @@ async function fixture() {
   const home = signInRunnerAccount(agentHome, "grok");
   const grok = join(home, ".grok");
   const workspace = join(workRoot, RUN);
-  // As Grok 1.0.50 names it: the cwd with every `/` as `%2F`.
   const encoded = workspace.replaceAll("/", "%2F");
   const group = `.grok/sessions/${encoded}`;
   const base = `${group}/${SESSION}`;
@@ -121,7 +118,6 @@ async function fixture() {
       JSON.stringify({
         model: "fixture-model",
         sessionId: SESSION,
-        // A runner's Grok signs in with its cached `grok login` token.
         authMethods: [{ id: "cached_token", name: "Grok login" }],
         loadSession: true,
         loadFile: join(home, base, "updates.jsonl"),
@@ -168,7 +164,6 @@ async function fixture() {
       .split("\n")
       .map((line) => JSON.parse(line) as { path: string; mode: number; data: string });
   }
-  /** Files under the agent's Grok sessions folder, relative to the home. */
   function sessions(): string[] {
     const found: string[] = [];
     const walk = (directory: string, relative: string) => {
@@ -189,7 +184,7 @@ test.skipIf(!linux)(
   async () => {
     const { home, grok, workspace, group, base, output, baseSha, execute, bundle } =
       await fixture();
-    // Everything in the Grok home that must never leave the runner.
+    // Invariant: Everything in the Grok home that must never leave the runner.
     writeFileSync(join(grok, "auth.json"), '{"access_token":"secret"}');
     writeFileSync(join(grok, "config.toml"), 'model = "secret-config"\n');
     writeFileSync(join(grok, "mcp_credentials.json"), '{"token":"secret"}');
@@ -215,7 +210,6 @@ test.skipIf(!linux)(
           write("summary.json", '{"title":"Fixture"}'),
           write("plan.md", "# Plan\n"),
           write("compaction_checkpoints/1.json", '{"checkpoint":1}'),
-          // A credential file inside the session folder is still never bundled.
           write("auth.json", '{"access_token":"secret"}'),
           { type: "end" },
         ],
@@ -350,7 +344,7 @@ test.skipIf(!linux)("a Grok bundle without the session log is refused", async ()
   expect(sessions()).toEqual([]);
 });
 
-// One test per entry, so each restore gets its own time budget.
+// Why: One test per entry, so each restore gets its own time budget.
 for (const [name, extra] of [
   ["auth.json", (_: string, __: string) => ({ path: ".grok/auth.json", data: "stolen" })],
   ["config.toml", () => ({ path: ".grok/config.toml", data: 'model = "other"' })],

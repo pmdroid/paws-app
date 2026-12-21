@@ -126,8 +126,7 @@ export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): 
   return githubRateLimitResetAt((error as { cause?: unknown }).cause, now, depth + 1);
 }
 
-/**
- * A GET whose body is text. A redirect (Actions log downloads go to signed storage URLs) is
+/* Why: A GET whose body is text. A redirect (Actions log downloads go to signed storage URLs) is
  * followed by hand so the token is not sent to the other host.
  */
 async function requestText(

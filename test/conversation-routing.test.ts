@@ -498,7 +498,6 @@ test("start_work in a conversation restarts the item with the plan and posts it,
   await f.say("acme-1", "c-1", "Please add a test for the card retry.");
   expect(await f.deliver("acme-1")).toBe("wait");
   const [started] = await f.conversations();
-  // The person's message goes to the agent session that the work turn resumes.
   expect(started!.command.prompt).toContain("Please add a test for the card retry.");
   expect(started!.command.conversation!.resumeSessionId).toBe("claude-acme-1");
 
@@ -516,7 +515,6 @@ test("start_work in a conversation restarts the item with the plan and posts it,
   expect(resume!.payload).toMatchObject({ itemId: "acme-1", reason: "follow_up" });
   expect((resume!.payload as { handoff: string }).handoff).toContain(plan);
   expect((await getWorkItem(f.db, "acme-1"))!.state).toBe("queued");
-  // Waiting in line holds neither a conversation nor a work slot: only acme-busy holds one.
   expect(await f.conversations()).toEqual([]);
   expect((await f.taskSlots())[0]).toMatchObject({ used: 1, capacity: 1 });
 });

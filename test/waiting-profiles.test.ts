@@ -64,7 +64,6 @@ type StoredProfile = {
   candidate?: unknown;
 };
 
-/** The run's stored profile, or the legacy file a run saved before the database kept it. */
 const storedProfile = async (db: Db, root: string, runId: string) => {
   const row = await db.run((q) => getRunProfileSteps(q, runId));
   if (row) return row as StoredProfile;
@@ -274,7 +273,6 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
     profiles,
     ...workspaceSnapshot,
   });
-  // Reading the failed run's legacy file stored it, so another instance reads the same profile.
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
     candidate: failed.candidate,
@@ -304,7 +302,6 @@ test("a pending agent switch announcement carries to a retry's new run", async (
     settingsSwitch: pending,
     ...workspaceSnapshot,
   });
-  // Settings moved back to the original agent: there is no switch left to announce.
   await writeAgentSettings(f.root, { defaults: oldProfiles });
   await setRun(f.db, next.id, "lost");
   const back = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);

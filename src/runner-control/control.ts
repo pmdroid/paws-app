@@ -56,7 +56,6 @@ export function createRunnerControl(options: {
   authority: RunnerAuthority;
   disconnect(fingerprint: string): void;
   now?: () => number;
-  /** Installed Paws release, or null for a source checkout. Read from the release path by default. */
   serverVersion?: string | null;
 }) {
   const { store } = options;
@@ -150,10 +149,6 @@ export function createRunnerControl(options: {
       if (denied) throw new VmHostEnrollmentForbidden();
       return { token, expiresAt, name };
     },
-    /**
-     * The host's one round trip: a valid unused token, a name and a CSR give a certificate for a
-     * new runner owned by the token's member. Anything else throws and writes nothing.
-     */
     async enroll(input: { token: string; name: string; csr: string }) {
       const name = runnerName(input.name);
       const tokenHash = workspaceTokenHash(input.token);
@@ -257,7 +252,6 @@ export function createRunnerControl(options: {
     serverVersion() {
       return serverVersion;
     },
-    /** The coding agent versions Paws offers, and the ones it refused. */
     agentVersions() {
       return store.run(agentCatalogSummarySteps);
     },
@@ -287,7 +281,6 @@ export function createRunnerControl(options: {
       if (status === "active") emitJobReady(store);
       for (const fingerprint of fingerprints) options.disconnect(fingerprint);
     },
-    /** Send `version` of `agent` to the runner. Only an eligible catalog version is accepted. */
     async updateAgent(
       principal: WorkspacePrincipal,
       runnerId: string,
@@ -309,7 +302,6 @@ export function createRunnerControl(options: {
         });
       });
     },
-    /** Send each runner the newest eligible version of every agent it is behind on. */
     updateAllAgents(principal: WorkspacePrincipal) {
       return store.transaction(function* (q) {
         yield* adminSteps(q, principal);
@@ -359,9 +351,10 @@ export function createRunnerControl(options: {
         throw new Error("Runner certificate has been superseded.");
       const certificate = await options.authority.issue(csr, undefined, now());
       const runner = await store.transaction(function* (q) {
-        // SQLite's immediate transaction already serializes writers. Postgres needs a
-        // row lock before checking which certificate is current so a waiting renewal
-        // observes the successor committed by the first transaction.
+        /* Why: SQLite's immediate transaction already serializes writers. Postgres needs a row
+         * lock before checking which certificate is current so a waiting renewal observes the
+         * successor committed by the first transaction.
+         */
         yield* q.one(
           q.orm
             .select({ fingerprint: q.t.runnerCertificate.fingerprint })
@@ -389,7 +382,6 @@ export function createRunnerControl(options: {
 
 export type RunnerControl = ReturnType<typeof createRunnerControl>;
 
-/** A used, expired or unknown enrollment token, or one whose member may no longer own a runner. */
 export class VmHostEnrollmentForbidden extends Error {
   constructor() {
     super("Only workspace admins add runners");

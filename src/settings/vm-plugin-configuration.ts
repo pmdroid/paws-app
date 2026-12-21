@@ -13,8 +13,9 @@ export type VmPluginSettings = {
 };
 
 export function verifyVmInstallationOperator(source: EnvSource, store: Db) {
-  // Both values must be granted by the deployment operator. In particular the
-  // workspace role, local dashboard mode, and a matching email are not grants.
+  /* Invariant: Both values must be granted by the deployment operator. In particular the
+   * workspace role, local dashboard mode, and a matching email are not grants.
+   */
   const workspace = source.PAWS_VM_OPERATOR_WORKSPACE_ID;
   const linearUser = source.PAWS_VM_OPERATOR_LINEAR_USER_ID;
   return async (actor: VmConfigurationActor) => {

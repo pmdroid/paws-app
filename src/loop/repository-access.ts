@@ -19,11 +19,6 @@ import {
 
 export type TeamScope = { workspaceId: string; teamId: string };
 
-/**
- * Whether the issue's team may use `repository`, by the same rule placement uses: a team with
- * linked repositories uses only those, and a team without links uses any catalog repository.
- * Returns null when allowed, otherwise the reason. Reads the database only.
- */
 export async function teamRepositoryDenial(
   store: Db,
   item: WorkItemRecord,
@@ -46,12 +41,10 @@ export async function teamRepositoryDenial(
     : noRepositoryDenial(team, await workspaceAdministratorNames(store, scope.workspaceId));
 }
 
-/** The delegator is not in the issue's team in Paws. */
 export function* teamMemberDenialSteps(q: Q, item: WorkItemRecord): Steps<GitHubDenial> {
   return notTeamMemberDenial(yield* issueTeamNameSteps(q, item));
 }
 
-/** Names of the workspace's active admins, from the database. */
 export async function workspaceAdministratorNames(
   store: Db,
   workspaceId: string,
@@ -61,10 +54,6 @@ export async function workspaceAdministratorNames(
     .map((member) => member.name);
 }
 
-/**
- * The issue's team as Linear named it in the session webhook, or the team key from the issue
- * identifier when no stored payload names it. Never reads Linear.
- */
 export function* issueTeamNameSteps(q: Q, item: WorkItemRecord): Steps<string> {
   const stored = item.sessionKey ? yield* sessionIssueTeamNameSteps(q, item.sessionKey) : undefined;
   if (typeof stored === "string" && stored.trim() !== "") return stored.trim();

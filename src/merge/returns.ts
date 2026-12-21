@@ -30,7 +30,6 @@ export type MergeRestart = (
   handoff: RestartHandoff,
 ) => Steps<{ id: number; armed: boolean } | null>;
 
-/** Whether a conflict on this main may go back to the agent; see {@link rebaseBudget}. */
 export function* rebaseBudgetForSteps(
   q: Q,
   itemId: string,
@@ -47,15 +46,14 @@ const RESTART_REASONS = {
   "policy-invalid": "findings",
 } as const;
 
-/** The pull request a conflict return is about, for the line in the item's Linear session. */
 export type MergeConflictNotice = { sessionId: string | null; pullNumber: number; head: string } & {
   base?: string | null;
 };
 
-/**
- * Tell the Linear session that main moved and the pull request went back to rebase. The key carries
- * the `merge-conflict:` prefix the activity gate lets through after the pull request response, and
- * the head, so a head is announced once. A thought, so the session shows the agent working again.
+/* Why: Tell the Linear session that main moved and the pull request went back to rebase. The key
+ * carries the `merge-conflict:` prefix the activity gate lets through after the pull request
+ * response, and the head, so a head is announced once. A thought, so the session shows the agent
+ * working again.
  */
 export function* postMergeConflictSteps(
   q: Q,
@@ -86,19 +84,15 @@ export function* postMergeConflictSteps(
 type MergeReturn = {
   itemId: string;
   reason: MergeReturnReason;
-  /** Whether one more return is allowed, given the returns already spent. */
   admit: (q: Q, returns: number) => Steps<boolean>;
   handoff: string;
   now: number;
-  /** Keep the item's merge queue place for when Closeout accepts its rebased head. */
   keepPlace?: boolean;
   record: (q: Q, jobId: number, attempt: number) => Steps<void>;
   announce: (q: Q, running: WorkItemRecord, attempt: number, key: string) => Steps<unknown>;
-  /** The failed checks of a `ci-failed` return, kept as a candidate review escape. */
   failedChecks?: readonly FailedCiCheck[];
   pullNumber?: number | null;
   restart?: MergeRestart;
-  /** Set on a return for a conflict with main: posts the one line in the Linear session. */
   conflict?: MergeConflictNotice;
 };
 
@@ -142,7 +136,6 @@ function* returnToAgentSteps(q: Q, input: MergeReturn): Steps<{ armed: boolean }
   };
   if (restarted.id === null) return null;
   if (input.conflict) yield* postMergeConflictSteps(q, current, input.conflict, input.now);
-  // CI failed on a head Closeout accepted: a candidate escape of the independent review.
   if (input.reason === "ci-failed" && current.acceptedHead !== null)
     yield* recordReviewEscapeSteps(q, {
       triggerKey: jobKey,

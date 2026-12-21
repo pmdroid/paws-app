@@ -30,7 +30,6 @@ export function formatEvidenceSummary(
     | "decision"
     | "rulecheck"
   > & {
-    /** The Linear identifier, such as `PAS-367`. People read this; `taskId` stays the internal path id. */
     taskLabel?: string;
     rulecheckItemUrl?: string;
   },

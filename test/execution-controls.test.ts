@@ -108,13 +108,11 @@ test("Retry puts a dead job of an authorized item back to pending and refuses ev
     assert.equal((await getJob(db, mine))!.attempts, 0);
     assert.equal((await retry(`job:${mine}`)).status, 403);
 
-    // A dead job from an earlier state of the item is refused, so its work is not revived.
     const stale = await dead("controlled-stale");
     await deadJob(db, stale, -1);
     assert.equal((await retry(`job:${stale}`)).status, 409);
     assert.equal((await getJob(db, stale))!.status, "dead");
 
-    // Once the session is stopped, only its dead final Stop delivery can be retried.
     const session = (await getWorkItem(db, "controlled"))!.sessionKey!;
     const stop = await enqueueOutbox(db, {
       target: "linear",
@@ -186,7 +184,6 @@ test("Clear stuck agent clears a blocked conversation for an admin, refuses a me
         { userId: "admin", action: "execution.clear_stuck_agent", subject: "controlled" },
       ],
     );
-    // Nothing is blocked any more, so the action is gone.
     assert.equal((await call("clear_stuck_agent", "admin")).status, 409);
   } finally {
     await fixture.close();
@@ -234,7 +231,6 @@ test("Asking which controls an item has is not a denial; a refused action still 
       (await audit(db, (q) => eq(q.t.workspaceAccessAudit.action, "access.denied"))).map(
         ({ userId, subject }) => ({ userId, subject }),
       );
-    // Not their session, another organization, and an item with no session at all.
     await seed(db, (q) =>
       q.orm.insert(q.t.workItem).values({
         id: "sessionless",
@@ -378,12 +374,10 @@ test("A Stop confirmed for an earlier delegation of the issue is refused and lea
           .where(eq(q.t.workItem.id, id)),
       );
     await rename("controlled");
-    // Delegation A is on screen with its Stop confirmation open.
     const shownA = await snapshot("controlled");
     assert.equal((await call("stop", "member", "PAS-7", {}, shownA)).status, 200);
     assert.equal((await getWorkItem(db, "controlled"))!.state, "cancelled");
 
-    // The issue is delegated again: B has the same identifier in the same workspace.
     const b = await insertQueuedItem(db, {
       id: "redelegated",
       sessionKey: "session-redelegated",
@@ -423,13 +417,11 @@ test("A Stop confirmed for an earlier delegation of the issue is refused and lea
     assert.equal(before.item!.state, "running");
     assert.equal(before.rows.runs.length, 1);
 
-    // The public identifier reaches B, so issue links keep working.
     const view = (await (await call(undefined, "member", "PAS-7")).json()) as {
       actions: string[];
     };
     assert.deepEqual(view.actions, ["stop", "pause"]);
 
-    // A's confirmation, as shown and as A is now, is a conflict that changes nothing.
     for (const shown of [shownA, await snapshot("controlled")])
       for (const action of ["stop", "pause"]) {
         const response = await call(action, "member", "PAS-7", {}, shown);
@@ -437,7 +429,6 @@ test("A Stop confirmed for an earlier delegation of the issue is refused and lea
       }
     assert.deepEqual(await observeB(), before);
 
-    // B's own confirmation stops B once.
     const shownB = await snapshot(b.id);
     assert.equal((await call("stop", "member", "PAS-7", {}, shownB)).status, 200);
     assert.equal((await getWorkItem(db, b.id))!.state, "cancelled");

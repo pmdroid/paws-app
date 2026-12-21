@@ -1,6 +1,6 @@
 import { isResponseTaskMode, type TaskMode } from "./task";
 
-/** Work-item states. The `work_item.state` CHECK list must match this union. */
+// Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
 export const WORK_ITEM_STATES = [
   "planning",
   "queued",
@@ -34,7 +34,6 @@ export const IN_FLIGHT_ITEM_STATES = [
 
 export const BLOCKING_QUESTION_EVENT = "blocking_question";
 
-/** Events the work-item machine accepts. `cancel` is legal from every non-terminal state. */
 export const WORK_ITEM_EVENTS = [
   "dispatched",
   BLOCKING_QUESTION_EVENT,
@@ -63,7 +62,6 @@ export const WORK_ITEM_EVENTS = [
 
 export type WorkItemEvent = (typeof WORK_ITEM_EVENTS)[number];
 
-/** Epic states. Budget hold is a flag on the row, not a state. */
 export const DELEGATION_STATES = ["planning", "running", "stalled", "done", "cancelled"] as const;
 
 export type DelegationState = (typeof DELEGATION_STATES)[number];
@@ -72,7 +70,6 @@ export function isTerminalWorkItemState(state: WorkItemState): state is Terminal
   return state === "completed" || state === "merged" || state === "cancelled";
 }
 
-/** Managed code work releases its blockers only with recorded merge evidence. */
 export function isBlockerSatisfied(blocker: {
   state: WorkItemState;
   mode: TaskMode | null;

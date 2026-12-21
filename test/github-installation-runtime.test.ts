@@ -84,7 +84,6 @@ function alive(pid: number): boolean {
     process.kill(pid, 0);
     if (process.platform === "linux") {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      // A killed agent can remain a zombie until the container init reaps it.
       if (stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z")) return false;
     }
     return true;

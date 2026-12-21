@@ -17,10 +17,8 @@ test.each([
   for (const pin of pins) expect(Bun.semver.order(pin, FIXED_IN), pin).toBeGreaterThanOrEqual(0);
 });
 
-// The CI hang behind PAS-1453: spawnSync stopped polling, so an exited git stayed a zombie.
 test("spawnSync still sees its child exit after a collection during an earlier call", async () => {
   const child = Bun.spawn([process.execPath, fixture], {
-    // The writers only hold a poll when stderr is a pipe; this makes the collection prompt.
     env: { ...process.env, BUN_JSC_slowPathAllocsBetweenGCs: "3" },
     stdout: "pipe",
     stderr: "pipe",

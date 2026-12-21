@@ -5,7 +5,7 @@ import { LinearRateLimitError } from "./budget";
 import { LinearEntityNotFoundError } from "./graphql";
 import type { AcceptedLinearEvent } from "./events";
 
-/** Posted before intake so a slow Linear read still meets the 10 second first-activity rule. */
+// Why: Posted before intake so a slow Linear read still meets the 10 second first-activity rule.
 export const FIRST_ACTIVITY_BODY = "Picked up this issue.";
 
 export function sessionCreatedAt(event: Pick<AcceptedLinearEvent, "payload">): number | null {
@@ -30,9 +30,8 @@ export function acknowledgementBody(createdAt: number | null, now: number): stri
 export class LinearIntakePendingError extends Error {}
 
 export class LinearIntakeRefusedError extends Error {
-  /** True when Paws already told the session what happens next, so no error activity follows. */
+  // Why: True when Paws already told the session what happens next, so no error activity follows.
   readonly quiet: boolean;
-  /** True when the message is the session's whole answer, posted as its response. */
   readonly response: boolean;
   readonly journaled: boolean;
   constructor(
@@ -51,9 +50,7 @@ export type IntakeDecision =
   | {
       outcome: "refused" | "retry";
       reason: string;
-      /** The session already has its next step (a sign-in action), so post no error. */
       quiet?: boolean;
-      /** The reason is the session's whole answer: post it as the response, not an error. */
       response?: boolean;
     };
 
@@ -82,14 +79,8 @@ export async function acknowledgeNewSession(
     acknowledged?: Set<string>;
     signal?: AbortSignal;
     now?: () => number;
-    /** The first activity for this event was posted when it arrived, before the queue ran it. */
     acknowledgedOnArrival?: boolean;
-    /** False on a retry, so a failure is reported in Linear once, not on every attempt. */
     reportFailure?: boolean;
-    /**
-     * The session already has an item in flight. A failed follow-up then posts no error, which
-     * would end that session in Linear and drop its open question; the queue retries it instead.
-     */
     sessionBusy?: (sessionId: string) => Promise<boolean>;
   } = {},
 ): Promise<void | boolean> {

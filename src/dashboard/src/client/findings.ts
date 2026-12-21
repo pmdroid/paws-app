@@ -36,9 +36,7 @@ export type FindingsView = {
   filter: FindingFilter;
   busy: boolean;
   error: string | null;
-  /** The last change's outcome, read out to screen readers. */
   message: string;
-  /** Whether this page can change findings: it reads a live engine on its own origin. */
   local: boolean;
 };
 
@@ -49,7 +47,6 @@ const STATUS_LABEL: Record<FindingStatus, string> = {
   gone: "Gone",
 };
 
-/** The Findings page: the severity control and filters in one row, then one row per finding. */
 export function renderFindings(view: FindingsView): string {
   const tabs = `<div class="row" role="group" aria-label="Findings view"><button class="btn${view.mode !== "groups" ? " on" : ""}" type="button" data-findings-mode="findings" aria-pressed="${view.mode !== "groups"}">Findings</button><button class="btn${view.mode === "groups" ? " on" : ""}" type="button" data-findings-mode="groups" aria-pressed="${view.mode === "groups"}">Groups</button></div>`;
   const top = `${renderGroupingRow(view.groups, view.local, view.busy, view.groupingTime)}${tabs}`;
@@ -112,7 +109,9 @@ function filters(data: FindingsResponse, filter: FindingFilter): string {
   </form>`;
 }
 
-/** A filter value the list no longer offers stays selectable, so the form shows what is applied. */
+/* Why: A filter value the list no longer offers stays selectable, so the form shows what is
+ * applied.
+ */
 function withSelected(values: readonly string[], selected: string): string[] {
   return selected && !values.includes(selected) ? [...values, selected] : [...values];
 }
@@ -177,13 +176,11 @@ function actions(finding: FindingView, local: boolean): string {
     </form></details>`;
 }
 
-/** "2026-10-28 09:30": findings span days, so the date shows with the time. */
 function utcDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 16).replace("T", " ");
 }
 
-/** `GET /api/findings` with the filter, or a dismiss or reopen with the CSRF token. */
 export async function findingsRequest(
   engine: string,
   request: { filter: FindingFilter } | { action: FindingAction; csrf: string },
@@ -216,7 +213,6 @@ export async function findingsRequest(
   return body as FindingsResponse | { finding: FindingView };
 }
 
-/** Mounts the Findings page into `#findings-page` and keeps its filters in the address bar. */
 export function createFindings(): {
   mount(root: HTMLElement, engine: string | null, source: string | undefined): void;
 } {

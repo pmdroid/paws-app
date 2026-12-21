@@ -14,33 +14,25 @@ import { liveCheckDetails } from "./closeout-activity";
 import { ansiToHtml } from "./ansi";
 import { durationLabel, esc } from "./format";
 
-/**
- * What the reader changed on the Closeout checks. It lives outside the
- * snapshot so the five-second poll does not fold rows back up.
+/* Why: What the reader changed on the Closeout checks. It lives outside the snapshot so the
+ * five-second poll does not fold rows back up.
  */
 export interface CloseoutView {
-  /** Chosen attempt number per item. Missing means the latest attempt. */
   attempt: Record<string, number>;
-  /** Rows the reader opened or closed, by `checkKey`. Missing means the default. */
   open: Record<string, boolean>;
   issueCheck?: Record<string, string>;
-  /** Rows whose output wraps long lines, by `checkKey`. */
   wrap: Record<string, boolean>;
   expandedTail?: Record<string, boolean>;
   stream?: Record<string, "stdout" | "stderr">;
-  /** Logs loaded for opened rows, by `checkKey`. A row without one shows the check's own output. */
   logs?: Record<string, CheckLogView>;
-  /** Issues being filed from pre-existing findings, by `findingIssueKey`. */
   filing?: Record<string, FindingFiling>;
 }
 
-/** A click on File an issue: sending, the issue Linear filed, or Linear's error. */
 export type FindingFiling =
   | { state: "sending" }
   | { state: "filed"; identifier: string; url: string | null }
   | { state: "failed"; error: string };
 
-/** A check log the issue page fetched when its row opened. `checkState` is the state it was read in. */
 export type CheckLogView =
   | { status: "loading"; checkState: string }
   | { status: "error"; checkState: string; error: string }
@@ -68,7 +60,6 @@ export function checkKey(itemId: string, attempt: number, checkId: string): stri
   return `${itemId}\n${attempt}\n${checkId}`;
 }
 
-/** Every attempt, oldest first. A verdict without recorded attempts is one attempt. */
 export function attemptsOf(verdict: StatusVerdict): StatusCloseoutAttempt[] {
   if (verdict.attempts && verdict.attempts.length > 0) return verdict.attempts;
   return [
@@ -99,7 +90,6 @@ export function isOpen(
   return view.open[checkKey(itemId, attempt, check.id)] ?? startsOpen(check);
 }
 
-/** Failed and pending checks start open, unless a person let them pass. */
 function startsOpen(check: StatusCheck): boolean {
   if (check.approval?.state === "approved" || check.approval?.state === "bypassed") return false;
   return (
@@ -110,7 +100,6 @@ function startsOpen(check: StatusCheck): boolean {
   );
 }
 
-/** The fragment a copied link carries: `#check=<attempt>/<check id>`. */
 export function checkHash(attempt: number, checkId: string): string {
   return `#check=${attempt}/${encodeURIComponent(checkId)}`;
 }
@@ -226,7 +215,6 @@ export function checkFailed(check: StatusCheck): boolean {
   );
 }
 
-/** The attempt's number within its retry-budget round. */
 export function roundAttempt(
   attempts: readonly StatusCloseoutAttempt[],
   attempt: StatusCloseoutAttempt,
@@ -365,7 +353,6 @@ function failedTestList(check: StatusCheck): string {
   return `<div class="failed-tests"><h3>Failed tests (${failed.total})</h3>${rows}${more}${stored}</div>`;
 }
 
-/** The loaded log of the row, or the output the check carries itself. */
 function logStreams(
   check: StatusCheck,
   log: CheckLogView | undefined,

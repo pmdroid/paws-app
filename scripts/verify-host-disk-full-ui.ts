@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The full-disk notice on the issue page and the Merge queue page, against the real status
-// handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-host-disk-full-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

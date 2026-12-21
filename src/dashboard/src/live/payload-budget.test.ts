@@ -16,7 +16,6 @@ import { createLiveStatusProvider } from "./provider";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 
-/** The budget in `docs/dashboard-payload.md`. */
 const LIST_BUDGET_BYTES = 200 * 1024;
 const DETAIL_BUDGET_BYTES = 1024 * 1024;
 const OVERVIEW_BUDGET_BYTES = 50 * 1024;
@@ -25,7 +24,6 @@ const QUESTIONS_BUDGET_BYTES = 64 * 1024;
 const QUESTION_BUDGET_BYTES = 8 * 1024;
 const CHECK_LOG_BUDGET_BYTES = 160 * 1024;
 const EVIDENCE_METADATA_BUDGET_BYTES = 16 * 1024;
-/** What `src/db` keeps of one check stream. */
 const OUTPUT_CAP_BYTES = 64 * 1024;
 
 const open: (() => Promise<void>)[] = [];
@@ -37,7 +35,6 @@ afterEach(async () => {
 const CHECKS = ["install", "lint", "format", "typecheck", "test", "build"];
 const base = "d".repeat(40);
 
-/** Closeout attempts on `item`, each check failing with `stderr` at the stored cap. */
 async function closeout(db: Db, item: string, attempts: number, checks: number, now: number) {
   const stderr = `error: expected 1 to be 2\n${"    at <anonymous> (src/loop/turn.test.ts:42:7)\n".repeat(OUTPUT_CAP_BYTES / 48)}`;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -125,7 +122,6 @@ describe("status payload budget", () => {
       expect(response.status).toBe(200);
       return Buffer.byteLength(await response.text());
     };
-    // The busiest issue: three attempts of six checks, each with capped `stdout` and `stderr`.
     expect(3 * CHECKS.length * 2 * OUTPUT_CAP_BYTES).toBeGreaterThan(DETAIL_BUDGET_BYTES);
     expect(await get("/api/issues")).toBeLessThanOrEqual(LIST_BUDGET_BYTES);
     expect(await get("/api/issues/PAS-2000")).toBeLessThanOrEqual(DETAIL_BUDGET_BYTES);

@@ -2,16 +2,13 @@ import { journalCaught } from "../../journal";
 import type { EarlierFinding } from "../types";
 import { renderEarlierFindings } from "./earlier";
 
-/** Agents whose own review command Closeout starts. */
 export type ReviewCommandAgent = "codex" | "claude";
 
 export type ReviewCommandRequest = {
   argv: string[];
-  /** Candidate checkout at `head`. */
   cwd: string;
 };
 
-/** `exitCode` null means the command did not start or was stopped at its timeout. */
 export type ReviewCommandResult = {
   exitCode: number | null;
   stdout: string;
@@ -19,7 +16,7 @@ export type ReviewCommandResult = {
   timedOut?: boolean;
 };
 
-/** Runs one review command. Argv is passed to the process, never through a shell. */
+// Security: Pass argv directly to avoid shell expansion of repository input.
 export interface ReviewCommandRunner {
   run(request: ReviewCommandRequest): Promise<ReviewCommandResult>;
 }
@@ -38,14 +35,11 @@ export type ReviewCommandUsage = {
   cost?: { amount: number; currency: "USD" };
 };
 
-/** Final message, identity and usage read from a review command's JSON events. */
 export type ReviewCommandReply = {
   session: string;
   model?: string;
   provider?: string;
-  /** Final message. Empty when the events carry none. */
   text: string;
-  /** Set when the events report a failed turn. */
   error?: string;
   usage?: ReviewCommandUsage;
 };
@@ -56,21 +50,14 @@ export function reviewProvider(agent: ReviewCommandAgent): string {
   return PROVIDERS[agent];
 }
 
-/** Effort levels Claude's `/code-review` accepts. */
 const CLAUDE_REVIEW_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
-/** Most findings one Claude `/code-review` reports. */
 const CLAUDE_REVIEW_MAX_FINDINGS = 5;
 
-/**
- * The level Claude's `/code-review` runs at: the profile's effort when the command accepts it,
- * otherwise `medium`. The command reuses the last level typed on that runner when none is given.
- */
 function claudeReviewLevel(effort: string | undefined): string {
   return effort !== undefined && CLAUDE_REVIEW_LEVELS.has(effort) ? effort : "medium";
 }
 
-/** Codex config override for the profile's effort; none when the profile sets no effort. */
 function codexEffortArgs(effort: string | undefined): string[] {
   return effort ? ["-c", `model_reasoning_effort=${effort}`] : [];
 }
@@ -188,21 +175,13 @@ function clipBytes(text: string, limit: number, suffix = ""): string {
   return `${text.slice(0, end)}${suffix}`;
 }
 
-/**
- * The agent's own review of `base..head`.
- * Claude: `/code-review <level> --max-findings 5 <base>..<head>` in a plan-mode print session.
- * Claude's command keeps the last level and cap typed on the runner, so both are always stated.
- * Neither command gets a bypass flag; each runs its own read-only review.
- */
 export function reviewArgv(input: {
   agent: ReviewCommandAgent;
   command?: string;
   model: string;
-  /** The reviewer profile's effort. */
   effort?: string;
   base: string;
   head: string;
-  /** Codex reads the schema from a file. Claude takes it inline. */
   schemaPath: string;
   schema: string;
   instructions?: string;
@@ -246,16 +225,10 @@ function codexReviewPrompt(base: string, head: string, instructions: string): st
   ].join("\n");
 }
 
-/**
- * Follow-up in the same review session, for a final message that did not parse.
- * Codex resumes at the profile's effort. Claude's follow-up is a plain prompt, not another
- * `/code-review`: the session's review already ran at the pinned level and cap.
- */
 export function reaskArgv(input: {
   agent: ReviewCommandAgent;
   command?: string;
   model: string;
-  /** The reviewer profile's effort. */
   effort?: string;
   session: string;
   schemaPath: string;
@@ -298,7 +271,6 @@ export function reaskArgv(input: {
   ];
 }
 
-/** Reads the review result from JSON Lines events. */
 export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): ReviewCommandReply {
   const reply: ReviewCommandReply = { session: "", text: "" };
   for (const line of stdout.split("\n")) {
@@ -334,7 +306,6 @@ function readReviewUsage(
     uncachedInput =
       input !== undefined && cachedRead !== undefined ? tokenCount(input - cachedRead) : undefined;
 
-  // Codex input already includes cache reads. Claude reports both cache counters separately.
   const total = codex
     ? sumTokenCounts(input, output)
     : sumTokenCounts(input, cachedRead, cachedWrite, output);
@@ -426,12 +397,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const REVIEW_COMMAND_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** Spawns the review command in the candidate checkout. */
 export function createReviewCommandRunner(
   options: {
     env?: Record<string, string | undefined>;
     timeoutMs?: number;
-    /** Stops the command when aborted, as at its timeout. */
     signal?: AbortSignal;
   } = {},
 ): ReviewCommandRunner {
@@ -481,10 +450,6 @@ export type FakeReviewCommandRunner = ReviewCommandRunner & {
   calls: ReviewCommandRequest[];
 };
 
-/**
- * Returns scripted results in order and records each argv and cwd.
- * `inspect` runs before a result is returned, while the checkout still exists.
- */
 export function createFakeReviewCommandRunner(
   results: ReviewCommandResult[],
   inspect?: (request: ReviewCommandRequest) => void | Promise<void>,

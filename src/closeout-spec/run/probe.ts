@@ -1,14 +1,5 @@
-/**
- * Rule probes.
- *
- * A probe's bytes come from the policy, never from the candidate checkout. The
- * runner writes them to a scratch directory outside the checkout and starts
- * `exec` + that path + `--base <sha> --head <sha> --repo <checkout>`, with a
- * disposable `HOME` and `TMPDIR` in that scratch directory. The probe's working
- * directory is the scratch directory too, so a `bunfig.toml` or similar file in
- * the candidate does not configure it. The checkout must be clean before and
- * after the probe, and `HEAD` must not move: a probe judges the committed
- * candidate, so uncommitted changes in the checkout fail the rule.
+/* Invariant: Run probes outside the candidate checkout so its configuration cannot alter trusted
+ * policy code.
  */
 
 import { createHash } from "node:crypto";
@@ -29,7 +20,6 @@ import { probeArgv } from "../rule-result";
 
 export { probeArgv, probeArtifactPath } from "../rule-result";
 
-/** Seconds a probe may run. A rule has no timeout of its own. */
 export const PROBE_TIMEOUT_SECONDS = 120;
 
 export function probeSha256(bytes: Uint8Array): string {
@@ -37,16 +27,11 @@ export function probeSha256(bytes: Uint8Array): string {
 }
 
 export type ProbeExecution = CommandRunResult & {
-  /** Lowercase hex SHA-256 of the bytes that ran. */
   probeSha256: string;
   stdout: string;
   stderr: string;
 };
 
-/**
- * Run `bytes` as `rule`'s probe against `checkout` at `head`. `artifacts` is empty: the caller
- * stores the log and the probe.
- */
 export async function executeProbe(input: {
   rule: Pick<ResolvedRule, "exec" | "probe">;
   bytes: Uint8Array;
@@ -54,7 +39,6 @@ export async function executeProbe(input: {
   head: string;
   checkout: string;
   timeoutSeconds: number;
-  /** Parent environment. Credentials and `PAWS_HOME` are removed; `HOME` and `TMPDIR` replaced. */
   env?: NodeJS.ProcessEnv;
   onOutput?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
   pullRequest?: PullRequestDraft;
@@ -109,7 +93,6 @@ export async function executeProbe(input: {
   }
 }
 
-/** An empty, readable `git status`. Unreadable status counts as dirt. */
 function clean(status: Buffer | null): boolean {
   return status !== null && status.length === 0;
 }
@@ -129,13 +112,10 @@ function probeEnv(
 
 export type ProbeRunRequest = {
   rule: ResolvedRule;
-  /** Policy bytes of the probe. Undefined when the policy did not carry them. */
   bytes: Uint8Array | undefined;
   base: string;
   head: string;
-  /** Detached worktree of the candidate. Passed as `--repo`. */
   checkout: string;
-  /** {@link probeArgv} of the rule. */
   argv: string[];
   timeoutSeconds: number;
   logFile: string;
@@ -146,15 +126,10 @@ export type ProbeRunRequest = {
 
 export type ProbeRunResult = CommandRunResult & { probeSha256: string };
 
-/**
- * Runs one rule's probe. `undefined` means there is no result, which leaves the rule missing and
- * blocks the pull request.
- */
 export type ProbeRunner = {
   runProbe(request: ProbeRunRequest): Promise<ProbeRunResult | undefined>;
 };
 
-/** Runs the policy bytes on this machine and writes the log to `logFile`. */
 export function createProbeRunner(options: { env?: NodeJS.ProcessEnv } = {}): ProbeRunner {
   return {
     async runProbe(request) {
@@ -176,7 +151,6 @@ export function createProbeRunner(options: { env?: NodeJS.ProcessEnv } = {}): Pr
   };
 }
 
-/** Writes the log a command writes, and returns its artifact. */
 export function writeProbeLog(
   request: Pick<ProbeRunRequest, "logFile" | "artifactPath">,
   stdout: string,

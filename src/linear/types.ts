@@ -1,9 +1,7 @@
 export type LinearSchedulingMetadata = {
   teamId?: string;
   projectId?: string | null;
-  /** The Linear user who leads the issue's project, when the read included it. */
   projectLeadId?: string | null;
-  /** The Linear project's name, when the read included it. Null with a null `projectId`. */
   projectName?: string | null;
   assigneeId?: string | null;
   priority?: number;
@@ -16,7 +14,6 @@ export type LinearSubIssue = LinearSchedulingMetadata & {
   description?: string | null;
   acceptanceCriteria?: string | null;
   stateType?: string | null;
-  /** The issue's page in Linear, when the read included it. */
   url?: string | null;
 };
 
@@ -110,7 +107,6 @@ export type IssueAttachment = {
   id: string;
   issueId: string;
   title: string;
-  /** Linear shows it under the title. The same URL on the same issue updates the attachment. */
   subtitle?: string;
   url: string;
   evidence?: boolean;

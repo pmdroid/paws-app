@@ -10,7 +10,6 @@ export type CloseoutProgressIdentity = {
   head: string;
   policyDigest: string;
   policyPath: string | null;
-  /** The digest of the policy's checks marked `recheck: true`, `""` when none is. */
   recheckDigest?: string;
 };
 
@@ -64,9 +63,7 @@ export type CloseoutStepWrite = {
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;
-  /** A review's `failOn`. */
   failOn?: "P0" | "P1" | "P2" | "P3" | null;
-  /** Indexes of the review record's findings that are in pre-existing code. */
   preExisting?: readonly number[] | null;
   failedTests?: CloseoutFailedTests | null;
   testSelection?: CloseoutTestSelection | null;
@@ -226,7 +223,6 @@ export function* upsertCloseoutStepSteps(
   const durationMs = step.durationMs ?? (rerun ? null : (existing?.durationMs ?? null));
   const tokens = step.tokens ?? (rerun ? null : (existing?.tokens ?? null));
   const truncated = clearOutput ? step.truncated : step.truncated || existing?.truncated === 1;
-  // A review keeps its marks until a new review of the step reports them again.
   const failOn = step.failOn ?? (rerun ? null : (existing?.reviewFailOn ?? null));
   const preExisting =
     step.preExisting != null
@@ -288,8 +284,9 @@ function startedAtFor(existing: ExistingStep | null, step: CloseoutStepWrite): n
 }
 
 function findingsFor(existing: ExistingStep | null, step: CloseoutStepWrite): string | null {
-  // Store typed review evidence in the existing text column, atomically with the step.
-  // mapStep restores the display text for existing consumers. This is never an approval.
+  /* Invariant: Store typed review evidence in the existing text column, atomically with the step.
+   * mapStep restores the display text for existing consumers. This is never an approval.
+   */
   if (step.findingSeverities !== undefined)
     return JSON.stringify({
       reviewSnapshot: 1,
@@ -393,9 +390,6 @@ export function* finishCloseoutProgressSteps(
       .where(eq(closeoutProgress.id, id)),
   );
   if (revokesAcceptance) {
-    // A verdict against the head retires its acceptance, including one carried through a
-    // permitted lane rebase. Infrastructure outcomes (blocked, invalid) leave it standing, but
-    // the merge lane still refuses while such a run is the head's latest.
     const carried = q.orm
       .select({ acceptedHead: mergeCarriedAccept.acceptedHead })
       .from(mergeCarriedAccept)
@@ -444,10 +438,6 @@ export function* latestCloseoutIdentitySteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
-/**
- * The policy digest of the latest Closeout run on `head` and the digest of its checks marked
- * `recheck: true`, or null when no run was recorded. `recheck` is null when the run did not say.
- */
 export async function closeoutPolicyDigests(
   store: Db,
   itemId: string,
@@ -474,17 +464,12 @@ export function* closeoutPolicyDigestsSteps(q: Q, itemId: string, head: string) 
   return row ?? null;
 }
 
-/** The review steps of an accepted Closeout run, with the marks Closeout gave their findings. */
 export type AcceptedCloseoutReviews = {
   taskId: string;
   head: string;
   reviews: Array<Pick<CloseoutStepRecord, "id" | "attempt" | "failOn" | "preExisting">>;
 };
 
-/**
- * The latest applicable Closeout run, only if accepted. Prefer `head` when recorded;
- * otherwise a head rebased after acceptance can carry the latest run.
- */
 export async function acceptedCloseoutReviews(
   store: Db,
   itemId: string,
@@ -518,7 +503,6 @@ export function* acceptedCloseoutReviewsSteps(
   return { taskId: run.taskId, head: run.head, reviews: yield* reviewStepsSteps(q, run.id) };
 }
 
-/** An accepted Closeout run with its review steps and when Closeout finished it. */
 export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
 
 export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
@@ -571,7 +555,6 @@ function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutRevi
   }));
 }
 
-/** When Closeout first evaluated each head of the item, by head. */
 export async function closeoutHeadsStarted(
   store: Db,
   itemId: string,
@@ -591,7 +574,6 @@ export function* closeoutHeadsStartedSteps(q: Q, itemId: string) {
   return new Map(rows.map((row) => [row.head, row.startedAt!]));
 }
 
-/** Latest stored Closeout results for this exact candidate, using the item index. */
 export async function getCloseoutProgress(
   store: Db,
   itemId: string,

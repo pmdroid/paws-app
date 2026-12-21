@@ -129,7 +129,6 @@ export async function handleWorkspaceAdministration(
           void Promise.resolve()
             .then(() => options.onMemberRevoked?.())
             .catch((error) => journalCaught(error, "administration.revoke.disconnect", null));
-        // The durable stop is already committed. Interrupt the attached execution as well.
         for (const itemId of stopped)
           void Promise.resolve()
             .then(() => options.interruptItem?.(itemId))

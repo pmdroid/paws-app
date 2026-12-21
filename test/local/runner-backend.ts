@@ -164,7 +164,6 @@ export async function probeRunnerBackend(
         .set({ checkedAt: now })
         .where(eq(q.t.workspaceMember.userId, principal.userId)),
     );
-  /** Two reads see one transaction id only inside a transaction: outside, each commits on its own. */
   function* inTransaction(q: Q) {
     const xid = () =>
       q.one(
@@ -259,7 +258,6 @@ export async function probeRunnerBackend(
     assert.equal(code, 0, err);
     return out.trim();
   }
-  // GitHub, served from the source repository, so no run reaches the network.
   const networkGit = (args: string[]) =>
     git(args.map((arg) => (arg === "https://github.com/fixture/repository.git" ? source : arg)));
   await git(["init", "-b", "main", source]);
@@ -271,9 +269,6 @@ export async function probeRunnerBackend(
   await git(["-C", source, "commit", "-am", "Candidate"]);
   const head = await git(["-C", source, "rev-parse", "HEAD"]);
   await git(["-C", source, "reset", "--hard", base]);
-  // Paws keeps the repository's bare mirror and each item's candidate ref there. Here the mirror
-  // is `source`'s Git directory and every candidate ref follows `main`, so the probe reads and
-  // moves the item's head through `source` as it always has.
   const mirror = mirrorPath(root, "fixture", "repository");
   mkdirSync(join(root, "repos", "fixture"), { recursive: true });
   symlinkSync(join(source, ".git"), mirror);
@@ -358,7 +353,6 @@ export async function probeRunnerBackend(
     }
   }
   async function next(selectedRunnerId = runnerId, acknowledge = true) {
-    // Measured in time, not polls: four test files run at once and can starve a 1 ms poll.
     const until = performance.now() + 10_000;
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
@@ -1079,7 +1073,6 @@ items:
       commandId: earlyCommand.id,
       generation: earlyCommand.generation,
     });
-    // The worker publishes its stop checkpoint before reporting the interrupted turn.
     await git(["-C", source, "reset", "--hard", head]);
     await work.event({
       runnerId,
@@ -1133,7 +1126,6 @@ items:
     assert.equal(await git(["-C", source, "rev-parse", "HEAD"]), head);
     assert.equal(fetched, fetchedBefore);
     fetched = fetchedBefore;
-    // The limit is per agent turn: the next turn, even through the same closure, gets its own.
     const interrupt = async (
       command: Extract<Awaited<ReturnType<typeof next>>, { type: "run" }>,
     ) => {
@@ -1165,9 +1157,10 @@ items:
     observe("an unsolicited interruption saves WIP and restarts only once", true, {
       wipCommit: head,
     });
-    // A refused push still delivers the worker's interruption result, but cannot restart
-    // from the previously recorded checkpoint. A failed save and missing stop evidence fail
-    // closed too.
+    /* Security: A refused push still delivers the worker's interruption result, but cannot
+     * restart from the previously recorded checkpoint. A failed save and missing stop evidence
+     * fail closed too.
+     */
     for (const publication of ["refused", "failed", "missing"] as const) {
       const record = await item();
       const publicationRun = backend.forItem(record.id)(input(record));
@@ -1285,8 +1278,6 @@ items:
       await again.catch(() => undefined);
       continued[name] = command.resumeSessionId ?? null;
     }
-    // Settings model updates keep the same ACP session; an agent update starts fresh
-    // at the checkpoint's pushed commit.
     for (const profile of [
       { agent: "codex", model: "new-model" },
       { agent: "claude", model: "new-model" },
@@ -1546,7 +1537,6 @@ items:
     for (let attempt = 0; attempt < 500 && origins.length === 0; attempt++) await delay(2);
     replayShutdown.abort(new PawsShutdown());
     await beforeReplay.catch(() => undefined);
-    // Paws stopped after the effects and before the cursor moved past them.
     await seed(db, (q) =>
       q.orm
         .update(q.t.runnerWork)
@@ -1696,7 +1686,6 @@ items:
       true,
       { reviewText: text, implementationFetches: fetched },
     );
-    // The live gate's review command goes only to a runner release that runs it.
     const reviewBase = "b".repeat(40);
     const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
       input(record, {
@@ -2953,7 +2942,6 @@ items:
           return command;
         };
         const implemented = await step(firstHost, "implementer");
-        // An idle runner and more than the old grace period cannot draw this run away.
         await advance(now + 180_001);
         for (const id of hostIds) await work.heartbeat(id);
         await step(firstHost, "reviewer");
@@ -2979,8 +2967,10 @@ items:
         const moved = await step(replacement, "reviewer");
         assert(!("resumeSessionId" in moved));
         assert.equal(await runnerSlotsHeldBetweenCommands(db, firstHost, now), 0);
-        // Reviewer preflight after a moved review/ejection must not use cached model evidence
-        // or the checkout pin. A revoked previous generation must not prevent reviewerPreparation.
+        /* Invariant: Reviewer preflight after a moved review/ejection must not use cached model
+         * evidence or the checkout pin. A revoked previous generation must not prevent
+         * reviewerPreparation.
+         */
         await seed(db, (q) => q.orm.update(q.t.runnerAgentPolicy).set({ resolvedModel: "model" }));
         const prepareRequest = {
           itemId: record.id,
@@ -2999,13 +2989,14 @@ items:
         void reviewerPreparation.catch(() => undefined);
         const reviewerProbe = await next(reviewerPrepareHost);
         assert.equal(reviewerProbe.type, "probe");
-        // Independence belongs to fresh preflight identities, not the prior implementation.
         await health.submit(reviewerPrepareHost, {
           ...result(reviewerProbe),
           models: [{ id: "model", name: "Model" }],
         });
         assert.equal((await reviewerPreparation).stopReason, "end_turn");
-        // Bringing the original host back must not pull the run back or repeat its notice.
+        /* Invariant: Bringing the original host back must not pull the run back or repeat its
+         * notice.
+         */
         await setRunner(firstHost, { status: "active", revokedAt: null, lastSeenAt: now });
         const fixed = await step(replacement, "implementer");
         assert(!("resumeSessionId" in fixed));
@@ -3206,7 +3197,6 @@ items:
         await terminated(hostIds[1]!, command);
       }
     }
-    // An online pin waits out its quota instead of taking the idle third runner.
     for (let poll = 0; poll < 500 && !(await usagePause(db, failoverItem.run.id)); poll++)
       await delay(5);
     const pinnedPause = await usagePause(db, failoverItem.run.id);

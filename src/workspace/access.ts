@@ -45,7 +45,6 @@ const GITHUB_STEP = "/github";
 export type WorkspaceAccessOptions = {
   store: Db;
   assignments?: WorkspaceAssignments;
-  /** Runner and coding-agent state for the onboarding page. */
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
@@ -59,13 +58,11 @@ export type WorkspaceAccessOptions = {
   onMemberRevoked?: () => Promise<void>;
   verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
   readTeams?: (signal: AbortSignal) => Promise<{ id: string; name: string; key: string }[]>;
-  /** Where over-limit counters are reported. Never receives a URL, code, state or cookie. */
+  // Security: Where over-limit counters are reported. Never receives a URL, code, state or cookie.
   log?: (line: string) => void;
 };
 
-/** What the server knows about the connection, beyond the request itself. */
 export type WorkspaceClient = {
-  /** The socket peer address. Forwarded headers are not trusted. */
   ip?: string | null;
 };
 
@@ -108,7 +105,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     startsPerLink: createRateLimiter(ONBOARDING_RATE_LIMITS.startsPerLink, now),
     failedCallbacksPerIp: createRateLimiter(ONBOARDING_RATE_LIMITS.failedCallbacksPerIp, now),
   };
-  /** Answers 429 and logs only the counter's name. Nothing reaches Linear or the outbox. */
   function limited(limiter: RateLimiter, retryAfterSeconds: number): Response {
     log(`Paws rate limit reached: ${limiter.rule.name}`);
     const response = json({ error: "Too many sign-in attempts. Try again later." }, 429);
@@ -224,7 +220,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     )
       return json({ error: "Use the configured Paws origin." }, 403);
     if (path.startsWith("/onboard/")) {
-      // `/onboard/<id>` is the page; `/onboard/<id>/github` starts its GitHub credit link.
       const github = path.endsWith(GITHUB_STEP);
       const linkId = path.slice("/onboard/".length, github ? -GITHUB_STEP.length : undefined);
       if (request.method !== (github ? "POST" : "GET"))
@@ -233,8 +228,9 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       if (!perIp.allowed) return limited(limits.startsPerIp, perIp.retryAfterSeconds);
       const link = (await options.assignments?.open(linkId)) ?? null;
       if (link === null) return notFound();
-      // A finished link shows only its signed-in creator where the task stands. Anyone else,
-      // signed in or not, gets the same 404 as an unknown link and learns nothing.
+      /* Security: A finished link shows only its signed-in creator where the task stands. Anyone
+       * else, signed in or not, gets the same 404 as an unknown link and learns nothing.
+       */
       const viewer =
         link.state === "done" ? await requestWorkspaceSession(store, request, now()) : null;
       const member =
@@ -248,7 +244,9 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           ? { link, member, viewer: viewer! }
           : null;
       if (github)
-        // The return path comes from the hold this route just verified, never from the request.
+        /* Security: The return path comes from the hold this route just verified, never from the
+         * request.
+         */
         return creator === null
           ? notFound()
           : attribution.startFromPage(request, `/onboard/${creator.link.linkId}`);
@@ -273,7 +271,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             memberVm: false,
           },
           github: credit,
-          // Without App client metadata there is nothing to start.
           githubLink:
             credit === null && attribution.configured
               ? {
@@ -315,7 +312,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         if (bootstrap !== null && !/^[A-Za-z0-9_-]{43}$/.test(bootstrap))
           return json({ error: "Invalid bootstrap grant" }, 400);
       }
-      // Links that carried a secret in the query string were replaced by /onboard/<link id>.
       if (url.searchParams.has("assignment"))
         return json(
           {
@@ -359,7 +355,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           result.identity.userId,
           AbortSignal.timeout(10_000),
         );
-      // A link sign-in's membership read counts toward the held issue under /health.
       const held =
         result.assignmentHash === null
           ? null
@@ -371,7 +366,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       )
         return json({ error: "Current Linear membership is required." }, 403);
       if (!identity.active || identity.guest) {
-        // A fresh read ends an existing membership and its sessions, as a membership refresh does.
         const known = await workspaceOf(identity.organizationId);
         const linked =
           known &&

@@ -5,14 +5,11 @@ import {
 } from "../finding-groups";
 import { esc } from "./format";
 
-/** A hairline list of dense rows, shared by the Findings list and the Groups view. */
 export const FINDING_LIST =
   "m-0 list-none divide-y divide-border rounded-base border border-border bg-secondary-background p-0";
-/** One finding: severity, then location, text and facts, then actions right-aligned. */
 export const FINDING_ROW =
   "finding grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 sm:grid-cols-[4rem_minmax(0,1fr)_auto]";
 
-/** P0 and P1 in the failed color, P2 in the awaiting color, P3 muted. */
 export function severityBadge(severity: string, label: string = severity): string {
   const tone = severity === "P0" || severity === "P1" ? "failed" : severity === "P2" ? "warn" : "";
   return `<span class="st ${tone}">${esc(label)}</span>`;

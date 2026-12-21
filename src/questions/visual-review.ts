@@ -15,12 +15,10 @@ import {
 import { askSteps } from "./lifecycle";
 import type { StoredQuestion } from "./store";
 
-/** The question Paws asks when an `approval: human` check has its files. */
 export const VISUAL_REVIEW_QUESTION = "Visual review: accept, or describe the changes you want.";
 
 export const VISUAL_REVIEW_OPTIONS = ["Accept", "Request changes"] as const;
 
-/** Paws reminds once after this long without an answer. There is no timeout. */
 export const VISUAL_REVIEW_REMINDER_MS = 24 * 60 * 60 * 1000;
 
 export const VISUAL_REVIEW_REMINDER =
@@ -44,18 +42,10 @@ export type VisualReviewKind = "review" | "continue";
 
 export type VisualReviewOutcome = "accepted" | "changes_requested" | "stale" | "continued";
 
-/**
- * A screen the reviewer was not asked about again: it matches one a person
- * already accepted, by bytes or within the pixel tolerance.
- */
 export type VisualReviewCarry = {
-  /** The new file the approval carries over to. */
   evidenceId: string;
-  /** The file the person accepted. */
   fromEvidenceId: string;
-  /** Question id of the accepted review. */
   approvalId: string;
-  /** Linear user id of whoever accepted it. */
   approvedBy: string;
   approvedAt: number;
   match: "identical" | "similar";
@@ -73,7 +63,6 @@ export type StoredVisualReview = {
   answeredAt: number | null;
   feedback: string | null;
   headCommit: string | null;
-  /** Files of `evidenceIds` that carried an earlier approval and were not asked about. */
   carried: VisualReviewCarry[];
 };
 
@@ -130,10 +119,6 @@ export function* insertVisualReviewSteps(q: Q, input: InsertInput): Steps<Stored
   return (yield* getVisualReviewSteps(q, input.questionId))!;
 }
 
-/**
- * The detail of the visual review link ask: how many screens changed and
- * which. Linear can't show them; the item page does.
- */
 export function visualReviewLinkDetail(
   checkId: string,
   screens: readonly string[],
@@ -180,11 +165,6 @@ export function* recordCarriedVisualReviewSteps(
   return (yield* getVisualReviewSteps(q, id))!;
 }
 
-/**
- * Records an accepted review without a question: every file carried an
- * earlier approval. It names the latest original approver. Call inside a transaction.
- */
-/** Every file of the review carried over, so nobody was asked. */
 export function carriedInFull(review: {
   evidenceIds: readonly string[];
   carried: readonly { evidenceId: string }[];
@@ -228,12 +208,6 @@ export function* humanApprovedScreensSteps(
   return [...seen.values()];
 }
 
-/**
- * Each file a person accepted for the check, oldest approval first, with the
- * approval it came from. A carried file points at the file the person saw, so
- * screens are always compared with what a person accepted. A review that went
- * stale still counts: the person accepted those screens.
- */
 export function* getVisualReviewSteps(q: Q, questionId: string): Steps<StoredVisualReview | null> {
   const row = (yield* visualReviewRowSteps(q, questionId)) as VisualReviewRow | undefined;
   return row === undefined ? null : mapVisualReview(row);
@@ -376,11 +350,6 @@ export function visualReviewStaleHandoff(checkId: string): string {
 
 type ReviewFile = { displayName: string; link: string; assetUrl?: string };
 
-/**
- * The question text, then each file inline when Linear has it, or its Paws
- * link. A changed screen shows the approved version first, beside the new one.
- * Screens that carried an approval over are named, not shown.
- */
 export function visualReviewBody(
   files: readonly (ReviewFile & { approved?: ReviewFile })[],
   carried: readonly string[] = [],
@@ -415,12 +384,10 @@ function escapeLabel(text: string): string {
   return text.replace(/[\\[\]]/g, "\\$&");
 }
 
-/** The one Linear line when every screen of a check carried its approval over. */
 export function visualReviewCarriedNote(approvedAt: number, now: number): string {
   return `Visual review carried over: unchanged since your approval at ${approvalTime(approvedAt, now)}.`;
 }
 
-/** `21:57 UTC`, with the date in front when it was another day. */
 export function approvalTime(at: number, now: number): string {
   const iso = new Date(at).toISOString();
   const time = `${iso.slice(11, 16)} UTC`;

@@ -34,10 +34,6 @@ export type HealthOptions = {
   linearWebhook: boolean | (() => Promise<boolean>);
   githubWebhook: boolean;
   now?: () => number;
-  /**
-   * Live job loop. Omitted when this process has no loop (onboarding). A null
-   * or not-yet-polling result means startup, not a stall.
-   */
   jobLoop?: () => JobLoopLiveness | null;
   disk?: { paths: Readonly<Record<string, string>>; statfs?: StatFs };
   instanceId?: string;
@@ -58,7 +54,7 @@ function diskSpace(path: string, statfs: StatFs = statfsSync) {
   return { freeBytes, minFreeBytes, low: freeBytes < minFreeBytes };
 }
 
-/** Local reads only. Log changes so a failed probe and recovery appear in the journal. */
+// Why: Local reads only. Log changes so a failed probe and recovery appear in the journal.
 export function createHealthReport(options: HealthOptions) {
   let previous: string | undefined;
   return async () => {
@@ -80,7 +76,9 @@ export function createHealthReport(options: HealthOptions) {
       try {
         checks[name] = await query();
       } catch {
-        // Do not expose SQL errors, file paths, or delivery contents on this public route.
+        /* Security: Do not expose SQL errors, file paths, or delivery contents on this public
+         * route.
+         */
         checks[name] = { status: "failed", reason: "read_failed" };
       }
     };
@@ -103,7 +101,6 @@ export function createHealthReport(options: HealthOptions) {
         const claimAge = live.lastClaimAt === null ? null : Math.max(0, now - live.lastClaimAt);
         const tickStale = tickAge === null || tickAge >= JOB_PROGRESS_STALE_MS;
         const claimStale = claimAge === null || claimAge >= JOB_PROGRESS_STALE_MS;
-        // Full general capacity is progress, even when a handler outlives the minute.
         const saturated = live.inFlight >= live.workerCount;
         const detail = { count: due.count, ageMs, maxAgeMs: JOB_PROGRESS_STALE_MS };
         if (ageMs < JOB_PROGRESS_STALE_MS || saturated || (!tickStale && !claimStale))

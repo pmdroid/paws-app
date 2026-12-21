@@ -110,7 +110,8 @@ test("a retro review card shows its four fields in one grid and its decision but
     ["BUTTON", "Reject"],
   ]);
   expect(
-    grids[0]!.compareDocumentPosition(row) & 4 /* Node.DOCUMENT_POSITION_FOLLOWING */,
+    grids[0]!.compareDocumentPosition(row) &
+      4 /* Why: The test runs without the DOM global Node. This is DOCUMENT_POSITION_FOLLOWING. */,
   ).toBeTruthy();
 });
 

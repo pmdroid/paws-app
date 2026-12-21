@@ -10,10 +10,6 @@ export function clearRepositorySettings(): void {
   renderMarkup(root, "");
 }
 
-/**
- * The Repositories page has no settings of its own: agents may always read the repository and
- * Paws keeps no local mirrors. It points to each repository's `.agents/paws.yaml`.
- */
 export function mountRepositorySettings(_engine: string | null): void {
   const root = document.querySelector<HTMLElement>("#repositories-settings");
   if (!root || root.dataset.mounted) return;

@@ -98,12 +98,10 @@ describe("hooks section", () => {
     expect(section).toContain("grid-cols-1");
     expect(section).toContain("min-w-0");
     expect(section).toContain("lg:grid-cols-");
-    // Long commands wrap inside their cell instead of widening the table.
     for (const cell of classNames(html, "skill-cell")) {
       expect(cell).toContain("min-w-0");
       expect(cell).toContain("[overflow-wrap:anywhere]");
     }
-    // The agents column only grows to its Remove button.
     for (const cell of classNames(html, "skill-state")) {
       expect(cell).toContain("w-px");
       expect(cell).toContain("[overflow-wrap:normal]");

@@ -17,7 +17,6 @@ import { routeHref } from "./route";
 
 export type LaneFilter = "all" | "mine";
 
-/** Every task Closeout accepted that waits to merge, one card per lane: person, project, repository. */
 export function renderMergeQueue(
   queue: MergeQueueResponse,
   lanes: { filter: LaneFilter; userId: string | null; query?: string } = {
@@ -88,7 +87,6 @@ type Group = {
   key: string;
   title: string;
   ownerId: string | null;
-  /** Null gathers the tasks Paws knows no repository for. */
   repository: string | null;
   settings: StatusMergeSettings;
   waiting: StatusMergeEntry[];
@@ -113,8 +111,6 @@ function groups(queue: MergeQueueResponse): Group[] {
   for (const entry of queue.entries) group(entry).waiting.push(entry);
   for (const entry of queue.history) group(entry).history.push(entry);
   for (const found of byLane.values()) {
-    // An issue rule changes one task, not the repository. The section shows the settings most
-    // tasks there use; a task its rule sets apart says so in its row.
     const plain = [...found.waiting, ...found.history].find(
       (entry) => entry.settings.rule === null,
     );
@@ -188,7 +184,6 @@ const STEP: Record<MergeWaitReason, { label: string; state: string }> = {
   rate_limit: { label: "GitHub rate limit", state: "warn" },
 };
 
-/** What the head waits on, after "waiting on" in its predicate line. */
 const WAITING_ON: Record<MergeWaitReason, string> = {
   ahead: "the pull requests ahead",
   ci: "ci",
@@ -198,14 +193,12 @@ const WAITING_ON: Record<MergeWaitReason, string> = {
   rate_limit: "GitHub's rate limit",
 };
 
-/** A step's glyph, in the color `statePill` gives its state. A step has no failed state, so no ✗. */
 const GLYPH: Record<StepState, { glyph: string; color: string }> = {
   done: { glyph: "✓", color: "text-state-ok" },
   run: { glyph: "◌", color: "text-state-running" },
   wait: { glyph: "◌", color: "text-muted-foreground" },
 };
 
-/** The head of a repository's queue: what `mergeable` waits on, one tile per step. */
 function headCard(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): string {
   const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
   const merging = isMerging(entry);
@@ -252,7 +245,6 @@ function isMerging(entry: StatusMergeEntry): boolean {
   return entry.steps.length > 0 && entry.steps.every((step) => step.state === "done");
 }
 
-/** "Merging · batch of 2", "Waiting for CI · 4 of 6 checks", "After ENG-1: both change a.ts". */
 function stepPill(group: Group, entry: StatusMergeEntry): string {
   if (isMerging(entry)) {
     const batch = group.waiting.filter(isMerging).length;
@@ -321,7 +313,6 @@ function pullLink(item: MergeQueueIssue | undefined): string {
     : `#${item.pr.number}`;
 }
 
-/** "35m", "2h 10m": how long since Closeout accepted it. */
 function waited(iso: string, now: string): string {
   const since = ago(iso, now);
   return since === "just now" ? "under a minute" : since.replace(/ ago$/, "");

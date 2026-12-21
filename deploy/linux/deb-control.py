@@ -29,7 +29,7 @@ def active_services():
     active = []
     for unit in UNITS:
         result = subprocess.run(["/usr/bin/systemctl", "is-active", unit], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        # A daemon waiting out RestartSec after a crash is "activating" and exits 3; it is meant to run.
+        # Why: A daemon waiting out RestartSec after a crash is "activating" and exits 3; it is meant to run.
         if result.returncode == 0 or result.stdout.strip() == b"activating":
             active.append(unit)
         elif result.returncode not in (3, 4):
@@ -55,8 +55,7 @@ def stop(next_version):
     active = active_services()
     if not RESTART.exists():
         installer.write_atomic(RESTART, json.dumps(active).encode(), 0o600)
-    # An upgrade keeps the runner running from /opt/paws-runner/current, which the unpack leaves alone;
-    # configure stops it only to switch to the prepared release. A removal stops it here.
+    # Invariant: Keep the current release running until configure can switch to the prepared one.
     if next_version is None:
         installer.stop_for_install()
 
@@ -232,15 +231,13 @@ def configure():
             return
         if not RESTART.exists():
             installer.write_atomic(RESTART, json.dumps(active_services()).encode(), 0o600)
-        # The release goes in place and the agents install beside the current ones while the runner keeps
-        # running; a failure stops here, naming the agent, with the runner, its release and agents unchanged.
-        # install() stops the runner only to switch `current`.
+        # Invariant: A failed preparation must leave the running release and its agents untouched.
         installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=defer)
         if installed.get("pending"):
             print(json.dumps(installed))
             return
         installed["agents"] = installer.finish_agents(agents)
-        # Before the runner starts again, so it comes back without a docker group membership Paws removed.
+        # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
         installed["docker"] = installer.configure_docker_access(docker)
         installed["linger"] = installer.configure_agent_linger()
         configure_user_namespaces()
@@ -251,13 +248,12 @@ def configure():
     restore()
     installer.clear_pending_configure(applying)
     journal.end("stop-to-start")
-    # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).
     installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
     try:
         with journal.phase("prune"):
             installed["pruned"] = installer.prune()
     except (OSError, ValueError) as error:
-        # The runner is already running the new release; old versions stay until the next upgrade.
+        # Why: The runner is already running the new release; old versions stay until the next upgrade.
         installed["pruned"] = {"skipped": " ".join(str(error).split())[:300]}
     print(json.dumps(installed))
 
@@ -269,8 +265,7 @@ def restore():
         active = []
     if not isinstance(active, list) or any(unit not in {*UNITS, *RETIRED} for unit in active):
         raise ValueError("Invalid runner restart state")
-    # Enrollment ends with `systemctl enable --now`, so an enabled runner always starts again,
-    # whatever state the upgrade found it in.
+    # Why: Enrollment ends with `systemctl enable --now`, so an enabled runner always starts again, whatever state the upgrade found it in.
     start = [unit for unit in UNITS if unit in active or unit in enabled_services()]
     if start:
         installer.release.command(["/usr/bin/systemctl", "start", "--", *start])

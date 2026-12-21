@@ -57,7 +57,6 @@ function fastOn(option: SessionConfigOption): boolean {
   return option.type === "boolean" ? option.currentValue === true : option.currentValue === "on";
 }
 
-/** Fast mode is retired: an agent that offers it runs with it off. Returns whether it offers it. */
 async function turnFastOff(
   ctx: ClientContext,
   sessionId: string,
@@ -88,7 +87,6 @@ export async function selectSessionProfile(
     effort: string | null;
     efforts: Array<{ id: string; name: string }>;
     fast: boolean;
-    /** Set when the profile's 1M entry was missing and its standard model ran instead. */
     standardWindow?: { requested: string; name: string };
   }
 > {
@@ -182,7 +180,6 @@ export async function selectSessionProfile(
   };
 }
 
-/** The Linear line for a run whose 1M entry this runner's account does not offer. */
 export function standardWindowNotice(name: string): string {
   return `${name} ran with the standard window: this runner's Claude account doesn't offer 1M.`;
 }

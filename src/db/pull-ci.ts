@@ -30,7 +30,6 @@ export type PullCiObservation = "recorded" | "known";
 
 const TERMINAL = new Set<PullCiOutcome>(["restarted", "asked"]);
 
-/** `enqueued`: this call added the job that gathers the item's feedback. */
 export function* recordPullCiFailureSteps(
   q: Q,
   failure: Omit<PullCiFailureRecord, "handledAt" | "outcome">,
@@ -206,7 +205,6 @@ function mapRow(q: Q, row: Row): PullCiFailureRecord {
   };
 }
 
-/** Keep the lane timer in the existing failure row without scheduling review feedback. */
 export function* laneCiFailureTimeSteps(
   q: Q,
   failure: Omit<PullCiFailureRecord, "handledAt" | "outcome">,
@@ -233,7 +231,6 @@ export function* laneCiFailureTimeSteps(
   return first;
 }
 
-/** Observing another head invalidates the old collection window. */
 export function* resetOtherLaneCiFailuresSteps(q: Q, itemId: string, head: string) {
   const t = q.t.pullCiFailure;
   yield* q.exec(

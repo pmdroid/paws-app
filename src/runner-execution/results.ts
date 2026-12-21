@@ -21,10 +21,6 @@ export function runnerResultsRootRule(options: RunnerResults): SharedDirectoryRu
   return { owners: [options.runnerUid ?? options.agentUid], gid: options.resultsGid, mode: 0o770 };
 }
 
-/**
- * The users a result may belong to: the configured agent user, paws-runner and paws-agent. An
- * execution keeps the user it was admitted as when agentUser changes, in either direction.
- */
 function resultOwners(options: RunnerResults): number[] {
   return [
     ...new Set(
@@ -211,7 +207,6 @@ function openResultFile(
   return fd;
 }
 
-/** Up to `length` bytes of a large result file from `offset`, without reading the rest. */
 export function readRunnerResultRange(
   options: RunnerResults,
   executionId: string,

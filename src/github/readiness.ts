@@ -150,7 +150,6 @@ export type FailedCheck = {
   name: string;
   url: string | null;
   logTail?: string | null;
-  /** The check with this name also failed on the base branch's head. */
   failsOnBase?: boolean;
 };
 
@@ -172,9 +171,7 @@ export type Readiness = (
   waitingChecks?: { name: string; url: string | null }[];
   onlyCancelled?: true;
   failedActions?: string[];
-  /** Set when CI is green and only unresolved review threads hold the merge. */
   unresolvedThreads?: number;
-  /** Every check on the head with its conclusion, set when CI is green. */
   passed?: PassedCheck[];
   main?: MainCi;
   pullRunMissing?: true;
@@ -184,10 +181,8 @@ export type Readiness = (
 
 export type MainCi = "green" | "pending" | "failed";
 
-/** A check that reported green on the head. `conclusion` is GitHub's, such as `SUCCESS`. */
 export type PassedCheck = { name: string; conclusion: string; url: string | null };
 
-/** Conclusions and states that fail the pull request. Anything else that is not green waits. */
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE"]);
 const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
@@ -198,18 +193,12 @@ type Check = {
   url: string | null;
   startedAt: string | null;
   completedAt: string | null;
-  /** The Actions job id, when GitHub Actions ran the check. */
   actionsJob: number | null;
   summary: string | null;
-  /**
-   * A plain commit status or a check run from an app other than GitHub Actions. It holds the
-   * merge only when branch protection requires it. A check run whose app is hidden is not.
-   */
   thirdParty: boolean;
   workflow: { event: string; path: string; url: string } | null;
 };
 
-/** Lines and characters of a failing check's log that Paws keeps and hands to the agent. */
 export const LOG_TAIL_LINES = 60;
 export const LOG_TAIL_CHARS = 6000;
 
@@ -239,7 +228,6 @@ type ReadinessInput = {
   repo: string;
   prNumber: number;
   head: string;
-  /** Paws publication time for the exact requested head, in milliseconds. */
   publishedAt?: (head: string) => number | null | Promise<number | null>;
   sleep?: (ms: number) => Promise<void>;
   isCancelled?: () => Promise<boolean>;
@@ -293,11 +281,6 @@ export async function waitForMergeReadiness(input: ReadinessInput): Promise<Read
   return { outcome: "blocked", message: `merge timed out waiting for GitHub: ${previous}` };
 }
 
-/**
- * Read the checks and review threads once. Green means every expected check
- * (required on the base branch, or reported on the base branch's head) has
- * reported on `head`, and every reported check finished with SUCCESS.
- */
 export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
   const reason = readinessReads.getStore()?.(input.head) ?? "reread";
   incrementCounter("github.readiness_read", { reason });
@@ -400,7 +383,6 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         if (!more[key]) continue;
         const rollup = rollups[key];
         if (rollup === null) {
-          // A commit without a rollup has no checks yet.
           more[key] = false;
           continue;
         }
@@ -570,10 +552,6 @@ function startedLater(
 }
 
 const PULL_EVENTS = new Set(["pull_request", "pull_request_target"]);
-/**
- * Events whose workflow runs GitHub counts toward a pull request's required checks. A check run
- * from any other event (such as `workflow_dispatch`) does not appear in the pull request's checks.
- */
 const CHECK_EVENTS = new Set([
   ...PULL_EVENTS,
   "push",
@@ -645,12 +623,14 @@ async function pullChecks(
     if (!gatedNames.has(check.name)) return [check];
     const workflow = check.workflow;
     if (!workflow || !triggered.has(workflow.path)) return [];
-    // A workflow that runs on pull requests must have a pull_request run for the head; a push
-    // run alone does not prove the pull request's own CI ran.
+    /* Invariant: A workflow that runs on pull requests must have a pull_request run for the head;
+     * a push run alone does not prove the pull request's own CI ran.
+     */
     if (!runs.pull.has(workflow.path)) return [];
-    // Required checks evaluate the latest check suite for the workflow. A newer push run decides
-    // the check even when an older pull_request run passed, so a check from an older run is not
-    // the one branch protection sees.
+    /* Why: Required checks evaluate the latest check suite for the workflow. A newer push run
+     * decides the check even when an older pull_request run passed, so a check from an older run
+     * is not the one branch protection sees.
+     */
     const latest = runs.all.get(workflow.path);
     if (latest?.status !== "completed") return [];
     if (String(latest.id) !== workflowRun(workflow.url)) return [];
@@ -733,11 +713,6 @@ const workflowRunSchema = z.object({
 
 type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
-/**
- * The head's workflow runs by workflow path: `all` is the latest run whose event counts toward a
- * pull request's checks, `pull` the latest pull_request run. Required checks evaluate the latest
- * check suite for each workflow, so `all` is the run branch protection reads.
- */
 async function workflowRuns(
   input: ReadinessInput,
   token: string,
@@ -911,7 +886,6 @@ function waitingCheck(check: Check, required: Set<string>): WaitingCiCheck {
   };
 }
 
-/** Every check on the head, with the log tail of each failing one. A log that can't be read is left out. */
 async function withLogTails(
   input: ReadinessInput,
   token: string,
@@ -949,7 +923,6 @@ async function withLogTails(
   };
 }
 
-/** The job log for GitHub Actions, otherwise the check's summary text. */
 async function readLogTail(
   input: ReadinessInput,
   token: string,
@@ -976,10 +949,6 @@ async function readLogTail(
   return summary === "" ? null : { tail: summary, source: "summary" };
 }
 
-/**
- * The end of a log, up to the last `##[error]` line when there is one, so post-job cleanup
- * does not push the failure out. Timestamps, colour codes and group markers are removed.
- */
 export function logTail(log: string): string {
   const lines = cleanLogLines(log);
   const lastError = lines.findLastIndex((line) => line.startsWith("##[error]"));
@@ -1027,7 +996,6 @@ const rulesSchema = z.array(
   }),
 );
 
-/** Required checks on the base branch from branch protection and rulesets, or null if unreadable. */
 async function readRequiredChecks(
   input: ReadinessInput,
   token: string,
@@ -1074,7 +1042,6 @@ async function readRequiredChecks(
   }
 }
 
-/** CI on the pull request's head, read once: review threads do not count. */
 export type PullCi =
   | { state: "green"; checks: PassedCheck[]; main?: MainCi }
   | { state: "pending"; message: string }
@@ -1085,7 +1052,6 @@ export type PullCi =
       waitingChecks?: Readiness["waitingChecks"];
       message?: string;
     }
-  /** The head is not the pull request's, the pull request is closed, or GitHub was unreadable. */
   | { state: "unknown"; message: string; moved?: true; rateLimitResetAt?: number };
 
 export async function readPullCi(input: {

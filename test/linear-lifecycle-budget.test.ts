@@ -452,7 +452,6 @@ async function runTask(input: {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         const open = await findOpenQuestion(db, "session");
         if (open !== null && open.kind === "link" && !asked.includes("visual-review")) {
-          // The screens are approved on the item page; a Linear reply never approves them.
           asked.push("visual-review");
           const workspaceId = (
             await db.run((q) => q.all(q.orm.select({ id: q.t.workspace.id }).from(q.t.workspace)))
@@ -546,7 +545,6 @@ test("Linear requests for a long Closeout with an agent question and a visual re
         ...toolCalls(round + 10),
       ],
       (worktree, round) => [...toolCalls(round), write(worktree, "draft.txt")],
-      // The visual review waits beside the checks of this head, so this round also passes them.
       (worktree, round) => {
         writeFileSync(path.join(worktree, "shot.png"), PNG);
         return [
@@ -566,9 +564,6 @@ test("Linear requests for a long Closeout with an agent question and a visual re
     "session-read": 1,
     "task-access": 7,
   });
-  // Session metadata is latest-wins, so dispatch timing can coalesce a request.
-  // Keep the request ceiling without requiring every intermediate update to be sent.
-  // This includes putting the visual review link on the session and taking it off again.
   expect(result.perCaller["outbox"], result.operations).toBeLessThanOrEqual(14);
 }, 60_000);
 

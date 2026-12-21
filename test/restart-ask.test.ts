@@ -416,7 +416,6 @@ describe("restart and ask", () => {
       outbox: await listOutbox(db),
       jobs: await listJobs(db),
     }).toEqual(before);
-    // Even a replay of the persisted old job is ignored at the orchestrator boundary.
     await setJob(db, oldId, { status: "pending", runAt: 0 });
     const clock = new FakeClock(3);
     const jobs = new JobLoop(db, clock);

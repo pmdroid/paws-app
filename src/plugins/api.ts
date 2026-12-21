@@ -1,4 +1,3 @@
-// The built-in plugin contract contains only data types and the definition helper.
 export const PLUGIN_API_VERSION = 1;
 export const PLUGIN_KINDS = ["stage", "vm-provider", "issue-provider"] as const;
 
@@ -23,7 +22,6 @@ export function definePlugin<const T extends PluginDefinition>(definition: T): T
   return definition;
 }
 
-// VM adapters describe provider operations, not scheduling, storage, or enrollment.
 export type VmCreateSpec = Readonly<{
   cpu?: number;
   memoryGb?: number;
@@ -31,9 +29,8 @@ export type VmCreateSpec = Readonly<{
   image?: string;
   standalone?: true;
   snapshot?: string;
-  // Host-generated first-boot data; never taken from repository settings.
+  // Security: Host-generated first-boot data; never taken from repository settings.
   startupData?: string;
-  // Optional trusted runner release image selected by the host, not the repository.
   runnerImage?: string;
 }>;
 
@@ -75,7 +72,7 @@ export interface VmLifecycleReporter {
 }
 
 export interface VmAdapter {
-  // The host chooses both values. After an uncertain create, look up that same name.
+  // Invariant: The host chooses both values. After an uncertain create, look up that same name.
   create(
     name: string,
     spec: VmCreateSpec,
@@ -84,14 +81,13 @@ export interface VmAdapter {
   ): Promise<ProviderVmRef>;
   status(name: string): Promise<ProviderVmState>;
   delete(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
-  // Apply or verify the provider's inbound firewall. Failure must block readiness.
+  // Invariant: Apply or verify the provider's inbound firewall. Failure must block readiness.
   closeInbound?(name: string): Promise<void>;
   sleep?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 }
 
-/** Provider owns setup; the host keeps the claim, enrollment secret and ready decision. */
 export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
 
 export type VmRemoteInstall = Readonly<{
@@ -101,7 +97,6 @@ export type VmRemoteInstall = Readonly<{
   now(): number;
   wait(ms: number): Promise<void>;
   assertCurrent(): Promise<void>;
-  /** Shared, pinned installer bound by the host to this VM and claim. */
   begin(): Promise<VmRemoteInstallStatus>;
   inspect(): Promise<VmRemoteInstallStatus>;
 }>;

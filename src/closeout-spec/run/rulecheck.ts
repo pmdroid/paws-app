@@ -29,10 +29,6 @@ export function rulecheckPasses(result: RulecheckResult, mode: "shadow" | "enfor
   return mode === "shadow" || result.outcome === "clean" || result.baselineAllowed === true;
 }
 
-/**
- * The `carried` entry that tells the checks command Paws reuses the agent's Rulecheck result. No
- * policy check id contains `:`, so carrying a policy check named `rulecheck` never skips it.
- */
 export const RULECHECK_REUSED = "paws:rulecheck";
 
 export function rulecheckTreeDigest(

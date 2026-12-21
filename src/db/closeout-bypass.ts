@@ -1,11 +1,6 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
-/**
- * A failed Closeout check a bypass link ask offers, as Closeout judged it on
- * the asked head. A person who bypasses it on the item page fills in the reason
- * and their name.
- */
 export type CloseoutBypassCheck = {
   questionId: string;
   checkId: string;
@@ -14,7 +9,6 @@ export type CloseoutBypassCheck = {
   attempt: number | null;
   message: string;
   reason: string | null;
-  /** Linear user id of the person who bypassed the check. */
   approvedBy: string | null;
   approvedByName: string | null;
   approvedAt: number | null;
@@ -76,7 +70,6 @@ export function* listCloseoutBypassChecksSteps(
   }));
 }
 
-/** Records who bypassed which offered check and why. Returns false when a check was not offered or already decided. */
 export function* approveCloseoutBypassChecksSteps(
   q: Q,
   questionId: string,
@@ -112,7 +105,6 @@ export function* approveCloseoutBypassChecksSteps(
   return true;
 }
 
-/** The synchronous `approveCloseoutBypassChecksSteps`, for callers that are not async yet. */
 export async function approveCloseoutBypassChecks(
   store: Db,
   questionId: string,

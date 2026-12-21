@@ -9,9 +9,9 @@ import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
-/**
- * Tasks no longer have the runner's bin folder on `PATH`, so everything Paws starts from there
- * must start by absolute path. Each process here starts with a `PATH` that finds nothing.
+/* Invariant: Tasks no longer have the runner's bin folder on `PATH`, so everything Paws starts
+ * from there must start by absolute path. Each process here starts with a `PATH` that finds
+ * nothing.
  */
 const EMPTY_PATH = "/nonexistent-paws-bin";
 
@@ -70,7 +70,6 @@ test("a runner release runs the claude and codex CLIs from its launchers' absolu
   for (const name of ["claude", "codex"]) writeFileSync(join(base, "bin", name), "#!/bin/sh\n");
   expect(providerCliPath("claude", release, base)).toBe(join(base, "bin", "claude"));
   expect(providerCliPath("codex", join(base, "current"), base)).toBe(join(base, "bin", "codex"));
-  // A checkout keeps the developer's own CLI from their PATH.
   expect(providerCliPath("codex", tempRoot(), base)).toBe("codex");
 });
 

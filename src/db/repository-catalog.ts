@@ -143,10 +143,6 @@ export function* listRepositoryCandidatesSteps(
     .map(({ owner, repo, remoteUrl }) => ({ owner, repo, remoteUrl }));
 }
 
-/**
- * Whether the team may use this repository (`owner/repo` in lower case): the team maps it, or the
- * team maps none and it is in the catalog.
- */
 export function* teamRepositoryAllowedSteps(
   q: Q,
   workspaceId: string,

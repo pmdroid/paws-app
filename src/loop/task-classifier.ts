@@ -109,7 +109,6 @@ function classification(value: unknown): TaskClassification {
       throw new Error("Repository context must be a boolean");
     const understood = understoodSentence(input.understood);
     const estimate = input.mode === "code" ? scopeEstimate(input.estimate) : undefined;
-    // A plan reads the repository it splits work for and labels the sub-issues with it.
     return {
       mode: input.mode as TaskMode,
       ...(input.repository === true || input.mode === "plan" ? { repository: true } : {}),

@@ -32,7 +32,6 @@ const NEW_SUBSCRIPTION_KEYS = new Set(["url", "projectId", "events"]);
 function newSubscription(value: unknown) {
   if (typeof value !== "object" || !value || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
-  // A missing or null project means every issue in the workspace.
   const projectId = input.projectId ?? null;
   if (
     !Object.keys(input).every((name) => NEW_SUBSCRIPTION_KEYS.has(name)) ||
@@ -56,7 +55,7 @@ function newSubscription(value: unknown) {
   }
 }
 
-/** Call only after verifying a live dashboard session, Origin and write CSRF. */
+// Security: Call only after verifying a live dashboard session, Origin and write CSRF.
 export async function manageWorkspaceWebhooks(
   request: Request,
   options: {

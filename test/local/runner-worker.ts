@@ -102,7 +102,6 @@ export async function probeRunnerWorker(
       },
     };
   }
-  /** A run checks out at work/<run id>; the other commands keep work/<execution id>. */
   function runCheckout(run: RunnerJob, ...path: string[]): string {
     if (run.command.type !== "run") throw new Error("Expected run");
     return join(root, "work", run.command.runId, ...path);
@@ -725,8 +724,9 @@ export async function probeRunnerWorker(
     JSON.parse(readFileSync(join(oversizedOutput, "result.json"), "utf8")).run.errorMessage,
     oversized.run.errorMessage,
   );
-  // The prompt response ends the turn, so an update sent after it is ignored
-  // rather than racing teardown into the review text and the journal.
+  /* Why: The prompt response ends the turn, so an update sent after it is ignored rather than
+   * racing teardown into the review text and the journal.
+   */
   const lateAgent = launch(9, [
     { type: "update", update: chunk },
     {

@@ -5,7 +5,6 @@ import { createRunnerPlacement, type RunnerPlacement } from "../runner-placement
 import type { GroupingHelper } from "../finding-groups";
 import { createRemoteSessionAgentRunner } from "./helpers";
 
-/** One issued turn per day; shared helper lifecycle records usage and auth/quota outcomes. */
 export function createFindingGroupHelper(options: {
   store: Db;
   helpers: () => Promise<RunnerHelpers>;

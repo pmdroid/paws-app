@@ -19,23 +19,17 @@ import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { codexRolloutSession, GROK_EXCLUDED_FILES, grokCwdFolder } from "./session-snapshot";
 
-/** The bundle's checksum or size is not the one the signed command names. */
 export class SessionIntegrityError extends Error {}
-/** The bundle holds an entry the allowlist refuses, or is not a bundle at all. */
 export class SessionUnpackError extends Error {}
 
-/** Claude keys a session directory by its cwd and shortens names over 200 characters. */
 const CLAUDE_PROJECT_NAME_LIMIT = 200;
-/** The most a restored session may unpack to, against a bundle that inflates without end. */
 const MAX_UNPACKED_BYTES = 17_179_869_184;
 const HEADER_LIMIT = 8_192;
 const DATA_MARKER = ',"data":"';
 const SEGMENT = /^[A-Za-z0-9._-]{1,255}$/;
 
 export type RestoredAgentSession = {
-  /** Files written, relative to the agent home. */
   files: string[];
-  /** Directories created, deepest last. */
   directories: string[];
 };
 
@@ -43,7 +37,6 @@ function refuse(message: string): never {
   throw new SessionUnpackError(message);
 }
 
-/** The bundle path's parts, and whether it is the session file the bundle must hold. */
 type AllowedPath = (path: string) => { parts: string[]; session: boolean };
 
 function pathParts(path: string): string[] {
@@ -56,11 +49,6 @@ function pathParts(path: string): string[] {
   return parts;
 }
 
-/**
- * The bundle path's parts when it is the session's `.jsonl` or a file in its sidecar folder,
- * under the project folder for `cwd`. Anything else, `..`, absolute paths and credential
- * files are refused.
- */
 function claudePath(path: string, cwd: string, sessionId: string): string[] {
   const parts = pathParts(path);
   const sanitized = cwd.replace(/[^a-zA-Z0-9]/g, "-");
@@ -81,11 +69,6 @@ function claudePath(path: string, cwd: string, sessionId: string): string[] {
   return parts;
 }
 
-/**
- * The bundle path's parts when it is the rollout for `sessionId` in a date folder under
- * `.codex/sessions`. Anything else, including `auth.json`, `config.toml` and other rollouts,
- * is refused.
- */
 function codexPath(path: string, sessionId: string): string[] {
   const parts = pathParts(path);
   if (
@@ -101,15 +84,12 @@ function codexPath(path: string, sessionId: string): string[] {
   return parts;
 }
 
-/**
- * The bundle path's parts when it is a file in the folder for `sessionId` under
- * `.grok/sessions/<encoded cwd>`. Anything else, including `auth.json`, `config.toml`,
- * `mcp_credentials.json`, the cwd folder's own files and other sessions, is refused.
- */
 function grokPath(path: string, cwd: string, sessionId: string): string[] {
   const folder = grokCwdFolder(cwd);
   const parts = path.split("/");
-  // The encoded cwd holds `%`, which no other segment may; it must be this cwd's exactly.
+  /* Invariant: The encoded cwd holds `%`, which no other segment may; it must be this cwd's
+   * exactly.
+   */
   pathParts([...parts.slice(0, 2), ...parts.slice(3)].join("/"));
   if (
     !folder ||
@@ -124,10 +104,6 @@ function grokPath(path: string, cwd: string, sessionId: string): string[] {
   return parts;
 }
 
-/**
- * The bundle's bytes, read in step with the consumer. Each read is synchronous, so none is in flight
- * when an early exit destroys the stream and closes the descriptor.
- */
 function* bundleChunks(fd: number): Generator<Buffer> {
   let position = 0;
   while (true) {
@@ -139,7 +115,6 @@ function* bundleChunks(fd: number): Generator<Buffer> {
   }
 }
 
-/** Hashes the whole bundle file and checks it against the signed size and sha256. */
 function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
   const info = fstatSync(fd);
   if (!info.isFile() || info.size !== sizeBytes)
@@ -159,7 +134,6 @@ function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
 
 type BundleSource = { bundle: string; home: string; sizeBytes: number; sha256: string };
 
-/** Unpacks a Claude session bundle from `writeClaudeSessionBundle`, as `restoreSessionBundle`. */
 export function restoreClaudeSessionBundle(
   options: BundleSource & { cwd: string; sessionId: string },
 ): Promise<RestoredAgentSession> {
@@ -169,10 +143,6 @@ export function restoreClaudeSessionBundle(
   });
 }
 
-/**
- * Unpacks a Codex bundle from `writeCodexSessionBundle`, as `restoreSessionBundle`: the one
- * rollout, in the date folder it was saved from. A second entry is refused.
- */
 export function restoreCodexSessionBundle(
   options: BundleSource & { sessionId: string },
 ): Promise<RestoredAgentSession> {
@@ -184,9 +154,9 @@ export function restoreCodexSessionBundle(
   });
 }
 
-/**
- * Unpacks a Grok bundle from `writeGrokSessionBundle`, as `restoreSessionBundle`: the session
- * folder, under the same encoded cwd it was saved from. The bundle must hold `updates.jsonl`.
+/* Invariant: Unpacks a Grok bundle from `writeGrokSessionBundle`, as `restoreSessionBundle`: the
+ * session folder, under the same encoded cwd it was saved from. The bundle must hold
+ * `updates.jsonl`.
  */
 export function restoreGrokSessionBundle(
   options: BundleSource & { cwd: string; sessionId: string },
@@ -197,12 +167,12 @@ export function restoreGrokSessionBundle(
   });
 }
 
-/**
- * Unpacks a session bundle into `home`, at the same paths it was saved from. The whole file is
- * checked against `sha256` first, then each entry is streamed without holding the file in memory.
- * Each path must pass `allowed`. Directories are opened without following links, an existing
- * link or non-file at a target path is refused, and files are written with mode 0600 through a
- * staging name. On any failure everything written is removed before the error is thrown.
+/* Invariant: Unpacks a session bundle into `home`, at the same paths it was saved from. The whole
+ * file is checked against `sha256` first, then each entry is streamed without holding the file in
+ * memory. Each path must pass `allowed`. Directories are opened without following links, an
+ * existing link or non-file at a target path is refused, and files are written with mode 0600
+ * through a staging name. On any failure everything written is removed before the error is
+ * thrown.
  */
 async function restoreSessionBundle(
   options: BundleSource,
@@ -218,7 +188,6 @@ async function restoreSessionBundle(
     let header = "";
     let entry: { fd: number; staging: string; target: string; path: string } | undefined;
     let pending = "";
-    // "header": reading `{"path":…,"mode":…,"data":"`; "data": base64 up to `"`; "tail": `}\n`.
     let state: "header" | "data" | "tail" = "header";
     let tail = "";
     let sawSession = false;
@@ -359,7 +328,7 @@ async function restoreSessionBundle(
   }
 }
 
-/** Removes restored files and the folders the restore created, never following a link. */
+// Security: Removes restored files and the folders the restore created, never following a link.
 export function removeRestoredSession(home: string, restored: RestoredAgentSession): void {
   const base = home.replace(/\/+$/, "");
   for (const path of restored.files) {
@@ -370,7 +339,9 @@ export function removeRestoredSession(home: string, restored: RestoredAgentSessi
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  // A folder the restore created goes only when empty: a new session may already be beside it.
+  /* Invariant: A folder the restore created goes only when empty: a new session may already be
+   * beside it.
+   */
   for (const directory of [...restored.directories].reverse())
     try {
       if (lstatSync(directory).isDirectory()) rmdirSync(directory);

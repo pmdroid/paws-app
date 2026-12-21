@@ -42,7 +42,6 @@ import {
 const exec = promisify(execFile);
 const baseGitExec = defaultGitExec();
 
-/** Runs git directly via execFile without spawning an OwnedProcess anchor per command. */
 export const unownedGitExec: GitExec = (args, { signal: _signal, ...options }) =>
   baseGitExec(args, options);
 
@@ -94,10 +93,6 @@ const ORIGIN_PLACEHOLDER = "__PAWS_TEMPLATE_ORIGIN__";
 const CACHE = path.join(import.meta.dir, "..", "node_modules", ".cache");
 const repoTemplates = new Map<string, Promise<string>>();
 
-/**
- * One seeded bare+working repository per unique file set, cached under node_modules/.cache
- * and copied per test instead of spawning 6-8 git processes on every test.
- */
 export function cachedGitRepo(
   files: Record<string, string>,
   commitMessage = "init",
@@ -137,7 +132,6 @@ export function cachedGitRepo(
       try {
         renameSync(work, templateDir);
       } catch (error) {
-        // Another worker may have published the same template first.
         if (!existsSync(path.join(templateDir, "origin.git", "HEAD"))) throw error;
       }
       return templateDir;

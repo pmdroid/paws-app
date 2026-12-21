@@ -1,11 +1,8 @@
 import { sha256Hex } from "./canonical";
 
-/** One blob from `git ls-tree` at the confirmed `origin/main` commit. */
 export type GitBlob = {
-  /** Git mode, such as `100644`, `100755`, or `120000`. */
   mode: string;
   object: string;
-  /** Repository-root-relative path. */
   path: string;
   size?: number;
 };
@@ -30,13 +27,6 @@ export class PolicyReadUnavailable extends Error {
   }
 }
 
-/**
- * Git reads the loader is allowed to perform. The loader does not invoke git
- * itself and does not read the work tree or a local ref.
- *
- * `fetchOriginMain` is the fetch of `refs/heads/main` from `origin`.
- * `lsRemoteOriginMain` is the second answer from `git ls-remote origin refs/heads/main`.
- */
 export type CommitLookup = { sha: string } | { sha: null; outcome: string; repository?: string };
 
 export type GitReader = {
@@ -70,16 +60,9 @@ export type GitReader = {
 
 export type FakeGitReader = GitReader & {
   calls: string[];
-  /** Commit id returned by the fetch. Lowercase hex, 40 or 64 characters. */
   commit: string;
-  /** When set, the fetch fails and `stderr` is this string, which may be empty. */
   fetchError: string | undefined;
-  /** When set, `ls-remote` fails. */
   remoteError: string | undefined;
-  /**
-   * Raw `ls-remote` stdout. When omitted, the stdout names {@link commit} as
-   * `refs/heads/main`. A different commit is a mismatching second answer.
-   */
   remoteStdout: string | undefined;
   listError: string | undefined;
   readError: string | undefined;

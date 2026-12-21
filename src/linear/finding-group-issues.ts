@@ -13,7 +13,6 @@ export interface FindingIssueAdapter {
   file(input: { key: string; teamId: string; title: string; description: string }): Promise<string>;
   add(input: { key: string; teamId: string; identifier: string; body: string }): Promise<void>;
 }
-/** A deterministic refusal before any issue/comment mutation. Safe to release a new action claim. */
 class FindingWriteRefused extends Error {
   readonly noFindingWrite = true;
 }
@@ -76,7 +75,6 @@ export function createFindingIssueAdapter(client: LinearClient): FindingIssueAda
   return {
     async openTitles(teamIds, signal) {
       const result: FindingIssueTitle[] = [];
-      // A bounded, fair title sample; the prompt cannot use more than 65k characters.
       const budget = Math.max(1, Math.floor(65000 / Math.max(1, teamIds.length)));
       for (const teamId of teamIds) {
         let used = 0;
@@ -116,7 +114,6 @@ export function createFindingIssueAdapter(client: LinearClient): FindingIssueAda
             count++;
             result.push(title);
           }
-          // Even tiny titles stop after a bounded number of pages per team.
           if (full || used >= budget - 700 || count >= 1000) break;
           if (
             data.pageInfo.hasNextPage &&

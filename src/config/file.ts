@@ -46,37 +46,27 @@ export function isImplementer(value: string): value is ImplementerName {
   return (IMPLEMENTERS as readonly string[]).includes(value);
 }
 
-/**
- * Parsed saved settings. No saved settings is empty.
- * Secret values are paths, never the secret itself.
+/* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
+ * secret itself.
  */
 export type PawsConfigFile = {
   agents: AgentsConfig;
   deploymentDefaults: DeploymentDefaults;
   agentSettings?: AgentSettings;
-  /** `[merge] order`. Missing means the merge queue. */
   mergeOrder?: MergeOrder;
-  /** `[merge] main_moved`. Missing means `ci`. */
   mainMoved?: MainMoved;
-  /** Anything under `[merge.projects."<Linear project id>"]` or a `[[merge.rules]]`, both ignored. */
   ignoredMergeOverrides?: true;
   mergeParallel?: number;
-  /** `[merge] conflict_prone_after`. Missing means the default of 2. */
   conflictProneAfter?: number;
-  /** `[merge] conflict_prone_days`. Missing means the default of 7. */
   conflictProneDays?: number;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
-  /** `[queue] start_timeout_hours`. Missing means the default of 24. */
   queueStartTimeoutHours?: number;
-  /** `[queue] max_running_per_owner`. Missing means no cap. */
   queueMaxRunningPerOwner?: number;
-  /** `[findings] grouping_time`, HH:MM UTC; default 06:00. */
   findingsGroupingTime?: string;
   projectSkills?: ProjectSkills[];
   vmSizes?: VmSizes;
   issueVm?: StoredIssueVmSettings;
-  /** `[brief] template`. Missing means the built-in brief. */
   briefTemplate?: string | null;
   timeLimits?: StoredTimeLimits;
 };
@@ -152,10 +142,6 @@ export const SETTINGS_CONVERSION = {
 
 type ConfigValue = string | number | boolean | string[];
 
-/**
- * `[merge]` keys with no setting behind them any more. Lanes split by project and person, and an
- * item without a project merges on its own; the comment wait is a repository's `.agents/paws.yaml`.
- */
 const RETIRED_MERGE_KEYS = new Set([
   "review_wait_max_seconds",
   "ci_fix_attempts",
@@ -179,10 +165,8 @@ function assignConfig(
     config.findingsGroupingTime = value;
     return;
   }
-  // Agents may always read the repository and Paws never keeps local mirrors.
   if (section === "github_access") return;
   if (section === "merge") {
-    // Retired keys still load and are ignored; the startup settings upgrade drops them.
     if (RETIRED_MERGE_KEYS.has(key)) return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
@@ -201,8 +185,6 @@ function assignConfig(
         "conflict_prone_days",
         MAX_CONFLICT_PRONE_DAYS,
       );
-    // The retired `github-queue` reads as `ci-green`, which is how it merged on a branch without a
-    // GitHub merge queue; a branch with one always uses it. The startup settings upgrade rewrites it.
     else if (key === "order")
       config.mergeOrder =
         value === "github-queue" ? "ci-green" : oneOf(MERGE_ORDERS, value, at, "merge.order");

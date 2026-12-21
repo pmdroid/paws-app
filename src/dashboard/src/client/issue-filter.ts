@@ -1,7 +1,6 @@
 import type { IssueListItem, StatusItem } from "../contract";
 import { itemLabel } from "./format";
 
-/** The value the project filter uses for issues without a Linear project. */
 export const NO_PROJECT_FILTER = "none";
 
 export type IssueStateFilter = "all" | "active" | "needs" | "done" | "ci";
@@ -53,7 +52,6 @@ export function issueFilterFromSearch(
   };
 }
 
-/** A URL query string carrying an Issues list filter, leaving out defaults and keeping other params. */
 export function issueFilterSearch(search: string, filter: IssueListFilter): string {
   const params = new URLSearchParams(search);
   const set = (key: string, value: string) => (value ? params.set(key, value) : params.delete(key));

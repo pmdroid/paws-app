@@ -116,7 +116,6 @@ test("one Linear session shows as one run with every attempt in its timeline", a
       error: null,
       engineUrl: null,
     });
-    // A run link opens the issue page, which names the task only as ENG-7.
     expect(page.content).toContain('<span class="lin-id">ENG-7</span><span data-issue-glyph');
     expect(page.content).toContain('<h1 class="issue-title">Runs list filters</h1>');
     expect(page.content).not.toContain("Run not found");

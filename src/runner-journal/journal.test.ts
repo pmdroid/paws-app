@@ -221,7 +221,6 @@ test("a recall request waits for its answer, holds answer order and survives reo
     expect(journal.waiting(execution.id)).toBe(true);
     journal.sent(execution.id, 1);
     journal.sent(execution.id, 2);
-    // The question's answer cannot pass the recall still waiting before it.
     expect(() => journal.answered(execution.id, 2)).toThrow("earlier question or artifact");
     journal.close();
     journal = openExecutionJournal(root);
@@ -233,7 +232,6 @@ test("a recall request waits for its answer, holds answer order and survives reo
     journal.answered(execution.id, 2);
     expect(journal.waiting(execution.id)).toBe(false);
     expect(journal.answerCursor(execution.id)).toBe(2);
-    // A redelivered answer after reopening keeps the cursor.
     journal.close();
     journal = openExecutionJournal(root);
     journal.answered(execution.id, 1);
@@ -557,7 +555,6 @@ test("termination survives reopen and receipt replay cannot admit a canceled gen
     const report = { runId: command.runId, generation: command.generation, commandId: "cancel" };
     expect(journal.pendingTerminations()).toEqual([report]);
     expect(journal.admit(command, 1000)).toBeNull();
-    // A different generation has its own authority and termination obligation.
     expect(journal.admit({ ...command, id: "new-command", generation: 2 }, 1001)).not.toBeNull();
     journal.terminationReported({ ...report, generation: 2 });
     expect(journal.pendingTerminations()).toEqual([report]);

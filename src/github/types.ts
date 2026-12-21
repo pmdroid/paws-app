@@ -2,7 +2,6 @@ import type { Readiness } from "./readiness";
 export const MAX_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const TOKEN_TTL_SKEW_MS = 30 * 1000;
 
-/** Permissions the Paws GitHub App installation token is allowed to hold. */
 export const INSTALLATION_PERMISSIONS = {
   contents: "write",
   pull_requests: "write",
@@ -39,10 +38,6 @@ export type GitHubResponse = {
   requestId?: string;
 };
 
-/**
- * REST client. Tests pass a fake. Production uses {@link createFetchGitHubClient}.
- * Callers must not log `token`.
- */
 export interface GitHubClient {
   request(input: {
     method: GitHubMethod;
@@ -50,7 +45,6 @@ export interface GitHubClient {
     token: string;
     body?: unknown;
     signal?: AbortSignal;
-    /** `"text"` returns the body as a string and follows a redirect without the token (log downloads). */
     accept?: "text" | "diff" | "zip";
     uploads?: boolean;
   }): Promise<GitHubResponse>;
@@ -58,16 +52,13 @@ export interface GitHubClient {
 
 export type CiCheckState = "passed" | "failed" | "running" | "skipped";
 
-/** One check on a pull request's head commit, as Paws shows it and hands it to the agent. */
 export type CiCheck = {
   name: string;
   state: CiCheckState;
   url: string | null;
   startedAt: string | null;
   completedAt: string | null;
-  /** The end of a failing check's log, or null when it passed or nothing was readable. */
   logTail: string | null;
-  /** `actions` for a GitHub Actions job log, `summary` for the check's summary text. */
   logSource: "actions" | "summary" | null;
 };
 
@@ -104,7 +95,6 @@ export class GitHubNetworkError extends Error {
   }
 }
 
-/** HTTP and GraphQL failures retain the response for the shared retry classifier. */
 export class GitHubHttpError extends Error {
   override readonly name = "GitHubHttpError";
   readonly status: number;
@@ -246,10 +236,7 @@ export type SerialMergeResult = {
     logTail?: string | null;
     failsOnBase?: boolean;
   }[];
-  /** The files a rebase conflict stopped on. */
   conflictFiles?: string[];
-  /** Every check on the head when CI failed, with the failing checks' log tails. */
   checks?: CiCheck[];
-  /** The readiness read just before the squash, set when it stopped the squash. */
   readiness?: Readiness;
 };

@@ -656,8 +656,6 @@ test("Hetzner leaves a protected server off when the host claim fails or expires
   expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
 });
 
-// Execute the rendered script, with filesystem paths rebased into a disposable fixture and
-// system/package/network operations mocked. This is not an Ubuntu/systemd guest or a cloud smoke.
 function runFirstBoot(failure: string) {
   const root = mkdtempSync(join(tmpdir(), "paws-hetzner-first-boot-"));
   try {

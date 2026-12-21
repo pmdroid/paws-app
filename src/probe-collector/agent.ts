@@ -1,7 +1,6 @@
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { AgentTurn } from "./types";
 
-/** Run one turn and keep the text of the agent's reply. Throws when the turn did not finish. */
 export async function replyOf(
   turn: AgentTurn,
   options: RunAgentOptions & { probe?: string },
@@ -24,7 +23,6 @@ export async function replyOf(
   return { result, text };
 }
 
-/** The JSON value in a reply: a fenced block when there is one, else the outermost object. */
 export function jsonIn(text: string): unknown {
   const fenced = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].at(-1)?.[1];
   const body = fenced ?? text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);

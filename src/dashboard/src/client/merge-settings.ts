@@ -56,10 +56,6 @@ type View = {
 
 const PARALLEL = [1, 3, 5];
 
-/**
- * The lane each queued item merges in: its repository, Linear project and the person who
- * delegated it. An issue without a project merges on its own.
- */
 export function laneNames(items: readonly LaneItem[]): string[] {
   const repositories = new Set(items.map((item) => item.repository));
   const names = items.map((item) => {
@@ -365,10 +361,6 @@ function riskApprovalSection(data: MergeSettingsView): string {
   return `<section id="merge-risk-gate">${settingsSection("High-risk approval")}${settingsRow({ label: "High-risk approval", hint: effective }, toggle)}</section>`;
 }
 
-/**
- * The saved body: the page's workspace-wide settings. Repository settings stay out, so the server
- * keeps whatever it has stored for them.
- */
 export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
   return {
     ...(data.autoApproveHighRisk === undefined
@@ -592,7 +584,6 @@ export function createMergeSettings(invalidate: () => void): {
     if (view.busy) return;
     const target = event.target as HTMLInputElement | HTMLSelectElement;
     if (!target.name) return;
-    // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
     if (target.type === "number") return;
     draft();
     paint();

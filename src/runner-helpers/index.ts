@@ -334,7 +334,9 @@ export function createRunnerHelpers(options: {
       privateKey: options.privateKey,
       command,
     });
-    // Validate and sign first. Fencing and admission commit together, only on this runner.
+    /* Invariant: Validate and sign first. Fencing and admission commit together, only on this
+     * runner.
+     */
     yield* recordCommandAccountSteps(q, command, at);
     if (input.purpose !== "finding_groups" && !conversation)
       yield* yieldFindingGroupHelpersSteps(q, input.runnerId, at);
@@ -495,7 +497,6 @@ function identified(row: UsableRunner | null): UsableRunner {
   return row;
 }
 
-/** Whether the session still admits a helper, short of the workspace's session list. */
 function sessionHeld(
   grouping: boolean,
   member: { active: boolean | number; revokedAt: number | null; role: string } | null,

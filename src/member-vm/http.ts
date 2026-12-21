@@ -38,14 +38,12 @@ import {
 } from "./store";
 import type { VmProviderUsability } from "./usable";
 
-/** The steps the Runners page shows. `ready` is the end of the last one, not a step of its own. */
 export const MEMBER_VM_PROGRESS_STEPS = ["create", "install", "enroll", "health"] as const;
 export type MemberVmProgressStep = (typeof MEMBER_VM_PROGRESS_STEPS)[number];
 
 export type MemberVmStepView = {
   step: MemberVmProgressStep;
   state: "done" | "running" | "failed" | "pending";
-  /** How long the step took, or has run so far. Null before it starts or when not recorded. */
   elapsedMs: number | null;
 };
 
@@ -66,7 +64,6 @@ export type MemberVmDeleteView = {
 export type MemberVmView = {
   id: string;
   vmName: string;
-  /** The pool chosen in Create VM or moved to. Null: `[member_vm] pool` when it was created. */
   pool: string | null;
   provider: MemberVm["provider"];
   userId: string;
@@ -81,7 +78,6 @@ export type MemberVmView = {
 
 type MemberVmCreationProvider = { id: MemberVmProviderName; label: string };
 
-/** What `GET /api/runners/vm` and the two POST routes answer. */
 export type MemberVmResponse =
   | { available: false }
   | {
@@ -89,11 +85,9 @@ export type MemberVmResponse =
       vm: MemberVmView | null;
       vms: MemberVmView[];
       creationProvider?: MemberVmCreationProvider;
-      /** The size and pool Create VM asks exe.dev for. Absent when saved settings cannot be read. */
       size?: ExeDevVmSize;
     };
 
-/** What `GET /api/runners/vm/pools` answers: exe.dev's `pool list`. */
 export type MemberVmPoolsResponse = { available: false } | { available: true; pools: ExeDevPool[] };
 
 export function memberVmView(
@@ -211,22 +205,13 @@ const ROUTES = new Set([
 ]);
 const MAX_BODY = 4096;
 
-/**
- * `GET /api/runners/vm`, `POST /api/runners/vm` (`{ memberUserId, provider, pool? }`), `POST
- * /api/runners/vm/retry`, `/delete`, `GET /api/runners/vm/pools` (exe.dev's `pool list`) and
- * `POST /api/runners/vm/pool` (`pool adopt`). The server checks the workspace session and CSRF
- * before this runs; this refuses inactive members, and every POST from a non-admin. When managed runners are unavailable every
- * route answers `{ available: false }`.
- */
 export function createMemberVmHttp(options: {
   store: Db;
   available: () => boolean | Promise<boolean>;
-  /** The VM size from Settings. */
   size?: () => ExeDevVmSize;
   provider?: () => VmProviderId | Promise<VmProviderId>;
   creationProvider?: () => Promise<MemberVmCreationProvider | null>;
   usable?: (provider: VmProviderId) => Promise<VmProviderUsability>;
-  /** For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
   exeDev?: Pick<ExeDev, "listPools" | "adoptVm">;
   now?: () => number;
 }) {
@@ -402,7 +387,6 @@ function readSize(read: (() => ExeDevVmSize) | undefined): ExeDevVmSize | null {
   }
 }
 
-/** exe.dev's refusal in its own words, as the client words it; 403 when the token may not. */
 function exeDevError(error: unknown, fallback: string): Response {
   if (!isProvisioningError(error)) return json({ error: fallback }, 502);
   return json({ error: error.message }, error.code === "unauthorized" ? 403 : 502);

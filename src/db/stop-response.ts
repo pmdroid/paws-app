@@ -25,7 +25,6 @@ export function* recordItemBranchStateSteps(q: Q, state: ItemBranchState): Steps
   );
 }
 
-/** The branch as the last finished agent turn left it. A later turn replaces it. */
 export async function recordItemBranchState(store: Db, state: ItemBranchState): Promise<void> {
   await store.run((q) => recordItemBranchStateSteps(q, state));
 }
@@ -63,7 +62,9 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
         },
       }),
   );
-  // Republishing records the same number again; only the first record of a number is an event.
+  /* Invariant: Republishing records the same number again; only the first record of a number is
+   * an event.
+   */
   if (before?.pullNumber === pull.pullNumber) return;
   const repository = pull.pullUrl
     ? null
@@ -88,11 +89,6 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
     });
 }
 
-/**
- * The pull request Paws opened for the item. Republishing keeps the same number. `published`
- * is the head it published and the line the final Linear response carries for what was still
- * open there, already escaped; an empty line means nothing was open.
- */
 export async function recordItemPullRequest(store: Db, pull: RecordedPullRequest): Promise<void> {
   await store.transaction((q) => recordItemPullRequestSteps(q, pull));
 }
@@ -150,7 +146,6 @@ export function* getPublishedHeadSteps(q: Q, itemId: string): Steps<string | nul
   return row?.head ?? null;
 }
 
-/** The open-findings line of the item's last published head, or null when nothing was open. */
 export function* getOpenFindingsLineSteps(q: Q, itemId: string): Steps<string | null> {
   const { itemPullRequest } = q.t;
   const row = yield* q.one(
@@ -162,7 +157,6 @@ export function* getOpenFindingsLineSteps(q: Q, itemId: string): Steps<string | 
   return row?.line ? row.line : null;
 }
 
-/** A final response with the open-findings line of the item's last published head after it. */
 export function* withOpenFindingsSteps(q: Q, itemId: string, body: string): Steps<string> {
   const line = yield* getOpenFindingsLineSteps(q, itemId);
   return line === null ? body : `${body}\n\n${line}`;
@@ -170,12 +164,6 @@ export function* withOpenFindingsSteps(q: Q, itemId: string, body: string): Step
 
 type StopOptions = { reason?: boolean; pullClosing?: boolean };
 
-/**
- * "Stopped. Branch paws/pas-1 has 2 commits; PR #12 stays open. Re-delegate to continue."
- * `lead` names why the work ended; the rest is the branch and pull request as Paws last saw them.
- * A `reason` from elsewhere (issue closed, access denied) replaces the lead, drops the
- * re-delegate hint and names the branch only when something is left on it.
- */
 export function* stoppedResponseSteps(
   q: Q,
   item: WorkItemRecord,
@@ -211,17 +199,12 @@ type EndedSession = {
   now: number;
 };
 
-/** A payload field as JSON text, and its JSON type, on either dialect. */
 function payloadField(q: Q, key: "plan" | "identifier") {
   const { payload } = q.t.outbox;
   const field = sql.raw(`'${key}'`);
   return { text: sql`(${payload}->>${field})`, type: sql`jsonb_typeof(${payload}->${field})` };
 }
 
-/**
- * Title and plan for a session that ended without merging: unfinished plan steps become
- * canceled and the title reads "<identifier>: <outcome>". Delivered with the stop response.
- */
 export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
   const { outbox } = q.t;
   const identifier = input.item.linearIdentifier;

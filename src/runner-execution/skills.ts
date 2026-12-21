@@ -34,10 +34,8 @@ import {
 type Installed = { version: string; sha256: string; agents: RunnerSkillAgent[]; modes?: true };
 type Refused = { name: string; version: string; sha256: string; at: number; error?: string };
 type State = {
-  /** Skills every idle home should have. A refused update keeps the previous version here. */
   desired: RunnerSkill[];
   refused: Refused[];
-  /** What Paws installed in each home, so removals only touch skills Paws put there. */
   homes: Record<string, Record<string, Installed>>;
   folders?: Record<string, string>;
 };
@@ -45,23 +43,16 @@ type State = {
 const VERSIONED: readonly RunnerSkillAgent[] = ["claude", "codex"];
 const VERSIONS = ".paws-skills/versions";
 
-/** A refused bundle is not downloaded again for this long unless Paws pins another one. */
 const REFUSED_RETRY_MS = 10 * 60_000;
 
 export type RunnerSkillInstallerOptions = {
-  /** Private runner state: verified bundles and what each home has installed. */
   root: string;
-  /** Homes agents run from. Every run uses the runner's one agent home today. */
   homes?: readonly string[];
   download(skill: RunnerSkill): Promise<Uint8Array>;
   onError?(error: Error): void;
   now?: () => number;
 };
 
-/**
- * Installs the registered skills into every agent home. A home with a run in progress keeps the
- * versions its runs started with; it updates once no run is using it.
- */
 export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions) {
   const agentHomes = options.homes ?? ["/var/lib/paws-agent"];
   const now = options.now ?? Date.now;
@@ -111,7 +102,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   const unpackedName = (sha256: string) => `${sha256}.modes`;
   const bundlePath = (sha256: string) => join(bundles, unpackedName(sha256));
 
-  /** Check the bytes against the manifest and keep the unpacked files under `bundles/<sha256>/`. */
   async function fetchBundle(skill: RunnerSkill) {
     if (existsSync(bundlePath(skill.sha256))) return;
     const bytes = await options.download(skill);
@@ -147,7 +137,9 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     }
   }
 
-  /** A directory under `home` that is ours to write: created for the owner, never a symlink. */
+  /* Security: A directory under `home` that is ours to write: created for the owner, never a
+   * symlink.
+   */
   function ownedDirectory(home: string, relative: string): string {
     const gid = lstatSync(home).gid;
     let path = home;
@@ -186,8 +178,7 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       journalCaught(error, "skills.repairHome.repairTree", null, "skills may be absent");
     }
   }
-  /**
-   * Stage the full skill inside the home, then rename it into place, so the skill folder is
+  /* Why: Stage the full skill inside the home, then rename it into place, so the skill folder is
    * never partly written. Homes with a run in progress are not touched at all.
    */
   function installFolder(home: string, agent: RunnerSkillAgent, skill: RunnerSkill) {
@@ -258,7 +249,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
         rmSync(join(foldersOf(home), entry.name), { recursive: true, force: true });
   }
 
-  /** Bring one home to the desired skills, unless a run in progress is pinned to what it has. */
   function applyHome(home: string): void {
     if (!lstatSync(home, { throwIfNoEntry: false })?.isDirectory()) return;
     try {
@@ -356,7 +346,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
 
   return {
-    /** Install `manifest` everywhere it can. Calls made while a sync runs apply the latest one after it. */
     sync(manifest: readonly RunnerSkill[]): Promise<void> {
       if (syncing) {
         queued = manifest;
@@ -374,7 +363,9 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       });
       return syncing;
     },
-    /** Called before a worker starts in `home`, so a new home has the skills before its first run. */
+    /* Why: Called before a worker starts in `home`, so a new home has the skills before its first
+     * run.
+     */
     prepareHome(home: string): void {
       try {
         applyHome(home);
@@ -383,7 +374,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
         report(error);
       }
     },
-    /** Pin `home` to its installed skills while `executionId` runs there. */
     hold(home: string, executionId: string): string | undefined {
       const held = holds.get(executionId);
       if (held?.home === home) return held.folder;
@@ -395,7 +385,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     release(executionId: string): void {
       holds.delete(executionId);
     },
-    /** What the runner reports in its heartbeat. */
     installed(): RunnerInstalledSkill[] {
       const reported: RunnerInstalledSkill[] = state.refused.map(
         ({ name, version, sha256, error }) => ({

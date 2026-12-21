@@ -213,7 +213,6 @@ test("a delegated parent records its sub-issues and each sub-issue runs alone in
       }),
     ).toMatchObject({ linearIssueId: "child-a", title: "Renamed", subIssues: [] });
     expect((await parents.scopeSnapshot("session-child-a", live)).subIssues).toEqual([]);
-    // Another session cannot take a sub-issue that already runs under the parent.
     await expect(parents.scopeSnapshot("parent-session", live)).rejects.toThrow(
       "This issue already runs as a sub-issue of a delegated parent.",
     );
@@ -654,7 +653,6 @@ test("a delegated parent with a chain of sub-issues ends its session with one su
     ].join("\n");
     expect(await parentResponses(db)).toEqual([summary]);
 
-    // Later ticks neither repeat the summary nor post progress in the parent session.
     fixture.clock.advance(30_000);
     await jobs.tick();
     fixture.clock.advance(30_000);
@@ -666,7 +664,6 @@ test("a delegated parent with a chain of sub-issues ends its session with one su
       await outbox.tick();
       await outbox.idle();
     }
-    // A response is Linear's final activity: it completes the parent's session.
     expect(
       tracker.progress
         .filter((update) => update.sessionId === "parent-session")

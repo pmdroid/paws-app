@@ -33,9 +33,7 @@ export type AgentSettingsOptions = {
   csrfToken: string;
   repos?: string[];
   role?: string;
-  /** Replace idle run profile snapshots after saving. Runs executing a turn are excluded. */
   applyToWaiting?: () => Promise<number>;
-  /** Records a changed workspace setting in the audit history. */
   audit?: (action: string, subject: string) => Promise<void>;
   runnerReadiness?: (agent: ImplementerName) => RunnerReadiness[] | Promise<RunnerReadiness[]>;
   fleet?: () => Promise<AgentFleet>;
@@ -54,7 +52,9 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
     source: { variable: ENV_SETTINGS[role].agent },
     sources: environmentSources(env, role),
   });
-  // The reviewer fallback and helper come only from the environment; they are shown, never edited.
+  /* Security: The reviewer fallback and helper come only from the environment; they are shown,
+   * never edited.
+   */
   const environmentOnly = (role: "reviewerFallback" | "helper") => {
     const profile = settings.defaults[role];
     return profile
@@ -77,7 +77,6 @@ export function ciFixSettingsView(ciFixAttempts: number, env: EnvSource) {
   return { ciFixAttempts, ...(source ? { source } : {}) };
 }
 
-/** The refusal for a settings body that still sends CI fix attempts, which are no saved setting. */
 export const CI_FIX_ATTEMPTS_NOT_SAVED = `CI fix attempts are not a saved setting. Set ${ENV_SETTINGS.merge.ciFixAttempts} in the service environment, or limits.ci_fix_attempts in a repository's .agents/paws.yaml.`;
 
 type DefaultProfiles = DeploymentDefaults["profiles"];
@@ -159,7 +158,6 @@ export async function handleAgentSettingsRequest(
       revision,
       confirm,
       defaults = {},
-      // Retired: an older dashboard may still send the handover context or the allowed list.
       failoverContext: _failoverContext,
       allowed: _allowed,
       ...agents
@@ -189,7 +187,6 @@ export async function handleAgentSettingsRequest(
     journalCaught(error, "handler.handleAgentSettingsRequest.isRecord", null);
     return json({ error: error instanceof Error ? error.message : "Invalid agent settings" }, 400);
   }
-  // A malformed saved file is repaired by this write.
   let previousQueue: QueueSettings | null = null;
   let previousSettings: AgentSettings | undefined;
   try {

@@ -162,7 +162,6 @@ export function* latestRestartEventSteps(q: Q, itemId: string) {
   return row ? { reason: row.reason!, version: row.version } : null;
 }
 
-/** The parent task key of the delegation's first item. */
 export function* delegationParentTaskKeySteps(q: Q, delegationId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -176,7 +175,6 @@ export function* delegationParentTaskKeySteps(q: Q, delegationId: string) {
   return row?.taskKey ?? null;
 }
 
-/** Whether an item other than `itemId` that has not ended is on this branch. */
 export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -195,7 +193,6 @@ export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: st
   return row !== undefined;
 }
 
-/** Every item delegated from this Linear issue, newest first. */
 export function* itemsForLinearIssueSteps(q: Q, issueId: string) {
   const { workItem } = q.t;
   return yield* q.all(
@@ -207,7 +204,6 @@ export function* itemsForLinearIssueSteps(q: Q, issueId: string) {
   );
 }
 
-/** The issue's items created by `createdBy`, oldest first, with each one's Linear organization. */
 export function* issueItemsCreatedBySteps(q: Q, issueId: string, createdBy: number) {
   const { linearSession, workItem } = q.t;
   return yield* q.all(

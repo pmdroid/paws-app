@@ -46,7 +46,6 @@ async function waitingItem(kind: "agent" | "visual-review" = "agent") {
         createdAt: 2000,
       }),
     );
-  // Both deliveries of the elicitation used their attempts.
   await seed(db, (q) =>
     q.orm
       .update(q.t.outbox)
@@ -90,7 +89,6 @@ describe("a question whose elicitation died twice", () => {
       [`question:${again}`, "pending"],
     ]);
     expect(await listDeadDeliveries(db, "item-q")).toEqual([]);
-    // The job remembers the question it produced, so that question shares this allowance.
     expect((await getJob(db, job))?.payload).toMatchObject({
       questionId: question.id,
       reaskedAs: again,

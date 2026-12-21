@@ -13,7 +13,6 @@ import { readCsrfToken } from "./csrf";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
-// Match the runner catalog refresh interval, even when settings remounts.
 const CATALOG_TTL_MS = 60_000;
 const ENVIRONMENT_DEFAULTS = {
   reviewerFallback: {

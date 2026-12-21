@@ -38,7 +38,6 @@ function pull(
   };
 }
 
-/** CI and thread facts as the lane derives them from a readiness read. */
 function fromReadiness({ readiness }: PullFacts): Partial<MergeFacts> {
   return {
     ci:
@@ -51,7 +50,6 @@ function fromReadiness({ readiness }: PullFacts): Partial<MergeFacts> {
   };
 }
 
-/** A lane over fakes that records every action it takes. */
 function fakeLane(
   judged: Partial<MergeFacts>,
   options: {
@@ -178,7 +176,6 @@ describe("mergeable(S)", () => {
     expect(
       mergeable(facts({ policyDigest: "sha256:changed", recheckDigest: "sha256:recheck" })),
     ).toEqual({ ok: false, block: "not_accepted" });
-    // A run that did not record its `recheck: true` checks cannot show they are unchanged.
     expect(
       mergeable(
         facts({
@@ -191,7 +188,6 @@ describe("mergeable(S)", () => {
       ok: false,
       block: "not_accepted",
     });
-    // An acceptance with no recorded Closeout run is not under any known policy: verify S again.
     expect(mergeable(facts({ accept: { head: S, policyDigest: null } }))).toEqual({
       ok: false,
       block: "not_accepted",
@@ -393,7 +389,6 @@ describe("merge lane turn", () => {
     });
     expect(stepFor(failed).step).toEqual({ kind: "return", reason: "ci-failed" });
 
-    // The lane's facts come from the fresh read, so the open thread is what blocks S.
     const threads = fakeLane(
       {},
       {

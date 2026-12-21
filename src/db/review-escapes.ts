@@ -1,43 +1,26 @@
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
-/** What started a fix round after the pull request: failed CI, a changes-requested review, or comments. */
 export type ReviewEscapeTrigger = "ci" | "review" | "comment";
 
-/** Why a settled candidate does not count against the independent review. */
-export type NotEscapeReason =
-  /** Every failed check also fails on main. */
-  | "flake"
-  /** The fix only touched tests, docs or formatting. */
-  | "tests_docs_format"
-  /** The fix changed nothing. */
-  | "no_change"
-  /** A review or comment fix changed none of the files the independent review saw. */
-  | "unreviewed";
+export type NotEscapeReason = "flake" | "tests_docs_format" | "no_change" | "unreviewed";
 
 export type ReviewEscapeDetail = {
-  /** The failed checks, for `ci`. `failsOnBase` is true when the same check fails on main. */
   checks?: { name: string; failsOnBase: boolean }[];
-  /** The review or comments, for `review` and `comment`. */
   comments?: { id: number; author: string | null; body: string }[];
 };
 
 export type ReviewEscapeRecord = {
   id: number;
-  /** The restart's job key; one candidate per fix round. */
   triggerKey: string;
   itemId: string;
   trigger: ReviewEscapeTrigger;
-  /** The head Closeout accepted before the fix round. */
   acceptedHead: string;
   pullNumber: number | null;
   detail: ReviewEscapeDetail;
   recordedAt: number;
-  /** The head Closeout accepted after the fix, once it did. */
   fixHead: string | null;
-  /** The files the fix changed, once settled. */
   files: string[] | null;
-  /** True for an escape, false for not an escape, null until the fix is accepted. */
   escape: boolean | null;
   notEscapeReason: NotEscapeReason | null;
   settledAt: number | null;
@@ -65,10 +48,6 @@ type ReviewEscapeCandidate = {
   recordedAt: number;
 };
 
-/**
- * Record a candidate review escape for a fix round that started on an accepted head, once per
- * trigger key. False when the key was already recorded. Call inside the restart's transaction.
- */
 export function* recordReviewEscapeSteps(q: Q, candidate: ReviewEscapeCandidate): Steps<boolean> {
   const { reviewEscape } = q.t;
   const detail: ReviewEscapeDetail = {
@@ -107,7 +86,6 @@ export async function recordReviewEscape(
   return store.run((q) => recordReviewEscapeSteps(q, candidate));
 }
 
-/** This item's candidates whose fix Closeout has not accepted yet, oldest first. */
 export function* openReviewEscapesSteps(q: Q, itemId: string): Steps<ReviewEscapeRecord[]> {
   const { reviewEscape } = q.t;
   const rows = yield* q.all(
@@ -128,7 +106,6 @@ type ReviewEscapeSettlement = {
   now: number;
 };
 
-/** Settle an open candidate with the fix Closeout accepted. False when it was already settled. */
 export function* settleReviewEscapeSteps(
   q: Q,
   id: number,
@@ -159,7 +136,6 @@ export async function settleReviewEscape(
   return store.run((q) => settleReviewEscapeSteps(q, id, settlement));
 }
 
-/** Every candidate recorded at or after `since`, oldest first. */
 export function* listReviewEscapesSteps(q: Q, since = 0): Steps<ReviewEscapeRecord[]> {
   const { reviewEscape } = q.t;
   const rows = yield* q.all(

@@ -67,10 +67,6 @@ const network = requestTracker();
 
 const settle = () => network.idle();
 
-/**
- * Loads `html` into a DOM and runs its inline script with `fetch` and fake timers, as a browser
- * would. Returns the document and a way to fire the page's next poll.
- */
 function load(html: string, fetch: (input: string, init?: RequestInit) => Promise<Response>) {
   const window = new Window({ url: `${ORIGIN}/onboard/link` });
   windows.push(window);
@@ -224,7 +220,6 @@ async function fixture({
       csrfToken: CSRF,
     });
   const requests: string[] = [];
-  /** The page's origin: the onboarding page itself, and the existing runner routes behind CSRF. */
   const fetch = (input: string, init: RequestInit = {}) => network.track(() => answer(input, init));
   const answer = async (input: string, init: RequestInit) => {
     const url = new URL(input, ORIGIN);
@@ -242,7 +237,6 @@ async function fixture({
     );
   };
   const open = async () => load(await (await page()).text(), fetch);
-  /** Runs the member VM job until `until` holds, as the job loop would in the background. */
   const drive = async (until: (row: MemberVm) => boolean) => {
     for (let index = 0; index < 500; index++) {
       const row = (await findMemberVm(db, member))!;
@@ -251,7 +245,6 @@ async function fixture({
     }
     throw new Error("member VM did not settle");
   };
-  /** A queued item Ada delegated, which the scheduler starts once she has an eligible runner. */
   const heldItem = async () => {
     const item = await insertQueuedItem(db, {
       id: "held",
@@ -362,7 +355,6 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
   expect(await findMemberVm(f.db, f.member)).toBeNull();
   await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
   await page.poll();
-  // The same document now shows the VM's steps; the page polls faster while it sets up.
   expect(page.runner()?.getAttribute("data-runner")).toBe("setting-up");
   const states = () =>
     [...page.document.querySelectorAll("[data-vm-step]")].map(
@@ -384,7 +376,6 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
   const health = await f.drive((row) => row.step === "health" && row.runnerId !== null);
   await page.poll();
   expect(states()).toEqual(["create:done", "install:done", "enroll:done", "health:running"]);
-  // The VM's runner sends its first heartbeat, and the job marks the VM ready.
   await heartbeat(f.db, health.runnerId!, f.clock.now());
   const vm = await f.drive((row) => row.step === "ready");
   await heartbeat(f.db, vm.runnerId!, f.clock.now());
@@ -392,8 +383,6 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
   const { name } = (await getRunner(f.db, vm.runnerId!))!;
   expect(page.detail()).toBe(`${name} will run this task.`);
   expect(page.runner()?.getAttribute("data-runner")).toBe("ready");
-  // Readiness is the scheduler's gate for a held first delegation: once the agents sign in on
-  // the new runner, the held item may start.
   expect(await ready()).toBe("no-agent-account");
   for (const agent of ["claude", "codex"])
     await seed(f.db, (q) =>
@@ -424,7 +413,6 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
     "One more step before Paws starts TEST-1.",
   );
   expect(page.pending()).toBe(1);
-  // Only the page and the existing VM route were requested.
   expect(new Set(f.requests)).toEqual(new Set(["POST /api/runners/vm", "GET /onboard/link"]));
 });
 
@@ -456,8 +444,6 @@ test("Add a host shows the one command with a single-use token that a reload nev
   const shown = page.document.querySelector("#host-command-text")?.textContent ?? "";
   const token = /printf '%s\\n' '([^']+)' \| sudo install -o root -g root/.exec(shown)?.[1];
   expect(token).toBeDefined();
-  // The same command the Runners page shows, with its default of Docker for agent jobs granted:
-  // the GitHub release .deb checked against its .sha256, and a config merged into an existing one.
   expect(shown).toBe(
     hostEnrollmentCommand({ token: token!, name: "ada-host", config: HOST_CONFIG }, true),
   );
@@ -466,20 +452,16 @@ test("Add a host shows the one command with a single-use token that a reload nev
   expect(shown).toContain("if sudo test -e /etc/paws-runner/config.json; then sudo python3 -I -c");
   expect(page.document.querySelector("#host-command")?.textContent).toContain("works once");
 
-  // A poll swaps the steps but keeps the command on screen.
   await page.poll();
   expect(page.document.querySelector("#host-command-text")?.textContent).toBe(shown);
 
-  // Reloading shows the form again, never the token.
   const reloaded = await (await f.page()).text();
   expect(reloaded).not.toContain(token!);
   const again = await f.open();
   expect(again.document.querySelector("#host-command-text")).toBeNull();
 
-  // The token enrolls one host, once.
   const key = await createRunnerKey(join(roots[0]!, "host-a"));
   const enrolled = await f.control.enroll({ token: token!, name: "ada-host", csr: key.csr });
-  // Its first heartbeat.
   await heartbeat(f.db, enrolled.runnerId!, f.clock.now());
   const other = await createRunnerKey(join(roots[0]!, "host-b"));
   expect(f.control.enroll({ token: token!, name: "ada-host", csr: other.csr })).rejects.toThrow();
@@ -517,7 +499,6 @@ test("the page's inline script and style are the only ones its policy allows", a
   expect(policy).toContain("connect-src 'self'");
   expect(policy).not.toContain("unsafe-inline");
   expect(html).toContain(`<meta name="paws-csrf" content="${CSRF}">`);
-  // Without the script, the page still refreshes itself.
   expect(html).toContain('<noscript><meta http-equiv="refresh" content="15"></noscript>');
 });
 

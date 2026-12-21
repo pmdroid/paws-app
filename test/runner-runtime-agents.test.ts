@@ -76,7 +76,6 @@ test("the heartbeat reports each agent's current version", () => {
   runner.point("codex", "0.9.0");
   runner.install("grok", "1.0.0");
   runner.status({ claude: { previous: "1.8.0", request: null }, codex: { previous: "0.1.0" } });
-  // An older installer's status file still names the version before the last switch; it is not reported.
   expect(runner.open().installed()).toEqual([
     { agent: "claude", version: "2.0.0", status: "current" },
     { agent: "codex", version: "0.9.0", status: "current" },
@@ -122,13 +121,11 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
     error,
   });
 
-  // An answer to an older request is not this request's answer.
   runner.status({
     claude: { request: { id: "01KOLDER", version: "2.1.0", status: "failed", error } },
   });
   expect(agents.installed()).toContainEqual(expect.objectContaining({ status: "installing" }));
 
-  // Once current moves, only the new current remains.
   runner.install("claude", "2.1.0");
   runner.point("claude", "2.1.0");
   runner.status({
@@ -163,7 +160,6 @@ test("the request file is written once per change, and again after a restart", (
   writeFileSync(path, "marker");
   agents.apply([update]);
   expect(readFileSync(path, "utf8")).toBe("marker");
-  // A restarted daemon writes it again, so a switch that was waiting resumes.
   runner.open().apply([update]);
   expect(runner.requests().requests).toEqual([update]);
   agents.apply([]);

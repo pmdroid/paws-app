@@ -11,27 +11,19 @@ import {
   type OutboxDelivery,
 } from "./outbox";
 
-/** A dead outbox row or a dead job of one work item. */
 export type DeadDelivery = {
   kind: "outbox" | "job";
   id: number;
-  /** `target.op` for an outbox row, the queue for a job. */
   name: string;
   error: string | null;
   attempts: number;
   createdAt: number;
-  /** When the row or job last moved: a job's finish, else its creation. */
   at: number;
-  /**
-   * False for a job captured at an older item version: its payload describes work the item
-   * has moved past (a restart, an answer, a stop), so retrying it would revive that work.
-   */
   retryable: boolean;
 };
 
 export type DeadDeliveryRef = { kind: "outbox" | "job"; id: number };
 
-/** A job is current while the item still has the version the job was captured at. */
 function jobCurrent(q: Q): SQL {
   const { job, workItem } = q.t;
   return sql`(${job.itemVersion} IS NULL OR ${job.itemVersion} =
@@ -42,7 +34,6 @@ function outboxItem(): SQL<string | null> {
   return sql<string | null>`${sql.raw(OUTBOX_ITEM_SQL("outbox"))}`;
 }
 
-/** Dead outbox rows and dead jobs of one work item, oldest first. */
 export async function listDeadDeliveries(store: Db, itemId: string): Promise<DeadDelivery[]> {
   return store.run((q) => listDeadDeliveriesSteps(q, itemId));
 }
@@ -127,7 +118,6 @@ export function* deadDeliveryItemIdSteps(q: Q, ref: DeadDeliveryRef) {
   return typeof row?.itemId === "string" ? row.itemId : null;
 }
 
-/** Parse `outbox:12` or `job:7`, the form the issue page sends. */
 export function parseDeadDeliveryRef(value: unknown): DeadDeliveryRef | null {
   if (typeof value !== "string") return null;
   const match = /^(outbox|job):([1-9][0-9]{0,15})$/.exec(value);
@@ -136,11 +126,6 @@ export function parseDeadDeliveryRef(value: unknown): DeadDeliveryRef | null {
   return Number.isSafeInteger(id) ? { kind: match[1] as DeadDeliveryRef["kind"], id } : null;
 }
 
-/**
- * Put one dead row or job of the item back to pending, due now, with a fresh attempt budget.
- * Returns false when it is not dead, belongs to another item, or is a job captured at an
- * older item version: that job's work is obsolete and retrying it would revive it.
- */
 export async function retryDeadDelivery(
   store: Db,
   itemId: string,
@@ -223,10 +208,9 @@ export function* dropDeadElicitationsSteps(q: Q, questionId: string, note: strin
   return dropped.length;
 }
 
-/**
- * Tables that tie a record to a question id. Answering such a question reads that record by
- * the question's id, so it cannot be replaced by a new question; it is delivered again instead.
- * A schema test keeps this list in step with every question id column.
+/* Why: Tables that tie a record to a question id. Answering such a question reads that record by
+ * the question's id, so it cannot be replaced by a new question; it is delivered again instead. A
+ * schema test keeps this list in step with every question id column.
  */
 export const QUESTION_LINKS = [
   { table: "closeout_recovery", column: "question_id" },
@@ -261,14 +245,6 @@ export function* questionHasLinkedRecordsSteps(q: Q, questionId: string) {
   return linked !== undefined;
 }
 
-/**
- * Deliver an open question once more under a fresh key, keeping its id, its delivery kind and
- * its session generation, and drop its dead rows once the new delivery is pending.
- * Used for a question with linked records, which cannot be replaced by a new question.
- * Returns the new outbox id, or null when nothing could be queued: the question has no earlier
- * elicitation, or the session fence rejected the delivery. Its dead rows then stay listed on
- * the issue page with a retry, so the item is never left waiting on nothing visible.
- */
 export async function redeliverQuestion(
   store: Db,
   questionId: string,
@@ -331,9 +307,8 @@ export function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
   return id;
 }
 
-/**
- * True for a dead final Stop delivery. Its session is stopped by design, so retrying it must
- * not require a running session, unlike every other retry.
+/* Invariant: True for a dead final Stop delivery. Its session is stopped by design, so retrying
+ * it must not require a running session, unlike every other retry.
  */
 export async function deadDeliveryIsFinalStop(store: Db, ref: DeadDeliveryRef): Promise<boolean> {
   return store.run((q) => deadDeliveryIsFinalStopSteps(q, ref));
@@ -353,8 +328,7 @@ export function* deadDeliveryIsFinalStopSteps(q: Q, ref: DeadDeliveryRef) {
   return row !== undefined;
 }
 
-/**
- * Remember which question a re-ask job produced, so a death of that question counts against
+/* Why: Remember which question a re-ask job produced, so a death of that question counts against
  * the same lineage instead of starting a new allowance.
  */
 export async function recordQuestionReask(

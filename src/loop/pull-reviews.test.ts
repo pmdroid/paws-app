@@ -288,7 +288,6 @@ describe("changes-requested reviews", () => {
     expect(payload.handoff).not.toContain("Done already.");
     expect(payload.handoff).toContain(`${REVIEW_FIX_INSTRUCTION}\n\nReply list.`);
     expect((await getPullReview(db, 501))?.outcome).toBe("restarted");
-    // The Linear session wakes with a thought the post-PR activity gate lets through.
     expect(await feedbackActivities(db)).toEqual([
       {
         key: "pull-feedback:review:eng-1:501",
@@ -297,7 +296,6 @@ describe("changes-requested reviews", () => {
       },
     ]);
 
-    // A redelivered webhook after the restart does nothing.
     expect(await deliver({ id: 501, state: "changes_requested" })).toBe(true);
     expect(await handlePullReview(db, 501, caps)).toBe("done");
     expect(await reviewJobs(db)).toHaveLength(1);
@@ -376,7 +374,6 @@ describe("changes-requested reviews", () => {
 
   test("take the pull request out of GitHub's merge queue before anything else", async () => {
     const { db, caps, deliver, queue, setBusy } = await setup();
-    // GitHub's queue holds the reviewed head, and a merge attempt is running.
     queue.move(7, 1, "AWAITING_CHECKS");
     queue.calls.length = 0;
     setBusy(true);
@@ -385,7 +382,6 @@ describe("changes-requested reviews", () => {
     expect(queue.calls).toEqual(["entry", "dequeue"]);
     expect(queue.isQueued(7)).toBe(false);
 
-    // The merge step that finds the pull request gone waits for the review instead.
     const step = await advanceMerge(
       db,
       { itemId: "eng-1", payload: {}, jobId: 1 },
@@ -500,7 +496,6 @@ describe("other reviews", () => {
   });
 });
 
-/** The merge lane reads only these before a review holds it. */
 function laneCapabilities(): MergeCapabilities {
   const caps: Partial<MergeCapabilities> = {
     now: () => 10,

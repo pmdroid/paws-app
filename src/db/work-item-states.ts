@@ -1,7 +1,6 @@
 import { inArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
-/** The state of each of these work items that exists. */
 export function* workItemStatesSteps(q: Q, ids: string[]): Steps<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const { workItem } = q.t;

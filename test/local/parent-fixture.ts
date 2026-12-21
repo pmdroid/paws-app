@@ -23,7 +23,6 @@ import { tempStore } from "../pglite";
 
 type ParentFixtureOptions = { authorizeEvents?: boolean; startSessions?: boolean };
 
-/** A workspace, a fake Linear tracker and an orchestrator that adopts delegated parents. */
 export async function createParentFixturePg(options: ParentFixtureOptions = {}) {
   const { db, close } = await tempStore();
   return { db, ...(await parentFixture(db, options, close)) };
@@ -72,7 +71,6 @@ async function parentFixture(
     );
   }
   const tracker = createFakeTracker([]);
-  /** Issues outside the delegation, read when a parent summary names its blockers. */
   const issues = new Map<string, LinearIssueOwnership>();
   const jobs = new JobLoop(db, clock);
   let orchestrator: Orchestrator;

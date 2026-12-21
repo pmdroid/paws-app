@@ -52,10 +52,8 @@ import type { MergeStep } from "./step";
 
 const exec = promisify(execFile);
 
-/** The policy digest the harness's Closeout runs record. */
 export const CLOSEOUT_DIGEST = "sha256:harness-policy";
 
-/** The digest of the checks marked `recheck: true` the harness's Closeout runs record. */
 export const CLOSEOUT_RECHECK_DIGEST = "sha256:harness-recheck";
 
 type CheckNodes = ReturnType<
@@ -107,10 +105,6 @@ type GraphqlBody = { query: string; variables: Record<string, unknown> };
 type HarnessOptions = {
   settings?: Partial<Pick<TaskMergeSettings, "order" | "mainMoved">>;
   queue?: FakeMergeQueue;
-  /**
-   * Runner-backed items: the lane reads each head from `refs/paws/candidates/<id>` in one bare
-   * mirror, and an item's clone stands in for its runner.
-   */
   mirror?: boolean;
   storedCandidates?: boolean;
   githubMirrors?: boolean;
@@ -139,14 +133,12 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   await git(seed, "push", "-q", "origin", "HEAD:main");
   if (mirror && !options.storedCandidates)
     await exec("git", ["clone", "-q", "--bare", bare, mirror]);
-  /** Where the lane reads an item's head: its clone's HEAD, or its candidate ref in the mirror. */
   const laneHead = async (item: HarnessItem) => {
     if (options.storedCandidates) return (await getItemCandidate(store, item.id))!.sha;
     return mirror
       ? git(mirror, "rev-parse", candidate(item.id))
       : git(item.worktree, "rev-parse", "HEAD");
   };
-  /** The candidate import: the mirror takes the head the item's runner made. */
   const adopt = async (item: { id: string; worktree: string }) => {
     if (mirror && !options.storedCandidates)
       await git(mirror, "fetch", "-q", item.worktree, `+HEAD:${candidate(item.id)}`);
@@ -165,7 +157,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   const payloads = new Map<string, Record<string, unknown>>();
   const lines: Line[] = [];
   const keys = new Set<string>();
-  /** Heads Closeout ran on after the lane sent the item back to verifying. */
   const verified: string[] = [];
   const completed: string[] = [];
   const settings: Pick<TaskMergeSettings, "order" | "mainMoved"> = {
@@ -174,16 +165,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   };
   const state = {
     ci: (_head: string): CheckNodes | undefined => undefined,
-    /** The checks on main's head; none by default. */
     baseCi: (): CheckNodes | undefined => undefined,
     pullHead: (head: string): string => head,
     reviews: new Map<number, "REVIEW_REQUIRED" | "CHANGES_REQUESTED" | "APPROVED" | "UNREADABLE">(),
-    /** The digest the lane reads now; acceptances record {@link CLOSEOUT_DIGEST}. */
     policyDigest: CLOSEOUT_DIGEST as string | null,
-    /**
-     * The digest of the checks marked `recheck: true` the lane reads now; acceptances record
-     * {@link CLOSEOUT_RECHECK_DIGEST}.
-     */
     recheckDigest: CLOSEOUT_RECHECK_DIGEST,
     ciMappings: [] as { id: string; ci: string; selectsTests?: boolean }[],
     mainPolicy: null as MainPolicyUnreadable | null,
@@ -201,43 +186,29 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     runJobs: (_run: number): unknown[] | undefined => undefined,
     stopped: false,
     orders: new Map<string, TaskMergeSettings["order"]>(),
-    /** GitHub's "Require branches to be up to date before merging" on main. */
     upToDateRule: false,
     required: [] as string[],
     workflows: {} as FakeWorkflows,
     packages: [] as string[],
-    /** The risk approval the lane reads for head S; normal tier unless a test says otherwise. */
     risk: (_head: string): RiskApproval => "not_required",
-    /** Heads the lane asked a person to approve. */
     riskAsked: [] as string[],
-    /** Each task's merge-queue lane; the repository-wide lane unless a test says otherwise. */
     lanes: new Map<string, string>(),
     parallel: 1,
-    /** Each task's Linear blockers; a blocker releases it once its merge is confirmed. */
     blockedBy: new Map<string, string[]>(),
-    /** Pull requests a person merged on GitHub, by number, with the merge commit. */
     handMerged: new Map<number, string>(),
-    /** Lane reads of GitHub's merge state for the task's pull request before it reports one. */
     handMergeSeenAfter: 0,
     mergeReadUnknown: false,
-    /** GitHub merges the pull request, but its answer to the merge call never arrives. */
     dropMergeResponse: false,
     mergeResponseStatus: 200,
     mergeDenial: null as (() => Promise<GitHubResponse | null>) | null,
-    /** Waits the lane asked for, in milliseconds. */
     sleeps: [] as number[],
     mergeState: null as string | null,
-    /** Runs before each operation token the lane acquires, with its purpose. */
     beforeMergeToken: (_purpose?: string): void => {},
     beforeGit: (_args: string[], _env?: NodeJS.ProcessEnv): void => {},
     gitCwds: [] as string[],
-    /** GitHub's `mergeable` before it has computed one: null reads to answer first, per pull. */
     lazyMergeable: new Map<number, number>(),
-    /** Pull request reads, by number. */
     pullReads: new Map<number, number>(),
-    /** Runs during each pull request read, as if other work went on while GitHub answered. */
     onPullRead: async (_number: number): Promise<void> => {},
-    /** Held open while a squash is in flight; the squash goes on when it settles. */
     squashGate: null as Promise<void> | null,
     squashing: false,
     publication: new AbortController(),
@@ -248,15 +219,11 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           signal: AbortSignal,
         ) => Promise<RunnerRebase>)
       | null,
-    /** GitHub's answer to `updatePullRequestBranch`, which rebases the branch onto main by default. */
     updateBranch: null as ((id: string) => Promise<GitHubResponse | null>) | null,
     branchUpdates: [] as { id: string; expectedHead: string }[],
-    /** GitHub's status for a comparison rendered as a diff. */
     compareDiffStatus: 200,
   };
-  /** Tasks the lane published, in order: every lane attempt past the dependency check. */
   const publishedIds: string[] = [];
-  /** Tasks whose lane turn asked GitHub whether their pull request merged by hand. */
   const handMergeReads: string[] = [];
   let jobId = 0;
 
@@ -459,7 +426,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     });
   }
 
-  /** GitHub's pull request read: `mergeable` from whether the branch merges into main. */
   async function pullResponse(number: number): Promise<GitHubResponse> {
     state.pullReads.set(number, (state.pullReads.get(number) ?? 0) + 1);
     await state.onPullRead(number);
@@ -521,7 +487,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       baseSha: base,
       wipCommit: head,
     });
-    // The implementer run ends once Closeout accepts, as it does in the loop.
     await store.run((q) => markRunSteps(q, run.id, "ended", clock.now()));
     await acceptHead(id, base, head);
     const item = { id, worktree, pull: items.size + 1, accepted: head, base };
@@ -539,7 +504,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     return item;
   }
 
-  /** Closeout's accept row: the accepted head and a finished run on it under the policy digest. */
   async function acceptHead(id: string, base: string, head: string): Promise<void> {
     await store.transaction((q) =>
       finishCloseoutProgressSteps(
@@ -583,7 +547,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     return head;
   }
 
-  /** What the reverify job does for an item the lane sent back: Closeout accepts its head. */
   async function closeout(id: string): Promise<string> {
     const item = items.get(id)!;
     const head = await laneHead(item);
@@ -622,7 +585,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       ask,
       now: () => clock.now(),
       sleep: async (ms) => void state.sleeps.push(ms),
-      // Like the orchestrator, a stop that cancelled or paused the item stops the lane as well as the flag.
       stopped: async () => {
         const current = await store.run((q) => getWorkItemSteps(q, id));
         return (
@@ -780,7 +742,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     lines.push({ kind, body });
   }
 
-  /** One lane turn, with the harness's payload for the task or the merge job's own. */
   async function pass(id: string, jobPayload?: Record<string, unknown>): Promise<MergeStep> {
     jobId += 1;
     const payload = jobPayload ?? payloads.get(id)!;
@@ -797,7 +758,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     return step;
   }
 
-  /** The queue conflict sweep for main's commit `main`, as its job runs it. */
   function sweep(main: string | null): Promise<string[]> {
     return returnQueuedConflicts(
       store,

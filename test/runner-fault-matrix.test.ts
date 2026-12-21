@@ -135,7 +135,6 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
   expect(result.errors, result.detail).toEqual([]);
   expect(result.retries, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(1);
-  // The lease was never let lapse: the heartbeat that left the command out fenced it.
   expect(result.lostBeforeLease, result.detail).toBe(true);
   expect(
     result.thoughts.filter((body) => body.includes(RUN_LOST)),
@@ -334,7 +333,6 @@ test("a slot taken before assignment waits for the runner without a retry and re
   expect(result.deferredState, result.detail).toBe("running");
   expect(result.retries, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(1);
-  // The retry places the run again, and its start line is not posted a second time.
   expect(result.thoughts, result.detail).toEqual([
     "Starting on fixture in acme/fixture.",
     "Worked for less than a minute.",
@@ -627,7 +625,6 @@ async function runRemoteFault(fault: Fault) {
     issueVmChecks: 0,
   };
   const sealed = fault.startsWith("sealed");
-  // The work this fake runner names in its heartbeat, for faults where the runner reports it.
   const reporting =
     fault === "restarted" ||
     fault === "restarted-again" ||
@@ -677,7 +674,6 @@ async function runRemoteFault(fault: Fault) {
     if (fault === "sealed-outage" && runner.pushes <= 2)
       throw new Error("GitHub git push failed with status 502");
     const tip = await gitRef(`refs/heads/${ref}`);
-    // As publishStoredBundle: a branch already at the candidate is published.
     if (tip === stored.candidateSha) return;
     if (tip !== expected) throw new BranchMovedError(ref, tip);
     await beforePush({ git: (args) => git(["-C", source, ...args]) });
@@ -686,7 +682,6 @@ async function runRemoteFault(fault: Fault) {
     if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
       throw new Error("GitHub git push: the connection closed before the server replied");
   };
-  // The lost runner's own submission of its sealed result, with the grant it held.
   let late: (() => Promise<void>) | null = null;
   const tracker = createFakeTracker([
     {
@@ -1100,7 +1095,6 @@ async function runRemoteFault(fault: Fault) {
         const reply = await heartbeat();
         if (lostBefore && reply.fenced.length)
           runner.lostBeforeLease = lostBefore.leaseUntil > Date.now();
-        // A hung agent's lease is no longer renewed although the runner still names its work.
         for (const [key, entry] of live)
           if (
             entry.hung &&
@@ -1249,7 +1243,6 @@ async function runRemoteFault(fault: Fault) {
           continue;
         }
         if (fault === "checkpoint-bundle" && runner.faulty) {
-          // The runner saves a checkpoint with its bundle, then is lost with the hidden ref.
           runner.faultedAttempts++;
           runner.faulty = false;
           const grant = { runnerId, runId: command.runId, commandId: command.id };
@@ -1325,7 +1318,6 @@ async function runRemoteFault(fault: Fault) {
           (fault === "restarted" && runner.faulty) ||
           (fault === "restarted-again" && runner.faultedAttempts < 4)
         ) {
-          // The runner ran the command for a while, then restarted and came back without it.
           runner.faultedAttempts++;
           runner.faulty = false;
           terminated.push({
@@ -1344,18 +1336,14 @@ async function runRemoteFault(fault: Fault) {
           continue;
         }
         if (fault === "silent-live" && runner.faulty) {
-          // A tool call that prints nothing for longer than the silence bound, then finishes.
           runner.faultedAttempts++;
           runner.faulty = false;
           live.set(command.id, { command, at: Date.now() });
           continue;
         }
         if (hung && runner.faulty) {
-          // The runner stays alive and names the command, but its agent never sends anything.
           runner.faultedAttempts++;
           runner.faulty = fault === "silent-hung-always";
-          // Paws starts its silence clock when it issues the command, which a busy machine can
-          // leave well before this loop picks it up, so the hung bound is measured from then.
           const entry = { command, at: command.issuedAt, hung: true, events: 0 };
           live.set(command.id, entry);
           if (fault === "silent-hung-checkpoint") {
@@ -1365,7 +1353,6 @@ async function runRemoteFault(fault: Fault) {
           continue;
         }
         if (fault === "silent-unconfirmed" && runner.faulty) {
-          // A runner that does not name its work keeps renewing the lease while it is silent.
           runner.faultedAttempts++;
           runner.faulty = false;
           live.set(command.id, { command, at: command.issuedAt, unconfirmed: true });

@@ -25,19 +25,16 @@ export type MemberVmProvisioningSource = {
   serverCa?: string | null;
   runnerControl: () => Promise<MemberVmRunnerControl | null | undefined>;
   latestRelease: () => Promise<string | null>;
-  /** Reads the `tailscale-authkey` key. Absent or null: the VM joins no tailnet. */
   tailscaleAuthKey?: () => string | null;
   exeDev: VmProvider;
   providers?: readonly VmProvider[];
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
-  // Each operation stays resumable; the member-VM job still persists progress between polls.
   guardInstall?: <T extends StartInstallResult | InstallStatus>(
     provider: VmProviderId,
     name: string,
     action: () => Promise<T>,
   ) => Promise<T>;
-  /** Replaces the bootstrap built from the release and installer. Tests pass the fake. */
   bootstrap?: ExeDevBootstrap;
 };
 

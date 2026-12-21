@@ -69,11 +69,9 @@ test("a Paws without an https dashboard link asks nothing in Linear and says why
   expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
     VISUAL_REVIEW_NEEDS_LINK,
   ]);
-  // The check stays unapproved; the item keeps verifying.
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
 });
 
-/** A review question Linear asked with options before the link ask, still open. */
 async function askedBefore() {
   const { db, itemId, runId } = await verifying();
   const { question } = await db.transaction(function* (q) {

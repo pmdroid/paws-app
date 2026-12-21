@@ -1,15 +1,5 @@
-/**
- * Vendored Closeout conformance suite.
- *
- * Fixtures come from `pmdroid/closeout` `conformance/` at `SPEC_COMMIT`.
- * The hash manifest records that snapshot. Replacing a fixture means updating
- * the manifest and bumping `SPEC_COMMIT` together.
- *
- * `git: true` cases are committed, and that commit is both base and head.
- * Validate and decision read `origin/main`, so the harness publishes the
- * commit. Evidence templates may use `$base`, `$head`, `$digest`, and
- * `$version`. A digest case appends a newline to `touch`, publishes it, and
- * the policy digest must change.
+/* Invariant: Update the fixture manifest and SPEC_COMMIT together. Both identify the same
+ * upstream snapshot.
  */
 
 import { spawnSync } from "node:child_process";

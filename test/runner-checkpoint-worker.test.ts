@@ -94,10 +94,6 @@ async function fixture() {
           JSON.parse(line) as { type: string; reason?: string; sha?: string; dropped?: string },
       )
       .filter((event) => event.type === "checkpoint");
-  /**
-   * The checkpoints from the first one of `sha` on. An interval can fire between the write and
-   * the `git commit` of a helper commit, and that dirty snapshot is a checkpoint of its own.
-   */
   const since = (sha: string) => {
     const all = checkpoints();
     const first = all.findIndex((event) => event.sha === sha);
@@ -107,7 +103,6 @@ async function fixture() {
     for (let index = 0; index < 1000 && !ready(); index++) await delay(10);
     expect(ready()).toBe(true);
   };
-  /** The agent works, then hangs until Paws stops it, like a turn whose checks never end. */
   function execute(extra: Partial<Parameters<typeof executeRunnerCommand>[0]>) {
     const steps: FakeScript["steps"] = [
       {
@@ -134,14 +129,12 @@ async function fixture() {
       ...extra,
     });
   }
-  /** A commit the agent makes in its checkout. */
   async function commit(file: string, content: string) {
     writeFileSync(join(checkout, file), content);
     await git(["-C", checkout, "add", file], { env });
     await git(["-C", checkout, "commit", "-q", "-m", `Add ${file}`], { env });
     return (await git(["-C", checkout, "rev-parse", "HEAD"])).trim();
   }
-  /** A clone of the base with the published checkpoint checked out, as Paws would fetch it. */
   async function published(sha: string) {
     const clone = join(root, `published-${sha}`);
     await git(["clone", "-q", source, clone]);
@@ -188,14 +181,11 @@ test.skipIf(!linux)(
     first = await context.commit("contract.ts", "export type Finding = {};\n");
     second = await context.commit("contract.test.ts", "test('finding');\n");
     writeFileSync(join(context.checkout, "ui.tsx"), "<Findings />\n");
-    // Paws hits the time cap and asks for the checkpoint before it cancels the run. The worker
-    // halts the agent first, so the turn ends without Paws aborting it.
     ask();
     const result = await running;
     expect(stop.signal.aborted).toBe(false);
     expect(result.run.cancelled).toBe(true);
     expect(result.candidateSha).toBeUndefined();
-    // The snapshot is taken after the agent's turn ended, so no later change can miss it.
     const lines = context.events().trim().split("\n");
     const ended = lines.findIndex((line) => line.includes('"type":"cancelled"'));
     const saving = lines.findIndex((line) => line.includes('"type":"checkpoint"'));
@@ -205,7 +195,6 @@ test.skipIf(!linux)(
     expect(saved).toMatchObject({ type: "checkpoint", reason: "stop" });
     const sha = saved!.sha!;
     expect(sha).toMatch(/^[a-f0-9]{40}$/);
-    // The WIP commit sits on the agent's two commits and holds the change it had not committed.
     const clone = await context.published(sha);
     expect((await git(["-C", clone, "rev-parse", "HEAD^"])).trim()).toBe(second);
     expect((await git(["-C", clone, "rev-parse", "HEAD^^"])).trim()).toBe(first);
@@ -216,7 +205,6 @@ test.skipIf(!linux)(
     expect(readFileSync(join(clone, "contract.ts"), "utf8")).toBe("export type Finding = {};\n");
     expect(readFileSync(join(clone, "contract.test.ts"), "utf8")).toBe("test('finding');\n");
     expect(readFileSync(join(clone, "ui.tsx"), "utf8")).toBe("<Findings />\n");
-    // The agent's own branch, index and files stay as they were.
     expect((await git(["-C", context.checkout, "rev-parse", "HEAD"])).trim()).toBe(second);
     expect((await git(["-C", context.checkout, "status", "--porcelain"])).trim()).toBe("?? ui.tsx");
     expect((await git(["-C", context.checkout, "for-each-ref", "refs/paws"])).trim()).toBe("");
@@ -251,16 +239,13 @@ test.skipIf(!linux)(
     const stop = new AbortController();
     const running = context.execute({ signal: stop.signal, checkpointIntervalMs: 100 });
     await context.until(() => context.events().includes(WORKING));
-    // Several intervals pass with the worktree still at the base: nothing is published.
     await delay(450);
     expect(context.checkpoints()).toEqual([]);
     const commit = await context.commit("contract.ts", "export type Finding = {};\n");
     await context.until(() => context.since(commit).length === 1);
-    // More intervals with no change publish nothing more.
     await delay(450);
     stop.abort();
     await running;
-    // A clean worktree's checkpoint is the agent's own commit.
     expect(context.since(commit)).toEqual([
       { type: "checkpoint", reason: "interval", sha: commit },
     ]);
@@ -307,7 +292,6 @@ test.skipIf(!linux)(
     await context.until(() => context.checkpoints().length === 1);
     rmSync(join(context.checkout, "draft.ts"));
     await context.until(() => context.checkpoints().length === 2);
-    // Unchanged since: nothing more.
     await delay(350);
     stop.abort();
     await running;
@@ -334,12 +318,10 @@ test.skipIf(!linux)(
     const running = context.execute({
       signal: stop.signal,
       checkpointIntervalMs: 100,
-      // The runtime acknowledges a push; until it does, the push failed or is still out.
       checkpointPublished: (sequence) => (sequence === 1 ? pushed : null),
     });
     await context.until(() => context.events().includes(WORKING));
     const commit = await context.commit("contract.ts", "export type Finding = {};\n");
-    // Nothing changes, yet the unpublished checkpoint goes out again.
     await context.until(() => context.since(commit).length >= 3);
     pushed = commit;
     await delay(150);
@@ -347,7 +329,6 @@ test.skipIf(!linux)(
     await delay(450);
     stop.abort();
     await running;
-    // Once published, an unchanged worktree publishes nothing more.
     expect(context.since(commit).length).toBe(settled);
     expect(new Set(context.since(commit).map((event) => event.sha))).toEqual(new Set([commit]));
   },
@@ -385,7 +366,9 @@ test.skipIf(!linux)(
   },
 );
 
-// A stop with no sha lets the backend restart from the base, so a change must never produce one.
+/* Invariant: A stop with no sha lets the backend restart from the base, so a change must never
+ * produce one.
+ */
 for (const change of ["edited", "deleted"] as const) {
   test.skipIf(!linux)(
     `an interrupted turn with a ${change} tracked file saves a commit`,
@@ -479,12 +462,10 @@ for (const failure of ["snapshot", "bundle preparation"] as const) {
         checkpointIntervalMs: 3_600_000,
         async runAgent(options) {
           writeFileSync(join(options.worktreePath, "unfinished.txt"), "must not be discarded");
-          // Snapshotting needs a temporary index in .git.
           if (failure === "snapshot") {
             locked = join(options.worktreePath, ".git");
             chmodSync(locked, 0o500);
           } else {
-            // Snapshot creation succeeds, but the temporary bundle ref cannot be written.
             locked = join(options.worktreePath, ".git", "refs", "paws");
             mkdirSync(locked, { recursive: true });
             chmodSync(locked, 0o500);

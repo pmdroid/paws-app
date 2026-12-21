@@ -41,7 +41,6 @@ export type ImprovementsView = {
 
 const SOURCE_LABEL = { daily_finding: "Daily finding", retro_item: "Weekly retro" } as const;
 
-/** The review card's source badge: muted for daily findings, the verifying color for retros. */
 const SOURCE_BADGE = {
   daily_finding: `<span class="st">daily findings</span>`,
   retro_item: `<span class="st verifying">weekly retro</span>`,
@@ -315,7 +314,6 @@ function renderDetail(view: ImprovementsView): string {
 
 const EVIDENCE_SHOWN = 6;
 
-/** The days the item's evidence spans, the period the card header shows. */
 function evidencePeriod(detail: ImprovementDetail): string {
   const times = detail.evidence
     .map((source) => (source.kind === "review_finding" ? source.lastSeenAt : source.occurredAt))

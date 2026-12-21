@@ -739,7 +739,6 @@ export async function probeRunnerWork(
       await assert.rejects(helpers.dispatch(helperInput), /busy/);
       await work.finish(winner.runId, 1);
       await work.assign(waiting);
-      // The runner keeps the slot through the lease grace, so the next assignment waits it out.
       now += 60_000 + RUNNER_LEASE_GRACE_MS;
       const released = {
         ...winner,

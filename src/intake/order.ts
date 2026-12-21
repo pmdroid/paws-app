@@ -10,10 +10,6 @@ export type OrderResult =
   | { ok: true; ordered: readonly OrderNode[] }
   | { ok: false; reason: "cycle"; remaining: readonly OrderNode[] };
 
-/**
- * Blockers come first. Ties keep the original sub-issue order.
- * An edge whose ends are not both in `nodes` is ignored. A cycle orders nothing.
- */
 export function orderByBlocks(
   nodes: readonly OrderNode[],
   edges: readonly DependencyEdge[],

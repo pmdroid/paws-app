@@ -24,7 +24,6 @@ export function* replaceLeasedJobPayloadSteps(q: Q, job: Job, payload: unknown, 
   return rows.length > 0;
 }
 
-/** Replace transient payload bookkeeping without refreshing the job's item-version fence. */
 export async function replaceLeasedJobPayload(
   store: Db,
   job: Job,
@@ -53,7 +52,6 @@ export function* refreshVerificationJobVersionSteps(q: Q, job: Job, runId: strin
   return rows.length > 0;
 }
 
-/** A parked verification request survives version changes within the same run, but not a restart. */
 export async function refreshVerificationJobVersion(
   store: Db,
   job: Job,

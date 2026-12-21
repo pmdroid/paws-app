@@ -137,7 +137,6 @@ test("the list is newest last seen first, filters, and counts severities over th
     ]);
     expect((await list(db, "?status=dismissed")).findings).toEqual([]);
 
-    // Only findings of items in the reader's sessions show.
     const mine = await list(db, "", ["session-item-b"]);
     expect(mine.findings.map((entry) => entry.path)).toEqual(["src/view.tsx"]);
     expect(mine.repositories).toEqual(["acme/web"]);

@@ -33,7 +33,6 @@ const KIND_COLOR: Partial<Record<string, string>> = {
   error: "text-state-failed",
 };
 
-/** The short label and color class of a transcript line. */
 export function entryKind(entry: StatusActivity): { label: string; color: string } {
   const label =
     entry.kind === "system" && entry.text.startsWith("Agent turn ended")

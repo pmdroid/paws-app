@@ -20,7 +20,6 @@ async function delegate(f: Fixture, blocked = false) {
   f.tracker.epics.set("a", { ...parent.subIssues[0]!, description: "Do it", subIssues: [] });
   if (blocked) {
     f.tracker.deps.set("a", [{ blockerLinearIssueId: "outside", blockedLinearIssueId: "a" }]);
-    // Linear reports the outside blocker as still in progress.
     const at = f.clock.now();
     await seed(f.db, (q) =>
       q.orm.insert(q.t.inboxEvent).values({
@@ -66,7 +65,6 @@ function issueA(f: Fixture) {
   );
 }
 
-/** Someone delegates the sub-issue again in Linear, which opens another session on it. */
 async function created(f: Fixture, sessionId: string): Promise<AcceptedLinearEvent> {
   const known = await f.db.run((q) =>
     q.one(

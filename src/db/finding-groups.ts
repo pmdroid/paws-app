@@ -54,7 +54,6 @@ function memberIds(q: Q, members: unknown): number[] {
   return members as number[];
 }
 
-/** A negative `limit` means no limit. */
 export function* listFindingGroupsSteps(
   q: Q,
   workspaceId: string,
@@ -107,7 +106,6 @@ export async function getFindingGroup(
   return store.run((q) => getFindingGroupSteps(q, workspaceId, id));
 }
 
-/** Untouched groups follow individual finding decisions immediately. Claimed writes reconcile first. */
 export function* removeFindingFromOpenGroupsSteps(
   q: Q,
   workspaceId: string,
@@ -176,7 +174,9 @@ export async function lastFindingGroupRun(
 
 type FindingGroupSource = { id: number; teamId: string; sessionId: string };
 
-/** The workspace and team of each finding's reporting sessions. Never infer a team from model text. */
+/* Security: The workspace and team of each finding's reporting sessions. Never infer a team from
+ * model text.
+ */
 export function* findingGroupSourcesSteps(q: Q, workspaceId: string): Steps<FindingGroupSource[]> {
   const { linearSession, reviewFindingItem, workItem, workspace } = q.t;
   return yield* q.all(
@@ -215,7 +215,6 @@ export function* findingGroupingAdminsSteps(
   );
 }
 
-/** An expired command cannot return evidence after a coordinator restart. */
 export function* recoverFindingGroupRunsSteps(q: Q, now: number): Steps<void> {
   const { findingGroupRun } = q.t;
   yield* q.exec(
@@ -342,10 +341,6 @@ function untouchedGroups(q: Q, workspaceId: string) {
   return and(eq(group.workspaceId, workspaceId), eq(group.status, "open"), isNull(group.action));
 }
 
-/**
- * Takes a partial snapshot's processed findings out of untouched groups, keeping only members
- * still in `current`, and drops the groups left empty. The caller holds the transaction.
- */
 export function* dropProcessedFindingGroupMembersSteps(
   q: Q,
   workspaceId: string,
@@ -371,7 +366,6 @@ export function* deleteUntouchedFindingGroupsSteps(q: Q, workspaceId: string): S
   yield* q.exec(q.orm.delete(q.t.findingGroup).where(untouchedGroups(q, workspaceId)));
 }
 
-/** The finding IDs that open groups hold, flattened across the groups. */
 export function* heldFindingGroupMembersSteps(q: Q, workspaceId: string): Steps<number[]> {
   const { findingGroup: group } = q.t;
   const rows = yield* q.all(
@@ -409,7 +403,6 @@ type FindingGroupRunResult = {
   issueCursor: number;
 };
 
-/** Completes a run still marked running. False when this process no longer owns it. */
 export function* completeFindingGroupRunSteps(
   q: Q,
   runId: string,

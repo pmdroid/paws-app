@@ -72,9 +72,6 @@ export type OpenLinear = {
   start(): Promise<LinearRunning>;
 };
 
-/**
- * Build the inbox and tracker. Call `start` to poll Linear.
- */
 export async function openLinear(options: {
   db: Db;
   store: Db;
@@ -100,7 +97,6 @@ export async function openLinear(options: {
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
   consume?: boolean;
-  /** Applies `{ type: 'stop' }`. Default enqueues the command job for the loop to drain. */
   submitCommand?: (command: LinearCommand) => Promise<void>;
   countItemRequest?: (itemId: string, caller: string) => void | Promise<void>;
   budget?: LinearSharedBudget;
@@ -142,7 +138,6 @@ export async function openLinear(options: {
           client: defaultCallerClient(client, "file-transfer"),
           auth,
           fetch: options.fetch,
-          // Closeout videos embed in Linear up to 50 MB.
           maxBytes: 50 * 1024 * 1024,
         });
   const intake =
@@ -324,7 +319,6 @@ function recordOnly(): LinearRunning {
   };
 }
 
-/** The session already has an item running, verifying, waiting for an answer or merging. */
 export function sessionHasItemInFlight(db: Db, sessionId: string): Promise<boolean> {
   return sessionHasItemInStates(db, sessionId, IN_FLIGHT_ITEM_STATES);
 }

@@ -203,7 +203,6 @@ export type ServerOptions = {
   tls?: PublicTls;
   proxy?: boolean;
   workspaceAccess?: WorkspaceAccess | Promise<WorkspaceAccess>;
-  /** `POST /api/runner-enrollments`, where a host enrolls itself with a member's token. */
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
@@ -241,7 +240,6 @@ export type ServerOptions = {
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
-  /** `POST /api/link-asks`: a decision a signed-in person makes on the item page. */
   linkAsks?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
@@ -252,10 +250,6 @@ export type ServerOptions = {
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
-  /**
-   * `POST /api/review-findings/issues`: file a pre-existing review finding in Linear. The
-   * server checked the origin and the CSRF token; the handler checks them again with `access`.
-   */
   findingIssues?: (
     request: Request,
     access:
@@ -276,27 +270,17 @@ export type ServerOptions = {
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
-  /**
-   * Webhook routes. Default follows `LINEAR_WEBHOOKS` via `webhookChecksNeeded`.
-   * Off, every `/webhooks/*` path is 404.
-   */
   webhooks?: boolean;
-  /** Engine database. The dashboard resources read it. Omit it for empty live resources. */
   db?: Db;
-  /** The async `Db` over `db` for converted routes. Defaults to `sqliteDb(db)`. */
   store?: Db;
-  /** Clock for local health checks. */
   healthNow?: () => number;
-  /** Clock the dashboard resources read their time-derived fields from. Defaults to the system clock. */
   dashboardNow?: () => Date;
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
-  /** Job-loop liveness, read by `/health` apart from the listener accepting connections. */
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
   role?: string;
-  /** A worker's only listener: GET /health on loopback, on a port of its own. */
   healthOnly?: boolean;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
@@ -317,12 +301,10 @@ export type ServerOptions = {
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
-    /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
     readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
-  /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
   skillSettings?: {
     home?: string;
     root: string;
@@ -333,7 +315,6 @@ export type ServerOptions = {
   };
 };
 
-/** The `Db` the routes reach: the one startup passes, or `sqliteDb(db)`. */
 export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | undefined {
   return options.store ?? options.db;
 }
@@ -521,7 +502,6 @@ function publicRequest(request: Request): Request {
 type Secrets = {
   findingGroups?: FindingGroupServices;
   health: ReturnType<typeof createHealthReport>;
-  /** The socket peer address, for the sign-in rate limits. */
   ip?: string | null;
   workspaceAccess?: WorkspaceAccess | null;
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];

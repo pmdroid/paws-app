@@ -80,7 +80,6 @@ test("quiet verification retries once across restart, then asks a person", async
     expect(lines).toHaveLength(0);
     expect(cancelled).toHaveLength(0);
     expect(await listJobs(db)).toHaveLength(0);
-    // Restart with no in-memory Closeout operation and retain the last event's clock.
     db = await reopen();
     const oldJob = await enqueueJob(db, {
       queue: JOB_KIND.reverify,
@@ -96,7 +95,6 @@ test("quiet verification retries once across restart, then asks a person", async
       (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.id !== oldJob),
     ).toHaveLength(1);
     expect(lines).toEqual(["closeout stalled for 31 min, re-running once"]);
-    // The real re-verify closes the quiet run and opens a new one on the same head.
     const prior = (await getWorkItem(db, "stalled"))!.currentRunId!;
     await markRun(db, prior, "lost", clock.now());
     const rerun = await insertRun(db, {

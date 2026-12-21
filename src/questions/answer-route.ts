@@ -138,15 +138,13 @@ export async function applyQueuedAnswer(
     answeredByName: permission.name,
   });
   if (result === "answered") return result;
-  // Still open: this worker could not apply it yet (no live agent during replacement).
   return (await store.run((q) => getQuestionSteps(q, questionId)))?.status === "open"
     ? "retry"
     : "rejected";
 }
 
-/**
- * Job handler for a queued answer. An answer the worker could not apply while the question is
- * still open throws, so the job retries; a refused or superseded one cancels its job, so the
+/* Why: Job handler for a queued answer. An answer the worker could not apply while the question
+ * is still open throws, so the job retries; a refused or superseded one cancels its job, so the
  * same answer sent again is checked afresh. An applied answer's finished job absorbs replays.
  */
 export async function runQueuedAnswer(

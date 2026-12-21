@@ -27,7 +27,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** Each task's merge job, as Closeout's acceptance queues it. */
 async function enqueueMerges(h: MergeHarnessPg, ids: string[]): Promise<void> {
   for (const id of ids)
     await enqueueJob(h.db, {
@@ -71,7 +70,6 @@ describe("a Paws restart and the merge queue", () => {
       let fetches = 0;
       const error = new Error("preparation failed");
       h.state.beforeMergeToken = () => {
-        // The early review, merge queue check, queue review, lane facts and lane review acquire the first five tokens.
         if (++tokens === 6 && failure === "token") throw error;
       };
       h.state.beforeGit = (args) => {
@@ -160,7 +158,6 @@ describe("a Paws restart and the merge queue", () => {
       pullNumber: item.pull,
       mergeSha: `fake-merge-${item.accepted}`,
     });
-    // The call stays fenced until local completion commits.
     expect(await mergeCallInFlight(h.db, item.id)).toBe(true);
 
     expect(await h.pass(item.id, payload)).toEqual({ kind: "obsolete" });
@@ -224,7 +221,6 @@ describe("a Paws restart and the merge queue", () => {
     await h.pass(first.id, await openMergeJob(h, first.id));
     h.clock.advance(1_000);
     await h.pass(second.id, await openMergeJob(h, second.id));
-    // The process stopped while the merge call for the first task was in flight.
     await beginMergeCall(h.db, first.id, first.accepted, h.clock.now());
 
     await restart(h);
@@ -277,7 +273,6 @@ test("a stop after the last squash guard defers until the remote merge completes
   expect(await turn).toEqual({ kind: "merged" });
   expect(h.github.merged).toHaveLength(1);
   expect(await mergeCallInFlight(h.db, item.id)).toBe(true);
-  // A retry in the gap between the remote response and local completion still waits.
   h.clock.advance(1_000);
   await drainCommands(h.db, new CommandBus(), h.clock.now());
   expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
@@ -300,7 +295,6 @@ test("a stop during the final squash reads still prevents the GitHub call", asyn
   let stopped = false;
   let squashing = false;
   const stops: Promise<unknown>[] = [];
-  // The squash acquires its merge token before its final fetch and readiness reads.
   h.state.beforeMergeToken = (purpose) => {
     if (purpose === "merge") squashing = true;
   };

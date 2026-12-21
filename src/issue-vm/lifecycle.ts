@@ -76,7 +76,9 @@ export type IssueVmCall = { generation: number; signal: AbortSignal; budgetMs?: 
 export type IssueVmFound = "awake" | "asleep" | "missing" | "unready";
 
 export type IssueVmDriver = {
-  /** First-boot guests cannot safely hibernate or resume without a cleanup acknowledgement. */
+  /* Invariant: First-boot guests cannot safely hibernate or resume without a cleanup
+   * acknowledgement.
+   */
   retireInsteadOfSleep?: boolean;
   create(name: string, call: IssueVmCall): Promise<void>;
   wake(name: string, call: IssueVmCall): Promise<void>;
@@ -506,8 +508,9 @@ export function createIssueVmLifecycle(
       return true;
     }
     if (driver.retireInsteadOfSleep) {
-      // An absent server is not proof that its billable IPs are absent. Keep
-      // the metered resource tracked until the provider deletion receipt.
+      /* Invariant: An absent server is not proof that its billable IPs are absent. Keep the
+       * metered resource tracked until the provider deletion receipt.
+       */
       await retire(vm);
       return false;
     }

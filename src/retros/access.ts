@@ -18,7 +18,6 @@ type DigestIndex = {
   coverage: RetroDigestSize;
 };
 
-/** How much the frozen digest holds: sessions, counted records and context-only records. */
 export type RetroDigestSize = { sessions: number; counted: number; context: number };
 
 export type RetroReaderAccess = {
@@ -30,7 +29,6 @@ export type RetroReaderAccess = {
   digest: RetroDigestSize;
 };
 
-/** The part of a frozen retro digest that reader access needs. */
 type RetroDigest = {
   sessions: { itemId: string }[];
   records: {

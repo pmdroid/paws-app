@@ -5,10 +5,6 @@ const SEGMENT = /^[A-Za-z0-9._-]+$/;
 const HEAD = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
-/**
- * `~/.paws/closeout/<owner>/<repo>`.
- * `home` overrides `PAWS_HOME` and then `~/.paws`, for tests.
- */
 export function evidenceRoot(input: { owner: string; repo: string; home?: string }): string {
   return join(
     pawsHome(input.home),
@@ -25,7 +21,6 @@ export function pawsHome(home?: string): string {
   return join(homedir(), ".paws");
 }
 
-/** Hex directory name. The `sha256:` prefix is not a path segment, matching `.closeout/`. */
 export function digestHex(digest: string): string {
   if (!DIGEST.test(digest)) throw new Error("evidence path is invalid");
   return digest.slice("sha256:".length);

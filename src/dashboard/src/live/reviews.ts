@@ -18,7 +18,6 @@ import {
   type StatusReviewRound,
 } from "../contract";
 
-/** A review record larger than this is not read. Closeout caps a record at 200 findings. */
 const RECORD_LIMIT_BYTES = 4 * 1024 * 1024;
 
 type StoredFinding = Pick<
@@ -36,11 +35,6 @@ type StoredReview = {
   writtenAt: number;
 };
 
-/**
- * Each review item's rounds for one issue, read from the review records Closeout stored under
- * `<pawsHome>/closeout/evidence/<task>/evidence/`. The review steps of `progress` say which
- * findings were pre-existing and the item's `failOn`; a record without its step has neither.
- */
 export function reviewsOf(
   progress: readonly CloseoutProgressRecord[],
   pawsHome: string,
@@ -96,10 +90,6 @@ export function reviewsOf(
     });
 }
 
-/**
- * The reviews of work item `itemId`, each pre-existing finding with the Linear issue filed from
- * it on any item. Reads the database only; Linear is called when someone files an issue.
- */
 export async function itemReviews(
   store: Db,
   itemId: string,
@@ -148,11 +138,6 @@ export async function itemReviews(
   }));
 }
 
-/**
- * `findings` marked new or still open against the previous round's, and the previous findings
- * none of them matches. A finding matches one at the same path, whatever its line, as Closeout
- * counts repeated review findings.
- */
 function against(
   findings: StatusReviewFinding[],
   previous: readonly StatusReviewFinding[] | undefined,
@@ -173,7 +158,6 @@ function against(
   return { findings: marked, fixed };
 }
 
-/** The location without a trailing `:line` or `:line:column`. */
 function findingKey(location: string): string {
   let key = location.trim();
   for (let index = 0; index < 2; index += 1) {
@@ -197,13 +181,11 @@ function redacted(finding: StoredFinding, env: NodeJS.ProcessEnv): StoredFinding
   };
 }
 
-/** The task's evidence directory, named as `src/closeout/run.ts` names it. */
 function evidenceDir(pawsHome: string, taskId: string): string {
   const safe = taskId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 200);
   return join(pawsHome, "closeout", "evidence", safe);
 }
 
-/** Review records under `<dir>/evidence`, each with its path relative to `dir`. */
 function storedReviews(dir: string): StoredReview[] {
   const found: StoredReview[] = [];
   const walk = (folder: string, depth: number): void => {

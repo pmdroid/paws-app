@@ -1,17 +1,11 @@
-/** One linked Linear issue in a parent summary. */
 export type SummaryIssue = { identifier: string; url?: string | null };
 
 export type SummarySubIssue = SummaryIssue & {
   title: string;
-  /** Unfinished issues this sub-issue waits for. Empty when it started. */
   blockers: readonly SummaryIssue[];
   notStarted?: string;
 };
 
-/**
- * The single response that ends a delegated parent's Linear session. It names each
- * sub-issue, says whether it started or what it waits for, and where to steer it.
- */
 export function parentSummaryMessage(subIssues: readonly SummarySubIssue[]): string {
   const count = subIssues.filter((issue) => issue.notStarted === undefined).length;
   const lines = subIssues.map(

@@ -177,13 +177,10 @@ async function fixture() {
     get work() {
       return services.work;
     },
-    /** A second Paws process on the same database. */
     second: (): Db => db,
-    /** The instance serving now. */
     get instance() {
       return instance;
     },
-    /** Paws dies without a clean stop, and a new instance starts at the current time. */
     async crash() {
       instance = await start();
     },
@@ -198,7 +195,6 @@ async function fixture() {
       );
       return row!.leaseUntil;
     },
-    /** Shut Paws down now, stay down for `ms`, then open the database again. */
     async down(ms: number) {
       await prepareShutdown(db, clock.at, undefined, instance.id);
       await stopInstance(db, instance.id, clock.at);
@@ -224,8 +220,9 @@ test("a runner that never returns retains only its remaining lease plus grace af
     await f.down(25 * MINUTE);
     await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id);
     expect((await f.leaseUntil()) - f.clock.at).toBe(remaining);
-    // No renewal arrives. The shifted deadline expires after the original remaining lease
-    // and grace, rather than another offline budget after startup.
+    /* Why: No renewal arrives. The shifted deadline expires after the original remaining lease
+     * and grace, rather than another offline budget after startup.
+     */
     f.clock.at = (await f.leaseUntil()) + RUNNER_LEASE_GRACE_MS;
     await stopInstance(f.db, f.instance.id, f.clock.at);
     await f.crash();
@@ -266,10 +263,6 @@ test("Paws down 20 minutes with a 30-minute budget: the runner still holds the w
   }
 }, 30_000);
 
-/**
- * Run a second instance in 5-second steps until it closes the run's expired lease. It takes over
- * gone instances' runs every 30 seconds unless `step` scripts the first instance instead.
- */
 async function serveUntilExpiry(
   f: Awaited<ReturnType<typeof fixture>>,
   b: Db,
@@ -299,7 +292,6 @@ test("with a second instance alive throughout, a restart gives no credit and the
     const before = await f.leaseUntil();
     const acme = f.instance.id;
     const expiredAt = await serveUntilExpiry(f, b, async (at) => {
-      // The first instance stops cleanly, and its replacement starts four minutes later.
       if (at === before) {
         await prepareShutdown(f.db, at, undefined, acme);
         await stopInstance(f.db, acme, at);
@@ -370,7 +362,6 @@ test("an instance that outlived the owner and then stopped credits only the time
       version: null,
       now: f.clock.at,
     });
-    // The owner dies now; the other instance stops 20 seconds later without taking over.
     f.clock.at += 20_000;
     await stopInstance(b, other.id, f.clock.at);
     const stoppedAt = f.clock.at;
@@ -390,7 +381,6 @@ test("an instance that came and went during the outage without taking over leave
   try {
     await f.admit();
     const before = await f.leaseUntil();
-    // The owner dies now; another instance runs from minute 5 to minute 6 and takes nothing over.
     f.clock.at += 5 * MINUTE;
     const other = await registerInstance(b, {
       role: "web",
@@ -488,7 +478,6 @@ test("a runner silent past the grace while Paws is up is still fenced", async ()
   try {
     await f.admit();
     const before = await f.leaseUntil();
-    // Paws stays up and keeps recording that it is alive while the runner is silent.
     while (f.clock.at <= before + RUNNER_LEASE_GRACE_MS) {
       f.clock.at += 15_000;
       await heartbeatInstance(f.db, f.instance.id, f.clock.at);
@@ -565,7 +554,6 @@ test("leases renewed after an obsolete alive mark receive no downtime credit", a
     await f.admit();
     await heartbeatInstance(f.db, f.instance.id, f.clock.at - 24 * 60 * MINUTE);
     const before = await f.leaseUntil();
-    // Model an older build renewing work without updating the heartbeat.
     f.clock.at += 20 * MINUTE;
     await f.crash();
     expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([

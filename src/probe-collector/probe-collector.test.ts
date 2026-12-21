@@ -66,7 +66,6 @@ type FakePull = {
   threads?: FakeReviewThread[];
 };
 
-/** GitHub REST pulls and issue comments plus the review threads GraphQL query, per pull. */
 function fakeGitHubClient(pulls: FakePull[]): GitHubClient & { paths: string[] } {
   const threads = new Map(
     pulls.map((pull) => [pull.number, createFakeReviewThreads(pull.threads ?? [])]),
@@ -218,10 +217,6 @@ function write(root: string, path: string, text: string): void {
   writeFileSync(join(root, path), text);
 }
 
-/**
- * A repository whose AGENTS.md says shipped migrations never change, a commit that broke
- * that rule, and the commit that fixed it on main.
- */
 function fixtureRepository(): { path: string; broke: string; main: string } {
   const path = tempDir();
   sh(path, "init", "-q", "-b", "main");
@@ -255,10 +250,6 @@ const BLIND_PROBE = "process.exit(0);\n";
 
 type Recorded = { prompt: string; role: string; worktree: string; readOnly: boolean };
 
-/**
- * The agent seam. The distill turn groups the AGENTS.md line and the two review comments;
- * each writing session writes the probe its candidate needs.
- */
 function fakeTurn(broke: string): AgentTurn & { calls: Recorded[] } {
   const calls: Recorded[] = [];
   const turn = async (options: RunAgentOptions): Promise<RunAgentResult> => {
@@ -454,7 +445,6 @@ describe("collectProbes", () => {
     expect(yaml).toContain(
       "# - friendly-changelog: The changelog stays friendly. (Tone needs a person.)",
     );
-    // One file: each probe script rides along as a comment block under its rule.
     expect(readdirSync(dirname(out))).toEqual(["probes.proposed.yaml"]);
     const scripts = proposalScripts(yaml);
     expect(scripts.get(".agents/probes/migrations-append-only.ts")).toBe(MIGRATIONS_PROBE);

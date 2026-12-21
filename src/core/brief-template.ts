@@ -1,10 +1,6 @@
 import type { IssueBrief, WorkBrief } from "./brief";
 import { acceptanceCriteriaSection, renderParentBrief, renderWorkBrief } from "./render-brief";
 
-/**
- * Placeholders a brief template may use. `issue.id` and `issue.source` are part of today's
- * brief, so the built-in template can reproduce it. The others are the ones a member edits.
- */
 export const BRIEF_PLACEHOLDERS = [
   "issue.identifier",
   "issue.title",
@@ -24,7 +20,6 @@ export type BriefPlaceholder = (typeof BRIEF_PLACEHOLDERS)[number];
 
 const PLACEHOLDER_SET = new Set<string>(BRIEF_PLACEHOLDERS);
 
-/** Run history placeholders, with marked samples for issues without a stored item. */
 export const BRIEF_RUN_PLACEHOLDERS = [
   "user_updates",
   "task_context",
@@ -34,7 +29,6 @@ export const BRIEF_RUN_PLACEHOLDERS = [
 
 export const BRIEF_TEMPLATE_MAX = 64_000;
 
-/** Marked stand-ins. They are not read from a session, an item, or Linear. */
 export const BRIEF_RUN_SAMPLES: Record<(typeof BRIEF_RUN_PLACEHOLDERS)[number], string> = {
   user_updates: "[Sample] User update:\nThis stands in for messages the person sends during a run.",
   task_context: "[Sample] Task context filled when a turn runs.",
@@ -45,11 +39,9 @@ export const BRIEF_RUN_SAMPLES: Record<(typeof BRIEF_RUN_PLACEHOLDERS)[number], 
 export type WorkContextInput = {
   brief: WorkBrief | null;
   projectOverview: string;
-  /** Comment bodies, without the `User update:` heading. */
   userUpdates: readonly string[];
   taskContext: string;
   sessionContext: string;
-  /** Linear activities already filtered the way the brief shows them. */
   activities: readonly unknown[];
 };
 
@@ -57,7 +49,6 @@ export type BriefValues = Record<BriefPlaceholder, string>;
 
 const PLACEHOLDER = /\{\{([^{}]+)\}\}/g;
 
-/** The template Settings shows when nothing is stored. */
 export function defaultBriefTemplate(): string {
   return [
     "Task brief",
@@ -75,7 +66,6 @@ export function defaultBriefTemplate(): string {
   ].join("\n\n");
 }
 
-/** Why `template` cannot be saved, or null when it can. Names every unknown placeholder. */
 export function briefTemplateProblem(template: string): string | null {
   if (template.trim() === "") return "The brief template is empty.";
   if (template.length > BRIEF_TEMPLATE_MAX)
@@ -97,10 +87,6 @@ export function unknownPlaceholders(template: string): string[] {
   return names;
 }
 
-/**
- * What `workContext()` returned before templates. A stored template that is exactly the built-in
- * one takes this path, so today's bytes stay today's bytes, including a missing brief.
- */
 export function legacyWorkContext(input: WorkContextInput): string {
   return [
     renderWorkBrief(input.brief),
@@ -136,10 +122,9 @@ export function briefValues(input: WorkContextInput): BriefValues {
   };
 }
 
-/**
- * Render `template`. `null` and the built-in template use the legacy join. An empty placeholder
- * contributes nothing, and a block that becomes blank is left out so the blank lines around it collapse.
- * Values are inserted once: braces in issue and comment text stay text.
+/* Why: Render `template`. `null` and the built-in template use the legacy join. An empty
+ * placeholder contributes nothing, and a block that becomes blank is left out so the blank lines
+ * around it collapse. Values are inserted once: braces in issue and comment text stay text.
  */
 export function renderWorkContext(template: string | null, input: WorkContextInput): string {
   if (template === null || template === defaultBriefTemplate()) return legacyWorkContext(input);
@@ -155,7 +140,6 @@ export function renderBriefTemplate(template: string, values: BriefValues): stri
     .join("\n\n");
 }
 
-/** Placeholder values in the order they appear. Each name is listed once. */
 export function briefSectionSizes(
   template: string,
   values: BriefValues,

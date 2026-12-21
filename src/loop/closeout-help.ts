@@ -46,7 +46,6 @@ function retryCloseoutOffered(
 
 export type CloseoutHelp = Omit<CloseoutRecovery, "questionId" | "answer" | "answeredBy">;
 
-/** A check as Closeout judged it on the asked head. */
 export type CloseoutHelpCheck = {
   id: string;
   kind: string;
@@ -55,17 +54,6 @@ export type CloseoutHelpCheck = {
   message: string;
 };
 
-/**
- * Asks how to continue after Closeout stopped. With failed checks on a
- * candidate and a dashboard link a person can open, it is a link ask: the
- * delegator or the project lead bypasses checks on the item page, and a reply
- * in Linear is guidance. Otherwise a reply in Linear is the only answer, and
- * it is guidance too.
- *
- * With `rules`, the failed checks are rules set to `onFail: approve`: the link
- * ask is the `rule` kind, Approve accepts the break for this head with a
- * reason, and Send back or a reply in Linear hands the agent the finding.
- */
 export async function askCloseoutHelp(
   store: Db,
   sessionId: string,
@@ -97,7 +85,6 @@ export async function askCloseoutHelp(
       : undefined;
     const body = recoveryQuestion(help, unfinished ?? input.error);
     const retryNote = `Choose ${RETRY_CLOSEOUT}, or reply retry, to run Closeout again on this head without the agent.`;
-    // Without a session model there is nothing for Closeout to retry: only a fresh implementation helps.
     const fresh = help.summary.startsWith(NO_SESSION_MODEL);
     const rewritten = rewrittenOptions(help.summary);
     const freshNote = `Choose ${RESTART_IMPLEMENTATION}, or reply with guidance, to start a fresh implementation turn.`;
@@ -197,7 +184,6 @@ export async function askCloseoutHelp(
   if (linked) emitJobReady(store);
 }
 
-/** The Markdown under the link ask's title: which checks failed and what the person can do. */
 function bypassDetail(help: CloseoutHelp, error: string | undefined): string {
   const count = help.failedChecks.length;
   return [
@@ -207,10 +193,6 @@ function bypassDetail(help: CloseoutHelp, error: string | undefined): string {
   ].join(" ");
 }
 
-/**
- * A held rule as a stored check of its ask. The message is the finding a send
- * back hands the agent.
- */
 function ruleCheck(rule: RuleApproval | undefined): CloseoutHelpCheck | undefined {
   return rule === undefined
     ? undefined
@@ -223,7 +205,6 @@ function ruleCheck(rule: RuleApproval | undefined): CloseoutHelpCheck | undefine
       };
 }
 
-/** The text under a rule ask's title, in Linear and on the card: each broken rule, its summary and the finding. */
 function ruleDetail(rules: readonly RuleApproval[]): string {
   return [
     ...rules.map((rule) => `Rule ${rule.id} broke: ${rule.summary} Finding: ${rule.message}.`),

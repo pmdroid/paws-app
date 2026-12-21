@@ -11,11 +11,8 @@ import {
   type RunnerInstalledAgent,
 } from "../runner-protocol";
 
-/** Where the package installs the agents, one folder per agent with a `current` pointer. */
 export const RUNNER_AGENTS_BASE = "/opt/paws-runner";
-/** The daemon writes the versions Paws sent here; `paws-runner-agents.path` installs them as root. */
 export const RUNNER_AGENT_REQUESTS = "/var/lib/paws-runner/agent-requests.json";
-/** What the root installer did with them. */
 export const RUNNER_AGENT_STATUS = "/var/lib/paws-runner-agents/status.json";
 
 const request = z.object({
@@ -30,11 +27,6 @@ const StatusSchema = z.object({
   agents: z.record(z.string(), z.object({ request: request.nullable().optional() })),
 });
 
-/**
- * The runner's coding agents: what the heartbeat reports, and the hand-off of the versions Paws
- * sends to the root installer. The runner forwards only targets from the heartbeat reply, and the
- * installer refuses a lockfile whose agent package integrity is not the one Paws sent.
- */
 export function openRunnerAgents(
   options: {
     base?: string;
@@ -46,7 +38,6 @@ export function openRunnerAgents(
   const base = options.base ?? RUNNER_AGENTS_BASE;
   const requests = options.requests ?? RUNNER_AGENT_REQUESTS;
   const statusPath = options.status ?? RUNNER_AGENT_STATUS;
-  /** The request file as this process last wrote it; null until the first write after start. */
   let written: string | null = null;
   let forwarded: RunnerAgentTarget[] = [];
 
@@ -72,7 +63,6 @@ export function openRunnerAgents(
   }
 
   return {
-    /** What the heartbeat reports; undefined on a host whose agents the installer does not manage. */
     installed(): RunnerInstalledAgent[] | undefined {
       if (!existsSync(join(base, "agents"))) return undefined;
       const status = readStatus();
@@ -105,7 +95,6 @@ export function openRunnerAgents(
       }
       return rows;
     },
-    /** Forward the versions Paws sent to the root installer. Only these are ever installed. */
     apply(targets: readonly RunnerAgentTarget[]): void {
       const accepted = targets.map((candidate) => RunnerAgentTargetSchema.parse(candidate));
       forwarded = accepted;
@@ -120,7 +109,9 @@ export function openRunnerAgents(
           packages,
         })),
       });
-      // Written once after every start, so a switch still waiting when the host restarted resumes.
+      /* Why: Written once after every start, so a switch still waiting when the host restarted
+       * resumes.
+       */
       if (content === written) return;
       const partial = join(dirname(requests), `.agent-requests-${randomUUID()}.partial`);
       try {

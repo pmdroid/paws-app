@@ -102,7 +102,7 @@ export type HetznerVmConfig = {
   installationId: string;
 };
 
-/** Private host data, never a repository setting. */
+// Security: Private host data, never a repository setting.
 export type HetznerVmCreateSpec = VmCreateSpec & { startupData?: string; snapshot?: string };
 
 type FirstBootCreate = Readonly<{
@@ -222,7 +222,7 @@ export function createHetznerVmPlugin(
   async function existing(http: HetznerHttp, path: string): Promise<unknown | null> {
     try {
       const value = await http.request("GET", path);
-      // Only HTTP 404 proves absence: never accept an empty 2xx response as a receipt.
+      // Security: Only HTTP 404 proves absence: never accept an empty 2xx response as a receipt.
       if (value === null) throw invalid("get");
       return value;
     } catch (error) {
@@ -309,8 +309,10 @@ export function createHetznerVmPlugin(
             throw error;
         }
       }
-      // Only the provider's server deletion cascades. Do not try to delete an IP directly:
-      // it may have been detached or reassigned. Any remaining resource blocks the receipt.
+      /* Invariant: Only the provider's server deletion cascades. Do not try to delete an IP
+       * directly: it may have been detached or reassigned. Any remaining resource blocks the
+       * receipt.
+       */
       for (;;) {
         const remaining = await Promise.all(
           [serverPath, ...ipPaths].map((path) => existing(http, path)),
@@ -351,8 +353,9 @@ export function createHetznerVmPlugin(
   ) {
     let server = initial;
     for (;;) {
-      // An initial create result can precede the network actions. Only data read
-      // back from the server is used to authorize power-on.
+      /* Invariant: An initial create result can precede the network actions. Only data read back
+       * from the server is used to authorize power-on.
+       */
       server = await byId(http, server, operation);
       if (
         (server.status === "initializing" &&
@@ -562,7 +565,7 @@ export function createHetznerVmPlugin(
           },
         });
         server = owns(readServer(object(created)?.server, "create"), name, "create");
-        // Only power on a VM whose creation we can attribute to this request.
+        // Security: Only power on a VM whose creation we can attribute to this request.
         if (server.labels[OPERATION] !== operationKey) throw invalid("create");
       } else firewallId = config.firewallId ?? (await firewall(http));
       await reporter?.report({ stage: "securing_network" });

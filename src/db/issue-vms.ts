@@ -213,12 +213,10 @@ export function hasLiveIssueVm(latest: IssueVm | null): boolean {
   );
 }
 
-/** The parts of a spec a VM was built for: its size and packages, not the agent to probe. */
 export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec): IssueVmSpec {
   return { vcpus, memoryGb, diskGb, packages };
 }
 
-/** A Postgres server stores the spec as a JSON string; PGlite stores the object. */
 function issueVmSpecObject(spec: AnyColumn) {
   return sql`(CASE jsonb_typeof(${spec})
     WHEN 'object' THEN ${spec}
@@ -545,7 +543,6 @@ export function* reportHostIssueVmUnitsSteps(
     );
 }
 
-/** Host issue VMs still creating with no enrolled runner, and whether their member may still own one. */
 export function* hostIssueVmsAwaitingEnrollmentSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v, workspaceMember: m } = q.t;
   const rows = yield* q.all(
@@ -576,7 +573,6 @@ export function* hostIssueVmsAwaitingEnrollmentSteps(q: Q, hostRunnerId: string)
   }));
 }
 
-/** Notes that Paws gave the VM a bootstrap token, so its host enrolls it and create waits for that. */
 export function* markIssueVmTokenMintedSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
   yield* q.exec(q.orm.update(v).set({ tokenMintedAt: input.now }).where(eq(v.id, input.id)));
@@ -899,7 +895,6 @@ export function* undeletedFailedIssueVmsSteps(q: Q) {
   return rows as IssueVm[];
 }
 
-/** Retire a failed first-boot VM under the same deletion claim as an idle VM. */
 export function* moveFailedIssueVmToDeletingSteps(
   q: Q,
   input: { id: string; generation: number; now: number },

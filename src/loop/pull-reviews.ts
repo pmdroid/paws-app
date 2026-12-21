@@ -48,7 +48,6 @@ import { holdForReviewChecks, type ReviewChecks } from "./review-checks";
 import { replyListSection, replyTargets } from "./review-replies";
 import { worktreeBranch } from "./sources";
 
-/** How often a review waiting for a live turn, evaluation or merge attempt looks again. */
 export const PULL_REVIEW_POLL_MS = 15_000;
 
 const ENDED = new Set(["cancelled", "merged", "completed", "failed", "manual"]);
@@ -57,12 +56,6 @@ const DIGEST_CHARS = 12_000;
 
 export { REVIEW_FIX_INSTRUCTION } from "./review-instructions";
 
-/**
- * Record a submitted changes-requested `pull_request_review` webhook for the item that owns the
- * pull request's branch, once per review id. Comment-only reviews are comments
- * (`recordCommentDelivery`); approvals and dismissals only wake the merge job. True when this
- * delivery recorded a new review.
- */
 export function* recordReviewDeliverySteps(
   q: Q,
   event: string,
@@ -92,8 +85,9 @@ export function* recordReviewDeliverySteps(
     typeof branch !== "string" ||
     typeof owner !== "string" ||
     typeof repo !== "string" ||
-    // Paws pushes its branch to the base repository. A fork's pull request can reuse the branch
-    // name, so the head must live in the same repository.
+    /* Invariant: Paws pushes its branch to the base repository. A fork's pull request can reuse
+     * the branch name, so the head must live in the same repository.
+     */
     typeof headRepository.id !== "number" ||
     headRepository.id !== repository.id
   )
@@ -134,7 +128,6 @@ export function* recordReviewDeliverySteps(
   return receipt;
 }
 
-/** The ongoing item whose branch in `owner/repo` is `branch`. */
 export function* itemForBranchSteps(
   q: Q,
   owner: string,
@@ -150,20 +143,12 @@ export function* itemForBranchSteps(
 
 export type PullReviewCapabilities = {
   now(): number;
-  /** A turn, evaluation or merge attempt of this item is running in this process. */
   busy(item: WorkItemRecord): Promise<boolean>;
-  /**
-   * Take the pull request out of GitHub's merge queue, so GitHub cannot merge the reviewed head
-   * while Paws waits. Throws when GitHub cannot be read.
-   */
   leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeaveMergeQueueResult>;
-  /** The pull request's current head commit. Null when GitHub cannot be read. */
   pullHead(item: WorkItemRecord, pullNumber: number): Promise<string | null>;
-  /** Unresolved review threads on the pull request. Throws when GitHub cannot be read. */
   threads(item: WorkItemRecord, pullNumber: number): Promise<ReviewThread[]>;
   pullConflict?(item: WorkItemRecord, pullNumber: number): Promise<PullConflict | null>;
   fixRoundLimit(q: Q, item: WorkItemRecord, ci?: boolean): Steps<number>;
-  /** The item's stored Closeout review findings. Empty when none can be read. */
   closeoutFindings(item: WorkItemRecord): Promise<readonly StoredReviewFinding[]>;
   session(item: WorkItemRecord): string | null;
   flush(): Promise<void>;
@@ -179,18 +164,15 @@ export type PullConflict = { head: string; base: string };
 
 export type PullReviewStep = "wait" | "restarted" | "asked" | "dropped" | "done";
 
-/**
- * Act on one recorded review. A changes-requested review waits until the item rests in the merge
- * queue with nothing running, then restarts it with the review and its unresolved threads, or asks
- * the team when the fix rounds are spent.
- */
 export async function handlePullReview(
   store: Db,
   reviewId: number,
   caps: PullReviewCapabilities,
 ): Promise<PullReviewStep> {
   const started = caps.now();
-  // One read, so no other job runs between the review and its item, as in the synchronous read.
+  /* Why: One read, so no other job runs between the review and its item, as in the synchronous
+   * read.
+   */
   const read = await store.run(function* (q) {
     const review = yield* getPullReviewSteps(q, reviewId);
     if (review === null || review.handledAt !== null) return null;
@@ -203,12 +185,10 @@ export async function handlePullReview(
     return "dropped";
   }
   if (review.state === "commented") {
-    // Recorded before comment-only reviews became comments; `recordCommentDelivery` has them now.
     await store.run((q) => settlePullReviewSteps(q, reviewId, "dropped", caps.now()));
     return "dropped";
   }
   if (item.state === "merge_queue") {
-    // Before waiting on anything: GitHub's own merge queue does not wait for Paws.
     const queue = await caps.leaveMergeQueue(item, review.pullNumber);
     if (queue === "merged" || queue === "closed") {
       await store.run((q) => settlePullReviewSteps(q, reviewId, "dropped", caps.now()));
@@ -228,7 +208,6 @@ export async function handlePullReview(
       return "wait";
     const rounds = yield* fixRoundsSteps(q, current.id);
     const limit = yield* caps.fixRoundLimit(q, current);
-    // Comments that arrived with the review go to the agent in the same restart.
     const comments = (yield* pendingPullCommentsSteps(q, current.id)).filter(
       (comment) => comment.pullNumber === review.pullNumber,
     );
@@ -371,11 +350,6 @@ export async function handlePullReview(
   return step;
 }
 
-/**
- * Tell the Linear session that review feedback sent the item back to the agent. Posted after the
- * pull request response, so the key carries the `pull-feedback:` prefix the activity gate lets
- * through. A thought, so the session shows the agent working again. Once per restart job key.
- */
 export function* postPullFeedbackSteps(q: Q, input: PullFeedback): Steps<void> {
   if (input.sessionId !== null)
     yield* enqueueOutboxOnceSteps(q, pullFeedbackRow(input.sessionId, input));
@@ -408,7 +382,6 @@ function pullFeedbackRow(sessionId: string, input: PullFeedback): NewOutbox {
   };
 }
 
-/** The review body and its unresolved threads, as the agent and the team read them. */
 export function reviewDigest(review: PullReviewRecord, threads: readonly ReviewThread[]): string {
   const lines = [`${reviewer(review)} requested changes on pull request #${review.pullNumber}.`];
   if (review.body.trim() !== "") lines.push("", "Review:", clip(review.body.trim()));
@@ -419,7 +392,6 @@ export function reviewDigest(review: PullReviewRecord, threads: readonly ReviewT
   return clip(lines.join("\n"), DIGEST_CHARS);
 }
 
-/** A pull request comment that may contradict a Closeout finding. */
 export type HandoffComment = {
   path: string | null;
   line: number | null;
@@ -427,11 +399,6 @@ export type HandoffComment = {
   body: string;
 };
 
-/**
- * Closeout's stored review findings and what the agent does when a comment contradicts one, as
- * the restart handoff for a pull request comment or review reads them. A comment on a file a
- * finding names is quoted next to that finding. Empty without findings.
- */
 export function closeoutFindingsNote(
   findings: readonly StoredReviewFinding[],
   comments: readonly HandoffComment[],

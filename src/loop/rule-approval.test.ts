@@ -38,7 +38,6 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
-/** PAS-633 broke `api-contract`, a rule set to `onFail: approve`, and nothing else failed. */
 async function held(publicUrl: string | null = "https://paws.example") {
   const { db, close } = await tempStore();
   open.push(close);
@@ -136,7 +135,6 @@ test("a broken approve rule is a rule link ask with its summary and the link", a
   );
   expect(question.body).toContain(`Decide in Paws: ${LINK}`);
   expect(question.options).toContain("Approve the rule break on 7f65200");
-  // The probe output stays out of Linear; the agent gets it on a send back.
   expect(question.body).not.toContain("removed field Task.title");
   expect(await listCloseoutBypassChecks(db, question.id)).toMatchObject([
     { checkId: "api-contract", kind: "rule", state: "failed", attempt: 1, message: FEEDBACK },
@@ -175,7 +173,6 @@ test("Approve records who and why and verifies the same head again", async () =>
     approvedByName: "Lea Lead",
     approvedAt: NOW + 100,
   });
-  // Bound to the task, base, head and policy; applyBypasses passes it for that head only.
   expect((await recoveryOptions(db, itemId)).bypasses).toEqual([
     {
       questionId: question.id,

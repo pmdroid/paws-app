@@ -65,7 +65,6 @@ function git(args: string[], cwd = root) {
   assert.equal(child.exitCode, 0, child.stderr.toString());
   return child.stdout.toString().trim();
 }
-// One key for every process, so transcripts sealed in one read back in the next.
 const transcripts = {
   objects: createLocalRunnerTranscriptObjects(join(server, "objects")),
   key: Buffer.alloc(32, 7),

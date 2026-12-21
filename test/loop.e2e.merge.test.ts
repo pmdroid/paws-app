@@ -1118,7 +1118,6 @@ test("open findings at the accepted head are in the PR body, the PR response and
   expect(first).not.toContain("@octocat");
   expect(first).not.toContain("[link](");
   expect(first).not.toContain("<b>");
-  // The CI fix is reviewed again: the P2 is gone, and the section says so.
   const last = result.pullBodies.at(-1)!;
   expect(result.pullBodies.length, result.detail).toBeGreaterThan(1);
   expect(last).toContain(

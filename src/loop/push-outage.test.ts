@@ -38,7 +38,6 @@ function setJob(db: Db, id: number, values: { status?: string; runAt?: number })
   return db.run((q) => q.exec(q.orm.update(q.t.job).set(values).where(eq(q.t.job.id, id))));
 }
 
-/** Three items waiting to merge, each with a merge job in queue order. */
 async function lane() {
   const { db, close } = await tempStore();
   open.push(close);
@@ -67,7 +66,6 @@ async function claim(db: Db, now: number) {
   });
 }
 
-/** Runs the next due merge job the way the orchestrator does with a push outage. */
 async function attempt(
   db: Db,
   now: number,
@@ -100,7 +98,6 @@ describe("a push outage", () => {
     const { db, jobs } = await lane();
     const first = await attempt(db, 100, () => "refused");
     expect(first).toEqual({ id: jobs[0], pushed: false, held: false });
-    // The jobs behind it reach their push and wait without trying it.
     expect(await attempt(db, 101, () => "works")).toEqual({
       id: jobs[1],
       pushed: false,
@@ -144,7 +141,6 @@ describe("a push outage", () => {
     let now: number;
     for (let index = 0; index < 5; index++) {
       now = (await getPushOutage(db, REPOSITORY))!.nextProbeAt;
-      // Only the probe is due; the held jobs wait for the outage to end.
       expect(await claim(db, now - 1)).toBeNull();
       const tried = await attempt(db, now, () => "refused");
       expect(tried).toMatchObject({ id: jobs[0], pushed: false, held: false });
@@ -196,7 +192,6 @@ describe("a push outage", () => {
     expect(question).toMatchObject({ kind: "push-outage", itemId: "item-a" });
     expect(question.body).toContain("https://github.com/settings/installations/2");
     expect(question.body).toContain("denied to paws-helper[bot]");
-    // One question for the workspace, not one per item, and the item keeps its state.
     expect(await askAboutPushOutage(db, REPOSITORY, hour + 10 * MINUTE)).toBe("already");
     for (const name of ["b", "c"]) expect(await findOpenQuestion(db, `ses-${name}`)).toBeNull();
     expect((await getWorkItem(db, "item-a"))?.state).toBe("running");

@@ -20,28 +20,19 @@ const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 export type ReviewCommandOptions = {
   agent: ReviewCommandAgent;
   model: string;
-  /** The reviewer profile's effort, passed to the review command. */
   effort?: string;
-  /** Executable to start. Defaults to `codex` or `claude`. */
   command?: string;
   base: string;
   head: string;
-  /** Checkout at `head`. */
   cwd: string;
   instructions?: string;
 };
 
-/** Findings from the review command, or why it produced none. Either way, who produced them. */
 export type ReviewCommandOutcome = { usage?: ReviewCommandUsage } & (
   | { ok: true; producer: ReviewProducer; findings: Finding[] }
   | { ok: false; producer: ReviewProducer; reason: string }
 );
 
-/**
- * Runs the agent's review command of `base..head` in `cwd` and parses its findings.
- * A final message that does not parse gets one re-ask in the same review session.
- * The findings schema is written to a temporary file outside the checkout.
- */
 export async function runReviewCommand(
   runner: ReviewCommandRunner,
   options: ReviewCommandOptions,

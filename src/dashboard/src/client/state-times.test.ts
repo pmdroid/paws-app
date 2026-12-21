@@ -52,7 +52,6 @@ describe("time in each state", () => {
         /class="time-seg" data-state="([a-z_]+)" data-ms="(\d+)"[^>]*><span class="time-seg-label">([^<]+)</g,
       ),
     ].map(([, state, ms, label]) => [state, Number(ms) / MIN, label]);
-    // In the order of the flow, not the order the provider listed them.
     expect(segments).toEqual([
       ["queued", 89, "89 min"],
       ["running", 182, "182 min"],
@@ -63,7 +62,6 @@ describe("time in each state", () => {
     expect(section).toContain('data-state="merge_queue" data-ms="4380000" data-current');
     expect(section).toContain("awaiting input <b>48 min</b>");
     expect(section).toContain('merge queue <b>73 min</b> <span class="muted">now</span>');
-    // Before the Closeout result and the timeline of the run.
     expect(html.indexOf("state-times-heading")).toBeGreaterThan(html.indexOf("activity-heading"));
   });
 

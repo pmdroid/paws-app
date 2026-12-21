@@ -19,21 +19,16 @@ const KEY = generateKeyPairSync("rsa", { modulusLength: 3072 });
 const PUBLIC_PEM = KEY.publicKey.export({ type: "spki", format: "pem" }).toString();
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The join command: fixed text around base64 ciphertext for the VM's tailnet key. */
 const JOIN = new RegExp(
   `^printf '%s' '([A-Za-z0-9+/=]+)' \\| sudo bash -c 'set -o pipefail; umask 077; rm -f ${escape(BOOTSTRAP_AUTHKEY_FILE)}\\.part && base64 -d \\| openssl pkeyutl -decrypt -inkey ${escape(BOOTSTRAP_TAILNET_KEY)} `,
 );
 
 type Vm = {
   version: string;
-  /** The backend state tailscaled reports once it runs. */
   backend: string;
-  /** Whether tailscaled runs and answers `tailscale status`. */
   daemon: boolean;
-  /** Whether `systemctl enable --now tailscaled` brings the daemon up. */
   startable: boolean;
   starts: number;
-  /** Whether the decrypted auth key file exists on the VM. */
   authFile: boolean;
   joins: string[];
   upExit: number;
@@ -42,11 +37,6 @@ type Vm = {
   resolveExit: number;
 };
 
-/**
- * A fake exe.dev VM that answers the tailnet commands: the probe reports what is installed and
- * whether tailscaled runs, the key command prints a public key, and the join command is played
- * out segment by segment so the test can see whether the auth key file is left behind.
- */
 function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
   const vm: Vm = {
     version: "",
@@ -94,7 +84,6 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
       vm.authFile = true;
     const up = joined!.includes(`--auth-key=file:${BOOTSTRAP_AUTHKEY_FILE}`) ? vm.upExit : 1;
     if (up === 0) vm.backend = "Running";
-    // The removal runs after `code=$?`, so it happens whatever `tailscale up` returned.
     if (cleanup?.startsWith(`sudo rm -f ${BOOTSTRAP_AUTHKEY_FILE} `)) vm.authFile = false;
     return up === 0 ? {} : { exitCode: up, stderr: vm.upOutput };
   });
@@ -172,7 +161,6 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
   expect(sent[1]).toContain(PINNED_TAILSCALE.amd64.sha256);
   expect(sent[1]).toContain("sha256sum --strict --check -");
   expect(sent[1]).not.toMatch(/\| *(sudo )?sh\b/);
-  // The checksum is checked before the archive is unpacked.
   expect(sent[1]!.indexOf("sha256sum")).toBeLessThan(sent[1]!.indexOf("tar -xzf"));
   expect(sent[2]).toContain("DNS=%s");
   expect(sent[2]).toContain("169.254.169.254");
@@ -249,7 +237,6 @@ test("the auth key file is removed after the join, whether it succeeded or faile
   expect(error.step).toBe("tailnet");
   expect(error.message).toContain("tailnet: tailscale up failed (exit 1)");
   expect(error.join).toBe("failed");
-  // tailscale echoing the key back does not put it in the failure.
   expect(error.message).not.toContain(AUTHKEY);
   expect(error.message).toContain("[redacted]");
 });
@@ -337,7 +324,6 @@ test("a tailscaled that never answers fails clearly and the auth key is never st
   expect(error.step).toBe("tailnet");
   const prefix = "ada-paws: tailnet: tailscaled did not start (exit 4): ";
   expect(error.message.startsWith(prefix)).toBe(true);
-  // The last lines of the journal and the unit state, capped at 300 characters.
   const detail = error.message.slice(prefix.length);
   expect(detail.length).toBeLessThanOrEqual(300);
   expect(detail).toEndWith(STOPPED.trim());

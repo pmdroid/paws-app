@@ -23,7 +23,6 @@ type Player = ReturnType<VideoJs>;
 
 let videojs: Promise<VideoJs> | null = null;
 
-/** video.js is bundled with the dashboard as its own chunk, loaded the first time a video plays. */
 function loadVideoJs(): Promise<VideoJs> {
   videojs ??= import("video.js").then((module) => module.default);
   return videojs;
@@ -34,9 +33,7 @@ const PRESSED = buttonVariants({ variant: "default", size: "sm" });
 
 export interface EvidenceMedia {
   readonly info: ReadonlyMap<string, MediaInfo>;
-  /** Takes the gallery and the player out of `#page-content` right before it is re-rendered. */
   detach(): void;
-  /** Puts them back into their placeholders, so thumbnails and playback are not reloaded. */
   attach(
     data: RunEvidenceSource | null,
     engineUrl: string | null,
@@ -213,7 +210,6 @@ function flash(button: HTMLButtonElement | null, label: string): void {
   }, 1500);
 }
 
-/** An image, or a video played with video.js. Seeking uses the endpoint's byte ranges. */
 function showMedia(evidence: StatusEvidence, engineUrl: string | null, height: string): Shown {
   const root = document.createElement("div");
   root.className = "min-w-0 overflow-hidden rounded-base border border-border bg-black";

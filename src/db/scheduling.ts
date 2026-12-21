@@ -383,7 +383,6 @@ export async function schedulerRunnerSlots(store: Db, now: number) {
   return store.run((q) => schedulerRunnerSlotsSteps(q, now));
 }
 
-/** Replace or abandon a scheduler choice; physical reservations keep their own lifecycle. */
 export function* setSchedulerRunnerSlotSteps(q: Q, itemId: string, runnerId: string | null) {
   const { job, schedulerAdmission: admission } = q.t;
   const row = yield* q.one(

@@ -327,7 +327,7 @@ export function createBoat(options: BoatOptions): Boat {
       const id = await sandbox("closeInbound", vm);
       const deadline = now() + INBOUND_WAIT_MS;
       for (;;) {
-        // Boat omits the actual allowlist unless explicitly requested.
+        // Why: Boat omits the actual allowlist unless explicitly requested.
         const { status, body } = await call(
           "closeInbound",
           vm,

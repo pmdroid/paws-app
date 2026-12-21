@@ -89,17 +89,11 @@ export type SessionCommandResult = {
   testSelection?: StoredTestSelection;
 };
 
-/**
- * A rule's probe result in the report that closes a turn. The host counts it only when the probe
- * hash, argv, head and timeout match its own policy and candidate.
- */
 export type SessionRuleResult = {
-  /** `probeArgv` of the rule at the base and head it ran against. */
   argv: string[];
   head: string;
-  /** SHA-256 of the probe bytes that ran, from the policy, never from the checkout. */
+  // Security: Trust only the policy digest, never the candidate checkout.
   probeSha256: string;
-  /** Null when the probe could not start or timed out. */
   exitCode: number | null;
   timedOut: boolean;
   dirty: boolean;
@@ -112,10 +106,10 @@ export type SessionRuleResult = {
 };
 
 export type CloseoutSession = {
-  /**
-   * `probes` adds each listed rule's result. A probe runs at most once per fingerprint (head,
-   * policy digest and changed files). `list_checks` in implement and fix turns and the turn-end
-   * report ask for it. A result never changes `pending` or `blocked` unless `rulesFirst` is set.
+  /* Invariant: `probes` adds each listed rule's result. A probe runs at most once per fingerprint
+   * (head, policy digest and changed files). `list_checks` in implement and fix turns and the
+   * turn-end report ask for it. A result never changes `pending` or `blocked` unless `rulesFirst`
+   * is set.
    */
   report(options?: {
     finish?: boolean;
@@ -124,16 +118,7 @@ export type CloseoutSession = {
     partial?: { signal: AbortSignal; snapshot?: () => string };
   }): Promise<string>;
   run(id: string, model?: string, keepGoing?: boolean): Promise<string>;
-  /**
-   * The report from the policy and results this session already holds, without loading the
-   * policy again. When the head or the changed files moved since then, checks that had passed
-   * are pending, as a new report would list them. Undefined until a report or run listed a policy.
-   */
   recorded(): Promise<string | undefined>;
-  /**
-   * The last report `report` or `recorded` returned, when the workspace head is still the head it
-   * was recorded at. Reads only `HEAD`, not the changed files.
-   */
   lastRecorded(): Promise<string | undefined>;
   runRemaining(rulecheckMode?: "shadow" | "enforce"): Promise<string>;
   settled(): Promise<void>;
@@ -142,15 +127,11 @@ export type CloseoutSession = {
 export type CloseoutSessionOptions = {
   policy: () => Promise<PolicyFilesLoad>;
   signal?: AbortSignal;
-  /**
-   * Bin dirs of the task's installed runtimes. A check's `PATH` starts with them, so it finds
-   * those runtimes before the system ones. Without them the check inherits `PATH` unchanged.
+  /* Why: Bin dirs of the task's installed runtimes. A check's `PATH` starts with them, so it
+   * finds those runtimes before the system ones. Without them the check inherits `PATH`
+   * unchanged.
    */
   runtimeBinPaths?: readonly string[];
-  /**
-   * `PATH` a check starts from, before the runtime bin dirs. Without it the check inherits the
-   * parent's `PATH`. The runner passes its own `PATH` minus the folder that holds its Bun.
-   */
   basePath?: string;
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
@@ -279,10 +260,8 @@ type Prepared =
       policyChanged: boolean;
     };
 
-/** `failed` are the command checks that did not pass on the focus head; they run first. */
 type Deferred = { head: string; ids: ReadonlySet<string>; failed: ReadonlySet<string> } | undefined;
 
-/** A rule the change must keep. `result` is set when the report asked for probes. */
 type ListedRule = {
   id: string;
   summary: string;
@@ -571,7 +550,6 @@ export function createCloseoutSession(
     },
     recorded: async () => {
       let prepared = listed;
-      // A blocked listing may be a policy load that failed; only a new report can clear it.
       if (prepared === undefined || prepared.kind === "blocked") return undefined;
       let view = memory;
       let recordedHead = checkedHead;
@@ -588,8 +566,6 @@ export function createCloseoutSession(
               kept.has(id) ? { ...state, passed: kept.get(id)!, stale: !kept.get(id) } : state,
             ]),
           );
-          // Select again for the files as they are now; published evidence and rule results
-          // belong to the old candidate.
           const required = [
             ...prepared.required.filter((item) => item.rulecheck),
             ...select(policy, current.paths, options.probeChecks),
@@ -767,7 +743,6 @@ function staleDraftChecks(policy: TreePolicy, memory: Map<string, ItemMemory>): 
   }
 }
 
-/** The candidate's head and its fingerprint: head, policy digest and changed files. */
 async function candidateOf(
   workspace: string,
   policy: TreePolicy,
@@ -889,7 +864,6 @@ function reportOf(
       memory.get(blocker),
       prepared.required.find((item) => item.id === blocker)?.kind === "setup" ? 2 : max,
     ) === "exhausted";
-  // A check that waits on an exhausted one cannot run this turn; Closeout runs it at the end.
   const waiting = (item: Listed) =>
     blocker !== undefined &&
     item.id !== blocker &&
@@ -973,10 +947,6 @@ function reportOf(
   };
 }
 
-/**
- * Run each listed rule's policy probe against the workspace and keep its result on the listing.
- * The probe is written outside the workspace; see `executeProbe`.
- */
 async function runProbes(
   workspace: string,
   prepared: Extract<Prepared, { kind: "ready" }>,
@@ -1199,10 +1169,9 @@ function statusOf(state: ItemMemory | undefined, max: number | null): string {
   return "missing";
 }
 
-/**
- * `pending` means the files are published and a visual review in Paws comes
- * after this turn, so the check does not hold the agent back. The session has
- * no approvals; Paws Closeout judges them.
+/* Why: `pending` means the files are published and a visual review in Paws comes after this turn,
+ * so the check does not hold the agent back. The session has no approvals; Paws Closeout judges
+ * them.
  */
 function evidenceStatus(item: ResolvedEvidence, published: readonly PublishedEvidence[]): string {
   if (countEvidence(item, published) < item.minimum) return "missing";

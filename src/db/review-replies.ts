@@ -1,13 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
-/**
- * Where Paws answers one comment it handed to the agent. `thread`: an inline review thread, answered
- * in the thread and resolved when addressed. `review`: a review's own body. `conversation`: a
- * pull request conversation comment. The last two are answered in the conversation.
- */
 export type ReviewReplyTarget = "thread" | "review" | "conversation";
-/** `unreported`: the fix turn ended without a reply for this comment. */
 export type ReviewReplyOutcome = "fixed" | "answered" | "not_changed" | "unreported";
 
 export type ReviewReplyRecord = {
@@ -42,11 +36,6 @@ type ReviewReplyHandoff = {
   now: number;
 };
 
-/**
- * Record the comments one restart hands to the agent, numbered as the handoff numbers them.
- * Targets an earlier round recorded and the agent has not reported on yet are superseded: the new
- * handoff carries their threads again. Call inside the restart's transaction.
- */
 export function* recordReviewRepliesSteps(q: Q, input: ReviewReplyHandoff): Steps<void> {
   const { reviewReply } = q.t;
   yield* q.exec(
@@ -85,7 +74,6 @@ export async function recordReviewReplies(store: Db, input: ReviewReplyHandoff):
   await store.run((q) => recordReviewRepliesSteps(q, input));
 }
 
-/** This item's handed-off comments the agent has not reported on yet, by number. */
 export function* unreportedReviewRepliesSteps(q: Q, itemId: string): Steps<ReviewReplyRecord[]> {
   const { reviewReply } = q.t;
   return (yield* q.all(
@@ -109,10 +97,6 @@ type ReviewReplyReports = ReadonlyMap<
   { outcome: Exclude<ReviewReplyOutcome, "unreported">; reply: string }
 >;
 
-/**
- * Store what the fix turn reported for each handed-off comment. A comment the report leaves out is
- * `unreported`, or stays open for a later report with `keepMissing`. The number stored.
- */
 export function* reportReviewRepliesSteps(
   q: Q,
   itemId: string,
@@ -140,7 +124,6 @@ export function* reportReviewRepliesSteps(
   return stored;
 }
 
-/** Reported replies on pull request `pullNumber` that Paws has not posted yet. */
 export function* unpostedReviewRepliesSteps(
   q: Q,
   itemId: string,

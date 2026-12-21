@@ -40,17 +40,12 @@ export function writePrompt(input: {
   ].join("\n\n");
 }
 
-/**
- * One agent session in `worktree` writes the candidate's probe and proposes its `rules:`
- * entry. Returns null with a reason when it wrote no probe. The worktree is reset afterwards.
- */
 export async function writeProbe(input: {
   turn: AgentTurn;
   repository: string;
   candidate: Candidate;
   sources: readonly Source[];
   worktree: string;
-  /** The origin/main commit the worktree is reset to afterwards. */
   commit: string;
   pawsRoot: string;
   runId: string;
@@ -82,7 +77,9 @@ export async function writeProbe(input: {
   }
 }
 
-/** Put the worktree back at `commit` with nothing else in it, so a probe runs on a clean checkout. */
+/* Why: Put the worktree back at `commit` with nothing else in it, so a probe runs on a clean
+ * checkout.
+ */
 export async function resetWorktree(worktree: string, commit: string): Promise<void> {
   await git(["-C", worktree, "checkout", "-q", "--detach", "--force", commit]);
   await git(["-C", worktree, "reset", "--hard", "-q", commit]);

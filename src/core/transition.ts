@@ -24,9 +24,6 @@ type Edge<State extends string, Event extends string> = {
   to: State;
 };
 
-/**
- * Legal work-item edges. `cancel` is not listed: it leaves every non-terminal state.
- */
 export const WORK_ITEM_EDGES: readonly Edge<WorkItemState, WorkItemEvent>[] = [
   { from: "queued", event: "dispatched", to: "running" },
   { from: "queued", event: "start_timed_out", to: "failed" },
@@ -82,10 +79,6 @@ export const WORK_ITEM_EDGES: readonly Edge<WorkItemState, WorkItemEvent>[] = [
 
 const workItemTable = edgeTable(WORK_ITEM_EDGES);
 
-/**
- * The only way a work item changes state. Pure: no database and no side effects.
- * Persistence, outbox rows, and jobs belong in the same transaction as the caller.
- */
 export function transition(
   state: WorkItemState,
   event: WorkItemEvent,

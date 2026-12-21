@@ -1,8 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The overview's Needs you list with the four kinds of link asks, the "Closeout needs your
-// help" card and the Risk card on the issue page, against the real status handler, and the
-// risk gate note in Settings › Merging on a Paws without an https link.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-link-ask-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -154,7 +150,6 @@ const server = Bun.serve({
     if (path === "/api/auth/session") return new Response(null, { status: 404 });
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
-    // A Paws that only listens on localhost: Settings › Merging says why the risk gate is off.
     const merging = await handleMergeSettingsRequest(request, {
       configPath,
       csrfToken: "ui-fixture",

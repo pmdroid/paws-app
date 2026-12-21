@@ -55,7 +55,6 @@ const NOW = 1_700_000_000_000;
 const PUBLIC_URL = "https://paws.example/";
 const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
 
-/** A repository with head S, the same patch rebased onto a newer main, and a changed patch. */
 let repo = "";
 const heads = {
   base: "",
@@ -98,8 +97,6 @@ beforeAll(() => {
   git("cherry-pick", heads.s);
   heads.rebased = git("rev-parse", "HEAD");
   heads.changed = commit("session.ts", "export const ttl = 5;\n", "shorter ttl");
-  // Fixes Paws made on S after the approval: one for CI that only changes a test, one that
-  // changes auth code, and the CI fix again on the newer main.
   git("checkout", "-qb", "ci-fix", heads.s);
   heads.ciFix = commit("test/x.test.ts", "test('ttl', () => {});\n", "fix the flaky test");
   git("checkout", "-qb", "auth-fix", heads.s);
@@ -107,8 +104,6 @@ beforeAll(() => {
   git("checkout", "-qb", "rebased-ci-fix", heads.rebased);
   git("cherry-pick", heads.ciFix);
   heads.rebasedCiFix = git("rev-parse", "HEAD");
-  // A patch that changes auth code and a test, and main taking the same test on its own: the
-  // rebase drops the test from the patch, which is a changed patch, not a fix.
   git("checkout", "-qb", "both", heads.base);
   mkdirSync(path.join(repo, "test"), { recursive: true });
   writeFileSync(path.join(repo, "test/y.test.ts"), "test('token', () => {});\n");
@@ -127,7 +122,6 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
-/** Closeout accepted high-risk head S, its pull request is open, and the lane holds it. */
 async function held(head = heads.s, base = heads.base) {
   const store = await tempStore();
   let closing: Promise<void> | undefined;
@@ -169,7 +163,6 @@ async function held(head = heads.s, base = heads.base) {
         .insert(q.t.workspaceUser)
         .values({ id: "user-lead", linearUserId: "lead", name: "Lea", email: "lea@example.com" }),
   );
-  // The merge job that published the pull request, and its response in Linear.
   await enqueueJob(db, {
     queue: JOB_KIND.merge,
     payload: { itemId: item.id },
@@ -193,7 +186,6 @@ function rowsOf<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
 }
 
-/** Every table's contents as one digest, to show a read wrote nothing. */
 async function contents(db: Db): Promise<string> {
   const [row] = rowsOf<{ digest: string }>(
     await exec(
@@ -251,10 +243,8 @@ function approval(db: Db, head: string) {
   });
 }
 
-/** The repository's high-risk globs in Settings › Merging. */
 const HIGH_RISK = ["session.ts", "src/auth/**"];
 
-/** `riskApprovalFor` as the orchestrator wires it: the fix's own files, classified. */
 function approvalWithFixes(db: Db, head: string, globs: readonly string[] = HIGH_RISK) {
   return riskApprovalFor(db, {
     itemId: "ENG-106",
@@ -276,7 +266,6 @@ function approvalWithFixes(db: Db, head: string, globs: readonly string[] = HIGH
   });
 }
 
-/** A person approved S on the Risk card. */
 async function riskApproved() {
   const fixture = await asked();
   await decideLinkAsk(fixture.db, {
@@ -290,7 +279,6 @@ async function riskApproved() {
   return fixture;
 }
 
-/** The fix at `head` passed Closeout and the lane holds it again. */
 async function fixAccepted(db: Db, head: string, base: string) {
   if ((await getWorkItem(db, "ENG-106"))?.state === "verifying")
     await applyWorkItemEvent(db, "ENG-106", "closeout_accepted");
@@ -392,7 +380,6 @@ test("a normal-tier head, or a Paws without an https link, needs no approval", a
       now: NOW,
     }),
   ).toBe("unavailable");
-  // A head Paws could not classify is not read as normal.
   expect(await approval(db, heads.changed)).toBe("missing");
 });
 
@@ -430,7 +417,6 @@ test("Approve on the Risk card binds to S and sends the item back to the merge q
       body: `Lea approved the high-risk changes in ${heads.s.slice(0, 7)} in Paws. The pull request joins the merge queue.`,
     },
   ]);
-  // The link leaves the session once the approval is decided.
   expect(
     (await listOutbox(db)).some(
       (row) => row.idempotencyKey === `link-ask-url-removed:${question.id}`,
@@ -561,10 +547,8 @@ test("a new head after the approval needs a new approval; a rebase onto main kee
     actor,
     now: NOW + 100,
   });
-  // The same patch on a newer main.
   await classify(db, heads.rebased, heads.newMain);
   expect(await approval(db, heads.rebased)).toBe("approved");
-  // Any change to the patch asks again.
   await classify(db, heads.changed, heads.newMain);
   expect(await approval(db, heads.changed)).toBe("missing");
 });
@@ -597,7 +581,6 @@ test("the ask, its link and the decision reach Linear after the pull request res
     actor,
     now: NOW + 100,
   });
-  // Ordinary progress stays quiet after the pull request response.
   await enqueueOutboxOnce(db, {
     target: "linear",
     op: "activity",
@@ -630,7 +613,6 @@ test("a CI fix that only changes a test keeps the approval and merges without a 
       riskApproval: kept,
     }),
   ).toEqual({ ok: true });
-  // The carry-over names the approved head and why.
   expect(await getRiskFix(db, itemId, heads.ciFix)).toMatchObject({
     approvedHead: heads.s,
     changed: ["test/x.test.ts"],
@@ -639,7 +621,6 @@ test("a CI fix that only changes a test keeps the approval and merges without a 
   expect(riskCarryOverReason(heads.s, ["test/x.test.ts"])).toBe(
     `The approval of ${heads.s.slice(0, 7)} carried over: none of the files the fix changed since then is a high-risk path (\`test/x.test.ts\`).`,
   );
-  // Nobody is asked again.
   expect((await listOutbox(db)).filter((row) => row.op === "elicitation")).toHaveLength(1);
   expect((await getWorkItem(db, itemId))?.state).toBe("merge_queue");
 });
@@ -663,7 +644,6 @@ test("a fix that changes a high-risk path asks again and lists only that change"
     headCommit: heads.authFix,
     detail,
   });
-  // The whole pull request also changes `session.ts`; the ask leaves it out.
   expect((await getLinkAsk(db, ask.id))?.detail).not.toContain("`session.ts`");
   const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
   expect(elicitations).toHaveLength(2);
@@ -675,7 +655,6 @@ test("a CI fix on a rebased head counts only the fix's own files, not main's", a
   await fixAccepted(db, heads.rebasedCiFix, heads.newMain);
   expect(await approvalWithFixes(db, heads.rebasedCiFix)).toBe("approved");
   expect((await getRiskFix(db, itemId, heads.rebasedCiFix))?.changed).toEqual(["test/x.test.ts"]);
-  // A rebase alone still follows samePatch and records no fix.
   await fixAccepted(db, heads.rebased, heads.newMain);
   expect(await approvalWithFixes(db, heads.rebased)).toBe("approved");
   expect(await getRiskFix(db, itemId, heads.rebased)).toBeNull();
@@ -702,10 +681,8 @@ test("a carried-over approval is checked again against the high-risk paths in fo
   const { db, itemId } = await riskApproved();
   await fixAccepted(db, heads.ciFix, heads.base);
   expect(await approvalWithFixes(db, heads.ciFix)).toBe("approved");
-  // Settings now lists the tests too: the same fix no longer keeps the approval.
   expect(await approvalWithFixes(db, heads.ciFix, [...HIGH_RISK, "test/**"])).toBe("missing");
   expect((await getRiskFix(db, itemId, heads.ciFix))?.paths).toEqual(["test/x.test.ts"]);
-  // A fix Paws can no longer read forgets the earlier carry-over instead of trusting it.
   expect(await approvalWithFixes(db, heads.ciFix)).toBe("approved");
   expect(
     await riskApprovalFor(db, {
@@ -731,14 +708,12 @@ test("a rebase that changed the patch asks again, even when the change is only a
     now: NOW + 100,
   });
   await fixAccepted(db, heads.absorbed, heads.mainWithTest);
-  // The rebased patch lost the test main already had: not samePatch, and no fix was made.
   expect(await samePatch(repo, heads.both, heads.absorbed, heads.mainWithTest)).toBe(false);
   expect(await fixChangedPaths(repo, heads.both, heads.absorbed, heads.mainWithTest)).toBeNull();
   expect(await approvalWithFixes(db, heads.absorbed)).toBe("missing");
   expect(await getRiskFix(db, itemId, heads.absorbed)).toBeNull();
 });
 
-/** Stored results, as reported through Closeout's real progress adapter. */
 async function cleanRiskFixture() {
   const fixture = await held();
   const { db, itemId } = fixture;
@@ -940,7 +915,9 @@ for (const policyPath of [
 ]) {
   test(`changing ${policyPath} always asks`, async () => {
     const f = await cleanRiskFixture();
-    // The policy file deliberately matches no high-risk glob. Only session.ts is in risk.paths.
+    /* Why: The policy file deliberately matches no high-risk glob. Only session.ts is in
+     * risk.paths.
+     */
     await saveChangedPaths(f.db, {
       itemId: f.itemId,
       head: heads.s,
@@ -1312,7 +1289,6 @@ for (const scenario of ["clean", "P2", "missing security", "rules change", "off"
         filed: [],
       });
       expect(body).toContain(expected);
-      // Deliver the production PR response through canReportProgress, then try a later thought.
       const payload = {
         id: crypto.randomUUID(),
         sessionId: "ses_1",

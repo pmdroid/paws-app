@@ -72,7 +72,6 @@ export async function listCloseoutRecoveries(
   return store.run((q) => listCloseoutRecoveriesSteps(q, itemId));
 }
 
-/** The candidate a Closeout help question was asked about, by its question. */
 export function* getCloseoutRecoverySteps(q: Q, questionId: string) {
   const { closeoutRecovery: r } = q.t;
   const row = yield* q.one(

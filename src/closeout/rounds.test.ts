@@ -34,7 +34,6 @@ test("rounds follow the heads in order, and the open findings are the last round
       findings: [finding("src/c.ts:3", "unchecked null: c")],
     },
     { itemId: "independent-review", head: "bbb", attempt: 2, findings: [] },
-    // A retried review of the same head counts its latest attempt only.
     {
       itemId: "independent-review",
       head: "bbb",

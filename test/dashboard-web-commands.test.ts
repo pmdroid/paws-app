@@ -131,7 +131,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     };
     const statuses = async () => (await jobs(web, EXECUTION_CONTROL_JOB)).map((job) => job.status);
 
-    // A replayed request shares one job; another member's Pause is its own request.
     const shown = await fixture.snapshot();
     await send("pause", "member", shown);
     await send("pause", "member", shown);
@@ -139,7 +138,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     await send("pause", "admin", shown);
     expect(await statuses()).toEqual(["pending", "pending"]);
 
-    // The first worker loses its lease mid-apply; the replacement applies the Pause once.
     const claimedAt = Date.now();
     const lost = await claimNextJob(worker, {
       workerId: "worker-a",
@@ -163,7 +161,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     expect((await fixture.call("pause", "member", "controlled", {}, shown)).status).toBe(409);
     expect(await statuses()).toEqual(["done", "cancelled"]);
 
-    // Bookkeeping that moves only the item version does not supersede the attempt.
     await send("resume");
     await seed(web, (q) =>
       q.orm
@@ -174,7 +171,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     expect(await work()).toBe("applied");
     expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
 
-    // A Stop sent for a session generation that has since been superseded is stale.
     await send("stop");
     await seed(web, (q) =>
       q.orm
@@ -188,8 +184,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     });
     expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
 
-    // A member deactivated before the worker applies Stop is refused; the same request once
-    // they are active again is checked afresh and applied once.
     const stopShown = await fixture.snapshot();
     await send("stop", "member", stopShown);
     await setActive(web, "member", 0);
@@ -326,17 +320,14 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
     };
     const status = async () => (await jobs(db, QUESTION_ANSWER_JOB))[0]!.status;
 
-    // The worker has no live agent yet: the open question keeps the answer queued for a retry.
     expect(await work()).toBe("retry");
     expect(await status()).toBe("pending");
 
-    // The answerer loses access before the worker applies it: refused, nothing submitted.
     await member("user-1", false);
     expect(await work()).toBe("rejected");
     expect(await status()).toBe("cancelled");
     expect(submitted).toEqual([]);
 
-    // Sent again once they are back, the same answer is checked afresh and applied once.
     await member("user-1", true);
     live = true;
     expect((await web())?.status).toBe(200);
@@ -347,7 +338,6 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
     expect(await jobs(db, QUESTION_ANSWER_JOB)).toHaveLength(1);
     expect(submitted).toEqual(["linear-1 Fix the policy"]);
 
-    // An answer for a question answered elsewhere before the worker ran is dropped.
     const other = await openQuestionPg(db, {
       itemId: item.id,
       sessionId: "ses_1",

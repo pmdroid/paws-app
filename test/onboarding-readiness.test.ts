@@ -246,7 +246,6 @@ test("the step turns ready when the member's runner enrolls, with no restart", a
     agents: WAITING,
     memberVm: true,
   });
-  // The VM's runner enrolls and reports in; the next read shows it.
   await runner(w.db, "vm-runner");
   expect(await w.read()).toEqual({
     runner: { state: "ready", id: "vm-runner", name: "vm-runner-host" },
@@ -426,7 +425,6 @@ test("the optional GitHub step offers a consent form that posts to this page, an
   expect(html).toContain('<form method="post" action="/onboard/ABCDEFGHJKMNPQRSTVWXYZ0123">');
   expect(html).toContain('<input type="hidden" name="csrf" value="tok&quot;en">');
   expect(html).toContain('name="consent" value="yes" required');
-  // Optional steps are not counted, so the page reads the same with or without the link.
   expect(html).toContain("2 more steps before Paws starts");
 
   for (const input of [
@@ -435,7 +433,6 @@ test("the optional GitHub step offers a consent form that posts to this page, an
   ]) {
     const page = onboardingPage(input);
     expect(page.headers.get("content-security-policy")).toContain("form-action 'none'");
-    // No credit form; the Add a host form never submits, so form-action stays 'none'.
     expect(await page.text()).not.toContain('<form method="post"');
   }
 });

@@ -134,7 +134,6 @@ async function runWithSessions(sessions: FakeStep[][]) {
     return {
       result,
       questions,
-      // A Grok turn's end also logs its session snapshot; only shell events matter here.
       logged: logged.filter(
         (line) =>
           !line.includes('"event":"agent_session_snapshot') &&

@@ -36,7 +36,6 @@ const POLICY = [
   "",
 ].join("\n");
 
-/** Prints what it was given and how it ran, then runs `body`. */
 function probe(body: string): string {
   return [
     "const args = process.argv.slice(2);",
@@ -52,7 +51,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-/** `probe-rule` waits for a person when it fails; `fix-rule` runs the same probe and goes to the agent. */
 const APPROVE_POLICY = [
   "version: 1",
   "probes:",
@@ -305,7 +303,6 @@ describe("rule probes", () => {
   });
 
   test("a remote command runner without runProbe still gets the rule judged here", async () => {
-    // The rule has no `paths`, so it applies to every candidate.
     const rule = probe(
       [
         "const read = Bun.spawnSync(['git', '-C', arg('--repo'), 'show', `${arg('--head')}:src/a.ts`]);",
@@ -545,7 +542,6 @@ type Repo = {
   pawsHome: string;
 };
 
-/** Like the orchestrator's remote runner: it relays command results and runs no probe. */
 function remoteCommands(): CloseoutCommandPort {
   return {
     async runLogged(request) {
@@ -574,10 +570,6 @@ function evaluateRepo(
   });
 }
 
-/**
- * `origin/main` holds the policy and `probeSource`. The candidate commit on top changes
- * `src/a.ts` and writes `candidateFiles`.
- */
 async function candidateRepo(
   probeSource: string,
   candidateFiles: Record<string, string> = {},

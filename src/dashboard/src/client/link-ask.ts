@@ -9,7 +9,6 @@ import type {
 } from "../contract";
 import { esc } from "./format";
 
-/** The Needs you button for each kind. */
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
   screenshots: "Review screenshots",
@@ -20,7 +19,6 @@ export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   spend: "Answer question",
 };
 
-/** The card's id on the item page; Linear links to `/dashboard/issues/<id>#<anchor>`. */
 export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   bypass: "closeout",
   screenshots: "visual-review",
@@ -51,7 +49,6 @@ const NOTE_LABELS: Record<LinkAskKind, string> = {
   spend: "Note for the agent (optional)",
 };
 
-/** What a reply in Linear does for each kind, under the card. */
 const LINEAR_REPLY: Record<LinkAskKind, string> = {
   bypass: "A reply in Linear only sends the agent guidance.",
   screenshots: "A reply in Linear only sends the agent guidance.",
@@ -77,12 +74,10 @@ const selections = new Map<string, Set<string>>();
 const messages = new Map<string, string>();
 const pending = new Set<string>();
 
-/** Whether a hash names a link ask card, such as `#risk`. */
 export function linkAskAnchor(hash: string): boolean {
   return Object.values(LINK_ASK_ANCHORS).includes(hash.replace(/^#/, ""));
 }
 
-/** The card a link ask opens on the item page: what to decide, the commit, and the form. */
 export function linkAskCard(question: StatusQuestion): string {
   const ask = question.linkAsk;
   if (!ask) return "";
@@ -103,10 +98,6 @@ export function linkAskCard(question: StatusQuestion): string {
   return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${HEADINGS[ask.kind]}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask.rounds) : ""}${ask.spend ? spendBudget(ask.spend) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[ask.kind]}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
-/**
- * The "Rule break" card: each broken rule with its finding, one reason field,
- * Approve for this commit and policy, and Send back to the agent.
- */
 function ruleCard(question: StatusQuestion, rules: StatusBypassAsk): string {
   const ask = question.linkAsk!;
   const id = question.id;
@@ -134,7 +125,6 @@ function spendBudget(spend: StatusSpendAsk): string {
   return `<p class="muted"><b>Keep going</b> raises the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
 }
 
-/** Each round with its commit and finding count, the findings still open, and what each choice does. */
 function reviewRounds(rounds: StatusReviewRounds): string {
   const list = rounds.rounds
     .map(
@@ -232,15 +222,10 @@ function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
   return `<section id="closeout" class="issue-line-section closeout-decision" aria-labelledby="link-ask-${esc(id)}"><h2 id="link-ask-${esc(id)}">Closeout decision <span class="decision-meta">${title} · ${head}</span></h2>${logs}${passed}<form id="bypass-${esc(id)}" class="decision-form" data-link-ask="${esc(id)}" data-bypass="${esc(ask.head)}"><fieldset class="decision-picker"><legend class="sr-only">Closeout action</legend>${picker}</fieldset>${panels}<p class="decision-meta" role="status">${esc(messages.get(id) ?? "")}</p></form></section>`;
 }
 
-/** "Approve 7f65200". */
 export function riskApproveLabel(head: string): string {
   return `Approve ${head.slice(0, 7)}`;
 }
 
-/**
- * The Risk card: the high-risk paths the head changes, Closeout's summary and the review
- * findings; approve the head, request changes with a note, or stop with the pull request open.
- */
 function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
   const ask = question.linkAsk!;
   const id = question.id;
@@ -261,10 +246,6 @@ function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
   return `<section id="risk" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Risk</h2></div><p><b>${esc(ask.title)}</b></p>${paths}${summary}${findings}<form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS.risk}</span><span class="muted">Required to request changes; the agent gets it.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear only requests changes and never approves.</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${esc(riskApproveLabel(ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes</button><details><summary class="btn">Stop</summary><p>Stop this item? The pull request stays open.</p><button class="btn" type="submit" name="decision" value="stop"${busy}>Confirm stop</button></details></div><p class="muted">The approval covers commit <span class="mono">${esc(head)}</span>. A later fix keeps it when it changes no high-risk path, and a rebase onto main keeps it when the patch is the same.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
-/**
- * The Risk card once a fix kept the approval: the approved head, the head that kept it, and the
- * files the fix changed, none of them high-risk.
- */
 export function riskCarryOverCard(carried: StatusRiskCarryOver): string {
   const files = carried.changed.length
     ? `<p>The fix changed:</p><ul class="risk-paths">${carried.changed.map((path) => `<li>${esc(path)}</li>`).join("")}</ul>`
@@ -276,30 +257,25 @@ function shortDigest(digest: string): string {
   return digest ? digest.replace(/^(sha256:[0-9a-f]{7})[0-9a-f]*$/, "$1") : "unavailable";
 }
 
-/** What a person ticked; a single failed check starts ticked. */
 function selectedChecks(questionId: string, bypass: StatusBypassAsk): Set<string> {
   const chosen = selections.get(questionId);
   if (chosen) return chosen;
   return new Set(bypass.checks.length === 1 ? [bypass.checks[0]!.id] : []);
 }
 
-/** Keeps which checks a person ticked across repaints. */
 export function setBypassSelection(questionId: string, checks: readonly string[]): void {
   selections.set(questionId, new Set(checks));
 }
 
-/** Keeps the reason a person typed for one check across repaints. */
 export function setBypassReason(questionId: string, checkId: string, reason: string | null): void {
   if (reason === null) drafts.delete(`${questionId}:${checkId}`);
   else drafts.set(`${questionId}:${checkId}`, reason);
 }
 
-/** The reason a person typed for one check, kept across repaints. */
 export function bypassReason(questionId: string, checkId: string): string {
   return drafts.get(`${questionId}:${checkId}`) ?? "";
 }
 
-/** Keeps what a person typed across repaints. */
 export function setLinkAskDraft(questionId: string, note: string | null): void {
   if (note === null) {
     drafts.delete(questionId);
@@ -309,7 +285,6 @@ export function setLinkAskDraft(questionId: string, note: string | null): void {
   } else drafts.set(questionId, note);
 }
 
-/** The status line under the form; `pending` disables its buttons. */
 export function setLinkAskStatus(questionId: string, message: string, busy: boolean): void {
   messages.set(questionId, message);
   if (busy) pending.add(questionId);

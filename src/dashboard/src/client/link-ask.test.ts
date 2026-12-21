@@ -14,7 +14,6 @@ function withLinkAsk(): FullStatus {
   return snapshot;
 }
 
-/** `snapshot` is the full fixture; the model gets its list and, on an issue page, its detail. */
 function model(
   patch: Omit<Partial<RenderModel>, "snapshot"> & { snapshot?: FullStatus } = {},
 ): RenderModel {
@@ -269,7 +268,6 @@ test("the Risk card shows an approval a fix carried over, with the approved head
     'The approval of <span class="mono">4b317d5</span> carried over to <span class="mono">9c1d2e3</span>: none of the files the fix changed since then is a high-risk path.',
   );
   expect(html).toContain("<li>test/x.test.ts</li>");
-  // An open risk ask on the item replaces it.
   const asking = withRisk();
   asking.items.find((entry) => entry.id === "ENG-103")!.riskCarryOver = item.riskCarryOver;
   expect(

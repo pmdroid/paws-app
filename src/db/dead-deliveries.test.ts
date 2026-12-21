@@ -194,7 +194,6 @@ describe("dead outbox rows and jobs", () => {
       (await listJobs(db))
         .filter((job) => job.queue === JOB_KIND.reaskQuestion)
         .map((job) => job.jobKey);
-    // A question that is answered drops its dead rows (answerQuestion does this in src/questions).
     const settle = (id: string) =>
       seed(
         db,
@@ -207,7 +206,6 @@ describe("dead outbox rows and jobs", () => {
     await elicit(db, "item-q", "ses-q");
     await deliverAll(dispatcher, clock, 10);
     await settle("q-item-q");
-    // A later, independent question in the same run still gets its own re-ask.
     await question("q2");
     await deliverAll(dispatcher, clock, 10);
     expect(await reasks()).toEqual([
@@ -215,7 +213,6 @@ describe("dead outbox rows and jobs", () => {
       `${JOB_KIND.reaskQuestion}:q2`,
     ]);
 
-    // The loop re-asked q2 as q3. When q3 dies twice too, it shares q2's allowance.
     const q2Job = (await listJobs(db)).find(
       (job) => job.jobKey === `${JOB_KIND.reaskQuestion}:q2`,
     )!;
@@ -229,7 +226,6 @@ describe("dead outbox rows and jobs", () => {
       /^outbox \d+ elicitation dead again item=item-q; retry it from the issue page$/,
     );
 
-    // A question kept by id is delivered again under :reask; when that dies, it stays dead.
     await settle("q3");
     await addQuestion(db, "q4", "item-q", "ses-q", "Accept?");
     const reaskJob = await enqueueJob(db, {
@@ -346,7 +342,6 @@ describe("dead outbox rows and jobs", () => {
     });
     const job = await claimNextJob(db, { workerId: "w", queues: [JOB_KIND.resume] });
     await failJob(db, job!, new Error("runner lost"));
-    // A restart, answer or stop moved the item on; the job's payload is now obsolete.
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)
@@ -378,7 +373,6 @@ describe("dead outbox rows and jobs", () => {
   test("a question delivered again after the PR keeps its ordered delivery past the PR response", async () => {
     const { db } = await harness();
     await waiting(db, "item-q", "ses-q");
-    // The PR response is a terminal activity; later critical elicitations are fenced off.
     await enqueueOutbox(db, {
       target: "linear",
       op: "activity",
@@ -413,7 +407,6 @@ describe("dead outbox rows and jobs", () => {
     await waiting(db, "item-q", "ses-q");
     const dead = await elicit(db, "item-q", "ses-q");
     await markDead(db, [dead], "Linear is down");
-    // A terminal response arrived since; a critical elicitation can no longer follow it.
     await enqueueOutbox(db, {
       target: "linear",
       op: "activity",

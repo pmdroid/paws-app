@@ -70,7 +70,6 @@ type Principal = { workspaceId: string; userId: string };
 type ModelSelection = { agent: string | null; model: string | null };
 export type AgentModelCatalog = {
   agent: Agent;
-  /** Labelled for people: a 1M entry is named "<model> · 1M context" and flagged. */
   models: Array<
     Choice & {
       longContext: boolean;

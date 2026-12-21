@@ -91,9 +91,7 @@ export type WorkItemRecord = {
   title: string;
   state: WorkItemState;
   branchName: string;
-  /** The earlier item of the same issue whose branch and pull request this one continues. */
   continuesItemId?: string | null;
-  /** The pushed branch this item took over, `paws/<key>`. */
   continuesBranch?: string | null;
   linkedPull?: LinkedPull | null;
   position: number;
@@ -107,7 +105,6 @@ export type WorkItemRecord = {
   maxFixMs: number;
   maxCloseoutMs: number;
   linearProjectId?: string | null;
-  /** The head Closeout last accepted. Cleared when a later verdict on that work retires it. */
   acceptedHead: string | null;
   agentMs: number;
   implementMs: number;
@@ -133,7 +130,6 @@ export class TransitionRejectedError extends Error {
   }
 }
 
-/** Work item columns with the branch an item continues, from `item_continuation`. */
 function selectItems(q: Q, columns: object = q.t.workItem) {
   const { workItem, itemContinuation, workItemLinkedPull: linked } = q.t;
   return q.orm
@@ -232,11 +228,6 @@ export function* listAwakeAccrualItemsSteps(q: Q) {
   }));
 }
 
-/**
- * What the `work_item_event` row of a transition records beyond the edge itself. A plain
- * transition passes nothing. `restart()` passes kind `restart` with its reason and `ask()` passes
- * kind `ask` with its reason (PAS-627).
- */
 export type WorkItemEventRecord =
   | { kind?: "transition"; reason?: string; payloadDigest?: string; actor?: string; now?: number }
   | {
@@ -270,9 +261,10 @@ export function* applyWorkItemEventSteps(
     throw new TransitionRejectedError(result.reason);
   }
   if (event === "take_over") yield* haltSteps(q, current, record.now ?? Date.now());
-  // A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's
-  // baseline, so the next counted state starts from its own first tick. Otherwise hours in the
-  // merge queue would count as agent time once a review sends the item back to the agent.
+  /* Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake
+   * clock's baseline, so the next counted state starts from its own first tick. Otherwise hours
+   * in the merge queue would count as agent time once a review sends the item back to the agent.
+   */
   const untracked = awakeCategory(result.to, null) === null;
   const updated = yield* q.all(
     q.orm
@@ -399,10 +391,9 @@ export function onCommittedTransition(
   };
 }
 
-/**
- * The only writer of `work_item.state`. Throws when `transition` rejects the event. The state
- * change and its `work_item_event` row commit in one immediate transaction, or a savepoint of
- * the caller's, so a rolled-back transition leaves no row.
+/* Why: The only writer of `work_item.state`. Throws when `transition` rejects the event. The
+ * state change and its `work_item_event` row commit in one immediate transaction, or a savepoint
+ * of the caller's, so a rolled-back transition leaves no row.
  */
 export async function applyWorkItemEvent(
   store: Db,
@@ -413,7 +404,6 @@ export async function applyWorkItemEvent(
   return store.transaction((q) => applyWorkItemEventSteps(q, id, event, record));
 }
 
-/** One committed transition of a work item, from `work_item_event`. */
 export type WorkItemEventRow = {
   id: number;
   itemId: string;
@@ -428,7 +418,6 @@ export type WorkItemEventRow = {
   actor: string | null;
 };
 
-/** When each item last changed state, in ms, from `work_item_event`. Items without rows are absent. Pass `itemIds` to keep those items. */
 export function* listLastWorkItemEventTimesSteps(q: Q, itemIds?: readonly string[]) {
   if (itemIds?.length === 0) return new Map<string, number>();
   const { workItemEvent } = q.t;
@@ -461,7 +450,6 @@ export function* retriedCloseoutPolicySteps(q: Q, itemId: string, digest: string
   return seen !== undefined;
 }
 
-/** An item's history, oldest first. `limit` keeps the newest rows. */
 export function* listWorkItemEventRowsSteps(q: Q, itemId: string, limit = 200) {
   const { workItemEvent } = q.t;
   const rows = yield* q.all(
@@ -621,16 +609,13 @@ export async function syncClock(store: Db, id: string, mono: number): Promise<vo
 }
 
 export type CapOutcome = {
-  /** The task failed on its cap. */
   capped: boolean;
-  /** The cap asked in Linear instead of failing. */
   asked?: boolean;
-  /** The agent's run ended at the time limit: the caller must stop the live agent. */
+  // Invariant: The agent's run ended at the time limit: the caller must stop the live agent.
   stopAgent?: boolean;
   item: WorkItemRecord;
 };
 
-/** An accrual's outcome, and whether it inserted a job the wrapper announces after the commit. */
 export type AwakeAccrual = { outcome: CapOutcome; jobReady: boolean };
 
 const BREAKDOWN_COLUMN: Record<AwakeCategory, ItemColumn> = {
@@ -640,7 +625,6 @@ const BREAKDOWN_COLUMN: Record<AwakeCategory, ItemColumn> = {
   recheck: "recheckMs",
 };
 
-/** Adds `amount` to each column in the database, so concurrent accruals are not lost. */
 function addedTo(q: Q, columns: readonly ItemColumn[], amount: number) {
   return Object.fromEntries(
     columns.map((column) => [column, sql`${q.t.workItem[column]} + ${amount}`]),
@@ -728,15 +712,14 @@ function* accrueAwakeTimeSteps(
     baseline < PROCESS_RELATIVE_MONO_BELOW !== mono < PROCESS_RELATIVE_MONO_BELOW;
   const delta = baseline === null || crossedClocks ? 0 : Math.max(0, mono - baseline);
   const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
-  // Only an execution job doing agent or Closeout work spends the budget. Idle running,
-  // recovering and verifying items are waiting. Job claims
-  // and ends settle the interval before them (accrueAtJobBoundary), so the job status
-  // now holds for the whole interval since the last accrual.
+  /* Why: Only an execution job doing agent or Closeout work spends the budget. Idle running,
+   * recovering and verifying items are waiting. Job claims and ends settle the interval before
+   * them (accrueAtJobBoundary), so the job status now holds for the whole interval since the last
+   * accrual.
+   */
   const activity = yield* awakeJobActivitySteps(q, id, now, -1);
   const live = liveJob ?? activity.live;
   const idle = (counted === "agent" || counted === "closeout") && !live;
-  // A parked slot wait, or Closeout blocked on CI, is waiting. The caller settles the
-  // interval before the wait, so this delta is only the wait itself (PAS-898).
   const hold = forcedHold !== undefined || activity.waiting || activity.usage;
   let category: AwakeCategory | null =
     (idle || hold) && (counted === "agent" || counted === "closeout") ? "waiting" : counted;
@@ -778,14 +761,8 @@ export async function accrueAwake(
   id: string,
   mono: number,
   now = Date.now(),
-  /** An in-memory baseline lets the supervisor skip writes while an item is parked. */
   sinceMono?: number,
-  /** Whether a job worked on the item over the interval. Defaults to whether one does now. */
   liveJob?: boolean,
-  /**
-   * Classifies this interval as a wait even when the job was just claimed. A slot-wait claim
-   * settles the parked interval before the attempt runs.
-   */
   forcedHold?: "slot" | "ci",
 ): Promise<CapOutcome> {
   const { outcome, jobReady } = await store.transaction((q) =>
@@ -852,7 +829,6 @@ function boundaryItemId(job: BoundaryJob): string | null {
   return typeof itemId === "string" ? itemId : null;
 }
 
-/** Says whether the accrual inserted a job. */
 export function* accrueAtJobBoundarySteps(
   q: Q,
   job: BoundaryJob,
@@ -864,7 +840,9 @@ export function* accrueAtJobBoundarySteps(
   if (itemId === null) return false;
   const item = yield* getWorkItemSteps(q, itemId);
   if (item === null) return false;
-  // The claim ends a parked slot wait. Settle that interval as waiting before the attempt.
+  /* Invariant: The claim ends a parked slot wait. Settle that interval as waiting before the
+   * attempt.
+   */
   if (boundary === "claimed" && runnerCapacityWait(job.payload) && isAwakeItemState(item.state)) {
     const accrued = yield* accrueAwakeSteps(q, itemId, mono, now, undefined, false, "slot");
     return accrued.jobReady;
@@ -880,10 +858,6 @@ export function* accrueAtJobBoundarySteps(
   return accrued.jobReady;
 }
 
-/**
- * Settle active time at every execution claim and end. The interval before a claim
- * stays waiting; the final stretch before an execution job ends still counts as work.
- */
 export async function accrueAtJobBoundary(
   store: Db,
   job: BoundaryJob,
@@ -902,7 +876,6 @@ function awakeWaitItemId(job: Job): string | undefined {
   return (job.payload as { itemId?: string }).itemId;
 }
 
-/** Says whether the accrual inserted a job. */
 export function* markJobAwakeWaitSteps(
   q: Q,
   job: Job,
@@ -951,7 +924,6 @@ export function* markJobAwakeWaitSteps(
             eq(table.id, job.id),
             eq(kind, reason),
             eq(jsonField(table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
-            // Postgres reads the JSON field as text, SQLite as the stored integer.
             eq(jsonField(table.payload, "awakeWait", "attempt"), String(job.attempts)),
           ),
         ),
@@ -960,7 +932,7 @@ export function* markJobAwakeWaitSteps(
   return jobReady;
 }
 
-/** Wait bookkeeping belongs to one claim. A stale finally may clear only its own mark. */
+// Invariant: Wait bookkeeping belongs to one claim. A stale finally may clear only its own mark.
 export async function markJobAwakeWait(
   store: Db,
   job: Job,
@@ -1001,7 +973,6 @@ export async function clearCiWait(store: Db, itemId: string, mono: number, now: 
 
 export type AgentWaitRun = { itemId: string; runId: string; generation: number };
 
-/** Says whether the accrual inserted a job. */
 export function* startAgentWaitSteps(
   q: Q,
   run: AgentWaitRun,
@@ -1031,7 +1002,6 @@ export async function startAgentWait(
   if (jobReady) emitJobReady(store);
 }
 
-/** Says whether the accrual inserted a job. */
 export function* endAgentWaitSteps(
   q: Q,
   run: AgentWaitRun,
@@ -1078,7 +1048,6 @@ export async function endAgentWait(
   if (jobReady) emitJobReady(store);
 }
 
-/** Read ownership and wait flags for each accrual. Pending CI marks are never live. */
 function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: number) {
   const { job, workItem, runnerWork, usagePause, agentWait } = q.t;
   const jobs = yield* q.all(
@@ -1150,11 +1119,6 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
   };
 }
 
-/**
- * Asks in Linear when an item reaches its time cap. Work Closeout already accepted keeps
- * publishing and merging, and only a resumed agent stops to ask. Before acceptance, a
- * running agent or Closeout run stops to ask. The cap fails an item only when it cannot ask.
- */
 function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Steps<AwakeAccrual> {
   const { job } = q.t;
   const updated = yield* requireWorkItemSteps(q, id);
@@ -1212,7 +1176,6 @@ export function awakeBreakdown(item: WorkItemRecord): AwakeBreakdown {
   };
 }
 
-/** Closeout accepted `head`. The time cap no longer fails this task. */
 export function* markCloseoutAcceptedSteps(q: Q, id: string, head: string, now = Date.now()) {
   yield* setItemSteps(q, id, { acceptedHead: head });
   yield* closeFixRecordsSteps(q, id, { outcome: "fixed", head, now });
@@ -1229,7 +1192,6 @@ function* extendAwakeCapSteps(q: Q, id: string, stage: TimeStage, extraMs: numbe
   yield* setItemSteps(q, id, { [LIMIT_COLUMN[stage]]: sql`${larger} + ${extraMs}` });
 }
 
-/** Zeroes the awake clock and its breakdown when a stopped task is started again. */
 export function* resetAwakeTimeSteps(q: Q, id: string) {
   yield* setItemSteps(q, id, {
     awakeMs: 0,
@@ -1247,11 +1209,6 @@ export function* resetStageTimeSteps(q: Q, id: string, stage: TimeStage) {
   yield* setItemSteps(q, id, { [STAGE_COLUMN[stage]]: 0 });
 }
 
-/**
- * Cancels the agent's pending start and resume jobs at the time limit, and the Closeout
- * run of work not yet accepted. Merge jobs stay: Paws keeps publishing and merging
- * accepted work.
- */
 function* cancelAgentJobsSteps(q: Q, itemId: string, now: number, closeout: boolean) {
   const { job } = q.t;
   const queues: string[] = [JOB_KIND.start, JOB_KIND.resume];
@@ -1276,13 +1233,8 @@ function* cancelAgentJobsSteps(q: Q, itemId: string, now: number, closeout: bool
   );
 }
 
-/** A resume the time limit cancelled before the agent started it, with its handoff. */
 export type HeldHandoff = { jobId: number; handoff: string };
 
-/**
- * Handoffs of resume jobs the time limit cancelled that no later restart carried yet, oldest
- * first. A review or comment restart that the cap cut off waits here for a Continue answer.
- */
 export function* heldHandoffsSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const rows = yield* q.all(
@@ -1306,7 +1258,6 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   );
 }
 
-/** Marks held handoffs as carried by a later restart, so none reaches the agent twice. */
 export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   const { job } = q.t;
   const ids = held.map((entry) => entry.jobId);
@@ -1316,11 +1267,6 @@ export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   );
 }
 
-/**
- * Without a Linear session to ask in, accepted work pauses at the time limit
- * instead of failing. The cap already allows another hour, so resuming it from
- * the run page keeps going.
- */
 function* pauseAtTimeLimitSteps(q: Q, item: WorkItemRecord, stage: TimeStage, now: number) {
   yield* applyWorkItemEventSteps(q, item.id, "pause");
   yield* cancelAgentJobsSteps(q, item.id, now, false);
@@ -1345,10 +1291,6 @@ function timeLimitPausedNote(item: WorkItemRecord, stage: TimeStage): string {
   return `Paused at the time limit: ${capActivityText(stage, limits)} Closeout already accepted this task's work, so Paws did not fail it. ${formatAwakeBreakdown(awakeBreakdown(item), limits)} Resume it from the run page to give the agent another hour.`;
 }
 
-/**
- * Stops the agent's or Closeout's run and asks "continue or stop?" in Linear, offering
- * Merge when Closeout accepted a head. Returns false when the task has no Linear session.
- */
 function* askTimeLimitSteps(
   q: Q,
   item: WorkItemRecord,
@@ -1585,7 +1527,6 @@ type DeferInput = {
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
 };
 
-/** Says whether the deferral inserted a job. */
 export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInput): Steps<boolean> {
   const before = (yield* getWorkItemSteps(q, item.id)) ?? item;
   const reverify = before.state === "verifying" && hasVerificationCandidate(before.checkpoint);
@@ -2002,7 +1943,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
-/** The Linear session key of each of these work items that exists. */
 export async function workItemSessionKeys(
   store: Db,
   ids: readonly string[],

@@ -195,10 +195,6 @@ async function setup() {
     });
     return { id, runId: started.id };
   }
-  /**
-   * Both runners online at the current release, signed in to Claude 2.1.7,
-   * Codex 2.1.1 and Grok 1.0.50, owned by the delegator.
-   */
   async function reset() {
     for (const runnerId of Object.values(runners)) {
       await exec(
@@ -224,7 +220,6 @@ async function setup() {
     }
     await exec(sql`UPDATE runner SET last_seen_at=${now - 1} WHERE id=${runners.b}`);
   }
-  /** A finished turn: optional runner events, then the result. */
   async function finish(command: RunCommand, runnerId: string, events: RunnerEvent[] = []) {
     const { branchName } = (await getWorkItem(db, command.itemId))!;
     refs.set(`refs/heads/${branchName}`, head);
@@ -263,9 +258,7 @@ async function setup() {
       },
     });
   }
-  /** The agent version each runner reports, and so the one a snapshot records. */
   const VERSIONS = { claude: "2.1.7", codex: "2.1.1", grok: "1.0.50" };
-  /** Runner A seals a snapshot of its turn through the store, as the runner uploads it. */
   async function seal(command: RunCommand, agent: "claude" | "codex" | "grok") {
     const grant = await work.issueGrant({
       runnerId: runners.a,
@@ -297,19 +290,12 @@ async function setup() {
     });
     return { bundle, generation: command.generation };
   }
-  /**
-   * A turn on A that seals a snapshot unless `snapshot` is false, then A goes offline and
-   * `change` runs before the next turn, which `turnOnB` drives on B.
-   */
   async function move(options: {
-    /** The run's agent; Claude when unset. */
     agent?: "claude" | "codex" | "grok";
     snapshot?: boolean;
     change?: () => Promise<unknown>;
     events?: RunnerEvent[];
-    /** A stays online, so the next turn stays on it. */
     stay?: boolean;
-    /** Runs while the second turn's command holds the run. */
     dispatched?: (command: RunCommand, runnerId: string) => Promise<void>;
   }) {
     await reset();
@@ -329,8 +315,9 @@ async function setup() {
           if (event.type === "progress") notices.push(event.text);
         },
       });
-    // B waits out the first turn: runners enrolled in the same millisecond tie on everything but
-    // their ids, so placement could otherwise start the run on B.
+    /* Why: B waits out the first turn: runners enrolled in the same millisecond tie on everything
+     * but their ids, so placement could otherwise start the run on B.
+     */
     await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
     const first = turn();
     const onA = (await next(runners.a)) as RunCommand;
@@ -430,7 +417,6 @@ const FALLBACK =
 test("a move with an eligible snapshot sends restoreSession and posts the restored notice once", async () => {
   let read: Buffer | undefined;
   const { onB, sealed, notices } = await context.move({
-    // The new runner, holding the run's grant, reads the snapshot Paws sealed for A.
     async dispatched(command, runnerId) {
       const grant = await context.work.issueGrant({
         runnerId,
@@ -732,10 +718,6 @@ test("another Grok version still restores, and a failed load names both versions
   ]);
 });
 
-/**
- * Runner A ran the item's first turn and is now full with other work; B is online and free. The
- * item is first in its merge queue and re-verifies.
- */
 async function mergeQueueItemOnFullRunner() {
   const { db, runners, backend, root } = context;
   await context.reset();
@@ -760,7 +742,6 @@ async function mergeQueueItemOnFullRunner() {
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
   await context.work.heartbeat(runners.a);
   await context.work.heartbeat(runners.b);
-  // A re-verify moves the first item in the merge queue to verifying; it keeps its place.
   await exec(sql`UPDATE work_item SET state='verifying' WHERE id=${record.id}`);
   await exec(
     sql`INSERT INTO merge_queue_entry(item_id,repository,ready_at) VALUES(${record.id},'fixture/repository',${context.now})`,

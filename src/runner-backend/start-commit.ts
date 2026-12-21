@@ -3,16 +3,12 @@ import { git } from "../acp";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../core";
 
 export type StartCommit =
-  /** GitHub's item branch or default branch already holds the head. */
   | { status: "remote"; head: string }
-  /** Paws pushed the head to the item branch. */
   | { status: "pushed"; head: string }
-  /** The push failed, so the candidate ref went back to the last commit GitHub holds. */
   | { status: "fallback"; head: string; start: string; lost: string[]; error: string };
 
-/**
- * Paws could neither confirm, push nor fall back to a commit GitHub holds. No runner gets the
- * work: its mirror would fail on the same commit. It is temporary, so the item retries.
+/* Invariant: Paws could neither confirm, push nor fall back to a commit GitHub holds. No runner
+ * gets the work: its mirror would fail on the same commit. It is temporary, so the item retries.
  */
 export class RemoteStartUnverified extends Error {
   override readonly name = "RemoteStartUnverified";
@@ -28,25 +24,16 @@ export class CheckpointLookupFailed extends Error {
   }
 }
 
-/**
- * A runner's mirror fetches its start commit from GitHub, so a head that only Paws holds fails
- * every run there. Paws pushes it first; when that fails too, the item's candidate ref in the bare
- * mirror goes back to the PR
- * branch head, else `wipCommit`, else the base, and the caller tells the agent what was lost.
- * A start Paws cannot establish on GitHub throws {@link RemoteStartUnverified}.
- */
 export async function ensureStartOnRemote(input: {
   mirror: string;
-  /** The item's candidate ref in `mirror`, `refs/paws/candidates/<item>`. */
   ref: string;
   branch: string;
   remoteUrl: string;
   networkGit: (args: string[]) => Promise<string>;
   wipCommit?: string;
   baseSha?: string;
-  /**
-   * Saves the fallback before the candidate ref moves, so a stop between the reset and the dispatch
-   * still finds the handoff for the lost commits.
+  /* Why: Saves the fallback before the candidate ref moves, so a stop between the reset and the
+   * dispatch still finds the handoff for the lost commits.
    */
   persistFallback: (fallback: { head: string; start: string; lost: string[] }) => Promise<void>;
   signal: AbortSignal;
@@ -64,7 +51,6 @@ export async function ensureStartOnRemote(input: {
   const fetched = new Map<"branch" | "default", string>();
   const errors: string[] = [];
   try {
-    // The remote's HEAD is its default branch, whatever it is called.
     for (const [name, ref] of [
       ["branch", `refs/heads/${input.branch}`],
       ["default", "HEAD"],
@@ -83,7 +69,6 @@ export async function ensureStartOnRemote(input: {
         fetched.set(name, await run(["rev-parse", "--verify", `${prefix}/${name}^{commit}`]));
       } catch (error) {
         input.signal.throwIfAborted();
-        // A branch that was never pushed is absent; the other ref may still answer.
         errors.push(message(error));
       }
     }
@@ -115,8 +100,6 @@ export async function ensureStartOnRemote(input: {
       } catch (error) {
         input.signal.throwIfAborted();
         pushError = message(error);
-        // Pascal's product decision: persistent permission refusals also allow fallback.
-        // A fresh authenticated attempt distinguishes them from token-refresh failures.
         if (permissionRefusal(pushError)) {
           if (attempt === 0) continue;
           break;
@@ -143,22 +126,23 @@ export async function ensureStartOnRemote(input: {
       .split("\n")
       .filter(Boolean);
     await unchanged();
-    // Retain the original commits even after the candidate moves to the remote fallback.
+    /* Invariant: Retain the original commits even after the candidate moves to the remote
+     * fallback.
+     */
     await run(["update-ref", `refs/paws/unpublished/${head}`, head]);
     await input.persistFallback({ head, start, lost });
     await unchanged();
-    // The old value refuses a candidate that moved after the last check.
+    // Invariant: The old value refuses a candidate that moved after the last check.
     await run(["update-ref", input.ref, start, head]);
     return { status: "fallback", head, start, lost, error: pushError };
   } finally {
     for (const name of ["branch", "default"])
       await git(["--git-dir", input.mirror, "update-ref", "-d", `${prefix}/${name}`], {
         signal: AbortSignal.timeout(5_000),
-      }).catch(() => undefined); // an absent ref has nothing to delete
+      }).catch(() => undefined);
   }
 }
 
-/** The handoff line that tells the agent which commits it has to redo. */
 export function lostCommitsNote(start: string, lost: readonly string[]): string {
   return `Your commits after ${start.slice(0, 8)} didn't reach GitHub${
     lost.length ? `: ${lost.join("; ")}` : ""

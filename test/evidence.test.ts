@@ -321,7 +321,6 @@ test("the server refuses evidence without a session and hides it from members wi
   }
 });
 
-/** A database with one workspace member who has no access to other sessions' evidence. */
 async function memberWorkspace() {
   const { db, close } = await tempStore();
   await seed(db, (q) =>

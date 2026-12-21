@@ -30,7 +30,6 @@ const EVIDENCE_STATE: Record<StatusVisualReview["state"], string> = {
   stale: "Superseded",
 };
 
-/** Every screen carried an approval over, so nobody was asked. */
 function carriedInFull(review: StatusVisualReview): boolean {
   const carried = review.carried ?? [];
   return (
@@ -39,7 +38,6 @@ function carriedInFull(review: StatusVisualReview): boolean {
   );
 }
 
-/** The latest original approval the review's carried screens came from. */
 function carriedFrom(review: StatusVisualReview) {
   return (review.carried ?? []).reduce<StatusVisualReviewCarry | null>(
     (latest, entry) => (latest === null || entry.approvedAt > latest.approvedAt ? entry : latest),
@@ -52,7 +50,6 @@ export function waitingVisualReview(item: StatusItem | undefined): StatusVisualR
   return review?.state === "waiting" && item?.state === "awaiting_input" ? review : undefined;
 }
 
-/** The open screenshots link ask of the item's latest review, decided on this page. */
 export function visualReviewAsk(
   data: ReviewSource,
   item: StatusItem,
@@ -64,12 +61,6 @@ export function visualReviewAsk(
   return question && review ? { question, review } : undefined;
 }
 
-/**
- * The item page's Visual review card. While the screenshots link ask is
- * open it shows the changed screens large enough to judge, the marks drawn on
- * them, the earlier rounds, and Approve, Request changes and Stop. `stopItemId`
- * is the item the execution controls stop.
- */
 export function visualReviewSection(
   data: ReviewSource,
   item: StatusItem,

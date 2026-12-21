@@ -53,7 +53,6 @@ describe("dashboard response size journal", () => {
       provider: { issue: () => null },
       responseSizes: { record: (path, bytes) => recorded.push([path, bytes]), flush() {} },
     });
-    // A 404 is not a payload.
     expect(recorded).toHaveLength(1);
   });
 });

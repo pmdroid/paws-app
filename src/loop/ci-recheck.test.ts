@@ -37,7 +37,6 @@ const job = (name: string, conclusion: string | null, id: number): FakeCheckCont
   detailsUrl: `${RUNS}/77/job/${id}`,
 });
 
-/** The GitHub fake answering each readiness read with the next of `polls`. */
 function github(polls: FakeCheckContext[][]): { client: GitHubClient; reads: () => number } {
   let reads = 0;
   return {

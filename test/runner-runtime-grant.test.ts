@@ -581,7 +581,6 @@ linuxOnly(
   "a read token the runner rejects hands the worker its reason once, without the token",
   async () => {
     const token = "ghs_has space";
-    // The daemon's credential schema refuses it, as the format check did in the acme evidence.
     const rejected = () =>
       z.object({ token: z.string().regex(/^[!-~]+$/) }).safeParse({ token }).error!;
     const f = await fixture({ githubRead: { failures: 3, token, error: rejected } });

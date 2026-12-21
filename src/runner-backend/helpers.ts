@@ -276,7 +276,6 @@ export function createRemoteSessionAgentRunner(options: {
               if (busy) slotBusy = true;
               if (busy?.heldRunnerId) held.add(busy.heldRunnerId);
               else journalCaught(caughtError1, "helpers.forSession.immediate", null);
-              // A dispatch that fails for any other reason is a cause the message must name.
               note(
                 runner.id,
                 busy
@@ -450,8 +449,10 @@ export function createRemoteSessionAgentRunner(options: {
           const others = (waiters.get(command.id) ?? 1) - 1;
           if (others > 0) waiters.set(command.id, others);
           else waiters.delete(command.id);
-          // A locally aborted or expired helper is not evidence of a lost runner heartbeat.
-          // Cleanup failures must not replace the original timeout, fence or cancellation error.
+          /* Invariant: A locally aborted or expired helper is not evidence of a lost runner
+           * heartbeat. Cleanup failures must not replace the original timeout, fence or
+           * cancellation error.
+           */
           try {
             if (!accounted && others === 0)
               await store.transaction(function* (q) {

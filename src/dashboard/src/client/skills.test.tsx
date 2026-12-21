@@ -89,14 +89,12 @@ describe("skills section", () => {
     expect(html).toContain("<b>impeccable</b><span>2.4.1</span>");
     expect(html).toContain("npm impeccable · Claude, Codex");
     expect(html).toContain("sha256 aaaaaaaaaaaa");
-    // A commit pin shows short; the source drops the scheme and .git.
     expect(html).toContain("<span>a1b2c3d</span>");
     expect(html).toContain(
       "github.com/pmdroid/a-repository-with-a-long-name-for-skills#main /skills/review-paws · Claude",
     );
     expect(html).toContain('aria-label="Update impeccable"');
     expect(html).toContain('aria-label="Remove impeccable"');
-    // An upload has nothing to update from; a removed skill only waits for the runners.
     expect(html).not.toContain('aria-label="Update polish"');
     expect(html).toContain('aria-label="Remove polish"');
     expect(html).toContain("Removing from runners");
@@ -122,19 +120,15 @@ describe("skills section", () => {
   });
 
   test("the section fits a 390 px phone without horizontal scroll", () => {
-    // One column on phones; the label column only appears from lg.
     const section = classNames(html, "settings-section")[0]!;
     expect(section).toContain("grid-cols-1");
     expect(section).toContain("min-w-0");
     expect(section).toContain("lg:grid-cols-");
-    // Long names, URLs and checksums wrap inside the cell instead of widening the table.
     for (const cell of classNames(html, "skill-cell")) {
       expect(cell).toContain("min-w-0");
       expect(cell).toContain("[overflow-wrap:anywhere]");
     }
     for (const name of classNames(html, "skill-name")) expect(name).toContain("flex-wrap");
-    // The pin column shrinks to its buttons, which stack until sm.
-    // Buttons keep whole words, so the column is as wide as "Remove" and no wider.
     for (const cell of classNames(html, "skill-state")) {
       expect(cell).toContain("w-px");
       expect(cell).toContain("[overflow-wrap:normal]");
@@ -143,10 +137,8 @@ describe("skills section", () => {
       expect(actions).toContain("flex-col");
       expect(actions).toContain("sm:flex-row");
     }
-    // Agent choices and buttons wrap; no fixed widths anywhere in the section.
     for (const row of classNames(html, "row")) expect(row).toContain("flex-wrap");
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
-    // The only unbreakable text is the short removal badge, inside the wrapping name row.
     expect(html.match(/whitespace-nowrap/g)).toHaveLength(1);
     expect(html).toMatch(
       /class="skill-name[^"]*flex-wrap[^"]*"><b>retired<\/b><span>1\.0\.0<\/span><span[^>]*whitespace-nowrap/,

@@ -17,9 +17,7 @@ import { missingRunFileObject, type RunFileObjects } from "./objects";
 
 export class RunFileStorageError extends Error {}
 
-/** One run file: its rows are keyed by run and generation, its chunk objects live under `prefix`. */
 export type RunFile = { runId: string; generation: number; prefix: string };
-/** What the kind's row says about the file, checked in the same transaction as the chunk. */
 export type RunFileState = RunFile & { sizeBytes: number; open: boolean };
 export type RunFileChunk = { generation: number; offset: number; sha256: string; data: string };
 type Chunk = RunFileChunkRow;
@@ -32,16 +30,10 @@ export function runFileObjectKey(prefix: string, chunk: { offset: number; sha256
   return `${prefix}/${chunk.offset}-${chunk.sha256}`;
 }
 
-/**
- * Sealed, chunked run files of one kind. Every chunk is stored encrypted under the kind's key and
- * recorded with its size, plaintext sha256 and key ID. The kind owns its file row and who may
- * write or read it; `refused` is how it says no.
- */
 export function createRunFileChunks(options: {
   store: Db;
   kind: RunFileChunkKind;
   objects: RunFileObjects;
-  /** The kind's 32-byte key from `loadRunFileKey`. */
   key: Buffer;
   refused: () => never;
 }) {
@@ -62,7 +54,6 @@ export function createRunFileChunks(options: {
   function binding(file: RunFile, chunk: Chunk) {
     return { runId: file.runId, generation: file.generation, ...chunk };
   }
-  /** The chunk's plaintext from a sealed object, or null when it does not open under this key. */
   function opened(file: RunFile, chunk: Chunk, stored: Uint8Array) {
     try {
       const bytes = openRunFileChunk(key, binding(file, chunk), stored);
@@ -72,7 +63,6 @@ export function createRunFileChunks(options: {
     }
   }
 
-  /** Plaintext chunks in order, each checked against its recorded offset, size and sha256. */
   async function* chunks(file: RunFile, before?: () => Promise<void>) {
     const address = { kind, runId: file.runId, generation: file.generation };
     const rows = await store.run((q) => listRunFileChunksSteps(q, address));
@@ -95,17 +85,11 @@ export function createRunFileChunks(options: {
   return {
     objectKey,
     readOpen: chunks,
-    /**
-     * Stores one chunk. `state` reads (or creates) the kind's row and refuses a writer it does not
-     * accept; it runs before the object is written and again in the transaction that records it.
-     * A retry with the same bytes at an accepted offset is a duplicate; changed bytes are refused.
-     */
     async upload(
       runId: string,
       chunk: RunFileChunk,
       maxBytes: number,
       state: (q: Q) => Steps<RunFileState>,
-      /** True when the file was dropped while its chunk was written; the object is removed. */
       dropped?: () => Promise<boolean>,
     ) {
       const bytes = Buffer.from(chunk.data, "base64");
@@ -156,11 +140,10 @@ export function createRunFileChunks(options: {
         throw error;
       }
     },
-    /**
-     * Seals one chunk stored before encryption in every store that holds it, then records its key
-     * ID. The sealed object replaces the plaintext one under the same name (a local store renames
-     * a temp file over it), so no plaintext copy is left behind. A copy already sealed by an
-     * interrupted conversion is kept. False when no store holds a readable copy.
+    /* Why: Seals one chunk stored before encryption in every store that holds it, then records
+     * its key ID. The sealed object replaces the plaintext one under the same name (a local store
+     * renames a temp file over it), so no plaintext copy is left behind. A copy already sealed by
+     * an interrupted conversion is kept. False when no store holds a readable copy.
      */
     async encrypt(file: RunFile, chunk: Omit<Chunk, "keyId">, stores: readonly RunFileObjects[]) {
       const row = { ...chunk, keyId: null };
@@ -184,7 +167,6 @@ export function createRunFileChunks(options: {
       await store.transaction((q) => setRunFileChunkKeySteps(q, address, chunk, keyId));
       return true;
     },
-    /** Reads every chunk and refuses the seal unless they add up to `sizeBytes` and `sha256`. */
     async verify(file: RunFile, sizeBytes: number, sha256: string) {
       const digest = createHash("sha256");
       let total = 0;
@@ -194,7 +176,6 @@ export function createRunFileChunks(options: {
       }
       if (total !== sizeBytes || digest.digest("hex") !== sha256) refused();
     },
-    /** The sealed file's plaintext, chunk by chunk; `before` re-checks access before each one. */
     async *read(file: RunFile, sizeBytes: number, sha256: string, before?: () => Promise<void>) {
       const digest = createHash("sha256");
       let total = 0;

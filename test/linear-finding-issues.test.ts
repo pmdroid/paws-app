@@ -8,7 +8,6 @@ const request = {
   description: "body",
 };
 
-/** A Linear server for the finding issue queries; `labels` are the labels it already has. */
 function linearServer(
   options: { labels?: unknown[]; triage?: boolean; failCreate?: boolean } = {},
 ) {

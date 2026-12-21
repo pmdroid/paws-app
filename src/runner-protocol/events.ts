@@ -239,34 +239,25 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("artifact"),
     artifact: RunnerArtifactSchema,
-    /** Set by the runner when Paws refused the upload; the bytes were not sent. */
     dropped: z.string().min(1).max(1024).optional(),
   }),
   z.object({
     type: z.literal("progress"),
     text: z.string().min(1).max(500),
-    /** Set by the runner itself, so Paws posts it even inside the update interval. */
     notice: z.literal(true).optional(),
   }),
   z.object({ type: z.literal("reply"), text: z.string().min(1).max(4000) }),
   z.object({ type: z.literal("activity"), update: RunnerActivitySchema }),
-  /** Whether the runner continued a moved run's saved session, and why not. */
   z.object({
     type: z.literal("session_restore"),
     restored: z.boolean(),
     reason: z.enum(["download", "integrity", "unpack", "load"]).optional(),
   }),
-  /**
-   * A handover Paws asked for: the runner handed the session over (the WIP commit and session are
-   * published and the result follows), found no safe point in time (`timeout`, the session keeps
-   * running), or failed after it stopped the agent (the run stays on this runner).
-   */
   z.object({
     type: z.literal("handover"),
     handedOver: z.boolean(),
     reason: z.enum(["timeout", ...RUNNER_HANDOVER_FAILURES]).optional(),
   }),
-  /** The runner stopped the agent at a safe point and is making the WIP commit and snapshot. */
   z.object({ type: z.literal("handover_interrupted") }),
   z.object({ type: z.literal("agent_wait_started"), ...agentWaitToolCall }),
   z.object({
@@ -274,11 +265,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     ...agentWaitToolCall,
     waitedMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   }),
-  /**
-   * A WIP commit of the running worktree, published to the item's branch: before a stop Paws
-   * asked for (`stop`), or on the runner's own interval (`interval`). A stop with no `sha` found
-   * nothing new to save. `dropped` is set by the runner when it could not save or publish the commit.
-   */
   z.object({
     type: z.literal("checkpoint"),
     reason: z.enum(["stop", "interval"]),
@@ -295,7 +281,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     command: z.string().min(1).max(512),
     reason: z.string().min(1).max(1024),
   }),
-  /** The turn's read-only GitHub token did not reach the agent; sent once per run and reason. */
   z.object({ type: z.literal("github_read_failed"), reason: z.enum(GITHUB_READ_FAILURES) }),
   z.object({ type: z.literal("permission"), permission: RunnerPermissionSchema }),
   z.object({

@@ -2,7 +2,6 @@ import { and, asc, eq, isNull, notInArray, sql, type SQLWrapper } from "drizzle-
 import { type Q } from "./db";
 import { jsonField, jsonText } from "./json-text";
 
-/** Record the item version that carried the question's answer back; 0 means none will. */
 export function* setQuestionHandoffVersionSteps(q: Q, questionId: string, version: number) {
   const { question } = q.t;
   yield* q.exec(
@@ -10,7 +9,6 @@ export function* setQuestionHandoffVersionSteps(q: Q, questionId: string, versio
   );
 }
 
-/** Store the answer to a retry question, which no agent turn will read. */
 export function* setRetryAnswerSteps(q: Q, questionId: string, answer: string) {
   const { question } = q.t;
   yield* q.exec(
@@ -18,7 +16,6 @@ export function* setRetryAnswerSteps(q: Q, questionId: string, answer: string) {
   );
 }
 
-/** Answered questions on this session no turn has received yet, oldest answer first. */
 export function* pendingAnswerHandoffsSteps(
   q: Q,
   itemId: string,
@@ -49,7 +46,6 @@ export function* pendingAnswerHandoffsSteps(
   );
 }
 
-/** Whether `ask()` recorded this question and it still waits for an answer on the session. */
 export function* askedQuestionOpenSteps(q: Q, sessionId: string, questionId: string) {
   const { question, workItemEvent } = q.t;
   const row = yield* q.one(

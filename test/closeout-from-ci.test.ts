@@ -13,7 +13,6 @@ const exec = promisify(execFile);
 const RUN = "https://github.com/pmdroid/paws-app/actions/runs/77";
 const COMMAND = "console.log(1234); process.exit(1)";
 
-// `test` fails if it runs, so only a result from CI passes it.
 const POLICY = [
   'specVersion: "0.1"',
   "retry:",
@@ -63,7 +62,6 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       },
     };
 
-    // A first run has no CI results: `test` runs and fails.
     const first = await runCloseoutGate(input);
     expect(first.outcome).toBe("exhausted");
     expect(first.handoff).toContain("test output:\nSTDOUT\n1234");
@@ -85,7 +83,6 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
             { name: "test (1/2)", conclusion: "success", url: `${RUN}/job/2` },
           ],
         },
-        // An unmapped check stays a command run, whatever CI says.
         { id: "links", run: RUN, checks: [{ name: "links", conclusion: "success", url: null }] },
       ],
     });

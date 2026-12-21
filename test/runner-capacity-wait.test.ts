@@ -92,7 +92,6 @@ async function capacity(mixed: boolean) {
 
   const { db, close } = await tempStore();
   const now = Date.now();
-  // Keep capacity retries in the future while Git and runner setup use real time.
   const clock = new FakeClock(now);
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),

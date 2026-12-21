@@ -144,7 +144,6 @@ export function createHootLinks(options: {
     const actor = await options.member(config.scope, browser.principal, signal);
     if (!actor) return page("<p>Your Paws account cannot delegate in this project.</p>", 403);
     if (request.method === "GET") {
-      // The URL ID and CSRF token are both validated URL-safe random strings.
       const csrf = browser.session.csrfToken;
       if (!opaque.test(csrf)) return page("<p>Your session could not be verified.</p>", 403);
       return page(

@@ -167,7 +167,6 @@ const runnerName = z
       (character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127,
     ),
   );
-/** The enrollment token a member minted: 32 random bytes in base64url. */
 export const EnrollmentTokenSchema = z
   .string()
   .min(16)
@@ -202,7 +201,6 @@ export type RunnerDaemonOptions = {
   packageManifest?: string;
   manageSystemPackages?: boolean;
   now?: () => number;
-  /** Host metrics sent with every heartbeat. */
   sampleHost?: () => RunnerHostStatus;
   sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
@@ -217,7 +215,6 @@ export type RunnerDaemonOptions = {
 };
 
 export function openRunnerDaemon(options: RunnerDaemonOptions) {
-  /** The config value is the host's ceiling; Paws chooses the applied value up to it. */
   const ceiling = z
     .number()
     .int()
@@ -862,9 +859,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   async function pollCommands(path: string) {
     const identity = paired();
     trustedSigningKeys(identity, pins);
-    // The prune commits before it returns. Read the acknowledged commands before yielding, so an
-    // acknowledgement that starts meanwhile is posted by its own call and not again here. The
-    // finally awaits the prune whether or not the read throws, so its failure is never unhandled.
+    /* Why: The prune commits before it returns. Read the acknowledged commands before yielding,
+     * so an acknowledgement that starts meanwhile is posted by its own call and not again here.
+     * The finally awaits the prune whether or not the read throws, so its failure is never
+     * unhandled.
+     */
     const pruned = pruneRetired();
     let acknowledged: { id: string }[];
     try {
@@ -1106,13 +1105,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       state = enrolled;
       return status();
     },
-    /**
-     * `skills` is what this runner has installed; sending it asks Paws for the skill manifest.
-     * `runtimes` is what mise installed for tasks on this runner, sent once there is any.
-     * `agents` is the coding agent versions the installer manages; sending it asks Paws for the
-     * versions chosen on the Runners page. `live` is the work this runner still runs; Paws renews
-     * only those leases and fences acknowledged work the runner no longer reports.
-     */
     async heartbeat(
       skills?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
@@ -1132,8 +1124,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
       const withRuntimes =
         installed === undefined ? withSkills : { ...withSkills, runtimes: installed };
-      // A Paws release without agents, runtimes or skills refuses the unknown field with 403.
-      // Drop the newest fields one at a time so the leases still renew.
+      /* Why: A Paws release without agents, runtimes or skills refuses the unknown field with
+       * 403. Drop the newest fields one at a time so the leases still renew.
+       */
       const withAgents = coding === undefined ? withRuntimes : { ...withRuntimes, agents: coding };
       const withLive = live === undefined ? withAgents : { ...withAgents, live };
       const liveAfter = observedAt;
@@ -1241,7 +1234,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (live) void syncCredentials(live);
       return response;
     },
-    /** The bundle bytes as Paws sent them. The caller checks size and checksum before using them. */
     async downloadSkill(skill: RunnerSkill): Promise<Uint8Array> {
       const { name, version, sizeBytes } = RunnerSkillSchema.parse(skill);
       const identity = paired();
@@ -1394,7 +1386,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           ),
         );
     },
-    /** One chunk of an agent session snapshot, under the run grant. */
     async uploadSession(runId: string, chunk: AgentSessionChunk, grantToken: string) {
       identifier.parse(runId);
       const body = AgentSessionChunkSchema.parse(chunk);
@@ -1442,11 +1433,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         throw new Error("Agent session receipt is invalid.");
       return receipt;
     },
-    /**
-     * Streams a sealed agent session snapshot of the run into `output` under the run grant,
-     * without holding it in memory. Returns the size, the sha256 of the bytes received and the
-     * sha256 Paws sent; the caller compares them with the signed command.
-     */
     async readSession(
       runId: string,
       read: AgentSessionRead,
@@ -1857,7 +1843,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
 
 export type RunnerDaemon = ReturnType<typeof openRunnerDaemon>;
 
-/** A read token whose expiry is in the past or too far ahead of the runner's clock. */
 export class GitHubReadExpiryError extends Error {
   constructor() {
     super("Runner GitHub read token has an invalid expiry.");

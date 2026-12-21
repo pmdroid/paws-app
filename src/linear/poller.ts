@@ -30,18 +30,14 @@ import {
   WEBHOOK_MISSED_CURSOR,
 } from "./webhook";
 
-/** Poll as a backstop while nothing says webhooks are failing. */
 export const POLL_INTERVAL_WEBHOOK_MS = 12 * 60_000;
 
-/** Poll while webhooks look broken. Never faster. */
 export const POLL_INTERVAL_FAILING_MS = 60_000;
 
-/** Poll while less than `LOW_BUDGET_FRACTION` of the Linear request budget is left. */
 export const POLL_INTERVAL_LOW_BUDGET_MS = 5 * 60_000;
 
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "../core";
 
-/** Wall clock ahead of monotonic time by more than this is a laptop wake. */
 export const WAKE_GAP_MS = 30_000;
 
 export const CATCH_UP_CURSOR = "linear";
@@ -68,11 +64,6 @@ export type PollSignals = {
   budget?: LinearRateBudget | null;
 };
 
-/**
- * 12 minutes as a backstop, once a minute if none were verified yet or if the poll found
- * a session event newer than the last session webhook.
- * A request budget under 20% stretches it to 5 minutes until the budget resets.
- */
 export function pollIntervalMs(signals: PollSignals): number {
   const interval = webhooksFailing(signals) ? POLL_INTERVAL_FAILING_MS : POLL_INTERVAL_WEBHOOK_MS;
   if (linearBudgetIsLow(signals.budget ?? null, signals.now)) {
@@ -139,17 +130,10 @@ export function createTimerSleeper(): Sleeper {
   };
 }
 
-/**
- * Intake poll. One tick asks Linear once, dedupes by id, and feeds the inbox. With an
- * intake queue, `created` and `prompted` events are only recorded and handed to its worker.
- * The first tick runs at start; later ticks wait `pollIntervalMs`. `RATELIMITED` waits
- * out the reset, then the next tick resumes. The cursor is the SQLite sync row.
- */
 export function startCatchUpPoller(options: {
   source: IntakePollSource;
   store: InboxStore;
   onEvent: (event: AcceptedLinearEvent) => Promise<void | boolean> | void | boolean;
-  /** Takes `created` and `prompted` events. The poller records them and wakes it. */
   intake?: IntakeQueue;
   submitCommand?: (command: LinearCommand) => Promise<void>;
   db?: Db;
@@ -365,7 +349,7 @@ export function startCatchUpPoller(options: {
   }
 
   const delivering = new Map<string, Promise<void>>();
-  /** Waits for a delivery this poller already runs, so a catch-up returns after it lands. */
+  // Why: Waits for a delivery this poller already runs, so a catch-up returns after it lands.
   async function deliverOrSkip(event: AcceptedLinearEvent): Promise<void> {
     const running = delivering.get(event.dedupeKey);
     if (running !== undefined) return await running.catch(() => undefined);
@@ -585,7 +569,6 @@ async function sessionEvent(
   });
 }
 
-/** Queue a stop in the same shape `submitCommand` drains, without applying it here. */
 export async function persistStopCommand(store: Db, command: LinearCommand): Promise<void> {
   await persistStopJob(store, command);
 }
@@ -645,7 +628,6 @@ async function issueEvent(
   });
 }
 
-/** A closed issue the poll saw. Paws closes the issue's open tasks, as for the webhook. */
 function closedIssueEvent(issue: PolledIssue, sessionId: string | null): AcceptedLinearEvent {
   const closed = issue.closed!;
   return inboxEvent({

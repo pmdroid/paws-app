@@ -7,12 +7,10 @@ import type {
 import { checkKey, type CloseoutView, type FindingFiling } from "./closeout";
 import { esc } from "./format";
 
-/** The `CloseoutView.open` key of a review's earlier rounds. */
 export function earlierRoundsKey(itemId: string, reviewId: string): string {
   return `rounds\n${checkKey(itemId, 1, reviewId)}`;
 }
 
-/** The `CloseoutView.filing` key of one finding of an item's review. */
 export function findingIssueKey(
   itemId: string,
   reviewId: string,
@@ -21,10 +19,6 @@ export function findingIssueKey(
   return `${itemId}\n${reviewId}\n${finding.location}\n${finding.explanation}`;
 }
 
-/**
- * Each review item's findings in the latest round, with its earlier rounds behind a disclosure.
- * Every finding text is model output, so all of it is escaped.
- */
 export function reviewFindingsSection(verdict: StatusVerdict, view: CloseoutView): string {
   const reviews = (verdict.reviews ?? []).filter(
     (review) => (review.rounds.at(-1)?.findings.length ?? 0) > 0,
@@ -60,7 +54,6 @@ function reviewBlock(itemId: string, review: StatusReview, view: CloseoutView): 
   return `<div class="review-block">${roundBlock(latest, review.rounds.length, null, at)}${toggle}</div>`;
 }
 
-/** Which item and review a finding belongs to, and the File an issue clicks on the page. */
 type FindingAt = { itemId: string; reviewId: string; filing: Record<string, FindingFiling> };
 
 function roundBlock(
@@ -122,10 +115,6 @@ function findingItem(
   return `<li class="review-finding finding-${state}"><div class="row wrap"><span class="mono review-severity ${severity}">${esc(finding.severity)}</span><code class="review-location">${esc(finding.location)}</code>${marks}</div><p class="review-explanation">${esc(finding.explanation)}</p><p class="review-evidence"><strong>Evidence:</strong> ${esc(finding.evidence)}</p>${file}</li>`;
 }
 
-/**
- * File an issue on a pre-existing finding, or the issue filed from it on any item. Linear's
- * error shows next to the button. The click is the only time Paws files anything.
- */
 function fileIssue(finding: StatusReviewFinding, at: FindingAt): string {
   const filing = at.filing[findingIssueKey(at.itemId, at.reviewId, finding)];
   const filed = finding.filed ?? (filing?.state === "filed" ? filing : undefined);

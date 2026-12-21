@@ -1,14 +1,12 @@
 import { eq, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
-/** The Linear project an issue belongs to. A null name means the read did not include it. */
 export type WorkItemLinearProject = { id: string; name: string | null };
 
 function projectSet(project: WorkItemLinearProject | null) {
   const id = project?.id.trim() || null;
   const name = id === null ? null : project?.name?.trim() || null;
   const sameProject = id === null ? sql`linear_project_id IS NULL` : sql`linear_project_id = ${id}`;
-  // A missing name keeps the stored one only while the project id stays the same.
   const linearProjectName: string | SQL =
     name ?? sql`CASE WHEN ${sameProject} THEN linear_project_name ELSE NULL END`;
   return { linearProjectId: id, linearProjectName };
@@ -31,7 +29,6 @@ export function* saveWorkItemLinearProjectSteps(
   yield* q.exec(q.orm.update(workItem).set(projectSet(project)).where(eq(workItem.id, itemId)));
 }
 
-/** Records the item's Linear project from the issue snapshot Paws already read. */
 export async function saveWorkItemLinearProject(
   store: Db,
   itemId: string,
@@ -56,7 +53,6 @@ export function* applyLinearIssueProjectSteps(
   return rows.length;
 }
 
-/** Moves every item for a Linear issue to the project an issue webhook reported. */
 export async function applyLinearIssueProject(
   store: Db,
   linearIssueId: string,

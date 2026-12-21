@@ -28,7 +28,6 @@ const profile = (model: string) => ({
   candidate: { session: "acme-session", model, provider: "anthropic" },
 });
 
-/** An Acme item whose current run saved its profile only as a file in `home`, as before 0063. */
 async function legacyRun(db: Db, home: string, id: string, state: string, file: string) {
   await insertQueuedItem(db, { id, now: 1 });
   const { run } = await beginImplementRun(db, id, 1);
@@ -51,7 +50,6 @@ test("an upgraded instance stores its legacy run profiles at start, so another i
   expect(await backfillRunProfiles(db, home, 5)).toBe(1);
 
   const stored = (runId: string) => db.run((q) => getRunProfileSteps(q, runId));
-  // The instance that takes acme-1 over has an empty home and reads the database.
   expect(await stored(verifying)).toEqual(profile("a"));
   expect(await stored(merged)).toBeNull();
   expect(await stored(newer)).toEqual(profile("new"));

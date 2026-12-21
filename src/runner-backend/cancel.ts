@@ -15,7 +15,6 @@ export function createRemoteCancellation(options: {
   work: RunnerWork;
   now?: () => number;
   pollIntervalMs?: number;
-  /** Publishes a running run's work as a WIP commit before the cancel stops it. */
   checkpoint?: (runId: string, store?: Db) => Promise<unknown> | null;
 }) {
   const { store: defaultStore, work } = options;

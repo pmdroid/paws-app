@@ -22,7 +22,6 @@ export type CloseoutProgressIdentity = {
   head: string;
   policyDigest: string;
   policyPath: string | null;
-  /** The digest of the policy's checks marked `recheck: true`, `""` when none is. */
   recheckDigest?: string;
 };
 
@@ -43,15 +42,12 @@ export type CloseoutProgressStep = {
   logPath: string | null;
   evidencePath: string | null;
   findings: string | null;
-  /** Structured severities of this exact review attempt; absent on legacy results. */
   findingSeverities?: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
   findingLocations?: readonly (string | null)[] | null;
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;
-  /** A review's `failOn`. */
   failOn?: "P0" | "P1" | "P2" | "P3" | null;
-  /** Indexes of the review record's findings that are in pre-existing code. */
   preExisting?: readonly number[] | null;
   failedTests?: StoredFailedTests | null;
   testSelection?: StoredTestSelection | null;

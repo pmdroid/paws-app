@@ -31,25 +31,22 @@ export function runnerFollowUpRequestId(sequence: number): string {
   return `00000000-0000-4000-8000-${sequence.toString(16).padStart(12, "0")}`;
 }
 
-/**
- * The answer the runner publishes for the `sequence`th handover Paws asks for. Its body is the
- * time, in ms since the epoch, by which the handover must finish.
+/* Invariant: The answer the runner publishes for the `sequence`th handover Paws asks for. Its
+ * body is the time, in ms since the epoch, by which the handover must finish.
  */
 export function runnerHandoverRequestId(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error("Invalid handover sequence");
   return `00000000-0000-4000-9000-${sequence.toString(16).padStart(12, "0")}`;
 }
 
-/** The answer the runner publishes for the `sequence`th checkpoint Paws asks for before a stop. */
 export function runnerCheckpointRequestId(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1)
     throw new Error("Invalid checkpoint sequence");
   return `00000000-0000-4000-a000-${sequence.toString(16).padStart(12, "0")}`;
 }
 
-/**
- * The answer the runner publishes once it pushed the `sequence`th checkpoint of a run. Its body
- * is the commit, so the worker knows which of its checkpoints reached the item's branch.
+/* Why: The answer the runner publishes once it pushed the `sequence`th checkpoint of a run. Its
+ * body is the commit, so the worker knows which of its checkpoints reached the item's branch.
  */
 export function runnerCheckpointPublishedId(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1)
@@ -63,10 +60,6 @@ export function runnerGitHubReadId(sequence: number): string {
   return `00000000-0000-4000-8001-${sequence.toString(16).padStart(12, "0")}`;
 }
 
-/**
- * The answer the runner publishes once a turn's read token failed for the `slot`th reason in
- * `GITHUB_READ_FAILURES`; its body is the reason.
- */
 export function runnerGitHubReadFailedId(slot: number): string {
   if (!Number.isSafeInteger(slot) || slot < 1) throw new Error("Invalid GitHub read failure");
   return `00000000-0000-4000-8002-${slot.toString(16).padStart(12, "0")}`;

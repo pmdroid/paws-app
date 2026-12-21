@@ -186,9 +186,8 @@ export function sessionCloseoutResult(
   }
 }
 
-/**
- * The runner's result for a rule, when its probe hash is the policy's and its argv, head and
- * timeout are the ones this host would run. Anything else is no result.
+/* Invariant: The runner's result for a rule, when its probe hash is the policy's and its argv,
+ * head and timeout are the ones this host would run. Anything else is no result.
  */
 export function sessionProbeResult(
   report: string | undefined,
@@ -220,7 +219,6 @@ export function sessionProbeResult(
   }
 }
 
-/** {@link sessionProbeResult} as a probe run on this host: the log is written, nothing is run. */
 export function loggedSessionProbe(
   report: string | undefined,
   request: ProbeRunRequest,

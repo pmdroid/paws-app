@@ -1,7 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
-/** Items whose checkpoint ref still waits to be deleted, longest-ended first. */
 export function* endedCheckpointRefItemsSteps(q: Q) {
   const { checkpointRefCleanup } = q.t;
   const rows = yield* q.all(

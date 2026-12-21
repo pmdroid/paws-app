@@ -23,11 +23,6 @@ export function* recordCarriedAcceptSteps(q: Q, input: CarriedAccept) {
   );
 }
 
-/**
- * Under `[merge] main_moved` `ci` or `overlap`, the merge lane rebased `acceptedHead`, which
- * Closeout accepted, onto main `base` and pushed `head`. Closeout's acceptance carries to `head`
- * only while the item's accepted head is still `acceptedHead`.
- */
 export async function recordCarriedAccept(store: Db, input: CarriedAccept): Promise<void> {
   await store.run((q) => recordCarriedAcceptSteps(q, input));
 }

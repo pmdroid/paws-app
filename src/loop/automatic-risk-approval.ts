@@ -9,7 +9,6 @@ import {
   type Steps,
 } from "../db";
 
-/** Exact-head evidence only. Reads stored rows without changing the gate or recording approval. */
 export function* automaticRiskApprovalSteps(
   q: Q,
   risk: CandidateRisk,

@@ -174,18 +174,14 @@ export function parsePolledUndelegation(
 
 export type LinearIssueClosedState = "completed" | "canceled";
 
-/** An issue moved to a completed or canceled workflow state, from a webhook or the catch-up poll. */
 export type LinearIssueClosed = {
   issueId: string;
-  /** Null for a polled event: the poll is already scoped to this installation. */
   organizationId: string | null;
   identifier: string | null;
   stateType: LinearIssueClosedState;
-  /** When Linear closed the issue. Tasks created after it are left alone. */
   closedAtMs: number;
 };
 
-/** The polled event payload for a closed issue. `src/linear/poller.ts` writes it. */
 export const CLOSED_ISSUE_EVENT = "closed";
 
 export function closedIssueState(value: string | null): LinearIssueClosedState | null {
@@ -193,10 +189,6 @@ export function closedIssueState(value: string | null): LinearIssueClosedState |
   return value === "completed" || value === "canceled" ? value : null;
 }
 
-/**
- * Reads only what the event delivered. A webhook counts when its `updatedFrom` shows the
- * state changed; a polled event counts when the poll saw the issue in a closed state.
- */
 export function parseLinearIssueClosed(event: AcceptedLinearEvent): LinearIssueClosed | null {
   if (event.source === "poll") return polledIssueClosed(event);
   const payload = verifiedPayload(event);
@@ -227,17 +219,12 @@ export function parseLinearIssueClosed(event: AcceptedLinearEvent): LinearIssueC
   };
 }
 
-/** A webhook that moved an issue to another Linear project, or out of every project. */
 export type LinearIssueProjectChange = {
   issueId: string;
   organizationId: string;
   project: { id: string; name: string | null } | null;
 };
 
-/**
- * Reads only what the event delivered: an issue update whose `updatedFrom` names `projectId`.
- * The name comes from the payload's `project`, when Linear included it.
- */
 export function parseLinearIssueProjectChange(
   event: AcceptedLinearEvent,
 ): LinearIssueProjectChange | null {

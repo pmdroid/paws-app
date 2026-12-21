@@ -46,7 +46,6 @@ export interface Rendered {
   title: string;
 }
 
-/** The issue page has its detail; the issue list is not read for it. */
 export function openDetail(model: Pick<RenderModel, "route" | "issue">): boolean {
   return (
     model.route.view === "issues" &&

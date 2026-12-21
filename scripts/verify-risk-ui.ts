@@ -1,6 +1,4 @@
 import { fixtureProvider, fullStatusFixture, issueResource } from "../src/dashboard/test/fixtures";
-// The issue detail's Risk card in light and dark, at 1440 and 390 px.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-risk-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

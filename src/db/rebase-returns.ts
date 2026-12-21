@@ -7,14 +7,11 @@ export type RebaseReturn = {
   jobId: number;
   candidate: string | null;
   reason: "merge" | "github_queue" | "linear" | "push";
-  /** The main commit the branch conflicted with, when known. */
   base?: string | null;
-  /** The files that conflicted, when the rebase was attempted. */
   files?: readonly string[] | null;
   recordedAt?: number | null;
 };
 
-/** A recorded return, oldest first, as the rebase budget reads it. */
 export type RebaseReturnRecord = {
   jobId: number;
   reason: RebaseReturn["reason"];
@@ -122,7 +119,6 @@ export function* rebaseReturnedForSteps(q: Q, itemId: string, candidate: string,
   return row !== undefined;
 }
 
-/** Whether the item already went back to the agent for a rebase of `candidate`, onto `base` when given. */
 export async function rebaseReturnedFor(
   store: Db,
   itemId: string,

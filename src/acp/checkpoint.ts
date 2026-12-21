@@ -31,9 +31,8 @@ export interface CheckpointResult {
 
 const DEFAULT_IDENTITY = { name: "Paws", email: "paws@localhost" };
 
-/**
- * Commit whatever is dirty in the item worktree. A clean tree is left as it is.
- * Hooks are skipped so a cancel or timeout still records the checkpoint.
+/* Why: Commit whatever is dirty in the item worktree. A clean tree is left as it is. Hooks are
+ * skipped so a cancel or timeout still records the checkpoint.
  */
 export async function commitCheckpoint(
   tree: string,
@@ -114,7 +113,6 @@ export async function commitCheckpoint(
     const snapshot = (await git(["-C", tree, "write-tree"], { env })).trim();
     if (signal?.aborted) return unchanged;
     if (snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim()) {
-      // Nothing else to save: the attachment folder still leaves the real index unstaged.
       await git(["-C", tree, "reset", "-q", "HEAD", "--", inputs], {
         env: baseEnv,
       });
@@ -182,25 +180,18 @@ export async function commitCheckpoint(
 }
 
 export interface WorktreeSnapshot {
-  /** The branch commit the snapshot is made on. */
   head: string;
-  /** The tree of the worktree as it is, uncommitted changes included. */
   tree: string;
-  /** `head` when nothing is uncommitted, otherwise a new commit of `tree` on `head`. */
   sha: string;
 }
 
-/**
- * The worktree as one commit, for a checkpoint while its agent keeps working. Unlike
- * `commitCheckpoint` it leaves the branch, the index and the files as they are.
- */
 export async function snapshotWorktree(
   tree: string,
   message: string,
   environment?: NodeJS.ProcessEnv,
   excludePaths: readonly string[] = [],
   identity: GitCommitIdentity = DEFAULT_IDENTITY,
-  /** Make a new commit even when nothing is uncommitted, so the snapshot is not `head` itself. */
+  // Why: Make a new commit even when nothing is uncommitted, so the snapshot is not `head` itself.
   always = false,
 ): Promise<WorktreeSnapshot> {
   const baseEnv = environment ?? process.env;
@@ -272,9 +263,8 @@ export async function snapshotWorktree(
   }
 }
 
-/**
- * Same commit as `commitCheckpoint`, run synchronously so SIGTERM can finish
- * it before exit. A missing worktree records nothing.
+/* Why: Same commit as `commitCheckpoint`, run synchronously so SIGTERM can finish it before exit.
+ * A missing worktree records nothing.
  */
 export function commitCheckpointSync(
   tree: string,

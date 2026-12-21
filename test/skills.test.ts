@@ -70,7 +70,6 @@ async function tarball(
   return Bun.gzipSync(withTarModes(tar, new Map(packaged)));
 }
 
-/** A registry that serves `impeccable` at the given versions, the last one tagged latest. */
 function npmRegistry(releases: Record<string, Uint8Array>) {
   const requests: string[] = [];
   const fetchImpl = (async (input: string | URL | Request) => {
@@ -702,7 +701,6 @@ describe("skill pins", () => {
     const first = await addSkill(registry(resolver), { kind: "npm", package: "impeccable" });
     expect(first.version).toBe("2.4.0");
 
-    // Nothing moves on its own: a newer release only lands through Update.
     releases["2.5.0"] = await tarball({ "SKILL.md": `${SKILL}\nNew rules.` });
     expect((await getSkill(db, "impeccable"))!.version).toBe("2.4.0");
     const { before, after } = await updateSkill(registry(resolver, { now: 2 }), "impeccable");

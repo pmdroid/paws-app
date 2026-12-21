@@ -113,7 +113,6 @@ export function* endRunnerHelperSteps(q: Q, id: string, at: number) {
   );
 }
 
-/** Deletes up to `limit` helpers that ended and expired before `cutoff`; returns how many. */
 export function* pruneEndedRunnerHelpersSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { runnerHelper: h } = q.t;
   const prunable = q.orm

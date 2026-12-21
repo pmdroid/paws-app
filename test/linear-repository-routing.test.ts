@@ -627,7 +627,6 @@ test("on a runner the repository binds without a second start line", async () =>
     await f.jobs.tick();
     const itemId = (await firstItem(f.db)).id;
     expect(await getWorkItemRepository(f.db, itemId)).toEqual(repositories[1]!);
-    // The runner says "Starting on <runner> in acme/two …" when the turn starts.
     expect(f.tracker.progress.map((update) => update.body)).not.toContain("Working in acme/two.");
     expect(
       (await listOutbox(f.db)).some((row) => row.idempotencyKey === `${itemId}:repository`),
@@ -800,7 +799,6 @@ test("a confident suggestion passes an integration that checks the item's reposi
   }
 });
 
-/** The host's repository rule over the fake workspace: the session's team and the chosen repository. */
 function teamRepositoryIntegration(db: Db) {
   const decisions: unknown[] = [];
   const integration = new FakeGitHubIntegration({

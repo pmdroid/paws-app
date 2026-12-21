@@ -749,7 +749,6 @@ describe("hard caps", () => {
       reason: "review",
     });
     await applyWorkItemEvent(db, item.id, "dispatched");
-    // The merge queue dropped the baseline; the supervisor's next tick starts the clock again.
     await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
     clock.advance(2_000);
     expect((await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true)).asked).toBe(

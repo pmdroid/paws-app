@@ -64,7 +64,6 @@ for (const decision of ["exhausted", "blocked"] as const) {
     expect((await getWorkItem(db, "item"))?.acceptedHead).toBe(
       decision === "exhausted" ? null : "s",
     );
-    // Either way the older acceptance is not resurrected by the newer identity's row.
     expect(await acceptedCloseoutReviews(db, "item", "s")).toBeNull();
     await close();
   });

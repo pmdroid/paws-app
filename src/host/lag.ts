@@ -23,7 +23,9 @@ export function createLagWatchdog(input: {
   return () => {
     const mono = clock.mono();
     const lag = Math.max(0, mono - previous - 1000);
-    // Use the last responsive sample: authority expiring before the next tick was still live.
+    /* Invariant: Use the last responsive sample: authority expiring before the next tick was
+     * still live.
+     */
     const startedAt = wall;
     previous = mono;
     wall = clock.now();

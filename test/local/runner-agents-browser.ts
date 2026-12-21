@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../../src/dashboard/test/fixtures";
-// Captures the coding agent versions dialog before, during and after an update, at desktop and
-// 375 px, for visual proof. The Update all runners button is clicked for real.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/runner-agents-browser.ts <evidence-directory>
 import { chromium, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";

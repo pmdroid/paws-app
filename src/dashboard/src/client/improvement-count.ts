@@ -12,7 +12,6 @@ export function createImprovementCount(
   return {
     begin: () => ++countToken,
     publish: count,
-    /** Clears the count a previous reader saw; a late answer for them is dropped. */
     resetCount() {
       count(++countToken, 0);
     },

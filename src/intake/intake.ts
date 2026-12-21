@@ -40,17 +40,13 @@ export type IntakeResult =
       alreadyExisted: boolean;
     };
 
-/** What GitHub holds for an earlier item's branch. */
 export type EarlierBranch = {
-  /** The state of the branch's latest pull request, or null when it never had one. */
   pull: "open" | "closed" | "merged" | null;
-  /** Commits on the branch that main does not have. 0 when the branch is gone. */
   commits: number;
 };
 
 const FRESH_START = /\b(start(ing)?\s+(over\s+)?fresh|fresh\s+start)\b/i;
 
-/** A delegation that asks for a fresh start gets a new branch even when earlier work exists. */
 export function asksForFreshStart(text: string | null | undefined): boolean {
   return typeof text === "string" && FRESH_START.test(text);
 }
@@ -68,10 +64,6 @@ export function cycleMessage(identifiers: readonly string[]): string {
   return `Cycle in blocks relations (${identifiers.join(" → ")}). Nothing will run.`;
 }
 
-/**
- * Load a delegated issue. A parent with sub-issues becomes an ordered queue;
- * a lone issue is a queue of one. A blocks cycle is reported and nothing is queued.
- */
 export async function intakeDelegatedIssue(
   store: Db,
   tracker: TrackerAdapter,
@@ -87,9 +79,7 @@ export async function intakeDelegatedIssue(
     onAccepted?: (q: Q, result: IntakeResult) => Steps<void>;
     beforeAdmit?: (q: Q) => Steps<void>;
     reconcileSessions?: (issueIds: readonly string[]) => Promise<void>;
-    /** The delegation asked to start fresh: no earlier branch is continued. */
     startFresh?: boolean;
-    /** Reads an earlier item's branch on GitHub. Without it every delegation starts fresh. */
     inspectBranch?: (earlier: EarlierAttempt) => Promise<EarlierBranch>;
     adoptParent?: (
       q: Q,
@@ -253,7 +243,6 @@ export async function intakeDelegatedIssue(
     }
     throw error;
   }
-  // An adopted parent answers once, with a summary, after its sub-issue sessions open.
   if (existed || adopted || (delegatedAlone && input.acknowledged)) return result;
   await announce(
     tracker,
@@ -286,11 +275,6 @@ function* activeElsewhereSteps(
   return undefined;
 }
 
-/**
- * The earlier item each issue continues: one with an open pull request, or whose unmerged branch
- * holds commits main does not have. An issue with unfinished work elsewhere is refused at admission,
- * so its branch is not read.
- */
 async function continuedBranches(
   store: Db,
   nodes: readonly OrderNode[],
@@ -302,7 +286,6 @@ async function continuedBranches(
     const earlier = await store.run((q) => readEarlierAttemptSteps(q, node.linearIssueId));
     if (earlier === null) continue;
     const branch = await inspect(earlier);
-    // A squash merge leaves the branch's own commits outside main; merged work is not continued.
     if (branch.pull === "open" || (branch.pull !== "merged" && branch.commits > 0))
       continued.set(node.linearIssueId, earlier);
   }

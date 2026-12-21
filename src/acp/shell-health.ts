@@ -12,7 +12,6 @@ import {
   type RunAgentResult,
 } from "./types";
 
-/** Consecutive empty `execute` results with exit code -1 that mean the shell is broken. */
 export const SHELL_BREAK_LIMIT = 3;
 
 export const SHELL_RESTART_NOTICE =
@@ -34,11 +33,6 @@ const OUTPUT_KEYS = [
 
 type ToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
 
-/**
- * How a finished `execute` tool call ended: `broken` for exit code -1 with
- * no output at all, `ran` for any other result with an exit code or output,
- * and `null` when the update does not report either.
- */
 export function classifyExecuteResult(update: ToolUpdate): "broken" | "ran" | null {
   const raw = record(update.rawOutput);
   const meta = record(update["_meta"]);
@@ -56,16 +50,11 @@ export function classifyExecuteResult(update: ToolUpdate): "broken" | "ran" | nu
   return exitCode === -1 && !output ? "broken" : "ran";
 }
 
-/**
- * Counts consecutive broken `execute` results in one agent session. Other
- * tool kinds neither count nor reset the streak; a command that ran resets it.
- */
 export function createShellBreakDetector(limit = SHELL_BREAK_LIMIT) {
   const kinds = new Map<string, string>();
   const decided = new Set<string>();
   let streak = 0;
   return {
-    /** Returns true once the streak reaches the limit. */
     observe(event: AcpEvent): boolean {
       if (event.type !== "session_update") return false;
       const update = event.update;
@@ -85,7 +74,6 @@ export function createShellBreakDetector(limit = SHELL_BREAK_LIMIT) {
 }
 
 export interface ShellBreak {
-  /** 1 for the first break in this task, 2 for the next, and so on. */
   count: number;
   agent: string;
   agentName?: string;
@@ -95,17 +83,10 @@ export interface ShellBreak {
 }
 
 export interface ShellRecoveryHooks {
-  /** Tells the team why the session restarted. */
   notice(text: string): void | Promise<void>;
-  /** Records each detection so a pattern for one agent shows up. */
   log(detection: ShellBreak): void;
 }
 
-/**
- * Runs the agent and ends its session once the shell stops running commands.
- * The first break continues in a fresh session on the same worktree from the
- * transcript. A later break asks the team before continuing again.
- */
 export async function runWithShellRecovery(
   options: RunAgentOptions,
   hooks: ShellRecoveryHooks,

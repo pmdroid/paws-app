@@ -55,7 +55,6 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
   let sent = 0;
   let sequence = 0;
   const open = (database: Db) => {
-    // The stopped process leaves its job leased. A short lease lets the next process claim it soon.
     const jobs = new JobLoop(database, systemClock, { leaseMs: 1_000 });
     const outbox = new OutboxDispatcher(database, systemClock);
     const orchestrator = attachOrchestrator({
@@ -80,7 +79,6 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
               await input.onEvent?.(event, update.origin);
               sent++;
             }
-            // The runner keeps working until Paws stops listening.
             await new Promise((_, reject) => {
               if (input.signal?.aborted) reject(input.signal.reason);
               input.signal?.addEventListener("abort", () => reject(input.signal?.reason));
@@ -104,7 +102,6 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     });
     return { jobs, outbox, orchestrator };
   };
-  // A job tick waits for the turn, and the turn waits for the shutdown, so ticks run unawaited.
   const until = async (paws: ReturnType<typeof open>, count: number) => {
     const deadline = Date.now() + 60_000;
     let ticking: Promise<unknown> = Promise.resolve();
@@ -135,7 +132,6 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     db = opened.store;
     await recoverOnStartup(db, Date.now() - 60_000);
     paws = open(db);
-    // The runner sends the event that was in flight again, then goes on.
     turn = [
       { text: "Wrote the first test.", origin: origin(2) },
       { text: "Paws note after the restart." },

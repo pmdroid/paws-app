@@ -24,7 +24,7 @@ function* currentSteps(
   const { event } = delivery;
   const { question, itemPullRequest } = q.t;
   const item = yield* getWorkItemSteps(q, delivery.itemId);
-  // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
+  // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = event.type === "item.failed" || event.type === "item.cancelled";
   if (
     !item?.sessionKey ||
@@ -135,7 +135,9 @@ export function workspaceWebhookDeliverer(options: {
         options.transport,
       );
     } catch {
-      // Never surface DNS targets, signed headers, or receiver response details through diagnostics.
+      /* Security: Never surface DNS targets, signed headers, or receiver response details through
+       * diagnostics.
+       */
       if (!(await select()))
         throw new OutboxFinalDisposition(
           "dropped",

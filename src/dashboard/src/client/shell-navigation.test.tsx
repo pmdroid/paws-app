@@ -133,7 +133,6 @@ test("Overview appears once under Workspace and never under Settings", () => {
   expect(admin.filter((link) => link.text === "Overview" && link.href !== "/")).toEqual([
     { text: "Overview", href: "/workspace/overview", current: "page", group: "Workspace pages" },
   ]);
-  // The main work dashboard's Overview keeps its own entry.
   expect(admin.filter((link) => link.href === "/")).toMatchObject([
     { text: "Overview", group: "Work" },
   ]);

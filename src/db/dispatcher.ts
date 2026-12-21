@@ -32,15 +32,11 @@ function kindOf(row: OutboxRow): string {
   return row.delivery ?? "ordered";
 }
 
-/**
- * Delivers the head of every ready session at once. A session whose head is
- * in flight, backing off, or dead is left alone, and other sessions still move.
- */
 export class OutboxDispatcher {
   private handler: OutboxHandler | null = null;
   private readonly targets = new Map<string, OutboxHandler>();
   private readonly pending = new Map<Promise<void>, OutboxRow>();
-  /** Ticks still claiming. `idle()` waits for them so it covers what they claim. */
+  // Why: Ticks still claiming. `idle()` waits for them so it covers what they claim.
   private readonly claiming = new Set<Promise<unknown>>();
   private running: Promise<OutboxRow[]> | null = null;
   private again: Promise<OutboxRow[]> | null = null;
@@ -150,7 +146,9 @@ export class OutboxDispatcher {
       try {
         await this.tick();
       } catch (error) {
-        // Same failure as the job loop: one locked database must not end delivery for good.
+        /* Invariant: Same failure as the job loop: one locked database must not end delivery for
+         * good.
+         */
         journalCaught(error, "dispatcher.run.tick", null);
       }
       if (signal.aborted) break;

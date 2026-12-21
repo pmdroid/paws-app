@@ -1,8 +1,7 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
-/**
- * Dashboard resource responses served by the local Paws engine. Each page reads its own
+/* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own
  * resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`,
  * `/api/evidence`); `source` is `"live"` because the body comes from the serving process.
  */
@@ -48,12 +47,7 @@ export const CHECK_STATES = [
   "exhausted",
   "stopped",
 ] as const;
-/** A `rule` is a repository rule's probe from the Closeout policy, shown apart from the checks. */
 export const CHECK_KINDS = ["setup", "command", "review", "evidence", "rule"] as const;
-/**
- * A failed rule a person decides on: `waiting` for Approve or Send back, `approved` (a rule set
- * to `onFail: approve` whose break was accepted) or `bypassed` for one commit.
- */
 export const RULE_APPROVAL_STATES = ["waiting", "approved", "bypassed"] as const;
 export const STEP_STATES = ["done", "run", "wait"] as const;
 export const ACTIVITY_KINDS = [
@@ -126,40 +120,25 @@ export interface StatusItem {
   owner: string | null;
   ownerId?: string;
   project: { id: string; name: string } | null;
-  /** Unresolved blockers, evaluated by core before rendering. */
   blockers: string[];
   attempts: number;
   branch: string | null;
   runId: string | null;
   pr: StatusPullRequest | null;
   links: StatusLink[];
-  /** `work_item.version`, which changes with every change of the item. */
   version?: number;
-  /** `work_item.id`: one delegation of the issue, which `id` names across delegations. */
   workItemId?: string;
-  /** Completed, merged, cancelled or failed with no stuck agent: no execution controls to ask for. */
   noControls?: boolean;
-  /** A queued item's place among the items waiting for a runner slot. */
   queue?: StatusQueuePosition;
   held?: StatusHeld;
-  /** A task's place in its repository's merge queue. 1 merges next. */
   mergeQueue?: StatusMergeQueue;
-  /** The item's pull request waits in its repository's GitHub merge queue. */
   githubQueue?: StatusGitHubQueue;
   linearRequests?: number;
   visualReviews?: StatusVisualReview[];
-  /** The latest head kept a person's high-risk approval of an earlier head. */
   riskCarryOver?: StatusRiskCarryOver;
-  /** The Linear session this work belongs to. Sub-issues delegated together share one. */
   session?: StatusItemSession;
-  /** Set on an earlier attempt that a newer Linear session on the same issue replaced. */
   endedAt?: string;
-  /**
-   * Every state change of the item from `work_item_event`, and every CI re-run the agent
-   * requested from `ci_rerun`, oldest first.
-   */
   timeline?: StatusItemEvent[];
-  /** How long the item spent in each state since it was delegated. */
   stateTimes?: StatusStateTimes;
   doing?: StatusDoing;
   activeMs?: number;
@@ -193,7 +172,6 @@ export type StatusStageTimes = Record<TimeStage, { ms: number; limitMs: number }
 export const DOING_KINDS = ["running", "slot", "paused", "person", "idle"] as const;
 export type DoingKind = (typeof DOING_KINDS)[number];
 export const DOING_PHASES = ["preparing", "agent"] as const;
-/** Live runner work: `preparing` until the runner reports its first agent activity. */
 export type DoingPhase = (typeof DOING_PHASES)[number];
 
 export interface StatusDoing {
@@ -207,43 +185,26 @@ export interface StatusDoing {
   phase?: DoingPhase;
 }
 
-/**
- * The time an item spent in each engine state, from its creation and `work_item_event`.
- * `states` add up to `until - since`. An open item's `current` state counts up to `until`, the
- * time the body was built; a finished item stops when it finished and has `current: null`.
- */
 export interface StatusStateTimes {
   since: string;
   until: string;
   current: string | null;
-  /** Milliseconds in each engine state, in the order the item first entered it. */
   states: StatusStateTime[];
 }
 
 export interface StatusStateTime {
-  /** An engine work-item state, such as `recovering` or `merge_queue`. */
   state: string;
   ms: number;
 }
 
-/**
- * The items that merged in the last 24 hours: how long each took from delegation to merge, and
- * how long an item spent in each state on average. `p90Ms` is the nearest-rank 90th percentile.
- */
 export interface StatusMergedTimes {
   since: string;
   merged: number;
   medianMs: number;
   p90Ms: number;
-  /** The average milliseconds per merged item in each state, largest first. */
   states: StatusStateTime[];
 }
 
-/**
- * One committed state change. `from` and `to` are the engine's work-item states, finer than
- * `ItemState`. A `restart` sent the item back to the agent and an `ask` asked a person; both
- * carry their `reason`.
- */
 export interface StatusItemEvent {
   at: string;
   kind: ItemEventKind;
@@ -252,15 +213,12 @@ export interface StatusItemEvent {
   event: string;
   reason: string | null;
   actor: string | null;
-  /** On a `ci_rerun` entry: the workflow runs whose failed jobs GitHub re-runs. */
   runIds?: number[];
 }
 
 export interface StatusItemSession {
   id: string;
-  /** The session in Linear. */
   url: string;
-  /** The other issues worked in the same Linear session. */
   shared: string[];
 }
 
@@ -279,50 +237,36 @@ export interface StatusVisualReview {
   answeredAt: string | null;
   feedback: string | null;
   marks?: { id: string; evidenceId: string }[];
-  /** Files that carried an earlier approval over instead of being asked about. */
   carried?: StatusVisualReviewCarry[];
 }
 
-/** A screenshot that looks the same as one a person accepted, so it wasn't asked again. */
 export interface StatusVisualReviewCarry {
   evidenceId: string;
-  /** The file the person accepted. */
   fromEvidenceId: string;
-  /** The `questionId` of the accepted review. */
   approvalId: string;
   approvedBy: string;
   approvedAt: string;
-  /** `identical` bytes, or `similar` pixels within tolerance. */
   match: "identical" | "similar";
 }
 
 export interface StatusMergeQueue {
-  /** `owner/repo`. */
   repository: string;
-  /** 1 is the front of the queue. */
   position: number;
   total: number;
-  /** The issue that merges before this one, or null when this one moves. */
   ahead: string | null;
-  /** Closeout runs again on it: it keeps its place, and the ready ones behind it move meanwhile. */
   rechecking?: boolean;
 }
 
 export interface StatusGitHubQueue {
-  /** GitHub's position, 1 is next. Null when GitHub did not report one. */
   position: number | null;
-  /** GitHub's `MergeQueueEntryState`, for example `AWAITING_CHECKS`. */
   state: string;
-  /** For example "Second in the acme/platform GitHub merge queue, waiting for checks." */
   line: string;
 }
 
 export interface StatusQueuePosition {
-  /** 1 is next in line. */
   position: number;
   busySlots: number;
   totalSlots: number;
-  /** Set while the task waits on its owner's cap of running tasks. */
   ownerCap?: number;
   waitingFor?: StatusQueueWaitingFor;
 }
@@ -350,9 +294,7 @@ export type HeldReason = (typeof HELD_REASONS)[number];
 
 export interface StatusHeld {
   reason: HeldReason;
-  /** The blocking issues, or for `overlap` the item it waits for to merge. */
   blockers: string[];
-  /** For `overlap`: the conflict-prone files both items change. */
   files?: string[];
   checkedAt?: string;
 }
@@ -380,7 +322,6 @@ export interface StatusRun {
   summary: string;
   activity: StatusActivity[];
   links: StatusLink[];
-  /** Present while the run waits for its agent's usage limit to reset. */
   usagePause?: StatusUsagePause;
   setup?: StatusRunSetup;
   route?: StatusRunRoute;
@@ -421,7 +362,6 @@ export interface StatusQuestion {
   claimedBy: string | null;
   links: StatusLink[];
   answerable: boolean;
-  /** Present when the question is answered on the item page, not in Linear. */
   linkAsk?: StatusLinkAsk;
 }
 
@@ -436,22 +376,14 @@ export const LINK_ASK_KINDS = [
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
-/** A decision a signed-in person makes on the item page. Linear carries its `link`. */
 export interface StatusLinkAsk {
   kind: LinkAskKind;
-  /** The head commit the decision is bound to. A new head closes the ask. */
   head: string;
   title: string;
   detail: string;
   link: string;
-  /**
-   * For a `bypass` ask: the failed checks a person may bypass on this head. For a `rule` ask: the
-   * broken rules an approval accepts on this head, each with its finding.
-   */
   bypass?: StatusBypassAsk;
-  /** On the `rounds` kind: the failed review rounds and the findings still open. */
   rounds?: StatusReviewRounds;
-  /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
   spend?: StatusSpendAsk;
 }
@@ -465,59 +397,38 @@ export interface StatusSpendAsk {
   split: boolean;
 }
 
-/**
- * A fix after the risk approval that changed no high-risk path: the approval of `approvedHead`
- * carried over to `head`.
- */
 export interface StatusRiskCarryOver {
   head: string;
   approvedHead: string;
-  /** Every file the fix changed since the approved head. */
   changed: string[];
-  /** Why it carried over, for the Risk card. */
   reason: string;
 }
 
-/** The high-risk paths of the head, and what Closeout and its reviewers said about it. */
 export interface StatusRiskAsk {
-  /** Changed paths a high-risk glob matched. Empty when Paws could not classify the head. */
   paths: string[];
-  /**
-   * Set when a person approved an earlier head: `paths` are then only the high-risk paths the
-   * fix changed since this approved head.
-   */
   since?: string;
-  /** Closeout's summary for the head. */
   summary: string;
-  /** Findings of the head's review checks, by check id. */
   findings: { id: string; finding: string }[];
 }
 
-/** What the "Closeout needs your help" card shows and binds a bypass to. */
 export interface StatusBypassAsk {
   policyDigest: string;
-  /** Checks that passed on the head, by id. */
   passed: string[];
   checks: StatusBypassCheck[];
 }
 
-/** One failed check a bypass may waive, as Closeout judged it on the head. */
 export interface StatusBypassCheck {
   id: string;
   kind: string;
   state: string;
   attempt: number | null;
-  /** The finding, or the last lines of the check's output. */
   finding: string;
 }
 
-/** The review rounds that ran out, shown with the choice on the item page. */
 export interface StatusReviewRounds {
   rounds: { head: string; findings: number }[];
   open: { severity: string; location: string; bugClass: string }[];
-  /** The class of bug reported most often across the rounds. */
   bugClass: string | null;
-  /** How many more rounds Keep going grants, when the policy says. */
   limit: number | null;
 }
 
@@ -553,9 +464,7 @@ export interface StatusCheck {
   evidencePath?: string | null;
   active?: boolean;
   tokens?: number | null;
-  /** On a `rule`: SHA-256 of the probe that ran, from its result. Only in the item detail. */
   probeSha256?: string | null;
-  /** On a failed `rule`: the decision a person made or is asked to make. */
   approval?: StatusRuleApproval;
   failedTests?: StatusFailedTests | null;
   testSelection?: StatusTestSelection | null;
@@ -584,14 +493,10 @@ export interface StatusTestSelection {
   selectedBy?: "graph" | "direct";
 }
 
-/** Who decided a failed rule, why, and the commit the decision covers. */
 export interface StatusRuleApproval {
   state: RuleApprovalState;
-  /** For `waiting`: the open question the Approve and Send back buttons answer. */
   questionId: string | null;
-  /** The head commit the decision is bound to. */
   head: string;
-  /** Display name of the person who approved or bypassed it. */
   by: string | null;
   reason: string | null;
   at: string | null;
@@ -599,7 +504,6 @@ export interface StatusRuleApproval {
 
 export interface StatusVerdict {
   itemId: string;
-  /** The `StatusRun.id` of the attempt this verdict belongs to, when the issue had several. */
   runId?: string;
   decision: VerdictDecision;
   attempt: number;
@@ -614,66 +518,49 @@ export interface StatusVerdict {
   policyDigest?: string | null;
   policyPath?: string | null;
   attempts?: StatusCloseoutAttempt[];
-  /** Each review item's rounds with their findings. Only the item detail endpoint sends them. */
   reviews?: StatusReview[];
-  /** Rules whose paths matched none of the change, by id. */
   skippedRules?: string[];
 }
 
 export const REVIEW_SEVERITIES = ["P0", "P1", "P2", "P3"] as const;
 export type ReviewSeverity = (typeof REVIEW_SEVERITIES)[number];
-/** A finding against the previous round of its review: `new`, or `open` when that round had it. */
 export const REVIEW_FINDING_SINCE = ["new", "open"] as const;
 export type ReviewFindingSince = (typeof REVIEW_FINDING_SINCE)[number];
 
-/** One review item (`independent-review`, `security-review`) of a candidate's Closeout. */
 export interface StatusReview {
   id: string;
-  /** Each stored review record, oldest first. The last is the latest evaluation. */
   rounds: StatusReviewRound[];
 }
 
-/** One review record: `~/.paws/closeout/evidence/<task>/evidence/<policy>/<head>/<item>/<n>.json`. */
 export interface StatusReviewRound {
   attempt: number;
   baseSha: string;
   headSha: string;
-  /** Findings at this rank or worse fail the item unless they are pre-existing. */
   failOn: ReviewSeverity | null;
   findings: StatusReviewFinding[];
-  /** Findings of the previous round that no finding of this round matches. */
   fixed: StatusReviewFinding[];
 }
 
-/** One finding as the reviewer wrote it. All text is model output. */
 export interface StatusReviewFinding {
   severity: ReviewSeverity;
   location: string;
   explanation: string;
   evidence: string;
-  /** The line was not changed in `base..head`, so the finding never fails the item. */
   preExisting: boolean;
-  /** The finding meets `failOn` and is not pre-existing, so it failed the item. */
   blocking: boolean;
-  /** Null in a review's first round and in `fixed`. */
   since: ReviewFindingSince | null;
-  /** The Linear issue filed from this pre-existing finding, on any item. */
   filed?: StatusFiledIssue;
 }
 
-/** A Linear issue filed from a review finding. */
 export interface StatusFiledIssue {
   identifier: string;
   url: string | null;
 }
 
-/** `POST` `{ itemId, reviewId, location, explanation }`: file a pre-existing finding in Linear. */
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
-/** One Closeout run of a candidate (head and policy), oldest first in `StatusVerdict.attempts`. */
 export interface StatusCloseoutAttempt {
   number: number;
-  /** Retry-budget round, 1-based. A rebased head re-checked before the merge starts the next one. */
   round?: number;
   decision: VerdictDecision;
   startedAt: string;
@@ -681,41 +568,33 @@ export interface StatusCloseoutAttempt {
   headSha: string | null;
   policyDigest: string | null;
   checks: StatusCheck[];
-  /** Rules whose paths matched none of the change, by id. */
   skippedRules?: string[];
 }
 
 export const CI_CHECK_STATES = ["passed", "failed", "running", "skipped"] as const;
 export const CI_LOG_SOURCES = ["actions", "summary"] as const;
-/** What Paws did after a failed CI read: sent it back to the agent, asked in Linear, or stopped. */
 export const CI_ROUND_NEXT = ["agent", "asked", "failed"] as const;
 export type CiCheckState = (typeof CI_CHECK_STATES)[number];
 export type CiLogSource = (typeof CI_LOG_SOURCES)[number];
 export type CiRoundNext = (typeof CI_ROUND_NEXT)[number];
 
-/** One check on the pull request's head commit. */
 export interface StatusCiCheck {
   name: string;
   state: CiCheckState;
   url: string | null;
   startedAt: string | null;
   completedAt: string | null;
-  /** The end of a failing check's log: the GitHub Actions job log, otherwise its summary text. */
   logTail: string | null;
   logPath?: string;
   logSource: CiLogSource | null;
 }
 
-/** One failed CI read of a head, oldest first in `IssueDetailResponse.ciRounds`. */
 export interface StatusCiRound {
   itemId: string;
-  /** The stored run (an attempt in `StatusRun.attempts`) that was current when CI failed. */
   runId: string | null;
-  /** 1-based, per item. */
   round: number;
   head: string;
   next: CiRoundNext;
-  /** The fix number when `next` is `agent`, for example 1 in "fix 1 of 3". */
   fix: number | null;
   fixLimit: number;
   recordedAt: string;
@@ -728,7 +607,6 @@ export interface StatusMergeStep {
   detail: string | null;
 }
 
-/** What a task in the merge queue waits for. */
 export const MERGE_WAIT_REASONS = [
   "ahead",
   "ci",
@@ -738,13 +616,11 @@ export const MERGE_WAIT_REASONS = [
   "rate_limit",
 ] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
-/** Settings → Merging. `queue` merges one at a time per repository. */
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 export type MergeOrderSetting = (typeof MERGE_ORDERS)[number];
 export const MAIN_MOVED_CHOICES = ["overlap", "green", "ci", "closeout"] as const;
 export type MainMovedSetting = (typeof MAIN_MOVED_CHOICES)[number];
 
-/** The merge settings a task resolved, and the issue rule's label when a rule chose them. */
 export interface StatusMergeSettings {
   order: MergeOrderSetting;
   mainMoved: MainMovedSetting;
@@ -762,29 +638,22 @@ export interface StatusCiWait {
 export interface StatusMergeEntry {
   ciWait?: StatusCiWait;
   waiting?: StatusPrCiWait;
-  /** Place in its repository's queue, 1 moves. Null when the task holds no place. */
   position: number | null;
   itemId: string;
-  /** `owner/repo`. Null when Paws knows no repository for the task. */
   repository: string | null;
   enqueuedAt: string;
-  /** When Closeout accepted the current change. */
   acceptedAt: string;
   waitingFor: MergeWaitReason;
   detail: string | null;
   settings: StatusMergeSettings;
   steps: StatusMergeStep[];
-  /** For `ahead`: the task that merges first and the files both change. */
   after?: { itemId: string; files: string[] };
 }
 
-/** A pull request that merged, or a task that left the queue for the agent, in the last 24 hours. */
 export interface StatusMergeOutcome {
   itemId: string;
-  /** `owner/repo`. Null when Paws knows no repository for the task. */
   repository: string | null;
   outcome: "merged" | "back_with_agent";
-  /** For `back_with_agent`: CI failed or the branch update conflicted. */
   reason: "ci_failed" | "conflict" | null;
   at: string;
   settings: StatusMergeSettings;
@@ -804,20 +673,12 @@ export const RISK_LISTS = ["settings", "file", "built-in"] as const;
 export type RiskTier = (typeof RISK_TIERS)[number];
 export type RiskList = (typeof RISK_LISTS)[number];
 
-/** A changed path a high-risk glob matched. `lists` is empty for a head classified before Paws recorded it. */
 export interface StatusRiskPath {
   path: string;
   lists: RiskList[];
 }
 
-/**
- * The item's risk tier from the latest classified head, the high-risk paths it changed, and the
- * `security-review` check of its Closeout. `tier` and `head` are null until Paws classifies a
- * head, which it does when Closeout accepts one. `securityReview` is null when the item's
- * Closeout has no `security-review` check.
- */
 export interface StatusItemRisk {
-  /** Shared merge-gate explanation for the classified head. */
   automaticApproval?: string;
   tier: RiskTier | null;
   head: string | null;
@@ -827,7 +688,6 @@ export interface StatusItemRisk {
   securityReview: { state: CheckState; detail: string | null; head: string | null } | null;
 }
 
-/** Bytes of each stream the check log endpoint returns unless the full log is asked for. */
 export const CHECK_LOG_TAIL_BYTES = 64 * 1024;
 
 export const ISSUES_API_PATH = "/api/issues";
@@ -997,17 +857,12 @@ export interface StatusFiledFrom {
   path?: string;
 }
 
-/**
- * One check's output, from `GET /api/issues/<id>/attempts/<n>/checks/<check id>/log`.
- * Each stream is its last `CHECK_LOG_TAIL_BYTES` unless the path carries `full=1`.
- */
 export interface IssueCheckLogResponse {
   findings?: string;
   detail?: string;
   generatedAt: string;
   stdout: string;
   stderr: string;
-  /** True when either stream was cut here. `fullPath` returns all of both. */
   truncated: boolean;
   fullPath: string | null;
 }
@@ -1026,7 +881,6 @@ export function issuePath(id: string): string {
   return `${ISSUES_API_PATH}/${encodeURIComponent(id)}`;
 }
 
-/** The log path of check `checkId` in Closeout attempt `attempt` of the issue `issueId`. */
 export function issueCheckLogPath(
   issueId: string,
   attempt: number,
@@ -1537,7 +1391,6 @@ export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "curren
   id: string;
   title: string;
   owner: string | null;
-  /** The owner's workspace member id. */
   ownerId?: string | null;
   project: { id: string; name: string } | null;
   pr: StatusPullRequest | null;
@@ -1708,29 +1561,22 @@ export interface StatusIntakeEntry {
 export const DEAD_DELIVERY_KINDS = ["outbox", "job"] as const;
 export type DeadDeliveryKind = (typeof DEAD_DELIVERY_KINDS)[number];
 
-/** An outbox row or job that used its attempts. `target` is what the retry action sends. */
 export interface StatusDeadDelivery {
   itemId: string;
   kind: DeadDeliveryKind;
-  /** `outbox:<id>` or `job:<id>`. */
   target: string;
-  /** `linear.elicitation` for an outbox row, the queue for a job. */
   name: string;
   attempts: number;
   lastError: string | null;
   at: string;
-  /** False for a job from an earlier state of the item; retrying it would revive obsolete work. */
   retryable?: boolean;
 }
 
-/** GitHub refuses pushes from the Paws App to `repository`; its pushes wait and retry. */
 export interface StatusPushOutage {
   repository: string;
   since: string;
-  /** GitHub's last refusal. */
   lastError: string;
   nextProbeAt: string;
-  /** The App installation's settings on GitHub, to check permissions and repository access. */
   installationUrl: string | null;
 }
 
@@ -1750,7 +1596,6 @@ export interface StatusLinearBudget {
 export const EVIDENCE_KINDS = ["video", "image"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
-/** One stored Closeout video or screenshot. The file is `GET /api/evidence/<id>`. */
 export interface StatusEvidence {
   id: string;
   itemId: string;
@@ -1773,7 +1618,6 @@ export class DashboardContractError extends Error {
   }
 }
 
-/** The records `statusIntegrity` cross-checks: an issue's sessions or a list of issues. */
 export interface IssueRecords {
   items: readonly StatusItem[];
   runs: readonly StatusRun[];
@@ -1785,7 +1629,6 @@ export interface IssueRecords {
 
 export function statusIntegrity(records: IssueRecords): string[] {
   const problems: string[] = [];
-  // An earlier attempt (a replaced Linear session) shares its issue's id with the current one.
   const items = ids(
     records.items.filter((item) => item.endedAt === undefined).map((item) => item.id),
     "item",
@@ -2848,7 +2691,6 @@ function readRuleApproval(input: unknown, path: string): StatusRuleApproval {
   };
 }
 
-/** An engine older than the Merge queue page sends no repository, reason or settings. */
 function readLiveCiWait(input: unknown, path: string): StatusCiWait {
   const body = object(input, path);
   return {
@@ -2910,7 +2752,6 @@ function readMergeSettings(input: unknown, path: string): StatusMergeSettings {
   const body = object(input, path);
   const order = string(body, "order", path);
   return {
-    // An engine that still keeps the retired `github-queue` order merges like `ci-green`.
     order: order === "github-queue" ? "ci-green" : oneOf(order, MERGE_ORDERS, `${path}.order`),
     mainMoved: oneOf(string(body, "mainMoved", path), MAIN_MOVED_CHOICES, `${path}.mainMoved`),
     rule: body.rule === undefined ? null : nullableText(body, "rule", path),

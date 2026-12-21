@@ -135,7 +135,6 @@ const routingSchema = z
     })),
   );
 
-// `fast` is retired: a file that still sets it loads, and the value is dropped here.
 const profile = repositoryAgentProfileSchema.transform(withoutFast);
 const agentsSchema = z.object({
   implementer: profile.optional(),

@@ -80,8 +80,6 @@ async function reserve() {
   await server.stop(true);
   return port;
 }
-// Keep the browser listener bound while identities initialize and runner startup begins.
-// Closing a port probe here lets another parallel test or the runner claim the port.
 const browserServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,

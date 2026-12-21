@@ -155,7 +155,6 @@ test("new findings exceed the ordinary budget across commits and sessions", asyn
 test("line drift, duplicate keys and nonconsecutive repeats exhaust cumulatively", async () => {
   const fx = fixture();
   try {
-    // Every line of src/a.ts is new in base..head, so no finding is pre-existing.
     mkdirSync(join(fx.repo, "src"));
     writeFileSync(join(fx.repo, "src/a.ts"), "line\n".repeat(100));
     fx.next();

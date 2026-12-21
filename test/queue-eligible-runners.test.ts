@@ -26,7 +26,6 @@ import { tempStore } from "./pglite";
 const DAY = 24 * 60 * 60 * 1000;
 const START = 1_000;
 
-/** A workspace where `other` owns one busy single-slot runner and `me` owns none. */
 async function workspace(db: Db) {
   await seed(db, (q) =>
     q.orm
@@ -54,7 +53,6 @@ async function workspace(db: Db) {
     });
   }
   await addRunner(db, "theirs", users.other!, START);
-  // An item with no delegator. It takes the only slot.
   await insertQueuedItem(db, { id: "busy", now: -1, sessionKey: "busy-session" });
   const item = await insertQueuedItem(db, { id: "mine", now: START, sessionKey: "session" });
   await seed(db, (q) =>
@@ -150,7 +148,6 @@ test("a delegator with no runner they may use is not queued behind busy slots an
       "PAS-1 waits for a runner you can use. Add one on the Runners page and sign in to its agent, or ask your project lead to share theirs. Paws starts PAS-1 on its own once a runner is ready.",
     ]);
 
-    // Well past the start timeout, with the other runner still online and busy.
     clock.advance(2 * DAY);
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }));
     await paws.reconcileExecution();
@@ -161,7 +158,6 @@ test("a delegator with no runner they may use is not queued behind busy slots an
     ).toHaveLength(1);
     expect((await bodies(db, "thought")).filter((body) => body.startsWith("Queued"))).toEqual([]);
 
-    // Once the delegator pairs a runner with a free slot, the scheduler starts the item.
     await addRunner(db, "own", users.me!, clock.now());
     await paws.reconcileExecution();
     expect(await startJobs(db, "mine")).toBe(1);
@@ -177,7 +173,6 @@ test("a delegator whose only runner is busy still gets the queue notice with the
   const paws = orchestrator(db, clock);
   try {
     const users = await workspace(db);
-    // The delegator's runner is the only active one, and the other item takes its slot.
     await seed(db, (q) =>
       q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, "theirs")),
     );

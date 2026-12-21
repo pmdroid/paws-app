@@ -65,7 +65,6 @@ test("awaiting and completed jobs are excluded from stall attribution", async ()
     () => clock.mono(),
   );
 
-  // Sampling consumes only measured blocking spans, regardless of other active contexts.
   sample();
   resolve();
   await pending;

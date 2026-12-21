@@ -16,13 +16,11 @@ import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 
-/** Packages install detached: one exe.dev exec ends after 30 s, and apt can take longer. */
 const PACKAGES = "/tmp/paws-iv-packages";
 const packagesStart = (apt: string) =>
   `rm -f ${PACKAGES}.exit; setsid nohup sh -c '${apt}; echo $? > ${PACKAGES}.tmp && mv ${PACKAGES}.tmp ${PACKAGES}.exit' > ${PACKAGES}.log 2>&1 < /dev/null &`;
 const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PACKAGES}.exit)"; tail -c 300 ${PACKAGES}.log; else echo running; fi`;
 
-// The driver receives the plugin adapter at composition.
 export type IssueExeDevVmAdapter = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
   create(

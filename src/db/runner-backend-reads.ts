@@ -244,10 +244,9 @@ export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: n
   return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;
 }
 
-/**
- * Lost work whose sealed candidate Paws publishes itself stays open, marked lost, with its turn
- * wait, so the recorded result settles the turn and a restarted Paws can re-attach to it. True
- * while that recovery stands; the recovery ends the work when it refuses or skips the push.
+/* Why: Lost work whose sealed candidate Paws publishes itself stays open, marked lost, with its
+ * turn wait, so the recorded result settles the turn and a restarted Paws can re-attach to it.
+ * True while that recovery stands; the recovery ends the work when it refuses or skips the push.
  */
 export function* awaitLostPublicationSteps(
   q: Q,
@@ -398,7 +397,6 @@ export function* reopenPublishedRunnerWorkSteps(
   return reopened.length === 1;
 }
 
-/** Ends lost work and its turn wait unless Paws is publishing its sealed candidate instead. */
 export function* endLostRunnerWorkSteps(
   q: Q,
   runId: string,

@@ -36,7 +36,6 @@ export function assertCommand(command: unknown): string {
 const RUNNER_IMAGE =
   /^ghcr\.io\/pmdroid\/paws-runner-vm:(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$/;
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
-/** As `[member_vm] pool` takes it: nothing a shell or exe.dev's parser would split on. */
 const POOL = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/;
 
 export function isExeDevPoolName(name: unknown): name is string {
@@ -52,7 +51,6 @@ export function assertPoolName(operation: ProvisioningOperation, name: unknown):
   );
 }
 
-/** `pool adopt --vm=<vm> --pool=<pool>`. */
 export function adoptVmCommand(name: string, pool: string): string {
   return `pool adopt --vm=${assertVmName("adoptVm", name)} --pool=${assertPoolName("adoptVm", pool)}`;
 }

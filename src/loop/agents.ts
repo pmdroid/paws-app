@@ -44,7 +44,6 @@ export type AgentLaunch = (input: {
   command?: string;
   args?: string[];
   env?: NodeJS.ProcessEnv;
-  // How long the command gets to exit after SIGTERM before SIGKILL.
   cancelGraceMs?: number;
 };
 
@@ -119,7 +118,6 @@ export const POST_UPDATE_PROMPT =
 export const REPLY_PROMPT =
   "When a person in Linear asks you something or sends a follow-up, answer them with reply; it posts in the conversation where they wrote. Use post_update only for progress.";
 
-/** The run prompt's line for paths the checkout left out, so the agent neither seeks nor recreates them. */
 export function hiddenPathsPrompt(paths: readonly string[]): string {
   return `Not checked out in this run: ${paths.join(", ")}.\nAsk in the session if the task needs one of them.`;
 }
@@ -129,9 +127,7 @@ export function implementPrompt(input: {
   title: string;
   handoff?: string;
   brief?: string;
-  /** Paths this run's checkout leaves out. */
   hiddenPaths?: readonly string[];
-  /** The earlier attempt's branch this run continues. */
   continuesBranch?: string;
   closeoutFocus?: CloseoutFocus;
   conflictRun?: readonly string[];
@@ -279,8 +275,6 @@ export function createAcpCodexReviewer(deps: AcpAgentDeps): CodexReviewer {
           findings: parsed.findings,
           ...(first.tokens === undefined ? {} : { tokens: first.tokens }),
         };
-      // One follow-up in the same reviewer session. A runner that cannot load the
-      // session replays the review prompt and the earlier reply instead.
       const followUp = findingsFollowUp(parsed.reason);
       const second = await turn(followUp, {
         sessionId: first.sessionId,
@@ -337,7 +331,6 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
         pawsRoot: deps.pawsRoot,
         checkpoint: false,
         readOnly: true,
-        // The diff base goes in the runner's bundle next to the head.
         mainSha: request.base,
         reviewCommand: {
           base: request.base,

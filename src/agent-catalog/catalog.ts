@@ -23,10 +23,8 @@ import {
 import type { NpmRegistry } from "./registry";
 import versionPolicy from "./version-policy.json";
 
-/** An agent's npm package and the package that carries its native builds (its own name if it does). */
 export type AgentPackage = { package: string; native: string };
 
-/** The agents the runner installer installs; the same packages as `deploy/linux/release.py`. */
 export const AGENT_PACKAGES: Readonly<Record<string, AgentPackage>> = {
   claude: {
     package: "@agentclientprotocol/claude-agent-acp",
@@ -37,9 +35,7 @@ export const AGENT_PACKAGES: Readonly<Record<string, AgentPackage>> = {
   opencode: { package: "@opencode/cli", native: "@opencode/cli" },
 };
 
-/** A version is offered only once it has been on npm this long. */
 export const AGENT_VERSION_MIN_AGE_MS = versionPolicy.minimumAgeMs;
-/** The registry is read once a day. */
 export const AGENT_CATALOG_REFRESH_MS = 24 * 60 * 60 * 1000;
 
 const PLATFORM_SUFFIX =
@@ -59,9 +55,7 @@ type Versions = Record<string, NpmVersionMetadata>;
 const ELIGIBLE: Verdict = { status: "eligible", reason: null };
 
 export type AgentCatalog = {
-  /** Read the registry and re-evaluate every agent version. */
   refresh(signal?: AbortSignal): Promise<void>;
-  /** Refresh when the last one is at least a day old. */
   refreshIfDue(signal?: AbortSignal): Promise<boolean>;
 };
 
@@ -77,12 +71,7 @@ export function createAgentCatalog(options: {
   const now = options.now ?? Date.now;
   const onError = options.onError ?? ((error) => console.error(`agent catalog: ${message(error)}`));
   let running: Promise<void> | null = null;
-  /**
-   * Packages whose read failed in the current refresh, with when npm last confirmed their stored
-   * document. Their versions are aged as of that time, so none crosses 48 hours on cached data.
-   */
   let staleReads = new Map<string, number>();
-  /** Set when the version being evaluated consulted a stale package. */
   let usedStale = false;
 
   async function run(signal?: AbortSignal): Promise<void> {
@@ -110,8 +99,10 @@ export function createAgentCatalog(options: {
         onError(error);
       }
     }
-    // Only a refresh in which every agent was evaluated on fresh npm reads counts as the day's
-    // refresh. A failed read, an error or a crash part way leaves it due at the next hourly check.
+    /* Invariant: Only a refresh in which every agent was evaluated on fresh npm reads counts as
+     * the day's refresh. A failed read, an error or a crash part way leaves it due at the next
+     * hourly check.
+     */
     if (complete && staleReads.size === 0) await markAgentCatalogRefreshed(store, at);
   }
 
@@ -141,7 +132,6 @@ export function createAgentCatalog(options: {
     }
   }
 
-  /** The checks every package version passes: on npm, unchanged integrity, not deprecated, 48 hours old. */
   async function check(
     name: string,
     version: string,
@@ -184,7 +174,6 @@ export function createAgentCatalog(options: {
     return ELIGIBLE;
   }
 
-  /** The native build package at `version` and each platform package it pins at the same version. */
   async function checkNative(
     name: string,
     version: string,
@@ -222,9 +211,11 @@ export function createAgentCatalog(options: {
       const native = await resolveNative(spec, version, metadata, load, at);
       let verdict = worst([own, native.verdict]);
       let nativeVersion = native.version;
-      // Cached metadata can only make a version stricter. Otherwise the last verdict and native
-      // selection stand until npm answers, so nothing passes a check on a document npm may have
-      // changed: a pulled or deprecated version, or a native build never validated as a whole.
+      /* Invariant: Cached metadata can only make a version stricter. Otherwise the last verdict
+       * and native selection stand until npm answers, so nothing passes a check on a document npm
+       * may have changed: a pulled or deprecated version, or a native build never validated as a
+       * whole.
+       */
       if (usedStale)
         ({ verdict, nativeVersion } = await keepUnlessStricter(
           agent,
@@ -249,7 +240,7 @@ export function createAgentCatalog(options: {
         checkedAt: at,
       });
     }
-    // A version npm no longer lists keeps its row, but is never offered again.
+    // Invariant: A version npm no longer lists keeps its row, but is never offered again.
     for (const previous of await listAgentVersions(store, agent))
       if (!(previous.version in versions)) {
         const refused = previous.status === "refused";
@@ -263,10 +254,6 @@ export function createAgentCatalog(options: {
     return rows;
   }
 
-  /**
-   * The previous verdict and native selection, unless the new verdict is stricter. With no
-   * previous row, the version waits for a fresh read.
-   */
   async function keepUnlessStricter(
     agent: string,
     spec: AgentPackage,
@@ -287,8 +274,6 @@ export function createAgentCatalog(options: {
         ]),
         nativeVersion: null,
       };
-    // The kept selection is checked again against what npm reports now: a native version that
-    // was refused, pulled or deprecated since does not stay on offer.
     const verdicts: Verdict[] = [
       { status: previous.status, reason: previous.reason },
       current.own,
@@ -310,7 +295,6 @@ export function createAgentCatalog(options: {
       );
     }
     const verdict = worst(verdicts);
-    // A stricter new verdict carries its own selection; otherwise the validated one stands.
     return {
       verdict,
       nativeVersion:
@@ -340,7 +324,6 @@ export function createAgentCatalog(options: {
       };
     if (EXACT.test(range))
       return { version: range, verdict: await checkNative(spec.native, range, load, at) };
-    // A range: the installer takes the newest native version that is itself eligible.
     const candidates = Object.keys((await load(spec.native)) ?? {})
       .filter((candidate) => STABLE.test(candidate) && satisfies(candidate, range))
       .sort((a, b) => Bun.semver.order(b, a));
@@ -352,7 +335,6 @@ export function createAgentCatalog(options: {
         best = { version: candidate, verdict };
     }
     if (best && best.verdict.status === "refused")
-      // A refused candidate is skipped by the installer; it does not refuse this agent version.
       best = { version: null, verdict: { status: "ineligible", reason: best.verdict.reason } };
     return (
       best ?? {
@@ -384,12 +366,6 @@ export function createAgentCatalog(options: {
   };
 }
 
-/**
- * The native build package at `nativeVersion` and every platform package it pins, each with the
- * integrity Paws first saw on npm: the bytes the catalog checked. The runner refuses a lockfile
- * that resolves any of these packages with other bytes. Throws when one changed integrity or was
- * never seen, since the catalog would not offer that version.
- */
 export function* agentCatalogPackagesSteps(
   q: Q,
   agent: string,
@@ -417,7 +393,6 @@ export function* agentCatalogPackagesSteps(
   return packages;
 }
 
-/** `npm:<name>@<version>` aliases name another package; a bare pin names the alias itself. */
 function platformPin(alias: string, pin: string): { name: string; version: string } {
   if (!pin.startsWith("npm:")) return { name: alias, version: pin };
   const target = pin.slice(4);
@@ -427,15 +402,15 @@ function platformPin(alias: string, pin: string): { name: string; version: strin
     : { name: target.slice(0, at), version: target.slice(at + 1) };
 }
 
-/** `1.2.3` matches `1.2.3`, and a platform build such as `1.2.3-linux-x64` of the same package. */
 function platformBuild(
   pinned: { name: string; version: string },
   carrier: string,
   version: string,
 ): boolean {
   if (pinned.version === version) return true;
-  // Only an npm alias back to the carrier itself may carry a platform suffix, and only an
-  // os-arch suffix: a beta or release candidate of the same version is not a platform build.
+  /* Invariant: Only an npm alias back to the carrier itself may carry a platform suffix, and only
+   * an os-arch suffix: a beta or release candidate of the same version is not a platform build.
+   */
   return (
     pinned.name === carrier &&
     pinned.version.startsWith(`${version}-`) &&

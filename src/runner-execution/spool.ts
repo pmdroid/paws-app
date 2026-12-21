@@ -26,7 +26,6 @@ export interface RunnerSpool {
   root: string;
   runnerUid: number;
   agentGid: number;
-  /** The group whose write access a fresh snapshot source may carry. Defaults to the process's. */
   runnerGid?: number;
 }
 
@@ -116,7 +115,6 @@ function bundleHash(file: number): string {
   }
 }
 
-/** The largest gzipped agent session bundle a job carries, as Paws caps a snapshot. */
 const SESSION_BUNDLE_MAX_BYTES = 1_073_741_824;
 const SESSION_BUNDLE_FILE = "session.ndjson.gz";
 const REPOSITORY_BLOBS_FILE = "repository-blobs.pack";
@@ -148,10 +146,6 @@ function openBundleSource(path: string, spool: RunnerSpool, limit = 536_870_912)
   return source;
 }
 
-/**
- * Whether a fresh snapshot source's mode is safe to copy. The packaged runner runs with
- * `UMask=0007`, so what it extracts is group-writable; only its own group may hold that write.
- */
 function freshSourceModeSafe(info: Stats, runnerGid: number): boolean {
   return (info.mode & 0o7002) === 0 && ((info.mode & 0o020) === 0 || info.gid === runnerGid);
 }
@@ -590,10 +584,6 @@ export function publishRunnerHelperRepository(
   }
 }
 
-/**
- * The session snapshot bundle Paws sent for a moved run, or undefined when the runner could not
- * download it. The worker checks its sha256 against the signed command before unpacking.
- */
 export function runnerSessionBundlePath(
   spool: RunnerSpool,
   executionId: string,
@@ -639,7 +629,6 @@ export function publishRunnerJob(
     repositorySnapshot?: string;
     inputFiles?: readonly Uint8Array[];
     promptContext?: Uint8Array;
-    /** A downloaded session snapshot for a run command that carries `restoreSession`. */
     sessionBundle?: string;
     retroInputs?: { digest: Uint8Array; prompt: Uint8Array };
   } = {},

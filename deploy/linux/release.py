@@ -22,11 +22,9 @@ MISE_SHA256 = {
     "linux-arm64": "86ef275d541c5243cd20b1c0fcd16810e5f3601113d8db09278d0608617a3833",
 }
 MISE_LIMIT = 268_435_456
-# The GitHub CLI the agent uses with its read-only token (GH_CONFIG_DIR). The release carries only
-# its bin/gh, at agent-bin/gh; the installer points /opt/paws-runner/agent-bin at that folder.
 GH_VERSION = "2.103.3"
 GH_PLATFORM = {"linux-x64": "linux_amd64", "linux-arm64": "linux_arm64"}
-# sha256 of gh_<version>_<platform>.tar.gz, from the release's gh_<version>_checksums.txt.
+# Security: Check gh against the upstream release checksums before changing the pin.
 GH_SHA256 = {
     "linux_amd64": "4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d",
     "linux_arm64": "ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63",
@@ -41,24 +39,17 @@ RULECHECK_SHA256 = {
 }
 RULECHECK_LIMIT = 67_108_864
 RULECHECK_BINARIES = ("rulecheck", "rulecheck-evaluator")
-# contrib/dockerd-rootless.sh from moby tag docker-v29.1.3 (git blob a5d13d02e3686c07e4dff208d44dacaf45d35c7d),
-# vendored as deploy/linux/dockerd-rootless.sh. The package ships it; nothing fetches it at install time.
+# Security: Verify the vendored Moby v29.1.3 script against Git blob a5d13d02e3686c07e4dff208d44dacaf45d35c7d.
 DOCKERD_ROOTLESS_SHA256 = "8eb00d61b5e78ffc0dcd628f056389b5859cc61d6fe3ce17b4a3a4b08143c8a5"
 ARCHITECTURE = {"x86_64": ("x64", "x86_64"), "aarch64": ("arm64", "aarch64")}.get(platform.machine(), ("unsupported", "unsupported"))
-# The coding agents are not in the release. The installer installs each one from npm into
-# /opt/paws-runner/agents/<agent>/<version> from the pinned lockfile in agents.json.
 AGENT_PACKAGES = {
     "claude": "@agentclientprotocol/claude-agent-acp",
     "codex": "@agentclientprotocol/codex-acp",
     "grok": "@xai-official/grok",
     "opencode": "@opencode/cli",
 }
-# The agents and the packages that carry their native builds (and every platform variant of those).
 AGENT_ONLY = frozenset({*AGENT_PACKAGES.values(), "@anthropic-ai/claude-agent-sdk", "@openai/codex"})
 CODEX_VENDOR = f"node_modules/@openai/codex-linux-{ARCHITECTURE[0]}/vendor/{ARCHITECTURE[1]}-unknown-linux-musl"
-# Launchers in /opt/paws-runner/bin: launcher name -> (agent, file inside the agent's version folder,
-# whether it is a node script run on the bundled Bun). The installer checks each kind before a version
-# is put in place, so a launcher never guesses.
 PROVIDER_EXECUTABLES = {
     "claude-agent-acp": ("claude", "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js", True),
     "claude": ("claude", f"node_modules/@anthropic-ai/claude-agent-sdk-linux-{ARCHITECTURE[0]}/claude", False),
@@ -67,23 +58,19 @@ PROVIDER_EXECUTABLES = {
     "grok": ("grok", "node_modules/@xai-official/grok/bin/grok", True),
     "opencode": ("opencode", f"node_modules/@opencode/cli-linux-{ARCHITECTURE[0]}{'-baseline' if ARCHITECTURE[0] == 'x64' else ''}/bin/opencode", False),
 }
-# The package that carries each agent's native builds; the Paws catalog names the version it expects.
 AGENT_NATIVE_PACKAGE = {
     "claude": "@anthropic-ai/claude-agent-sdk",
     "codex": "@openai/codex",
     "grok": "@xai-official/grok",
     "opencode": "@opencode/cli",
 }
-# Native files each agent needs, which must be executable after install.
 AGENT_NATIVE = {
     "claude": (f"node_modules/@anthropic-ai/claude-agent-sdk-linux-{ARCHITECTURE[0]}/claude",),
     "codex": (CODEX_VENDOR + "/bin/codex",),
     "grok": (),
     "opencode": (),
 }
-# Removed from the staged install before it is put in place. Codex's voice host is for the
-# interactive voice mode, which agent sessions never start. codex-code-mode-host stays: the Codex
-# binary checks its package layout and starts it when features.code_mode_host is on.
+# Why: Codex checks for codex-code-mode-host at startup even when voice mode is disabled.
 AGENT_DROPPED = {
     "claude": (),
     "codex": (CODEX_VENDOR + "/codex-resources/voice",),
@@ -126,8 +113,7 @@ REQUIRED = {
     "app/src/process/process-anchor.ts",
 } | {f"deploy/linux/{name}" for name in ASSETS}
 BINARIES = ("bin/bun", "bin/mise", "bin/paws-runner", "agent-bin/gh", "bin/rulecheck", "bin/rulecheck-evaluator")
-# bin/paws-runner runs the runner entry on the bundled Bun, so the release carries Bun once.
-# Bun would otherwise read .env and bunfig.toml (which can preload code) from the working directory.
+# Why: Bun would otherwise read .env and bunfig.toml (which can preload code) from the working directory.
 RUNNER_LAUNCHER = b"#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/current/src/runner-cli/main.ts \"$@\"\n"
 COMMAND_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C"}
 
@@ -440,7 +426,6 @@ def check_agent_entry(agent, entry):
         raise ValueError(f"The {agent} lockfile and package list differ")
     for path, locked in lockfile["packages"].items():
         item = packages[path]
-        # [name@version, registry tarball ("" = the default registry), metadata, integrity]
         if not isinstance(locked, list) or len(locked) != 4 or locked[0] != f"{item['name']}@{item['version']}" or locked[1] != "" or not isinstance(locked[2], dict) or locked[3] != item["integrity"]:
             raise ValueError(f"The {agent} lockfile entry {path} does not match its pinned version and integrity")
     if packages.get(entry["package"], {}).get("version") != entry["version"]:
@@ -526,7 +511,7 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
     lockfile.pop("overrides", None)
     packages = []
     for path, locked in sorted(lockfile["packages"].items()):
-        # The installer always names the registry itself; a lockfile entry never points at a tarball URL.
+        # Why: The installer always names the registry itself; a lockfile entry never points at a tarball URL.
         if registry and isinstance(locked, list) and len(locked) > 1 and isinstance(locked[1], str) and locked[1].startswith(registry):
             locked[1] = ""
         name, _, exact = locked[0].rpartition("@")

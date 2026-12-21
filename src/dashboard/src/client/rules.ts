@@ -12,11 +12,6 @@ import { durationLabel, esc } from "./format";
 import { bypassReason, LINK_ASK_ANSWERERS, linkAskMessage, linkAskPending } from "./link-ask";
 import { parseRulecheckResult, type RulecheckSummary } from "./rulecheck-result";
 
-/**
- * The repository rules of the shown Closeout attempt, apart from its checks: each rule's probe
- * hash, exit code, duration and result, the probe output when its row is open, the decision on a
- * failed rule, and the rules whose paths matched none of the change.
- */
 export function renderRuleResults(
   verdict: StatusVerdict,
   view: CloseoutView,
@@ -37,7 +32,6 @@ export function renderRuleResults(
   return `<section class="closeout-section rules-section" aria-labelledby="rules-${esc(verdict.itemId)}"><div class="between"><h2 id="rules-${esc(verdict.itemId)}">Repository rules</h2>${count}</div><p class="muted">Probes from the Closeout policy on the base branch, run outside the candidate checkout.</p>${rows ? `<div class="check-list">${rows}</div>` : ""}${notMatched}</section>`;
 }
 
-/** The result a rule row shows: the decision on a failed rule wins over its state. */
 export function ruleResult(rule: StatusCheck): { label: string; tone: string } {
   if (rule.approval?.state === "waiting") return { label: "Waiting for approval", tone: "warn" };
   if (rule.approval?.state === "approved") return { label: "Approved", tone: "passed" };
@@ -94,7 +88,6 @@ function ruleRow(
   return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule)}${body}</div>`;
 }
 
-/** Approve and Send back for a rule waiting on a person, or who decided it, why and for which commit. */
 function decision(rule: StatusCheck): string {
   const approval = rule.approval;
   if (!approval) return "";

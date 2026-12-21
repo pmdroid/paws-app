@@ -23,16 +23,11 @@ import {
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import type { RunnerWork } from "../runner-work";
 
-/** Past the runner's limit: polling and delivery of its checkpoint. */
 const DELIVERY_GRACE_MS = 30_000;
 
-/** Item states in which a stop ended the work, so the saved commit is worth a line in Linear. */
+// Why: Item states in which a stop ended the work, so the saved commit is worth a line in Linear.
 const STOPPED = new Set(["failed", "paused", "awaiting_input", "cancelled", "manual"]);
 
-/**
- * A runner's published WIP commit becomes the item's checkpoint, so the next turn starts from it.
- * A stop that saved one says so once in the item's session.
- */
 export async function recordRunnerCheckpoint(
   store: Db,
   input: {
@@ -61,7 +56,6 @@ export async function recordRunnerCheckpoint(
     });
     if (event.reason !== "stop" || !STOPPED.has(item.state)) return;
     const sessionId = item.sessionKey ?? item.id;
-    // After the pull request response, only the final line goes to the session.
     const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
     if (yield* pullRequestReadyQueuedSteps(q, sessionId, generation)) return;
     yield* enqueueOutboxOnceSteps(q, {
@@ -79,11 +73,6 @@ export async function recordRunnerCheckpoint(
   });
 }
 
-/**
- * Asks the runner of a running run to publish its worktree as a WIP commit before Paws stops it,
- * and waits for the commit to arrive. Returns the commit, or null when there was nothing new,
- * the runner cannot checkpoint, or it did not answer in time. The stop goes ahead either way.
- */
 export function createRemoteCheckpoint(options: {
   store: Db;
   work: RunnerWork;
@@ -93,7 +82,6 @@ export function createRemoteCheckpoint(options: {
   const { store: defaultStore, work } = options;
   const now = options.now ?? Date.now;
   const pending = new Map<string, Promise<string | null>>();
-  /** Sends the checkpoint command, or returns null when the run cannot answer one. */
   function ask(runId: string, store: Db) {
     return store.transaction(function* (q) {
       const row = yield* openRunnerWorkCommandSteps(q, runId);
@@ -105,9 +93,7 @@ export function createRemoteCheckpoint(options: {
         ).toString("utf8"),
       ) as RunnerCommand;
       if (command.type !== "run" || command.checkpoint === false) return null;
-      // A handover publishes its own WIP commit; a stop of the same run keeps that checkpoint.
       if (yield* runnerHandoverSentSteps(q, runId, row.generation)) return null;
-      // A runner that is gone never answers; the stop does not wait for it.
       if ((row.lastSeen ?? 0) <= now() - RUNNER_ONLINE_MS) return null;
       const at = now();
       yield* work.enqueueSteps(q, {
@@ -160,14 +146,12 @@ export function createRemoteCheckpoint(options: {
         if (event.reason === "stop")
           return event.sha && event.dropped === undefined ? event.sha : null;
       }
-      // The turn ended first: its own result carries the work.
       if ((await store.run((q) => runnerResultPayloadSteps(q, runId, command.generation))) !== null)
         return null;
       await delay(options.pollIntervalMs ?? 250);
     }
     return null;
   }
-  /** Null as soon as nothing was asked of the runner; the stop need not wait then. */
   return function checkpointBeforeStop(
     runId: string,
     owned = defaultStore,

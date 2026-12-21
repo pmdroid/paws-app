@@ -57,18 +57,15 @@ describe("lifecycle lines", () => {
     const db = await database();
     const fix = "Fixing Closeout findings for PAS-619 (1 of 3).";
     const first = await thought(db, "fix:1", fix);
-    // The resumed fix path and the keepalive say the same line again.
     expect(await thought(db, "fix:2", fix)).toBe(first);
     expect(await thought(db, "keep:1", fix, true)).toBe(first);
     await markSent(db, first);
     expect(await thought(db, "fix:3", fix)).toBe(first);
-    // A repeated idempotency key still returns its own row.
     expect(await thought(db, "fix:1", fix)).toBe(first);
     expect(await bodies(db)).toEqual([fix]);
 
     await thought(db, "runtime:1", "Starting on agentbox in pmdroid/paws-app, bun 1.4.2.");
     await thought(db, "runtime:2", "Starting on agentbox in pmdroid/paws-app, bun 1.4.2.");
-    // A different line in between makes the earlier line news again.
     await thought(db, "fix:4", fix);
     expect(await bodies(db)).toEqual([
       fix,

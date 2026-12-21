@@ -26,16 +26,6 @@ import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
-/**
- * A fake mise. It logs each call with its environment, installs into
- * `$MISE_DATA_DIR/installs/<tool>/<version>` once with a `bin/<tool>` that prints where it
- * lives, and reuses an existing install. `where` prints that install dir, and `bin-paths`
- * prints its `bin`, or the lines of `bin-paths-<tool>` with `@TARGET@` replaced. An install
- * creates those listed folders, except one named `nowhere`.
- * Every invocation goes to `calls.log`. `fail` names a tool whose install fails, `sleep` delays
- * each install, `hang` names one invocation (`bin-paths node@22`) that never returns,
- * `no-bin-paths` makes it a mise without `bin-paths`, and `bin-paths-fail` makes `bin-paths` fail.
- */
 const FAKE_MISE = `#!/bin/sh
 here=$(dirname "$0")
 log="$here/mise.log"
@@ -95,7 +85,6 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-/** Every mise invocation so far, as `<subcommand> <tool@version>`. */
 const calls = () =>
   existsSync(join(dirname(mise), "calls.log"))
     ? readFileSync(join(dirname(mise), "calls.log"), "utf8")
@@ -228,7 +217,6 @@ test("the runner installs a task's runtimes before the agent starts, then reuses
   expect(second.result.run.stopReason).toBe("end_turn");
   expect(readFileSync(join(second.worktree, "seen.txt"), "utf8")).toBe("yes");
   expect(second.report).toEqual(first.report);
-  // `22` and `3.12` are prefixes that may now resolve to a newer release, so mise checks again.
   expect(calls()).toEqual([...cold, ...cold]);
   expect(log().filter((line) => line.startsWith("start "))).toEqual([
     expect.stringMatching(/^start node@22 /),
@@ -249,7 +237,6 @@ test("a failed install fails the task with one line naming the runtime", async (
     "Paws could not install the runtime python@3.99: mise exited with code 1: mise ERROR no version of python matches 3.99",
   );
   expect(failed.result.run.errorMessage).not.toContain("\n");
-  // The runner reports what it has, and the failed install with the same line.
   expect(failed.report).toEqual([
     { tool: "node", version: "22", status: "installed" },
     {
@@ -295,19 +282,12 @@ test("concurrent tasks on one runner wait on the data dir lock", async () => {
   const bin = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22.11.0", "bin");
   for (const result of results) expect(result).toMatchObject({ ok: true, binPaths: [bin] });
   expect(log().filter((line) => line.startsWith("start "))).toHaveLength(1);
-  // The second task waited for the lock, then took the first task's verified folders.
   expect(calls()).toEqual(["install node@22.11.0", "bin-paths node@22.11.0"]);
   expect(notices.flat()).toEqual([
     "Waiting for another task on this runner to finish installing runtimes.",
   ]);
 });
 
-/**
- * Run a task whose agent records `PATH`, the `node` it finds and the `bun` it resolves, then
- * runs a Closeout check that records the same. A fake system node sits on both the agent's and
- * the worker's `PATH`. `base` replaces the agent's `PATH` after that node, and `workerExtra`
- * goes in front of the worker's own `PATH`.
- */
 async function runPathTask(
   name: string,
   runtimes: Array<{ tool: string; version: string }>,
@@ -414,7 +394,6 @@ async function runPathTask(
   );
   const agentPath = `${system}:${paths.base ?? `${dirname(process.execPath)}:/usr/bin:/bin`}`;
   const workerPath = process.env.PATH;
-  // A runner host already has the agent tools folder on PATH; the expectations add it themselves.
   const inherited = (workerPath ?? "")
     .split(":")
     .filter((entry) => entry.replace(/\/+$/, "") !== AGENT_BIN_DIR)
@@ -485,7 +464,6 @@ test("the agent and a Closeout check find the task's node before the system one"
 }, 30_000);
 
 test("with no runtimes, the agent's and a Closeout check's PATH gain only the agent tools folder", async () => {
-  // This run has no GitHub read token: the folder is there anyway, and its gh is not signed in.
   const run = await runPathTask("none", []);
   expect(run.result.run.stopReason).toBe("end_turn");
   expect(run.closeouts).toEqual(["which-node passed."]);
@@ -513,7 +491,7 @@ test("the agent's and a Closeout check's PATH never have the runner's bin folder
 }, 30_000);
 
 test("bun resolves for the agent and a Closeout check only when the job's runtimes include it", async () => {
-  // No Bun on this PATH but the runner's own, which tasks must not see.
+  // Invariant: No Bun on this PATH but the runner's own, which tasks must not see.
   const base = `${RUNNER_BIN_DIR}:/usr/bin:/bin`;
   const without = await runPathTask("no-bun", [{ tool: "node", version: "22" }], {
     base,
@@ -530,8 +508,6 @@ test("bun resolves for the agent and a Closeout check only when the job's runtim
   expect(withBun.bun).toEqual({ agent: join(runtime, "bun"), closeout: join(runtime, "bun") });
 }, 60_000);
 
-// Question answers and start_work both launch work commands with resumeSessionId.
-// Change the worker environment between turns to catch accidental runtime inheritance.
 for (const reason of ["question answer", "start_work"]) {
   test(`Closeout PATH matches a fresh turn after ${reason} resumes the session`, async () => {
     const runtimes = [{ tool: "bun", version: "1.4.2" }];
@@ -600,7 +576,6 @@ test("a later install finds the runtimes installed before it on PATH, cached or 
   const paths = readFileSync(join(dirname(mise), "path.log"), "utf8")
     .trim()
     .split("\n");
-  // node@22.11.0 comes from the first run's cache, and npm:prettier still finds it.
   expect(paths).toEqual([
     "node@22.11.0 /opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin",
     `npm:prettier@3 ${node}:/opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin`,
@@ -702,7 +677,6 @@ test("a mise without bin-paths falls back to the bin folder under mise where", a
 
 test("a mise without bin-paths fails when the bin folder under mise where is missing", async () => {
   writeFileSync(join(dirname(mise), "no-bin-paths"), "");
-  // A github: tool unpacks its binary at the top of the install, with no bin folder.
   const install = join(runnerMiseDirectories(home).dataDir, "installs", "github-acme-tool", "1.0");
   mkdirSync(install, { recursive: true });
   const result = await installRuntimes({
@@ -733,7 +707,6 @@ test("a failing mise bin-paths fails the install instead of guessing a folder", 
 });
 
 test("a mise bin-paths past the cap fails with the runtime and stage, not a fallback", async () => {
-  // The repository's own three pins; only the last lookup hangs.
   writeFileSync(join(dirname(mise), "hang"), "bin-paths github:pmdroid/rulecheck@rust-v0.2.2");
   const result = await installRuntimes({
     runtimes: [
@@ -780,7 +753,6 @@ test("warm runs of the same three pins run no mise, and a changed pin goes throu
   binPathsFor("github-pmdroid-rulecheck", "@TARGET@\n");
   const first = await installRuntimes({ runtimes: pins, home, mise });
   expect(first.ok).toBe(true);
-  // Before this change each pin took install, where and bin-paths: nine on every run.
   expect(calls()).toHaveLength(6);
   expect(calls().filter((call) => call.startsWith("where "))).toEqual([]);
   const warm = await installRuntimes({ runtimes: pins, home, mise });

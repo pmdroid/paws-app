@@ -3,11 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { exportRows } from "./export";
 
-/**
- * The paws checkout runs `bun test` from a package named `paws`. This seeded
- * failure is the demo's fix loop, so it stays skipped there. Closeout and
- * `bun test` inside paws-demo use this package, and the test runs.
- */
 function embeddedInPawsCheckout(): boolean {
   try {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {

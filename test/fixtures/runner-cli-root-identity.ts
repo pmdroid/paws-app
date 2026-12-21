@@ -1,7 +1,3 @@
-/**
- * Preloaded before `src/runner-cli/main.ts` so `runner enroll` can start without root or the
- * runner accounts. Only the identity lookups are replaced; the files are read for real.
- */
 import { mock } from "bun:test";
 import * as childProcess from "node:child_process";
 

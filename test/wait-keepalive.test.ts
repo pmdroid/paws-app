@@ -105,7 +105,6 @@ test("a blocked item gets one thought, then an ephemeral at each 25-minute mark 
       expect.objectContaining({ body: "Waiting for PAS-618 before starting.", ephemeral: false }),
     ]);
 
-    // Ticks inside the first 25 minutes add nothing.
     await tick(1);
     await tick(24);
     expect(await activities(db, session)).toHaveLength(1);
@@ -120,13 +119,11 @@ test("a blocked item gets one thought, then an ephemeral at each 25-minute mark 
       }),
     ]);
 
-    // Delivery is down: the next mark replaces the pending one instead of queueing a second.
     await tick(50);
     const ephemerals = (await activities(db, session)).filter((row) => row.ephemeral);
     expect(ephemerals.map((row) => row.status)).toEqual(["dropped", "pending"]);
     expect(ephemerals[1]!.key).toEndWith(":keep:2");
 
-    // A restart of Paws replays the same mark under the same key.
     await tick(55);
     expect((await activities(db, session)).filter((row) => row.ephemeral)).toHaveLength(2);
 

@@ -11,7 +11,6 @@ import { LinearForeignInstallationError } from "./access";
 import { LinearEntityNotFoundError } from "./graphql";
 import type { InboxStore, QueuedLinearEvent } from "./inbox";
 
-/** Intakes that run at once. The rest wait in `inbox_event`, oldest first. */
 export const INTAKE_CONCURRENCY = 6;
 
 export const INTAKE_DEADLINE_MS = 45_000;
@@ -38,33 +37,23 @@ export function wakeIntakeOnInsert(
 
 export const INTAKE_RETRY_MS = LINEAR_INTAKE_RETRY_MS;
 
-/** Wait before retrying an event that has failed `attempts` times. */
 export function intakeRetryMs(attempts: number): number {
   const index = Math.min(Math.max(attempts, 1), INTAKE_RETRY_MS.length) - 1;
   return INTAKE_RETRY_MS[index]!;
 }
 
-/** `created` and `prompted` events go through the intake queue. Stops stay immediate. */
 export function isQueuedIntake(event: AcceptedLinearEvent): boolean {
   return (event.action === "created" || event.action === "prompted") && event.signal !== "stop";
 }
 
 export type IntakeQueue = {
   accepts(event: AcceptedLinearEvent): boolean;
-  /** A newly recorded event: post the first activity now, then let the worker take it. */
   arrive(event: AcceptedLinearEvent): void;
   wake(): void;
-  /** Resolves when no arrival or intake is running. */
   idle(): Promise<void>;
   stop(): Promise<void>;
 };
 
-/**
- * One worker over the durable inbox. Runs up to `concurrency` intakes at once, oldest first,
- * and keeps each session's events in order. A failed event waits out its own retry schedule
- * (`intakeRetryMs`) without blocking the others. The worker starts an intake only while the
- * shared Linear ledger admits it, and pauses the whole queue during a rate-limit hold.
- */
 export function createIntakeQueue(options: {
   store: InboxStore;
   arrive: (event: AcceptedLinearEvent) => Promise<void | boolean>;
@@ -316,11 +305,6 @@ export type LinearEventDelivery = ((event: AcceptedLinearEvent) => Promise<void 
   close(): Promise<void>;
 };
 
-/**
- * Delivery of accepted Linear events (`onEvent`) plus the intake queue over the same inbox.
- * `onEvent` runs an event end to end now. The queue posts the first activity on arrival and
- * leaves the rest of intake to its worker.
- */
 export function createLinearIntake(options: {
   store: InboxStore;
   tracker: TrackerAdapter | null;
@@ -340,7 +324,6 @@ export function createLinearIntake(options: {
     enrich?: true,
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
-  /** The session already has an item in flight, so a failed follow-up retries quietly. */
   sessionBusy?: (sessionId: string) => Promise<boolean>;
   signal: AbortSignal;
   ledger?: LinearLedger;
@@ -507,10 +490,6 @@ function initialActivityRequest(
     : undefined;
 }
 
-/**
- * The issue identifier from the webhook payload, so the requests an event makes before its work
- * item exists still count toward that issue under `/health` `linear.items`.
- */
 function eventIssueIdentifier(event: AcceptedLinearEvent): string | null {
   try {
     const parsed = JSON.parse(event.payload) as {

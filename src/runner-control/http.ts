@@ -61,17 +61,12 @@ export function createRunnerHttp(
   control: RunnerControl,
   options: {
     hostWarnings?: (runnerId: string) => readonly string[];
-    /** What a new host's config needs: this Paws's endpoints and the repositories it may run. */
     hostConfig?: () => Promise<RunnerHostConfig | null>;
     latestRunnerVersion?: () => Promise<string | null>;
   } = {},
 ) {
   let enrolling = 0;
   return {
-    /**
-     * `POST /api/runner-enrollments`: the host posts its token, name and CSR once and receives
-     * its identity. A used, expired or unknown token answers 401.
-     */
     async hostEnrollment(request: Request): Promise<Response> {
       if (new URL(request.url).protocol !== "https:")
         return jsonResponse({ error: "HTTPS is required." }, 400);

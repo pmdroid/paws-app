@@ -20,25 +20,13 @@ import { journal } from "../journal";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
 
-/** After this long in an outage, Paws asks one workspace question to check the App installation. */
 export const PUSH_OUTAGE_QUESTION_MS = 60 * 60_000;
-/** A held merge job looks again this often even when no probe wakes it. */
 export const PUSH_OUTAGE_HOLD_MS = 60 * 60_000;
 
-/**
- * A push GitHub refused from the Paws App (PAS-867): merge and candidate pushes for that
- * repository wait instead of failing, one merge job probes with backoff, and the first push that
- * works ends the outage and wakes the held jobs in queue order. Items keep their state, and no
- * question opens for any one item.
- */
 export function pushOutageBanner(outage: PushOutage): string {
   return `GitHub refuses pushes from the Paws app since ${new Date(outage.startedAt).toISOString()}. Pushes wait and retry.`;
 }
 
-/**
- * Throws a held {@link PushOutageError} when `jobId` must not push to `repository` now: another
- * live merge job probes the outage. A job whose probe is gone takes the probe over.
- */
 export function* holdPushSteps(q: Q, repository: string, jobId: number | null): Steps<void> {
   const outage = yield* getPushOutageSteps(q, repository);
   if (outage === null || jobId === null || outage.probeJobId === jobId) return;
@@ -51,10 +39,6 @@ export async function holdPush(store: Db, repository: string, jobId: number | nu
   await store.transaction((q) => holdPushSteps(q, repository, jobId));
 }
 
-/**
- * Records GitHub's refusal of a push from `jobId`. A held push records nothing; it returns the
- * outage that held it, or null when that outage has ended since.
- */
 export async function pushRefused(
   store: Db,
   input: {
@@ -82,10 +66,6 @@ export async function pushRefused(
   });
 }
 
-/**
- * Parks a merge job the outage holds without spending an attempt. The probe wakes at its next
- * probe time; every other job waits for the outage to end.
- */
 export async function parkForPushOutage(
   store: Db,
   job: Job,
@@ -116,10 +96,6 @@ export async function parkForPushOutage(
   return parked ? "parked" : "lost";
 }
 
-/**
- * A push to `repository` worked. Ends its outage, wakes the merge jobs it held so they run in
- * queue order, and closes the workspace question. Returns the outage it ended, or null.
- */
 export async function pushWorked(
   store: Db,
   repository: string,
@@ -136,11 +112,6 @@ export async function pushWorked(
   return ended;
 }
 
-/**
- * Asks one question for the workspace once an outage has lasted {@link PUSH_OUTAGE_QUESTION_MS},
- * on the Linear session of the probe's item. The item keeps its state. Nothing is asked while
- * another outage's question is open, or again after a person answered it.
- */
 export async function askAboutPushOutage(
   store: Db,
   repository: string,
@@ -195,7 +166,6 @@ export function pushOutageQuestion(outage: PushOutage): string {
   ].join("\n\n");
 }
 
-/** The App installation's settings on GitHub, where its permissions and repositories are. */
 export function installationSettingsUrl(installationId: string): string | null {
   if (installationId === "") return null;
   return `https://github.com/settings/installations/${encodeURIComponent(installationId)}`;

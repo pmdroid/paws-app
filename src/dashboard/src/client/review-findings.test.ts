@@ -31,7 +31,6 @@ function finding(
   };
 }
 
-/** Two rounds of independent-review: the second blocks on a P1 and fixed the first's P2. */
 const REVIEW: StatusReview = {
   id: "independent-review",
   rounds: [
@@ -90,7 +89,6 @@ function withReviews(): IssueDetailResponse {
   return detailOf(snapshot);
 }
 
-/** The issue page's data as `GET /api/issues/ENG-100` serves it. */
 function detailOf(full: FullStatus): IssueDetailResponse {
   const parsed = parseIssueDetailResponse(
     JSON.parse(JSON.stringify(issueResource(full, "ENG-100"))),
@@ -172,7 +170,6 @@ describe("review findings on the issue page", () => {
       createElement(Fragment, null, themedMarkup(page(withReviews()))),
     );
     expect(html).toContain("review-location");
-    // Tailwind's `fixed` utility would pull a fixed finding out of the list.
     expect(html).not.toMatch(/class="(?:[^"]*\s)?fixed(?:\s[^"]*)?"/);
     expect(html).not.toMatch(/class="[^"]*review-finding[^"]*whitespace-nowrap/);
   });
@@ -203,7 +200,6 @@ describe("review findings on the issue page", () => {
       ...round.findings[1]!,
       filed: { identifier: "PAS-123", url: "https://linear.app/kyku/issue/PAS-123" },
     };
-    // The filed issue comes with the issue page's data, as the server sends it.
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
     if (!parsed.ok) throw new Error(parsed.error);
     const old = findingHtml(page(parsed.response), "src/retention/legacy.ts:7");

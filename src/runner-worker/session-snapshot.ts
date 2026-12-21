@@ -13,26 +13,20 @@ import { once } from "node:events";
 import { finished } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
-/** The bundle and its description in a run's output directory, for the runner runtime. */
 export const SESSION_BUNDLE_FILE = "session.ndjson.gz";
 export const SESSION_METADATA_FILE = "session.json";
 export const CLAUDE_SESSION_TOO_LARGE = "The Claude session is too large to save for a move.";
 export const CODEX_SESSION_TOO_LARGE = "The Codex session is too large to save for a move.";
 export const GROK_SESSION_TOO_LARGE = "The Grok session is too large to save for a move.";
 
-/** Claude keys a session directory by its cwd and shortens names over 200 characters. */
 const CLAUDE_PROJECT_NAME_LIMIT = 200;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-/** A Codex thread id is a UUID; anything else never names a rollout file. */
 const CODEX_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-/** `rollout-2026-10-27T00-38-23-<thread id>.jsonl`, as Codex names a session's rollout. */
 const CODEX_ROLLOUT =
   /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
-/** A Grok session id is a UUIDv7 unless the client names one. */
 const GROK_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-/** Grok gives a longer encoded cwd a slug and hash; that folder is not keyed by the path alone. */
 const GROK_CWD_NAME_LIMIT = 255;
-/** Grok's credential and settings files; never part of a bundle, at any depth. */
+// Security: Grok's credential and settings files; never part of a bundle, at any depth.
 export const GROK_EXCLUDED_FILES: ReadonlySet<string> = new Set([
   "auth.json",
   "config.toml",
@@ -41,23 +35,16 @@ export const GROK_EXCLUDED_FILES: ReadonlySet<string> = new Set([
   "requirements.toml",
   "permission.toml",
 ]);
-/** A file or folder name the restore accepts. */
 const BUNDLE_NAME = /^[A-Za-z0-9._-]{1,255}$/;
-/** A multiple of 3, so each piece but the last encodes to base64 without padding. */
+// Why: A multiple of 3, so each piece but the last encodes to base64 without padding.
 const READ_BYTES = 196_608;
 
 export class SessionTooLargeError extends Error {}
 
-/** The thread id a Codex rollout file name holds, or undefined for any other name. */
 export function codexRolloutSession(name: string): string | undefined {
   return CODEX_ROLLOUT.exec(name)?.[1];
 }
 
-/**
- * The folder Grok groups a cwd's sessions under: the cwd URL-encoded with uppercase hex, so
- * `/var/lib/paws-agent/work/01J…` is `%2Fvar%2Flib%2Fpaws-agent%2Fwork%2F01J…`. Undefined when
- * the name passes 255 bytes and Grok would use a slug and hash instead.
- */
 export function grokCwdFolder(cwd: string): string | undefined {
   let name = "";
   for (const byte of Buffer.from(cwd, "utf8"))
@@ -68,9 +55,7 @@ export function grokCwdFolder(cwd: string): string | undefined {
 }
 
 export type SessionBundle = {
-  /** Relative to the agent home, as written in the bundle. */
   files: string[];
-  /** Files next to the session that the allowlist refused. */
   refused: number;
   sizeBytes: number;
   sha256: string;
@@ -88,7 +73,6 @@ function missing(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** A regular file with one link, or null for anything the allowlist refuses. */
 function regular(directory: number, name: string): { fd: number; info: Stats } | null {
   let fd: number;
   try {
@@ -105,17 +89,14 @@ function regular(directory: number, name: string): { fd: number; info: Stats } |
 
 type SessionFile = { fd: number; info: Stats };
 
-/**
- * A gzipped NDJSON bundle written to `output` as entries are added. Each line is
- * `{path, mode, data}` with `data` in base64; files are read in pieces, never whole.
- */
 function bundleWriter(output: number, maxBytes: number, redact?: (text: string) => string) {
   const gzip = createGzip();
   const digest = createHash("sha256");
   let size = 0;
   let tooLarge = false;
-  // Gzip emits data outside any await, so a write failure ends the stream with that error
-  // and the next push, drain or finish rejects with it instead of escaping the worker.
+  /* Why: Gzip emits data outside any await, so a write failure ends the stream with that error
+   * and the next push, drain or finish rejects with it instead of escaping the worker.
+   */
   let failure: Error | undefined;
   gzip.on("error", (error: Error) => {
     failure ??= error;
@@ -188,14 +169,6 @@ function bundleWriter(output: number, maxBytes: number, redact?: (text: string) 
   };
 }
 
-/**
- * Writes Claude's native files for `sessionId` as gzipped NDJSON to `output`: the session's
- * `<sessionId>.jsonl` under `projects/<sanitized cwd>/` and its `<sessionId>/` sidecar folder.
- * Each line is `{path, mode, data}` with `path` relative to `home` and `data` in base64.
- * Nothing else under `.claude` is read. Links, files with more than one link, other file types
- * and credential files are refused. Returns null when the session has no file.
- * Throws `SessionTooLargeError` once the gzipped bundle passes `maxBytes`.
- */
 export async function writeClaudeSessionBundle(options: {
   home: string;
   cwd: string;
@@ -223,7 +196,6 @@ export async function writeClaudeSessionBundle(options: {
       if (missing(error)) return null;
       throw error;
     }
-    // Claude shortens a long name and adds a hash; only a folder with the session file matches.
     const names =
       sanitized.length <= CLAUDE_PROJECT_NAME_LIMIT
         ? [sanitized]
@@ -297,14 +269,6 @@ export async function writeClaudeSessionBundle(options: {
   }
 }
 
-/**
- * Writes Codex's rollout for `sessionId` (its thread id) as a one-entry bundle to `output`, at
- * `.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<sessionId>.jsonl`. Codex finds a rollout by
- * thread id in any date folder, so the newest match wins. Nothing else under `.codex` is read:
- * not `auth.json`, `config.toml`, Codex's databases or other rollouts. A rollout that is a link
- * or has more than one link is refused. Returns null when the session has no rollout.
- * Throws `SessionTooLargeError` once the gzipped bundle passes `maxBytes`.
- */
 export async function writeCodexSessionBundle(options: {
   home: string;
   sessionId: string;
@@ -364,15 +328,6 @@ export async function writeCodexSessionBundle(options: {
   }
 }
 
-/**
- * Writes Grok's session folder for `sessionId` as a bundle to `output`: every file under
- * `.grok/sessions/<encoded cwd>/<sessionId>/`, subfolders included. Nothing else under `.grok`
- * is read: not `auth.json`, `config.toml`, `mcp_credentials.json`, the cwd folder's
- * `permission.toml`, the search index or other sessions. Links, files with more than one link,
- * other file types and credential names are refused. Returns null when the session has no
- * `updates.jsonl`, the log Grok's `session/load` reads.
- * Throws `SessionTooLargeError` once the gzipped bundle passes `maxBytes`.
- */
 export async function writeGrokSessionBundle(options: {
   home: string;
   cwd: string;
@@ -420,7 +375,7 @@ export async function writeGrokSessionBundle(options: {
         (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
       );
       for (const entry of entries) {
-        // A name the restore would refuse is left out rather than spoiling the whole bundle.
+        // Why: A name the restore would refuse is left out rather than spoiling the whole bundle.
         if (!BUNDLE_NAME.test(entry.name)) {
           refused++;
           continue;

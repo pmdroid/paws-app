@@ -10,13 +10,11 @@ type Flock = (fd: number, operation: number) => number;
 
 let flockFn: Flock | null = null;
 
-/** Raised when another holder keeps the lock past the wait limit. */
 export class LockWaitTimeoutError extends Error {}
 
-/**
- * Hold an exclusive `flock` on `path` while `body` runs. Other holders of the same file,
- * in this process or another one, wait their turn. `onWait` runs once when the lock is busy.
- * The kernel drops the lock if the holder dies, so a crashed install never wedges the file.
+/* Why: Hold an exclusive `flock` on `path` while `body` runs. Other holders of the same file, in
+ * this process or another one, wait their turn. `onWait` runs once when the lock is busy. The
+ * kernel drops the lock if the holder dies, so a crashed install never wedges the file.
  */
 export async function withFileLock<T>(
   path: string,

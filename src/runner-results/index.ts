@@ -231,7 +231,6 @@ export function createRunnerResults(options: {
         return page;
       });
     },
-    /** The stored answer to a runner event, or null before Paws answered it. */
     answered(runId: string, generation: number, sequence: number): Promise<string | null> {
       integer.parse(generation);
       integer.parse(sequence);

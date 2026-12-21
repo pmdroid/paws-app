@@ -282,7 +282,6 @@ async function fixture(
     goDown: () => (down = true),
     comeBack: () => (down = false),
     fence: () => (fenced = true),
-    /** Paws answers the run's next `times` answer polls with `status`. */
     refuse: (status: number, times: number) => (refusal = { status, times, sent: 0 }),
     refused: () => refusal.sent,
     advance: (ms: number) => (clock += ms),

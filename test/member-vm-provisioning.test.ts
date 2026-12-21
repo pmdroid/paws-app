@@ -165,7 +165,6 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
     tailscaleAuthKey: () => "tskey-auth-kAbCdEf1CNTRL-0123456789",
   });
   const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  // The catch-all script answers every command with no output, so the join stops at the key.
   await provisioning.bootstrap.joinTailnet(VM).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);

@@ -84,7 +84,6 @@ test("waiting eight hours for a slot on a busy runner keeps the task deferred wi
     untilMs: 8 * HOUR_MS,
   });
   expect(["running", "recovering"], result.detail).toContain(result.state!);
-  // The wait is never counted as a failed attempt.
   expect(new Set(result.retries), result.detail).toEqual(new Set([0]));
   expect(result.states, result.detail).not.toContain("failed");
   expect(result.events, result.detail).not.toContain("run_failed");

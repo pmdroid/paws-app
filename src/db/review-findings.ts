@@ -3,10 +3,11 @@ import { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "../cor
 import { type Q, type Steps, type Db } from "./db";
 
 export type ReviewFindingSeverity = "P0" | "P1" | "P2" | "P3";
-/** In code the change did not touch, or reported only because it is below the review's `failOn`. */
+/* Why: In code the change did not touch, or reported only because it is below the review's
+ * `failOn`.
+ */
 export type ReviewFindingWhy = "pre-existing" | "below failOn" | "meets failOn";
 
-/** One non-blocking finding of a review at an accepted head. */
 export type ReviewFindingReport = {
   review: string;
   severity: ReviewFindingSeverity;
@@ -19,10 +20,8 @@ export type ReviewFindingReport = {
 export type ReviewFindingRecord = {
   id: number;
   key: string;
-  /** `owner/repo`. */
   repository: string;
   path: string;
-  /** `12` or `12-20`; empty when the location names no line. */
   lines: string;
   severity: ReviewFindingSeverity;
   review: string;
@@ -33,16 +32,12 @@ export type ReviewFindingRecord = {
   last: { itemId: string; head: string; at: number };
   itemCount: number;
   status: ReviewFindingStatus;
-  /** Who set the status, or null when Paws did. */
   statusBy: string | null;
   statusAt: number | null;
-  /** Why it was dismissed, or why Paws changed it. */
   statusReason: string | null;
-  /** The Linear issue it was filed as. */
   filedIssue: string | null;
 };
 
-/** An item that reported a finding, with the head where it last did. */
 export type ReviewFindingItem = {
   findingId: number;
   itemId: string;
@@ -54,14 +49,12 @@ export type ReviewFindingItem = {
 };
 
 export type ReviewFindingFilter = {
-  /** Findings reported by this item, optionally at one exact head. */
   itemId?: string;
   head?: string;
   repository?: string;
   severity?: ReviewFindingSeverity;
   review?: string;
   status?: ReviewFindingStatus;
-  /** Paths that start with this. */
   pathPrefix?: string;
 };
 
@@ -69,7 +62,6 @@ type Row = Q["t"]["reviewFinding"]["$inferSelect"];
 
 type RecordReviewFindings = {
   itemId: string;
-  /** `owner/repo`. */
   repository: string;
   head: string;
   seenAt: number;
@@ -77,15 +69,6 @@ type RecordReviewFindings = {
   reviewed: readonly { review: string; paths: readonly string[] }[];
 };
 
-/**
- * Records the non-blocking findings of one accepted head of `itemId`. A finding another item
- * already reported updates its row: the item count when this item is new to it, and the last
- * item, head and time when this report is the latest. A finding Paws marked gone opens again.
- *
- * `reviewed` names, per review, the paths that review looked at on this head. An open finding of
- * that review on one of those paths that this head no longer reports, and was last seen before
- * `seenAt`, becomes gone.
- */
 export function* recordReviewFindingsSteps(
   q: Q,
   input: RecordReviewFindings,
@@ -230,7 +213,6 @@ function* upsert(
     );
 }
 
-/** Links the item to the finding; true when the item had not reported it before. */
 function* linkItem(
   q: Q,
   findingId: number,
@@ -260,7 +242,6 @@ function* linkItem(
   return false;
 }
 
-/** The findings that match `filter`, newest last seen first. */
 export function* listReviewFindingsSteps(
   q: Q,
   filter: ReviewFindingFilter = {},
@@ -313,7 +294,6 @@ export function* getReviewFindingSteps(q: Q, id: number): Steps<ReviewFindingRec
   return row === undefined ? null : mapRow(row);
 }
 
-/** The finding with `reviewFindingKey` `key`, as filing an issue from it finds it. */
 export function* getReviewFindingByKeySteps(q: Q, key: string): Steps<ReviewFindingRecord | null> {
   const { reviewFinding } = q.t;
   const row = yield* q.one(
@@ -322,7 +302,6 @@ export function* getReviewFindingByKeySteps(q: Q, key: string): Steps<ReviewFind
   return row === undefined ? null : mapRow(row);
 }
 
-/** The items that reported each finding in `ids`, latest first. */
 export function* reviewFindingItemsSteps(
   q: Q,
   ids: readonly number[],
@@ -365,11 +344,6 @@ type ReviewFindingStatusChange =
   | { id: number; status: "dismissed"; reason: string; by: string; now: number }
   | { id: number; status: "open"; by: string; now: number };
 
-/**
- * A member dismisses a finding with a reason, or reopens a dismissed one. Null when the finding
- * does not exist or is not in a state that change applies to: only an open or gone finding is
- * dismissed, and only a dismissed one reopens.
- */
 export function* setReviewFindingStatusSteps(
   q: Q,
   input: ReviewFindingStatusChange,
@@ -400,10 +374,6 @@ export async function setReviewFindingStatus(
 
 type ReviewFindingFiling = { key: string; issue: string; by: string | null; now: number };
 
-/**
- * Marks the finding with `reviewFindingKey` `key` filed as the Linear issue `issue`. Filing an
- * issue from the Findings page calls it. Null when no finding has that key.
- */
 export function* markReviewFindingFiledSteps(
   q: Q,
   input: ReviewFindingFiling,
@@ -455,7 +425,6 @@ function mapRow(row: Row): ReviewFindingRecord {
   };
 }
 
-/** Read a bounded member set without scanning the global findings table. */
 export function* reviewFindingsByIdsSteps(
   q: Q,
   ids: readonly number[],

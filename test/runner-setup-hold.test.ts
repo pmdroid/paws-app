@@ -72,10 +72,6 @@ const rows = async (db: Db, query: SQL): Promise<Rows> => {
 
 type DelegatorRunner = "none" | "unsigned" | "busy" | "offline" | "reviewer-signed-out" | "expired";
 
-/**
- * A workspace where the owner's runner is online and free, and a member delegates ENG-1. The
- * member has no runner, a runner whose agent is not signed in, or a signed-in runner that is busy.
- */
 async function delegate(delegatorRunner: DelegatorRunner) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-setup-"));
   const source = join(root, "source");
@@ -259,7 +255,6 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       subIssues: [],
     },
   ]);
-  // Counts every Linear call made while a runner-setup hold exists.
   const linearWhileHeld: string[] = [];
   const linearCalls: string[] = [];
   const tracker = new Proxy(fake, {
@@ -406,7 +401,6 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   };
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline && !(await settled())) await Bun.sleep(10);
-  // Let the job that held the item finish before reading jobs.
   await Bun.sleep(100);
 
   return {
@@ -454,7 +448,6 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
     expect(await fixture.thoughts(), detail).toEqual([
       "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
-    // No runner slot is held: nothing on any runner, no admission, no live run.
     expect(
       await rows(
         db,
@@ -468,8 +461,6 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
       ),
     ).toEqual([]);
 
-    // A day later the scheduler neither starts it nor counts it as waiting, so no queue notice,
-    // no start timeout and no retry job.
     const outboxBefore = (await listOutbox(db)).length;
     const waiting: string[] = [];
     for (const offset of [60_000, 2 * 60 * 60_000, DAY_MS, DAY_MS + 60_000]) {
@@ -655,7 +646,6 @@ test("re-enabling an account resumes the held item in the same run and session, 
     expect((await fixture.thoughts()).filter((body) => body?.startsWith("Starting "))).toHaveLength(
       1,
     );
-    // The counting fake saw the intake's calls, and none while the item was held.
     expect(fixture.linearCalls.length).toBeGreaterThan(0);
     expect(fixture.linearWhileHeld).toEqual([]);
   } finally {

@@ -10,10 +10,6 @@ export {
 
 import { parseRuntimeFiles, type RuntimeList } from "./parse";
 
-/**
- * The runtime list from a trusted read of {@link RUNTIME_FILES} on `origin/main`.
- * A failed read installs nothing and leaves one line for the task.
- */
 export function runtimeList(
   load: { ok: true; files: ReadonlyMap<string, Uint8Array> } | { ok: false; message: string },
 ): RuntimeList {

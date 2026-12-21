@@ -1,12 +1,6 @@
 import { journalCaught } from "../journal";
 import { connect } from "node:net";
 
-/**
- * Stdio MCP server exposing `ask_team`. The agent spawns this process from
- * `session/new`. Calls are forwarded to the parent over `PAWS_ASK_TEAM_SOCKET`.
- * QM-07 supplies the parent hook (Linear elicitation); this process is the tool surface.
- */
-
 const TOOL = {
   name: "ask_team",
   description:
@@ -395,7 +389,6 @@ const ADD_REPOSITORY_TOOL = {
 
 const enabledTools = new Set((process.env.PAWS_HOST_TOOLS ?? "ask_team").split(","));
 
-/** With `notify`, Paws sends a started check's result as the next prompt, so nothing polls. */
 const notify = process.env.PAWS_CLOSEOUT_CHECK_RESULTS === "notify";
 
 const LIST_CHECKS = notify
