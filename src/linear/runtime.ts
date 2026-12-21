@@ -1,9 +1,4 @@
 import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
-import {
-  createLinearImprovementDelivery,
-  createLinearImprovementIssueLookup,
-  type ImprovementLinear,
-} from "./improvement-issues";
 import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
 import { listenForNotify, sessionHasItemInStates, type Db } from "../db";
 import { journalCaught } from "../journal";
@@ -58,9 +53,7 @@ export type LinearRunning = {
 export type OpenLinear = {
   hootIssues: ReturnType<typeof createHootIssueTracker> | null;
   findingIssues: FindingIssueAdapter | null;
-  improvementIssues: ReturnType<typeof createLinearImprovementIssueLookup> | null;
   issueDelegation: ReturnType<typeof createLinearIssueDelegation> | null;
-  improvementDelivery: ImprovementLinear | null;
   memberships: LinearMembershipReads | null;
   webhook: LinearWebhookDeps;
   tracker: TrackerAdapter | null;
@@ -171,16 +164,8 @@ export async function openLinear(options: {
       client === null
         ? null
         : createFindingIssueAdapter(defaultCallerClient(client, "finding-groups")),
-    improvementIssues:
-      client === null
-        ? null
-        : createLinearImprovementIssueLookup(defaultCallerClient(client, "finding-groups")),
     issueDelegation:
       client === null ? null : createLinearIssueDelegation(callerClient(client, "auth")),
-    improvementDelivery:
-      client === null
-        ? null
-        : createLinearImprovementDelivery(defaultCallerClient(client, "finding-groups")),
     memberships: client === null ? null : createLinearMembershipReads(callerClient(client, "auth")),
     webhook: consume ? { store, onEvent, intake: intake?.queue } : { store },
     tracker,

@@ -297,6 +297,24 @@ export async function listWorkspaceRepositories(store: Db, workspaceId: string) 
   return store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
 }
 
+/** The repositories a member may see: all of them for an admin, their teams' for a member. */
+export function* memberRepositoriesSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+): Steps<string[]> {
+  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+  if (!workspaceMemberUsable(member)) return [];
+  if (member.role === "admin") return yield* listWorkspaceRepositoryNamesSteps(q, workspaceId);
+  return [
+    ...new Set(
+      (yield* listWorkspaceRepositoriesSteps(q, workspaceId))
+        .filter((entry) => member.teamIds.includes(entry.teamId))
+        .map((entry) => entry.repository),
+    ),
+  ];
+}
+
 export function* countWorkspaceRepositoriesSteps(q: Q, workspaceId: string): Steps<number> {
   const { workspaceRepository: repository } = q.t;
   const row = yield* q.one(

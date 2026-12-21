@@ -428,13 +428,6 @@ import {
   startServer,
 } from "./server";
 import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
-import {
-  createLocalRetroArtifactObjects,
-  createRetroArtifacts,
-  createSharedRetroArtifactObjects,
-  retroReaderAccessSteps,
-  withRetroReaderIndexes,
-} from "./retros";
 import { createStorageUsage } from "./storage-usage";
 import {
   TRACES_EXPORT_EVERY_MS,
@@ -449,7 +442,6 @@ import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
 import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
-import { createImprovementsHttp, improvementJobs } from "./improvements";
 import { itemReviews } from "./dashboard";
 import {
   createSkillResolver,
@@ -1639,12 +1631,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     );
   let runnerStopping = false;
-  const retroArtifacts = createRetroArtifacts({
-    store,
-    objects: sharedObjects
-      ? createSharedRetroArtifactObjects(sharedObjects)
-      : createLocalRetroArtifactObjects(join(paths.home, "retros")),
-  });
   const runnerHostRefusals = createRunnerHostRefusals();
   const storageUsage = createStorageUsage({ paths, store, runners: async () => runner?.work });
   const telemetry = createTelemetry({
@@ -2340,24 +2326,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       blockerChecks: async (request, _principal, sessionIds) =>
         blockerChecks?.(request, sessionIds) ??
         Response.json({ error: "Blocker checks are starting." }, { status: 503 }),
-      improvements: withRetroReaderIndexes(
-        store,
-        retroArtifacts,
-        createImprovementsHttp({
-          store,
-          ...(linear?.improvementIssues ? { lookup: linear.improvementIssues } : {}),
-          ...(linear?.improvementDelivery ? { linear: linear.improvementDelivery } : {}),
-          ...(linear?.startSession ? { startSession: linear.startSession } : {}),
-          dashboardUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
-          // Old retro items stay readable only to members who may read their evidence.
-          retroEvidence: function* (q, principal, sessionIds, retroId) {
-            return (
-              (yield* retroReaderAccessSteps(q, retroArtifacts, principal, sessionIds, retroId))
-                ?.readable ?? null
-            );
-          },
-        }),
-      ),
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
@@ -2563,27 +2531,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       .catch((caughtError) => {
         journalCaught(caughtError, "index.recordMissingProjectTeams", null);
       });
-  const improvementDelivery = linear?.improvementDelivery;
-  if (improvementDelivery && workspace) {
-    const access = workspace.access;
-    periodic.push(
-      ...improvementJobs({
-        store,
-        owner: `paws:${instance.id}:${process.pid}`,
-        signal: abort.signal,
-        linearFor: async (workspaceId) =>
-          (await store.run((q) => getWorkspaceSteps(q, workspaceId)))?.organizationId ===
-          (await access).organizationId
-            ? improvementDelivery
-            : null,
-        sourceUrl: (improvementId) =>
-          dashboardUrl(
-            runtime.publicUrl ?? "http://127.0.0.1:8787",
-            `/improvements/${encodeURIComponent(improvementId)}`,
-          ),
-      }),
-    );
-  }
   let mergeParallel = { at: -Infinity, value: 1 };
   const startedLinear = [
     { name: "Linear", stop: () => running.stop() },
@@ -3919,7 +3866,7 @@ Commands:
   paws install secrets          print the public URL and the browser setup link
   paws setup-link               print the browser setup link
   paws runner <command>         enroll and run a remote runner
-  paws storage backfill         copy this host's Linear and retro files to shared storage
+  paws storage backfill         copy this host's Linear files to shared storage
 
 GitHub access uses the GitHub App only. See docs/github-app.md.`;
 
@@ -3977,7 +3924,6 @@ export async function storageBackfillMain(
       print(`Copying files from ${paths.home} to ${objects.where}.`);
       const report = await backfillSharedStorage({
         store: database.store,
-        home: paths.home,
         secretsDir: paths.secretsDir,
         objects,
       });

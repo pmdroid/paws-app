@@ -1,6 +1,5 @@
 import {
   workspaceMemberUsable,
-  acceptedImprovementsForFindings,
   auditWorkspaceAccessSteps,
   findingHasGroupAction,
   getReviewFindingSteps,
@@ -129,14 +128,6 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
   if (await findingHasGroupAction(store, principal.workspaceId, action.id))
     return Response.json(
       { error: "This finding has a group action in progress. Finish that action first." },
-      { status: 409 },
-    );
-  if (
-    action.action === "dismiss" &&
-    (await acceptedImprovementsForFindings(store, principal.workspaceId, [action.id])).length
-  )
-    return Response.json(
-      { error: "The improvement inbox already accepted this finding. Its issue delivery stands." },
       { status: 409 },
     );
   const now = (options.now ?? Date.now)();

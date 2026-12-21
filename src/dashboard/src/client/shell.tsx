@@ -17,7 +17,6 @@ import {
   Menu,
   GitPullRequestArrow,
   Bug,
-  Lightbulb,
   Settings,
   Building2,
   BookOpen,
@@ -61,7 +60,6 @@ const ICONS = {
   issues: ListTodo,
   mergeQueue: GitPullRequestArrow,
   findings: Bug,
-  improvements: Lightbulb,
   questions: CircleHelp,
   runners: Server,
   notebooks: BookOpen,
@@ -181,9 +179,7 @@ export function Navigation({
                       <span
                         className="ds-nav-count"
                         data-attention={view === "questions" || undefined}
-                        aria-label={
-                          view === "improvements" ? `${count} need attention` : `${count} waiting`
-                        }
+                        aria-label={`${count} waiting`}
                       >
                         {count}
                       </span>

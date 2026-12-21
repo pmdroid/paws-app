@@ -10,7 +10,7 @@ import {
   type Db,
   type ReviewFindingIssue,
 } from "../src/db";
-import { describePglite, seed, withoutForeignKeys } from "./pglite-fixtures";
+import { describePglite, withoutForeignKeys } from "./pglite-fixtures";
 
 const finding = { repository: "o/r", location: "src/a.ts:3", text: "a bug" };
 
@@ -31,50 +31,6 @@ function issue(key: string, identifier = "PAS-1"): ReviewFindingIssue {
 
 function claim(key: string) {
   return { key, finding, itemId: null, by: "someone", now: 10 };
-}
-
-/** A daily finding `id` whose improvement carries `sourceKey`, in review state `reviewState`. */
-function seedSourcedFinding(db: Db, id: number, sourceKey: string, reviewState: string) {
-  return seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.reviewFinding).values({
-        id,
-        dedupeKey: findingDedupeKey(finding),
-        repository: "o/r",
-        path: "src/a.ts",
-        lines: "3",
-        severity: "P2",
-        review: "correctness",
-        text: "a bug",
-        bugClass: "logic",
-        why: "pre-existing",
-        firstItemId: "A",
-        firstHead: "h",
-        firstSeenAt: 0,
-        lastItemId: "A",
-        lastHead: "h",
-        lastSeenAt: 0,
-      }),
-    (q) =>
-      q.orm.insert(q.t.improvement).values({
-        id: "improvement",
-        workspaceId: "w",
-        repository: "o/r",
-        createdAt: 0,
-        reviewState,
-        intent: "create",
-        reviewedProposal: 1,
-      }),
-    (q) =>
-      q.orm.insert(q.t.improvementSource).values({
-        workspaceId: "w",
-        sourceKind: "daily_finding",
-        sourceKey,
-        improvementId: "improvement",
-        createdAt: 0,
-      }),
-  );
 }
 
 describePglite((open) => {
@@ -116,30 +72,6 @@ describePglite((open) => {
       expect([...found.keys()].sort()).toEqual([keyA, keyB]);
       expect(found.get(keyB)?.identifier).toBe("PAS-2");
       expect((await db.run((q) => reviewFindingIssuesSteps(q, []))).size).toBe(0);
-    }));
-
-  test("a claim is refused only when its finding's improvement was accepted", () =>
-    withDb(async (db) => {
-      await seedSourcedFinding(db, 7, "o/r#7:digest", "accepted");
-      expect(await db.transaction((q) => claimReviewFindingIssueSteps(q, claim(keyA)))).toBe(false);
-      const claims = await db.run((q) =>
-        reviewFindingIssueClaimsSteps(q, [
-          { key: findingDedupeKey(finding), ...finding, path: "src/a.ts", lines: "3" },
-        ]),
-      );
-      expect(claims.size).toBe(0);
-    }));
-
-  test("a source key that only starts with the finding id does not refuse the claim", () =>
-    withDb(async (db) => {
-      await seedSourcedFinding(db, 7, "o/r#70:digest", "accepted");
-      expect(await db.transaction((q) => claimReviewFindingIssueSteps(q, claim(keyA)))).toBe(true);
-    }));
-
-  test("an improvement still in review does not refuse the claim", () =>
-    withDb(async (db) => {
-      await seedSourcedFinding(db, 7, "o/r#7:digest", "needs_review");
-      expect(await db.transaction((q) => claimReviewFindingIssueSteps(q, claim(keyA)))).toBe(true);
     }));
 
   test("claims report the stored issue, a claim still being filed, and nothing else", () =>

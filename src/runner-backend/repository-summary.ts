@@ -9,13 +9,13 @@ import {
   repositoryDescriptionsSteps,
   runnerStandingSteps,
   writeRepositoryDescriptionSteps,
+  memberRepositoriesSteps,
   type Db,
   type Q,
   type RepositoryDescription,
   type Steps,
 } from "../db";
 import type { GitHubSnapshotReader, RepositorySnapshot } from "../github";
-import { memberRepositoriesSteps } from "../improvements";
 import { journalCaught } from "../journal";
 import type { RepositoryConfigReader } from "../repository-config";
 import type { RunnerCodingAgent, RunnerHelperResult } from "../runner-protocol";

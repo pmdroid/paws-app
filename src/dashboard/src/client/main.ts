@@ -40,7 +40,6 @@ import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import {
   issueListRedirect,
-  retroRedirect,
   routePath,
   matchRoute,
   parseRoute,
@@ -59,7 +58,6 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
-import { createImprovementCount } from "./improvement-count";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
@@ -84,12 +82,6 @@ const issueCosts = createIssueCosts();
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
-const improvementCount = createImprovementCount((total) =>
-  shell.setCounts({ improvements: total }),
-);
-const improvementsPage = lazyPage(async () =>
-  (await import("./improvements-page")).createImprovements({ count: improvementCount }),
-);
 const executionControls = createExecutionControls(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
@@ -172,16 +164,12 @@ router.subscribe((state) => {
     paint();
     return;
   }
-  const within = [shownPath, state.location.pathname].every(
-    (path) => parseRoute(path.slice(routerBase(path).length)).view === "improvements",
-  );
   selectedIssueIds.clear();
   currentIssueId = undefined;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
   routeChanged();
-  if (within) return;
   window.scrollTo({ top: 0, behavior: "instant" });
   if (document.activeElement?.matches("[data-settings-search]")) return;
   document.querySelector<HTMLElement>("#content")?.focus({ preventScroll: true });
@@ -226,7 +214,6 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   paint();
-  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
   await reload();
 }
 
@@ -317,12 +304,10 @@ function readerChanged(): void {
   temporaryIssueView = null;
   logRequests.clear();
   closeout.filing = {};
-  improvementCount.resetCount();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
   paint();
-  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
   void reload();
 }
 
@@ -373,11 +358,10 @@ function followIssueRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const settingsPath = settingsRedirect(path);
-  const retro =
-    retroRedirect(path) ??
-    (settingsPath === null ? null : settingsPath.replace(/(?=#|$)/, router.state.location.search));
-  if (retro !== null) {
-    void router.navigate(retro, { replace: true });
+  if (settingsPath !== null) {
+    void router.navigate(settingsPath.replace(/(?=#|$)/, router.state.location.search), {
+      replace: true,
+    });
     return true;
   }
   const target = issueListRedirect(path);
@@ -584,11 +568,9 @@ function paint(): void {
           ? evidencePage
           : route.view === "findings"
             ? findingsPage
-            : route.view === "improvements"
-              ? improvementsPage
-              : route.view === "costs"
-                ? costsPage
-                : null;
+            : route.view === "costs"
+              ? costsPage
+              : null;
   lazy?.load();
   if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
   const evidence = evidencePage.value;
@@ -713,15 +695,6 @@ function paint(): void {
   const findingsRoot = document.querySelector<HTMLElement>("#findings-page");
   if (findingsRoot && model.route.view === "findings")
     findingsPage.value?.mount(findingsRoot, currentEngine(), source());
-  const improvementsRoot = document.querySelector<HTMLElement>("#improvements-page");
-  if (improvementsRoot && model.route.view === "improvements")
-    improvementsPage.value?.mount(
-      improvementsRoot,
-      currentEngine(),
-      model.route,
-      workspaceReader(),
-    );
-  else improvementsPage.value?.leave();
   if (loadOpenLogs()) paint();
 }
 

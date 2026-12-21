@@ -425,7 +425,7 @@ export function* claimIssueVmCreateSteps(
 
 export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v, runnerWork: w, runnerHelper: h, runnerReservation: r } = q.t;
-  const { retroDispatch: d, runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
+  const { runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
   const { agentSessionSnapshot: snap } = q.t;
   const used = [
     q.orm
@@ -437,7 +437,6 @@ export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
     q.orm.select({ id: w.runId }).from(w).where(eq(w.runnerId, v.runnerId)),
     q.orm.select({ id: h.id }).from(h).where(eq(h.runnerId, v.runnerId)),
     q.orm.select({ id: r.runId }).from(r).where(eq(r.runnerId, v.runnerId)),
-    q.orm.select({ id: d.commandId }).from(d).where(eq(d.runnerId, v.runnerId)),
   ].map((rows) => notExists(rows));
   const rows = yield* q.all(
     q.orm

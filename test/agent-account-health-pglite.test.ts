@@ -16,7 +16,6 @@ import {
 } from "../src/db";
 import {
   describePglite,
-  json,
   seed,
   withoutForeignKeys,
   type PgliteTestDb,
@@ -217,7 +216,7 @@ describePglite((connect) => {
     });
   });
 
-  test("attempts in flight count open usage and retro dispatches on the account or binding", async () => {
+  test("attempts in flight count open usage on the account or binding", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
@@ -254,21 +253,7 @@ describePglite((connect) => {
     await command("u3", "A-R1");
     await usage("u3", NOW - 1);
     await command("d1", "A-R2");
-    await seed(db, (q) =>
-      q.orm.insert(q.t.retroDispatch).values({
-        commandId: "d1",
-        retroId: "retro",
-        attempt: 1,
-        workspaceId: "acme",
-        runnerId: "R2",
-        runnerFence: 0,
-        command: json(db, {}),
-        envelope: json(db, {}),
-        createdAt: NOW,
-        issuedAt: NOW,
-        expiresAt: NOW + 1,
-      }),
-    );
+    await usage("d1", NOW);
 
     const count = (bindingId: string, scope: "account" | "binding") =>
       db.run((q) => accountAttemptsInFlightSteps(q, bindingId, NOW, scope));
