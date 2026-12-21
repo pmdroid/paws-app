@@ -188,7 +188,7 @@ export function createRunnerVmKeys() {
           name: `on-${id}`,
           form: FORM,
           label: "Make new VMs here",
-          hint: off ? "Paws still cleans up the VMs it already made here." : undefined,
+          "aria-describedby": off ? `runner-vm-off-${id}` : undefined,
           defaultChecked: !off,
           ...{ "data-provider-on": id },
         })
@@ -199,8 +199,12 @@ export function createRunnerVmKeys() {
     const buttons = connected(id)
       ? openButton(id, "details", "Key and facts", id !== "tailscale")
       : `${credential(id) ? openButton(id, "connect", "Connect", false) : ""}${configure}`;
+    const note =
+      choice && off
+        ? `<p class="ds-hint" id="runner-vm-off-${esc(id)}">Paws still cleans up the VMs it already made here.</p>`
+        : "";
     return choice || buttons
-      ? `<div class="settings-provider-actions">${choice}${buttons}</div>`
+      ? `<div class="settings-provider-actions">${choice}${buttons}</div>${note}`
       : "";
   };
 
