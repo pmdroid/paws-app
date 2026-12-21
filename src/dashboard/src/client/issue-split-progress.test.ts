@@ -372,9 +372,12 @@ describe("replying to a child", () => {
   });
 
   test("the reply posts once to the targeted child's question through the answer route", async () => {
+    // The answer module keeps each question's lock for the page's lifetime, and
+    // the stress job reruns this file in one process, so every run needs fresh ids.
+    const run = crypto.randomUUID();
     const split = filed([
-      child(0, "awaiting_input", { questions: [question("q-first", "ENG-201")] }),
-      child(1, "awaiting_input", { questions: [question("q-second", "ENG-202")] }),
+      child(0, "awaiting_input", { questions: [question(`q-first-${run}`, "ENG-201")] }),
+      child(1, "awaiting_input", { questions: [question(`q-second-${run}`, "ENG-202")] }),
     ]);
     window.document.body.innerHTML = card(split);
     const form = window.document.querySelector('[data-split-question-child="ENG-202"] form')!;
@@ -392,7 +395,7 @@ describe("replying to a child", () => {
     expect(requests).toEqual([
       {
         url: "/api/questions/answer",
-        body: { questionId: "q-second", answer: "Keep the writer's" },
+        body: { questionId: `q-second-${run}`, answer: "Keep the writer's" },
       },
     ]);
   });
