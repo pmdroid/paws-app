@@ -1,10 +1,10 @@
 import { z } from "zod";
 
 /**
- * The runtime-visibility contract of Paws' MCP endpoint: tool names, limits, the scope a
- * connection grant carries, and the schemas of every tool's input and structured output.
+ * The contract of Paws' MCP endpoint: tool names, limits, the scopes a connection grant carries,
+ * and the schemas of every tool's input and structured output.
  *
- * Every tool here is read-only. A tool answers from facts Paws already stored: it never
+ * The runtime tools (`RUNTIME_TOOL_NAMES`) are read-only. Each answers from facts Paws already stored: it never
  * dispatches a run, takes a runner slot, spends model quota, reconciles, or calls a tracker,
  * GitHub or a runner to fill a gap. What it cannot see it reports as `unknown`, `stale` or
  * `partial`, never as running.
@@ -13,7 +13,7 @@ import { z } from "zod";
 /** The one canonical MCP route. There is no `/api/mcp`. */
 export const MCP_PATH = "/mcp";
 
-/** Scope a connection grant needs for every tool in this file. */
+/** Scope a connection grant needs for the runtime tools. */
 export const RUNTIME_READ_SCOPE = "paws:runtime:read";
 
 /** Scope a connection grant needs to add and start work. It always comes with the read scope. */
@@ -25,13 +25,6 @@ export const WORK_CONTROL_SCOPE = "paws:work:control";
 /** Every scope the endpoint grants. The control scope is offered only where controls run. */
 export const MCP_SCOPES = [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE, WORK_CONTROL_SCOPE] as const;
 
-/** Protocol revisions the endpoint serves. Legacy revisions are served statelessly. */
-export const MCP_PROTOCOL_VERSIONS = {
-  current: "2026-07-28",
-  /** Kept for SDK clients that still open with `initialize`; Claude Code 2.1.353 does not. */
-  legacy: ["2025-11-25", "2025-06-18", "2025-03-26"],
-} as const;
-
 export const RUNTIME_TOOL_NAMES = [
   "list_work",
   "get_work",
@@ -42,7 +35,6 @@ export const RUNTIME_TOOL_NAMES = [
   "get_attachment",
   "list_questions",
 ] as const;
-export type RuntimeToolName = (typeof RUNTIME_TOOL_NAMES)[number];
 
 /** Bounds every tool keeps. A result over `maxResultBytes` drops items and says so. */
 export const RUNTIME_LIMITS = {
@@ -94,7 +86,6 @@ const Iso = z.string().describe("An ISO 8601 time.");
 const Text = z.string().max(RUNTIME_LIMITS.maxTextChars);
 
 export const EVIDENCE_STATES = ["fresh", "stale", "unknown", "partial"] as const;
-export type EvidenceState = (typeof EVIDENCE_STATES)[number];
 
 /**
  * How much the answer can be trusted. `fresh`: every fact was observed within
@@ -275,7 +266,6 @@ export type ListWorkResult = z.infer<typeof ListWorkOutput>;
 
 export const GetWorkInput = z.object({ id: WorkId });
 export const GetWorkOutput = z.object({ ...Envelope, work: WorkDetailSchema });
-export type GetWorkResult = z.infer<typeof GetWorkOutput>;
 
 export const WorkEventSchema = z.object({
   at: Iso,
@@ -469,16 +459,11 @@ export const RUNTIME_ERROR_CODES = [
   "too_many_dependencies",
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
-export const RuntimeErrorSchema = z.object({
-  code: z.enum(RUNTIME_ERROR_CODES),
-  message: Text,
-});
 
 // ---------------------------------------------------------------------------
 // Write tools: add work and ask to start it. They need `WORK_WRITE_SCOPE`.
 
 export const WORK_WRITE_TOOL_NAMES = ["add_work", "start_work"] as const;
-export type WorkWriteToolName = (typeof WORK_WRITE_TOOL_NAMES)[number];
 
 export const WORK_WRITE_LIMITS = {
   maxTitleChars: 200,
@@ -551,7 +536,6 @@ export const StartWorkInput = z.object({
 });
 
 export const START_STATUSES = ["requested", "queued", "applied", "refused"] as const;
-export type StartStatus = (typeof START_STATUSES)[number];
 
 export const StartWorkOutput = z.object({
   id: z.string(),
@@ -566,8 +550,6 @@ export const StartWorkOutput = z.object({
   state: z.string().nullable(),
 });
 export type StartWorkResult = z.infer<typeof StartWorkOutput>;
-
-export const FILE_WRITE_TOOL_NAMES = ["add_attachment", "delete_attachment"] as const;
 
 export const MCP_ATTACHMENT_LIMITS = {
   maxBytes: 1_048_576,
@@ -621,7 +603,6 @@ export const SetDependenciesOutput = z.object({
   key: z.string(),
   blockers: z.array(z.object({ key: z.string(), state: z.string() })),
 });
-export type SetDependenciesResult = z.infer<typeof SetDependenciesOutput>;
 
 // ---------------------------------------------------------------------------
 // Control tools: ask to pause, resume or stop work. They need `WORK_CONTROL_SCOPE`.
@@ -633,7 +614,6 @@ export const WORK_CONTROL_TOOLS = {
 } as const;
 export type WorkControlToolName = keyof typeof WORK_CONTROL_TOOLS;
 export type WorkControlAction = (typeof WORK_CONTROL_TOOLS)[WorkControlToolName];
-export const WORK_CONTROL_ACTIONS = Object.values(WORK_CONTROL_TOOLS) as WorkControlAction[];
 
 export const WorkControlInput = z.object({
   work_id: WorkId,
@@ -658,7 +638,6 @@ export const StopWorkInput = WorkControlInput.extend({
 });
 
 export const WORK_CONTROL_STATUSES = ["requested", "queued", "applied", "refused"] as const;
-export type WorkControlStatus = (typeof WORK_CONTROL_STATUSES)[number];
 
 export const WorkControlReceiptSchema = z.object({
   receiptId: z.string(),

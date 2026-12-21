@@ -226,18 +226,6 @@ export async function removeWorkItemFile(
   return true;
 }
 
-export function createFakeWorkItemFileRemoval(store: Db) {
-  const calls: string[] = [];
-  return {
-    calls,
-    async remove(itemId: string): Promise<number> {
-      calls.push(itemId);
-      const removed = await store.run((q) => deleteWorkItemFilesSteps(q, itemId));
-      return removed.length;
-    },
-  };
-}
-
 export function createFakeWorkFileStorage(
   options: EvidenceStorage & { secrets?: (text: string) => Promise<boolean> },
 ): WorkFileStorage & { scanned: string[] } {
