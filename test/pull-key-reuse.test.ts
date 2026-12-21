@@ -200,6 +200,15 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
         });
         return created;
       }
+      const patching = /\/pulls\/(\d+)$/.exec(req.path);
+      if (req.method === "PATCH" && patching) {
+        const pull = pulls.find((entry) => entry.number === Number(patching[1]));
+        if (!pull) return { status: 404, body: { message: "Not Found" } };
+        const body = req.body as { title?: string; body: string };
+        if (body.title !== undefined) pull.title = body.title;
+        pull.body = body.body;
+        return { status: 200, body: pullJson(pull) };
+      }
       if (!ciReady && isMergeReadiness(req)) {
         const body = fakeMergeReadiness(
           (req.body as { variables: { head: string } }).variables.head,
