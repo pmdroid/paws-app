@@ -2345,6 +2345,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  // The source plugins Paws ships are offered while the experimental plugin system is on.
+  const issueSourcePlugins =
+    options?.issueSources ??
+    (experimentalSettings(paths.home).pluginSystem
+      ? (await import("./plugins")).builtinIssueSources()
+      : []);
   // What a source plugin's session mirror sends back is applied as the same act on the session page.
   const sessionMirror = createSessionMirror({
     db: store,
@@ -2379,7 +2385,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ? createLinearSource({ env: envSource, sharedAuth: () => linearAuthFacade })
     : null;
   const allIssueSources = [
-    ...(options?.issueSources ?? []),
+    ...issueSourcePlugins,
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
   ];
   const issueIntake =
