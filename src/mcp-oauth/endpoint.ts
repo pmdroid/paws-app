@@ -7,6 +7,7 @@ import {
   insertMcpTokenSteps,
   mcpClientSteps,
   mcpGrantSteps,
+  memberRepositoriesSteps,
   mcpTokenSteps,
   revokeMcpTokenSteps,
   rotateMcpRefreshSteps,
@@ -15,7 +16,6 @@ import {
   type Db,
   type McpGrantRow,
 } from "../db";
-import { memberRepositoriesSteps } from "../improvements";
 import {
   createRuntimeMcpHandler,
   MCP_ATTACHMENT_LIMITS,

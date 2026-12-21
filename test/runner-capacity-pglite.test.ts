@@ -104,25 +104,6 @@ function seedHelper(
   );
 }
 
-function seedRetro(db: Db, commandId: string, releasedAt?: number) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.retroDispatch).values({
-      commandId,
-      retroId: `retro-${commandId}`,
-      attempt: 1,
-      workspaceId: "acme",
-      runnerId: "box",
-      runnerFence: 0,
-      command: json(db, {}),
-      envelope: json(db, {}),
-      createdAt: 0,
-      issuedAt: 0,
-      expiresAt: 1,
-      ...(releasedAt === undefined ? {} : { releasedAt, releaseReason: "teardown" }),
-    }),
-  );
-}
-
 function seedJob(
   db: Db,
   id: number,
@@ -165,7 +146,7 @@ describeSharedPglite((store) => {
     });
   });
 
-  test("occupancy counts leased agent work, retros and unresolved teardown", async () => {
+  test("occupancy counts leased agent work and unresolved teardown", async () => {
     const db = store();
     await seedRunner(db, "box");
     await seedCapacity(db, "box");
@@ -176,19 +157,17 @@ describeSharedPglite((store) => {
     await seedHelper(db, "conversation", { purpose: "conversation" });
     await seedHelper(db, "ended", { endedAt: 1 });
     await seedHelper(db, "stale", { expiresAt: NOW });
-    await seedRetro(db, "retro-live");
-    await seedRetro(db, "retro-released", 1);
     await seedCommand(db, "command-check", { runnerId: "box", runId: "check", kind: "check" });
     await seedWork(db, "check", "box", { endedAt: 1 });
-    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 4 });
-    await seedResult(db, "check");
     expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 3 });
-    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 2 });
+    await seedResult(db, "check");
+    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 2 });
+    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 1 });
     const has = (extra: number) =>
       db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "leased", extra));
     expect(await has(0)).toBe(true);
-    expect(await has(1)).toBe(true);
-    expect(await has(2)).toBe(false);
+    expect(await has(2)).toBe(true);
+    expect(await has(3)).toBe(false);
   });
 
   test("slots stay held between commands until CI waits or the run is excluded", async () => {

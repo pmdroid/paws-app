@@ -157,11 +157,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         );
         return Response.json(reply(kept, true));
       } catch (error) {
-        if (error instanceof ClaimedElsewhere)
-          return Response.json(
-            { error: "The improvement inbox already accepted this finding and files its issue." },
-            { status: 409 },
-          );
         if (error instanceof NotKept)
           return Response.json({ error: error.message }, { status: 409 });
         journalCaught(error, "finding-issues.keep", item.id);
@@ -183,8 +178,7 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         now: now(),
       };
       pending = (async () => {
-        if (!(await store.run((q) => claimReviewFindingIssueSteps(q, claim))))
-          throw new ClaimedElsewhere();
+        await store.run((q) => claimReviewFindingIssueSteps(q, claim));
         const issue = await file(
           {
             key,
@@ -214,11 +208,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     try {
       return Response.json(reply(await pending, filed));
     } catch (error) {
-      if (error instanceof ClaimedElsewhere)
-        return Response.json(
-          { error: "The improvement inbox already accepted this finding and files its issue." },
-          { status: 409 },
-        );
       journalCaught(error, "finding-issues.file", item.id);
       const message = error instanceof Error && error.message ? error.message : String(error);
       return Response.json({ error: `Linear did not file the issue: ${message}` }, { status: 502 });
@@ -226,7 +215,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
   };
 }
 
-class ClaimedElsewhere extends Error {}
 class NotKept extends Error {}
 
 type KeptFinding = {
@@ -256,7 +244,7 @@ function* keepFindingSteps(
     by: principal.userId,
     now: at,
   };
-  if (!(yield* claimReviewFindingIssueSteps(q, claim))) throw new ClaimedElsewhere();
+  yield* claimReviewFindingIssueSteps(q, claim);
   const saved = yield* saveFollowUpsSteps(q, {
     originItemId: item.id,
     kind: "finding",

@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { reviewFindingKey as coreFindingKey } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -97,49 +97,24 @@ type ReviewFindingIssueClaimInput = {
   now: number;
 };
 
-/** Run inside a transaction: the accepted check and the claim are one step. */
+/** Records that this finding's issue is being filed, so the Findings page shows it as claimed. */
 export function* claimReviewFindingIssueSteps(
   q: Q,
   input: ReviewFindingIssueClaimInput,
-): Steps<boolean> {
-  const { improvement, improvementSource, reviewFinding, reviewFindingIssueClaim } = q.t;
-  const findingKey = coreFindingKey(input.finding);
-  const accepted = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(reviewFinding)
-      .innerJoin(
-        improvementSource,
-        and(
-          eq(improvementSource.sourceKind, "daily_finding"),
-          sql`${improvementSource.sourceKey} LIKE '%#' || ${reviewFinding.id} || ':%'`,
-        ),
-      )
-      .innerJoin(improvement, eq(improvement.id, improvementSource.improvementId))
-      .where(and(eq(reviewFinding.dedupeKey, findingKey), eq(improvement.reviewState, "accepted")))
-      .limit(1),
-  );
-  if (accepted !== undefined) return false;
+): Steps<void> {
+  const { reviewFindingIssueClaim } = q.t;
   yield* q.exec(
     q.orm
       .insert(reviewFindingIssueClaim)
       .values({
         key: input.key,
-        findingKey,
+        findingKey: coreFindingKey(input.finding),
         itemId: input.itemId,
         claimedBy: input.by,
         claimedAt: input.now,
       })
       .onConflictDoNothing({ target: reviewFindingIssueClaim.key }),
   );
-  return true;
-}
-
-export async function claimReviewFindingIssue(
-  store: Db,
-  input: ReviewFindingIssueClaimInput,
-): Promise<boolean> {
-  return store.transaction((q) => claimReviewFindingIssueSteps(q, input));
 }
 
 export type ReviewFindingIssueClaim = { findingKey: string; issue: ReviewFindingIssue | null };

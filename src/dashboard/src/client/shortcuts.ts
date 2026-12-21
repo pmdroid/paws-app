@@ -7,7 +7,6 @@ export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
   { keys: "g m", label: "Merge queue", route: { view: "mergeQueue" } },
   { keys: "g r", label: "Runners", route: { view: "runners", id: null } },
   { keys: "g f", label: "Findings", route: { view: "findings" } },
-  { keys: "g p", label: "Improvements", route: { view: "improvements", tab: "review", id: null } },
 ];
 
 export const ISSUE_LIST_SHORTCUTS = [

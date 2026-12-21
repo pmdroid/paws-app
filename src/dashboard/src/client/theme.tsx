@@ -296,7 +296,7 @@ function replace(node: DOMNode): ReactElement | undefined {
       return createElement("input", {
         ...props,
         className:
-          "size-5 shrink-0 accent-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring",
+          "size-3.5 shrink-0 accent-main focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring",
       });
     }
     if (attribs.type === "hidden") return createElement("input", props);
@@ -378,10 +378,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     );
   }
   if (name === "a") {
-    if (has("improvement-row"))
-      return styled(
-        "flex min-h-control min-w-0 flex-col gap-2 rounded-base border border-border bg-secondary-background px-4 py-3 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:bg-background aria-[current=true]:bg-accent",
-      );
     if (has("runner-row"))
       return styled(
         "flex min-w-0 flex-col gap-3 rounded-base border border-border bg-secondary-background px-4 py-3 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring sm:flex-row sm:items-center sm:justify-between",
@@ -403,12 +399,12 @@ function replace(node: DOMNode): ReactElement | undefined {
       );
     return styled(
       has("work-title")
-        ? "font-bold underline-offset-4 hover:underline"
+        ? "font-medium underline-offset-4 hover:underline"
         : "font-semibold underline decoration-1 underline-offset-4 hover:decoration-foreground",
     );
   }
   if (name === "h1" && has("sr-only")) return styled("sr-only");
-  if (name === "h1" && has("issue-title")) return styled("text-xl font-semibold tracking-tight");
+  if (name === "h1" && has("issue-title")) return styled("text-2xl font-semibold tracking-tight");
   if (has("timeline-dot"))
     return styled(
       cn(
@@ -416,12 +412,11 @@ function replace(node: DOMNode): ReactElement | undefined {
         stateColor((...names) => names.includes(attribs["data-state"] ?? "")),
       ),
     );
-  if (has("improvement-label")) return styled("text-sm font-normal text-muted-foreground");
   if (has("acct-heading", "acct-lede", "acct-item", "acct-add", "ds-hint")) return styled("");
   if (/^h[1-6]$/.test(name))
     return styled(
       name === "h1"
-        ? "text-3xl font-heading tracking-tight sm:text-4xl"
+        ? "text-2xl font-heading tracking-tight"
         : name === "h2"
           ? "text-xl font-heading"
           : "text-base font-heading",
@@ -546,10 +541,6 @@ function replace(node: DOMNode): ReactElement | undefined {
         {children()}
       </TableCell>
     );
-  if (has("improvements-layout"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[minmax(16rem,2fr)_minmax(0,3fr)] [&>*]:min-w-0",
-    );
   if (has("context-layout"))
     return styled(
       "grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)] [&>*]:min-w-0",
@@ -558,49 +549,9 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "flex min-w-0 flex-col gap-2 rounded-base border border-border bg-secondary-background p-3 aria-[current=true]:border-foreground",
     );
-  if (has("improvement-list-pane"))
-    return styled("flex min-w-0 flex-col gap-3 md:max-h-[80vh] md:overflow-y-auto md:p-1");
   if (has("segmented"))
     return styled(
       "inline-flex max-w-full flex-wrap items-center gap-1 self-start rounded-base border border-border p-1",
-    );
-  if (has("improvement-detail"))
-    return styled(
-      "@container flex min-w-0 flex-col gap-4 rounded-base border border-border bg-secondary-background p-4 [overflow-wrap:anywhere]",
-    );
-  if (has("improvement-head"))
-    return styled(
-      "-mx-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 pb-3 [&>h2]:min-w-0 [&>h2]:text-base",
-    );
-  if (has("improvement-period"))
-    return styled("ml-auto font-mono text-xs whitespace-nowrap text-muted-foreground");
-  if (has("improvement-fields"))
-    return styled("grid min-w-0 grid-cols-1 gap-x-8 gap-y-4 @md:grid-cols-2 [&>*]:min-w-0");
-  if (has("improvement-field")) return styled("flex min-w-0 flex-col gap-1");
-  if (has("improvement-detail-pane", "improvement-part"))
-    return styled("flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]");
-  if (name === "ul" && has("improvement-rows"))
-    return styled("flex min-w-0 list-none flex-col gap-2 p-0");
-  if (has("improvement-row-title")) return styled("text-base font-heading");
-  if (has("improvement-sources")) return styled("flex min-w-0 flex-col gap-4");
-  if (has("improvement-source"))
-    return styled("flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]");
-  if (
-    name === "ul" &&
-    has(
-      "improvement-evidence",
-      "improvement-deliveries",
-      "improvement-history",
-      "improvement-candidates",
-    )
-  )
-    return styled("flex min-w-0 list-none flex-col gap-2 p-0 [overflow-wrap:anywhere] [&>li]:py-1");
-  if (name === "ol" && has("improvement-report-items"))
-    return styled("flex min-w-0 list-none flex-col gap-4 p-0");
-  if (has("improvement-numbers")) return styled("flex list-none flex-wrap gap-4 p-0");
-  if (has("improvement-now"))
-    return styled(
-      "flex min-w-0 flex-col gap-2 rounded-base border border-dashed border-border bg-background p-3 [overflow-wrap:anywhere]",
     );
   if (has("status-meta")) return styled("flex min-w-0 flex-wrap items-center gap-3");
   if (has("status-actions"))
@@ -609,7 +560,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("issue-filters")) return styled("flex flex-wrap gap-2");
   if (name === "ul" && has("issue-list", "issue-items"))
     return styled(
-      "m-0 list-none divide-y-2 divide-border rounded-base border border-border bg-secondary-background p-0 [&>li]:px-4 [&>li]:py-4",
+      "m-0 list-none divide-y divide-border rounded-base border border-border bg-secondary-background p-0 [&>li]:px-4 [&>li]:py-4",
     );
   if (name === "ul" && has("runner-rows"))
     return styled("m-0 flex list-none flex-col gap-3 p-0 [&>li]:p-0");
@@ -705,7 +656,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (name === "ul" && has("runner-skill-list"))
     return styled("m-0 flex min-w-0 list-none flex-col gap-3 p-0");
   if (name === "ul" && has("run-setup-list"))
-    return styled("m-0 flex min-w-0 list-none flex-col divide-y-2 divide-border/15 p-0");
+    return styled("m-0 flex min-w-0 list-none flex-col divide-y divide-border/15 p-0");
   if (has("runner-skill"))
     return styled(
       "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere] [&>p]:col-span-full",
@@ -776,7 +727,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("skill-pick-copy")) return styled("flex min-w-0 flex-col gap-1");
   if (has("checkout-repo-body")) return styled("flex min-w-0 flex-col gap-4");
   if (name === "ul" && has("checkout-paths"))
-    return styled("m-0 list-none divide-y-2 divide-border border-y-2 border-border p-0");
+    return styled("m-0 list-none divide-y divide-border border-y border-border p-0");
   if (has("checkout-path")) return styled("flex min-w-0 flex-col gap-3 py-3");
   if (has("checkout-path-row"))
     return styled(
@@ -824,7 +775,7 @@ function replace(node: DOMNode): ReactElement | undefined {
     if (parent.includes("failed-test"))
       return styled("flex min-w-0 cursor-pointer flex-col gap-1 pb-2 text-sm");
     if (parent.includes("failed-tests-more"))
-      return styled("cursor-pointer pb-2 text-sm font-bold underline-offset-4 hover:underline");
+      return styled("cursor-pointer pb-2 text-sm font-medium underline-offset-4 hover:underline");
   }
   if (has("failed-test-head"))
     return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 break-all");
@@ -854,7 +805,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))
     return styled(
-      "flex min-w-0 flex-col gap-4 rounded-base border border-border bg-secondary-background p-4 sm:p-6",
+      "flex min-w-0 flex-col gap-4 rounded-base border border-border bg-secondary-background p-4",
     );
   if (has("kv")) return styled("grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 break-words");
   if (has("board", "dependency-levels"))
@@ -888,7 +839,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         {...props}
         className={cn(
           attribs.class,
-          "min-w-0 bg-secondary-background p-4 sm:p-6",
+          "min-w-0 bg-secondary-background p-4",
           has("selected") && "outline-2 outline-offset-2 outline-ring",
         )}
       >
@@ -961,7 +912,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   )
     return styled("flex min-w-0 flex-col gap-4");
   if (name === "ul" && has("overview-work"))
-    return styled("m-0 list-none divide-y-2 divide-border p-0");
+    return styled("m-0 list-none divide-y divide-border p-0");
   if (name === "li" || has("it", "act", "qe")) return styled("py-3");
   if (has("err-bar"))
     return styled(
@@ -974,7 +925,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (name === "p" || name === "small" || has("dim", "muted", "sub", "k", "clock", "foot", "mono"))
     return styled(has("mono") ? "font-mono text-xs" : "text-sm leading-relaxed");
   if (name === "summary")
-    return styled("cursor-pointer text-sm font-bold underline-offset-4 hover:underline");
+    return styled("cursor-pointer text-sm font-medium underline-offset-4 hover:underline");
   return createElement(name, props, children());
 }
 
@@ -998,7 +949,6 @@ function tableCell(has: (...names: string[]) => boolean): string | undefined {
       has("skill-cell") &&
         "skill-cell min-w-0 space-y-1 px-3 py-3 align-top [overflow-wrap:anywhere] sm:p-4",
       has("skill-state") && "skill-state w-px px-3 py-3 align-top [overflow-wrap:normal] sm:p-4",
-      has("retro-state") && "retro-state w-px whitespace-nowrap [&_*]:[overflow-wrap:normal]",
     ) || undefined
   );
 }
