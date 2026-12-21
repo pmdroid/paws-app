@@ -191,9 +191,9 @@ export function* workItemProjectsSteps(
   const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
-      .selectDistinct({ id: workItem.linearProjectId, name: workItem.linearProjectName })
+      .selectDistinct({ id: workItem.projectId, name: workItem.projectName })
       .from(workItem)
-      .where(inArray(workItem.linearProjectId, [...projectIds])),
+      .where(inArray(workItem.projectId, [...projectIds])),
   );
   return rows.flatMap((row) => (row.id === null ? [] : [{ id: row.id, name: row.name }]));
 }

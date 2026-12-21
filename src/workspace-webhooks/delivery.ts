@@ -30,14 +30,14 @@ function* currentSteps(
     !item?.sessionKey ||
     item.linearIssueId !== event.data.issue_id ||
     item.linearIdentifier !== event.data.issue_key ||
-    (item.linearProjectId || null) !== event.project_id ||
+    (item.projectId || null) !== event.project_id ||
     (!ended && (item.cancelRequested || item.state === "cancelled"))
   )
     return false;
   const scope = yield* webhookItemScopeSteps(q, {
     sessionKey: item.sessionKey,
     linearIssueId: item.linearIssueId,
-    linearProjectId: event.project_id,
+    projectId: event.project_id,
   });
   if (
     scope?.workspaceId !== event.workspace_id ||

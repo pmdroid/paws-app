@@ -396,8 +396,11 @@ export const workItem = pgTable(
     closeoutMs: bigint("closeout_ms", { mode: "number" }).default(0).notNull(),
     waitingMs: bigint("waiting_ms", { mode: "number" }).default(0).notNull(),
     recheckMs: bigint("recheck_ms", { mode: "number" }).default(0).notNull(),
-    linearProjectId: text("linear_project_id"),
-    linearProjectName: text("linear_project_name"),
+    /** The project the work belongs to, from its source or set when work starts. */
+    projectId: text("project_id"),
+    projectName: text("project_name"),
+    /** Label names from the work's source or set when work starts. Settings match on these. */
+    labels: jsonb().$type<string[]>().default([]).notNull(),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
     maxFixMs: bigint("max_fix_ms", { mode: "number" }).default(0).notNull(),

@@ -106,7 +106,8 @@ export type WorkItemRecord = {
   maxAwakeMs: number;
   maxFixMs: number;
   maxCloseoutMs: number;
-  linearProjectId?: string | null;
+  /** The project the item belongs to, from its source or set when work starts. */
+  projectId?: string | null;
   /** The head Closeout last accepted. Cleared when a later verdict on that work retires it. */
   acceptedHead: string | null;
   agentMs: number;
@@ -1946,7 +1947,7 @@ function mapItem({
     maxAwakeMs: row.maxAwakeMs,
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
-    linearProjectId: row.linearProjectId ?? null,
+    projectId: row.projectId ?? null,
     acceptedHead: row.acceptedHead ?? null,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,

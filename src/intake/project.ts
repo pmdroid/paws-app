@@ -1,4 +1,4 @@
-import type { WorkItemLinearProject } from "../db";
+import type { WorkItemProject } from "../core";
 import type { LinearSchedulingMetadata } from "../linear";
 
 /**
@@ -7,8 +7,16 @@ import type { LinearSchedulingMetadata } from "../linear";
  */
 export function snapshotProject(
   issue: LinearSchedulingMetadata,
-): WorkItemLinearProject | null | undefined {
+): WorkItemProject | null | undefined {
   if (issue.projectId === undefined) return undefined;
   if (issue.projectId === null) return null;
   return { id: issue.projectId, name: issue.projectName ?? null };
+}
+
+/**
+ * The issue's label names from a snapshot. Undefined when the read did not ask for them, so
+ * stored labels are left alone.
+ */
+export function snapshotLabels(issue: LinearSchedulingMetadata): string[] | undefined {
+  return issue.labels === undefined ? undefined : [...issue.labels];
 }

@@ -56,7 +56,7 @@ async function setup(
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ sessionKey: "session", linearProjectId: options.project ?? null })
+        .set({ sessionKey: "session", projectId: options.project ?? null })
         .where(eq(q.t.workItem.id, "item")),
     );
     const mode = options.mode === undefined ? "code" : options.mode;
@@ -414,7 +414,7 @@ async function secondItem(db: Db) {
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ sessionKey: "session", linearProjectId: "project-1" })
+        .set({ sessionKey: "session", projectId: "project-1" })
         .where(eq(q.t.workItem.id, "item-2")),
     );
   });
