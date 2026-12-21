@@ -698,10 +698,10 @@ async function verifyMergeCi() {
     await page.route(/\/api\/issues$/, (route) => route.fulfill({ json: issueList(full) }));
     await page.route(/\/api\/merge-queue$/, (route) => route.fulfill({ json: mergeQueueOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard/merge-queue"));
-    await expect(page.locator("[data-merge-counts]")).toHaveText(
-      "2 waiting for CI · 1 ready · 1 merging",
-    );
-    await expect(page.locator(".merge-ci-progress")).toHaveText(["4 of 7", "1 of 7"]);
+    await expect(page.locator(".mq-text").filter({ hasText: "Waiting on CI" })).toHaveText([
+      "Waiting on CI · 4 of 7 checks",
+      "Waiting on CI · 1 of 7 checks",
+    ]);
     await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([

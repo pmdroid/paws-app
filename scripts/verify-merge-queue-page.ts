@@ -127,11 +127,13 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/merge-queue`);
-    await expect(page.getByRole("heading", { name: "acme/platform" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "acme/web" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Repository not known" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "unknown", exact: true })).toHaveCount(0);
-    await expect(page.getByText("Back with the agent")).toBeVisible();
+    const lanes = page.locator(".mq-lane[data-merge-lane]");
+    await expect(lanes).toHaveCount(3);
+    await expect(lanes.nth(0)).toContainText("acme/platform");
+    await expect(lanes.nth(1)).toContainText("acme/web");
+    await expect(lanes.nth(2)).toContainText("repository not known");
+    await expect(page.getByRole("heading", { name: "Back with the agent" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Recently merged" })).toBeVisible();
     await expect(page.getByText("Waiting for review")).toBeVisible();
     await expect(page.getByRole("alert", { name: "Push outage on acme/web" })).toBeVisible();
     await expect(page.locator('a[href="/dashboard/issues/ENG-101"]').first()).toBeVisible();
@@ -139,10 +141,20 @@ try {
       const navigation = page.getByRole("link", { name: /Merge queue/ });
       await expect(navigation).toHaveAttribute("aria-current", "page");
       await expect(navigation.getByLabel("6 waiting")).toHaveText("6");
-      await expect(page.getByRole("columnheader", { name: "Detail" }).first()).toBeVisible();
-    } else {
-      await expect(page.getByRole("columnheader", { name: "Detail" }).first()).toBeHidden();
     }
+    const first = page.locator('[data-merge-item="ENG-101"]');
+    const second = page.locator('[data-merge-item="ENG-105"]');
+    await expect(first).toHaveAttribute("data-selected", "true");
+    await expect(first.locator("[data-merge-step]")).toHaveCount(4);
+    if (width > 900) expect((await second.boundingBox())?.height).toBe(32);
+    await page.keyboard.press("j");
+    await expect(second).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("Enter");
+    await expect(second.locator("[data-merge-step]")).toHaveCount(4);
+    await page.keyboard.press("Enter");
+    await expect(second.locator("[data-merge-step]")).toHaveCount(0);
+    await page.keyboard.press("k");
+    await expect(first).toHaveAttribute("data-selected", "true");
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);

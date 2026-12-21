@@ -12,7 +12,7 @@ import type {
 } from "../contract";
 import type { CloseoutView } from "./closeout";
 import type { MediaInfo } from "./evidence";
-import type { LaneFilter } from "./merge-queue";
+import type { MergeLanes } from "./merge-queue";
 import { esc } from "./format";
 import { PAGES } from "./navigation";
 import { routeResource, type Route } from "./route";
@@ -24,7 +24,7 @@ export interface RenderModel {
   setup?: SetupResponse | null;
   overviewSelection?: string;
   mergeQueue?: MergeQueueResponse | null;
-  mergeLanes?: { filter: LaneFilter; userId: string | null; query?: string };
+  mergeLanes?: MergeLanes;
   issues?: IssueListResponse | null;
   issue?: IssueDetailResponse | null;
   questions?: QuestionListResponse | null;

@@ -88,7 +88,6 @@ import {
 } from "./evidence";
 import { PAGES } from "./navigation";
 import { renderMergeQueue } from "./merge-queue";
-import { renderPushOutages } from "./push-outage";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { phaseCellHtml, phaseLine } from "./current-phase";
@@ -192,7 +191,7 @@ export function render(model: RenderModel): Rendered {
 function viewMergeQueue(model: RenderModel): string {
   const queue = model.mergeQueue;
   if (!queue || model.phase === "loading") return renderPending(model);
-  return `${pageHeading("mergeQueue")}${renderPushOutages(queue)}${renderMergeQueue(queue, model.mergeLanes)}`;
+  return renderMergeQueue(queue, model.mergeLanes);
 }
 
 function renderAlias(model: RenderModel): string {

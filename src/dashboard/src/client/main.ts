@@ -41,6 +41,7 @@ import { openDetail, renderBanner, renderPending, type RenderModel } from "./ren
 import { viewOverview } from "./overview-view";
 import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
+import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import {
   issueListRedirect,
   routePath,
@@ -88,7 +89,9 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell(issueShortcut);
+const shell = mountShell(
+  (key) => issueShortcut(key) || mergeQueueShortcut(key, paint, () => void reload()),
+);
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
@@ -173,17 +176,6 @@ document.addEventListener("input", (event) => {
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
   rememberSessionMessageDraft(event.target);
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""))
-    return;
-  if (document.querySelector('[role="dialog"]')) return;
-  const field = document.querySelector<HTMLInputElement>("input[data-merge-search]");
-  if (currentRoute().view !== "mergeQueue" || !field) return;
-  event.preventDefault();
-  field.focus();
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
 router.subscribe((state) => {
@@ -660,7 +652,7 @@ function paint(): void {
       selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
         .overviewOpen,
     mergeQueue: page.mergeQueue,
-    mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
+    mergeLanes: { ...mergeSearch(), ...mergeRows, userId: signedInUserId() },
     questions: page.questions,
     needsInput: needsInput.current(),
     question: page.question,
@@ -1038,6 +1030,11 @@ function onClick(event: MouseEvent): void {
   if (action === "merge-lanes") {
     const filter = target.closest("[data-merge-lanes]")?.getAttribute("data-merge-lanes");
     if (filter === "all" || filter === "mine") setMergeSearch({ lanes: filter });
+  }
+  if (action === "merge-expand") {
+    toggleMergeRow(target.closest("[data-action]")!);
+    paint();
+    return;
   }
   if (action === "merge-search-clear") {
     setMergeSearch({ q: "" });
