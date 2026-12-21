@@ -1,5 +1,52 @@
-import { statusApi, type Screen } from "./screen";
+import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+
+const ago = (minutes: number) => Date.parse(SCREEN_NOW) - minutes * 60_000;
+const path = "/workspace/alerts";
+const ready = '#alert-settings :is([role="alert"], .settings-empty:not([role]))';
+
+const alerts = [
+  {
+    id: "idle_capacity",
+    severity: "info",
+    title: "2 runner slots are free and nothing is queued",
+    detail: "No item has been queued for 30 minutes.",
+    since: ago(30),
+    count: 2,
+  },
+  {
+    id: "repeated_failure:item-1",
+    severity: "critical",
+    title: "ACME-204 failed 5 times with the same error",
+    detail: "Could not reach runner build-box: connection refused (192.0.2.14:22).",
+    since: ago(42),
+    count: 5,
+  },
+  {
+    id: "test_timeouts",
+    severity: "warning",
+    title: "Closeout's test check timed out 3 times",
+    detail: "3 Closeout test steps timed out in the last 6 hours.",
+    since: ago(95),
+    count: 3,
+  },
+  {
+    id: "merge_stalled",
+    severity: "critical",
+    title: "4 items ready to merge, none merged for 3 h 10 min",
+    detail:
+      "Main's latest CI failed: unit tests, build. Most common hold: Waiting for main's CI (3 of 4).",
+    since: ago(190),
+    count: 4,
+  },
+];
 
 export default [
-  { name: "workspace-alerts", path: "/workspace/alerts", api: statusApi() },
+  { name: "workspace-alerts", path, api: { ...statusApi(), "/api/alerts": alerts }, ready },
+  {
+    name: "workspace-alerts-none",
+    path,
+    api: { ...statusApi(), "/api/alerts": [] },
+    ready,
+    widths: [1440],
+  },
 ] satisfies Screen[];

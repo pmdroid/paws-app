@@ -74,19 +74,23 @@ test("Active shows critical and warning alerts", async () => {
     { id: "merge", severity: "warning", title: "Merge stalled", detail: "Waiting for CI.", since },
   ]);
   const root = await mounted();
-  const alerts = root.querySelector(".health-alerts")!;
+  const alerts = root.querySelector('[role="alert"]')!;
   expect(alerts.querySelector('[data-severity="critical"]')?.textContent).toContain(
     "Runner unavailable",
   );
   expect(alerts.querySelector('[data-severity="warning"]')?.textContent).toContain("Merge stalled");
+  expect(alerts.querySelectorAll('[role="listitem"]')).toHaveLength(2);
 });
 
-test("a failed load says the alerts couldn't be loaded", async () => {
+test("a failed load says the alerts couldn't be loaded and offers another try", async () => {
   healthAlerts = new Response(null, { status: 503 });
   const root = await mounted();
-  expect(root.querySelector(".settings-message.err")?.textContent).toBe(
-    "Alerts couldn't be loaded.",
-  );
+  expect(root.querySelector('[role="alert"]')?.textContent).toBe("Alerts couldn't be loaded.");
+  healthAlerts = Response.json([]);
+  root.querySelector<HTMLButtonElement>("button")!.click();
+  await until(() => root.textContent!.includes("No active alerts."));
+  expect(root.querySelector('[role="alert"], button')).toBeNull();
+  expect(requested).toEqual(["/api/alerts", "/api/alerts"]);
 });
 
 test("non-admins don't see the page", () => {

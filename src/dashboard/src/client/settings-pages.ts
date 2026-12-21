@@ -126,7 +126,7 @@ export const WORKSPACE_PAGES = [
   {
     id: "alerts",
     name: "Alerts",
-    description: "View active alerts.",
+    description: "Problems Paws sees right now. An alert goes away when its cause does.",
     sections: ["Active"],
   },
   {
@@ -353,7 +353,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
     mountPoint("time-limit-settings", "skill-settings"),
   "item-limits": () => mountPoint("item-limit-settings", "skill-settings"),
   telemetry: () => mountPoint("telemetry-settings", "agent-settings"),
-  alerts: () => mountPoint("alert-settings", "agent-settings"),
+  alerts: () => mountPoint("alert-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
   experimental: () => mountPoint("experimental-settings", "skill-settings"),

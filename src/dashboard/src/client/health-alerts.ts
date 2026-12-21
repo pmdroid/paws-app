@@ -1,5 +1,7 @@
 import { journalCaught } from "../journal";
 import { ago, esc } from "./format";
+import { settingsStatus } from "./settings-markup";
+import { settingsRow } from "./ui/design-markup";
 
 export const ALERTS_API_PATH = "/api/alerts";
 
@@ -62,21 +64,25 @@ export async function readHealthAlerts(): Promise<HealthAlert[] | null> {
   }
 }
 
-const LABELS: Record<HealthAlertSeverity, string> = {
-  critical: "Critical",
-  warning: "Warning",
-  info: "Info",
-};
+const SEVERITY = {
+  critical: ["bad", "Critical"],
+  warning: ["attention", "Warning"],
+  info: ["off", "Info"],
+} as const;
 
-function line(alert: HealthAlert, now: string): string {
+function row(alert: HealthAlert, now: string): string {
   const since = Number.isFinite(alert.since) ? ago(new Date(alert.since).toISOString(), now) : "";
   const facts = [
-    since ? `since ${since}` : "",
+    since ? `Since ${since}` : "",
     alert.count === undefined ? "" : `count ${alert.count}`,
   ]
     .filter(Boolean)
     .join(" · ");
-  return `<li class="health-alert" data-severity="${alert.severity}" data-alert="${esc(alert.id)}"><span class="health-alert-severity">${LABELS[alert.severity]}</span><div class="min-w-0"><p><b>${esc(alert.title)}</b></p><p class="health-alert-detail">${esc(alert.detail)}</p><p class="muted">${esc(facts)}</p></div></li>`;
+  const [state, label] = SEVERITY[alert.severity];
+  return `<div role="listitem" data-severity="${alert.severity}" data-alert="${esc(alert.id)}">${settingsRow(
+    { label: alert.title, hint: facts },
+    `${settingsStatus(state, label)}<p class="whitespace-pre-wrap">${esc(alert.detail)}</p>`,
+  )}</div>`;
 }
 
 export function renderHealthAlerts(
@@ -84,5 +90,5 @@ export function renderHealthAlerts(
   now: string,
 ): string {
   if (!alerts?.length) return "";
-  return `<section class="health-alerts" role="alert" aria-label="Health alerts"><ul role="list">${alerts.map((alert) => line(alert, now)).join("")}</ul></section>`;
+  return `<div role="alert" aria-label="Active alerts"><div role="list">${alerts.map((alert) => row(alert, now)).join("")}</div></div>`;
 }
