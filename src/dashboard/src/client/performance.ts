@@ -216,7 +216,7 @@ function sparkline(chart: {
     rows: points.map((point) => ({ cells: [clockLabel(point.at, range), esc(shown(point.v))] })),
     empty: "",
   });
-  return `<div data-design-primitive><div class="settings-usage settings-spark" data-perf-chart>${reading(chart.label, chart.value)}<svg viewBox="0 0 600 40" preserveAspectRatio="none" role="img" aria-label="${esc(`${chart.name}: ${chart.value}`)}"><line x1="0" x2="600" y1="39" y2="39"/>${warning}<polyline points="${line}"/>${marks}</svg><div><span>${clockLabel(data.from, range)}</span><span>${clockLabel(data.to, range)} UTC</span></div><details id="${esc(chart.id)}-values"><summary>Show values</summary><div class="ds-markup-slot">${values}</div></details></div></div>`;
+  return `<div data-design-primitive><div class="settings-usage settings-spark" data-perf-chart>${reading(chart.label, chart.value)}<svg viewBox="0 0 600 40" preserveAspectRatio="none" role="img" aria-label="${esc(`${chart.name}: ${chart.value}`)}"><line x1="0" x2="600" y1="39" y2="39"/>${warning}<polyline points="${line}"/>${marks}</svg><div><span>${range > 2 * 24 * HOUR_MS ? `${Math.round(range / (24 * HOUR_MS))}d` : `${Math.round(range / HOUR_MS)}h`} ago</span><span>Now</span></div><details id="${esc(chart.id)}-values"><summary>Show values</summary><div class="ds-markup-slot">${values}</div></details></div></div>`;
 }
 
 function callerCounts(series: Series[], data: Data, stepMs: number, top = 5) {
@@ -720,7 +720,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
             .join("")}</div>`,
         )
       : "",
-    budget.length
+    github.length && budget.length
       ? settingsRow(
           {
             label: "GitHub requests left",
@@ -741,13 +741,17 @@ function listed(names: string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+const page = (html: string) => `<div class="settings-perf">${html}</div>`;
+
 export function renderPerformance(view: View): string {
   const { data } = view;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : HOUR_MS;
   const services = (rows: string) =>
     group("services", "Linear, GitHub and the dashboard", linearBudgetRow(view, stepMs) + rows);
   if (view.error)
-    return `<p class="settings-message err" role="alert">${esc(view.error)}</p>${services("")}`;
+    return page(
+      `<p class="settings-message err" role="alert">${esc(view.error)}</p>${services("")}`,
+    );
   if (!data) return view.loading ? '<p class="settings-empty" role="status">Loading…</p>' : "";
 
   const missing: string[] = [];
@@ -768,27 +772,29 @@ export function renderPerformance(view: View): string {
   ].join("");
   const none = `No data in this range for ${listed(missing)}.`;
   const unavailable = (row: string) => `<div data-perf-unavailable>${row}</div>`;
-  return [
-    services(githubBudgetRow(data, stepMs)),
-    group(
-      "work",
-      "Where an issue's time goes",
-      host || calls
-        ? work
-        : work +
-            unavailable(
-              settingsRow(
-                { label: "Event loop, queues, CPU", hint: none },
-                quiet("Shown as sparklines once data exists."),
+  return page(
+    [
+      services(githubBudgetRow(data, stepMs)),
+      group(
+        "work",
+        "Where an issue's time goes",
+        host || calls
+          ? work
+          : work +
+              unavailable(
+                settingsRow(
+                  { label: "Event loop, queues, CPU", hint: none },
+                  quiet("Shown as sparklines once data exists."),
+                ),
               ),
-            ),
-    ),
-    host ? group("responsiveness", "Event loop, queues, CPU", host) : "",
-    calls ? group("calls", "Calls and routes", calls) : "",
-    (host || calls) && missing.length
-      ? unavailable(settingsRow({ label: "Not shown" }, quiet(none)))
-      : "",
-  ].join("");
+      ),
+      host ? group("responsiveness", "Event loop, queues, CPU", host) : "",
+      calls ? group("calls", "Calls and routes", calls) : "",
+      (host || calls) && missing.length
+        ? unavailable(settingsRow({ label: "Not shown" }, quiet(none)))
+        : "",
+    ].join(""),
+  );
 }
 
 function rangeTabs(view: { range: PerformanceRange; loading: boolean }): string {

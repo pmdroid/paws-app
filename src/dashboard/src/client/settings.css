@@ -179,6 +179,9 @@
   width: 14px;
   height: 14px;
 }
+.settings-spark {
+  max-width: 400px;
+}
 .settings-spark > svg {
   height: 40px;
   overflow: visible;
@@ -198,7 +201,7 @@
   stroke: var(--g5);
   stroke-dasharray: 3 3;
 }
-.settings-spark circle {
+.settings-spark > svg circle {
   fill: transparent;
   stroke: none;
 }
@@ -230,6 +233,9 @@
 }
 .ds-controls:has(.settings-sparks) {
   max-width: none;
+}
+.settings-perf .settings-table .ds-status {
+  vertical-align: middle;
 }
 .settings-perf-issues {
   width: 100%;

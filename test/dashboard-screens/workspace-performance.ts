@@ -194,22 +194,24 @@ const path = "/workspace/performance";
 const ready = "[data-perf-section]";
 const full = api(history, stages);
 const show =
-  (section: string): Screen["act"] =>
+  (selector: string): Screen["act"] =>
   async (page) => {
-    await page.evaluate(
-      `document.querySelector('[data-perf-section="${section}"]').scrollIntoView()`,
-    );
+    await page.evaluate(`document.querySelector('${selector}').scrollIntoView()`);
   };
 
 export default [
   { name: "workspace-performance", path, ready, api: full },
   {
+    ...{ name: "workspace-performance-checks", path, ready, api: full },
+    act: show('[aria-label="Slowest issues"]'),
+  },
+  {
     ...{ name: "workspace-performance-event-loop", path, ready, api: full },
-    act: show("responsiveness"),
+    act: show('[data-perf-section="responsiveness"]'),
   },
   {
     ...{ name: "workspace-performance-calls", path, ready, api: full },
-    act: show("calls"),
+    act: show('[data-perf-section="calls"]'),
   },
   {
     // The state in the mockup: both budgets and two issues, and no other measurement yet.
