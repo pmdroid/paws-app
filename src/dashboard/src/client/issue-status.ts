@@ -27,7 +27,6 @@ export interface IssueStatusInput {
   journey: Pick<Journey, "step" | "tone" | "headline">;
   needsPerson: boolean;
   verdict?: string | undefined;
-  takenOver?: boolean;
 }
 
 export function issueStatus({
@@ -36,7 +35,6 @@ export function issueStatus({
   journey,
   needsPerson,
   verdict,
-  takenOver,
 }: IssueStatusInput): IssueStatus {
   if (item.state === "merged") return { kind: "done", glyph: "merged", label: "Merged" };
   if (item.state === "completed") return { kind: "done", glyph: "merged", label: "Done" };
@@ -44,8 +42,6 @@ export function issueStatus({
     return { kind: "decision", glyph: "awaiting_input", label: "Needs your decision" };
   if (run?.usagePause || run?.state === "paused" || item.doing?.kind === "paused")
     return { kind: "paused", glyph: "stopped", label: "Paused" };
-  if (takenOver && item.state === "needs_human")
-    return { kind: "stopped", glyph: "stopped", label: "Taken over" };
   if (item.state === "stopped") return { kind: "stopped", glyph: "stopped", label: "Stopped" };
   if (item.state === "needs_human" || verdict === "rejected" || journey.tone === "failed")
     return { kind: "failed", glyph: "needs_human", label: "Failed" };
@@ -67,15 +63,6 @@ export function issueStatus({
   };
 }
 
-export type IssueStageId =
-  | "queued"
-  | "implementation"
-  | "fixes"
-  | "review"
-  | "closeout"
-  | "ci"
-  | "merge";
-
 export type IssueStageState = "done" | "current" | "upcoming" | "not_reached";
 
 export interface IssueStage {
@@ -86,15 +73,8 @@ export interface IssueStage {
   text: string;
 }
 
-const ORDER: readonly IssueStageId[] = [
-  "queued",
-  "implementation",
-  "fixes",
-  "review",
-  "closeout",
-  "ci",
-  "merge",
-];
+const ORDER = ["queued", "implementation", "fixes", "review", "closeout", "ci", "merge"] as const;
+export type IssueStageId = (typeof ORDER)[number];
 
 const NAMES: Record<IssueStageId, string> = {
   queued: "Queued",

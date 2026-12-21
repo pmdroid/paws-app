@@ -69,6 +69,6 @@ export function issueLayout(slots: IssueLayoutSlots): string {
       ${slot("controls", slots.controls)}
       ${slot("main", slots.main, "div", ' class="issue-main"')}
     </div>
-    ${slot("rail", slots.rail, "aside", ' class="issue-rail" aria-label="Checks and details"')}
+    ${slots.rail}
   </article>`;
 }

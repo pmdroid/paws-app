@@ -3136,20 +3136,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-mode-document {
   max-width: 1040px;
 }
-.issue-layout > .issue-rail {
-  @apply bg-[var(--g1)] px-4 py-6;
-}
-.issue-layout > .issue-rail .issue-facts-grid {
-  display: block;
-}
-.issue-layout > .issue-rail .issue-facts-grid > div {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  padding-bottom: var(--s-2);
-}
-.issue-layout > .issue-rail > * + h2 {
-  margin-top: var(--s-4);
-}
 .issue-layout .issue-status-row {
   display: flex;
   flex-wrap: wrap;

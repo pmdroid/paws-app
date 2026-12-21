@@ -30,7 +30,7 @@ test("the layout always renders every named slot, in both views", () => {
   for (const mode of ["simple", "detailed"] as const) {
     const html = page("ENG-102", mode);
     for (const slot of ISSUE_SLOTS) expect(html).toContain(`data-issue-slot="${slot}"`);
-    expect(html).toContain('aria-label="Checks and details"');
+    expect(html).toContain('aria-label="Issue properties" data-issue-slot="rail"');
     expect(html).toContain(
       `id="issue-view-${mode}" class="closeout-chip" data-action="issue-mode" data-mode="${mode}" aria-pressed="true"`,
     );
@@ -83,6 +83,12 @@ test("a needed decision and a failure are distinct from waiting", () => {
   const failed = page("ENG-102", "simple", (item) => void (item.state = "needs_human"));
   expect(statusOf(failed)).toBe("failed");
   expect(failed).toContain("Execution stopped with an error and has nothing to ask.");
+  const answeredStop = page("ENG-100", "simple", (item, data) => {
+    data.issue!.questions = [];
+    item.state = "needs_human";
+  });
+  expect(statusOf(answeredStop)).toBe("failed");
+  expect(answeredStop).not.toContain("Closeout needs a decision");
 });
 
 test("Simple keeps checks in the rail and Detailed moves live check evidence into the page", () => {
@@ -114,4 +120,5 @@ test("with no external issue the page keeps Paws navigation and leaves out track
   });
   expect(linked).toContain("Open in Linear");
   expect(linked).toContain("Restart it from its Linear session.");
+  expect(linked.split('href="https://linear.app/acme/issue/ENG-102"').length).toBe(2);
 });

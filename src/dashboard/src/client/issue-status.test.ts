@@ -30,10 +30,6 @@ test("each work state gets its own status kind, glyph and text", () => {
     kind: "stopped",
     label: "Stopped",
   });
-  expect(issueStatus(input({ state: "needs_human", takenOver: true }))).toMatchObject({
-    kind: "stopped",
-    label: "Taken over",
-  });
   expect(issueStatus(input({ state: "needs_human" }))).toMatchObject({
     kind: "failed",
     glyph: "needs_human",
