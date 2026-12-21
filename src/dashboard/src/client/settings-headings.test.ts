@@ -8,6 +8,7 @@ import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createDebugSettings } from "./debug-settings";
+import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
@@ -100,6 +101,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "issue-vm-settings": createIssueVmSettings,
   "closeout-settings": createCloseoutSettings,
   "runner-vm-keys": createRunnerVmKeys,
+  "issue-sources": createIssueSources,
   "doctor-checks": createDoctorChecks,
   "time-limit-settings": createTimeLimitSettings,
   "item-limit-settings": createItemLimitSettings,

@@ -19,7 +19,7 @@ import {
   type LinearWebhookWarning,
 } from "../db";
 import { doctorAgentProfiles, type DoctorAgentConfig } from "./agents";
-import { realProbeFacts, type GitHubDoctorFacts, type ProbeFacts } from "./probe";
+import { linearConnected, realProbeFacts, type GitHubDoctorFacts, type ProbeFacts } from "./probe";
 
 export type DoctorCheck = {
   name: string;
@@ -53,6 +53,7 @@ const FIX = {
   linearClient:
     "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and enter the client through the setup link.",
   mode: "Connect your Linear workspace in the Paws website.",
+  config: "Fix the setting the detail names, then restart Paws.",
   team: "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
   workspace: LINEAR_WORKSPACE_REQUIRED,
   adapter: "Run bun install in the paws checkout.",
@@ -102,9 +103,16 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       FIX.home,
     ),
   ];
-  {
+  const linear = linearConnected(facts);
+  if (linear) {
     if (facts.linearClient) checks.push(linearClientCheck(facts.linearClient));
     checks.push(linearCheck(facts), workspaceCheck(probe.env, facts), teamCheck(facts));
+  } else {
+    // A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
+    if (facts.linearClient && facts.linearClient.error !== null)
+      checks.push(linearClientCheck(facts.linearClient));
+    if (facts.configError !== null)
+      checks.push(check("config", false, facts.configError, FIX.config));
   }
   checks.push(...githubAppChecks(probe, facts.githubDoctor));
   checks.push(
@@ -137,16 +145,20 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   if (facts.tailscaleAuthKey !== undefined)
     checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
   if (facts.webhooks) {
-    const webhook =
-      facts.linearClient?.webhook ?? (env.linearWebhookSecret !== null ? "environment" : "unset");
+    if (linear) {
+      const webhook =
+        facts.linearClient?.webhook ?? (env.linearWebhookSecret !== null ? "environment" : "unset");
+      checks.push(
+        check(
+          "linear-webhook",
+          webhook !== "unset",
+          webhook !== "unset" ? `secret configured (${webhook})` : "LINEAR_WEBHOOK_SECRET is empty",
+          FIX.webhook,
+        ),
+        ...(facts.linearWebhook === undefined ? [] : [webhookDeliveryCheck(facts.linearWebhook)]),
+      );
+    }
     checks.push(
-      check(
-        "linear-webhook",
-        webhook !== "unset",
-        webhook !== "unset" ? `secret configured (${webhook})` : "LINEAR_WEBHOOK_SECRET is empty",
-        FIX.webhook,
-      ),
-      ...(facts.linearWebhook === undefined ? [] : [webhookDeliveryCheck(facts.linearWebhook)]),
       check(
         "public-url",
         facts.publicUrl !== null && facts.publicUrl.startsWith("https://"),

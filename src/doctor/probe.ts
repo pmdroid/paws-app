@@ -108,6 +108,11 @@ export type ProbeFacts = {
   };
 };
 
+/** Paws holds a Linear credential: an access token from the environment or a stored token. */
+export function linearConnected(facts: ProbeFacts): boolean {
+  return facts.linear.attempted;
+}
+
 export async function realProbeFacts(
   env: EnvSource,
   store: Db,

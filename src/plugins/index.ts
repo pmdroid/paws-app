@@ -6,6 +6,7 @@ import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition
 export {
   PLUGIN_API_VERSION,
   definePlugin,
+  type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,
   type VmLifecycleReporter,
@@ -24,6 +25,17 @@ export {
   type IssueProviderStatus,
   type IssuePullRequestLink,
   type IssueRequestOptions,
+  type IssueSource,
+  type IssueSourceAccount,
+  type IssueSourceBudget,
+  type IssueSourceCallback,
+  type IssueSourceConnected,
+  type IssueSourceConnectRequest,
+  type IssueSourceConnectStart,
+  type IssueSourceContext,
+  type IssueSourceIdentities,
+  type IssueSourceSpend,
+  type IssueSourceState,
   type IssueWebhookRequest,
   type IssueWebhookResult,
   type ResolvedIssueActor,
@@ -107,6 +119,12 @@ export {
   FAKE_SIGNATURE_HEADER,
   type FakeIssueProvider,
 } from "./fake-issue-provider";
+export {
+  createFakeIssueSource,
+  fakeIssueSourceDefinition,
+  type FakeIssueSource,
+  type FakeIssueSourceGrant,
+} from "./fake-issue-source";
 export {
   runIssueProviderContract,
   type IssueProviderContractCheck,

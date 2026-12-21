@@ -88,6 +88,19 @@ export function authorizeWorkspaceMemberByEmail(db: Db): IssueActorAuthorizer {
   };
 }
 
+/** Where an instance's catch-up position is kept, when it isn't core's own cursor table. */
+export type IssueCursorStore = {
+  read(): Promise<string | null>;
+  write(cursor: string | null): Promise<void>;
+};
+
+/** What an instance added while Paws runs brings with it. */
+export type IssueInstanceHooks = {
+  /** Decides who may act through this instance, in place of the intake's own rule. */
+  authorize?: IssueActorAuthorizer;
+  cursor?: IssueCursorStore;
+};
+
 export type IssueIntakeOptions = {
   db: Db;
   providers: readonly IssueProviderInstance[];
@@ -109,7 +122,8 @@ export function createIssueIntake(options: IssueIntakeOptions) {
   const now = options.now ?? Date.now;
   const owner = options.owner ?? `issue-intake:${crypto.randomUUID()}`;
   const instances = new Map<string, IssueProviderInstance>();
-  for (const entry of options.providers) {
+  const hooks = new Map<string, IssueInstanceHooks>();
+  function add(entry: IssueProviderInstance) {
     if (!INSTANCE_NAME.test(entry.instance))
       throw new Error(`Issue provider instance "${entry.instance}" has an invalid name.`);
     if (entry.definition.kind !== "issue-provider")
@@ -118,10 +132,12 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       throw new Error(`Duplicate issue provider instance "${entry.instance}".`);
     instances.set(entry.instance, entry);
   }
+  for (const entry of options.providers) add(entry);
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let draining: Promise<void> | null = null;
   let again = false;
   let stopped = false;
+  let running = false;
 
   async function commit(
     instance: string,
@@ -194,20 +210,27 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     const entry = instances.get(instance);
     if (entry === undefined) throw new Error(`Unknown issue provider instance "${instance}".`);
     if (!(await entry.provider.connection()).connected) return 0;
-    const stored = await options.db.run((q) => issueProviderCursorSteps(q, instance));
-    const result = await entry.provider.poll(stored?.cursor ?? null);
+    const own = hooks.get(instance)?.cursor;
+    const cursor = own
+      ? await own.read()
+      : ((await options.db.run((q) => issueProviderCursorSteps(q, instance)))?.cursor ?? null);
+    const result = await entry.provider.poll(cursor);
     const added = await commit(instance, result.events, "poll", null);
     // The cursor moves only after the events it covers are stored.
-    await options.db.transaction((q) =>
-      setIssueProviderCursorSteps(q, instance, result.cursor, now()),
-    );
+    if (own) await own.write(result.cursor);
+    else
+      await options.db.transaction((q) =>
+        setIssueProviderCursorSteps(q, instance, result.cursor, now()),
+      );
     if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     return added;
   }
 
   function schedulePoll(entry: IssueProviderInstance, delayMs: number) {
-    if (stopped) return;
+    // An instance that was removed or replaced since the timer was set polls no more.
+    if (stopped || instances.get(entry.instance) !== entry) return;
     const timer = setTimeout(() => {
+      if (instances.get(entry.instance) !== entry) return;
       const poll = async () => {
         try {
           await pollOnce(entry.instance);
@@ -253,7 +276,8 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     if (record.actorId === null) return { outcome: "refused", reason: "the source named no actor" };
     const actor = await provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
-    const ownerOfWork = await options.authorize(actor, {
+    const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
+    const ownerOfWork = await authorize(actor, {
       instance: entry.instance,
       event: record.event,
     });
@@ -360,17 +384,39 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     provider(instance: string): IssueProvider | undefined {
       return instances.get(instance)?.provider;
     },
+    /**
+     * Add an instance while Paws runs, as when a workspace connects a source. It gets its webhook
+     * address at once and its first catch-up poll when the intake is running.
+     */
+    register(entry: IssueProviderInstance, instanceHooks: IssueInstanceHooks = {}) {
+      add(entry);
+      hooks.set(entry.instance, instanceHooks);
+      if (running) {
+        schedulePoll(entry, 0);
+        wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
+      }
+    },
+    /** Remove an instance. Its webhook address answers 404 and its stored events are refused. */
+    unregister(instance: string) {
+      instances.delete(instance);
+      hooks.delete(instance);
+      const timer = timers.get(instance);
+      if (timer !== undefined) clearTimeout(timer);
+      timers.delete(instance);
+    },
     /** For `POST /webhooks/issues/<instance>`. Fails closed: an unverified body gets 401. */
     handleWebhook,
     pollOnce,
     drain: wake,
     start() {
       stopped = false;
+      running = true;
       for (const entry of instances.values()) schedulePoll(entry, 0);
       wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
     },
     async stop() {
       stopped = true;
+      running = false;
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
       await draining;

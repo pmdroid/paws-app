@@ -942,3 +942,83 @@ describe("issue intake route", () => {
     }
   });
 });
+
+describe("instances added while Paws runs", () => {
+  test("a registered instance gets a webhook address, and its own rule and catch-up position", async () => {
+    await seedWorkspace();
+    const { intake, calls } = makeIntake({ providers: [] });
+    const added = createFakeIssueProvider({ instance: "added", now });
+    added.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    added.users.set("actor-9", { id: "actor-9", name: "Nine", email: null });
+    const event = added.record({
+      externalId: "iss-1",
+      event: "start_requested",
+      actorId: "actor-9",
+    });
+    expect((await intake.handleWebhook("added", added.deliver([event]).request)).status).toBe(404);
+
+    const asked: string[] = [];
+    const cursors: (string | null)[] = [];
+    let cursor: string | null = "0";
+    intake.register(instanceOf(added), {
+      // The intake's own rule would refuse this actor: the source shares no email.
+      authorize: async (actor, context) => {
+        asked.push(`${context.instance}:${actor.id}`);
+        return { workspaceId: "workspace", userId: "member-1" };
+      },
+      cursor: {
+        read: async () => cursor,
+        async write(next) {
+          cursors.push(next);
+          cursor = next;
+        },
+      },
+    });
+    expect(intake.instances()).toEqual(["added"]);
+    expect(() => intake.register(instanceOf(added))).toThrow("Duplicate");
+
+    expect((await intake.handleWebhook("added", added.deliver([event]).request)).status).toBe(200);
+    await intake.drain();
+    expect(asked).toEqual(["added:actor-9"]);
+    expect(calls.start.map((request) => request.owner)).toEqual([
+      { workspaceId: "workspace", userId: "member-1" },
+    ]);
+
+    // The catch-up position is the hook's, not core's own cursor table.
+    expect(await intake.pollOnce("added")).toBe(0);
+    expect(cursors).toEqual(["1"]);
+    const kept = await store.db.run(function* (q) {
+      return yield* q.all(q.orm.select().from(q.t.issueProviderCursor));
+    });
+    expect(kept).toEqual([]);
+  });
+
+  test("an unregistered instance answers 404 and its stored events are refused", async () => {
+    await seedWorkspace();
+    const { intake, calls } = makeIntake({ providers: [] });
+    intake.register(instanceOf(provider));
+    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    const event = provider.record({
+      externalId: "iss-1",
+      event: "start_requested",
+      actorId: "actor-1",
+    });
+    // The first try fails, so the event is still stored when the instance goes away.
+    provider.failures.set("load", [new Error("source down")]);
+    expect((await intake.handleWebhook("fake", provider.deliver([event]).request)).status).toBe(
+      200,
+    );
+    await intake.drain();
+    expect((await storedEvent(event.eventId))?.outcome).toBeNull();
+    intake.unregister("fake");
+    expect(intake.instances()).toEqual([]);
+    clock += 30_000;
+    await intake.drain();
+    expect(calls.start).toEqual([]);
+    expect((await storedEvent(event.eventId))?.outcome).toBe("refused");
+    expect((await intake.handleWebhook("fake", provider.deliver([event]).request)).status).toBe(
+      404,
+    );
+    await expect(intake.pollOnce("fake")).rejects.toThrow("Unknown issue provider instance");
+  });
+});

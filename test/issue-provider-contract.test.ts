@@ -13,11 +13,16 @@ import {
 // Temporary deep import until src/linear/index.ts exports the Linear issue provider.
 import {
   createFakeIssueProvider,
+  createFakeIssueSource,
   runIssueProviderContract,
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,
   type IssueWebhookRequest,
 } from "../src/plugins";
+import { createIssueIntake } from "../src/issue-intake";
+import { createIssueSources } from "../src/issue-sources";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
@@ -100,6 +105,163 @@ describe("the issue provider contract", () => {
       "started",
       "completed",
     ]);
+  });
+
+  test("the synthetic source connects, takes a webhook, shows a health row and keeps its cursor across a restart", async () => {
+    const store = await tempStore();
+    const stops: (() => Promise<void>)[] = [];
+    try {
+      await seed(store.db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      );
+      const sealed = new Map<string, string>();
+      const secrets = {
+        seal(name: string, value: string) {
+          sealed.set(name, value);
+          return `sealed:${name}`;
+        },
+        open: (name: string) => sealed.get(name) ?? "",
+      };
+      // One Paws process over the shared database.
+      const boot = (source: ReturnType<typeof createFakeIssueSource>) => {
+        const intake = createIssueIntake({
+          db: store.db,
+          providers: [],
+          authorize: async () => null,
+          handlers: { start: async () => ({ kind: "started" }) },
+          now: () => NOW,
+        });
+        stops.push(() => intake.stop());
+        const host = createIssueSources({
+          db: store.db,
+          sources: [source],
+          intake,
+          secrets,
+          publicUrl: "https://paws.example.test",
+          now: () => NOW,
+        });
+        return { intake, host };
+      };
+
+      const source = createFakeIssueSource({ now: () => NOW });
+      const first = boot(source);
+      const callbackUrl =
+        "https://paws.example.test/api/settings/issue-sources/fake-source/callback";
+      // Not connected: no webhook address and no health row.
+      expect(
+        (await first.intake.handleWebhook("fake-source", new Request("http://paws.test/"))).status,
+      ).toBe(404);
+      expect(await first.host.health()).toEqual([]);
+
+      // Connect.
+      await first.host.saveSettings("workspace", "fake-source", { site: "acme" });
+      source.grants.set("code-1", {
+        account: { id: "acct-1", name: "Acme" },
+        webhookSecret: "source-secret",
+      });
+      const started = await first.host.connect("workspace", "fake-source", {
+        userId: null,
+        callbackUrl,
+      });
+      if (!started.ok || started.kind !== "redirect") throw new Error("Expected a redirect.");
+      const state = new URL(started.url).searchParams.get("state")!;
+      expect(
+        await first.host.callback("fake-source", {
+          query: { state, code: "code-1" },
+          callbackUrl,
+          userId: null,
+        }),
+      ).toEqual({ ok: true, workspaceId: "workspace", source: "fake-source" });
+      expect((await first.host.list("workspace"))[0]).toMatchObject({
+        state: "connected",
+        account: { id: "acct-1", name: "Acme" },
+        webhookUrl: "https://paws.example.test/webhooks/issues/fake-source",
+      });
+
+      // The source's side of the install.
+      const remote = source.remote("fake-source");
+      remote.addIssue({ externalId: "issue-1", key: "FAKE-1", title: "Add widgets" });
+      remote.users.set("user-1", { id: "user-1", name: "Sam", email: null });
+      remote.blockers.set("issue-1", ["issue-0"]);
+      const event = remote.record({
+        externalId: "issue-1",
+        event: "start_requested",
+        actorId: "user-1",
+      });
+
+      // Receives a webhook, signed with the secret the install stored.
+      const delivered = await first.intake.handleWebhook(
+        "fake-source",
+        remote.deliver([event], { deliveryId: "delivery-0", at: NOW }).request,
+      );
+      expect(delivered.status).toBe(200);
+      expect(await delivered.json()).toEqual({ ok: true, events: 1, added: 1 });
+      await first.intake.drain();
+
+      // Shows a health row.
+      expect(await first.host.health("workspace")).toContainEqual({
+        workspaceId: "workspace",
+        source: "fake-source",
+        id: "fake-source.connection",
+        label: "Fake source connection",
+        ok: true,
+        detail: null,
+      });
+
+      // The provider the install serves keeps the provider contract.
+      const provider = first.intake.provider("fake-source")!;
+      const fixture: IssueProviderContractFixture = {
+        provider,
+        instance: "fake-source",
+        issue: { externalId: "issue-1", key: "FAKE-1" },
+        missingExternalId: "issue-missing",
+        actor: { id: "user-1" },
+        signedWebhook: () => remote.deliver([event], { deliveryId: "delivery-1", at: NOW }).raw,
+        tamperedWebhook: () =>
+          tamper(remote.deliver([event], { deliveryId: "delivery-1", at: NOW }).raw),
+        staleWebhook: () =>
+          remote.deliver([event], { deliveryId: "delivery-2", at: NOW - 5 * 60_000 }).raw,
+        async readStatus(externalId) {
+          return (
+            remote.statuses.findLast((entry) => entry.externalId === externalId)?.status ?? null
+          );
+        },
+      };
+      expectAllOk(await runIssueProviderContract(fixture));
+
+      // Keeps a cursor across a restart.
+      source.polls.length = 0;
+      await first.intake.pollOnce("fake-source");
+      expect(source.polls).toEqual([{ instance: "fake-source", cursor: null }]);
+      await first.intake.stop();
+      await first.host.stop();
+
+      const restarted = createFakeIssueSource({ remotes: source.remotes, now: () => NOW });
+      const second = boot(restarted);
+      await second.host.start();
+      expect(second.intake.instances()).toEqual(["fake-source"]);
+      await second.intake.pollOnce("fake-source");
+      expect(restarted.polls).toEqual([{ instance: "fake-source", cursor: "1" }]);
+      // The stored secret still verifies, and the health row is back.
+      const again = await second.intake.handleWebhook(
+        "fake-source",
+        remote.deliver([event], { deliveryId: "delivery-3", at: NOW }).request,
+      );
+      expect(again.status).toBe(200);
+      expect((await second.host.health("workspace")).map((row) => row.ok)).toEqual([true, true]);
+
+      // Disconnected, the address and the rows are gone.
+      await second.host.disconnect("workspace", "fake-source");
+      expect(
+        (await second.intake.handleWebhook("fake-source", new Request("http://paws.test/"))).status,
+      ).toBe(404);
+      expect(await second.host.health()).toEqual([]);
+    } finally {
+      for (const stop of stops) await stop();
+      await store.close();
+    }
   });
 });
 

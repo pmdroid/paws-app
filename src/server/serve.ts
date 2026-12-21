@@ -1,4 +1,5 @@
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
+import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
 import {
@@ -143,6 +144,7 @@ import {
   STORAGE_USAGE_REFRESH_PATH,
   MEMBER_VM_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
+  localRequest,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
@@ -188,7 +190,7 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
-import { isDashboardPage, isDashboardPath } from "../dashboard-links";
+import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
   handleVmHostsListRequest,
@@ -223,7 +225,8 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  doctor?: () => Promise<readonly DoctorCheck[]>;
+  /** Doctor's checks; `scope` names the workspace whose source plugin rows to include. */
+  doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
@@ -276,6 +279,11 @@ export type ServerOptions = {
   linearWebhook?: LinearWebhookDeps;
   /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  /** Source plugins a workspace connects from Workspace › Integrations. */
+  issueSources?: Pick<
+    IssueSources,
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect"
+  >;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
@@ -440,6 +448,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhookSecret,
           linearWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
+          ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
@@ -552,6 +561,7 @@ type Secrets = {
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  issueSources?: ServerOptions["issueSources"];
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
@@ -949,6 +959,50 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
+  if (
+    (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
+    secrets.issueSources &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+    // On a local Paws with no sign-in, only the local origin may change sources. The browser comes
+    // back to the callback from the source's own site, so that one GET is checked for a local host
+    // only; its single-use connect state is what ties it to the connect that began here.
+    const callback = request.method === "GET" && path.endsWith("/callback");
+    if (
+      workspace === undefined &&
+      !(callback
+        ? ["127.0.0.1", "localhost", "[::1]"].includes(new URL(request.url).hostname)
+        : localRequest(request))
+    )
+      return Response.json(
+        { error: "Source plugins are only available on the local Paws origin" },
+        { status: 403 },
+      );
+    if (principal !== undefined && !isWorkspaceAdmin(principal.role))
+      return Response.json(
+        { error: "Only workspace admins can connect sources." },
+        { status: 403 },
+      );
+    return (await handleIssueSourceRequest(request, {
+      sources: secrets.issueSources,
+      workspaceId,
+      userId: principal?.userId ?? null,
+      csrfToken,
+      origin: workspace?.origin ?? new URL(request.url).origin,
+      integrationsPath: dashboardPath("/workspace/integrations"),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+    }))!;
+  }
   if (path === CLOSEOUT_SUMMARY_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
@@ -1075,7 +1129,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json({ checks: await secrets.doctor() });
+    return Response.json({
+      checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
+    });
   }
   if (
     (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&

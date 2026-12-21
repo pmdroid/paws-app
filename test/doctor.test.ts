@@ -72,6 +72,30 @@ const NAMES = [
   "repository",
 ];
 
+const LINEAR_NAMES: readonly string[] = [
+  "linear-client",
+  "linear",
+  "linear-workspace",
+  "linear-team",
+  "linear-webhook",
+  "linear-webhook-delivery",
+];
+
+function withoutLinear(probed: DoctorProbe): DoctorProbe {
+  probed.facts = {
+    ...probed.facts,
+    linear: {
+      attempted: false,
+      reachable: false,
+      viewerId: null,
+      viewerMatches: false,
+      teamFound: false,
+      error: null,
+    },
+  };
+  return probed;
+}
+
 test("doctor reports the local prerequisites and skips webhook checks", () => {
   const checks = doctorChecks(probe(true));
   expect(checks.map((item) => item.name)).toEqual(NAMES);
@@ -275,9 +299,9 @@ test("doctor names what is missing and does not print secret values", () => {
   );
   expect(checks.every((item) => item.ok)).toBe(false);
   const text = formatDoctor(checks);
-  expect(text).toContain("missing linear:");
+  const names = checks.map((item) => item.name);
+  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
   expect(text).toContain("missing github-app:");
-  expect(text).toContain("ok linear-webhook:");
   expect(text).not.toContain("ngrok");
   expect(text).not.toContain("linear-mode");
   expect(text).toContain("missing public-url:");
@@ -465,29 +489,98 @@ test("doctor uses role profiles carried by the real probe", () => {
   expect(checks.find((item) => item.name === "codex-acp")?.note).toBe(true);
 });
 
-test("doctor requires Linear credentials alongside the GitHub App checks", () => {
-  const ready = probe(true);
+test("doctor shows no Linear rows without a Linear credential, only the GitHub ones", () => {
+  const ready = withoutLinear(probe(true));
   ready.facts = {
     ...ready.facts,
     team: null,
     teamId: null,
-    linear: {
-      attempted: false,
-      reachable: false,
-      viewerId: null,
-      viewerMatches: false,
-      teamFound: false,
-      error: null,
-    },
+    webhooks: true,
+    publicUrl: "https://paws.example.com",
+    linearWebhook: { reason: "missed", lastVerifiedMs: 1000, missedMs: 2000 },
+    linearClient: { client: "unset", webhook: "unset", error: null },
   };
   const checks = doctorChecks(ready);
-  expect(checks.find((item) => item.name === "linear")?.ok).toBe(false);
   const names = checks.map((item) => item.name);
-  for (const name of ["github-app", "github-app-installation", "github-app-push", "linear"])
+  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
+  expect(names).not.toContain("config");
+  expect(checks.find((item) => item.name === "public-url")?.ok).toBe(true);
+  for (const name of ["github-app", "github-app-installation", "github-app-push"])
     expect(names).toContain(name);
   for (const name of ["github-auth", "github-token-store", "gh-login", "gh-push"])
     expect(names).not.toContain(name);
   expect(formatDoctor(checks)).not.toContain("ghs_");
+});
+
+test("doctor shows every Linear row with a Linear credential", () => {
+  const ready = probe(true);
+  ready.facts = {
+    ...ready.facts,
+    webhooks: true,
+    publicUrl: "https://paws.example.com",
+    linearWebhook: null,
+    linearClient: { client: "settings", webhook: "settings", error: null },
+  };
+  const names = doctorChecks(ready).map((item) => item.name);
+  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual(LINEAR_NAMES);
+  expect(names.slice(0, 7)).toEqual([
+    "git",
+    "bun",
+    "home",
+    "linear-client",
+    "linear",
+    "linear-workspace",
+    "linear-team",
+  ]);
+  expect(names).toContain("public-url");
+
+  const unreachable = probe(true);
+  unreachable.facts.linear = {
+    ...unreachable.facts.linear,
+    reachable: false,
+    error: "Linear could not be reached",
+  };
+  expect(doctorChecks(unreachable).find((item) => item.name === "linear")).toMatchObject({
+    ok: false,
+    detail: "Linear could not be reached",
+  });
+});
+
+test("doctor reports a settings error as config without Linear and under linear with it", () => {
+  const error = "PAWS_GITHUB_REPOS: repository must be owner/name";
+  const standalone = withoutLinear(probe(true));
+  standalone.facts.configError = error;
+  const checks = doctorChecks(standalone);
+  expect(checks.find((item) => item.name === "config")).toEqual({
+    name: "config",
+    ok: false,
+    detail: error,
+    fix: "Fix the setting the detail names, then restart Paws.",
+  });
+  const names = checks.map((item) => item.name);
+  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
+
+  const connected = probe(true);
+  connected.facts.configError = error;
+  const rows = doctorChecks(connected);
+  expect(rows.find((item) => item.name === "linear")).toMatchObject({ ok: false, detail: error });
+  expect(rows.some((item) => item.name === "config")).toBe(false);
+});
+
+test("a half-set Linear OAuth client shows without a Linear credential, alone", () => {
+  const standalone = withoutLinear(probe(true));
+  standalone.facts.linearClient = {
+    client: "unset",
+    webhook: "unset",
+    error: "LINEAR_CLIENT_SECRET is set, but LINEAR_CLIENT_ID is not",
+  };
+  const linearRows = doctorChecks(standalone).filter((item) => LINEAR_NAMES.includes(item.name));
+  expect(linearRows).toHaveLength(1);
+  expect(linearRows[0]).toMatchObject({
+    name: "linear-client",
+    ok: false,
+    detail: "LINEAR_CLIENT_SECRET is set, but LINEAR_CLIENT_ID is not",
+  });
 });
 
 test("missing App credentials are one actionable line that names the GitHub App doc", () => {
@@ -667,10 +760,16 @@ test("doctor reports the Linear client from the same source Paws resolves", asyn
   const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
   try {
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
-    const clientCheck = async (extra: Record<string, string>) =>
-      doctorChecks(await realProbe({ ...env, ...extra }, db)).find(
-        (item) => item.name === "linear-client",
-      );
+    // No Linear credential in this home, so the probe never calls Linear and hides the row.
+    expect(
+      doctorChecks(await realProbe(env, db)).some((item) => item.name === "linear-client"),
+    ).toBe(false);
+    // Stand in for a held credential without reaching Linear.
+    const clientCheck = async (extra: Record<string, string>) => {
+      const probed = await realProbe({ ...env, ...extra }, db);
+      probed.facts.linear = { ...probed.facts.linear, attempted: true };
+      return doctorChecks(probed).find((item) => item.name === "linear-client");
+    };
     expect(await clientCheck({})).toMatchObject({ ok: false, detail: "no Linear OAuth client" });
     await saveSecret(
       join(home, "secrets/linear-browser-client.json"),

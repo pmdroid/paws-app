@@ -285,3 +285,129 @@ export type IssueProviderInstance = Readonly<{
   /** How often core polls for what webhooks missed. */
   pollIntervalMs?: number;
 }>;
+
+// Source plugins are issue providers a workspace connects: a sign-in or app install, a webhook
+// address, settings, health rows and a storage area of their own. A workspace has at most one
+// install of each source, and can have several sources connected at once. The host keeps the
+// install record, the connect state, the webhook route and who may act; the plugin talks to the
+// source.
+
+/** The account at the source that an install is connected to, as the Integrations page shows it. */
+export type IssueSourceAccount = Readonly<{ id: string; name: string | null }>;
+
+export type IssueSourceBudget = Readonly<{
+  /** Requests allowed in each window. */
+  limit: number;
+  windowMs: number;
+  /** How many requests this call spends. One when left out. */
+  cost?: number;
+}>;
+
+export type IssueSourceSpend =
+  | Readonly<{ ok: true; remaining: number }>
+  /** The budget is spent until `retryAtMs`. Nothing was taken. */
+  | Readonly<{ ok: false; retryAtMs: number }>;
+
+/**
+ * The storage area of one install. It survives restarts and is emptied when the workspace
+ * disconnects the source. Nothing in it is shared with another install or another plugin.
+ */
+export interface IssueSourceState {
+  /** A named position in the source, such as a catch-up cursor. */
+  cursor(name: string): Promise<string | null>;
+  setCursor(name: string, value: string | null): Promise<void>;
+  /** Small values the plugin keeps. Not for secrets. */
+  get(key: string): Promise<JsonValue | null>;
+  set(key: string, value: JsonValue): Promise<void>;
+  delete(key: string): Promise<void>;
+  /** A token or signing secret, encrypted at rest. Null removes it. */
+  secret(name: string): Promise<string | null>;
+  setSecret(name: string, value: string | null): Promise<void>;
+  /** Remember which Paws id a source id of this kind stands for. */
+  mapId(kind: string, externalId: string, localId: string): Promise<void>;
+  localId(kind: string, externalId: string): Promise<string | null>;
+  externalId(kind: string, localId: string): Promise<string | null>;
+  /** Take from a request budget shared by every Paws process. */
+  spend(name: string, budget: IssueSourceBudget): Promise<IssueSourceSpend>;
+}
+
+/**
+ * Linked identities: which workspace member a source account is. Core checks them before it lets
+ * a source account start work, and links an account itself when the source reports the email of
+ * an invited member.
+ */
+export interface IssueSourceIdentities {
+  /** The member linked to this source account, or null. */
+  member(externalAccountId: string): Promise<Readonly<{ userId: string }> | null>;
+  /** Link a source account to a member of the install's workspace. */
+  link(externalAccountId: string, userId: string): Promise<void>;
+  unlink(externalAccountId: string): Promise<void>;
+}
+
+/** What the host hands a source plugin for one install. */
+export type IssueSourceContext = Readonly<{
+  install: Readonly<{
+    id: string;
+    workspaceId: string;
+    /** Names the install in its webhook address and its events. */
+    instance: string;
+    /** Where the source sends webhooks, or null when Paws has no public address. */
+    webhookUrl: string | null;
+  }>;
+  /** The saved settings, already checked against the definition's `configSchema`. */
+  config: JsonValue;
+  state: IssueSourceState;
+  identities: IssueSourceIdentities;
+  now(): number;
+}>;
+
+export type IssueSourceConnectRequest = Readonly<{
+  /** Where the source sends the browser back after a sign-in or app install. */
+  callbackUrl: string;
+  /** The source must return this unchanged as the `state` query parameter. */
+  state: string;
+}>;
+
+/** A connected account, and the source account of the person who connected it when known. */
+export type IssueSourceConnected = Readonly<{
+  account: IssueSourceAccount;
+  /** Linked to the member who connected the source. */
+  actor?: IssueProviderActor;
+}>;
+
+export type IssueSourceConnectStart =
+  /** Send the browser to the source. The connection completes in `callback`. */
+  | Readonly<{ kind: "redirect"; url: string }>
+  /** Nothing more to do, as with a source that connects from its saved settings. */
+  | (Readonly<{ kind: "connected" }> & IssueSourceConnected);
+
+export type IssueSourceCallback = Readonly<{
+  /** The query the source sent the browser back with, without `state`. */
+  query: Readonly<Record<string, string>>;
+  callbackUrl: string;
+}>;
+
+export interface IssueSource {
+  definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
+  /** The name the Integrations page shows. */
+  label: string;
+  /** How often core polls a connected install for what webhooks missed. */
+  pollIntervalMs?: number;
+  /** Begin connecting. Throws with a message for the person when it can't. */
+  start(
+    context: IssueSourceContext,
+    request: IssueSourceConnectRequest,
+  ): Promise<IssueSourceConnectStart>;
+  /** Finish a sign-in or app install the browser came back from. */
+  callback(
+    context: IssueSourceContext,
+    callback: IssueSourceCallback,
+  ): Promise<IssueSourceConnected>;
+  /** Give up the source's side of the connection: revoke tokens, remove the webhook. */
+  disconnect(context: IssueSourceContext): Promise<void>;
+  /**
+   * The provider of a connected install. It verifies its own webhook signatures, and its `health`
+   * rows show in Doctor only while the install is connected.
+   */
+  provider(context: IssueSourceContext): IssueProvider;
+}

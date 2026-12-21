@@ -67,7 +67,9 @@ import {
   useDatabaseSecrets,
   completeSecretStart,
   migrateAgentCredentials,
+  openSecret,
   readAgentCredentialSteps,
+  sealSecret,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -242,12 +244,13 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
-import type { IssueProviderInstance, PluginInstallation } from "./plugins";
+import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
   type IssueIntakeHandlers,
 } from "./issue-intake";
+import { createIssueSources } from "./issue-sources";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -596,6 +599,8 @@ export type StartOptions = {
   pluginInstallations?: readonly PluginInstallation[];
   /** Trusted issue provider instances supplied by the host. None are built in yet. */
   issueProviders?: readonly IssueProviderInstance[];
+  /** Source plugins a workspace can connect from Workspace › Integrations. */
+  issueSources?: readonly IssueSource[];
   /** Starts work for an authorised start request. Without it, starts are refused. */
   issueStart?: IssueIntakeHandlers["start"];
   server?: Bun.Server<undefined>;
@@ -2207,7 +2212,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   let jobLoop: JobLoop | null = null;
   const issueIntake =
-    (options?.issueProviders?.length ?? 0) > 0
+    (options?.issueProviders?.length ?? 0) > 0 || (options?.issueSources?.length ?? 0) > 0
       ? createIssueIntake({
           db: store,
           providers: options?.issueProviders ?? [],
@@ -2222,10 +2227,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         })
       : null;
+  const issueSources =
+    issueIntake && (options?.issueSources?.length ?? 0) > 0
+      ? createIssueSources({
+          db: store,
+          sources: options?.issueSources ?? [],
+          intake: issueIntake,
+          secrets: {
+            seal: (name, value) => sealSecret(paths.secretsDir, name, value),
+            open: (name, text) => openSecret(paths.secretsDir, name, text),
+          },
+          publicUrl: runtime.publicUrl,
+        })
+      : null;
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
       ...(issueIntake ? { issueIntake } : {}),
+      ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
       ...(issueVmDebugScope && linear.hootIssues
         ? {
@@ -2256,7 +2275,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
-      doctor: async () => {
+      doctor: async (scope) => {
+        let sourceChecks: { name: string; ok: boolean; detail: string }[] = [];
+        try {
+          sourceChecks = ((await issueSources?.health(scope?.workspaceId ?? null)) ?? []).map(
+            (row) => ({
+              name: row.label,
+              ok: row.ok,
+              detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+            }),
+          );
+        } catch (error) {
+          journalCaught(error, "index.doctor.issueSources", null);
+        }
         const pluginChecks =
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem
             ? [
@@ -2278,6 +2309,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           async (probe) => [
             ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
             ...pluginChecks,
+            ...sourceChecks,
           ],
           (error: unknown) => [
             {
@@ -2286,6 +2318,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               detail: error instanceof Error ? error.message : String(error),
             },
             ...pluginChecks,
+            ...sourceChecks,
           ],
         );
       },
@@ -2525,16 +2558,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
 
   storageUsage.start();
-  issueIntake?.start();
-  void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
-    journalCaught(error, "storage-cleanup.sweep", null),
-  );
   const startedServer = [
+    { name: "issue sources", stop: async () => issueSources?.stop() },
     { name: "issue intake", stop: async () => issueIntake?.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },
   ];
+  // Connected installs register with intake before it starts, so their first poll runs.
+  if (issueSources)
+    await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
+  issueIntake?.start();
+  void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
+    journalCaught(error, "storage-cleanup.sweep", null),
+  );
   let running: LinearRunning = linear
     ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
     : down();

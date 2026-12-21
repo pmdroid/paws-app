@@ -8,6 +8,8 @@ export {
 } from "./intake";
 export type {
   IssueActorAuthorizer,
+  IssueCursorStore,
+  IssueInstanceHooks,
   IssueIntake,
   IssueIntakeHandlers,
   IssueIntakeOptions,
