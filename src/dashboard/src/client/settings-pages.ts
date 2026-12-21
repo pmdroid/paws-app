@@ -211,7 +211,12 @@ export const WORKSPACE_PAGES = [
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: ["Pull request label tool", "Continue linked pull requests"],
+    sections: [
+      "Pull request label tool",
+      "Continue linked pull requests",
+      "Pull request artifacts",
+      "Plugin system",
+    ],
   },
 ] as const;
 
@@ -356,11 +361,11 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   alerts: () => mountPoint("alert-settings", "agent-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
-  experimental: () => mountPoint("experimental-settings", "skill-settings"),
+  experimental: () => mountPoint("experimental-settings"),
   performance: () => mountPoint("performance-settings"),
   integrations: () => mountPoint("issue-sources") + mountPoint("doctor-checks"),
   webhooks: () => mountPoint("webhook-settings"),
-  debug: () => mountPoint("debug-settings", "agent-settings"),
+  debug: () => mountPoint("debug-settings"),
   members: () => "",
   audit: () => "",
 };

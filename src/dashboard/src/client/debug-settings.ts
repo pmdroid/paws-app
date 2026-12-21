@@ -3,8 +3,11 @@ import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { durationLabel, esc } from "./format";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
+import type { ItemState } from "../contract";
+import { settingsStatus } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
 
 async function readIssueStatus(engine: string, identifier: string): Promise<DebugResult> {
   const response = await fetch(new URL(DEBUG_PATH, engine), {
@@ -39,41 +42,70 @@ type DebugResult = {
   phase?: { phase: string; provider: string | null; since: number; detail: string | null } | null;
 };
 
-function testIssueSession(result: DebugResult) {
-  if (result.sessionStartedAt == null || !Number.isFinite(result.sessionStartedAt)) return "";
-  const date = new Date(result.sessionStartedAt);
-  if (!Number.isFinite(date.getTime())) return "";
-  return `<p class="sub">Paws session started <time datetime="${date.toISOString()}">${esc(date.toLocaleString())}</time>. An existing run or heartbeat does not prove a fresh install.</p>`;
+const PHASE_STATES: Readonly<Record<string, ItemState>> = {
+  waiting: "queued",
+  asleep: "stopped",
+  failed: "needs_human",
+};
+
+function vmRow({ delegated, phase }: DebugResult): string {
+  let status: string;
+  let detail: string | null;
+  if (phase) {
+    const parts = [issueVmPhaseLabel(phase.phase)];
+    if (phase.provider) parts.push(issueVmProviderLabel(phase.provider));
+    if (Number.isFinite(phase.since))
+      parts.push(durationLabel(Math.max(0, Date.now() - phase.since)));
+    status = statusGlyph({
+      state: PHASE_STATES[phase.phase] ?? "running",
+      label: parts.join(" · "),
+    });
+    detail = phase.detail;
+  } else if (delegated) {
+    status = settingsStatus("off", "Delegated to Paws");
+    detail = "No issue VM has been reported yet.";
+  } else {
+    status = settingsStatus("off", "Not delegated to Paws");
+    detail =
+      "Open the issue in Linear and choose Delegate to Paws, then refresh the status here. That uses the normal issue path and may create a billable VM.";
+  }
+  return settingsRow(
+    { label: "Issue VM" },
+    `${status}${detail ? `<small class="ds-hint">${esc(detail)}</small>` : ""}`,
+  );
 }
 
-function testIssueLinks(result: DebugResult) {
-  let linear = "";
+function sessionRow({ sessionStartedAt }: DebugResult): string {
+  if (sessionStartedAt == null || !Number.isFinite(sessionStartedAt)) return "";
+  const date = new Date(sessionStartedAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  const shown = date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return settingsRow(
+    {
+      label: "Paws session",
+      hint: "An existing run or heartbeat does not prove a fresh install.",
+    },
+    `<p>Started <time datetime="${date.toISOString()}">${esc(shown)}</time></p>`,
+  );
+}
+
+function linksRow(result: DebugResult): string {
+  const links: string[] = [];
   try {
     const target = new URL(result.linearUrl);
     if (target.origin === "https://linear.app" && !target.username && !target.password)
-      linear = `<a class="btn" href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">Open in Linear</a>`;
+      links.push(
+        `<a class="btn" href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">Open in Linear</a>`,
+      );
   } catch (error) {
     journalCaught(error, "workspace-debug.debug-link", null);
   }
   const issuePath = dashboardIssuePath(result.identifier);
-  const paws =
-    TEST_IDENTIFIER.test(result.identifier) && result.pawsUrl === issuePath
-      ? `<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`
-      : "";
-  return `<div class="row flex-wrap">${linear}${paws}</div>`;
-}
-
-function testIssueStatus(result: DebugResult) {
-  const phase = result.phase;
-  if (!phase)
-    return result.delegated
-      ? "Delegated to Paws. No Issue VM lifecycle has been reported yet."
-      : "Not delegated to Paws. Open the issue in Linear and choose Delegate to Paws, then refresh status here.";
-  const provider = phase.provider ? ` · ${issueVmProviderLabel(phase.provider)}` : "";
-  const elapsed = Number.isFinite(phase.since)
-    ? ` · ${durationLabel(Math.max(0, Date.now() - phase.since))}`
+  if (TEST_IDENTIFIER.test(result.identifier) && result.pawsUrl === issuePath)
+    links.push(`<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`);
+  return links.length
+    ? settingsRow({ label: "Open" }, `<div class="row">${links.join("")}</div>`)
     : "";
-  return esc(`${issueVmPhaseLabel(phase.phase)}${provider}${elapsed}`);
 }
 
 export function createDebugSettings() {
@@ -88,31 +120,32 @@ export function createDebugSettings() {
   let debugCheck = 0;
   let debugMount = 0;
   const admin = () => settingsAreEditable();
-  const section = (title: string, body: string, id = "") =>
-    `<section class="settings-section${id ? ` scroll-mt-28" id="${id}` : ""}"><div class="settings-label"><h2>${title}</h2></div><div class="col min-w-0">${body}</div></section>`;
-  const debugSection = () =>
-    availability === "enabled"
-      ? section(
-          "Test an issue VM",
-          `<p class="sub">Staging only. Use a fresh disposable test issue for each verification. Check it here, then delegate it to Paws from Linear using your own account. That uses the normal issue path and may create a billable VM. Checking or refreshing status here does not start a VM.</p>
-          <form data-vm-debug class="col">
-            <div class="settings-field"><label for="issue-vm-test-identifier">Linear test issue</label><input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" required></div>
-            <div class="row"><button class="btn primary" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button></div>
-          </form>
-          <div class="col min-w-0" aria-live="polite" aria-busy="${debugBusy}">
-            ${problem ? `<p class="settings-message err" role="alert">${esc(problem)}</p>` : ""}
-            ${debugResult ? `<p><strong>${esc(debugResult.identifier)}</strong> · ${testIssueStatus(debugResult)}</p>${debugResult.phase?.detail ? `<p class="sub">${esc(debugResult.phase.detail)}</p>` : ""}${testIssueSession(debugResult)}${testIssueLinks(debugResult)}` : ""}
-          </div>`,
-          "issue-vm-debug",
-        )
-      : section(
-          "Test an issue VM",
-          availability === "loading"
-            ? '<p class="sub" role="status">Checking whether diagnostics are available…</p>'
-            : availability === "disabled"
-              ? '<p class="sub">Issue VM diagnostics are not enabled for this workspace.</p>'
-              : '<p class="settings-message err" role="alert">Could not check diagnostics availability. Reload this page to try again.</p>',
-        );
+  const unavailable = () =>
+    settingsRow(
+      { label: "Issue VM diagnostics", hint: "Shows how far Paws got with a Linear test issue." },
+      availability === "loading"
+        ? '<p class="settings-empty" role="status">Checking whether diagnostics are available…</p>'
+        : availability === "disabled"
+          ? settingsStatus("off", "Not enabled for this workspace")
+          : `<div role="alert">${settingsStatus("bad", "Could not check whether diagnostics are available. Reload this page to try again.")}</div>`,
+    );
+  const testForm = () =>
+    `<form data-vm-debug>${settingsRow(
+      {
+        label: "Linear test issue",
+        controlId: "issue-vm-test-identifier",
+        hint: "Staging only. Use a new, disposable issue for each test. Checking or refreshing its status does not start a VM.",
+      },
+      `<input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" aria-describedby="issue-vm-test-identifier-hint" required><button class="btn" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button>${problem ? `<div role="alert">${settingsStatus("bad", problem)}</div>` : ""}`,
+    )}</form>`;
+  const debugSection = () => {
+    const heading = settingsSection("Test an issue VM");
+    if (availability !== "enabled") return `<section>${heading}${unavailable()}</section>`;
+    const result = debugResult
+      ? `${settingsSection(debugResult.identifier)}${vmRow(debugResult)}${sessionRow(debugResult)}${linksRow(debugResult)}`
+      : "";
+    return `<section id="issue-vm-debug">${heading}${testForm()}<div aria-live="polite" aria-busy="${debugBusy}">${result}</div></section>`;
+  };
   const loadDebug = async () => {
     if (!engine || !admin()) return;
     const mount = debugMount;

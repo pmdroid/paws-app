@@ -2,7 +2,9 @@ import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { settingsAreEditable } from "./settings-pages";
+import { paintSettingsActions, settingsStatus, settingsTag } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
 type Flags = {
   prLabelTool: boolean;
@@ -10,14 +12,60 @@ type Flags = {
   pullRequestArtifacts: boolean;
   pluginSystem?: boolean;
 };
-type Note = { text: string; failed: boolean };
 type Switch = {
   id: string;
+  key: keyof Flags;
   label: string;
   hint: string;
-  on: boolean;
-  save: (on: boolean) => Promise<string>;
+  choice: string;
+  saved: string;
 };
+type Note = { text: string; id?: string; state?: "ok" | "bad" };
+
+const GROUPS: readonly (readonly [string, readonly Switch[]])[] = [
+  [
+    "Pull requests",
+    [
+      {
+        id: "experimental-pr-label-tool",
+        key: "prLabelTool",
+        label: "Pull request label tool",
+        hint: "The agent can change labels at any time, not only when it opens the pull request. Agents get it with the runner release that ships it.",
+        choice: "Let agents add and remove labels",
+        saved: "Saved",
+      },
+      {
+        id: "experimental-linked-pull-requests",
+        key: "linkedPullRequests",
+        label: "Continue linked pull requests",
+        hint: "For a Linear issue that links an open pull request in the same repository.",
+        choice: "Work on the linked pull request instead of opening a new one",
+        saved: "Saved",
+      },
+      {
+        id: "experimental-pull-request-artifacts",
+        key: "pullRequestArtifacts",
+        label: "Pull request artifacts",
+        hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
+        choice: "Publish the Closeout report as an artifact",
+        saved: "Saved",
+      },
+    ],
+  ],
+  [
+    "Plugins",
+    [
+      {
+        id: "experimental-plugin-system",
+        key: "pluginSystem",
+        label: "Plugin system",
+        hint: "Applies after Paws restarts. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
+        choice: "Load experimental plugins",
+        saved: "Saved. Restart Paws to apply it.",
+      },
+    ],
+  ],
+];
 
 async function request<T>(engine: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(new URL(path, engine), {
@@ -48,71 +96,61 @@ export function createExperimentalSettings() {
   let flags: Flags | null = null;
   let busy = false;
   let note: Note | null = null;
-  const fail = (error: unknown, key: string) => {
+  const fail = (error: unknown, key: string, id?: string) => {
     journalCaught(error, `experimental-settings.${key}`, null);
-    note = { text: error instanceof Error ? error.message : "Try again.", failed: true };
+    note = { id, text: error instanceof Error ? error.message : "Try again.", state: "bad" };
   };
-  const flag = (key: keyof Flags, label: string) => async (on: boolean) => {
-    flags = {
-      ...flags!,
-      ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
-    };
-    return `${label} setting saved.`;
-  };
-  const switches = (): Switch[] => [
-    ...(flags
-      ? [
-          {
-            id: "pr-label-tool",
-            label: "Pull request label tool",
-            hint: "The agent can add and remove labels on its pull request at any time, not only when it opens it. Agents get it with the runner release that ships it.",
-            on: flags.prLabelTool,
-            save: flag("prLabelTool", "Pull request label tool"),
-          },
-          {
-            id: "linked-pull-requests",
-            label: "Continue linked pull requests",
-            hint: "When the Linear issue links an open pull request in the same repository, Paws works on that pull request instead of opening a new one.",
-            on: flags.linkedPullRequests,
-            save: flag("linkedPullRequests", "Continue linked pull requests"),
-          },
-          {
-            id: "pull-request-artifacts",
-            label: "Pull request artifacts",
-            hint: "Paws publishes its Closeout report, checks and evidence as an artifact on the pull request's Artifacts tab, and the description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
-            on: flags.pullRequestArtifacts === true,
-            save: flag("pullRequestArtifacts", "Pull request artifacts"),
-          },
-          {
-            id: "plugin-system",
-            label: "Plugin system",
-            hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
-            on: flags.pluginSystem === true,
-            save: flag("pluginSystem", "Plugin system"),
-          },
-        ]
-      : []),
-  ];
+  const noteMarkup = ({ text, state }: Note) =>
+    state
+      ? `<div role="${state === "bad" ? "alert" : "status"}">${settingsStatus(state, text)}</div>`
+      : `<p class="settings-empty" role="status">${esc(text)}</p>`;
+  const row = ({ id, key, label, hint, choice }: Switch, values: Flags) =>
+    settingsRow(
+      { label, hint, controlId: id },
+      `${settingsChoice({
+        kind: "toggle",
+        id,
+        label: choice,
+        defaultChecked: values[key] === true,
+        disabled: !settingsAreEditable() || busy,
+        "aria-describedby": `${id}-hint`,
+      })}${note?.id === id ? noteMarkup(note) : ""}`,
+    );
   const paint = () => {
     if (!root) return;
-    const admin = settingsAreEditable();
-    const off = !admin || busy ? " disabled" : "";
-    const rows = switches()
-      .map(
-        ({ id, label, hint, on }) =>
-          `<div class="opts"><div data-design-primitive><label class="ds-choice"><input id="experimental-${id}" type="checkbox" role="switch" aria-describedby="experimental-${id}-hint"${on ? " checked" : ""}${off}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">${label}</span></label></div><p class="sub" id="experimental-${id}-hint">${hint}</p></div>`,
-      )
-      .join("");
-    const member = admin
-      ? ""
-      : '<p class="sub" id="experimental-admin">Only a workspace admin can change this.</p>';
-    const message = note
-      ? `<p class="settings-message${note.failed ? " err" : ""}" role="${note.failed ? "alert" : "status"}">${esc(note.text)}</p>`
-      : "";
-    renderMarkup(root, `<section class="col">${rows}${rows ? member : ""}${message}</section>`);
+    paintSettingsActions(settingsAreEditable() ? "" : settingsTag("View only"));
+    const values = flags;
+    if (values === null) {
+      renderMarkup(
+        root,
+        note?.state === "bad"
+          ? `${noteMarkup(note)}<button class="btn" type="button" data-experimental-reload>Try again</button>`
+          : noteMarkup({ text: "Loading experimental settings…" }),
+      );
+      return;
+    }
+    renderMarkup(
+      root,
+      GROUPS.map(
+        ([title, switches]) =>
+          `<section>${settingsSection(title)}${switches.map((entry) => row(entry, values)).join("")}</section>`,
+      ).join("") +
+        (settingsAreEditable()
+          ? ""
+          : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'),
+    );
+    // A switch whose save failed goes back to the stored value.
+    if (!busy)
+      for (const entry of GROUPS.flatMap(([, switches]) => switches)) {
+        const input = root.querySelector<HTMLInputElement>(`#${entry.id}`);
+        if (input) input.checked = values[entry.key] === true;
+      }
   };
   const load = async () => {
-    await request<Flags>(engine!, "/api/settings/experimental")
+    const target = engine!;
+    note = null;
+    paint();
+    await request<Flags>(target, "/api/settings/experimental")
       .then((data) => {
         flags = data;
       })
@@ -121,31 +159,42 @@ export function createExperimentalSettings() {
   };
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const entry = switches().find(({ id }) => input.id === `experimental-${id}`);
+    const entry = GROUPS.flatMap(([, switches]) => switches).find(({ id }) => id === input.id);
     if (!entry || !engine || busy || !settingsAreEditable()) return;
+    const { id, key, saved } = entry;
     busy = true;
-    note = { text: "Saving…", failed: false };
+    note = { id, text: "Saving…" };
     paint();
-    void entry
-      .save(input.checked)
-      .then((text) => (note = { text, failed: false }))
-      .catch((error: unknown) => fail(error, entry.id))
+    void request<Flags>(engine, "/api/settings/experimental", { [key]: input.checked })
+      .then((next) => {
+        flags = { ...flags!, ...next };
+        note = { id, text: saved, state: "ok" };
+      })
+      .catch((error: unknown) => fail(error, id.replace("experimental-", ""), id))
       .finally(() => {
         busy = false;
         paint();
+        // The switch was disabled while it saved, which drops its focus.
+        if (document.activeElement === document.body)
+          root?.querySelector<HTMLElement>(`#${id}`)?.focus();
       });
+  };
+  const click = (event: Event) => {
+    if ((event.target as Element).closest("[data-experimental-reload]")) void load();
   };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("change", change);
+      root?.removeEventListener("click", click);
       root = next;
       engine = nextEngine;
       flags = null;
       note = null;
       root.addEventListener("change", change);
-      paint();
+      root.addEventListener("click", click);
       if (engine) void load();
+      else paint();
     },
   };
 }
