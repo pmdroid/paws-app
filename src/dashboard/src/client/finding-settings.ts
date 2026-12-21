@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { controls, plain, utcDate } from "./finding-groups";
+import { settingsChoice } from "./ui/design-markup";
 
 import type { FindingGroupsResponse } from "../finding-groups";
 
@@ -8,21 +10,40 @@ export type FindingSettings = { grouping: boolean; groupingTime: string };
 
 const PATH = "/api/settings/findings";
 
-export function renderGroupingRow(
+/** When grouping runs, with the schedule behind Change for people who may set it. */
+export function renderGrouping(
   groups: FindingGroupsResponse | null | undefined,
   local: boolean,
   busy: boolean,
   time?: string,
 ): string {
   if (!groups) return "";
-  const editable = local && groups.canChange && !busy;
-  const run = groups.lastRun
-    ? `Last run ${esc(new Date(groups.lastRun.startedAt).toISOString().slice(0, 16).replace("T", " "))} UTC`
-    : "Not run yet";
-  const note = groups.canChange
-    ? ""
-    : '<span class="muted">Only workspace admins can change this.</span>';
-  return `<div class="row wrap" data-finding-grouping=""><label class="settings-inherit"><input type="checkbox" role="switch" name="finding-grouping" ${groups.enabled ? "checked" : ""} ${editable ? "" : "disabled"}><span class="min-w-0 flex-1">Group similar findings into suggested fixes once a day</span></label><span class="muted">${run}</span>${note}</div>${!groups.canChange ? "" : time === undefined ? '<p class="muted">Grouping time is unavailable.</p>' : local && groups.canChange ? `<form class="row wrap" data-grouping-time><label for="grouping-time">Daily grouping time (UTC)</label><input id="grouping-time" name="groupingTime" type="time" required value="${esc(time)}"${busy ? " disabled" : ""}><button class="btn" type="submit"${busy ? " disabled" : ""}>Save time</button></form>` : `<p>Daily grouping time: ${esc(time)} UTC</p>`}`;
+  const when = !groups.enabled ? "off" : time === undefined ? "daily" : `daily at ${esc(time)} UTC`;
+  if (!groups.canChange || !local)
+    return plain(
+      `<span class="findings-tally">Grouping ${when}${groups.canChange ? "" : " · set by workspace admins"}</span>`,
+    );
+  const run = groups.lastRun ? `Last run ${utcDate(groups.lastRun.startedAt)} UTC` : "Not run yet";
+  const disabled = busy ? " disabled" : "";
+  return plain(`<span class="findings-tally">Grouping ${when} ·</span>
+    <button class="findings-change" type="button" popovertarget="findings-grouping">Change</button>
+    <div class="findings-picker findings-grouping" id="findings-grouping" popover role="dialog" aria-label="Grouping schedule">
+      ${controls(
+        settingsChoice({
+          kind: "toggle",
+          name: "finding-grouping",
+          label: "Group similar findings into suggested fixes once a day",
+          hint: run,
+          defaultChecked: groups.enabled,
+          disabled: busy,
+        }),
+      )}
+      ${
+        time === undefined
+          ? "<p>Grouping time is unavailable.</p>"
+          : `<form data-grouping-time=""><label for="grouping-time">Time (UTC)</label>${controls(`<input id="grouping-time" name="groupingTime" type="time" required value="${esc(time)}"${disabled}><button class="btn" type="submit"${disabled}>Save time</button>`)}</form>`
+      }
+    </div>`);
 }
 
 export async function findingSettingsRequest(

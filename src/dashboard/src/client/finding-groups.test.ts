@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { renderFindingGroups } from "./finding-groups";
+import { groupingRun, renderFindingGroups } from "./finding-groups";
+import { renderFindings } from "./findings";
 import { themedMarkup } from "./theme";
 import type { FindingGroupsResponse } from "../finding-groups";
+import { DEFAULT_FINDING_FILTER } from "../findings";
 
 const data: FindingGroupsResponse = {
   canRun: true,
@@ -60,24 +62,30 @@ const data: FindingGroupsResponse = {
   ],
 };
 
+const opened = { local: true, busy: false, open: "group-group" };
+
 test("Groups renders the shared fix, scope, severity, members, explicit actions and run cost", () => {
-  const html = renderFindingGroups(data, true, false);
+  const closed = renderFindingGroups(data, { local: true, busy: false });
   for (const value of [
+    'data-severity="P1"',
     "Use constant-time comparisons",
     "Compare secrets without leaking timing",
+    "acme/app",
+  ])
+    expect(closed).toContain(value);
+  expect(closed).not.toContain("File as one issue");
+  const html = renderFindingGroups(data, opened);
+  for (const value of [
     "src/auth and src/linear",
-    "P1: 1",
     "src/auth.ts:12-14",
-    "1 finding",
     "File as one issue",
     "Add to PAS-20",
     "Dismiss group",
-    "Run now",
-    "1500 tokens",
-    "12.0 s",
-    "2026-10-28 06:00",
   ])
     expect(html).toContain(value);
+  expect(groupingRun(data)).toBe(
+    "Last run 2026-10-28 06:00 UTC found 1 group, took 12.0 s and used 1500 tokens.",
+  );
   expect(html).toContain("?status=all#finding-1");
   expect(html).toContain("&lt;img");
   const themed = renderToStaticMarkup(themedMarkup(html));
@@ -86,40 +94,62 @@ test("Groups renders the shared fix, scope, severity, members, explicit actions 
 });
 
 test("run now is admin-only, remote views are read-only and actions disable while busy", () => {
-  expect(renderFindingGroups({ ...data, canRun: false }, true, false)).not.toContain("Run now");
-  const remote = renderFindingGroups(data, false, false);
+  const page = (canRun: boolean, local: boolean) =>
+    renderFindings({
+      data: null,
+      groups: { ...data, canRun },
+      mode: "groups",
+      filter: DEFAULT_FINDING_FILTER,
+      busy: false,
+      error: null,
+      message: "",
+      local,
+    });
+  expect(page(true, true)).toContain("Run now");
+  expect(page(false, true)).not.toContain("Run now");
+  expect(page(true, false)).not.toContain("Run now");
+  const remote = renderFindingGroups(data, { ...opened, local: false });
+  expect(remote).toContain("src/auth and src/linear");
   expect(remote).not.toContain("data-group-action");
   expect(remote).not.toContain("data-group-dismiss");
-  expect(renderFindingGroups(data, true, true)).toContain(
+  expect(renderFindingGroups(data, { ...opened, busy: true })).toContain(
     'data-group-action="file" data-group-id="group" disabled',
   );
-  expect(
-    renderFindingGroups(
-      { groups: [], lastRun: null, canRun: true, canChange: true, enabled: true },
-      true,
-      false,
-    ),
-  ).toContain("No groups yet");
+  expect(renderFindingGroups({ ...data, groups: [] }, { local: true, busy: false })).toContain(
+    "No groups yet",
+  );
 });
 
-test("the run status explains an unchanged snapshot without implying a helper ran", () => {
-  const html = renderFindingGroups(
-    {
-      ...data,
-      lastRun: {
-        ...data.lastRun!,
-        skipReason: "No findings changed since the last completed grouping.",
-      },
-    },
-    true,
-    false,
+test("a group that is no longer open says what became of it", () => {
+  const closed = (patch: object) =>
+    renderFindingGroups({ ...data, groups: [{ ...data.groups[0]!, ...patch }] }, opened);
+  expect(closed({ status: "filed", filedIssue: "PAS-31" })).toContain("Filed as PAS-31");
+  expect(closed({ status: "added", filedIssue: "PAS-20" })).toContain("Added to PAS-20");
+  const dismissed = closed({ status: "dismissed", statusReason: "Tracked elsewhere." });
+  expect(dismissed).toContain('<span class="findings-outcome">Dismissed</span>');
+  expect(dismissed).toContain("Tracked elsewhere.");
+  expect(dismissed).not.toContain("data-group-action");
+});
+
+test("the run status explains a skipped, failed, unfinished or missing run", () => {
+  const run = data.lastRun!;
+  const said = (patch: object) => groupingRun({ ...data, lastRun: { ...run, ...patch } });
+  expect(said({ skipReason: "No findings changed since the last completed grouping." })).toBe(
+    "Last run 2026-10-28 06:00 UTC. Skipped: No findings changed since the last completed grouping.",
   );
-  expect(html).toContain("Skipped: No findings changed");
+  expect(said({ status: "failed" })).toContain("failed. Check runner availability");
+  expect(said({ status: "running", finishedAt: null })).toBe(
+    "Grouping has been running since 2026-10-28 06:00 UTC.",
+  );
+  expect(said({ tokens: null })).toBe("Last run 2026-10-28 06:00 UTC found 1 group, took 12.0 s.");
+  expect(groupingRun({ ...data, lastRun: null })).toBe("No grouping run yet.");
 });
 
 test("a workspace with grouping off says so instead of the last run", () => {
-  const html = renderFindingGroups({ ...data, enabled: false, canRun: false }, true, false);
-  expect(html).toContain("Daily grouping is off.");
-  expect(html).not.toContain("Last run");
-  expect(html).not.toContain("Run now");
+  expect(groupingRun({ ...data, enabled: false })).toBe(
+    "Daily grouping is off. Turn it on under Change.",
+  );
+  expect(groupingRun({ ...data, enabled: false, canChange: false })).toBe(
+    "Daily grouping is off. A workspace admin can turn it on.",
+  );
 });

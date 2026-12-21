@@ -1639,9 +1639,11 @@ async function verifyDashboard() {
       await route.fulfill({ json: { grouping: true, groupingTime } });
     });
     await visit(admin, width, "findings-editable", "/dashboard/findings", "Findings");
+    await admin.getByRole("button", { name: "Change", exact: true }).click();
     await admin.locator("#grouping-time").fill("13:45");
     await admin.getByRole("button", { name: "Save time", exact: true }).click();
     await expect(admin.locator("[data-findings-message]")).toContainText("Grouping time saved.");
+    await expect(admin.getByText("Grouping daily at 13:45 UTC")).toBeVisible();
     await admin.screenshot({ path: join(out, `findings-editable-${width}.png`), fullPage: true });
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
