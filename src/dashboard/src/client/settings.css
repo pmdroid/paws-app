@@ -154,7 +154,6 @@
 }
 .settings-overview-row::before {
   z-index: -1;
-  border-radius: var(--radius-s);
 }
 .settings-overview-row:hover::before {
   background: var(--g1);
@@ -170,10 +169,11 @@
   outline: none;
 }
 .settings-overview-row > a:focus-visible::after {
-  border-radius: var(--radius-s);
-  outline: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--accent);
 }
 .settings-overview-state {
+  display: flex;
+  align-items: center;
   color: var(--g8);
   font-size: var(--t-meta);
 }

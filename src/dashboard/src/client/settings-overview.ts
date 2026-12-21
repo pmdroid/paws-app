@@ -71,10 +71,10 @@ function row(page: Page, summaries: Summaries): string {
 export function renderOverview(summaries: Summaries): string {
   if (!settingsAreEditable()) return "";
   const pages = new Map(openableSettingsPages().map((page) => [page.id, page]));
-  return `<div data-design-primitive>${GROUPS.map(([title, ids]) => {
+  return `<div data-design-primitive><div>${GROUPS.map(([title, ids]) => {
     const rows = ids.flatMap((id) => pages.get(id) ?? []).map((page) => row(page, summaries));
     return `<section data-overview-group="${esc(title)}">${settingsSection(title)}<ul role="list">${rows.join("")}</ul></section>`;
-  }).join("")}</div>`;
+  }).join("")}</div></div>`;
 }
 
 async function read<T>(engine: string, path: string): Promise<T> {
