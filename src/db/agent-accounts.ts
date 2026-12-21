@@ -944,17 +944,6 @@ export function* liveAccountBindingSteps(q: Q, runnerId: string, accountId: stri
   return row ? binding(row) : null;
 }
 
-export function* agentAccountConcurrencySteps(q: Q, accountId: string) {
-  const { agentAccount } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ concurrency: agentAccount.concurrency })
-      .from(agentAccount)
-      .where(eq(agentAccount.id, accountId)),
-  );
-  return row?.concurrency ?? null;
-}
-
 export function* accountSlotsInUseSteps(
   q: Q,
   accountId: string,
@@ -1015,21 +1004,6 @@ export function* accountSlotsInUseSteps(
   return usage!.count + helpers!.count;
 }
 
-export async function accountSlotsInUse(
-  store: Db,
-  accountId: string,
-  at: number,
-  exceptCommandId: string | null = null,
-): Promise<number> {
-  return store.run((q) => accountSlotsInUseSteps(q, accountId, at, exceptCommandId));
-}
-
-export function* storedAgentBindingIdSteps(q: Q, id: string) {
-  const { agentAccountBinding: b } = q.t;
-  const row = yield* q.one(q.orm.select({ id: b.id }).from(b).where(eq(b.id, id)));
-  return row?.id ?? null;
-}
-
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
@@ -1069,29 +1043,6 @@ export async function runnerNamedBindings(
   workspaceId: string,
 ): Promise<RunnerNamedBinding[]> {
   return store.run((q) => runnerNamedBindingsSteps(q, runnerId, workspaceId));
-}
-
-export function* bindingRunningCountSteps(q: Q, bindingId: string, at: number) {
-  const { runnerWork: w, runnerHelper: h, runnerCommandAccount: c } = q.t;
-  const work = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(w)
-      .innerJoin(c, eq(c.commandId, w.commandId))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(at))),
-      ),
-  );
-  const helpers = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(h)
-      .innerJoin(c, eq(c.commandId, h.id))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(h.endedAt), isNull(h.result), gt(h.expiresAt, at)),
-      ),
-  );
-  return work!.count + helpers!.count;
 }
 
 export function* activeAccountRunnerWorkSteps(

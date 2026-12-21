@@ -1,4 +1,4 @@
-import { and, eq, like, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
 export type CredentialKey = { kind: "linear" | "slack"; workspace: string };
@@ -87,16 +87,6 @@ export function* copySecretRowsSteps(q: Q, rows: readonly SecretRow[], now: numb
       .returning({ name: secret.name }),
   );
   return copied.length;
-}
-
-export function* secretsNamedSteps(q: Q, prefix: string) {
-  const { secret } = q.t;
-  return yield* q.all(
-    q.orm
-      .select()
-      .from(secret)
-      .where(and(like(secret.name, `${prefix}%`), ne(secret.ciphertext, ""))),
-  );
 }
 
 export function* replaceSecretSteps(

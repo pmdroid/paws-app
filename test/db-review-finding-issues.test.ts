@@ -1,11 +1,7 @@
 import { expect, test } from "bun:test";
-import { reviewFindingKey as findingDedupeKey } from "../src/core";
 import {
-  claimReviewFindingIssueSteps,
   getReviewFindingIssueSteps,
-  reviewFindingIssueClaimsSteps,
   reviewFindingIssuesSteps,
-  reviewFindingKey,
   saveReviewFindingIssueSteps,
   type Db,
   type ReviewFindingIssue,
@@ -28,10 +24,6 @@ function issue(key: string, identifier = "PAS-1"): ReviewFindingIssue {
     filedBy: "someone",
     filedAt: 10,
   };
-}
-
-function claim(key: string) {
-  return { key, finding, itemId: null, by: "someone", now: 10 };
 }
 
 describePglite((open) => {
@@ -73,30 +65,5 @@ describePglite((open) => {
       expect([...found.keys()].sort()).toEqual([keyA, keyB]);
       expect(found.get(keyB)?.identifier).toBe("PAS-2");
       expect((await db.run((q) => reviewFindingIssuesSteps(q, []))).size).toBe(0);
-    }));
-
-  test("claims report the stored issue, a claim still being filed, and nothing else", () =>
-    withDb(async (db) => {
-      const place = { repository: "o/r", path: "src/a.ts", lines: "3" };
-      const dedupe = findingDedupeKey(finding);
-      const filedKey = reviewFindingKey({ ...finding, text: "filed" })!;
-      expect((await db.run((q) => reviewFindingIssueClaimsSteps(q, []))).size).toBe(0);
-      await db.transaction((q) => claimReviewFindingIssueSteps(q, claim(keyA)));
-      await db.run((q) => saveReviewFindingIssueSteps(q, issue(filedKey, "PAS-9")));
-      const claims = await db.run((q) =>
-        reviewFindingIssueClaimsSteps(q, [
-          { key: dedupe, ...place, text: "a bug" },
-          { key: "filed-without-claim", ...place, text: "filed" },
-          { key: "never", ...place, text: "untouched" },
-        ]),
-      );
-      expect(claims.get(dedupe)).toEqual({ findingKey: dedupe, issue: null });
-      expect(claims.get("filed-without-claim")?.issue?.identifier).toBe("PAS-9");
-      expect(claims.has("never")).toBe(false);
-      await db.run((q) => saveReviewFindingIssueSteps(q, issue(keyA, "PAS-3")));
-      const filed = await db.run((q) =>
-        reviewFindingIssueClaimsSteps(q, [{ key: dedupe, ...place, text: "a bug" }]),
-      );
-      expect(filed.get(dedupe)?.issue?.identifier).toBe("PAS-3");
     }));
 });

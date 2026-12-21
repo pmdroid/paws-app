@@ -518,37 +518,6 @@ export function* acceptedCloseoutReviewsSteps(
   return { taskId: run.taskId, head: run.head, reviews: yield* reviewStepsSteps(q, run.id) };
 }
 
-/** An accepted Closeout run with its review steps and when Closeout finished it. */
-export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
-
-export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
-  const { closeoutProgress } = q.t;
-  const at = sql`COALESCE(${closeoutProgress.finishedAt}, ${closeoutProgress.updatedAt})`;
-  const runs = yield* q.all(
-    q.orm
-      .select({
-        id: closeoutProgress.id,
-        itemId: closeoutProgress.itemId,
-        taskId: closeoutProgress.taskId,
-        head: closeoutProgress.head,
-        at: at.mapWith(Number),
-      })
-      .from(closeoutProgress)
-      .where(eq(closeoutProgress.decision, "accepted"))
-      .orderBy(at, closeoutProgress.id),
-  );
-  const accepted: AcceptedCloseoutRun[] = [];
-  for (const run of runs)
-    accepted.push({
-      itemId: run.itemId,
-      taskId: run.taskId,
-      head: run.head,
-      at: run.at,
-      reviews: yield* reviewStepsSteps(q, run.id),
-    });
-  return accepted;
-}
-
 function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutReviews["reviews"]> {
   const { closeoutStep } = q.t;
   const steps = yield* q.all(
