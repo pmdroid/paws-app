@@ -3,7 +3,7 @@ import { and, asc, desc, eq, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
-import { isActionableWait } from "./waits";
+import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { MAX_WORK_ITEM_PROJECT_LENGTH } from "../core";
@@ -280,7 +280,11 @@ export const webhookCoversProject = (
   mapped: boolean,
 ) => subscription.projectId === null || (mapped && subscription.projectId === projectId);
 
-function* actionableQuestionSteps(q: Q, itemId: string, questionId: string): Steps<boolean> {
+function* actionableQuestionSteps(
+  q: Q,
+  itemId: string,
+  questionId: string,
+): Steps<WaitShape | null> {
   const { question } = q.t;
   const row = yield* q.one(
     q.orm
@@ -288,8 +292,14 @@ function* actionableQuestionSteps(q: Q, itemId: string, questionId: string): Ste
       .from(question)
       .where(and(eq(question.id, questionId), eq(question.itemId, itemId))),
   );
-  return row !== undefined && isActionableWait(row);
+  return row !== undefined && isActionableWait(row) ? row : null;
 }
+
+/** A risk approval is decided on its card on the item page; other waits on the question page. */
+const answerPath = (itemId: string, questionId: string, wait: WaitShape) =>
+  wait.kind === "link" && wait.reason === RISK_WAIT_REASON
+    ? `${dashboardIssuePath(itemId)}#risk`
+    : dashboardPath(`/questions/${encodeURIComponent(questionId)}`);
 
 /**
  * The envelope as it is sent: the item and answer links become full addresses on this Paws
@@ -354,14 +364,15 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     case "question.opened":
     case "question.answered": {
       // Only a wait that needs a person announces itself, so every answer had an opening.
-      if (!(yield* actionableQuestionSteps(q, item.id, source.questionId))) return;
+      const wait = yield* actionableQuestionSteps(q, item.id, source.questionId);
+      if (wait === null) return;
       identity = source.questionId;
       data = {
         ...issue,
         question_id: source.questionId,
         url: linearUrl,
         ...(source.type === "question.opened"
-          ? { answer_url: dashboardPath(`/questions/${encodeURIComponent(source.questionId)}`) }
+          ? { answer_url: answerPath(item.id, source.questionId, wait) }
           : {}),
       };
       break;

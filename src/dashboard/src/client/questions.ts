@@ -63,6 +63,7 @@ const WAIT_LABELS: Record<NeedsInputEntry["wait"], string> = {
   question: "Answer question",
   rounds: "Decide on review rounds",
   closeout: "Help Closeout",
+  risk: "Review risk",
 };
 
 /** The reader's own waits, first on the page, so the work they started is answered first. */

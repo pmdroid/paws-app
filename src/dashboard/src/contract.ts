@@ -1480,14 +1480,14 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
 /** The waits on work the signed-in person started: their Needs your input list. */
 export const NEEDS_INPUT_API_PATH = "/api/needs-input";
 
-const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout"] as const;
+const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout", "risk"] as const;
 
 export interface NeedsInputEntry {
   questionId: string;
   itemId: string;
   itemKey: string;
   title: string;
-  /** A question to answer, spent review rounds to decide, or a blocked Closeout. */
+  /** A question to answer, spent review rounds to decide, a blocked Closeout, or a risk approval. */
   wait: (typeof NEEDS_INPUT_WAITS)[number];
   askedAt: number;
 }
