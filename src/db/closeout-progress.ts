@@ -723,6 +723,27 @@ export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressSt
   return runs.map((run) => ({ ...run, steps: steps.get(run.id) ?? [] }));
 }
 
+/** The latest Closeout decision per item and head, keyed `<itemId> <head>`; null while it runs. */
+export function* latestCloseoutDecisionsSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<Map<string, string | null>> {
+  const { closeoutProgress } = q.t;
+  if (itemIds.length === 0) return new Map();
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: closeoutProgress.itemId,
+        head: closeoutProgress.head,
+        decision: closeoutProgress.decision,
+      })
+      .from(closeoutProgress)
+      .where(inArray(closeoutProgress.itemId, [...itemIds]))
+      .orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
+  );
+  return new Map(rows.map((row) => [`${row.itemId} ${row.head}`, row.decision]));
+}
+
 function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRecord {
   return {
     id: run.id,

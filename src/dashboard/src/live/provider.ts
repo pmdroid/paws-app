@@ -101,6 +101,7 @@ import {
   listItemCiRunsSteps,
   listAgentCloseout,
   listCloseoutBypassChecksSteps,
+  latestCloseoutDecisionsSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
   listDashboardOutboxSteps,
@@ -573,7 +574,7 @@ async function readEvidenceList(
     source: "live",
     generatedAt: now.toISOString(),
     project: projectOf(records, options.project),
-    evidence: await evidenceFor(store, records),
+    evidence: await evidenceFor(store, records, true),
   };
 }
 
@@ -589,7 +590,7 @@ async function readEvidenceMetadata(
   const records = (
     await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
   ).filter((record) => publicId(record) === issue && visibleTo(options, record));
-  const related = await evidenceFor(store, records);
+  const related = await evidenceFor(store, records, true);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
   return {
@@ -1622,17 +1623,24 @@ async function ciRoundsFor(
 async function evidenceFor(
   store: Db,
   records: readonly WorkItemRecord[],
+  withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs } = await store.run(function* (q) {
+  const { stored, runs, decisions } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
     );
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
-    return { stored: rows, runs: found };
+    const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
+    return { stored: rows, runs: found, decisions: decided };
   });
+  const verdictOf = (itemId: string, head: string) => {
+    const decision = decisions?.get(`${itemId} ${head}`);
+    const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
+    return verdict === null ? {} : { verdict };
+  };
   const evidence = [...stored].flatMap(([itemId, rows]) =>
     rows.map((row): StatusEvidence => ({
       id: row.id,
@@ -1647,6 +1655,7 @@ async function evidenceFor(
       headCommit: row.headCommit,
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(runs.get(row.runId)?.agent ?? "paws"),
+      ...verdictOf(itemId, row.headCommit),
     })),
   );
   return evidence.sort(

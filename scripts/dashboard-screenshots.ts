@@ -67,7 +67,8 @@ async function capture(
       const url = new URL(route.request().url());
       if (url.origin !== site.origin) return await route.abort();
       if (build !== null && route.request().resourceType() === "document") {
-        const html = readFileSync(join(build, "index.html"), "utf8");
+        const file = url.pathname.endsWith("/transcript") ? "transcript.html" : "index.html";
+        const html = readFileSync(join(build, file), "utf8");
         return await route.fulfill({
           contentType: "text/html",
           body: html.replace('<base href="/" />', '<base href="/dashboard/" />'),
@@ -78,6 +79,9 @@ async function capture(
       const answer = screen.api?.[url.pathname];
       if (answer !== undefined && route.request().method() === "GET")
         return await route.fulfill({ json: answer });
+      const picture = screen.pictures?.[url.pathname];
+      if (picture !== undefined)
+        return await route.fulfill({ contentType: "image/svg+xml", body: picture });
       if (url.pathname !== "/api/auth/session") return await route.continue();
       const response = await route.fetch();
       return await route.fulfill({

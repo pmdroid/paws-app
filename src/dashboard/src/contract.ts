@@ -2040,6 +2040,8 @@ export interface StatusEvidence {
   headCommit: string;
   publishedAt: string;
   publisher: string;
+  /** Closeout's latest decision on `headCommit`. Absent when it has none, and on issue pages. */
+  verdict?: VerdictDecision;
 }
 
 export class DashboardContractError extends Error {
@@ -2452,6 +2454,9 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
     headCommit: text(body, "headCommit", path),
     publishedAt: dateString(body, "publishedAt", path),
     publisher: text(body, "publisher", path),
+    ...(body.verdict === undefined
+      ? {}
+      : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
   };
 }
 

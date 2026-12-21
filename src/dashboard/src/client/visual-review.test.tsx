@@ -232,7 +232,7 @@ describe("visual review on the run page", () => {
       "Merge queue",
       "Merged",
     ]);
-    expect(html).toContain('<span class="tag bad">Changes requested</span>');
+    expect(html).toMatch(/ds-glyph-human[^]*?<\/svg>Changes requested<\/span>/);
     expect(html).toContain("The agent is addressing these changes.");
     expect(html).toContain("shot-1.png · Superseded");
   });
@@ -297,16 +297,14 @@ describe("visual review on the run page", () => {
     const { snapshot, runId } = fixture([], "running");
     const html = runPage(snapshot, runId);
     expect(steps(html)).toHaveLength(6);
-    expect(html).not.toContain('class="card visual-review');
+    expect(html).not.toContain('class="visual-review');
   });
 
   test("390 px: every state wraps and breaks instead of widening the page", () => {
     for (const { snapshot, runId } of [waiting(), accepted(), changes(), carried()]) {
       const html = renderToStaticMarkup(<>{themedMarkup(runPage(snapshot, runId))}</>);
-      expect(classNames(html, "visual-review")[0]).toContain("min-w-0");
       expect(classNames(html, "visual-review-round").length).toBeGreaterThan(0);
       for (const value of classNames(html, "row")) expect(value).toContain("flex-wrap");
-      for (const value of classNames(html, "ctx")) expect(value).toContain("break-words");
     }
     const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
     expect(css).toMatch(
@@ -314,6 +312,9 @@ describe("visual review on the run page", () => {
     );
     expect(css).toMatch(/\.issue-page \{[^}]*overflow-wrap:anywhere/);
     expect(css).toContain(".evidence-more {\n  display: grid;");
+    expect(css).toMatch(/\.visual-review \{[^}]*min-width: 0;/);
+    expect(css).toMatch(/\.visual-review-line \{[^}]*flex-wrap: wrap;/);
+    expect(css).toMatch(/\.visual-review-feedback \{[^}]*overflow-wrap: anywhere;/);
   });
 });
 
@@ -346,10 +347,9 @@ describe("visual review asked with a link", () => {
   test("the card shows every changed screen large, the earlier round and the three decisions", () => {
     const { snapshot, runId } = linkAsked();
     const html = runPage(snapshot, runId);
-    expect(html).toContain(
-      '<section id="visual-review" class="card visual-review visual-review-ask"',
-    );
-    expect(html).toContain("visual-proof · round 2");
+    expect(html).toContain('<section id="visual-review" class="visual-review visual-review-ask"');
+    expect(html).toContain("<span>visual-proof</span><span>Round 2</span>");
+    expect(html).toMatch(/ds-glyph-awaiting[^]*?<\/svg>Needs you<\/span>/);
     expect(html.match(/class="visual-review-frame"/g)).toHaveLength(2);
     expect(html).toContain('data-review-draw="q-2" data-review-shot="1" data-evidence-id="shot-2"');
     expect(html).toContain("Changes requested by Ada Reviewer · 1 mark, addressed in");

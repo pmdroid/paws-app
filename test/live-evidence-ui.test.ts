@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { insertQueuedItem, insertRun, saveEvidence } from "../src/db";
+import { finishCloseoutProgress, insertQueuedItem, insertRun, saveEvidence } from "../src/db";
 import type { EvidenceMediaType } from "../src/db";
 import { handleStatusRequest } from "../src/dashboard";
 import {
@@ -168,7 +168,9 @@ describe("live evidence", () => {
       item,
 
       "checkout.webm",
-      'Closeout attempt 2 · check <span class="text-foreground">e2e</span>',
+      "Attempt 2",
+      ">e2e</a>",
+      "No verdict",
 
       "Claude",
       "3.0 MB",
@@ -181,12 +183,40 @@ describe("live evidence", () => {
       'aria-label="More from this issue"',
       `href="/issues/${item}#check=2/e2e">Closeout output</a>`,
       `href="/evidence/${IMAGE}"`,
-      ">Cart &lt;total&gt;.png</a>",
+      ">Cart &lt;total&gt;.png</span>",
     ])
       expect(html).toContain(text);
     expect(html).toContain(OTHER_RUN);
     const image = await evidencePage(db, IMAGE);
     expect(image).toContain("1280×720");
+  });
+
+  test("the list and the page carry Closeout's latest decision on the file's commit", async () => {
+    const { db } = await seeded();
+    expect((await galleryFor(db)).evidence.map((entry) => entry.verdict)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const decide = async (head: string, decision: string, now: number) =>
+      await finishCloseoutProgress(
+        db,
+        "item",
+        { taskId: "task", base: "b".repeat(40), head, policyDigest: decision, policyPath: null },
+        decision,
+        now,
+      );
+    await decide(HEAD, "rejected", 10);
+    await decide(HEAD, "accepted", 20);
+    await decide("c".repeat(40), "rejected", 30);
+    expect((await galleryFor(db)).evidence.map((entry) => entry.verdict)).toEqual([
+      "accepted",
+      "accepted",
+      "accepted",
+    ]);
+    expect(await evidencePage(db, VIDEO)).toContain("</svg>Accepted</span>");
+    await decide(HEAD, "superseded", 40);
+    expect((await galleryFor(db)).evidence[0]!.verdict).toBeUndefined();
   });
 
   test("evidence the reader cannot see shows the no-access state and nothing about it", async () => {
@@ -206,7 +236,7 @@ describe("live evidence", () => {
     expect(timeLabel(9_400)).toBe("0:09");
     expect(timeLabel(3_725_000)).toBe("1:02:05");
     expect(mediaSummary("video", undefined)).toBe("Video");
-    expect(mediaSummary("image", { width: 640, height: 480 })).toBe("Image · 640×480");
+    expect(mediaSummary("image", { width: 640, height: 480 })).toBe("Image 640×480");
   });
 
   test("a bare evidence link redirects to the dashboard page", async () => {

@@ -26,35 +26,56 @@ function entry(id: string, kind: "image" | "video", itemId = "PAS-7"): StatusEvi
   };
 }
 
-test("the gallery shows each file newest first with its issue and check, and loads media lazily", () => {
-  const html = renderEvidenceGallery(
-    {
-      source: "live",
-      generatedAt: "2026-11-02T00:00:00.000Z",
-      project: PROJECT,
-      evidence: [entry("first", "image"), entry("second", "video", "PAS-8")],
-    },
-    new Map(),
-    null,
-  );
-  expect(html.indexOf(evidencePageHref("second"))).toBeLessThan(
-    html.indexOf(evidencePageHref("first")),
-  );
-  expect(html).toContain(">PAS-7</a>");
-  expect(html).toContain(">PAS-8</a>");
-  expect(html).toContain(`href="${closeoutOutputHref(entry("first", "image"))}"`);
-  expect(html).toContain('loading="lazy"');
-  expect(html).toContain('preload="metadata"');
-  expect(html).not.toContain("<video controls");
+function list(evidence: StatusEvidence[]): string {
+  return renderEvidenceGallery({
+    source: "live",
+    generatedAt: "2026-11-02T00:00:00.000Z",
+    project: PROJECT,
+    evidence,
+  });
+}
+
+test("the list shows each file newest first with its issue, check, attempt, commit, verdict and age", () => {
+  const html = list([
+    { ...entry("first", "image"), verdict: "accepted" },
+    { ...entry("second", "video", "PAS-8"), verdict: "exhausted" },
+    entry("third", "image"),
+  ]);
+  const rows = html.split("data-evidence-row=").slice(1);
+  expect(rows.map((row) => row.slice(1, row.indexOf('"', 1)))).toEqual([
+    "third",
+    "second",
+    "first",
+  ]);
+  expect(rows[2]).toContain(">PAS-7</a>");
+  expect(rows[1]).toContain(">PAS-8</a>");
+  expect(rows[2]).toContain(`href="${evidencePageHref("first")}"`);
+  expect(rows[2]).toContain(`href="${closeoutOutputHref(entry("first", "image"))}"`);
+  expect(rows[2]).toContain(">aaaaaaa</span>");
+  expect(rows[2]).toContain(">14h</time>");
+  expect(rows.map((row) => /<\/svg>([^<]+)</.exec(row)?.[1])).toEqual([
+    "No verdict",
+    "Out of attempts",
+    "Accepted",
+  ]);
+  expect(html).not.toContain("exhausted");
+  expect(html).not.toContain("<img");
+  expect(html).not.toContain("<video");
 });
 
-test("an empty gallery says so", () => {
-  const html = renderEvidenceGallery(
-    { source: "live", generatedAt: "2026-11-02T00:00:00.000Z", project: PROJECT, evidence: [] },
-    new Map(),
-    null,
-  );
-  expect(html).toContain("No evidence");
+test("the list's tabs count every kind and an empty list says so", () => {
+  const html = list([entry("first", "image"), entry("second", "video")]);
+  for (const [label, count] of [
+    ["All", 2],
+    ["Videos", 1],
+    ["Images", 1],
+  ])
+    expect(html).toContain(`${label}<span class="ds-count">${count}</span>`);
+  expect(html).toMatch(/data-evidence-empty hidden/);
+  const empty = list([]);
+  expect(empty).toContain("No evidence yet.");
+  expect(empty).not.toMatch(/data-evidence-empty hidden/);
+  expect(empty).not.toContain('role="table"');
 });
 
 test("the page names its issue, check and repository and lists the issue's other files", () => {
@@ -66,13 +87,14 @@ test("the page names its issue, check and repository and lists the issue's other
     evidence: shown,
     related: [entry("before", "image"), shown],
   };
-  const html = renderEvidencePage(page, new Map(), null);
+  const html = renderEvidencePage(page, new Map([["shown", { durationMs: 83_000 }]]), null);
   expect(html).toContain('id="evidence-player" data-evidence="shown"');
-  const header = html.slice(html.indexOf('class="evidence-context'), html.indexOf("</p>"));
-  expect(header).toContain(">PAS-7</a>");
-  expect(header).toContain("Closeout attempt 2");
-  expect(header).toContain("check <span");
-  expect(header).toContain("visual-proof");
+  const status = html.slice(html.indexOf('class="evidence-status'), html.indexOf("<figure"));
+  expect(status).toContain(">PAS-7</a>");
+  expect(status).toContain("Attempt 2");
+  expect(status).toContain(">visual-proof</a>");
+  expect(status).toContain("Video 1:23");
+  expect(html).toContain('loading="lazy"');
   expect(html).toContain(`href="${closeoutOutputHref(shown)}"`);
   expect(html).toContain("pmdroid/paws-app");
   expect(html).toContain(`href="${evidencePageHref("before")}"`);

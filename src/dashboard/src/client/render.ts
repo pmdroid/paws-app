@@ -82,6 +82,7 @@ import { reviewFindingsSection } from "./review-findings";
 import {
   evidencePageHref,
   evidenceSlot,
+  pageNotice,
   renderEvidenceGallery,
   renderEvidencePage,
   runEvidence,
@@ -197,7 +198,11 @@ function viewMergeQueue(model: RenderModel): string {
 
 function renderAlias(model: RenderModel): string {
   if (model.phase !== "ready") return renderPending(model);
-  return `${pageHeading("alias")}<div class="empty">Link not found. It points to work that does not exist or that you cannot see.<div><a class="btn" href="${esc(routeHref({ view: "issues", id: null }))}">Open the issue list</a></div></div>`;
+  return pageNotice(
+    "Link not found",
+    "It points to work that does not exist or that you cannot see.",
+    `<a class="btn" href="${esc(routeHref({ view: "issues", id: null }))}">Open the issue list</a>`,
+  );
 }
 
 function renderEvidence(model: RenderModel): string {
@@ -205,9 +210,7 @@ function renderEvidence(model: RenderModel): string {
   if (route.view !== "evidence") return renderPending(model);
   const info = model.mediaInfo ?? new Map();
   if (route.id === null)
-    return model.evidenceList
-      ? renderEvidenceGallery(model.evidenceList, info, model.engineUrl)
-      : renderPending(model);
+    return model.evidenceList ? renderEvidenceGallery(model.evidenceList) : renderPending(model);
   if (model.evidence?.evidence.id === route.id)
     return renderEvidencePage(model.evidence, info, model.engineUrl);
   if (model.missingEvidence === route.id) return renderEvidencePage(null, info, model.engineUrl);

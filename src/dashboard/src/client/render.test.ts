@@ -975,7 +975,7 @@ describe("status views", () => {
     const route = { view: "alias", kind: "sessions", id: "s-1" } as const;
     expect(render(model({ route, phase: "loading" })).content).toContain("Loading status");
     const missing = render(model({ route, phase: "ready" })).content;
-    expect(missing).toContain("Link not found.");
+    expect(missing).toContain("Link not found");
     expect(missing).toContain('href="/issues"');
     expect(missing).not.toContain("No issues yet");
   });
