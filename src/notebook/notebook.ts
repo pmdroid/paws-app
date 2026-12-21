@@ -359,7 +359,7 @@ export function markNotebook(
 
 type BriefEntry = { readonly id: string; readonly body: string; readonly updatedAt: number };
 
-export type NotebookBriefSelection<T> = {
+type NotebookBriefSelection<T> = {
   shown: T[];
   omitted: number;
   omittedChars: number;

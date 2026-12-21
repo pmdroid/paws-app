@@ -11,7 +11,6 @@ export {
   type Notebook,
   type NotebookActor,
   type NotebookApplied,
-  type NotebookBriefSelection,
   type NotebookMarkCounts,
   type NotebookEditResult,
   type NotebookOperation,

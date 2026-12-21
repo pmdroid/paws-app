@@ -28,6 +28,7 @@ import {
   notebookBrief,
   notebookToolsFor,
 } from "./notebook-tools";
+import { HOST_TOOL_LIMITS } from "../runner-protocol";
 import { Orchestrator } from "./orchestrator";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -223,6 +224,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     action: items["action"]!.description,
     content: items["content"]!.description,
     old_text: items["old_text"]!.description,
+    page: schema.properties["page"]!.description,
     marks: schema.properties["marks"]!.description,
   }).toEqual({ ...NOTEBOOK_PARAMETER_DESCRIPTIONS });
   expect(NOTEBOOK_TOOL_DESCRIPTION).toContain(
@@ -764,11 +766,32 @@ test("an over-budget brief lists newest and most useful entries and says how man
   ]);
 });
 
-test("a tool read of an over-budget notebook returns every entry", async () => {
-  const { call, repo } = await overBudget();
-  const read = await call({ notebook: "repository" });
-  expect(read).toStartWith("Repository notebook: 14,000 of 48,000 characters.");
-  for (const id of repo) expect(read).toContain(`[${id}]`);
+test("a tool read of a full notebook returns every entry across pages that fit a runner answer", async () => {
+  const { db, call } = await setup();
+  const fill = (index: number) => `${index} é: `.padEnd(1_000, "ü");
+  for (let start = 0; start < 48; start += 8)
+    await editNotebook(
+      db,
+      repoScope,
+      Array.from({ length: 8 }, (_, offset) => ({ action: "add", content: fill(start + offset) })),
+      { itemId: null, actorId: null, now: 1 },
+    );
+  const all = await ids(db, "repository");
+  const first = await call({ notebook: "repository" });
+  const count = Number(/Page 1 of (\d+);/.exec(first)?.[1]);
+  expect(count).toBeGreaterThan(1);
+  const seen: string[] = [];
+  for (let page = 1; page <= count; page++) {
+    const read = page === 1 ? first : await call({ notebook: "repository", page });
+    expect(read).toStartWith(
+      `Repository notebook: 48,000 of 48,000 characters. Page ${page} of ${count}; read the others with page.\n`,
+    );
+    expect(Buffer.byteLength(read)).toBeLessThanOrEqual(HOST_TOOL_LIMITS.answerBytes);
+    seen.push(...all.filter((id) => read.includes(`[${id}]`)));
+  }
+  expect(seen).toEqual(all);
+  const reads = (await uses(db)).filter((row) => row.kind === "read");
+  expect(reads.flatMap((row) => row.entryIds)).toEqual(all);
 });
 
 test("a failing mark count read still produces the brief with every entry unmarked", async () => {
