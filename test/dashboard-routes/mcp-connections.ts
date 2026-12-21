@@ -1,0 +1,52 @@
+import { api, type RouteEntry } from "./entry";
+
+export const MCP_CONNECTIONS_ROUTES: RouteEntry[] = [
+  api("GET", "/api/mcp-connections", "canonical", "src/mcp-oauth", {
+    sample: "/api/mcp-connections",
+    member: 200,
+  }),
+  api("POST", "/api/mcp-connections/revoke", "canonical", "src/mcp-oauth", {
+    sample: "/api/mcp-connections/revoke",
+  }),
+];
+
+const MCP_PUBLIC = "the MCP endpoint and its OAuth sign-in; tools need a bearer token";
+
+export const MCP_ENDPOINT_ROUTES: RouteEntry[] = [
+  api("POST", "/mcp", "canonical", "src/mcp-oauth", {
+    via: null,
+    unprobed: "answers only on the configured workspace origin with a bearer token",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("GET", "/.well-known/oauth-protected-resource", "canonical", "src/mcp-oauth", {
+    via: null,
+    unprobed: "served only on the configured workspace origin",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("GET", "/.well-known/oauth-protected-resource/mcp", "canonical", "src/mcp-oauth", {
+    via: null,
+    unprobed: "served only on the configured workspace origin",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("GET", "/.well-known/oauth-authorization-server", "canonical", "src/mcp-oauth", {
+    via: null,
+    unprobed: "served only on the configured workspace origin",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("GET", "/oauth/authorize", "canonical", "src/mcp-oauth", {
+    unprobed: "needs a workspace session and a client's authorization request",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("POST", "/oauth/token", "canonical", "src/mcp-oauth", {
+    unprobed: "needs an authorization code or refresh token",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("POST", "/oauth/revoke", "canonical", "src/mcp-oauth", {
+    unprobed: "always answers 200 on the configured workspace origin",
+    publicReason: MCP_PUBLIC,
+  }),
+  api("POST", "/oauth/register", "canonical", "src/mcp-oauth", {
+    unprobed: "served only on the configured workspace origin",
+    publicReason: MCP_PUBLIC,
+  }),
+];

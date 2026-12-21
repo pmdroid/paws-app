@@ -24,7 +24,15 @@ import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
-import { refreshStoredSecrets } from "../credentials";
+import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
+import { createLiveRuntimeReader } from "../mcp";
+import {
+  createMcpEndpoint,
+  handleMcpConnectionsRequest,
+  isMcpOAuthPath,
+  MCP_CONNECTIONS_API_PATH,
+  type McpEndpoint,
+} from "../mcp-oauth";
 import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
@@ -424,6 +432,28 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       },
     );
   const metrics = options.metrics ?? { recordDuration };
+  let mcpEndpoint: McpEndpoint | undefined;
+  /** The MCP endpoint and its sign-in, built once workspace sign-in is configured. */
+  function mcp(): McpEndpoint | null {
+    if (!workspaceAccess || !store) return null;
+    if (mcpEndpoint === undefined) {
+      const access = workspaceAccess;
+      const env = options.statusEnv ?? process.env;
+      const home = loadRuntime(env).env.home;
+      mcpEndpoint = createMcpEndpoint({
+        store,
+        origin: () => access.origin,
+        reader: createLiveRuntimeReader({
+          store,
+          linearClientId: () => access.clientId(),
+          pawsHome: home,
+          env,
+        }),
+        registrationKey: envelopeSubkey(pawsPaths(home).secretsDir, "paws-mcp-client-registration"),
+      });
+    }
+    return mcpEndpoint;
+  }
   const requests = new Set<Promise<Response>>();
   let stopping = false;
   const serveOptions = {
@@ -448,6 +478,9 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
                 .secretsDir,
               clientIp: ip,
             })
+          : null) ??
+        (isMcpOAuthPath(new URL(request.url).pathname)
+          ? await mcp()?.handle(request, { ip })
           : null) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
@@ -794,6 +827,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return { role: admin ? "admin" : "member", ...facts, issueVms };
         });
         return Response.json(setup, { headers: setupHeaders });
+      }
+      if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
+        const response = await handleMcpConnectionsRequest(request, {
+          store,
+          principal: access.principal,
+          now: Date.now,
+        });
+        if (response !== null) return response;
       }
       if (path === ISSUE_VM_DEBUG_PATH)
         return secrets.issueVmDebug
