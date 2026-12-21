@@ -60,6 +60,35 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
+export type ControlTarget = {
+  item: WorkItemRecord;
+  actions: string[];
+  sessionGeneration: number;
+};
+
+export type ControlRequest = {
+  workItemId: string;
+  action: string;
+  principal: Principal;
+  sessionIds: readonly string[];
+  expected: { version: number; currentRunId?: string | null; sessionGeneration?: number };
+};
+
+export type ControlOutcome =
+  | "applied"
+  | "queued"
+  | "not_found"
+  | "version_conflict"
+  | "changed"
+  | "not_available"
+  | "unavailable"
+  | "failed";
+
+export type ExecutionControlCore = Pick<
+  ReturnType<typeof createExecutionControls>,
+  "inspect" | "control"
+>;
+
 // `workItemId`, not `itemId`: an item-scoped job is cancelled by the item's own Pause or Stop.
 type QueuedControl = {
   action: string;
@@ -344,10 +373,85 @@ export function createExecutionControls(input: {
     if (outcome === "stopped") await port.interruptItem(request.itemId);
     return outcome;
   }
+  async function perform(
+    item: WorkItemRecord,
+    action: string,
+    principal: Principal,
+    sessionIds: readonly string[],
+    sessionGeneration: number,
+  ): Promise<"applied" | "queued" | "changed" | "failed" | "unavailable"> {
+    const port = input.getPort(principal.workspaceId);
+    if (!port) return "unavailable";
+    if (input.queue) {
+      const requestedAt = now();
+      const control: QueuedControl = {
+        action,
+        workItemId: item.id,
+        version: item.version,
+        currentRunId: item.currentRunId,
+        sessionGeneration,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      };
+      await enqueueCommandJob(store, {
+        queue: EXECUTION_CONTROL_JOB,
+        jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
+        payload: control,
+        now: requestedAt,
+        runAt: requestedAt,
+      });
+      return "queued";
+    }
+    try {
+      return (await applyAction(item, action, principal, sessionIds, sessionGeneration, port))
+        ? "applied"
+        : "changed";
+    } catch (caughtError2) {
+      journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
+      return "failed";
+    }
+  }
+  async function inspect(
+    workItemId: string,
+    principal: Principal,
+    sessionIds: readonly string[],
+  ): Promise<ControlTarget | null> {
+    const found = await store.run(function* (q): Steps<ControlTarget | null> {
+      const direct = yield* getWorkItemSteps(q, workItemId);
+      const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds, {}) : null;
+      if (!item) return null;
+      const session = yield* getLinearSessionSteps(q, item.sessionKey!);
+      return { item, actions: [], sessionGeneration: session!.generation };
+    });
+    if (!found) return null;
+    return { ...found, actions: (await actionsFor(found.item, principal)).actions };
+  }
+  async function control(request: ControlRequest): Promise<ControlOutcome> {
+    const target = await inspect(request.workItemId, request.principal, request.sessionIds);
+    if (!target) return "not_found";
+    const { item, actions, sessionGeneration } = target;
+    if (item.version !== request.expected.version) return "version_conflict";
+    if (
+      request.expected.currentRunId !== undefined &&
+      (item.currentRunId !== request.expected.currentRunId ||
+        sessionGeneration !== request.expected.sessionGeneration)
+    )
+      return "changed";
+    if (!actions.includes(request.action)) return "not_available";
+    return await perform(
+      item,
+      request.action,
+      request.principal,
+      request.sessionIds,
+      sessionGeneration,
+    );
+  }
   return {
     stopTask,
     applyQueued,
     runQueued,
+    inspect,
+    control,
     async handle(
       request: Request,
       principal: WorkspacePrincipal,
@@ -526,41 +630,24 @@ export function createExecutionControls(input: {
       const sessionGeneration = (await store.run((q) =>
         getLinearSessionSteps(q, item.sessionKey!),
       ))!.generation;
-      if (input.queue) {
-        const requestedAt = now();
-        const control: QueuedControl = {
-          action,
-          workItemId: item.id,
-          version: item.version,
-          currentRunId: item.currentRunId,
-          sessionGeneration,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-        };
-        await enqueueCommandJob(store, {
-          queue: EXECUTION_CONTROL_JOB,
-          jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
-          payload: control,
-          now: requestedAt,
-          runAt: requestedAt,
-        });
-        // Accepted, not applied: the worker that owns the run re-checks and applies it.
+      const performed = await perform(item, action, principal, sessionIds, sessionGeneration);
+      // Accepted, not applied: the worker that owns the run re-checks and applies it.
+      if (performed === "queued")
         return Response.json(
           { applied: false, queued: true, itemId: item.id, action },
           { status: 202 },
         );
-      }
-      let applied: boolean;
-      try {
-        applied = await applyAction(item, action, principal, sessionIds, sessionGeneration, port);
-      } catch (caughtError2) {
-        journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
+      if (performed === "unavailable")
+        return Response.json(
+          { error: "Execution controls are not ready. Try again." },
+          { status: 503 },
+        );
+      if (performed === "failed")
         return Response.json(
           { error: "Execution cleanup could not be confirmed. Refresh the run." },
           { status: 503 },
         );
-      }
-      if (!applied)
+      if (performed === "changed")
         return Response.json(
           { error: "The item changed. Refresh the run and try again." },
           { status: 409 },
