@@ -2021,7 +2021,7 @@ a.visual-review-frame:focus-visible {
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--g5);
 }
 .ds-dot[data-online] {

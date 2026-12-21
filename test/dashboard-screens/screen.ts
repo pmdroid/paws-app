@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import type { Runner } from "../../src/dashboard/src/client/runners";
 import {
   fullStatusFixture,
   issueList,
@@ -31,7 +30,7 @@ export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
 const GIB = 1024 ** 3;
 
-function runner(id: string, name: string, cpuPercent: number): Runner {
+function runner(id: string, name: string, cpuPercent: number) {
   return {
     id,
     name,
