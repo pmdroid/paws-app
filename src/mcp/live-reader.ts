@@ -17,13 +17,7 @@ import {
   type Steps,
 } from "../db";
 import type { RuntimeReadScope } from "./contract";
-import type {
-  CapacityFacts,
-  IssueDetail,
-  QuestionFacts,
-  RuntimeReader,
-  WorkFacts,
-} from "./reader";
+import type { CapacityFacts, IssueDetail, QuestionFacts, RuntimeReader, WorkFacts } from "./reader";
 
 type AccountState = CapacityFacts["accounts"][number]["state"];
 
@@ -168,8 +162,8 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
       const questions: QuestionFacts[] = [];
       for (const question of list.questions) {
         if (!inScope(scope, bindings.get(question.itemId))) continue;
-        const { id, itemId, title, body, options, urgency, askedAt } = question;
-        questions.push({ id, itemId, title, body, options, urgency, askedAt });
+        const { id, itemId, title, body, urgency, askedAt } = question;
+        questions.push({ id, itemId, title, body, options: question.options, urgency, askedAt });
       }
       return { generatedAt: list.generatedAt, questions };
     },
