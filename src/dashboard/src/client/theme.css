@@ -2220,6 +2220,23 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-title a {
   display: block;
 }
+.issue-row .issue-title:has(.issue-origin-mark) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.issue-row .issue-title:has(.issue-origin-mark) a {
+  min-width: 0;
+}
+.issue-origin-mark {
+  flex: none;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-origin {
+  margin-top: var(--s-2);
+  color: var(--g8);
+}
 .issue-row a:hover,
 .issue-row a:focus-visible {
   color: var(--accent-fg);
