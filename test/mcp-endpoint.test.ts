@@ -26,14 +26,16 @@ import {
 import {
   createLiveWorkWriter,
   fakeRuntimeReader,
+  fakeWorkControl,
   MCP_PATH,
   MCP_SCOPES,
   repositoryOf,
-  MCP_SCOPES,
   RUNTIME_READ_SCOPE,
   RUNTIME_TOOL_NAMES,
   WORK_WRITE_SCOPE,
+  WORK_CONTROL_SCOPE,
   type FakeRuntimeReader,
+  type WorkControl,
 } from "../src/mcp";
 import {
   createMcpEndpoint,
@@ -87,7 +89,7 @@ type Tokens = {
 
 async function makeWorld(
   origin = ORIGIN,
-  options: { clientName?: string; redirectUris?: string[] } = {},
+  options: { clientName?: string; redirectUris?: string[]; control?: WorkControl } = {},
 ): Promise<World> {
   const { db, close } = await tempStore();
   await db.run(function* (q) {
@@ -143,6 +145,7 @@ async function makeWorld(
     store: db,
     origin: () => origin,
     reader,
+    ...(options.control ? { control: options.control } : {}),
     registrationKey: randomBytes(32),
     now: () => clock.now,
     fetchClientMetadata,
@@ -373,7 +376,7 @@ describe("MCP endpoint over direct requests", () => {
         expect(await response.json()).toEqual({
           resource: `${ORIGIN}/mcp`,
           authorization_servers: [ORIGIN],
-          scopes_supported: [...MCP_SCOPES],
+          scopes_supported: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
           bearer_methods_supported: ["header"],
           resource_name: "Paws",
         });
@@ -391,7 +394,7 @@ describe("MCP endpoint over direct requests", () => {
         token_endpoint: `${ORIGIN}/oauth/token`,
         revocation_endpoint: `${ORIGIN}/oauth/revoke`,
         registration_endpoint: `${ORIGIN}/oauth/register`,
-        scopes_supported: [...MCP_SCOPES],
+        scopes_supported: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -1639,5 +1642,102 @@ describe("MCP endpoint over HTTP", () => {
       body: toolsListBody(),
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe("MCP work control scope", () => {
+  const BOTH = `${RUNTIME_READ_SCOPE} ${WORK_CONTROL_SCOPE}`;
+  let world: World;
+  const control = fakeWorkControl();
+
+  beforeEach(async () => {
+    control.calls.length = 0;
+    world = await makeWorld(ORIGIN, { control });
+  });
+  afterEach(async () => {
+    await world.close();
+  });
+
+  async function consent(scope: string, extra: [string, string][]) {
+    const { verifier, challenge } = pkce();
+    const allowed = await postAuthorize(world, authorizeParams(world, challenge, { scope }), extra);
+    const code = location(allowed).searchParams.get("code")!;
+    const response = await postForm(world, "/oauth/token", {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      resource: `${world.origin}${MCP_PATH}`,
+    });
+    return (await response.json()) as Tokens;
+  }
+
+  const pauseBody = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "pause_work",
+      arguments: { work_id: "PAS-1", expected_version: 1, idempotency_key: "key-00001" },
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+        "io.modelcontextprotocol/clientInfo": { name: "probe", version: "0" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
+
+  test("metadata advertises the control scope and the consent page asks for it separately", async () => {
+    const metadata = (await (
+      await world.send(new Request(`${world.origin}/.well-known/oauth-authorization-server`))
+    ).json()) as { scopes_supported: string[] };
+    expect(metadata.scopes_supported).toEqual([...MCP_SCOPES]);
+    expect(metadata.scopes_supported).toEqual([
+      RUNTIME_READ_SCOPE,
+      WORK_WRITE_SCOPE,
+      WORK_CONTROL_SCOPE,
+    ]);
+    const page = await (
+      await getAuthorize(world, authorizeParams(world, pkce().challenge, { scope: BOTH }))
+    ).text();
+    expect(page).toContain('name="control" value="allow"');
+    const plain = await (
+      await getAuthorize(world, authorizeParams(world, pkce().challenge))
+    ).text();
+    expect(plain).not.toContain('name="control"');
+  });
+
+  test("a read-only connection gets 403 insufficient_scope for a control tool and never gains the scope", async () => {
+    const tokens = await consent(BOTH, []);
+    expect(tokens.scope).toBe(RUNTIME_READ_SCOPE);
+    const refused = await rawMcp(world, tokens.access_token, {
+      body: pauseBody,
+      headers: { "mcp-method": "tools/call", "mcp-name": "pause_work" },
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("www-authenticate")).toContain('error="insufficient_scope"');
+    expect(refused.headers.get("www-authenticate")).toContain(`scope="${BOTH}"`);
+    expect(control.calls).toHaveLength(0);
+    const refreshed = (await (
+      await postForm(world, "/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: CLIENT_ID,
+      })
+    ).json()) as Tokens;
+    expect(refreshed.scope).toBe(RUNTIME_READ_SCOPE);
+  });
+
+  test("a connection the member allowed to control reaches the control tool", async () => {
+    const tokens = await consent(BOTH, [["control", "allow"]]);
+    expect(tokens.scope).toBe(BOTH);
+    const response = await rawMcp(world, tokens.access_token, {
+      body: pauseBody,
+      headers: { "mcp-method": "tools/call", "mcp-name": "pause_work" },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("requested");
+    expect(control.calls.map((entry) => entry.call.action)).toEqual(["pause"]);
   });
 });

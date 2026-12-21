@@ -9,6 +9,11 @@ export const routes: readonly string[] = `
 /api/mcp-connections/start-repositories
 /api/mcp-connections/start-requests
 /api/mcp-connections/start-requests/decide
+/api/mcp-pre-approvals
+/api/mcp-pre-approvals/remove
+/api/mcp-requests
+/api/mcp-requests/approve
+/api/mcp-requests/refuse
 /mcp
 /oauth/authorize
 /oauth/register

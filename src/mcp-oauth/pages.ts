@@ -64,6 +64,8 @@ export interface ConsentPageInput {
   repositories: readonly string[];
   /** The app asked to add and start work. */
   write?: boolean;
+  /** The app asked to pause, resume and stop work. */
+  control?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;
   error?: string;
@@ -98,9 +100,25 @@ export function consentPage(input: ConsentPageInput): Response {
 ${startRepositories === "" ? "" : `<p class="muted">Approve starts in advance in these repositories:</p>${startRepositories}`}
 </fieldset>`
     : "";
+  const control = input.control === true;
+  const controlChoice = control
+    ? `<fieldset><legend>Pause, resume and stop</legend>
+<p>The app also asks to pause, resume and stop work you started. It can't do this from a read-only connection.</p>
+<label><input type="checkbox" name="control" value="allow"> Also let it ask to pause, resume and stop work I started</label>
+<p class="muted">Each request waits for your approval in Paws unless you pre-approve that action for a repository. Stopping ends the work for good and may close its pull request.</p>
+</fieldset>`
+    : "";
   const body = `
 <h1>Let ${escapeHtml(input.clientName)} ${write ? "use" : "read"} your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${write ? "It also asks to add work and to start it. It can't stop, answer or change anything else." : "It can't start, stop, answer or change anything."}</p>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${
+    write && control
+      ? "It also asks to add work and to start it, and to pause, resume and stop work you started. It can't answer or change anything else."
+      : write
+        ? "It also asks to add work and to start it. It can't stop, answer or change anything else."
+        : control
+          ? "Reading alone can't change anything."
+          : "It can't start, stop, answer or change anything."
+  }</p>
 <p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
@@ -116,6 +134,7 @@ ${hidden}
 ${repositories}
 </fieldset>
 ${writeChoice}
+${controlChoice}
 <div class="actions"><button type="submit" name="decision" value="allow">${write ? "Allow" : "Allow reading"}</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
   return htmlResponse(page("Connect an app to Paws", body));

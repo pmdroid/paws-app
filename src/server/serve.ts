@@ -34,6 +34,13 @@ import {
   type ReadRepositoryAccess,
 } from "../mcp";
 import {
+  createMcpWorkControl,
+  handleMcpWritesRequest,
+  isMcpWritesPath,
+  type ExecutionControlCore,
+  type McpWorkControl,
+} from "../mcp-writes";
+import {
   createMcpEndpoint,
   handleMcpConnectionsRequest,
   isMcpOAuthPath,
@@ -269,6 +276,8 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   /** Reads live whether the GitHub App can still read a repository, before an MCP start. */
   readRepositoryAccess?: ReadRepositoryAccess;
+  /** The execution controls MCP pause, resume and stop requests apply through, once approved. */
+  mcpControls?: () => ExecutionControlCore | null;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -465,6 +474,17 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       },
     );
   const metrics = options.metrics ?? { recordDuration };
+  let mcpWrites: McpWorkControl | undefined;
+  function workControl(): McpWorkControl | null {
+    if (!workspaceAccess || !store || !options.mcpControls) return null;
+    const access = workspaceAccess;
+    mcpWrites ??= createMcpWorkControl({
+      store,
+      controls: options.mcpControls,
+      linearClientId: () => access.clientId(),
+    });
+    return mcpWrites;
+  }
   let mcpEndpoint: McpEndpoint | undefined;
   /** The MCP endpoint and its sign-in, built once workspace sign-in is configured. */
   function mcp(): McpEndpoint | null {
@@ -473,8 +493,10 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
       const home = loadRuntime(env).env.home;
+      const control = workControl();
       mcpEndpoint = createMcpEndpoint({
         store,
+        ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
           store,
@@ -563,6 +585,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.readRepositoryAccess
             ? { readRepositoryAccess: options.readRepositoryAccess }
             : {}),
+          mcpWrites: workControl(),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
@@ -645,6 +668,7 @@ type Secrets = {
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
+  mcpWrites?: McpWorkControl | null;
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
@@ -898,6 +922,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
+      if (isMcpWritesPath(path))
+        return (await handleMcpWritesRequest(request, {
+          control: secrets.mcpWrites ?? null,
+          principal: access.principal,
+        }))!;
       if (path === ISSUE_VM_DEBUG_PATH)
         return secrets.issueVmDebug
           ? secrets.issueVmDebug(

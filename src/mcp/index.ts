@@ -3,6 +3,8 @@ export { authorizeRuntimeRead, RUNTIME_DENIALS } from "./access";
 export type { McpGrant, McpMember, RuntimeAuthorization, RuntimeDenial } from "./access";
 export { executionOf, repositoryOf, summaryOf, waitOf } from "./projection";
 export { fakeRuntimeReader } from "./reader";
+export { fakeWorkControl } from "./control";
+export type { FakeWorkControl } from "./control";
 export type {
   CapacityFacts,
   FakeRuntimeReader,

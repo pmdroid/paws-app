@@ -34,4 +34,5 @@ export default [
   "work-files",
   "mcp",
   "mcp-oauth",
+  "mcp-writes",
 ];

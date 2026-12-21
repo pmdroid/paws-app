@@ -38,6 +38,7 @@ describe("runtime read authorization", () => {
         repositories: ["acme/docs", "acme/platform"],
         sessions: null,
         write: false,
+        scopes: ["paws:runtime:read"],
         startRepositories: [],
         grantRepositories: null,
       },

@@ -40,6 +40,13 @@ import {
   ListWorkOutput,
   RUNTIME_LIMITS,
   RUNTIME_READ_SCOPE,
+  SetDependenciesInput,
+  SetDependenciesOutput,
+  StopWorkInput,
+  WORK_CONTROL_SCOPE,
+  WORK_CONTROL_TOOLS,
+  WorkControlInput,
+  WorkControlOutput,
   type GetAttachmentResult,
   type GetCapacityResult,
   type GetWorkChecksResult,
@@ -50,6 +57,10 @@ import {
   type QuestionSummary,
   type RuntimeErrorCode,
   type RuntimeReadScope,
+  type WorkControl,
+  type WorkControlErrorCode,
+  type WorkControlReceipt,
+  type WorkControlToolName,
   type WorkSummary,
 } from "./contract";
 import {
@@ -89,6 +100,8 @@ export interface RuntimeServerOptions {
   reader: RuntimeReader;
   /** Adds and starts work for scopes with the write scope. Without it the endpoint is read-only. */
   writer?: WorkWriter;
+  /** Asks to pause, resume and stop work for scopes with the control scope. */
+  control?: WorkControl;
   now?: () => Date;
   attachments?: RuntimeAttachments;
   attachmentWriter?: AttachmentWriter;
@@ -194,10 +207,18 @@ export function createRuntimeMcpServer(
   const writer = scope.write === true ? options.writer : undefined;
   const clock = options.now ?? (() => new Date());
   const server = new McpServer(SERVER_INFO, {
-    instructions:
+    instructions: [
       writer === undefined
-        ? "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work."
+        ? `${options.control === undefined ? "Read-only view" : "View"} of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence.`
         : "View of the Paws work you can see, plus add_work to propose new work and start_work to ask to start it. Adding never starts work. A start waits for a person's approval in Paws unless they approved starts in that repository in advance.",
+      options.control === undefined
+        ? writer === undefined
+          ? "Nothing here starts, stops or changes work."
+          : ""
+        : "pause_work, resume_work and stop_work ask to change work you started; a person approves each request unless they pre-approved it.",
+    ]
+      .filter((line) => line !== "")
+      .join(" "),
   });
 
   const setDependencies = writer?.setDependencies;
@@ -592,8 +613,85 @@ export function createRuntimeMcpServer(
       return ok(fitPage(build, page).output);
     },
   );
+  if (options.control) registerControlTools(server, scope, options.control);
 
   return server;
+}
+
+const CONTROL_MESSAGES: Record<WorkControlErrorCode, string> = {
+  not_found: NOT_FOUND,
+  version_conflict: "The work changed since you read it. Read it again with get_work.",
+  not_available: "That action isn't available in the work's current state.",
+  confirm_required: "stop_work ends the work for good. Send confirm: true to ask for it.",
+  insufficient_scope:
+    "This connection can't pause, resume or stop work. Connect again and allow it.",
+  unavailable: "Paws can't change work right now. Try again with a new idempotency key.",
+};
+
+function controlFail(code: WorkControlErrorCode, receiptId: string | null): ToolResult {
+  const body = { code, message: CONTROL_MESSAGES[code], receiptId };
+  return { content: [{ type: "text", text: JSON.stringify(body) }], isError: true };
+}
+
+function answer(receipt: WorkControlReceipt): ToolResult {
+  const code = receipt.reason as WorkControlErrorCode | null;
+  if (receipt.status === "refused" && code !== null && code in CONTROL_MESSAGES)
+    return controlFail(code, receipt.receiptId);
+  return ok({ receipt });
+}
+
+const CONTROL_DESCRIPTIONS: Record<WorkControlToolName, string> = {
+  pause_work:
+    "Ask to pause running work you started. The answer is a receipt: requested until a person approves it in Paws, then applied, queued or refused. Call again with the same idempotency_key to read the receipt.",
+  resume_work:
+    "Ask to resume paused work you started. The answer is a receipt: requested until a person approves it in Paws, then applied, queued or refused. Call again with the same idempotency_key to read the receipt.",
+  stop_work:
+    "Ask to stop work you started. Stop ends the work for good and may close its pull request. Needs confirm: true. The answer is a receipt: requested until a person approves it in Paws, then applied, queued or refused.",
+};
+
+function registerControlTools(server: McpServer, scope: RuntimeReadScope, control: WorkControl) {
+  const call = async (
+    tool: WorkControlToolName,
+    input: {
+      work_id: string;
+      expected_version: number;
+      idempotency_key: string;
+      confirm?: unknown;
+    },
+  ) => {
+    if (!scope.scopes?.includes(WORK_CONTROL_SCOPE)) return controlFail("insufficient_scope", null);
+    if (tool === "stop_work" && input.confirm !== true)
+      return controlFail("confirm_required", null);
+    const receipt = await control.request(scope, {
+      action: WORK_CONTROL_TOOLS[tool],
+      workId: input.work_id,
+      expectedVersion: input.expected_version,
+      idempotencyKey: input.idempotency_key,
+    });
+    return answer(receipt);
+  };
+  for (const tool of Object.keys(WORK_CONTROL_TOOLS) as WorkControlToolName[])
+    server.registerTool(
+      tool,
+      {
+        title:
+          tool === "pause_work"
+            ? "Pause work"
+            : tool === "resume_work"
+              ? "Resume work"
+              : "Stop work",
+        description: CONTROL_DESCRIPTIONS[tool],
+        inputSchema: tool === "stop_work" ? StopWorkInput : WorkControlInput,
+        outputSchema: WorkControlOutput,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: tool === "stop_work",
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      (input) => call(tool, input),
+    );
 }
 
 /** Key in `AuthInfo.extra` under which the HTTP layer passes the authorized scope. */
@@ -607,7 +705,7 @@ export function runtimeAuthInfo(
   return {
     token: "",
     clientId: scope.clientId,
-    scopes: [...scopes],
+    scopes: [...(scope.scopes ?? scopes)],
     expiresAt: Math.floor(expiresAt.getTime() / 1000),
     extra: { [RUNTIME_SCOPE_KEY]: scope },
   };

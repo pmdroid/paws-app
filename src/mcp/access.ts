@@ -1,4 +1,9 @@
-import { RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE, type RuntimeReadScope } from "./contract";
+import {
+  MCP_SCOPES,
+  RUNTIME_READ_SCOPE,
+  WORK_WRITE_SCOPE,
+  type RuntimeReadScope,
+} from "./contract";
 
 /**
  * One consented MCP connection: a member let one client read their runtime view. A grant
@@ -81,6 +86,7 @@ export function authorizeRuntimeRead(
       repositories: [...new Set(repositories)].sort(),
       sessions: grant.sessions === null ? null : [...grant.sessions],
       write: grant.scopes.includes(WORK_WRITE_SCOPE),
+      scopes: (MCP_SCOPES as readonly string[]).filter((name) => grant.scopes.includes(name)),
       grantRepositories:
         grant.repositories === null
           ? null

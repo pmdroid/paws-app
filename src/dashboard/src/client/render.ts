@@ -95,6 +95,7 @@ import { phaseCellHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
+import { originLine, originMark } from "./work-origin";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
@@ -354,7 +355,7 @@ function issueRow(
     `
     <span role="cell">${ci && !phase ? "" : statusGlyph({ state, glyphOnly: true })}</span>
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
-    <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a></span>
+    <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a>${originMark(item)}</span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(item.agent || "—")}</span>
     <span role="cell" class="issue-detail${phase ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(phase ? phaseLine(phase, generatedAt) : status)}" data-wait-reason>${detail}</span>
@@ -509,7 +510,7 @@ function issuePage(
     return `${pageHeading("issues")}<article class="issue-page issue-page-focused" data-issue-view="${mode}">
       <div class="issue-document issue-mode-document">
         <header class="issue-heading"><div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${issueActions(item, linear)}</div>
-        <h1 class="issue-title">${esc(item.title)}</h1>
+        <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
         <div class="row wrap issue-mode-status">${detailGlyph(item.state)}<strong>${esc(current)}</strong>${titleLink ? `<a href="${esc(titleLink)}" target="_blank" rel="noopener noreferrer">PR #${item.pr!.number}</a>` : ""}
         <button type="button" class="closeout-chip" data-action="issue-mode" data-mode="${detailed ? "simple" : "detailed"}">${detailed ? "Simple view" : "Detailed view"}</button></div></header>
         <nav aria-label="Issue stages" class="issue-mode-stages row wrap">
@@ -549,7 +550,7 @@ function issuePage(
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
-      <h1 class="issue-title">${esc(item.title)}</h1>
+      <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
     </header>
     ${journeyStepper(closeoutBlocked ? { ...now, reason: "" } : now, {
@@ -749,7 +750,7 @@ function issueProperties(
           ? `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code>`
           : "Unassigned",
       ],
-      ["Delegated by", esc(item.owner ?? "Unknown")],
+      ["Delegated by", esc(item.owner ?? (item.origin ? "Not started yet" : "Unknown"))],
       [
         "Agent",
         esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),

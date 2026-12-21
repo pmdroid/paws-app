@@ -2672,6 +2672,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
       readRepositoryAccess: (repository, signal) => repositoryReadCheck(repository, "read", signal),
+      mcpControls: () => executionControls,
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
