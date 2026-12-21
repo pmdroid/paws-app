@@ -269,6 +269,82 @@ export async function githubAttribution(
   return store.run((q) => githubAttributionSteps(q, workspaceId, userId));
 }
 
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+
+/**
+ * The GitHub account a person signed in to Paws with, from the no-reply address the sign-in
+ * stored for them. Null for anyone else: a stored address that is not that account's no-reply
+ * address is never used, so a private address never reaches a commit.
+ */
+function signInAttribution(user: {
+  githubId: number | null;
+  name: string;
+  email: string;
+}): VerifiedGitHubAttribution | null {
+  if (user.githubId === null || !Number.isSafeInteger(user.githubId) || user.githubId <= 0)
+    return null;
+  const prefix = `${user.githubId}+`;
+  const suffix = "@users.noreply.github.com";
+  if (!user.email.startsWith(prefix) || !user.email.endsWith(suffix)) return null;
+  const login = user.email.slice(prefix.length, -suffix.length);
+  if (!GITHUB_LOGIN.test(login)) return null;
+  return {
+    id: user.githubId,
+    login,
+    name: user.name.trim() || login,
+    email: `${user.githubId}+${login}@users.noreply.github.com`,
+  };
+}
+
+/**
+ * The credit for work started in Paws, which has no Linear delegator: the person who started
+ * it. Their linked GitHub account when they linked one, else the account they signed in with.
+ * A revoked link gives no credit, and so does a starter who is no longer a usable member.
+ */
+export function* startedWorkCreditSteps(q: Q, itemId: string) {
+  const { workItem, workStart, workspaceUser: user, verifiedGithubAttribution: v } = q.t;
+  const started = yield* q.one(
+    q.orm
+      .select({ workspaceId: workStart.workspaceId, userId: workItem.ownerUserId })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(
+        and(
+          eq(workStart.itemId, itemId),
+          isNotNull(workStart.startedAt),
+          isNull(workItem.sessionKey),
+        ),
+      ),
+  );
+  if (!started?.userId) return null;
+  const { workspaceId, userId } = started;
+  const linked = yield* githubAttributionSteps(q, workspaceId, userId);
+  if (linked) return linked;
+  const link = yield* q.one(
+    q.orm
+      .select({ revokedAt: v.revokedAt })
+      .from(v)
+      .where(and(eq(v.workspaceId, workspaceId), eq(v.userId, userId))),
+  );
+  if (link?.revokedAt != null) return null;
+  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+  if (!workspaceMemberUsable(member)) return null;
+  const row = yield* q.one(
+    q.orm
+      .select({ githubId: user.githubId, name: user.name, email: user.email })
+      .from(user)
+      .where(eq(user.id, userId)),
+  );
+  return row ? signInAttribution(row) : null;
+}
+
+export async function startedWorkCredit(
+  store: Db,
+  itemId: string,
+): Promise<VerifiedGitHubAttribution | null> {
+  return store.run((q) => startedWorkCreditSteps(q, itemId));
+}
+
 export function* attributionItemScopeSteps(q: Q, itemId: string) {
   const { workItem, linearSession, workspace } = q.t;
   const row = yield* q.one(

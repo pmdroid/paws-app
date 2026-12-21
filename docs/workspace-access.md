@@ -41,6 +41,8 @@ Paws can also run with no Linear installation. With `PAWS_SIGN_IN=github`, peopl
 
 Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
 
+Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one, and credits it on work the person starts in Paws ([credit link](github-app.md#credit-link)). Work from Linear still credits only the separate, optional credit link. Linking a Linear account to a member who signs in with GitHub is not available yet.
+
 ## Admission
 
 There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.
