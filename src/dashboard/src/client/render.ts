@@ -528,7 +528,7 @@ function issuePage(
         ${section}${detailed ? agentChecksSection(snapshot) : ""}
         ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}${sessionSection(snapshot.session)}
+        ${recent}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
         ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
       </div></article>`;
@@ -588,12 +588,22 @@ function issuePage(
     ${verdict ? "" : verification}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${sessionSection(snapshot.session)}
+    ${workFilesSlot(snapshot)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
     </div>
     ${issueProperties(snapshot, item, run, linear, time)}
   </article>`;
+}
+
+/**
+ * Where the Files section of work with no issue goes; the page fills it from the item's files.
+ * Work from Linear keeps its files in Linear and gets no slot.
+ */
+function workFilesSlot(snapshot: IssueDetailResponse): string {
+  if (!snapshot.session?.pawsOnly || !snapshot.costItemId) return "";
+  return `<div id="issue-work-files" data-item="${esc(snapshot.costItemId)}" hidden></div>`;
 }
 
 function closeoutSection(

@@ -16,13 +16,19 @@ export type EvidenceObjects = () => RunFileObjects | null;
 
 export type EvidenceStorage = { root: string; objects?: EvidenceObjects | undefined };
 
-type Location = { itemId: string; headCommit: string; checkId: string };
+type CheckLocation = { itemId: string; headCommit: string; checkId: string };
+
+/** Where a file of a work item lives: not under a check, but under its item. */
+export type WorkItemFileLocation = { workItemFile: string };
+
+type Location = CheckLocation | WorkItemFileLocation;
 
 export function evidenceObjectPrefix(location: Location, id: string): string {
-  const path = [location.itemId, location.headCommit.toLowerCase(), location.checkId, id]
-    .map(encodeURIComponent)
-    .join("/");
-  return `${S3_OBJECT_PREFIXES.evidence}/${path}`;
+  const parts =
+    "workItemFile" in location
+      ? ["files", location.workItemFile, id]
+      : [location.itemId, location.headCommit.toLowerCase(), location.checkId, id];
+  return `${S3_OBJECT_PREFIXES.evidence}/${parts.map(encodeURIComponent).join("/")}`;
 }
 
 export async function writeEvidenceChunks(

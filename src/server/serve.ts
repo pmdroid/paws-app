@@ -188,6 +188,12 @@ import {
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
 import { handleWorkRequest, WORK_API_PATH } from "../work-start";
+import {
+  handleWorkFilesRequest,
+  isWorkFilesPath,
+  workFormFiles,
+  type WorkFileStorage,
+} from "../work-files";
 import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
@@ -313,6 +319,8 @@ export type ServerOptions = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  /** Where the files of work with no issue are kept. */
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -494,6 +502,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
           ...(options.closeoutEvidence ? { closeoutEvidence: options.closeoutEvidence } : {}),
+          ...(options.workFiles ? { workFiles: options.workFiles } : {}),
           ...(options.visualReviewChanges
             ? { visualReviewChanges: options.visualReviewChanges }
             : {}),
@@ -580,6 +589,8 @@ type Secrets = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  /** Where the files of work with no issue are kept. */
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
 
@@ -826,7 +837,17 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         if (response !== null) return response;
       }
       if (path === WORK_API_PATH)
-        return (await handleWorkRequest(request, { store, principal: access.principal }))!;
+        return (await handleWorkRequest(request, {
+          store,
+          principal: access.principal,
+          ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+        }))!;
+      if (isWorkFilesPath(path))
+        return (await handleWorkFilesRequest(request, {
+          store,
+          storage: secrets.workFiles,
+          principal: access.principal,
+        }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,

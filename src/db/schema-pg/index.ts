@@ -39,3 +39,4 @@ export * from "./connection-reads";
 export * from "./untrusted-feedback";
 export * from "./work-start";
 export * from "./session-activity";
+export * from "./work-item-files";

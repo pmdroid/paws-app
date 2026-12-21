@@ -1,0 +1,329 @@
+import { isTerminalWorkItemState, ULID_PATTERN } from "../core";
+import {
+  getWorkItem,
+  getWorkItemFileSteps,
+  workItemFilesSteps,
+  workspaceMember,
+  workspaceMemberNamesSteps,
+  workspaceMemberUsable,
+  workStartSteps,
+  type Db,
+  type WorkItemFileRecord,
+  type WorkItemRecord,
+  type WorkStartRecord,
+} from "../db";
+import { openEvidenceFile } from "../evidence";
+import { journalCaught } from "../journal";
+import { createBodyReader } from "../webhook-body";
+import { canAct, isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import {
+  INLINE_WORK_FILE_TYPES,
+  WORK_FILE_INPUT_LIMITS,
+  WORK_FILE_MAX_BYTES,
+  WORK_FILE_TYPES_TEXT,
+} from "./limits";
+import { WORK_FILES_API_PATH, workFilePath } from "./publisher";
+import { addWorkItemFile, checkWorkFileInputs, type WorkFileStorage } from "./store";
+
+/** One file as the work item page shows it. */
+export type WorkFileView = {
+  id: string;
+  filename: string;
+  mediaType: string;
+  sizeBytes: number;
+  source: WorkItemFileRecord["source"];
+  addedByName: string | null;
+  createdAt: number;
+  url: string;
+};
+
+/** `GET /api/work/files?item=<id>`: the files of one item with no issue, and whether you may add. */
+export type WorkFilesResponse = {
+  itemId: string;
+  canAdd: boolean;
+  /** Why the signed-in person may not add files, when they may not. */
+  reason: string | null;
+  limits: { maxFileBytes: number; maxFiles: number; maxBytes: number; types: string };
+  inputs: WorkFileView[];
+  outputs: WorkFileView[];
+};
+
+export type WorkFilesRequestOptions = {
+  store: Db;
+  storage: WorkFileStorage | undefined;
+  principal: WorkspacePrincipal | undefined;
+  now?: () => number;
+};
+
+const PRIVATE = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const NOT_FOUND = "This work is not available.";
+const OBSERVER = "Observers can follow work in Paws but can't add files.";
+const OWNER = "Only the person who started this work and workspace admins can add files to it.";
+const MAX_UPLOAD = WORK_FILE_INPUT_LIMITS.bytes + 1024 * 1024;
+
+/** Whether a path is one this module serves. */
+export function isWorkFilesPath(path: string): boolean {
+  return path === WORK_FILES_API_PATH || path.startsWith(`${WORK_FILES_API_PATH}/`);
+}
+
+/**
+ * The files of work that has no issue. Work that came from Linear keeps its files in Linear, so
+ * these routes answer 404 for it. Any other path returns null.
+ */
+export async function handleWorkFilesRequest(
+  request: Request,
+  options: WorkFilesRequestOptions,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!isWorkFilesPath(url.pathname)) return null;
+  const { principal } = options;
+  if (principal === undefined)
+    return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: PRIVATE });
+  if (url.pathname === WORK_FILES_API_PATH) return listOrAdd(request, url, options, principal);
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, HEAD" } });
+  const id = decodeURIComponent(url.pathname.slice(WORK_FILES_API_PATH.length + 1));
+  return download(request, id, options, principal);
+}
+
+type Visible = { item: WorkItemRecord; start: WorkStartRecord; member: Member };
+type Member = NonNullable<Awaited<ReturnType<typeof workspaceMember>>>;
+
+/** The item and its start, when the signed-in member may see its files. */
+async function visible(
+  store: Db,
+  principal: WorkspacePrincipal,
+  itemId: string,
+): Promise<Visible | null> {
+  if (!ULID_PATTERN.test(itemId)) return null;
+  const member = await workspaceMember(store, principal.workspaceId, principal.userId);
+  if (member === null || !workspaceMemberUsable(member)) return null;
+  const item = await getWorkItem(store, itemId);
+  if (item === null || item.linearIssueId !== null || item.sessionKey !== null) return null;
+  const start = await store.run((q) => workStartSteps(q, itemId));
+  if (start === null || start.workspaceId !== principal.workspaceId) return null;
+  return { item, start, member };
+}
+
+/** The stored role allows `observer` while the typed role names only admin and member. */
+const isObserver = (role: string): boolean => role === "observer";
+
+/** Null when the person may add files to the item, else why not. */
+function addRefusal(principal: WorkspacePrincipal, seen: Visible): string | null {
+  const { item, start, member } = seen;
+  if (isObserver(principal.role) || isObserver(member.role)) return OBSERVER;
+  const eligibility = canAct({ id: member.linearUserId, member }, "delegate");
+  if (!eligibility.allowed) return eligibility.reason;
+  if (isTerminalWorkItemState(item.state)) return "This work is closed, so it takes no more files.";
+  const owner = start.startedBy ?? start.proposedBy;
+  if (owner !== principal.userId && !isWorkspaceAdmin(member.role)) return OWNER;
+  return null;
+}
+
+async function listOrAdd(
+  request: Request,
+  url: URL,
+  options: WorkFilesRequestOptions,
+  principal: WorkspacePrincipal,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST")
+    return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, POST" } });
+  const itemId = url.searchParams.get("item") ?? "";
+  const seen = await visible(options.store, principal, itemId);
+  if (seen === null) return Response.json({ error: NOT_FOUND }, { status: 404, headers: PRIVATE });
+  if (request.method === "GET")
+    return Response.json(await filesResponse(options, principal, seen), { headers: PRIVATE });
+  const refusal = addRefusal(principal, seen);
+  if (refusal !== null) return Response.json({ error: refusal }, { status: 403, headers: PRIVATE });
+  if (!options.storage)
+    return Response.json(
+      { error: "Paws has no place to keep files." },
+      { status: 503, headers: PRIVATE },
+    );
+  const files = await formFiles(request);
+  if (typeof files === "string")
+    return Response.json(
+      { error: files },
+      { status: files === TOO_LARGE ? 413 : 400, headers: PRIVATE },
+    );
+  const stored = await storeWorkFormFiles(options.store, options.storage, {
+    itemId,
+    userId: principal.userId,
+    files,
+    ...(options.now ? { now: options.now() } : {}),
+  });
+  if (stored !== null) return Response.json({ error: stored }, { status: 400, headers: PRIVATE });
+  return Response.json(await filesResponse(options, principal, seen), {
+    status: 201,
+    headers: PRIVATE,
+  });
+}
+
+const TOO_LARGE = "The files are too large to send at once.";
+/** Uploads read at once, and the bytes they may hold in memory together. */
+const readUpload = createBodyReader({ slots: 4, maxBufferedBytes: 4 * MAX_UPLOAD });
+
+/** The `file` fields of a form upload, or what is wrong with it. */
+async function formFiles(
+  request: Request,
+): Promise<{ name: string; bytes: Uint8Array }[] | string> {
+  const body = await readUpload(request, MAX_UPLOAD, 60_000);
+  if (body instanceof Response) return body.status === 413 ? TOO_LARGE : "Send the files again.";
+  let form: Awaited<ReturnType<Request["formData"]>>;
+  try {
+    form = await new Response(body, {
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+    }).formData();
+  } catch (error) {
+    journalCaught(error, "work-files.formFiles", null);
+    return "Send the files as a form.";
+  }
+  return readFormFiles(form);
+}
+
+/** The `file` fields of a parsed form, or what is wrong with them. */
+export async function readFormFiles(
+  form: Awaited<ReturnType<Request["formData"]>>,
+): Promise<{ name: string; bytes: Uint8Array }[] | string> {
+  const files: { name: string; bytes: Uint8Array }[] = [];
+  for (const value of form.getAll("file") as Bun.FormDataEntryValue[]) {
+    if (typeof value === "string") return "Attach files, not text.";
+    if (value.size > WORK_FILE_MAX_BYTES * 2) return TOO_LARGE;
+    files.push({ name: value.name, bytes: new Uint8Array(await value.arrayBuffer()) });
+  }
+  if (files.length === 0) return "Choose a file to attach.";
+  if (files.length > WORK_FILE_INPUT_LIMITS.files)
+    return `Attach at most ${WORK_FILE_INPUT_LIMITS.files} files.`;
+  return files;
+}
+
+/**
+ * Stores files a person attaches to an item: all of them, or none when one is refused. Null when
+ * they were stored, else why not, written for that person.
+ */
+export async function storeWorkFormFiles(
+  store: Db,
+  storage: WorkFileStorage,
+  input: {
+    itemId: string;
+    userId: string;
+    files: readonly { name: string; bytes: Uint8Array }[];
+    now?: number;
+  },
+): Promise<string | null> {
+  const checked = await checkWorkFileInputs(store, input.itemId, input.files);
+  if (!checked.ok) return checked.refusal.message;
+  for (const file of checked.files) {
+    const result = await addWorkItemFile(store, storage, {
+      itemId: input.itemId,
+      direction: "input",
+      source: "person",
+      filename: file.filename,
+      bytes: file.bytes,
+      addedBy: input.userId,
+      ...(input.now !== undefined ? { now: input.now } : {}),
+    });
+    if (!result.ok) return result.refusal.message;
+  }
+  return null;
+}
+
+async function filesResponse(
+  options: WorkFilesRequestOptions,
+  principal: WorkspacePrincipal,
+  seen: Visible,
+): Promise<WorkFilesResponse> {
+  const { files, members } = await options.store.run(function* (q) {
+    const rows = yield* workItemFilesSteps(q, seen.item.id);
+    const named = rows.some((row) => row.addedBy !== null)
+      ? yield* workspaceMemberNamesSteps(q, principal.workspaceId)
+      : [];
+    return { files: rows, members: named };
+  });
+  const view = (row: WorkItemFileRecord): WorkFileView => ({
+    id: row.id,
+    filename: row.filename,
+    mediaType: row.mediaType,
+    sizeBytes: row.sizeBytes,
+    source: row.source,
+    addedByName:
+      row.addedBy === null
+        ? null
+        : (members.find((member) => member.id === row.addedBy)?.name ?? null),
+    createdAt: row.createdAt,
+    url: workFilePath(row.id),
+  });
+  const reason = options.storage ? addRefusal(principal, seen) : "Paws has no place to keep files.";
+  return {
+    itemId: seen.item.id,
+    canAdd: reason === null,
+    reason,
+    limits: {
+      maxFileBytes: WORK_FILE_MAX_BYTES,
+      maxFiles: WORK_FILE_INPUT_LIMITS.files,
+      maxBytes: WORK_FILE_INPUT_LIMITS.bytes,
+      types: WORK_FILE_TYPES_TEXT,
+    },
+    inputs: files.filter((row) => row.direction === "input").map(view),
+    outputs: files.filter((row) => row.direction === "output").map(view),
+  };
+}
+
+async function download(
+  request: Request,
+  id: string,
+  options: WorkFilesRequestOptions,
+  principal: WorkspacePrincipal,
+): Promise<Response> {
+  const notFound = () => Response.json({ error: "Not found." }, { status: 404, headers: PRIVATE });
+  if (!ULID_PATTERN.test(id) || !options.storage) return notFound();
+  const file = await options.store.run((q) => getWorkItemFileSteps(q, id));
+  if (file === null) return notFound();
+  if ((await visible(options.store, principal, file.itemId)) === null) return notFound();
+  const opened = await openEvidenceFile(options.store, options.storage, id);
+  if (opened === null || opened.size !== file.sizeBytes) return notFound();
+  const head = request.method === "HEAD";
+  if (head && opened.body instanceof ReadableStream) await opened.body.cancel();
+  return new Response(head ? null : opened.body, {
+    status: 200,
+    headers: {
+      ...PRIVATE,
+      "content-type": file.mediaType,
+      "content-length": String(file.sizeBytes),
+      "content-disposition": disposition(file.filename, INLINE_WORK_FILE_TYPES.has(file.mediaType)),
+      "content-security-policy": "sandbox; default-src 'none'",
+      "cross-origin-resource-policy": "same-origin",
+    },
+  });
+}
+
+function disposition(name: string, inline: boolean): string {
+  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  return `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/**
+ * The New work form's files: `check` reads and checks the form's `file` fields before the work is
+ * saved, and its `keep` stores them on the saved item before the work starts.
+ */
+export function workFormFiles(store: Db, storage: WorkFileStorage) {
+  return {
+    async check(form: Awaited<ReturnType<Request["formData"]>>) {
+      if (form.getAll("file").length === 0) return { ok: true as const, keep: async () => null };
+      const files = await readFormFiles(form);
+      if (typeof files === "string") return { ok: false as const, error: files };
+      const checked = await checkWorkFileInputs(store, null, files);
+      if (!checked.ok) return { ok: false as const, error: checked.refusal.message };
+      return {
+        ok: true as const,
+        keep: (itemId: string, userId: string, now?: number) =>
+          storeWorkFormFiles(store, storage, {
+            itemId,
+            userId,
+            files,
+            ...(now !== undefined ? { now } : {}),
+          }),
+      };
+    },
+  };
+}

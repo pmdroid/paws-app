@@ -21,4 +21,4 @@ export type {
   StartWorkResult,
 } from "./start";
 export { handleWorkRequest, WORK_API_PATH } from "./http";
-export type { StartedWork, WorkFormOptions, WorkRequestOptions } from "./http";
+export type { StartedWork, WorkFormFiles, WorkFormOptions, WorkRequestOptions } from "./http";

@@ -27,4 +27,5 @@ export default [
   "costs",
   "webhook-body",
   "work-start",
+  "work-files",
 ];

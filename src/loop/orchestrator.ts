@@ -257,6 +257,7 @@ import type {
   AcpEvent,
   AskTeamHook,
   AgentIdentity,
+  AgentInputFile,
   CloseoutProgressHook,
   PostUpdateHook,
   PullRequestHook,
@@ -403,6 +404,11 @@ import {
   type EvidenceObjects,
   type EvidenceStorage,
 } from "../evidence";
+import {
+  createWorkFileArtifactPublisher,
+  createWorkFileInputLoader,
+  type WorkFileStorage,
+} from "../work-files";
 import {
   CommandBus,
   riskLine,
@@ -1164,6 +1170,11 @@ export type OrchestratorOptions = {
   } | null;
   closeoutEvidenceObjects?: EvidenceObjects;
   closeoutLogs?: EvidenceStorage;
+  /**
+   * The files of work with no issue: those a person attached go to the agent, and what the agent
+   * publishes is kept for download on the work item page.
+   */
+  workFiles?: WorkFileStorage | null;
   /** The HTTPS dashboard origin (`PAWS_PUBLIC_URL`). Without it Paws cannot ask with a link. */
   publicUrl?: string | null;
   catchUp?: () => Promise<void>;
@@ -14547,7 +14558,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async artifactPublisher(item: WorkItemRecord) {
     const sessionId = this.activitySession(item);
-    if (!sessionId) return undefined;
+    if (!sessionId) return this.workFilePublisher(item);
     const linear =
       this.options.files && this.options.secretsDir
         ? await createLinearArtifactPublisher({
@@ -14577,6 +14588,30 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           (requirement) => requirement.id === checkId,
         ),
       ...(linear ? { linear } : {}),
+      now: () => this.now(),
+    });
+  }
+
+  /** Work with no issue keeps what the agent publishes as files of the item, never in Linear. */
+  private async workFilePublisher(item: WorkItemRecord) {
+    const storage = this.options.workFiles;
+    if (!storage || !pawsOnlyItem(item)) return undefined;
+    const files = createWorkFileArtifactPublisher({
+      store: this.store,
+      storage,
+      itemId: item.id,
+      origin: this.options.publicUrl ?? null,
+      now: () => this.now(),
+    });
+    const evidence = this.options.evidence;
+    if (!evidence) return files;
+    return await createEvidenceArtifactPublisher({
+      store: this.store,
+      evidence: evidence.store,
+      publicUrl: evidence.publicUrl,
+      itemId: item.id,
+      sessionId: item.sessionId,
+      linear: files,
       now: () => this.now(),
     });
   }
@@ -15101,14 +15136,28 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? (input: { workspace: string; prompt: string; signal: AbortSignal }) =>
             loader({ ...input, sessionId, turnId })
         : undefined;
+    const withFiles = this.withWorkFileInputs(item, linear);
     const storage = this.evidenceStorage();
-    if (!storage) return linear;
+    if (!storage) return withFiles;
     const marks = createReviewMarkLoader({ store: this.store, storage, itemId: item.id, turnId });
     return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {
       const marked = await marks(input);
-      if (!linear) return marked;
-      const loaded = await linear({ ...input, prompt: marked.prompt });
+      if (!withFiles) return marked;
+      const loaded = await withFiles({ ...input, prompt: marked.prompt });
       return { prompt: loaded.prompt, inputFiles: [...marked.inputFiles, ...loaded.inputFiles] };
+    };
+  }
+
+  /** Adds the files a person attached to work with no issue to the turn's inputs. */
+  private withWorkFileInputs(item: WorkItemRecord, next: InputLoader | undefined) {
+    const storage = this.options.workFiles;
+    if (!storage || !pawsOnlyItem(item)) return next;
+    const files = createWorkFileInputLoader({ store: this.store, storage, itemId: item.id });
+    return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {
+      const attached = await files(input);
+      if (!next) return attached;
+      const loaded = await next({ ...input, prompt: attached.prompt });
+      return { prompt: loaded.prompt, inputFiles: [...attached.inputFiles, ...loaded.inputFiles] };
     };
   }
 
@@ -17248,4 +17297,15 @@ function usageResetAt(error: unknown): number | null {
 
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
+}
+
+type InputLoader = (input: {
+  workspace: string;
+  prompt: string;
+  signal: AbortSignal;
+}) => Promise<{ prompt: string; inputFiles: readonly AgentInputFile[] }>;
+
+/** Work with no Linear issue and no Linear session: its files live in Paws. */
+function pawsOnlyItem(item: WorkItemRecord): boolean {
+  return item.linearIssueId === null && item.sessionKey === null;
 }

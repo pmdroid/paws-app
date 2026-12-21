@@ -29,4 +29,5 @@ export default [
   "runner-protocol",
   "metrics",
   "run-files",
+  "work-files",
 ];
