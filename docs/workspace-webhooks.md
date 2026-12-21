@@ -8,7 +8,9 @@ Existing subscriptions keep their scope, event selections, and delivery history 
 The authenticated admin API still supports custom subscriptions scoped to all projects or one
 Linear project. A project that Paws has not mapped may not be available for custom setup. Receiver
 callbacks must be public HTTPS hostnames on port 443, with no credentials, query, or fragment.
-Paws rejects redirects and private or special-purpose DNS answers. Keep signing secrets on the
+Paws rejects redirects and private or special-purpose DNS answers. A Tailscale hostname under
+`ts.net` may also resolve to its tailnet address, so a receiver on your tailnet works when the Paws
+host is on the same tailnet. Keep signing secrets on the
 receiver, not in the URL. Rotation issues a new secret and disables the subscription until the
 receiver is verified again.
 
