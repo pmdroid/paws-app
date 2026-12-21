@@ -602,6 +602,8 @@ export type Proof = {
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
   linearTaskModes?: boolean;
+  /** The commit policy each run starts with, as Paws resolves it from the store. */
+  commitPolicyForItem?: (db: Db) => OrchestratorOptions["commitPolicyForItem"];
   run(context: ProofContext): Promise<void>;
 };
 
@@ -781,6 +783,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
+      ...(proof.commitPolicyForItem ? { commitPolicyForItem: proof.commitPolicyForItem(db) } : {}),
     });
     return { jobs, outbox, orchestrator };
   };

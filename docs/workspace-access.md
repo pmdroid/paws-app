@@ -57,7 +57,7 @@ A GitHub account without an invite is refused, even when it can write to a conne
 
 On a work item with no source issue, the person who started it and the workspace's admins can decide on its questions; other members cannot.
 
-Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link). Linking a Linear account to a member who signs in with GitHub is not available yet.
+Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one, and credits it on work the person starts in Paws ([credit link](github-app.md#credit-link)). Work from Linear still credits only the separate, optional credit link. Linking a Linear account to a member who signs in with GitHub is not available yet.
 
 ## Admission
 
