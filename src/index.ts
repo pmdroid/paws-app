@@ -412,6 +412,7 @@ import {
   createItemReconciler,
   createRelationsPolls,
   createParentDelegations,
+  createPublicationGate,
   createPublicationReadiness,
   RELATIONS_POLL_MS,
   liftCheckHoldsSteps,
@@ -438,6 +439,7 @@ import {
 import {
   createAdmission,
   registerScheduler,
+  workspaceAdmitsStarts,
   saveSchedulingContextSteps,
   type StoredSessionMove,
 } from "./scheduler";
@@ -2025,13 +2027,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
         })
       : null;
-  const placement = linear
-    ? createRunnerPlacement({
-        store,
-        ...signInChecks,
-        ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
-      })
-    : undefined;
+  const placement = createRunnerPlacement({
+    store,
+    ...signInChecks,
+    ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
+  });
   const placementBrowser = createRunnerPlacementBrowser({ store });
   const agentAuth = createAgentAuth({ store, secretsDir: paths.secretsDir });
   periodic.push({
@@ -2141,7 +2141,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const remote = placeOnRunner
     ? runnerReady.then((coordinator) => {
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
-        if (!placement) throw new Error("Remote execution requires current Linear ownership.");
         return {
           agents: createRemoteAgentRunner({
             store,
@@ -2841,9 +2840,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
 
   const tracker = linear?.tracker ?? null;
-  const managed = Boolean(workspace && linear?.tracker && linear.issueLifecycle);
+  const managed = workspaceAdmitsStarts({
+    workspace: workspace !== undefined,
+    githubSignIn,
+    linear: linear.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
+  });
   if (!managed && !githubSignIn) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
+  const publicationGate = createPublicationGate({
+    store,
+    linear: () => publication,
+    canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
+  });
   if (components.worker) {
     await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
     await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
@@ -3272,7 +3280,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         publicationReady: (
           ...args: Parameters<NonNullable<OrchestratorOptions["publicationReady"]>>
-        ) => Promise.resolve(publication?.publicationReady(...args) ?? false),
+        ) => publicationGate.publicationReady(...args),
         githubInstallation: createGitHubIntegration({
           runtime,
           env: envSource,

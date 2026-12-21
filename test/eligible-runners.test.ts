@@ -14,12 +14,16 @@ import {
 } from "../src/db";
 import {
   eligibleRunnersSteps,
+  itemOwnerEligibleRunnerSteps,
+  itemOwnerHasEligibleRunnerSteps,
   itemOwnerRunnerSetupNeedSteps,
+  itemOwnerScopeSteps,
   itemRepositoryRunnerSteps,
   RUNNER_ONLINE_MS,
   type EligibleRunnerReason,
   type EligibleRunnersInput,
 } from "../src/runner-placement";
+import { saveAndStartWork, saveWork } from "../src/work-start";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed, seedCredential } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -483,6 +487,94 @@ test("an owner whose only runner is outdated is not told to add a runner", async
         itemOwnerRunnerSetupNeedSteps(q, { itemId: "item", agent: "codex", now }),
       ),
     ).toBeNull();
+  } finally {
+    await w.close();
+  }
+});
+
+/** Work `me` started in Paws on `repository`: it has no Linear session. */
+async function startWorkWithoutIssue(w: Awaited<ReturnType<typeof workspace>>, repository: string) {
+  await seed(w.db, (q) =>
+    q.orm.insert(q.t.repositoryCatalog).values({
+      repository: repository.toLowerCase(),
+      owner: repository.split("/")[0]!,
+      repo: repository.split("/")[1]!,
+      remoteUrl: `https://github.com/${repository}.git`,
+      defaultBranch: "main",
+      refreshedAt: w.now,
+    }),
+  );
+  const actor = { workspaceId: w.ws.id, userId: w.users.me! };
+  const started = await saveAndStartWork(w.db, {
+    actor,
+    idempotencyKey: repository,
+    title: "Work with no issue",
+    brief: "Started in Paws.",
+    repository,
+    mode: "code",
+  });
+  if (!started.ok) throw new Error(started.refusal.message);
+  return started.item.id;
+}
+
+test("work started in Paws takes its owner's scope from its start record, not a Linear session", async () => {
+  const w = await workspace({ mine: { owner: "me" }, theirs: { owner: "colleague" } });
+  try {
+    await seed(w.db, (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: w.ws.id, repository: "acme/mapped", teamId: "team" }),
+    );
+    const mapped = await startWorkWithoutIssue(w, "acme/mapped");
+    const catalogOnly = await startWorkWithoutIssue(w, "acme/catalog");
+    for (const itemId of [mapped, catalogOnly])
+      expect(await w.db.run((q) => itemOwnerScopeSteps(q, itemId))).toEqual({
+        workspaceId: w.ws.id,
+        teamId: "team",
+        ownerUserId: w.users.me!,
+      });
+    const runner = await w.db.run((q) =>
+      itemOwnerEligibleRunnerSteps(q, { itemId: mapped, agent: "codex", now: w.now }),
+    );
+    expect(runner).toEqual({ id: "mine", name: "mine" });
+    expect(
+      await w.db.run((q) =>
+        itemOwnerHasEligibleRunnerSteps(q, { itemId: mapped, agent: "codex", now: w.now }),
+      ),
+    ).toBe(true);
+    expect(
+      await w.db.run((q) =>
+        itemOwnerRunnerSetupNeedSteps(q, { itemId: mapped, agent: "codex", now: w.now }),
+      ),
+    ).toBeNull();
+  } finally {
+    await w.close();
+  }
+});
+
+test("work saved in Paws but not started still has no owner scope", async () => {
+  const w = await workspace({ mine: { owner: "me" } });
+  try {
+    await seed(w.db, (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/later",
+        owner: "acme",
+        repo: "later",
+        remoteUrl: "https://github.com/acme/later.git",
+        defaultBranch: "main",
+        refreshedAt: w.now,
+      }),
+    );
+    const saved = await saveWork(w.db, {
+      actor: { workspaceId: w.ws.id, userId: w.users.me! },
+      idempotencyKey: "later",
+      title: "Later",
+      brief: "Not started yet.",
+      repository: "acme/later",
+      mode: "code",
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    expect(await w.db.run((q) => itemOwnerScopeSteps(q, saved.item.id))).toBeNull();
   } finally {
     await w.close();
   }
