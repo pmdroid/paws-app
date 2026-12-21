@@ -17,11 +17,16 @@ import {
 import { sanitizedContextText } from "../project-context";
 
 export const NOTEBOOK_LIMITS = {
-  repository: 12_000,
-  project: 4_000,
+  repository: 48_000,
+  project: 12_000,
   channel: 4_000,
   user: 4_000,
   entry: 1_000,
+} as const;
+
+export const NOTEBOOK_BRIEF_BUDGETS = {
+  repository: 12_000,
+  project: 4_000,
 } as const;
 
 const OPERATIONS = 8;
@@ -350,4 +355,44 @@ export function markNotebook(
     yield* putNotebookMarksSteps(q, scope, [...rows.values()]);
     return { marked: rows.size, refused };
   });
+}
+
+type BriefEntry = { readonly id: string; readonly body: string; readonly updatedAt: number };
+
+type NotebookBriefSelection<T> = {
+  shown: T[];
+  omitted: number;
+  omittedChars: number;
+};
+
+const newestFirst = (a: BriefEntry, b: BriefEntry) =>
+  b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+export function notebookBriefEntries<T extends BriefEntry>(
+  entries: readonly T[],
+  marks: NotebookMarkCounts,
+  budget: number,
+): NotebookBriefSelection<T> {
+  if (sizeOf(entries) <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
+  const taken = new Set<T>();
+  let used = 0;
+  const fill = (ranked: readonly T[], limit: number) => {
+    for (const entry of ranked)
+      if (!taken.has(entry) && used + entry.body.length <= limit) {
+        taken.add(entry);
+        used += entry.body.length;
+      }
+  };
+  const score = (entry: T) => {
+    const count = marks.get(entry.id);
+    return count ? count.useful - count.wrong : 0;
+  };
+  fill([...entries].sort(newestFirst), Math.floor(budget / 3));
+  fill(
+    [...entries].sort((a, b) => score(b) - score(a) || newestFirst(a, b)),
+    budget,
+  );
+  const shown = entries.filter((entry) => taken.has(entry));
+  const left = entries.filter((entry) => !taken.has(entry));
+  return { shown, omitted: left.length, omittedChars: sizeOf(left) };
 }
