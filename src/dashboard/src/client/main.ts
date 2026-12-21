@@ -60,6 +60,7 @@ import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
 import { createImprovementCount } from "./improvement-count";
+import { createNeedsInput } from "./needs-input";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
@@ -87,6 +88,11 @@ const findingsPage = lazyPage(async () => (await import("./findings")).createFin
 const improvementCount = createImprovementCount((total) =>
   shell.setCounts({ improvements: total }),
 );
+// The count on Questions is the reader's own waits, so it reads the same on every page.
+const needsInput = createNeedsInput((list) => {
+  shell.setCounts({ questions: list?.count ?? 0 });
+  if (currentRoute().view === "questions") paint();
+});
 const improvementsPage = lazyPage(async () =>
   (await import("./improvements-page")).createImprovements({ count: improvementCount }),
 );
@@ -273,6 +279,7 @@ async function reload(): Promise<void> {
     schedule();
     return;
   }
+  void needsInput.refresh(currentEngine());
   const loaded = await loader.load(route);
   if (loaded === "stale" || loaded === "signed-out") return;
   if (loaded === "applied") {
@@ -318,6 +325,7 @@ function readerChanged(): void {
   logRequests.clear();
   closeout.filing = {};
   improvementCount.resetCount();
+  needsInput.reset();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
@@ -608,6 +616,7 @@ function paint(): void {
     mergeQueue: page.mergeQueue,
     mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
     questions: page.questions,
+    needsInput: needsInput.current(),
     question: page.question,
     missingQuestion: page.missingQuestion,
     evidenceList: page.evidenceList,

@@ -1,8 +1,10 @@
 import { and, eq, isNull } from "drizzle-orm";
 import {
   getWorkItemSteps,
+  isActionableWait,
   OutboxFinalDisposition,
   webhookCoversProject,
+  webhookEnvelopeForOrigin,
   webhookItemScopeSteps,
   workspaceWebhooksSteps,
   type Db,
@@ -70,7 +72,7 @@ function* currentSteps(
       if (!answered && (item.state === "merged" || item.state === "completed")) return false;
       const asked = yield* q.one(
         q.orm
-          .select({ runId: question.runId, kind: question.kind })
+          .select({ runId: question.runId, kind: question.kind, reason: question.reason })
           .from(question)
           .where(
             and(
@@ -83,7 +85,7 @@ function* currentSteps(
       );
       return (
         !!asked &&
-        (asked.kind === "agent" || asked.kind === "clarification") &&
+        isActionableWait(asked) &&
         (answered || asked.runId === null || asked.runId === item.currentRunId)
       );
     }
@@ -93,6 +95,8 @@ function* currentSteps(
 export function workspaceWebhookDeliverer(options: {
   store: Db;
   secretsDir: string;
+  /** This Paws server's address, for the item and answer links in the event. */
+  origin: string;
   transport?: DeliveryTransport;
 }) {
   const { store } = options;
@@ -126,7 +130,7 @@ export function workspaceWebhookDeliverer(options: {
           url: current.url,
           id: delivery.event.id,
           timestamp: Date.now(),
-          body: JSON.stringify(delivery.event),
+          body: JSON.stringify(webhookEnvelopeForOrigin(delivery.event, options.origin)),
           secret: openWebhookSecret(options.secretsDir, delivery.event.workspace_id, current),
           subscriptionId: current.id,
           signal: context.signal,

@@ -145,6 +145,7 @@ export function render(model: RenderModel): Rendered {
                   ? renderQuestions({
                       selected: model.route.id,
                       list: model.questions ?? null,
+                      needsInput: model.needsInput ?? null,
                       detail:
                         model.question?.question.id === model.route.id ? model.question : null,
                       missing: model.route.id !== null && model.missingQuestion === model.route.id,

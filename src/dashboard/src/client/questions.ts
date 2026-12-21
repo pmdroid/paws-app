@@ -1,5 +1,7 @@
 import type {
   LinkAskKind,
+  NeedsInputEntry,
+  NeedsInputResponse,
   QuestionCard,
   QuestionDetailResponse,
   QuestionListResponse,
@@ -30,6 +32,8 @@ const EMPTY =
 
 export interface QuestionsView {
   selected: string | null;
+  /** The waits on work the reader started; null until it loads or when it can't be read. */
+  needsInput?: NeedsInputResponse | null;
   list: QuestionListResponse | null;
   detail: QuestionDetailResponse | null;
   missing: boolean;
@@ -44,14 +48,34 @@ export function renderQuestions(view: QuestionsView): string {
     const cards = list.questions
       .map((question) => questionCard(question, list.generatedAt, false))
       .join("");
-    if (!cards) return `${heading}<div class="empty">${EMPTY}</div>`;
-    return `${heading}${cards}<p class="muted">Oldest first. An answered question leaves this list.</p>`;
+    const mine = needsInputSection(view.needsInput ?? null, list.generatedAt);
+    if (!cards) return `${heading}${mine}<div class="empty">${EMPTY}</div>`;
+    return `${heading}${mine}${cards}<p class="muted">Oldest first. An answered question leaves this list.</p>`;
   }
   const back = `<p><a href="${routeHref({ view: "questions", id: null })}">All questions</a></p>`;
   if (view.missing)
     return `${heading}${back}<div class="empty" role="status">This question is answered, or it is not in your sessions.</div>`;
   if (view.detail === null) return `${heading}${back}${pending(view.error)}`;
   return `${heading}${back}${questionCard(view.detail.question, view.detail.generatedAt, true)}`;
+}
+
+const WAIT_LABELS: Record<NeedsInputEntry["wait"], string> = {
+  question: "Answer question",
+  rounds: "Decide on review rounds",
+  closeout: "Help Closeout",
+};
+
+/** The reader's own waits, first on the page, so the work they started is answered first. */
+export function needsInputSection(list: NeedsInputResponse | null, now: string): string {
+  if (list === null || list.items.length === 0) return "";
+  const rows = list.items
+    .map((entry) => {
+      const href = routeHref({ view: "questions", id: entry.questionId });
+      const item = routeHref({ view: "issues", id: entry.itemId });
+      return `<li class="needs-input-row"><a class="lin-id" href="${item}">${esc(entry.itemKey)}</a><span class="needs-input-title">${esc(entry.title)}</span><a href="${href}">${WAIT_LABELS[entry.wait]}</a><span class="mono dim">${esc(ago(new Date(entry.askedAt).toISOString(), now))}</span></li>`;
+    })
+    .join("");
+  return `<section class="needs-input" aria-labelledby="needs-input-heading"><h2 id="needs-input-heading">Needs your input <span class="dim">${list.count}</span></h2><p class="muted">Waits on work you started.</p><ul>${rows}</ul></section>`;
 }
 
 function pending(error: string | null): string {
