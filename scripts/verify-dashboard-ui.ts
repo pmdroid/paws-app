@@ -33,9 +33,7 @@ const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture({
-  agentSettings: repositoriesOnly || args.includes("--failover-context"),
-});
+const f = await startDashboardFixture({});
 
 const browser = await chromium.launch({
   headless: true,
@@ -76,28 +74,11 @@ const AGENT_ACCOUNTS = [
 
 const mergingFixture = {
   default: { order: "queue", mainMoved: "overlap" },
-  lanes: ["project"],
-  noProject: "own",
   parallel: 1,
   riskGate: { on: true },
   autoApproveHighRisk: false,
-  ignoredComments: [
-    {
-      repository: "acme/platform",
-      ignoreCommentBots: ["codecov[bot]"],
-      ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-    },
-  ],
   sessionDone: "pull_request",
   sessionQuietMinutes: 10,
-  repositories: {
-    "acme/platform": {
-      packages: ["apps/*"],
-      reviewApps: ["review-bot"],
-      suggestedFindings: false,
-    },
-  },
-  projects: { "project-one": { lane: "repository" } },
 };
 
 async function open(width: number, cookie = f.cookie, timezoneId?: string) {
@@ -613,7 +594,6 @@ try {
     await prepareDashboard();
     await verifyIssueRoute();
   } else if (args.includes("--merge-ci")) await verifyMergeCi();
-  else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (args.includes("--runner-packages")) await verifyRunnerPackages();
   else if (repositoriesOnly) await verifyRepositories();
@@ -1107,32 +1087,6 @@ async function verifyIssueRoute() {
     await rail.getByText("docs (preset cheap)").scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, `issue-route-${width}.png`) });
     await page.context().close();
-  }
-  expect(errors).toEqual([]);
-}
-
-async function verifyFailoverContext() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [{ repository: "acme/app", teamId: "team" }],
-    now: Date.now(),
-  });
-  for (const width of [1440, 390]) {
-    const page = await open(width, f.adminCookie);
-    await page.route("**/api/runners/models", (route) => route.fulfill({ json: { catalogs: [] } }));
-    await page.goto(`${f.origin}/dashboard/workspace/agents`);
-    const group = page.getByRole("radiogroup", { name: "When work moves to another agent" });
-    await group.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(out, `settings-agents-failover-${width}.png`) });
-    await group.getByText("Full conversation", { exact: true }).click();
-    await page.getByRole("button", { name: "Save settings" }).click();
-    await expect(page.getByText(/Agent settings saved/)).toBeVisible();
-    const member = await open(width);
-    await member.goto(`${f.origin}/dashboard/workspace/agents`);
-    await expect(member.getByText("Full conversation", { exact: true })).toBeVisible();
-    await expect(member.locator("#agent-settings-form")).toHaveCount(0);
-    await member.screenshot({ path: join(out, `settings-agents-member-${width}.png`) });
   }
   expect(errors).toEqual([]);
 }
@@ -1646,9 +1600,8 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
     );
-    let offProviders: string[] = [];
     await admin.route("**/api/settings/vm-sizes", (route) =>
-      route.fulfill({ json: { offProviders } }),
+      route.fulfill({ json: { offProviders: [] } }),
     );
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
@@ -1741,106 +1694,48 @@ async function verifyDashboard() {
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
     await expect(admin.getByRole("button", { name: "Revoke", exact: true })).toHaveCount(0);
     await admin.unroute("**/api/runners", vmRunners);
-    let splits = { enabled: true, maxSubIssues: 2, approvalsBeforeAuto: 2 };
-    const splitRoute = async (route: Route) => {
-      const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
-      if (body && body.maxSubIssues > 5) {
-        const error = "splits.maxSubIssues must be a whole number from 1 to 5";
-        await route.fulfill({ status: 400, json: { error } });
-        return;
-      }
-      if (body) splits = body;
-      await route.fulfill({ json: { ...splits, approvedSplits: 1 } });
-    };
-    await admin.route("**/api/settings/splits", splitRoute);
-    let planning = { enabled: false };
-    const planningRoute = async (route: Route) => {
-      if (route.request().method() === "PUT") planning = route.request().postDataJSON();
-      await route.fulfill({ json: planning });
-    };
-    await admin.route("**/api/settings/planning", planningRoute);
-    await visit(admin, width, "splits", "/dashboard/workspace/splits", "Issue splits");
-    await expect(admin.locator("#split-progress")).toHaveText(
-      "1 approved split so far; splits are automatic after 2.",
-    );
-    await admin.locator("#split-max-sub-issues").fill("9");
-    await admin.getByRole("button", { name: "Save split settings", exact: true }).click();
-    await expect(admin.getByRole("alert")).toHaveText(
-      "splits.maxSubIssues must be a whole number from 1 to 5",
-    );
-    await admin.locator("#split-settings").getByRole("switch").uncheck();
-    await admin.locator("#split-max-sub-issues").fill("4");
-    await admin.locator("#split-approvals").fill("5");
-    await admin.getByRole("button", { name: "Save split settings", exact: true }).click();
-    await expect(admin.locator("#split-settings")).toContainText("Saved");
-    expect(splits).toEqual({ enabled: false, maxSubIssues: 4, approvalsBeforeAuto: 5 });
-    await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
-    await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
     let experimental = {
       prLabelTool: false,
       linkedPullRequests: false,
-      moveStoredSessions: false,
+      pullRequestArtifacts: false,
+      pluginSystem: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
         experimental = { ...experimental, ...route.request().postDataJSON() };
-      await route.fulfill({ json: { ...experimental, planningSessions: planning.enabled } });
+      await route.fulfill({ json: experimental });
     };
     await admin.route("**/api/settings/experimental", experimentalRoute);
-    await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(9);
-    await expect(switches.filter({ hasText: "MCP servers" })).toHaveCount(0);
+    await expect(switches).toHaveCount(4);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     for (const [name, done] of [
-      ["Planning sessions", "Planning sessions setting saved."],
       ["Pull request label tool", "Pull request label tool setting saved."],
-      ["Standalone VMs", "Standalone VMs setting saved."],
+      ["Plugin system", "Plugin system setting saved."],
     ]) {
       await admin.getByRole("switch", { name, exact: true }).check();
       await expect(admin.locator("#experimental-settings")).toContainText(done);
       await expect(admin.getByRole("switch", { name, exact: true })).toBeChecked();
     }
-    expect(planning).toEqual({ enabled: true });
     expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
-    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    await expect(admin.getByRole("switch", { name: "Connections", exact: true })).toHaveCount(0);
-    offProviders = ["exe-dev"];
+    const experimentalMember = await open(width);
+    await experimentalMember.route("**/api/settings/experimental", experimentalRoute);
     await visit(
-      admin,
-      width,
-      "experimental-no-exe",
-      "/dashboard/workspace/experimental",
-      "Experimental",
-    );
-    await expect(admin.getByRole("switch", { name: "Runner image", exact: true })).toBeVisible();
-    await expect(admin.getByRole("switch", { name: "Standalone VMs", exact: true })).toHaveCount(0);
-    offProviders = [];
-    const splitMember = await open(width);
-    await splitMember.route("**/api/settings/splits", splitRoute);
-    await splitMember.route("**/api/settings/experimental", experimentalRoute);
-    await visit(splitMember, width, "splits-member", "/dashboard/workspace/splits", "Issue splits");
-    await expect(splitMember.locator("#split-settings input:disabled")).toHaveCount(3);
-    await expect(splitMember.getByRole("button", { name: "Save split settings" })).toHaveCount(0);
-    await expect(splitMember.locator("#split-settings")).toContainText(
-      "Only workspace admins can change splits.",
-    );
-    await visit(
-      splitMember,
+      experimentalMember,
       width,
       "experimental-member",
       "/dashboard/workspace/experimental",
       "Experimental",
     );
-    const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(7);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(7);
-    await expect(splitMember.locator("#experimental-settings")).toContainText(
+    const memberSwitches = experimentalMember.locator("#experimental-settings").getByRole("switch");
+    await expect(memberSwitches).toHaveCount(4);
+    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(4);
+    await expect(experimentalMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
-    await splitMember.context().close();
+    await experimentalMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
     const checked = (state: string, message: string, facts: unknown[]) => ({
       ...{ state, message, facts, checkedAt: Date.now() - 600_000, lastWorkingAt: null },
@@ -1939,16 +1834,7 @@ async function verifyDashboard() {
     let merging = { ...mergingFixture };
     await admin.route("**/api/settings/merging", async (route) => {
       if (route.request().method() === "PUT") {
-        const body = route.request().postDataJSON();
-        if (body.ignoredComments?.[0]?.ignoreCommentMarkers.some((m: string) => m.length > 200))
-          return route.fulfill({
-            status: 400,
-            json: {
-              error: "ignoredComments.0.ignoreCommentMarkers.1 must be at most 200 characters",
-              field: "ignoredComments.0.ignoreCommentMarkers",
-            },
-          });
-        merging = { ...merging, ...body };
+        merging = { ...merging, ...route.request().postDataJSON() };
       }
       await route.fulfill({ json: merging });
     });
@@ -1958,10 +1844,6 @@ async function verifyDashboard() {
       await expect(admin.locator("#merge-risk-gate")).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-merging-top-${width}.png`) });
-    await expect(admin.locator("#repo-packages-0")).toHaveValue("apps/*");
-    await admin.locator("#merge-repositories-projects-group > summary").click();
-    await admin.locator("#repo-apps-0").fill("updated-review");
-    await admin.locator("#project-lane-0").selectOption("project");
     await admin.locator("#merge-session-group > summary").click();
     await admin.locator('[name="session-done"][value="settled"]').check();
     const quiet = admin.locator('[name="session-quiet"]');
@@ -1978,10 +1860,6 @@ async function verifyDashboard() {
     expect((await savedSession).postDataJSON()).toMatchObject({
       sessionDone: "settled",
       sessionQuietMinutes: 17,
-      repositories: {
-        "acme/platform": { reviewApps: ["updated-review"], suggestedFindings: false },
-      },
-      projects: { "project-one": { lane: "project" } },
     });
     await expect(admin.getByText("Merging settings saved.", { exact: false })).toBeVisible();
     await admin.reload();
@@ -1993,18 +1871,6 @@ async function verifyDashboard() {
       path: join(out, `settings-merging-settled-${width}.png`),
       fullPage: true,
     });
-    await admin.goto(`${f.origin}/dashboard/workspace/merging?q=Ignored%20PR%20comments`);
-    await expect(admin.locator("#ignore-markers-0")).toBeVisible();
-    await admin
-      .locator("#ignore-markers-0")
-      .fill(`<!-- deploy-security-proof -->\n${"x".repeat(201)}`);
-    await admin.locator("#merge-save").click();
-    await expect(admin.locator("#ignore-markers-0-error")).toHaveText(
-      "Line 2 must be at most 200 characters",
-    );
-    await expect(admin.locator("#ignore-markers-0")).toHaveAttribute("aria-invalid", "true");
-    await admin.locator("#merge-ignored-comments").scrollIntoViewIfNeeded();
-    await admin.screenshot({ path: join(out, `settings-merging-rejected-marker-${width}.png`) });
 
     let storage: {
       kind: string;
@@ -2105,39 +1971,6 @@ async function verifyDashboard() {
         Object.entries(categories).map(([key, gb]) => [key, { bytes: gb * GB, files: 10 }]),
       ),
     });
-    const cleanups = [
-      {
-        id: "cleanup-1",
-        machine: "server",
-        actor: "schedule",
-        startedAt: Date.now() - 86_400_000,
-        finishedAt: Date.now() - 86_399_000,
-        categories: ["temporary"],
-        deleted: [
-          {
-            category: "temporary",
-            ref: "paws-closeout-01J0000000000000000000000A-x",
-            bytes: 2 * GB,
-          },
-        ],
-        skipped: [
-          {
-            category: "temporary",
-            ref: "paws-agent-01J0000000000000000000000B-y",
-            reason: "owner is running",
-          },
-        ],
-        freedBytes: 2 * GB,
-        error: null,
-      },
-    ];
-    let cleanupRules = {
-      schedule: { enabled: true, timeUtc: "03:00", machines: ["server"] },
-      categories: {
-        temporary: { enabled: true, olderThanHours: 24 },
-        closeout_logs: { enabled: true },
-      },
-    };
     await admin.route("**/api/settings/storage-usage", (route) =>
       route.fulfill({
         json: {
@@ -2190,49 +2023,6 @@ async function verifyDashboard() {
         },
       }),
     );
-    await admin.route("**/api/settings/storage-cleanup", async (route) => {
-      if (route.request().method() === "PUT") cleanupRules = route.request().postDataJSON();
-      await route.fulfill({ json: cleanupRules });
-    });
-    await admin.route("**/api/settings/storage-cleanup/history", (route) =>
-      route.fulfill({ json: cleanups }),
-    );
-    await admin.route("**/api/settings/storage-cleanup/preview", (route) =>
-      route.fulfill({
-        json: {
-          id: "preview-1",
-          expiresAt: Date.now() + 900_000,
-          items: [
-            {
-              category: "temporary",
-              ref: "paws-closeout-01J0000000000000000000000C-a",
-              bytes: 4 * GB,
-            },
-            {
-              category: "temporary",
-              ref: "paws-agent-01J0000000000000000000000D-b",
-              bytes: 1.5 * GB,
-            },
-            { category: "closeout_logs", ref: "closeout_step/p1/s1", bytes: 0.2 * GB },
-          ],
-          kept: [{ category: "temporary", reason: "owner is running", count: 2 }],
-        },
-      }),
-    );
-    let ranWith: unknown = null;
-    await admin.route("**/api/settings/storage-cleanup/run", (route) => {
-      ranWith = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          ...cleanups[0],
-          id: "cleanup-2",
-          actor: "admin",
-          deleted: [],
-          skipped: [],
-          freedBytes: 5.7 * GB,
-        },
-      });
-    });
     await admin.reload();
     await expect(admin.getByText("Update the runner to see disk use")).toBeVisible();
     await expect(
@@ -2240,38 +2030,8 @@ async function verifyDashboard() {
     ).toBeVisible();
     await expect(admin.getByText("/tmp (memory)").first()).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
-    await expect(admin.locator("#cleanup-summary")).toHaveText(
-      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours and Closeout logs past retention",
-    );
-    await expect(admin.locator("#cleanup-form")).toBeHidden();
     await admin.screenshot({ path: join(out, `storage-disk-${width}.png`), fullPage: true });
-    await admin.locator("#cleanup-rules > summary").click();
-    await admin.locator("#cleanup-hours").fill("48");
-    await admin.getByRole("button", { name: "Save rules" }).click();
-    await expect(admin.getByText("Cleanup rules saved.")).toBeVisible();
-    expect(cleanupRules.categories.temporary.olderThanHours).toBe(48);
-    await admin
-      .locator("#cleanup-form")
-      .screenshot({ path: join(out, `storage-rules-${width}.png`) });
-    await admin.getByRole("button", { name: "Preview cleanup" }).click();
-    await expect(admin.getByRole("dialog")).toContainText("Clean up the Paws server");
-    await admin.screenshot({ path: join(out, `storage-preview-${width}.png`) });
-    await admin.getByRole("button", { name: "Delete 3 items" }).click();
-    await expect(admin.getByRole("dialog")).toHaveCount(0);
-    expect(ranWith).toEqual({ previewId: "preview-1" });
-    await admin.locator("#cleanup-history > summary").click();
-    await admin.getByRole("button", { name: "Show items" }).first().click();
-    await expect(admin.getByText("owner is running").first()).toBeVisible();
-    await admin.locator("#cleanup-history").scrollIntoViewIfNeeded();
-    await admin.screenshot({ path: join(out, `storage-history-${width}.png`) });
-    for (const path of [
-      "storage-usage",
-      "storage-cleanup",
-      "storage-cleanup/history",
-      "storage-cleanup/preview",
-      "storage-cleanup/run",
-    ])
-      await admin.unroute(`**/api/settings/${path}`);
+    await admin.unroute("**/api/settings/storage-usage");
     await admin.unroute("**/api/settings/storage");
     await admin.unroute("**/api/settings/storage/check");
     const telemetrySignal = (enabled: boolean, rest: Record<string, unknown>) => ({
@@ -2568,7 +2328,6 @@ async function verifyDashboard() {
     await expect(admin.locator("#preset-0-name")).toHaveValue("Opus");
     await expect(admin.locator("#preset-1-name")).toHaveValue("Codex");
     if (width === 1440) {
-      await expect(admin.getByText("Edit implementer", { exact: true })).toBeInViewport();
       await expect(admin.getByRole("button", { name: "Add preset", exact: true })).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-agents-summary-${width}.png`) });

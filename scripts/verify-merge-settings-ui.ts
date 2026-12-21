@@ -150,11 +150,6 @@ try {
     await expect(discard).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(main).toHaveValue("ci");
-    await page.locator("#merge-comment-wait-group > summary").click();
-    const quiet = page.locator("#merge-comment-quiet");
-    await quiet.fill("45");
-    await discard.click();
-    await expect(quiet).toHaveValue("60");
 
     await main.selectOption("closeout");
     saves.length = 0;
