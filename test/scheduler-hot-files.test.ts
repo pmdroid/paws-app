@@ -243,7 +243,7 @@ test("a held item is not counted in the runner line", async () => {
 async function blocks(db: Db, blocker: string, blocked: string): Promise<void> {
   await exec(
     db,
-    sql`INSERT INTO task_block(blocker_linear_issue_id,blocked_linear_issue_id) VALUES(${`lin-item-${blocker}`},${`lin-item-${blocked}`})`,
+    sql`INSERT INTO work_dependency(blocker_kind,blocker_ref,blocked_kind,blocked_ref) VALUES('linear',${`lin-item-${blocker}`},'linear',${`lin-item-${blocked}`})`,
   );
 }
 

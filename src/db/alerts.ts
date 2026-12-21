@@ -25,7 +25,7 @@ import {
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, LINEAR_PROVIDER } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { syncCursorSteps } from "./inbox-rows";
@@ -373,7 +373,7 @@ export type OrphanedBlockerRow = {
 };
 
 export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
-  const { itemHold, taskBlock, workItem, workItemEvent } = q.t;
+  const { itemHold, workDependency, workItem, workItemEvent } = q.t;
   const holds = (yield* q.all(
     q.orm
       .select({
@@ -396,9 +396,18 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
   if (holds.length === 0) return [];
   const edges = yield* q.all(
     q.orm
-      .select()
-      .from(taskBlock)
-      .where(inArray(taskBlock.blockedLinearIssueId, [...new Set(holds.map((h) => h.issueId))])),
+      .select({
+        blockerLinearIssueId: workDependency.blockerRef,
+        blockedLinearIssueId: workDependency.blockedRef,
+      })
+      .from(workDependency)
+      .where(
+        and(
+          eq(workDependency.blockerKind, LINEAR_PROVIDER),
+          eq(workDependency.blockedKind, LINEAR_PROVIDER),
+          inArray(workDependency.blockedRef, [...new Set(holds.map((h) => h.issueId))]),
+        ),
+      ),
   );
   if (edges.length === 0) return [];
   const latest = new Map<string, { id: string; identifier: string; state: string }>();

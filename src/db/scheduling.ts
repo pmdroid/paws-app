@@ -25,7 +25,7 @@ import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 export type SchedulerItem = {
   id: string;
   delegationId: string;
-  issueId: string;
+  issueId: string | null;
   identifier: string | null;
   position: number;
   absent: number;

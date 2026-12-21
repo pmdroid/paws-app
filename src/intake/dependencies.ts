@@ -26,6 +26,11 @@ import {
 import type { DependencyEdge, LinearIssueLifecycle, TrackerAdapter } from "../linear";
 import { itemRunnerOnReleaseSteps } from "../runner-placement";
 import { orderByBlocks } from "./order";
+import {
+  itemOrderBlockersSteps,
+  itemOrderReadinessSteps,
+  itemOrderTargetSteps,
+} from "./item-order";
 import { issueDropped } from "./scope";
 import {
   managedBlockerItemSteps,
@@ -170,20 +175,23 @@ export async function hasPendingDelegationChanges(
 }
 
 export function* readyItemsSteps(q: Q, target: Target): Steps<DependencyReadiness> {
+  const own = yield* itemOrderTargetSteps(q, target);
+  if (own) return yield* itemOrderReadinessSteps(q, own, false);
   if (unblocked(target)) return yield* readReadyItemsSteps(q, target, false);
   return yield* q.transaction((tx) => readReadyItemsSteps(tx, target, false));
 }
 
 export function* canAdvanceItemSteps(q: Q, target: Target): Steps<boolean> {
+  const own = yield* itemOrderTargetSteps(q, target);
+  if (own)
+    return (yield* itemOrderReadinessSteps(q, own, true)).readyItemIds.includes(target.itemId);
   if (unblocked(target)) return yield* canAdvanceSteps(q, target);
   return yield* q.transaction((tx) => canAdvanceSteps(tx, target));
 }
 
 function unblocked({ itemId, inputs }: Target): boolean {
   const issueId = inputs?.items.get(itemId)?.issueId;
-  // An item with no Linear issue has no Linear blockers.
-  if (issueId === null) return true;
-  return issueId !== undefined && inputs!.blocks.get(issueId)?.length === 0;
+  return issueId !== undefined && issueId !== null && inputs!.blocks.get(issueId)?.length === 0;
 }
 
 function* blocksOfSteps(q: Q, target: Target, issueIds: string[]) {
@@ -258,6 +266,8 @@ function* readReadyItemsSteps(
 }
 
 export function* itemBlockersSteps(q: Q, target: Target): Steps<string[]> {
+  const own = yield* itemOrderTargetSteps(q, target);
+  if (own) return (yield* itemOrderBlockersSteps(q, own)).map((blocker) => blocker.key);
   return yield* q.transaction((tx) => readItemBlockersSteps(tx, target));
 }
 
@@ -267,7 +277,7 @@ function* readItemBlockersSteps(q: Q, target: Target): Steps<string[]> {
   if (!current || !saved) return [];
   const satisfied = blockerSatisfied(target, current, saved);
   const evidence = JSON.parse(saved.externalEvidence) as Record<string, BlockerEvidence>;
-  const identifiers = new Map<string, string>(JSON.parse(saved.linearIdentifiers));
+  const identifiers = new Map<string, string>(JSON.parse(saved.blockerKeys));
   const siblings = new Map(current.siblings.map((entry) => [entry.linearIssueId, entry]));
   const unmet = new Map<string, Verdict>();
   for (const edge of yield* blocksOfSteps(q, target, [current.item.linearIssueId])) {
@@ -326,7 +336,7 @@ function blockerMerged(
   current: Scope,
   saved: Snapshot,
 ): (q: Q, id: string) => Steps<boolean> {
-  const states = new Map<string, string>(JSON.parse(saved.linearStates));
+  const states = new Map<string, string>(JSON.parse(saved.blockerStates));
   const byId = new Map(current.siblings.map((entry) => [entry.linearIssueId, entry]));
   return function* (q, id) {
     // A blocker cancelled in Linear no longer blocks, the same as a completed one.
@@ -486,8 +496,8 @@ function* writeItemDependenciesSteps(
     workspaceId,
     generation: expectedGeneration + 1,
     scope: current.token,
-    linearStates: JSON.stringify([...states]),
-    linearIdentifiers: JSON.stringify([...identifiers]),
+    blockerStates: JSON.stringify([...states]),
+    blockerKeys: JSON.stringify([...identifiers]),
     externalEvidence: JSON.stringify(evidence ?? {}),
   });
   const waiting = [...states]

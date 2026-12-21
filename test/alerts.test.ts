@@ -369,9 +369,12 @@ async function blockedBy(db: Db, blockerState: string) {
         event: "cancelled",
       }),
     (q) =>
-      q.orm
-        .insert(q.t.taskBlock)
-        .values({ blockerLinearIssueId: "pas-2609", blockedLinearIssueId: "pas-2610" }),
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "linear",
+        blockerRef: "pas-2609",
+        blockedKind: "linear",
+        blockedRef: "pas-2610",
+      }),
     (q) =>
       q.orm
         .insert(q.t.itemHold)

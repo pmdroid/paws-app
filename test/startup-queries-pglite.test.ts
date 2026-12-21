@@ -25,15 +25,15 @@ describePglite((open) => {
         workspaceId: "workspace",
         generation: 1,
         scope: JSON.stringify(["item", { teamId: "team", issueId: "issue" }]),
-        linearStates: JSON.stringify([["issue", "started"]]),
-        linearIdentifiers: JSON.stringify([["issue", "ACME-1"]]),
+        blockerStates: JSON.stringify([["issue", "started"]]),
+        blockerKeys: JSON.stringify([["issue", "ACME-1"]]),
       };
       await db.run((q) => saveDependencySnapshotSteps(q, snapshot));
       expect(await db.run((q) => readDependencySnapshotSteps(q, "item"))).toEqual({
         generation: 1,
         scope: snapshot.scope,
-        linearStates: snapshot.linearStates,
-        linearIdentifiers: snapshot.linearIdentifiers,
+        blockerStates: snapshot.blockerStates,
+        blockerKeys: snapshot.blockerKeys,
         externalEvidence: "{}",
         workspaceId: "workspace",
       });

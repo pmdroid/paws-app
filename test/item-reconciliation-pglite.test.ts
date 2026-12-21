@@ -48,7 +48,7 @@ function dependencySnapshot(q: Q, db: Db, itemId: string) {
     workspaceId: "acme",
     generation: 1,
     scope: json(db, ["kept"]),
-    linearStates: json(db, {}),
+    blockerStates: json(db, {}),
   });
 }
 
@@ -361,9 +361,12 @@ describeSharedPglite((store) => {
       (q) => item(q, "blocked", { delegationId: "d3" }),
       (q) => item(q, "unrelated", { delegationId: "d4" }),
       (q) =>
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "blocker", blockedLinearIssueId: "issue-blocked" }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "blocker",
+          blockedKind: "linear",
+          blockedRef: "issue-blocked",
+        }),
     );
     const find = async (issueId: string, parentIssueId?: string | null, organizationId = "org") =>
       targets(
@@ -388,9 +391,12 @@ describeSharedPglite((store) => {
           .insert(q.t.workItemSpecification)
           .values({ itemId: "blocked", hash: "h", revision: 1, present: 0 }),
       (q) =>
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "blocker", blockedLinearIssueId: "issue-blocked" }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "blocker",
+          blockedKind: "linear",
+          blockedRef: "issue-blocked",
+        }),
     );
     expect(
       await db.run((q) =>
