@@ -1198,6 +1198,13 @@
       "when": 1797869707959,
       "tag": "0174_standalone_github_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1797869767959,
+      "tag": "0175_linear_state_in_plugin_storage",
+      "breakpoints": true
     }
   ]
 }
