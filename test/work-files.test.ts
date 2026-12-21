@@ -913,8 +913,8 @@ describe("upload limits", () => {
     const itemId = await start(db, storage);
     const uploads = createUploadLimits({ now: clock().now, slots: 1 });
     const options = { store: db, storage, principal: ADA, uploads };
-    const page = [{ name: "page.html", bytes: text("<p>hi</p>") }];
-    expect((await handleWorkFilesRequest(upload(itemId, page), options))!.status).toBe(400);
+    const archive = [{ name: "a.zip", bytes: ZIP }];
+    expect((await handleWorkFilesRequest(upload(itemId, archive), options))!.status).toBe(400);
     expect((await handleWorkFilesRequest(upload(itemId, note(1)), options))!.status).toBe(201);
   });
 
