@@ -185,6 +185,7 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export * from "./work-start";
 export {
   hootItemState,
   hootReviewOnlySteps,
@@ -238,3 +239,4 @@ export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";
+export * from "./item-key";

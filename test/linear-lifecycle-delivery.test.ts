@@ -390,7 +390,7 @@ test("a merged item settles its delegation without a delegation summary", async 
       identifier: "ENG-1",
       title: "Task",
       description: null,
-      subIssues: [{ linearIssueId: item.linearIssueId, identifier: "ENG-1", title: "Task" }],
+      subIssues: [{ linearIssueId: item.linearIssueId!, identifier: "ENG-1", title: "Task" }],
     },
   ]);
   const outbox = new OutboxDispatcher(db, systemClock);

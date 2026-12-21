@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   aliasedTable,
   and,
@@ -131,7 +132,7 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
     q.orm
       .select({
         itemId: rebaseReturn.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         owner: workItemRepository.owner,
         repo: workItemRepository.repo,
         files: jsonText(rebaseReturn.files),

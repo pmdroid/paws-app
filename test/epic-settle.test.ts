@@ -278,7 +278,7 @@ test("a follow-up session turn routes by the item's task key without the epic ro
     await orchestrator.onLinearEvent(followup);
     await jobs.tick();
     expect(
-      (await items(db)).sort((a, b) => a.linearIssueId.localeCompare(b.linearIssueId)),
+      (await items(db)).sort((a, b) => a.linearIssueId!.localeCompare(b.linearIssueId!)),
     ).toEqual([
       { linearIssueId: "child", state: "queued" },
       { linearIssueId: "parent", state: "cancelled" },

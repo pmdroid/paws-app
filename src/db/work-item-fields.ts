@@ -1,3 +1,4 @@
+import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { and, asc, desc, eq, isNull, lte, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { delegationIssueIdSql, parentTaskKeySql } from "../core";
 import { type Q } from "./db";
@@ -53,7 +54,7 @@ export function* moveDelegationSessionSteps(q: Q, move: SessionMove) {
   yield* q.exec(
     q.orm
       .update(workItem)
-      .set({ sessionKey: move.to })
+      .set({ sessionKey: move.to, sessionId: pawsSessionIdOf(move.to) })
       .where(and(eq(workItem.delegationId, move.delegationId), eq(workItem.sessionKey, move.from))),
   );
 }
@@ -214,7 +215,7 @@ export function* issueItemsCreatedBySteps(q: Q, issueId: string, createdBy: numb
     q.orm
       .select({
         id: workItem.id,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         state: workItem.state,
         sessionKey: workItem.sessionKey,
         organizationId: linearSession.organizationId,

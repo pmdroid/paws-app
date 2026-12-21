@@ -30,7 +30,7 @@ test("a session progress row sent by a plain outbox tick counts under its task",
     const progress = await createLinearSessionProgress(
       db,
       "session",
-      item.linearIdentifier,
+      item.linearIdentifier!,
       () => clock.now(),
       "code",
       item.id,

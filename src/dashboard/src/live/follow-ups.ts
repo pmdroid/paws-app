@@ -66,7 +66,9 @@ export async function followUpsFor(
       ...pullFor(item === undefined ? undefined : pulls.get(item.id)),
     });
   }
-  const origins = await store.run((q) => filedIssueOriginsSteps(q, records[0]!.linearIssueId));
+  const originIssue = records[0]!.linearIssueId;
+  const origins =
+    originIssue === null ? [] : await store.run((q) => filedIssueOriginsSteps(q, originIssue));
   const originId = origins.find((row) => !own.has(row.itemId))?.itemId;
   const filedFrom = all.find((record) => record.id === originId);
   if (filedFrom === undefined) return { followUps };

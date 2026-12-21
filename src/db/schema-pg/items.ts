@@ -13,6 +13,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
+import { ulid } from "../../core";
 
 export const run = pgTable(
   "run",
@@ -288,7 +289,9 @@ export const parentDelegation = pgTable(
     parentIssueId: text("parent_issue_id").notNull(),
     parentIdentifier: text("parent_identifier").notNull(),
     title: text().notNull(),
-    sessionId: text("session_id").notNull(),
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
     ownerUserId: text("owner_user_id")
       .notNull()
       .references(() => workspaceUser.id),
@@ -369,8 +372,17 @@ export const workItem = pgTable(
   {
     id: text().primaryKey(),
     delegationId: text("delegation_id").notNull(),
-    linearIssueId: text("linear_issue_id").notNull(),
-    linearIdentifier: text("linear_identifier").notNull(),
+    linearIssueId: text("linear_issue_id"),
+    linearIdentifier: text("linear_identifier"),
+    /** The Paws session id: the key of the item's questions and conversation. */
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
+    /** The outside issue behind the item, when there is one. */
+    issueProvider: text("issue_provider"),
+    issueExternalId: text("issue_external_id"),
+    issueKey: text("issue_key"),
+    issueUrl: text("issue_url"),
     title: text().notNull(),
     state: text().notNull(),
     branchName: text("branch_name").notNull(),
@@ -408,10 +420,20 @@ export const workItem = pgTable(
     uniqueIndex("work_item_active_issue")
       .on(table.linearIssueId)
       .where(sql`state NOT IN ('completed','merged','cancelled')`),
+    uniqueIndex("work_item_active_issue_ref")
+      .on(table.issueProvider, table.issueExternalId)
+      .where(
+        sql`issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')`,
+      ),
+    index("work_item_session").on(table.sessionId),
     index("work_item_delegation_position").on(table.delegationId, table.position),
     check(
+      "work_item_issue_ref",
+      sql`(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)`,
+    ),
+    check(
       "work_item_check_1",
-      sql`state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
+      sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
     ),
   ],
 );

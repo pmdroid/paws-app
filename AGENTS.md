@@ -128,6 +128,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                                          | Workspace membership, integrations, assignments and policies          |
+| `src/work-start`                                         | Saving and starting work that needs no issue: approval and repository |
 | `src/worktree-checkout`                                  | Worktree checkout and folder exclusion policies                       |
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.

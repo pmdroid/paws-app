@@ -68,6 +68,6 @@ export async function workspaceAdministratorNames(
 export function* issueTeamNameSteps(q: Q, item: WorkItemRecord): Steps<string> {
   const stored = item.sessionKey ? yield* sessionIssueTeamNameSteps(q, item.sessionKey) : undefined;
   if (typeof stored === "string" && stored.trim() !== "") return stored.trim();
-  const key = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/.exec(item.linearIdentifier)?.[1];
+  const key = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/.exec(item.key)?.[1];
   return key ?? "this team";
 }

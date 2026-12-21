@@ -87,8 +87,8 @@ export async function readCloseoutArtifact(input: {
   return { status: 200, body };
 }
 
-function publicId(record: { id: string; linearIdentifier: string }): string {
-  const trimmed = record.linearIdentifier.trim();
+function publicId(record: { id: string; key: string }): string {
+  const trimmed = record.key.trim();
   return trimmed.length > 0 ? trimmed : record.id;
 }
 
