@@ -14,7 +14,9 @@ import {
   readWorkItemFile,
   WORK_FILE_INPUT_DIRECTORY,
   WORK_FILE_MAX_BYTES,
+  workFileDownloadName,
   workFileName,
+  workFileServedType,
 } from "../src/work-files";
 import { handleWorkRequest, WORK_API_PATH } from "../src/work-start";
 import type { WorkspacePrincipal } from "../src/workspace";
@@ -95,19 +97,18 @@ const work = (token: string) => ({
   mode: "artifact",
 });
 
-function workForm(token: string, files: { name: string; bytes: Uint8Array }[]): Request {
+type FormFile = { name: string; bytes: Uint8Array; type?: string };
+
+function workForm(token: string, files: FormFile[]): Request {
   const form = new FormData();
   form.set("work", JSON.stringify(work(token)));
-  for (const file of files) form.append("file", new File([file.bytes], file.name), file.name);
+  for (const file of files)
+    form.append("file", new File([file.bytes], file.name, { type: file.type ?? "" }), file.name);
   return new Request(`http://paws.test${WORK_API_PATH}`, { method: "POST", body: form });
 }
 
 /** Starts native work as Ada through the New work form, with these files. */
-async function start(
-  db: Db,
-  storage: WorkFileStorage,
-  files: { name: string; bytes: Uint8Array }[] = [],
-): Promise<string> {
+async function start(db: Db, storage: WorkFileStorage, files: FormFile[] = []): Promise<string> {
   const response = await handleWorkRequest(workForm(`token-${files.length}`, files), {
     store: db,
     principal: ADA,
@@ -119,32 +120,83 @@ async function start(
 
 const filesUrl = (itemId: string) => `http://paws.test/api/work/files?item=${itemId}`;
 
-function upload(itemId: string, files: { name: string; bytes: Uint8Array }[]): Request {
+function upload(itemId: string, files: FormFile[]): Request {
   const form = new FormData();
-  for (const file of files) form.append("file", new File([file.bytes], file.name), file.name);
+  for (const file of files)
+    form.append("file", new File([file.bytes], file.name, { type: file.type ?? "" }), file.name);
   return new Request(filesUrl(itemId), { method: "POST", body: form });
 }
 
+const octets = (...values: (number | string)[]) =>
+  new Uint8Array(
+    values.flatMap((value) =>
+      typeof value === "string" ? [...value].map((character) => character.charCodeAt(0)) : [value],
+    ),
+  );
+/** A minimal EBML header that names its document type. */
+const ebml = (docType: string) =>
+  octets(0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x80 | docType.length, docType);
+const ZIP = octets("PK", 3, 4, 20, 0, 0, 0);
+
 describe("limits", () => {
-  test("types are read from the bytes, not trusted from the name", () => {
-    expect(checkWorkFile("notes.md", text("# Notes\n"))).toMatchObject({
-      ok: true,
-      mediaType: "text/markdown",
-    });
-    expect(checkWorkFile("shot.png", PNG)).toMatchObject({ ok: true, mediaType: "image/png" });
-    expect(checkWorkFile("shot.png", text("not a picture"))).toMatchObject({ ok: false });
-    expect(checkWorkFile("data.bin", new Uint8Array([0, 1, 2, 3]))).toMatchObject({
-      ok: false,
-      refusal: { reason: "type" },
-    });
+  test("each stored type is recognised from a minimal sample", () => {
+    const samples: [string, Uint8Array, string][] = [
+      ["a.txt", text("plain"), "text/plain"],
+      ["a.md", text("# Notes\n"), "text/markdown"],
+      ["a.markdown", text("# Notes\n"), "text/markdown"],
+      ["a.pdf", text("%PDF-1.7\n"), "application/pdf"],
+      ["a.png", PNG, "image/png"],
+      ["a.jpg", octets(0xff, 0xd8, 0xff, 0xe0), "image/jpeg"],
+      ["a.webp", octets("RIFF", 0, 0, 0, 0, "WEBPVP8 "), "image/webp"],
+      ["a.gif", text("GIF89a"), "image/gif"],
+      ["old.gif", text("GIF87a"), "image/gif"],
+      ["a.mp4", octets(0, 0, 0, 0x18, "ftypisom"), "video/mp4"],
+      ["a.webm", ebml("webm"), "video/webm"],
+      ["a.json", text('{"a":1}'), "application/json"],
+      ["a.CSV", text("a,b\n1,2\n"), "text/csv"],
+    ];
+    for (const [name, sample, mediaType] of samples)
+      expect([name, checkWorkFile(name, sample)]).toMatchObject([name, { ok: true, mediaType }]);
   });
 
-  test("pages and scripts that a browser would run are refused", () => {
-    for (const name of ["page.html", "logo.svg", "app.js", "feed.xml"])
+  test("magic bytes win over the name, and text is only told apart by its name", () => {
+    expect(checkWorkFile("notes.txt", PNG)).toMatchObject({ ok: true, mediaType: "image/png" });
+    expect(checkWorkFile("shot.png", text("not a picture"))).toMatchObject({
+      ok: true,
+      mediaType: "text/plain",
+    });
+    for (const name of ["page.html", "logo.svg", "build.log", "fix.patch", "app.ts", "README"])
       expect(checkWorkFile(name, text("<svg onload=alert(1)>"))).toMatchObject({
+        ok: true,
+        mediaType: "text/plain",
+      });
+  });
+
+  test("archives, binary text and other media are refused", () => {
+    for (const name of ["report.txt", "report.docx", "sheet.xlsx", "a.zip"])
+      for (const header of [ZIP, octets("PK", 5, 6, 0, 0), octets("PK", 7, 8, 0, 0)])
+        expect(checkWorkFile(name, header)).toMatchObject({
+          ok: false,
+          refusal: { reason: "type" },
+        });
+    for (const sample of [text("a,b\u0000\n"), octets(0x61, 0xc3, 0x28), ebml("matroska")])
+      expect(checkWorkFile("data.csv", sample)).toMatchObject({
         ok: false,
         refusal: { reason: "type" },
       });
+  });
+
+  test("text is served as plain text, and a download name ends with its type's extension", () => {
+    for (const type of ["text/plain", "text/markdown", "text/csv", "application/json"])
+      expect(workFileServedType(type)).toBe("text/plain; charset=utf-8");
+    expect(workFileServedType("image/png")).toBe("image/png");
+    expect(workFileDownloadName("page.html", "text/plain")).toBe("page.html.txt");
+    expect(workFileDownloadName("notes.txt", "image/png")).toBe("notes.txt.png");
+    expect(workFileDownloadName("page.html", "image/png")).toBe("page.html.png");
+    expect(workFileDownloadName("photo.JPEG", "image/jpeg")).toBe("photo.JPEG");
+    expect(workFileDownloadName("plan.markdown", "text/markdown")).toBe("plan.markdown");
+    expect(workFileDownloadName("README", "text/plain")).toBe("README.txt");
+    expect(workFileDownloadName("data.json", "text/plain")).toBe("data.json.txt");
   });
 
   test("empty and oversized files are refused", () => {
@@ -156,12 +208,28 @@ describe("limits", () => {
     });
   });
 
-  test("a name keeps only its last part, with no hidden or control characters", () => {
-    expect(workFileName("../../etc/passwd")).toBe("passwd");
-    expect(workFileName("C:\\Users\\ada\\report.pdf")).toBe("report.pdf");
-    expect(workFileName(".env")).toBe("env");
-    expect(workFileName("a\u0000b.txt")).toBe("ab.txt");
-    expect(workFileName("..")).toBeNull();
+  test("a name with a path, a control or a direction character is refused, not cleaned", () => {
+    const refused = [
+      "",
+      "a".repeat(256),
+      "a\nb.txt",
+      "../passwd",
+      "C:\\report.pdf",
+      ".",
+      "..",
+      "a\u0000b.txt",
+      "a\u0085b.txt",
+      "a\u2028b.txt",
+      "a\u2029b.txt",
+      "invoice\u202Etxt.exe",
+      "a\u2066b.txt",
+    ];
+    for (const name of refused) {
+      expect([name, workFileName(name)]).toEqual([name, null]);
+      expect(checkWorkFile(name, text("x"))).toMatchObject({ refusal: { reason: "name" } });
+    }
+    for (const name of ["a".repeat(255), "Q3 report.md", "Résumé café.txt", "notes 🐕.md", ".env"])
+      expect(workFileName(name)).toBe(name);
   });
 });
 
@@ -209,11 +277,11 @@ describe("New work form with files", () => {
   test("a refused file saves no work", async () => {
     const { db, storage } = await setup();
     const response = await handleWorkRequest(
-      workForm("token-x", [{ name: "page.html", bytes: text("<p>hi</p>") }]),
+      workForm("token-x", [{ name: "report.txt", bytes: ZIP }]),
       { store: db, principal: ADA, files: workFormFiles(db, storage) },
     );
     expect(response!.status).toBe(400);
-    expect(((await response!.json()) as { error: string }).error).toContain("page.html");
+    expect(((await response!.json()) as { error: string }).error).toContain("report.txt");
     expect(await rows(db, sql`SELECT id FROM work_item`)).toEqual([]);
   });
 
@@ -264,6 +332,31 @@ describe("files route", () => {
     ]);
     const list = await handleWorkFilesRequest(new Request(filesUrl(itemId)), options(BEA));
     expect(((await list!.json()) as { canAdd: boolean; reason: string }).canAdd).toBe(false);
+  });
+
+  test("a declared type that differs from the bytes is ignored on either upload", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [
+      { name: "notes.txt", bytes: PNG, type: "text/plain" },
+      { name: "page.html", bytes: text("<p>hi</p>"), type: "text/html" },
+    ]);
+    const added = await handleWorkFilesRequest(
+      upload(itemId, [{ name: "clip.png", bytes: text("a,b\n"), type: "image/png" }]),
+      { store: db, storage, principal: ADA },
+    );
+    expect(added!.status).toBe(201);
+    const stored = await listWorkItemFiles(db, itemId, "input");
+    expect(stored.map((file) => [file.filename, file.mediaType])).toEqual([
+      ["notes.txt", "image/png"],
+      ["page.html", "text/plain"],
+      ["clip.png", "text/plain"],
+    ]);
+    const picture = await handleWorkFilesRequest(
+      new Request(`http://paws.test/api/work/files/${stored[0]!.id}`),
+      { store: db, storage, principal: ADA },
+    );
+    expect(picture!.headers.get("content-type")).toBe("image/png");
+    expect(picture!.headers.get("content-disposition")).toContain('filename="notes.txt.png"');
   });
 
   test("work from Linear, another workspace's work and a signed-out person get no files", async () => {
@@ -411,17 +504,22 @@ describe("agent", () => {
     expect(await download!.text()).toBe("# Summary\n");
   });
 
-  test("a page the agent publishes is refused, so no one opens script from Paws", async () => {
+  test("a page the agent publishes is kept as plain text and downloads as text", async () => {
     const { db, storage } = await setup();
     const itemId = await start(db, storage);
     const result = await addWorkItemFile(db, storage, {
       itemId,
       direction: "output",
       source: "agent",
-      filename: "report.html",
+      filename: "page.html",
       bytes: text("<script>alert(1)</script>"),
     });
-    expect(result).toMatchObject({ ok: false, refusal: { reason: "type" } });
-    expect(await listWorkItemFiles(db, itemId, "output")).toEqual([]);
+    expect(result).toMatchObject({ ok: true, file: { mediaType: "text/plain" } });
+    const download = await handleWorkFilesRequest(
+      new Request(`http://paws.test/api/work/files/${result.ok ? result.file.id : ""}`),
+      { store: db, storage, principal: ADA },
+    );
+    expect(download!.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(download!.headers.get("content-disposition")).toContain('filename="page.html.txt"');
   });
 });
