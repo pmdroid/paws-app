@@ -93,6 +93,9 @@ import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { phaseCellHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper, sourcelessItem } from "./journey";
+import { issueStages, issueStatus, stageStrip } from "./issue-status";
+import { issueLayout } from "./issue-layout";
+import { steeringFor, transcriptPreview } from "./issue-transcript";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -462,23 +465,26 @@ function issuePage(
         : "";
   if (mode) {
     const detailed = mode === "detailed";
-    const section = verdict
-      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
-      : "";
+    const layoutStatus = issueStatus({
+      item,
+      run,
+      journey: now,
+      needsPerson: asked.length > 0 || waitingReview,
+      verdict: verdict?.decision,
+    });
+    const stages = issueStages({
+      journey: now,
+      status: layoutStatus,
+      closeout: Boolean(verdict),
+      visualReview: Boolean(item.visualReviews?.length),
+      ci: Boolean(ciWait),
+      merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
+    });
     const titleLink = item.pr && safeHref(item.pr.url);
     const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
-    const needsPerson = asked.length > 0 || waitingReview;
-    const notice = needsPerson
-      ? ""
-      : closeoutBlocked
-        ? blocking
-        : ciWait
-          ? waitingCiPanel(ciWait, snapshot.generatedAt)
-          : failedCi.length && ciRound
-            ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
-            : current === now.reason || !now.reason
-              ? ""
-              : `<p class="issue-meta issue-mode-next">${esc(now.reason)}</p>`;
+    const checks = verdict
+      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
+      : "";
     const asks = asked.length
       ? `<section id="issue-questions" aria-label="Decisions needed">${asked
           .map((question) =>
@@ -496,43 +502,79 @@ function issuePage(
           .join("")}</section>`
       : "";
     const direct =
-      detailed && (evidence.length || transcriptHref)
+      detailed && evidence.length
         ? `<div class="row wrap issue-mode-links">${evidence
             .map(
               (entry) =>
                 `<a href="${esc(evidencePageHref(entry.id))}">${esc(entry.displayName)}</a>`,
             )
-            .join(
-              "",
-            )}${transcriptHref ? `<a href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>` : ""}</div>`
+            .join("")}</div>`
         : "";
-    return `${pageHeading("issues")}<article class="issue-page issue-page-focused" data-issue-view="${mode}">
-      <div class="issue-document issue-mode-document">
-        <header class="issue-heading"><div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${issueActions(item, linear)}</div>
-        <h1 class="issue-title">${esc(item.title)}</h1>
-        <div class="row wrap issue-mode-status">${detailGlyph(item.state)}<strong>${esc(current)}</strong>${titleLink ? `<a href="${esc(titleLink)}" target="_blank" rel="noopener noreferrer">PR #${item.pr!.number}</a>` : ""}
-        <button type="button" class="closeout-chip" data-action="issue-mode" data-mode="${detailed ? "simple" : "detailed"}">${detailed ? "Simple view" : "Detailed view"}</button></div></header>
-        <nav aria-label="Issue stages" class="issue-mode-stages row wrap">
-          ${(["Implementation", "Verification", "Merge"] as const)
-            .map((name, index) => {
-              const active = ["queued", "implementing", "fixing"].includes(now.step)
-                ? 0
-                : ["checking", "review"].includes(now.step)
-                  ? 1
-                  : 2;
-              return `<span${active === index ? ' aria-current="step"' : ""}>${index < active ? "✓ " : ""}${name}</span>`;
-            })
-            .join("")}</nav>
-        ${notice}${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+    const transcript = detailed
+      ? transcriptPreview({
+          run,
+          steering: steeringFor(item.state, run?.state, Boolean(linear)),
+          disconnected: layoutStatus.kind === "unavailable",
+          transcriptHref,
+          open: (key) => sectionOpen(closeout, key, false),
+          plain: plainTask,
+        })
+      : "";
+    const restart = linear ? "Restart it from its Linear session." : "Start it again to continue.";
+    const line = (lead: string, text: string) =>
+      `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
+    const lastSignal = item.currentPhase?.lastSignalAt;
+    const next =
+      layoutStatus.kind === "decision"
+        ? blocking || line("Paws is waiting for your decision.", "It is below.")
+        : layoutStatus.kind === "failed"
+          ? `<aside class="issue-blocking" data-issue-next="failed">${detailGlyph("needs_human")}<div><strong>Work failed</strong><p>${esc(
+              verdict?.decision === "rejected"
+                ? plainTask(verdict.summary) || "Closeout rejected the work."
+                : `Execution stopped with an error and has nothing to ask. ${restart}`,
+            )}</p></div></aside>`
+          : layoutStatus.kind === "paused"
+            ? line(
+                "Paused.",
+                run?.usagePause
+                  ? now.reason
+                  : "The branch, worktree and agent conversation are kept. Resume to continue.",
+              )
+            : layoutStatus.kind === "stopped"
+              ? line("Stopped.", `Execution stopped and the branch is kept. ${restart}`)
+              : layoutStatus.kind === "unavailable"
+                ? `<p class="issue-next" data-issue-next="unavailable"><strong>Status unavailable.</strong> ${esc(
+                    `No current activity reported${lastSignal ? `; last signal ${ago(lastSignal, snapshot.generatedAt)}` : ""}.`,
+                  )} <a class="issue-text-action" href="${esc(routeHref({ view: "runners", id: null }))}">Check runners</a></p>`
+                : layoutStatus.kind !== "done" && ciWait
+                  ? waitingCiPanel(ciWait, snapshot.generatedAt)
+                  : layoutStatus.kind !== "done" && failedCi.length && ciRound
+                    ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
+                    : line("No action needed.", now.reason);
+    const summary = `${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}<p id="issue-costs" class="tabular-nums" hidden></p>`;
+    return `${pageHeading("issues")}${issueLayout({
+      view: mode,
+      id: item.id,
+      title: item.title,
+      status: layoutStatus,
+      current,
+      headerActions: issueActions(item, linear),
+      summary,
+      stages: stageStrip(stages),
+      next,
+      controls: run?.usagePause
+        ? usagePauseSection(item, run, run.usagePause)
+        : run
+          ? executionControls(item, run)
+          : "",
+      main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
-        ${section}${detailed ? agentChecksSection(snapshot) : ""}
-        ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
-        ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
-        ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
-      </div></article>`;
+        ${detailed ? checks + agentChecksSection(snapshot) + ciRunsSection(snapshot.ciRuns) + riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
+        ${recent}${transcript}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
+      rail: issueProperties(snapshot, item, run, linear, null, detailed ? "" : checks),
+    })}`;
   }
   const closeoutHtml = closeoutSection(
     snapshot,
@@ -716,7 +758,10 @@ function issueProperties(
   run: StatusRun | undefined,
   linear: string | null,
   time: string | null,
+  /** Set on the issue layout: checks to lead the rail; drops what the header already shows. */
+  layoutChecks?: string,
 ): string {
+  const layout = layoutChecks !== undefined;
   const github = item.pr && safeHref(item.pr.url);
   const external = (url: string, label: string) =>
     `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
@@ -724,23 +769,28 @@ function issueProperties(
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
   if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
   const links: [string, string][] = [];
-  if (linear) links.push(["Linear", external(linear, item.id)]);
-  if (github && item.pr) links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
+  if (linear && !layout) links.push(["Linear", external(linear, item.id)]);
+  if (github && item.pr && !layout)
+    links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
   if (item.session)
     links.push([
       "Session",
       external(item.session.url, "Linear session") +
         (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
     ]);
-  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
-    <h2>Properties</h2>${factList([
-      [
-        "Status",
-        item.mergePhase === "ci"
-          ? waitingCiStatus()
-          : detailGlyph(item.state, true) +
-            (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
-      ],
+  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties"${layout ? ' data-issue-slot="rail"' : ""}>
+    ${layoutChecks ?? ""}<h2>Properties</h2>${factList([
+      ...(layout
+        ? []
+        : [
+            [
+              "Status",
+              item.mergePhase === "ci"
+                ? waitingCiStatus()
+                : detailGlyph(item.state, true) +
+                  (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+            ] as const,
+          ]),
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
       [
@@ -768,7 +818,7 @@ function issueProperties(
     ])}
     ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
     ${timeInState(item.stateTimes)}
-    <h2>Links</h2>${factList(links)}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
+    ${layout && !links.length ? "" : `<h2>Links</h2>${factList(links)}`}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
     </aside>`;
 }
 
