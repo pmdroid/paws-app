@@ -167,4 +167,27 @@ export default [
     api: connected,
     widths: [390],
   },
+  {
+    name: "setup-github",
+    path: "/",
+    ready: "[data-setup-screen]",
+    api: {
+      ...connected,
+      "/api/auth/session": {
+        userId: "aisha",
+        role: "admin",
+        user: { name: "Aisha Khan", email: "aisha@example.com" },
+        workspaceId: "workspace",
+        csrfToken: "fixture",
+        workspaces: [{ id: "workspace", name: "Acme", role: "admin" }],
+        setup: { complete: false },
+      },
+      "/api/workspaces/github-setup": {
+        ...connected["/api/workspaces/github-setup"],
+        cached: false,
+        login: "aisha-khan",
+        mappings: [],
+      },
+    },
+  },
 ] satisfies Screen[];
