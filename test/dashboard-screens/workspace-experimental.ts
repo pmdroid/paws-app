@@ -38,4 +38,20 @@ export default [
       await page.locator('#experimental-settings [role="alert"]').waitFor();
     },
   },
+  {
+    name: "workspace-experimental-member",
+    path,
+    api: {
+      ...api,
+      "/api/auth/session": {
+        role: "member",
+        workspaceId: "workspace",
+        userId: "member",
+        csrfToken: "",
+        user: { name: "Jonas Berg", email: "jonas@example.com" },
+        workspaces: [{ id: "workspace", name: "Acme" }],
+      },
+    },
+    ready: "#experimental-admin",
+  },
 ] satisfies Screen[];

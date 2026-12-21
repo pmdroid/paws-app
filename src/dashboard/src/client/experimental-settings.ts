@@ -38,8 +38,8 @@ const GROUPS: readonly (readonly [string, readonly Switch[]])[] = [
         id: "experimental-linked-pull-requests",
         key: "linkedPullRequests",
         label: "Continue linked pull requests",
-        hint: "For a Linear issue that links an open pull request in the same repository.",
-        choice: "Work on the linked pull request instead of opening a new one",
+        hint: "When a Linear issue links an open pull request in the same repository, Paws does not open a new one.",
+        choice: "Keep working on the linked pull request",
         saved: "Saved",
       },
       {
@@ -124,20 +124,19 @@ export function createExperimentalSettings() {
       renderMarkup(
         root,
         note?.state === "bad"
-          ? `${noteMarkup(note)}<button class="btn" type="button" data-experimental-reload>Try again</button>`
+          ? `${noteMarkup(note)}<button class="btn compact self-start" type="button" data-experimental-reload>Try again</button>`
           : noteMarkup({ text: "Loading experimental settings…" }),
       );
       return;
     }
     renderMarkup(
       root,
-      GROUPS.map(
+      `<div>${GROUPS.map(
         ([title, switches]) =>
-          `<section>${settingsSection(title)}${switches.map((entry) => row(entry, values)).join("")}</section>`,
-      ).join("") +
-        (settingsAreEditable()
-          ? ""
-          : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'),
+          `${settingsSection(title)}${switches.map((entry) => row(entry, values)).join("")}`,
+      ).join(
+        "",
+      )}</div>${settingsAreEditable() ? "" : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'}`,
     );
     // A switch whose save failed goes back to the stored value.
     if (!busy)

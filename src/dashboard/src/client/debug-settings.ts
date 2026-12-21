@@ -85,7 +85,7 @@ function sessionRow({ sessionStartedAt }: DebugResult): string {
       label: "Paws session",
       hint: "An existing run or heartbeat does not prove a fresh install.",
     },
-    `<p>Started <time datetime="${date.toISOString()}">${esc(shown)}</time></p>`,
+    `<span>Started <time datetime="${date.toISOString()}">${esc(shown)}</time></span>`,
   );
 }
 
@@ -104,7 +104,7 @@ function linksRow(result: DebugResult): string {
   if (TEST_IDENTIFIER.test(result.identifier) && result.pawsUrl === issuePath)
     links.push(`<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`);
   return links.length
-    ? settingsRow({ label: "Open" }, `<div class="row">${links.join("")}</div>`)
+    ? settingsRow({ label: "Open" }, `<div class="settings-links">${links.join("")}</div>`)
     : "";
 }
 
@@ -136,7 +136,7 @@ export function createDebugSettings() {
         controlId: "issue-vm-test-identifier",
         hint: "Staging only. Use a new, disposable issue for each test. Checking or refreshing its status does not start a VM.",
       },
-      `<input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" aria-describedby="issue-vm-test-identifier-hint" required><button class="btn" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button>${problem ? `<div role="alert">${settingsStatus("bad", problem)}</div>` : ""}`,
+      `<input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" aria-describedby="issue-vm-test-identifier-hint" required><button class="btn compact" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button>${problem ? `<div role="alert">${settingsStatus("bad", problem)}</div>` : ""}`,
     )}</form>`;
   const debugSection = () => {
     const heading = settingsSection("Test an issue VM");
