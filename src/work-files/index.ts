@@ -24,6 +24,8 @@ export type {
   CheckedWorkFile,
   WorkFileStorage,
 } from "./store";
+export { agentWorkFiles } from "./agent-files";
+export type { MayAddWorkFiles } from "./agent-files";
 export { createWorkFileInputLoader, WORK_FILE_INPUT_DIRECTORY } from "./inputs";
 export { createWorkFileArtifactPublisher, WORK_FILES_API_PATH, workFilePath } from "./publisher";
 export { createUploadLimits } from "./upload-limits";
