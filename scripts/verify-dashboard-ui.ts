@@ -1341,7 +1341,12 @@ async function verifyIssuesList() {
       "Queued3",
       "Done6",
     ]);
-    await expect(tabs).toHaveText(["All19", "Active5", "Waiting for CI0", "Needs you5", "Done6"]);
+    await expect(tabs.filter({ visible: true })).toHaveText([
+      "All19",
+      "Active5",
+      "Needs you5",
+      "Done6",
+    ]);
     await expect(rows).toHaveCount(17);
     await expect(rows.first()).toHaveCSS("height", "32px");
     await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
@@ -1411,27 +1416,28 @@ async function verifyIssuesList() {
     await expect(page).toHaveURL(/\/merge-queue$/);
 
     await page.goto(f.origin + f.fill("/dashboard/issues"));
-    const everyone = page.getByRole("button", { name: "Everyone", exact: true });
     const mine = page.getByRole("button", { name: "Mine", exact: true });
-    await expect(everyone).toHaveAttribute("aria-pressed", "true");
-    await expect(mine).toHaveCSS("height", "28px");
+    await expect(mine).toHaveAttribute("aria-pressed", "false");
+    await expect(mine).toHaveCSS("height", "24px");
     await mine.click();
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(/\/issues\?owner=mine$/);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
     await expect(groups.first()).toHaveText("Needs you1");
-    await expect(tabs.nth(3)).toHaveText("Needs you1");
+    await expect(tabs.filter({ hasText: "Needs you" })).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
-    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveAttribute("aria-pressed", "false");
     await expect(rows).toHaveCount(17);
     await field.fill("retention");
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
     await field.fill("");
-    await everyone.click();
+    await mine.click();
+    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await mine.click();
     await expect(page).toHaveURL(/\/issues$/);
 
     const member = await open(width);

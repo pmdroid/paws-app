@@ -1,9 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { unmountReactRoots } from "./react-roots";
+import { NEW_WORK_PANEL, workPanelButton } from "./work-panel";
 import {
   createNewWorkSubmit,
   NEW_WORK_API_PATH,
   parseNewWorkOptions,
+  renderChosenFiles,
   renderNewWork,
+  createNewWork,
   type NewWorkFields,
   type NewWorkSend,
 } from "./new-work";
@@ -139,6 +144,104 @@ describe("New work form", () => {
 
   test("offers a file field that takes several files", () => {
     const html = renderNewWork({ repositories: [], modes: ["code"] });
-    expect(html).toContain('<input type="file" name="file" multiple');
+    expect(html).toMatch(/<input type="file" [^>]*name="file"[^>]* multiple/);
+  });
+});
+
+describe("New work panel", () => {
+  const ENGINE = "http://127.0.0.1:8787";
+  const GLOBALS = [
+    "window",
+    "document",
+    "location",
+    "Element",
+    "HTMLElement",
+    "Event",
+    "FormData",
+  ] as const;
+  const saved = new Map<string, unknown>();
+  const realFetch = globalThis.fetch;
+  let window: Window;
+  let refuse: (() => Response) | null;
+  let opened: string[];
+
+  beforeEach(() => {
+    window = new Window({ url: `${ENGINE}/dashboard/issues` });
+    for (const name of GLOBALS) {
+      saved.set(name, (globalThis as Record<string, unknown>)[name]);
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    }
+    refuse = null;
+    opened = [];
+    globalThis.fetch = (async (_url: URL | string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? (refuse?.() ?? Response.json({ key: "PAWS-1" }, { status: 201 }))
+        : Response.json({
+            canStart: true,
+            repositories: ["acme/web"],
+            modes: ["code"],
+          })) as unknown as typeof fetch;
+  });
+
+  afterEach(async () => {
+    await unmountReactRoots();
+    globalThis.fetch = realFetch;
+    for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
+    await window.happyDOM.close();
+  });
+
+  async function until(ready: () => boolean) {
+    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  async function mounted() {
+    document.body.innerHTML = `<div id="new-work" hidden></div>${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+    const root = document.getElementById("new-work")!;
+    const button = document.querySelector<HTMLElement>("[data-panel-open]")!;
+    const form = createNewWork(async (key) => void opened.push(key));
+    form.mount(root, ENGINE, "live");
+    expect(button.hidden).toBe(true);
+    await until(() => root.querySelector("form") !== null);
+    root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Sort widgets";
+    return { root, button, form };
+  }
+
+  const start = (root: HTMLElement) =>
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+
+  test("the toolbar button opens the panel and shows only on pages that offer it", async () => {
+    const { root, button, form } = await mounted();
+    expect(button.hidden).toBe(false);
+    expect(button.getAttribute("popovertarget")).toBe(NEW_WORK_PANEL);
+    expect(root.querySelector(`#${NEW_WORK_PANEL}`)?.hasAttribute("popover")).toBe(true);
+    form.mount(root, ENGINE, "live", false);
+    expect(button.hidden).toBe(true);
+    form.mount(root, ENGINE, "live");
+    expect(button.hidden).toBe(false);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
+  });
+
+  test("a refusal shows its reason and keeps the form, and a start clears it", async () => {
+    const { root } = await mounted();
+    const error = root.querySelector<HTMLElement>("[data-panel-error]")!;
+    expect(error.hidden).toBe(true);
+    refuse = () => Response.json({ error: "Add a <b>title</b>." }, { status: 400 });
+    start(root);
+    await until(() => !error.hidden);
+    expect(error.querySelector('[role="alert"]')?.textContent).toBe("Add a <b>title</b>.");
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
+    refuse = null;
+    start(root);
+    await until(() => opened.length > 0);
+    expect(opened).toEqual(["PAWS-1"]);
+    expect(error.hidden).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+  });
+
+  test("chosen files show their name and size as text", () => {
+    const html = renderChosenFiles([{ name: "<b>leads.csv", size: 3200 }]);
+    expect(html).toContain("&lt;b&gt;leads.csv");
+    expect(html).toContain("3 KB");
   });
 });

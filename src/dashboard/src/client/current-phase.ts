@@ -86,8 +86,13 @@ export function phaseTimeHtml(
   return parts.filter(Boolean).join(" · ");
 }
 
-export function phaseCellHtml(phase: StatusCurrentPhase, generatedAt: string): string {
-  return `<span class="phase-text">${esc(phase.text)}</span><span class="phase-time">${phaseTimeHtml(phase, generatedAt, "row")}</span>`;
+export function issuePhaseTimeHtml(phase: StatusCurrentPhase, generatedAt: string): string {
+  if (phase.kind === "attention" || phase.kind === "inactive") return "";
+  const { start, elapsed, lastUpdate } = phaseTiming(phase, generatedAt);
+  const update = lastUpdate && phase.lastSignalAt ? timeTag(phase.lastSignalAt, lastUpdate) : "";
+  if (phase.since === null) return update || esc(start);
+  const more = [elapsed && esc(elapsed), phase.lastSignalAt === phase.since ? "" : update];
+  return `${timeTag(phase.since, start)}<span class="phase-more"> · ${more.filter(Boolean).join(" · ")}</span>`;
 }
 
 export function phaseActivityHtml(phase: StatusCurrentPhase, generatedAt: string): string {

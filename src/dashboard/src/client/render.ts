@@ -15,7 +15,7 @@ export {
 } from "./issue-filter";
 import parse from "html-react-parser";
 import { renderToStaticMarkup } from "react-dom/server.browser";
-import { EMPTY_ISSUES, viewOverview } from "./overview-view";
+import { viewOverview } from "./overview-view";
 import {
   openDetail,
   pageHeading,
@@ -91,7 +91,7 @@ import { renderMergeQueue } from "./merge-queue";
 import { renderPushOutages } from "./push-outage";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
-import { phaseCellHtml, phaseLine } from "./current-phase";
+import { issuePhaseTimeHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
@@ -101,6 +101,7 @@ import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
+import { NEW_WORK_PANEL, SESSION_START_PANEL, workPanelButton } from "./work-panel";
 import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
 import { issueQuestions, uniqueQuestions } from "./issue-questions";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
@@ -234,6 +235,7 @@ function viewIssues(
   const phases = new Map(merge?.issues.map((item) => [item.id, item.mergePhase]));
   const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
   const issues = list.issues.map((item) => ({ ...item, mergePhase: phases.get(item.id) }));
+  const waitsForCi = issues.some((item) => issueGroup(item) === "ci");
   const tabs = ISSUE_TABS.map(([state, label]) =>
     filterTab({
       label,
@@ -243,6 +245,7 @@ function viewIssues(
           (state === "ci" ? issueGroup(item) === "ci" : issueBucket(item) === state),
       ).length,
       active: state === "all",
+      hidden: state === "ci" && !waitsForCi,
       ...{ "data-action": "issue-filter", "data-issue-filter": state },
     }),
   ).join("");
@@ -254,11 +257,16 @@ function viewIssues(
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
-  const owners = `<div data-design-primitive=""><div class="ds-tabs issue-owners" role="group" aria-label="Issue owner">
-    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="all" aria-pressed="true">Everyone</button>
-    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="mine" aria-pressed="false">Mine</button>
-  </div></div>`;
-  const chips = issuePicker("project", projects) + issuePicker("agent", agents);
+  const chips =
+    issuePicker("project", projects) +
+    issuePicker("agent", agents) +
+    (list.issues.length
+      ? filterChip("+ Mine", {
+          "aria-label": "Mine",
+          "aria-pressed": false,
+          ...{ "data-action": "issue-owner", "data-issue-owner": "mine" },
+        })
+      : "");
   const search = filterField({
     id: "issue-search",
     label: "Filter issues",
@@ -281,13 +289,21 @@ function viewIssues(
         : "";
     return `<section role="rowgroup" data-issue-group="${key}">
       ${groupHeader({ state, name, count: items.length })}
-      ${items.map((item) => issueRow(list.generatedAt, item, waits.get(item.id), merge?.generatedAt)).join("")}
+      ${items.map((item) => issueRow(list.generatedAt, item, waits, merge?.generatedAt)).join("")}
       ${more}
     </section>`;
   }).join("");
-  return `<div class="issue-list">${toolbar("Issues", tabs + owners, `<div class="issue-chips">${chips}</div>${search}`)}
+  const actions = `${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+  const head = toolbar(
+    "Issues",
+    tabs,
+    `<div class="issue-chips">${chips}</div>${search}<div class="issue-actions-bar">${actions}</div>`,
+  );
+  if (!list.issues.length)
+    return `<div class="issue-list">${head}<div class="issue-filter-empty"><b>No issues yet</b><p>Work appears here as soon as Paws has it, grouped by what needs you first.</p></div></div>`;
+  return `<div class="issue-list">${head}
     <div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
-    <p class="empty issue-filter-empty"${list.issues.length ? " hidden" : ""}>${list.issues.length ? "No issues match this filter." : esc(EMPTY_ISSUES)}</p></div>`;
+    <p class="issue-filter-empty" hidden>No issues match this filter.</p></div>`;
 }
 
 function issuePending(): string {
@@ -303,7 +319,7 @@ const ISSUE_TABS = [
 ] as const;
 
 function issuePicker(kind: "project" | "agent", choices: Map<string, string>): string {
-  if (!choices.size && kind === "project") return "";
+  if (!choices.size) return "";
   const label = kind === "project" ? "Project" : "Agent";
   const id = `issue-${kind}`;
   const options = [...choices]
@@ -315,37 +331,88 @@ function issuePicker(kind: "project" | "agent", choices: Map<string, string>): s
     <div class="issue-picker" id="${id}-picker" popover>${settingsRow({ label, controlId: id }, select)}</div>`;
 }
 
+function shortIssueIds(text: string): string {
+  return text.replace(/\b([A-Z][A-Z0-9]*-)\d+(?:(?:, | and )\1\d+){2,}/g, (ids, prefix: string) => {
+    const [first, ...rest] = ids.split(/, | and /);
+    return [first, ...rest.map((id) => id.slice(prefix.length))].join(", ");
+  });
+}
+
+function issueStatusText(
+  item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
+  waits: ReadonlyMap<string, StatusMergeEntry>,
+  ciGeneratedAt: string,
+): string {
+  const phase = item.currentPhase;
+  const entry = waits.get(item.id);
+  const pull = item.pullNumber ? `#${item.pullNumber}` : "";
+  const legacy =
+    (item.blockers.length && (!item.held || item.held.reason === "blocked")
+      ? `Blocked by ${item.blockers.join(", ")}`
+      : waitReason(item)) ??
+    item.doing?.question ??
+    (item.doing?.stalled ? "No live work" : doingLabel(item));
+  switch (issueGroup(item)) {
+    case "needs":
+      return item.doing?.question ?? phase?.text ?? legacy ?? itemLabel(item.state);
+    case "ci": {
+      const ci = entry?.ciWait;
+      return ci
+        ? `Waiting for CI · ${ci.passed} of ${ci.total} checks · ${ciMinutes(ci.startedAt ?? entry.acceptedAt, ciGeneratedAt)} min`
+        : "Waiting for CI";
+    }
+    case "merge": {
+      const position = entry?.position ?? null;
+      const ahead =
+        entry?.after?.itemId ??
+        (position !== null && position > 1
+          ? [...waits.values()].find(
+              (other) => other.repository === entry?.repository && other.position === position - 1,
+            )?.itemId
+          : undefined);
+      const text =
+        phase?.kind === "working"
+          ? phase.text
+          : ahead
+            ? `behind ${ahead}`
+            : (phase?.text ?? legacy ?? itemLabel(item.state));
+      return [pull, text].filter(Boolean).join(" · ");
+    }
+    case "done":
+      return item.state === "merged"
+        ? ["Merged", pull].filter(Boolean).join(" ")
+        : (phase?.text ?? itemLabel(item.state));
+    default:
+      return phase?.text ?? legacy ?? itemLabel(item.state);
+  }
+}
+
 function issueRow(
   generatedAt: string,
   item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
-  merge: StatusMergeEntry | undefined,
+  waits: ReadonlyMap<string, StatusMergeEntry>,
   ciGeneratedAt = generatedAt,
 ): string {
   const ci = issueGroup(item) === "ci";
-  const ciWait = merge?.ciWait;
   const waiting = issueGroup(item) === "needs" || item.doing?.kind === "person";
-  const reason =
-    item.blockers.length && (!item.held || item.held.reason === "blocked")
-      ? `Blocked by ${item.blockers.join(", ")}`
-      : waitReason(item);
-  const pull = item.pullNumber ? ` #${item.pullNumber}` : "";
-  const status = ci
-    ? ciWait
-      ? `${ciWait.passed} of ${ciWait.total} checks${merge ? ` · ${ciMinutes(ciWait.startedAt ?? merge.acceptedAt, ciGeneratedAt)} min` : ""}`
-      : "Waiting for GitHub checks"
-    : (reason ??
-      item.doing?.question ??
-      (item.doing?.stalled ? "No live work" : doingLabel(item)) ??
-      `${itemLabel(item.state)}${pull}`);
+  const status = issueStatusText(item, waits, ciGeneratedAt);
   const now = Date.parse(generatedAt);
   const age = compactIssueAge(item, now);
   const href = routeHref({ view: "issues", id: item.id });
   const phase = item.currentPhase;
   const live = phase?.kind === "working" || phase?.kind === "waiting";
   const state: ItemState = item.doing?.stalled && !live ? "stopped" : item.state;
-  const detail = phase
-    ? phaseCellHtml(phase, generatedAt)
-    : `${ci ? `${waitingCiStatus()} · ` : ""}${esc(status)}`;
+  const time =
+    phase && !ci && issueGroup(item) !== "done" ? issuePhaseTimeHtml(phase, generatedAt) : "";
+  const full =
+    phase && !ci
+      ? phase.text === status
+        ? phaseLine(phase, generatedAt)
+        : `${status} · ${phaseLine(phase, generatedAt)}`
+      : status;
+  const detail = time
+    ? `<span class="phase-text">${esc(shortIssueIds(status))}</span><span class="phase-time">${time}</span>`
+    : esc(shortIssueIds(status));
   return gridRow(
     {
       className: "issue-columns issue-row",
@@ -360,12 +427,12 @@ function issueRow(
       },
     },
     `
-    <span role="cell">${ci && !phase ? "" : statusGlyph({ state, glyphOnly: true })}</span>
+    <span role="cell">${ci ? `<span class="issue-ci-status">${statusGlyph({ state: "verifying", glyphOnly: true, label: "Waiting for CI" })}</span>` : statusGlyph({ state, glyphOnly: true })}</span>
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
     <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a>${originMark(item)}</span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(item.agent || "—")}</span>
-    <span role="cell" class="issue-detail${phase ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(phase ? phaseLine(phase, generatedAt) : status)}" data-wait-reason>${detail}</span>
+    <span role="cell" class="issue-detail${time ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(full)}" data-wait-reason>${detail}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
 }

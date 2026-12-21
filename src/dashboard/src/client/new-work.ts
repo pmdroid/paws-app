@@ -2,6 +2,10 @@ import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { settingsRow } from "./ui/design-markup";
+import { fileSize } from "./work-files";
+import { NEW_WORK_PANEL, renderWorkPanel } from "./work-panel";
+import { closeWorkPanel, focusOnOpen, offerWorkPanel, showPanelError } from "./work-panel-control";
 
 export const NEW_WORK_API_PATH = "/api/work";
 
@@ -46,23 +50,61 @@ export function renderNewWork(options: NewWorkOptions): string {
     )
     .join("");
   const only = options.repositories.length === 1;
-  return `<details class="new-work"><summary>New work</summary>
-    <form data-new-work>
-    <label class="field"><span>Title</span><input name="title" required maxlength="200" autocomplete="off" /></label>
-    <label class="field"><span>Brief</span><textarea name="brief" required maxlength="16384" rows="5" placeholder="What should Paws do, and why?"></textarea></label>
-    <label class="field"><span>Acceptance criteria (optional)</span><textarea name="acceptanceCriteria" maxlength="16384" rows="3"></textarea></label>
-    <label class="field"><span>Repository</span><select name="repository" aria-describedby="new-work-repository-hint"><option value=""${only ? "" : " selected"}>Choose later</option>${only ? repositories.replace("<option ", "<option selected ") : repositories}</select></label>
-    <p class="muted" id="new-work-repository-hint">Leave it on Choose later and Paws asks which repository to use.</p>
-    <label class="field"><span>Mode</span><select name="mode">${modes}</select></label>
-    <label class="field"><span>Files (optional)</span><input type="file" name="file" multiple aria-describedby="new-work-files-hint" /></label>
-    <p class="muted" id="new-work-files-hint">${esc(NEW_WORK_FILES_HINT)}</p>
-    <button type="submit" class="btn primary">Start work</button></form>
-    <p data-new-work-status role="status" aria-live="polite"></p></details>`;
+  const row = (label: string, name: string, hint: string, control: string) =>
+    settingsRow({ label, controlId: `new-work-${name}`, ...(hint ? { hint } : {}) }, control);
+  const field = (name: string, hint = true) =>
+    `id="new-work-${name}" name="${name}"${hint ? ` aria-describedby="new-work-${name}-hint"` : ""}`;
+  return renderWorkPanel({
+    id: NEW_WORK_PANEL,
+    title: "New work",
+    submit: "Start work",
+    rows: [
+      row(
+        "Title",
+        "title",
+        "",
+        `<input ${field("title", false)} required maxlength="200" autocomplete="off" />`,
+      ),
+      row(
+        "Brief",
+        "brief",
+        "What Paws should do, and why.",
+        `<textarea ${field("brief")} required maxlength="16384" rows="5"></textarea>`,
+      ),
+      row(
+        "Acceptance criteria",
+        "acceptanceCriteria",
+        "Optional. What has to be true when the work is done.",
+        `<textarea ${field("acceptanceCriteria")} maxlength="16384" rows="3"></textarea>`,
+      ),
+      row(
+        "Repository",
+        "repository",
+        "Leave it on Choose later and Paws asks which one to use.",
+        `<select ${field("repository")}><option value=""${only ? "" : " selected"}>Choose later</option>${only ? repositories.replace("<option ", "<option selected ") : repositories}</select>`,
+      ),
+      row("Mode", "mode", "", `<select ${field("mode", false)}>${modes}</select>`),
+      row(
+        "Files",
+        "file",
+        NEW_WORK_FILES_HINT,
+        `<input type="file" ${field("file")} multiple /><ul class="work-panel-files" role="list" data-new-work-files></ul>`,
+      ),
+    ].join(""),
+  });
+}
+
+export function renderChosenFiles(files: readonly Pick<File, "name" | "size">[]): string {
+  return files
+    .map(
+      (file) => `<li><span>${esc(file.name)}</span><small>${esc(fileSize(file.size))}</small></li>`,
+    )
+    .join("");
 }
 
 /** What the New work form says about the files it takes. */
 const NEW_WORK_FILES_HINT =
-  "Up to 10 files, 10 MiB each and 15 MiB in all: text, Markdown, CSV, JSON, PDF, images and Office files. The agent can read them.";
+  "Optional. The agent can read them. Up to 10 files, 10 MiB each and 15 MiB in all: pictures, MP4 and WebM videos, PDF, and text such as Markdown, CSV and JSON.";
 
 /** The request body for one submit. The client token makes a repeated submit start one item. */
 export function newWorkBody(fields: NewWorkFields, clientToken: string) {
@@ -148,7 +190,7 @@ function newWorkRequest(
   return { method: "POST", headers: { "x-paws-csrf": csrf }, body: form };
 }
 
-/** The New work control beside Start Linear session, for members who may start work. */
+/** The New work form, opened from the Issues toolbar by members who may start work. */
 export function createNewWork(open: (key: string) => Promise<void>) {
   let root: HTMLElement | null = null;
   let checked = false;
@@ -169,6 +211,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
       element.hidden = !local || options === null || !visible;
       if (fresh && options !== null) attach(element, options);
+      offer();
       if (!local || checked) return;
       checked = true;
       void fetch(NEW_WORK_API_PATH, { cache: "no-store", headers: { Accept: "application/json" } })
@@ -178,6 +221,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
           if (!root || options === null) return;
           attach(root, options);
           root.hidden = !local || !visible;
+          offer();
         })
         .catch((caughtError1) => {
           journalCaught(caughtError1, "new-work.mount.then", null);
@@ -186,19 +230,35 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     },
   };
 
+  function offer(): void {
+    offerWorkPanel(NEW_WORK_PANEL, local && visible && options !== null);
+  }
+
   function attach(element: HTMLElement, shown: NewWorkOptions): void {
     renderMarkup(element, renderNewWork(shown));
-    element.querySelector("form")?.addEventListener("submit", (event) => {
+    focusOnOpen(element);
+    const form = element.querySelector("form");
+    form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void send();
     });
+    form
+      ?.querySelector<HTMLInputElement>('input[type="file"]')
+      ?.addEventListener("change", (event) =>
+        showFiles([...((event.currentTarget as HTMLInputElement).files ?? [])]),
+      );
+  }
+
+  function showFiles(files: readonly File[]): void {
+    const list = root?.querySelector("[data-new-work-files]");
+    if (list) list.innerHTML = renderChosenFiles(files);
   }
 
   async function send(): Promise<void> {
-    const form = root?.querySelector<HTMLFormElement>("form[data-new-work]");
+    const element = root;
+    const form = element?.querySelector<HTMLFormElement>("form");
     const button = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const status = root?.querySelector<HTMLElement>("[data-new-work-status]");
-    if (!form || !button || !status || button.disabled) return;
+    if (!element || !form || !button || button.disabled) return;
     const data = new FormData(form);
     const text = (name: string) => {
       const value = data.get(name);
@@ -206,7 +266,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     };
     button.disabled = true;
     button.textContent = "Starting…";
-    status.textContent = "";
+    showPanelError(element, null);
     const result = await submit({
       title: text("title"),
       brief: text("brief"),
@@ -220,11 +280,12 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     button.disabled = false;
     button.textContent = "Start work";
     if (!result.ok) {
-      status.textContent = result.error;
+      showPanelError(element, result.error);
       return;
     }
     form.reset();
-    form.closest("details")?.removeAttribute("open");
+    showFiles([]);
+    closeWorkPanel(NEW_WORK_PANEL);
     await open(result.key);
   }
 }
