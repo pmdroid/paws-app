@@ -221,8 +221,6 @@ describe("runner card", () => {
     expect(
       html.match(/class="slot-mark h-6[^"]*border-dashed bg-secondary-background/g),
     ).toHaveLength(1);
-    const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
-    expect(css).toContain("--color-gauge:");
   });
 
   test("stale gauges fade and lose their color", () => {

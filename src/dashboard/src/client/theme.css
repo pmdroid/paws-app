@@ -5,20 +5,6 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
-  font-family: "Bricolage";
-  src: url("../fonts/bricolage.woff2") format("woff2");
-  font-weight: 400 800;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "DM Mono";
-  src: url("../fonts/dm-mono.woff2") format("woff2");
-  font-weight: 400 500;
-  font-display: swap;
-}
-
-@font-face {
   font-family: "Inter";
   src: url("../fonts/inter.woff2") format("woff2");
   font-weight: 100 900;
@@ -94,7 +80,6 @@
   --foreground: var(--g9);
   --main-foreground: var(--on-accent);
   --muted-foreground: var(--g8);
-  --subtle-foreground: var(--g7);
   --border: var(--g3);
   --ring: var(--accent);
   --state-running: var(--accent-hover);
@@ -103,7 +88,6 @@
   --state-ok: var(--ok-text);
   --state-failed: var(--bad-text);
   --state-recovering: var(--wait-text);
-  --state-live: var(--ok-text);
   --state-warn: var(--wait-text);
 }
 
@@ -152,7 +136,6 @@ html.dark {
   --color-foreground: var(--foreground);
   --color-main-foreground: var(--main-foreground);
   --color-muted-foreground: var(--muted-foreground);
-  --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--g2);
   --color-border: var(--border);
   --color-ring: var(--ring);
@@ -163,9 +146,7 @@ html.dark {
   --color-state-ok: var(--state-ok);
   --color-state-failed: var(--state-failed);
   --color-state-recovering: var(--state-recovering);
-  --color-state-live: var(--state-live);
   --color-state-warn: var(--state-warn);
-  --color-gauge: var(--accent);
   --spacing-sidebar: 216px;
   --radius-base: var(--radius-m);
   --font-weight-base: 400;
@@ -452,18 +433,13 @@ a.evidence-thumb:focus-visible {
   outline-offset: 4px;
 }
 
-.run-page,
 .closeout-section,
-.run-activity,
 .check-list,
 .run-heading {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 1rem;
-}
-.run-page {
-  gap: 1.5rem;
 }
 .run-heading h1 {
   line-height: 1.15;
@@ -888,7 +864,6 @@ a.evidence-thumb:focus-visible {
   }
 }
 
-.run-page > .crumbs,
 #page-content > div > .crumbs {
   display: none;
 }

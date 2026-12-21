@@ -51,7 +51,7 @@ const tailwind = Bun.spawn(
   { cwd: join(root, "../.."), stdout: "inherit", stderr: "inherit" },
 );
 if ((await tailwind.exited) !== 0) process.exit(1);
-const fonts = ["bricolage.woff2", "dm-mono.woff2", "inter.woff2", "geist-mono.woff2"];
+const fonts = ["inter.woff2", "geist-mono.woff2"];
 let css = await Bun.file(cssPath).text();
 for (const font of fonts) css = css.replaceAll(`../fonts/${font}`, `./${font}`);
 await rm(cssPath);

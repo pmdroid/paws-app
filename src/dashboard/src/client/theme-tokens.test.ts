@@ -63,17 +63,9 @@ for (const [theme, values] of [
             [
               "--foreground",
               "--muted-foreground",
-              "--subtle-foreground",
-              ...[
-                "running",
-                "verifying",
-                "awaiting",
-                "ok",
-                "failed",
-                "recovering",
-                "live",
-                "warn",
-              ].map((state) => `--state-${state}`),
+              ...["running", "verifying", "awaiting", "ok", "failed", "recovering", "warn"].map(
+                (state) => `--state-${state}`,
+              ),
             ],
           ] as const,
       ),
