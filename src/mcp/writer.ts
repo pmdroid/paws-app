@@ -1,3 +1,4 @@
+import type { SetWorkDependenciesResult } from "../intake";
 import type {
   AddWorkResult,
   RuntimeErrorCode,
@@ -32,6 +33,11 @@ export type WriteRefusal = { refused: true; code?: RuntimeErrorCode; message: st
 export interface WorkWriter {
   addWork(scope: RuntimeReadScope, input: AddWorkRequest): Promise<AddWorkResult | WriteRefusal>;
   startWork(scope: RuntimeReadScope, input: StartWorkRequest): Promise<StartWorkResult>;
+  /** Replace the dependencies of one work item in scope. Absent: the tool is not offered. */
+  setDependencies?(
+    scope: RuntimeReadScope,
+    input: { key: string; dependsOn: readonly string[] },
+  ): Promise<SetWorkDependenciesResult>;
 }
 
 export interface FakeWorkWriter extends WorkWriter {

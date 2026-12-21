@@ -417,8 +417,9 @@ export type GetAttachmentResult = z.infer<typeof GetAttachmentOutput>;
 
 /**
  * Errors a tool returns in its result (`isError`). `not_found` also covers work outside the
- * caller's scope, so a reply never tells whether hidden work exists. Authentication and
- * authorization failures never reach a tool: the HTTP layer answers them with 401 or 403.
+ * caller's scope, so a reply never tells whether hidden work exists. Authentication fails at
+ * the HTTP layer with 401 or 403; a write tool on a connection without its scope answers
+ * `insufficient_scope`.
  */
 export const RUNTIME_ERROR_CODES = [
   "not_found",
@@ -430,6 +431,10 @@ export const RUNTIME_ERROR_CODES = [
   "invalid_input",
   "idempotency_conflict",
   "work_cap_reached",
+  "insufficient_scope",
+  "work_finished",
+  "dependency_cycle",
+  "too_many_dependencies",
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 export const RuntimeErrorSchema = z.object({
@@ -573,3 +578,15 @@ export const DeleteAttachmentOutput = z.object({
   request_id: z.string(),
 });
 export type DeleteAttachmentResult = z.infer<typeof DeleteAttachmentOutput>;
+export const SetDependenciesInput = z.object({
+  key: WorkId.describe("The work item's key, as add_work returns it."),
+  depends_on: z
+    .array(WorkId)
+    .max(100)
+    .describe("Keys of the work items this one waits for, at most 20. An empty list clears them."),
+});
+export const SetDependenciesOutput = z.object({
+  key: z.string(),
+  blockers: z.array(z.object({ key: z.string(), state: z.string() })),
+});
+export type SetDependenciesResult = z.infer<typeof SetDependenciesOutput>;

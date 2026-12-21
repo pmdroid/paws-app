@@ -3,6 +3,7 @@ export default [
   "dashboard",
   "dashboard-links",
   "db",
+  "intake",
   "runner-protocol",
   "work-files",
   "work-start",

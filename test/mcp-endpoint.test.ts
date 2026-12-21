@@ -27,6 +27,7 @@ import {
   createLiveWorkWriter,
   fakeRuntimeReader,
   MCP_PATH,
+  MCP_SCOPES,
   repositoryOf,
   MCP_SCOPES,
   RUNTIME_READ_SCOPE,
@@ -694,6 +695,20 @@ describe("MCP endpoint over direct requests", () => {
         authorizeParams(world, challenge, { response_type: "token" }),
       );
       expect(location(token).searchParams.get("error")).toBe("unsupported_response_type");
+    });
+
+    test("the work write scope is granted only when the member ticks it on the consent page", async () => {
+      const both = `${RUNTIME_READ_SCOPE} ${WORK_WRITE_SCOPE}`;
+      const { challenge } = pkce();
+      const asked = await getAuthorize(world, authorizeParams(world, challenge, { scope: both }));
+      expect(await asked.text()).toContain('name="allow_write"');
+      const readOnly = await getAuthorize(world, authorizeParams(world, challenge));
+      expect(await readOnly.text()).not.toContain('name="allow_write"');
+      expect((await connect(world, { scope: both })).scope).toBe(RUNTIME_READ_SCOPE);
+      const allowed = await connect(world, { scope: both, extra: [["allow_write", "yes"]] });
+      expect(allowed.scope).toBe(both);
+      const ignored = await connect(world, { extra: [["allow_write", "yes"]] });
+      expect(ignored.scope).toBe(RUNTIME_READ_SCOPE);
     });
 
     test("a code issued for this endpoint can't be redeemed for another resource", async () => {

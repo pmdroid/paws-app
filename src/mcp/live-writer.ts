@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
+  auditWorkspaceAccessSteps,
   connectedRepositorySteps,
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
@@ -20,6 +21,7 @@ import {
   unfinishedMcpWorkCountSteps,
   workStartForKeySteps,
 } from "../db";
+import { setWorkDependenciesSteps } from "../intake";
 import { actorRefusalSteps, approveWorkSteps, saveWorkSteps, startWorkSteps } from "../work-start";
 import {
   IDEMPOTENCY_KEY_PATTERN,
@@ -360,6 +362,25 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
   const now = options.now ?? Date.now;
   const readRepository = options.readRepository ?? unconfirmedRepositoryAccess;
   return {
+    setDependencies: (scope, input) =>
+      store.transaction(function* (q) {
+        const result = yield* setWorkDependenciesSteps(q, {
+          workspaceId: scope.workspaceId,
+          userId: scope.userId,
+          repositories: scope.repositories,
+          key: input.key,
+          dependsOn: input.dependsOn,
+        });
+        yield* auditWorkspaceAccessSteps(q, {
+          workspaceId: scope.workspaceId,
+          userId: scope.userId,
+          action: `mcp.set_dependencies.${result.ok ? "accepted" : result.reason}`,
+          subject: scope.grantId,
+          now: now(),
+        });
+        return result;
+      }),
+
     async addWork(scope, input: AddWorkRequest): Promise<AddWorkResult | WriteRefusal> {
       const invalid = invalidAdd(input);
       if (invalid !== null) return invalid;

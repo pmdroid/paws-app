@@ -293,6 +293,10 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
   sessionMessages?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
   /** `GET /api/needs-input`: the waits on work the signed-in person started. */
   needsInput?: (
     request: Request,
@@ -995,6 +999,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {
     const response = await secrets.sessionMessages(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
   if (path === "/api/needs-input" && secrets.needsInput !== undefined) {
     const response = await secrets.needsInput(request, principal, sessionIds);
     if (response !== null) return response;

@@ -362,6 +362,9 @@ export function* nativeWorkSteps(
     if (item !== null && start !== null) found.push({ item, start });
   }
   return found;
+}
+
+/**
  * The teams of a workspace that map `repository`, by `owner/repo` in any case, sorted. Empty when
  * no team maps it, as for a repository only the GitHub App's catalog lists.
  */

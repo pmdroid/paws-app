@@ -398,6 +398,9 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     if (startRepositories.some((name) => !startable.includes(name)))
       return consent("Approve starts in advance only in repositories this app can see.");
     const label = (params.get("label") ?? "").trim().slice(0, 80) || client.name;
+    const granted = value.scopes.filter(
+      (name) => name === RUNTIME_READ_SCOPE || params.get("allow_write") === "yes",
+    );
     const at = now();
     const grantId = ulid();
     const code = newSecret();
