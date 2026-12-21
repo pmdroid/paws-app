@@ -41,6 +41,7 @@ import {
   unreportedReviewRepliesSteps,
   commandInstance,
   type HeldHandoff,
+  type PlanProposal,
   type Q,
   type Steps,
   type VisualReviewMark,
@@ -59,7 +60,9 @@ import {
   planDecision,
   planEditHandoff,
   planOptions,
+  planSavedResponse,
 } from "./plan-proposal";
+import { saveFollowUpsSteps } from "../follow-ups";
 import {
   RETRY_CLOSEOUT,
   RETRY_REVIEW,
@@ -476,6 +479,7 @@ export function questionEffects(
         },
         now: input.now,
       });
+    else if (proposal.parentIssueId === null) yield* savePlanStepsInPaws(q, question, proposal);
     else
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
@@ -492,6 +496,41 @@ export function questionEffects(
         },
         now: input.now,
       });
+  }
+  /**
+   * Work with no Linear issue keeps its plan in Paws: each step becomes a proposed work item in
+   * the plan's group, ordered by its blockers, for a person to start from the dashboard. The
+   * answer's transaction saves them, and the question's key saves nothing twice.
+   */
+  function* savePlanStepsInPaws(
+    q: Q,
+    question: StoredQuestion,
+    proposal: PlanProposal,
+  ): Steps<void> {
+    const saved = yield* saveFollowUpsSteps(q, {
+      originItemId: question.itemId,
+      kind: "plan",
+      key: `plan:${question.id}`,
+      drafts: proposal.drafts,
+      runId: question.runId,
+      now: input.now,
+    });
+    const item = yield* getWorkItemSteps(q, question.itemId);
+    yield* enqueueOutboxOnceSteps(q, {
+      target: "linear",
+      op: "activity",
+      orderingKey: question.sessionId,
+      idempotencyKey: `plan-filed:${question.id}`,
+      payload: {
+        sessionId: question.sessionId,
+        itemId: question.itemId,
+        kind: "response",
+        body: saved.ok
+          ? planSavedResponse(item?.key ?? question.itemId, saved.items)
+          : `Paws saved none of the steps: ${saved.refusal.message}`,
+      },
+      now: input.now,
+    });
   }
   function* agentHung(q: Q, question: StoredQuestion): Steps<void> {
     if (question.answer?.trim().toLowerCase() !== AGENT_HUNG_STOP.toLowerCase()) {

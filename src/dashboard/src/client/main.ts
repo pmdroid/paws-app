@@ -6,6 +6,8 @@ import { mountShell } from "./shell";
 
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
   type IssueCheckLogResponse,
@@ -476,6 +478,47 @@ async function fileFindingIssue(
     };
   }
   paint();
+}
+
+/**
+ * Starts or dismisses follow-up work Paws keeps, then reloads the issue. A refusal shows its
+ * reason beside the buttons.
+ */
+async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
+  const itemId = button.dataset["followUpItem"] ?? "";
+  const version = Number(button.dataset["followUpVersion"] ?? "");
+  const row = button.closest("[data-follow-up]");
+  const buttons = row
+    ? [...row.querySelectorAll<HTMLButtonElement>("button[data-follow-up-item]")]
+    : [button];
+  for (const each of buttons) each.disabled = true;
+  row?.querySelector("[data-follow-up-error]")?.remove();
+  try {
+    const response = await fetch(start ? FOLLOW_UP_START_PATH : FOLLOW_UP_DISMISS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(start ? { itemId, version } : { itemId }),
+    });
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null);
+      const problem =
+        typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
+      throw new Error(
+        typeof problem === "string" ? problem : "Paws could not save that. Try again.",
+      );
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.decideFollowUp.fetch", itemId);
+    for (const each of buttons) each.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["followUpError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
 }
 
 function mergeSearch(): { filter: LaneFilter; query: string } {
@@ -949,6 +992,11 @@ function onClick(event: MouseEvent): void {
   if (action === "evidence-copy") {
     const button = target.closest<HTMLButtonElement>("button[data-evidence]");
     if (button) evidencePage.value?.copyLink(button.dataset.evidence ?? "", button);
+  }
+  if (action === "follow-up-start" || action === "follow-up-dismiss") {
+    const button = target.closest<HTMLButtonElement>("button[data-follow-up-item]");
+    if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
+    return;
   }
   const holder = target.closest("[data-item]");
   const itemId = holder?.getAttribute("data-item") ?? "";

@@ -303,7 +303,7 @@ async function prepareDashboard() {
     repositories: [{ repository: "acme/app", teamId: "team" }],
     now: Date.now(),
   });
-  for (const [index, [identifier, title, linearIssueId]] of [
+  for (const [index, [identifier, title, sourceRef]] of [
     ["PAS-3", "Fixture PAS-3", "lin-item-PAS-3"],
     ["PAS-4", "Fixture PAS-4", "lin-item-PAS-4"],
     ["PAS-9", "Document the follow-up flag in the settings guide", "lin-9"],
@@ -311,7 +311,8 @@ async function prepareDashboard() {
     await f.db.run((q) =>
       recordItemFiledIssueSteps(q, {
         itemId: "PAS-1",
-        linearIssueId,
+        sourceKind: "linear",
+        sourceRef,
         identifier,
         title,
         url: `https://linear.app/acme/issue/${identifier}`,

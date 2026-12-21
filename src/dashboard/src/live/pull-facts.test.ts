@@ -174,7 +174,12 @@ test("a follow-up's pull request shows its own state and CI", async () => {
   await withPull(db, "ENG-7", head, base);
   await ci(db, "ENG-7", head, ["failed"]);
   const filed = { itemId: "ENG-6", runId: "run", url: null, started: true, filedAt: NOW + 1 };
-  const issue = { linearIssueId: "lin-item-ENG-7", identifier: "ENG-7", title: "Fix the cache" };
+  const issue = {
+    sourceKind: "linear",
+    sourceRef: "lin-item-ENG-7",
+    identifier: "ENG-7",
+    title: "Fix the cache",
+  };
   await db.run((q) => recordItemFiledIssueSteps(q, { ...filed, ...issue }));
   const origin = await detail(db, home, "ENG-6");
   expect(origin.followUps[0]!.pull).toEqual({

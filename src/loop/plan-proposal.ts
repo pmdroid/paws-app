@@ -96,8 +96,11 @@ export function planDecision(answer: string, count: number, project = false): Pl
 export const PLAN_EDIT_QUESTION =
   "What should change in the proposed sub-issues? Your reply starts the next planning turn. You can also reply Create or Discard.";
 
-/** The elicitation body: the proposal, in blocks order, then the choice. */
-export function planProposalBody(identifier: string, plan: PlanResult): string {
+/**
+ * The elicitation body: the proposal, in blocks order, then the choice. `inPaws` is work with no
+ * Linear issue, whose steps are saved as work items in Paws.
+ */
+export function planProposalBody(identifier: string, plan: PlanResult, inPaws = false): string {
   const { project } = plan;
   const lines = project
     ? [
@@ -109,7 +112,10 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
         "",
         "Issues, each blocking the next:",
       ]
-    : [`Proposed sub-issues for ${identifier}:`, ...(plan.summary ? ["", plan.summary] : [])];
+    : [
+        inPaws ? `Proposed steps for ${identifier}:` : `Proposed sub-issues for ${identifier}:`,
+        ...(plan.summary ? ["", plan.summary] : []),
+      ];
   for (const [index, draft] of plan.drafts.entries()) {
     lines.push("", `**${index + 1}. ${draft.title}**`);
     if (draft.blockedBy.length)
@@ -119,9 +125,11 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
   }
   lines.push(
     "",
-    project
-      ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
-      : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
+    inPaws
+      ? `Create saves the steps as work in Paws under ${identifier}, in this order, and completes ${identifier}. Nothing starts until someone starts it from the dashboard. Edit takes your reply as the next planning turn; Discard saves nothing.`
+      : project
+        ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
+        : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
   );
   return lines.join("\n");
 }
@@ -138,6 +146,15 @@ export function planEditHandoff(
     `Requested change: ${change.trim()}`,
     "Each current description holds its sections as Markdown headings. Propose the complete revised list using the required fields in the planning instructions: move each heading's text into its own field (problem, evidence, change, hardCases, leaveAlone, sizeBudget) and acceptanceCriteria into acceptance.",
   ].join("\n");
+}
+
+/** The one response that ends the session after Create, for steps saved as work in Paws. */
+export function planSavedResponse(
+  identifier: string,
+  saved: readonly { identifier: string; title: string }[],
+): string {
+  const names = saved.map((step) => `${step.identifier} ${step.title}`);
+  return `Saved ${saved.length} step${saved.length === 1 ? "" : "s"} under ${identifier} as work in Paws, in blocks order: ${names.join(", ")}. Nothing has started; start the first one from the dashboard.`;
 }
 
 /** The one response that ends the session after Create. */

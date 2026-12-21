@@ -57,6 +57,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/evidence`                                           | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`                                 | Pause, resume, stop and take-over controls                            |
 | `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
+| `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/github`                                             | GitHub App API, repository access, pull requests and Git operations   |
 | `src/host`                                               | Sleep, wake and process supervision                                   |
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
