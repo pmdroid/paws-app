@@ -16,7 +16,7 @@ const account = (
   label,
   extraUsage: false,
   signingIn: false,
-  credential: { refreshedAt: minutesAgo(40), runner: "R1" },
+  credential: { refreshedAt: minutesAgo(40), runner: null },
   usage: null,
   ...change,
 });

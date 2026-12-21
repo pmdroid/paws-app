@@ -2495,11 +2495,14 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .acct-title strong {
   font-weight: 500;
 }
+.acct-title .ds-hint {
+  line-height: 20px;
+}
 .acct-row > .ds-status {
   grid-area: status;
   gap: 6px;
   min-height: var(--control);
-  padding-bottom: 2px;
+  padding-bottom: 4px;
   white-space: nowrap;
 }
 .acct-manage {
@@ -2510,8 +2513,11 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .acct-detail {
   display: grid;
   grid-area: usage;
-  gap: var(--s-1);
+  gap: var(--s-2);
   min-width: 0;
+}
+.acct-detail > button {
+  justify-self: start;
 }
 .acct-usage {
   display: grid;
@@ -2609,6 +2615,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
       "name status action"
       "usage usage usage";
     grid-template-columns: minmax(0, 1fr) 88px 72px;
+    row-gap: var(--s-2);
   }
   .acct-status-wide .acct-row.ds-row {
     grid-template-columns: minmax(0, 1fr) 112px 72px;
