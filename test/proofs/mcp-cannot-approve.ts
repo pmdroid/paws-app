@@ -99,12 +99,15 @@ export default {
       }),
     );
     try {
-      const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
+      const tools = (await client.listTools()).tools;
+      const names = tools.map((tool) => tool.name).sort();
+      // A read-only tool such as list_questions may name what it reads; only a tool that acts decides.
+      const acting = tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
       expect(
         "tools/list offers only the read tools and pause, resume and stop; none approves or answers",
         JSON.stringify(names) ===
           JSON.stringify([...RUNTIME_TOOL_NAMES, ...Object.keys(WORK_CONTROL_TOOLS)].sort()) &&
-          !names.some((name) => DECIDING.test(name)),
+          !acting.some((tool) => DECIDING.test(tool.name)),
         names,
       );
       for (const name of ["approve_request", "set_pre_approval", "answer_question"]) {
