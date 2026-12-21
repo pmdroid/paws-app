@@ -213,12 +213,12 @@ form.settings-stack {
   margin-top: 0;
 }
 .ds-controls input[type="file"] {
-  padding-block: 4px;
+  padding-block: var(--s-1);
   line-height: 18px;
 }
 .ds-controls input[type="file"]::file-selector-button {
   margin-inline-end: var(--s-2);
-  font: inherit;
+  font-size: var(--t-body);
   font-weight: 500;
 }
 .settings-fill {
