@@ -1,13 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { expect, test } from "bun:test";
-import {
-  CLAUDE_AGENT_ACP_PACKAGE,
-  CODEX_ACP_PACKAGE,
-  adapterVersions,
-  pinnedAdapters,
-  resolveAdapter,
-} from "../acp";
+import { resolveAdapter } from "../acp";
 
 const root = join(import.meta.dir, "../..");
 
@@ -15,15 +9,17 @@ test("resolves both pinned adapters from node_modules/.bin", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     dependencies: Record<string, string>;
   };
-  const versions = adapterVersions(root);
-  expect(pkg.dependencies[CLAUDE_AGENT_ACP_PACKAGE]).toBe(versions.claudeAgentAcp);
-  expect(pkg.dependencies[CODEX_ACP_PACKAGE]).toBe(versions.codexAcp);
+  for (const name of ["@agentclientprotocol/claude-agent-acp", "@agentclientprotocol/codex-acp"]) {
+    const installed = JSON.parse(
+      readFileSync(join(root, "node_modules", name, "package.json"), "utf8"),
+    ) as { version: string };
+    expect(pkg.dependencies[name]).toBe(installed.version);
+  }
 
-  const pins = pinnedAdapters(root);
   const implementer = resolveAdapter("implementer", {}, undefined, root);
   const reviewer = resolveAdapter("reviewer", {}, undefined, root);
-  expect(implementer).toEqual({ command: pins.implementer.command, args: [] });
-  expect(reviewer).toEqual({ command: pins.reviewer.command, args: [] });
+  expect(implementer.args).toEqual([]);
+  expect(reviewer.args).toEqual([]);
   expect(isAbsolute(implementer.command)).toBe(true);
   expect(isAbsolute(reviewer.command)).toBe(true);
   expect(implementer.command.endsWith("/node_modules/.bin/claude-agent-acp")).toBe(true);

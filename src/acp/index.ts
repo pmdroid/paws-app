@@ -1,16 +1,12 @@
 export {
   adapterBinPath,
-  adapterVersions,
   CLAUDE_AGENT_ACP_BIN,
-  CLAUDE_AGENT_ACP_PACKAGE,
   CODEX_ACP_BIN,
-  CODEX_ACP_PACKAGE,
   GROK_AGENT_ARGS,
   GROK_LOGIN_MESSAGE,
   OPENCODE_AGENT_ARGS,
   OPENCODE_ACP_BIN,
   pawsPackageRoot,
-  pinnedAdapters,
   providerCliPath,
   rejectAutoApprove,
   resolveAdapter,
@@ -18,8 +14,6 @@ export {
   resolveOpencodeCommand,
   selectGrokAuthMethod,
   type AdapterCommand,
-  type AdapterPin,
-  type AdapterVersions,
   type AgentRole,
   type GrokCommand,
   type OpencodeCommand,
@@ -74,7 +68,6 @@ export {
 } from "./auth";
 export {
   commitCheckpoint,
-  commitCheckpointSync,
   snapshotWorktree,
   type CheckpointResult,
   type WorktreeSnapshot,
@@ -114,8 +107,7 @@ export {
   type GuardDecision,
   type PermissionSubject,
 } from "./permissions";
-export { probeAgentProfile } from "./probe";
-export { checkOwnLogin, runAgent } from "./run";
+export { runAgent } from "./run";
 export {
   SHELL_BREAK_LIMIT,
   SHELL_RESTART_NOTICE,
@@ -125,7 +117,6 @@ export {
   type ShellBreak,
   type ShellRecoveryHooks,
 } from "./shell-health";
-export type { CheckOwnLoginOptions } from "./run";
 export {
   DEFAULT_CANCEL_GRACE_MS,
   DEFAULT_RUN_TIMEOUT_MS,
