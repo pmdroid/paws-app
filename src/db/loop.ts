@@ -5,7 +5,7 @@ import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, type Clock } from "../c
 import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { idleBackstopMs, listenForNotify } from "./notify";
-import { jobInstanceElsewhereSteps } from "./instances";
+import { jobInstanceElsewhereSteps, newerMigrationsElsewhereSteps } from "./instances";
 import { journal } from "./journal";
 import { accrueAtJobBoundary } from "./items";
 import {
@@ -25,6 +25,8 @@ import {
 export const JOB_IDLE_CLAIM_MS = 1_000;
 
 const JOB_READY_CHANNEL = "paws_job_ready";
+
+const MIGRATION_HOLD_READ_MS = 5_000;
 
 export function jobIdleClaimMs(store: Db): number {
   return idleBackstopMs(store, JOB_IDLE_CLAIM_MS);
@@ -149,6 +151,8 @@ export class JobLoop {
   /** Set when a claim throws, so the claimer waits out the lock instead of spinning or dying. */
   private claimFailed = false;
   private heldBackByFairShare = false;
+  private migrationHold: { own: number; newer: number } | null = null;
+  private migrationHoldReadAt: number | null = null;
   constructor(
     readonly store: Db,
     readonly clock: Clock,
@@ -261,6 +265,7 @@ export class JobLoop {
   /** Claim until every free slot has a job or nothing due is claimable. */
   private async fill(signal: AbortSignal, concurrency: number): Promise<void> {
     this.noteTick();
+    if (await this.behindMigrations()) return;
     const queues = () => [...this.handlers.keys()];
     while (this.anyInFlight < concurrency && !signal.aborted) {
       // The control slot claims other queues and must not look like progress on this one.
@@ -268,6 +273,29 @@ export class JobLoop {
     }
     if (this.anyInFlight < concurrency || this.controlInFlight > 0 || signal.aborted) return;
     await this.launch(queues().filter(isControlQueue), "control", false);
+  }
+
+  private async behindMigrations(): Promise<boolean> {
+    const instanceId = this.options.instanceId;
+    if (instanceId === undefined) return false;
+    const held = this.migrationHold;
+    const readAt = this.migrationHoldReadAt;
+    const mono = this.clock.mono();
+    if (readAt !== null && mono - readAt < MIGRATION_HOLD_READ_MS) return held !== null;
+    this.migrationHoldReadAt = mono;
+    const now = this.clock.now();
+    let hold: typeof held;
+    try {
+      hold = await this.store.run((q) => newerMigrationsElsewhereSteps(q, instanceId, now));
+    } catch (error) {
+      journalCaught(error, "loop.fill.behindMigrations", null);
+      return held !== null;
+    }
+    this.migrationHold = hold;
+    if (hold !== null && held === null)
+      journal(`job_claim_hold start migration_count=${hold.own} newer=${hold.newer}`);
+    if (hold === null && held !== null) journal(`job_claim_hold end migration_count=${held.own}`);
+    return hold !== null;
   }
 
   private async nextWaitMs(concurrency: number): Promise<number> {

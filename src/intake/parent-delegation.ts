@@ -1,5 +1,6 @@
 import {
   activeParentSubIssueSteps,
+  anyParentSubIssueForSessionSteps,
   claimParentSubIssueSessionSteps,
   delegationHasLiveItemSteps,
   insertParentDelegationSteps,
@@ -179,7 +180,7 @@ export function createParentDelegations(input: {
     }
   }
   function* actorSteps(q: Q, sessionId: string): Steps<string | undefined> {
-    const sub = yield* parentSubIssueForSessionSteps(q, sessionId);
+    const sub = yield* anyParentSubIssueForSessionSteps(q, sessionId);
     const parent = sub ? yield* readParentSteps(q, sub.parentDelegationId) : null;
     return parent ? yield* ownerLinearUserIdSteps(q, parent) : undefined;
   }
