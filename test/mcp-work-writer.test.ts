@@ -113,13 +113,13 @@ test("add_work saves a proposed item once per key and never starts it", async ()
   const store = await openStore();
   const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
   const first = await writer.addWork(scope("bo"), { ...work, labels: ["bug"] });
-  const again = await writer.addWork(scope("bo"), work);
+  const again = await writer.addWork(scope("bo"), { ...work, labels: ["bug"] });
   if ("refused" in first || "refused" in again) throw new Error("refused");
   expect(first).toMatchObject({ state: "proposed", created: true, repository: "acme/widgets" });
   expect(first.id).toMatch(/^PAWS-\d+$/);
   expect(first.url).toBe(`${ORIGIN}/dashboard/issues/${first.id}`);
   expect(first.notStored).toEqual(["labels"]);
-  expect(again).toMatchObject({ id: first.id, created: false });
+  expect(again).toMatchObject({ id: first.id, created: false, replayed: true });
   const other = await writer.addWork(scope("ada"), work);
   if ("refused" in other) throw new Error("refused");
   expect(other.id).not.toBe(first.id);

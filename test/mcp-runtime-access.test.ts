@@ -39,6 +39,7 @@ describe("runtime read authorization", () => {
         sessions: null,
         write: false,
         startRepositories: [],
+        grantRepositories: null,
       },
     });
   });
@@ -50,6 +51,7 @@ describe("runtime read authorization", () => {
       { now },
     );
     expect(result.ok && result.scope.repositories).toEqual(["acme/platform"]);
+    expect(result.ok && result.scope.grantRepositories).toEqual(["acme/platform", "acme/secret"]);
   });
 
   test("repository access the member lost since consent is gone on the next request", () => {

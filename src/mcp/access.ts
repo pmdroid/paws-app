@@ -81,6 +81,10 @@ export function authorizeRuntimeRead(
       repositories: [...new Set(repositories)].sort(),
       sessions: grant.sessions === null ? null : [...grant.sessions],
       write: grant.scopes.includes(WORK_WRITE_SCOPE),
+      grantRepositories:
+        grant.repositories === null
+          ? null
+          : [...new Set(grant.repositories.map((name) => name.toLowerCase()))].sort(),
       startRepositories: [
         ...new Set(
           (grant.startRepositories ?? [])

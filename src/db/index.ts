@@ -242,4 +242,5 @@ export * from "./connection-reads";
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";
 export * from "./mcp-start-requests";
+export * from "./work-mcp-origin";
 export * from "./item-key";

@@ -343,7 +343,7 @@ export function createRuntimeMcpServer(
       },
       async (input) => {
         const result = await writer.addWork(scope, input);
-        if ("refused" in result) return fail("refused", result.message);
+        if ("refused" in result) return fail(result.code ?? "refused", result.message);
         return ok(result);
       },
     );
