@@ -721,10 +721,10 @@ describe("an install's storage area", () => {
     expect(await state.secret("token")).toBeNull();
     await state.setSecret("token", "tok-plain");
     expect(await state.secret("token")).toBe("tok-plain");
-    const stored = await store.db.run(function* (q) {
+    const rows = await store.db.run(function* (q) {
       return yield* q.all(q.orm.select().from(q.t.issueSourceState));
     });
-    expect(JSON.stringify(stored)).not.toContain("tok-plain");
+    expect(JSON.stringify(rows)).not.toContain("tok-plain");
     expect(await state.get("token")).toBeNull();
     await state.setSecret("token", null);
     expect(await state.secret("token")).toBeNull();
