@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -163,7 +164,7 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
         id: workItem.id,
         delegationId: workItem.delegationId,
         linearIssueId: workItem.linearIssueId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         title: workItem.title,
         state: workItem.state,
         cancelRequested: workItem.cancelRequested,
@@ -176,6 +177,8 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
       .where(
         and(
           inArray(workItem.delegationId, [...delegationIds]),
+          // Dependencies are Linear blocker links, so only items from a Linear issue take part.
+          isNotNull(workItem.linearIssueId),
           sql`COALESCE(${workItemSpecification.present},1)=1`,
         ),
       )
@@ -183,6 +186,7 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
   );
   return rows.map((row): DependencyItem => ({
     ...row,
+    linearIssueId: row.linearIssueId!,
     state: row.state as WorkItemState,
     mode: row.mode as TaskMode | null,
     brief: row.brief === null ? null : JSON.stringify(row.brief),

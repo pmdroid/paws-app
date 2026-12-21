@@ -1039,7 +1039,7 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
 
   test("Hoot review-only work is never handed to GitHub's merge queue", async () => {
     const { h, queue } = await githubQueue();
-    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId;
+    const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId!;
     await reserveHootWrite(h.db, issue, "synthetic-payload-digest");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
     expect(queue.enqueued).toEqual([]);

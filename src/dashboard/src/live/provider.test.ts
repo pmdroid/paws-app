@@ -1596,8 +1596,8 @@ describe("live status provider", () => {
     await insertQueuedItem(db, { id: "ENG-10", sessionKey: "ses_other", now });
     await saveTaskBlocks(
       db,
-      [blocked.linearIssueId],
-      [{ blockerLinearIssueId: item.linearIssueId, blockedLinearIssueId: blocked.linearIssueId }],
+      [blocked.linearIssueId!],
+      [{ blockerLinearIssueId: item.linearIssueId!, blockedLinearIssueId: blocked.linearIssueId! }],
     );
     await beginImplementRun(db, item.id, now);
     await enterMergeQueue(db, item.id, {
@@ -2220,11 +2220,11 @@ describe("live status provider", () => {
         });
       await saveTaskBlocks(
         db,
-        [blocked.linearIssueId],
+        [blocked.linearIssueId!],
         [
           {
-            blockerLinearIssueId: blocker.linearIssueId,
-            blockedLinearIssueId: blocked.linearIssueId,
+            blockerLinearIssueId: blocker.linearIssueId!,
+            blockedLinearIssueId: blocked.linearIssueId!,
           },
         ],
       );
@@ -2242,21 +2242,21 @@ describe("live status provider", () => {
     const blocked = await insertQueuedItem(db, { id: "blocked", title: "Blocked", now: 30 });
     await updateItem(db, older.id, { state: "completed", linearIdentifier: "ENG-OLD" });
     await updateItem(db, newer.id, {
-      linearIssueId: older.linearIssueId,
+      linearIssueId: older.linearIssueId!,
       linearIdentifier: "ENG-NEW",
     });
     await updateItem(db, blocked.id, { linearIdentifier: "ENG-BLOCK" });
     await saveTaskBlocks(
       db,
-      [blocked.linearIssueId],
+      [blocked.linearIssueId!],
       [
         {
-          blockerLinearIssueId: older.linearIssueId,
-          blockedLinearIssueId: blocked.linearIssueId,
+          blockerLinearIssueId: older.linearIssueId!,
+          blockedLinearIssueId: blocked.linearIssueId!,
         },
         {
           blockerLinearIssueId: "lin-missing",
-          blockedLinearIssueId: blocked.linearIssueId,
+          blockedLinearIssueId: blocked.linearIssueId!,
         },
       ],
     );

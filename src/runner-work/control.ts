@@ -270,7 +270,7 @@ export function createRunnerWork(options: {
     if (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
-      const question = yield* findOpenQuestionSteps(q, sessionId);
+      const question = yield* findOpenQuestionSteps(q, item.sessionId);
       if (question?.itemId !== item.id || question.runId !== runId) {
         if (retryAfterAnswer)
           return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);

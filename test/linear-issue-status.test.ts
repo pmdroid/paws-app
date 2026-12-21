@@ -66,7 +66,7 @@ test("an issue delegated without a human actor gets no status change", async () 
     const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
     await requireLinearTaskDelegation(db, {
       itemId: item.id,
-      issueId: item.linearIssueId,
+      issueId: item.linearIssueId!,
       teamId: "team",
       appUserId: "app",
     });

@@ -23,7 +23,9 @@ export function renderParentBrief(epic: IssueBrief | null): string {
 function renderIssue(label: string, issue: IssueBrief): string {
   return [
     `${label}: ${issue.identifier}: ${issue.title}`,
-    `Source: ${issue.source}; issue ID: ${issue.issueId}`,
+    issue.source === null
+      ? `Source: Paws; work ID: ${issue.issueId}`
+      : `Source: ${issue.source}; issue ID: ${issue.issueId}`,
     `Description (including acceptance criteria in the source body):\n${issue.description ?? ""}`,
     ...(issue.acceptanceCriteria === null
       ? []

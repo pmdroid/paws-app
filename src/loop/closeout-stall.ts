@@ -111,7 +111,7 @@ export async function recoverStalledCloseout(
         }
         const { question } = yield* askSteps(
           q,
-          { itemId: id, runId: item.currentRunId, sessionId: item.sessionKey! },
+          { itemId: id, runId: item.currentRunId, sessionId: item.sessionId },
           "closeout-help",
           `Closeout stalled after ${retries.length} automatic retries. Retry Closeout on this head, or send back to the agent?`,
           {

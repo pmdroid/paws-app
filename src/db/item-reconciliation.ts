@@ -411,7 +411,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
     workItemSpecification: p,
     workspace: w,
   } = q.t;
-  return yield* q.all(
+  return (yield* q.all(
     q.orm
       .selectDistinct({
         itemId: i.id,
@@ -428,6 +428,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
         and(
           sql.raw(delegationHasOpenWork("work_item.delegation_id")),
           isNull(s.stoppedAt),
+          isNotNull(i.linearIssueId),
           notInArray(i.state, ["completed", "merged", "cancelled"]),
           sql`COALESCE(${p.present},1)=1`,
           filter.blockedOnly
@@ -440,7 +441,7 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
         ),
       )
       .orderBy(asc(i.id)),
-  );
+  )) as RelationItem[];
 }
 
 export type DelegationScope = "issue" | "children";

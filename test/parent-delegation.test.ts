@@ -198,7 +198,7 @@ test("a delegated parent records its sub-issues and each sub-issue runs alone in
       })),
     ).toEqual(
       items.map((item) => ({
-        issueId: item.linearIssueId,
+        issueId: item.linearIssueId!,
         delegationId: item.delegationId,
         sessionId: `session-${item.linearIssueId}`,
       })),

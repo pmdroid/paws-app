@@ -10,6 +10,7 @@ import {
   getWorkItemSteps,
   journal,
   latestCloseoutIdentitySteps,
+  linearSessionForQuestionSteps,
   listCloseoutRecoveriesSteps,
   markQuestionAnsweredSteps,
   promoteQuestionRowSteps,
@@ -288,7 +289,8 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  if (item.sessionKey !== question.sessionId && item.linearIssueId !== question.sessionId)
+  // Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
+  if (item.sessionId !== question.sessionId && item.linearIssueId !== question.sessionId)
     return "its session moved";
   if (question.kind === "closeout-help")
     return yield* closeoutCandidateMovedSteps(q, question, item);
@@ -327,15 +329,18 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     });
   }
   if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
+  // The question lives under the Paws session; Linear shows it in the item's agent session.
+  const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
+  if (linearSessionId === null) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "elicitation",
-    orderingKey: question.sessionId,
+    orderingKey: linearSessionId,
     delivery: "ordered",
     idempotencyKey: `question:${question.id}`,
     payload: {
       id: question.id,
-      sessionId: question.sessionId,
+      sessionId: linearSessionId,
       questionId: question.id,
       options: question.options,
       ...(question.kind === "visual-review"

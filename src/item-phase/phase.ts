@@ -46,6 +46,7 @@ type Selected = {
 
 const INACTIVE: Partial<Record<WorkItemState, string>> = {
   planning: "Planning",
+  proposed: "Not started",
   paused: "Paused",
   manual: "Handed over for manual work",
   completed: "Completed",
@@ -305,7 +306,10 @@ function statePhase(
       since: null,
       lastSignalAt: item.stateSince ?? item.createdAt,
     };
-  const entered = item.state === "planning" ? item.createdAt : (item.stateSince ?? item.createdAt);
+  const entered =
+    item.state === "planning" || item.state === "proposed"
+      ? item.createdAt
+      : (item.stateSince ?? item.createdAt);
   const inactive = INACTIVE[item.state];
   if (inactive)
     return { code: item.state, text: inactive, kind: "inactive", since: entered } as const;
