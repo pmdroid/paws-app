@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import {
   bindWorkItemRepository,
@@ -21,6 +20,7 @@ import {
   type RuntimeReader,
   type RuntimeReadScope,
 } from "../src/mcp";
+import { newPawsToken } from "../src/mcp-oauth/tokens";
 import { ALL_ITEMS, NOW, REPO } from "./mcp-runtime-fixtures";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -65,8 +65,6 @@ async function connect(reader: RuntimeReader, within: RuntimeReadScope) {
     return ListQuestionsOutput.parse(result.structuredContent);
   };
 }
-
-const token = () => randomBytes(32).toString("base64url");
 
 async function workspace(): Promise<{ db: Db; access: string; refresh: string }> {
   const { db, close } = await tempStore();
@@ -117,8 +115,8 @@ async function workspace(): Promise<{ db: Db; access: string; refresh: string }>
       })),
     ),
   );
-  const access = token();
-  const refresh = token();
+  const access = newPawsToken("access");
+  const refresh = newPawsToken("refresh");
   for (const [index, [id, repo, status, cancelledAt]] of items.entries()) {
     await insertQueuedItem(db, { id, title: id, sessionKey: `s-${id}`, now: 1_000 + index });
     await bindWorkItemRepository(db, id, {
