@@ -154,7 +154,7 @@ test("a brief for work with no outside issue names Paws as its source", () => {
 
 test("migrating keeps Linear links, open questions and in-flight runs, and gives each item a Paws session", async () => {
   const dir = join(tempHome(), "pglite");
-  const old = await migratedBefore(dir, "0163_issue_ref_and_paws_session");
+  const old = await migratedBefore(dir, "0164_issue_ref_and_paws_session");
   await sqlRun(
     old.store,
     `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, session_key, title, state, branch_name, position, created_at, current_run_id)
