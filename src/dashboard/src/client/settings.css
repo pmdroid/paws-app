@@ -179,8 +179,12 @@
 .settings-merging {
   display: block;
 }
+.settings-merging .ds-fold summary h3 {
+  font-weight: 500;
+}
 .settings-merging .ds-fold-value {
   max-width: none;
+  font-weight: 400;
 }
 .settings-options {
   display: grid;
