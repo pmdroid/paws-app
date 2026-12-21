@@ -6,6 +6,7 @@ import { SETUP_ROUTES } from "./dashboard-routes/setup";
 import { OVERVIEW_ROUTES } from "./dashboard-routes/overview";
 import { ISSUES_ROUTES } from "./dashboard-routes/issues";
 import { QUESTIONS_ROUTES } from "./dashboard-routes/questions";
+import { SESSION_ROUTES } from "./dashboard-routes/session";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
@@ -43,6 +44,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...OVERVIEW_ROUTES,
   ...ISSUES_ROUTES,
   ...QUESTIONS_ROUTES,
+  ...SESSION_ROUTES,
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
   ...NOTEBOOKS_ROUTES,

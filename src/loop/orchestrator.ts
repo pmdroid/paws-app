@@ -769,6 +769,7 @@ import {
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
   pawsAnswerNote,
+  pawsOnlySession,
   getVisualReviewSteps,
   parseVisualReviewAnswer,
   markVisualReviewStaleSteps,
@@ -14847,6 +14848,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (current === null) return false;
         const { open, item } = current;
         const dedupeKey = `paws-answer:${open.id}`;
+        // Work with no source has no Linear session to prompt: the answer lands in the store.
+        if (pawsOnlySession(item)) {
+          const now = this.now();
+          const outcome = await this.answerInStore(
+            {
+              sessionId: open.sessionId,
+              deliveryId: dedupeKey,
+              body: input.answer,
+              answeredBy: input.answeredBy,
+              now,
+            },
+            questionEffects(this.store, { now, maxAwakeMs: this.options.caps?.maxAwakeMs }),
+          );
+          if (outcome.status !== "answered") return false;
+          await this.reconcileExecution();
+          await this.flush();
+          return true;
+        }
         await this.store.run((q) =>
           deleteCancelledLinearTurnSteps(q, { sessionId: open.sessionId, eventKey: dedupeKey }),
         );

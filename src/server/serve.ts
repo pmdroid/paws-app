@@ -252,6 +252,12 @@ export type ServerOptions = {
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
+  /** `GET /api/session`: one item's Paws session, its activities and questions. */
+  sessionTimeline?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
   /**
    * `POST /api/review-findings/issues`: file a pre-existing review finding in Linear. The
    * server checked the origin and the CSRF token; the handler checks them again with `access`.
@@ -467,6 +473,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
+          ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -542,6 +549,7 @@ type Secrets = {
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   questionAnswers?: ServerOptions["questionAnswers"];
+  sessionTimeline?: ServerOptions["sessionTimeline"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
@@ -839,6 +847,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/questions/answer" && secrets.questionAnswers !== undefined) {
     const response = await secrets.questionAnswers(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session" && secrets.sessionTimeline !== undefined) {
+    const response = await secrets.sessionTimeline(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {

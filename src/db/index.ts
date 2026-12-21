@@ -93,6 +93,7 @@ export * from "./integration-events";
 export * from "./settings";
 export * from "./linear-context";
 export * from "./linear-sessions";
+export * from "./session-activity";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
