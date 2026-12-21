@@ -31,7 +31,6 @@ const TEXT_TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
-
 /** The only types Paws stores a work item file as, each with the extension it downloads with. */
 const STORED_TYPES: Record<string, { extension: string; matches: readonly string[] }> = {
   "text/plain": { extension: ".txt", matches: [".txt"] },

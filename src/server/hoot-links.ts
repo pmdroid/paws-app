@@ -128,7 +128,11 @@ function pawsMember(
   if (principal.workspaceId !== workspaceId) return Promise.resolve(null);
   return store.run(function* (q) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    if (!member || !canAct({ id: member.linearUserId ?? member.userId, member }, "delegate").allowed) return null;
+    if (
+      !member ||
+      !canAct({ id: member.linearUserId ?? member.userId, member }, "delegate").allowed
+    )
+      return null;
     return { workspaceId: member.workspaceId, userId: member.userId, linearUserId: null };
   });
 }

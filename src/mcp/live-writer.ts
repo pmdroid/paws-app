@@ -477,8 +477,8 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
         );
       } catch (error) {
         if (!(error instanceof StartRefused)) throw error;
-        const refusal = error as StartRefused<StartWorkResult>;
-        if (advance === null) return refusal.result;
+        const stopped = error as StartRefused<StartWorkResult>;
+        if (advance === null) return stopped.result;
         await store.run((q) =>
           auditStartSteps(q, {
             workspaceId: scope.workspaceId,
@@ -486,11 +486,11 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
             wayIn: "mcp_advance",
             grantId: scope.grantId,
             itemId: advance.itemId,
-            reason: refusal.reason,
+            reason: stopped.reason,
             now: at,
           }),
         );
-        return refusal.result;
+        return stopped.result;
       }
     },
   };
@@ -662,8 +662,8 @@ export async function decideMcpStart(
     });
   } catch (error) {
     if (!(error instanceof StartRefused)) throw error;
-    const refusal = error as StartRefused<StartDecisionResult>;
-    await store.run((q) => decisionAuditSteps(q, input, first.request, refusal.reason, now));
-    return refusal.result;
+    const stopped = error as StartRefused<StartDecisionResult>;
+    await store.run((q) => decisionAuditSteps(q, input, first.request, stopped.reason, now));
+    return stopped.result;
   }
 }
