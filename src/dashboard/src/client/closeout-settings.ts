@@ -47,13 +47,13 @@ const COUNTS = [
 ];
 
 const mono = (value: string) => `<span class="mono">${esc(value)}</span>`;
-const text = (value: string) => `<p>${esc(value)}</p>`;
+const text = (value: string) => `<div>${esc(value)}</div>`;
 const hint = (html: string) => `<p class="ds-hint">${html}</p>`;
 
 /** Built by hand because the hint of a settings row is plain text and this one links to GitHub. */
 function sourceRow(repository: string, commit: string): string {
   const link = `https://github.com/${esc(repository)}/blob/${esc(commit)}/${FILE}`;
-  return `<div data-design-primitive><div class="ds-setting"><div><span>Source</span><p class="ds-hint">Commit ${esc(commit.slice(0, 7))} · <a href="${link}" target="_blank" rel="noreferrer">open closeout.yaml on GitHub</a>.</p></div><div class="ds-controls"><div class="ds-markup-slot"><p class="mono">${FILE}</p></div></div></div></div>`;
+  return `<div data-design-primitive><div class="ds-setting"><div><span>Source</span><p class="ds-hint">Commit ${esc(commit.slice(0, 7))} · <a href="${link}" target="_blank" rel="noreferrer">open closeout.yaml on GitHub</a>.</p></div><div class="ds-controls"><div class="ds-markup-slot"><div>${mono(FILE)}</div></div></div></div></div>`;
 }
 
 function rerunRows({ rerun, checks }: Exclude<CloseoutSummaryEntry, { error: string }>): string {
@@ -68,7 +68,7 @@ function rerunRows({ rerun, checks }: Exclude<CloseoutSummaryEntry, { error: str
   return `${settingsRow(
     { label, hint: "How Closeout re-runs work when a check fails on CI." },
     failed
-      ? `${text("Only the check that failed on CI runs again.")}${since.map((check) => hint(`${esc(check.id)} tests what changed since the failed commit: ${mono(check.since!.join(" "))}`)).join("")}`
+      ? `${text("Only the check that failed on CI runs again.")}${since.map((check) => hint(`For ${esc(check.id)}, on what changed since the failed commit: ${mono(check.since!.join(" "))}`)).join("")}`
       : text("Every check runs again."),
   )}${conflictRow(rerun.conflict, checks)}`;
 }

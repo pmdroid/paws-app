@@ -172,7 +172,7 @@ test("each side of the rerun rules keeps its own default", async () => {
   ]);
   const ci = root.querySelector('[data-closeout-repo="acme/ci"]')!;
   expect(controls(ci, "Re-run after a failed check")).toBe(
-    "Only the check that failed on CI runs again.test tests what changed since the failed commit: bun test {since}",
+    "Only the check that failed on CI runs again.For test, on what changed since the failed commit: bun test {since}",
   );
   expect(controls(ci, "Re-run after a conflict fix")).toBe("Every check runs again.");
   const conflict = root.querySelector('[data-closeout-repo="acme/conflict"]')!;

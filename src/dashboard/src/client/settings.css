@@ -170,16 +170,20 @@
 .settings-table .settings-cell-end {
   text-align: end;
 }
+.settings-closeout > div {
+  gap: 0;
+}
 .settings-closeout .settings-table {
   max-width: 640px;
 }
 .settings-closeout .settings-table td {
   white-space: normal;
 }
-.settings-closeout .settings-table :is(th, td):first-child {
-  min-width: 144px;
+.settings-closeout .settings-table th {
+  width: 23%;
+  min-width: 112px;
 }
-.settings-closeout .settings-table :is(th, td):nth-child(2) {
+.settings-closeout .settings-table th:nth-child(2) {
   width: 55%;
   min-width: 200px;
 }
