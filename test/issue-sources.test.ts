@@ -538,6 +538,7 @@ describe("a connected source", () => {
         label: "Fake source connection",
         ok: true,
         detail: null,
+        fix: null,
       },
       {
         workspaceId: "workspace",
@@ -546,6 +547,7 @@ describe("a connected source", () => {
         label: "Fake source webhook secret",
         ok: true,
         detail: null,
+        fix: null,
       },
     ]);
     expect(await host.health("another-workspace")).toEqual([]);

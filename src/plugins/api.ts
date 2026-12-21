@@ -236,6 +236,8 @@ export type IssueProviderHealthRow = Readonly<{
   label: string;
   ok: boolean;
   detail?: string;
+  /** What a person can do about a failing row. */
+  fix?: string;
 }>;
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;

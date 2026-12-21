@@ -91,6 +91,7 @@ export type IssueSourceHealthRow = {
   label: string;
   ok: boolean;
   detail: string | null;
+  fix: string | null;
 };
 
 export type IssueSources = ReturnType<typeof createIssueSources>;
@@ -522,6 +523,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
               label: row.label,
               ok: row.ok,
               detail: row.detail ?? null,
+              fix: row.ok ? null : (row.fix ?? null),
             });
         } catch (error) {
           journalCaught(error, "issueSources.health", null);
@@ -531,6 +533,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
             label: `${source.label} health`,
             ok: false,
             detail: "The source's health check failed to run.",
+            fix: null,
           });
         }
       }

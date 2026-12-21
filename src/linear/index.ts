@@ -263,3 +263,17 @@ export {
   type HootLinearToken,
 } from "./hoot-issues";
 export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;
+export {
+  createLinearSource,
+  isLinearSource,
+  LINEAR_SOURCE,
+  LINEAR_SOURCE_ENV,
+  linearSourceDefinition,
+  linearSourceSettings,
+  type LinearAdoptedConnection,
+  type LinearSource,
+  type LinearSourceConnectionChange,
+  type LinearSourceInstall,
+  type LinearSourceOptions,
+  type LinearSourceSettings,
+} from "./source";

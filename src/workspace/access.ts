@@ -79,6 +79,18 @@ export type WorkspaceAccessOptions = {
   readTeams?: (signal: AbortSignal) => Promise<{ id: string; name: string; key: string }[]>;
   /** Where over-limit counters are reported. Never receives a URL, code, state or cookie. */
   log?: (line: string) => void;
+  /**
+   * Told after a Linear sign-in joins a member to a workspace, so the Linear source plugin can link
+   * the Linear account to that member. A failure here never blocks the sign-in.
+   */
+  onLinearSignIn?: (
+    signIn: Readonly<{
+      workspaceId: string;
+      userId: string;
+      linearUserId: string;
+      organizationId: string;
+    }>,
+  ) => Promise<unknown>;
 };
 
 /** What the server knows about the connection, beyond the request itself. */
@@ -510,6 +522,15 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         teamIds: identity.teamIds,
         now: syncAt,
       });
+      if (options.onLinearSignIn)
+        await options
+          .onLinearSignIn({
+            workspaceId: workspace.id,
+            userId,
+            linearUserId: result.identity.userId,
+            organizationId: result.identity.organizationId,
+          })
+          .catch((error: unknown) => journalCaught(error, "workspaceAccess.onLinearSignIn", null));
       let location = dashboardPath();
       if (result.assignmentHash !== null) {
         if (!options.assignments) throw new Error("Assignment sign-in is unavailable.");

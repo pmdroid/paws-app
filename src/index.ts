@@ -318,6 +318,7 @@ import {
   parsePolledUndelegation,
   parseLinearUserChange,
   cacheLinearMemberships,
+  isLinearSource,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -1634,6 +1635,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         memberships: linear.memberships,
         verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
         readTeams: (signal) => linear.access!.teams!({ signal }),
+        ...linearSignInLink(options?.issueSources),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
@@ -2341,13 +2343,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costExportStorage: s3,
       issueVmProviders,
       doctor: async (scope) => {
-        let sourceChecks: { name: string; ok: boolean; detail: string }[] = [];
+        let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
         try {
           sourceChecks = ((await issueSources?.health(scope?.workspaceId ?? null)) ?? []).map(
             (row) => ({
               name: row.label,
               ok: row.ok,
               detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+              ...(row.fix === null ? {} : { fix: row.fix }),
             }),
           );
         } catch (error) {
@@ -4322,4 +4325,10 @@ function acceptedIssueChange(event: AcceptedLinearEvent): {
       : {}),
     actorId,
   };
+}
+
+/** Links a Linear sign-in to its member through the Linear source plugin, when one is given. */
+function linearSignInLink(sources: readonly IssueSource[] | undefined) {
+  const linearSource = sources?.find(isLinearSource);
+  return linearSource ? { onLinearSignIn: linearSource.signedIn } : {};
 }

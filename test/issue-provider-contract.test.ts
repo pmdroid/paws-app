@@ -208,6 +208,7 @@ describe("the issue provider contract", () => {
         label: "Fake source connection",
         ok: true,
         detail: null,
+        fix: null,
       });
 
       // The provider the install serves keeps the provider contract.
