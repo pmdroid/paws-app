@@ -549,6 +549,75 @@ test("access removed during interpretation prevents binding and asks with the re
   }
 });
 
+async function issueVmPick(
+  gate: (bound: boolean) => Awaited<ReturnType<NonNullable<GitHubIntegration["authorize"]>>>,
+  removeAccess?: string,
+) {
+  const held: { db?: Db } = {};
+  const f = await fixture({
+    auth: new FakeGitHubIntegration({
+      authorize: async (item) => gate((await getWorkItemRepository(held.db!, item.id)) !== null),
+    }),
+    interpretation: {
+      output: '{"repositoryFullName":"acme/two"}',
+      ...(removeAccess ? { removeAccess } : {}),
+    },
+  });
+  held.db = f.db;
+  const orchestrator = f.attach();
+  await orchestrator.onLinearEvent(event());
+  const { id } = (await f.db.run((q) =>
+    q.one(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem)),
+  ))!;
+  const brief = { ...(await getWorkItem(f.db, id))?.brief, issueVmIntake: true };
+  await f.db.run((q) =>
+    q.exec(q.orm.update(q.t.workItem).set({ brief }).where(eq(q.t.workItem.id, id))),
+  );
+  await f.jobs.tick();
+  return { f, id };
+}
+
+test("a repository picked from the issue text is bound before the GitHub gate reads it", async () => {
+  const { f, id } = await issueVmPick((bound) => bound);
+  try {
+    expect(f.launches()).toBeGreaterThanOrEqual(1);
+    expect(await getWorkItemRepository(f.db, id)).toEqual(repositories[1]!);
+    expect((await getWorkItem(f.db, id))?.state).not.toBe("cancelled");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a gate denial after a picked repository is bound ends the session with its reason", async () => {
+  const reason = "You're not a member of ENG in Paws.";
+  const { f, id } = await issueVmPick((bound) => (bound ? { denied: true, reason } : false));
+  try {
+    expect(await getWorkItemRepository(f.db, id)).toEqual(repositories[1]!);
+    expect((await getWorkItem(f.db, id))?.state).toBe("cancelled");
+    const responses = (await listOutbox(f.db))
+      .map((row) => row.payload as { kind?: string; body?: string })
+      .filter((payload) => payload.kind === "response")
+      .map((payload) => payload.body ?? "");
+    expect(responses).toHaveLength(1);
+    expect(responses[0]).toStartWith(reason);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a picked repository Paws cannot access is not bound and the question offers the rest", async () => {
+  const { f, id } = await issueVmPick((bound) => bound, "two");
+  try {
+    expect(await getWorkItemRepository(f.db, id)).toBeNull();
+    expect((await getWorkItem(f.db, id))?.state).toBe("awaiting_input");
+    const options = (await findOpenQuestion(f.db, "session"))?.options ?? [];
+    expect(options).toContain("https://github.com/acme/one");
+    expect(options).not.toContain("https://github.com/acme/two");
+  } finally {
+    await f.close();
+  }
+});
+
 test("Stop interrupts repository interpretation before any binding or repository access", async () => {
   const f = await fixture({
     interpretation: { output: '{"repositoryFullName":"acme/one"}', hang: true },
