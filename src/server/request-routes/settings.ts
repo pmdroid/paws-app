@@ -31,10 +31,6 @@ export const routes: readonly string[] = `
 /api/settings/runner-vm-keys
 /api/settings/skills
 /api/settings/storage
-/api/settings/storage-cleanup
-/api/settings/storage-cleanup/history
-/api/settings/storage-cleanup/preview
-/api/settings/storage-cleanup/run
 /api/settings/storage-usage
 /api/settings/storage-usage/refresh
 /api/settings/storage/check

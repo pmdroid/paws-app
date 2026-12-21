@@ -25,32 +25,6 @@ type Usage = {
   snapshots: Snapshot[];
   runners: RunnerView[];
 };
-type Rules = {
-  schedule: { enabled: boolean; timeUtc: string; machines: string[] };
-  categories: {
-    temporary: { enabled: boolean; olderThanHours: number };
-    closeout_logs: { enabled: boolean };
-  };
-};
-type Item = { category: string; ref: string; bytes: number };
-type Preview = {
-  id: string;
-  expiresAt: number;
-  items: Item[];
-  kept: { category: string; reason: string; count: number }[];
-};
-type Cleanup = {
-  id: string;
-  machine: string;
-  actor: string;
-  startedAt: number;
-  finishedAt: number | null;
-  deleted: Item[];
-  skipped: { category: string; ref: string; reason: string }[];
-  freedBytes: number;
-  error: string | null;
-};
-
 const SERVER = "server";
 const LABELS: Record<string, string> = {
   transcripts: "Agent transcripts",
@@ -82,15 +56,6 @@ const RUNNER_ORDER = [
   "tool_caches",
   "other",
 ];
-const NEVER = new Set(["repositories", "worktrees", "secrets"]);
-const NEVER_DELETED = [
-  "Secrets and credentials",
-  "The database and its current backups",
-  "Repository mirrors and worktrees",
-  "Files of items that are running, queued, paused, recovering or verifying",
-  "Evidence and agent transcripts",
-];
-
 function bytes(value: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let size = value;
@@ -105,9 +70,6 @@ function bytes(value: number): string {
 const label = (category: string) => LABELS[category] ?? category;
 const percent = (fs: Fs) =>
   fs.totalBytes > 0 ? Math.round(((fs.totalBytes - fs.freeBytes) / fs.totalBytes) * 100) : 0;
-const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
-const sum = (items: Item[]) => items.reduce((total, item) => total + item.bytes, 0);
 
 function ago(at: number, now: number): string {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
@@ -124,27 +86,10 @@ function bar(name: string, fs: Fs | null): string {
   return `<div class="col"><div class="between"><span>${esc(name)}</span><span class="mono">${share}% used</span></div><progress class="${share >= 95 ? "full" : share >= 80 ? "high" : ""}" max="${fs.totalBytes}" value="${used}" aria-label="${esc(name)}: ${share}% used"></progress><small class="sub">${bytes(used)} used, ${bytes(fs.freeBytes)} free of ${bytes(fs.totalBytes)}</small></div>`;
 }
 
-function preCategory(items: { ref: string; bytes?: number; reason?: string }[]): string {
-  const shown = items.slice(0, 100).map((item) => {
-    const detail = item.reason ?? (item.bytes === undefined ? "" : bytes(item.bytes));
-    return `${item.ref}  ${detail}`;
-  });
-  if (items.length > shown.length) shown.push(`and ${items.length - shown.length} more`);
-  return `<pre>${esc(shown.join("\n"))}</pre>`;
-}
-
 export function createStorageDisk() {
   let root: HTMLElement;
   let engine: string | null = null;
   let usage: Usage | null = null;
-  let rules: Rules | null = null;
-  let draft: Rules | null = null;
-  let history: Cleanup[] = [];
-  let background: Preview | null = null;
-  let preview: Preview | null = null;
-  let previewCategories: string[] | undefined;
-  let expired = false;
-  let opened = new Set<string>();
   let busy = false;
   let message = "";
   let failed = false;
@@ -172,36 +117,15 @@ export function createStorageDisk() {
     return result as T;
   };
 
-  const canFree = (category: string): string => {
-    if (!background) return "—";
-    const cleanup =
-      category === "temporary" ? "temporary" : category === "closeout" ? "closeout_logs" : null;
-    return cleanup === null
-      ? "—"
-      : bytes(sum(background.items.filter((item) => item.category === cleanup)));
-  };
-
-  const rule = (category: string, runner: boolean): string => {
-    if (NEVER.has(category)) return "Never deleted here";
-    if (runner || !rules) return "Measured only";
-    if (category === "temporary")
-      return rules.categories.temporary.enabled
-        ? `Delete after ${rules.categories.temporary.olderThanHours} hours`
-        : "Off";
-    if (category === "closeout")
-      return rules.categories.closeout_logs.enabled ? "Delete after Closeout log retention" : "Off";
-    return "Measured only";
-  };
-
   const table = (snapshot: Snapshot, runner: boolean) => {
     const rows = (runner ? RUNNER_ORDER : SERVER_ORDER)
       .filter((category) => snapshot.categories[category])
       .map(
         (category) =>
-          `<tr><td>${esc(label(category))}</td><td class="mono">${bytes(snapshot.categories[category]!.bytes)}</td><td class="mono">${runner ? "—" : canFree(category)}</td><td>${rule(category, runner)}</td></tr>`,
+          `<tr><td>${esc(label(category))}</td><td class="mono">${bytes(snapshot.categories[category]!.bytes)}</td></tr>`,
       )
       .join("");
-    return `<div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>What it is</th><th>Used</th><th>Can free</th><th>Cleanup rule</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>What it is</th><th>Used</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   };
 
   const card = (
@@ -264,83 +188,7 @@ export function createStorageDisk() {
       })),
     ].filter((entry) => entry.fs && percent(entry.fs) > 80);
     if (full.length === 0) return "";
-    const temporary = background
-      ? ` Cleaning up temporary files could free ${canFree("temporary")} on the server.`
-      : "";
-    return `<p class="checkout-note warn" role="status">/tmp is more than 80% full on ${full.map((entry) => `${esc(entry.name)} (${percent(entry.fs!)}%)`).join(", ")}.${temporary}</p>`;
-  };
-
-  const machineList = () => [
-    { id: SERVER, name: "Paws server" },
-    ...(usage?.runners ?? []).map((runner) => ({ id: runner.machine, name: runner.name })),
-  ];
-
-  const rulesSummary = () => {
-    if (!rules) return "";
-    const names = rules.schedule.machines.map(
-      (id) => machineList().find((machine) => machine.id === id)?.name ?? id,
-    );
-    const deletes = [
-      ...(rules.categories.temporary.enabled
-        ? [`temporary files older than ${rules.categories.temporary.olderThanHours} hours`]
-        : []),
-      ...(rules.categories.closeout_logs.enabled ? ["Closeout logs past retention"] : []),
-    ];
-    const schedule = rules.schedule.enabled
-      ? `Daily at ${rules.schedule.timeUtc} UTC on ${names.join(", ") || "no machines"}`
-      : "No daily cleanup";
-    return `<p id="cleanup-summary">${esc(schedule)} · ${esc(deletes.length ? `Deletes ${deletes.join(" and ")}` : "Deletes nothing")}</p>`;
-  };
-
-  const rulesForm = () => {
-    if (!draft) return "";
-    const machines = machineList();
-    const off = busy ? " disabled" : "";
-    return `${rulesSummary()}<details id="cleanup-rules"><summary class="btn">Edit rules</summary><form id="cleanup-form" class="col"><label class="settings-inherit"><input type="checkbox" id="cleanup-enabled" name="cleanup-enabled"${draft.schedule.enabled ? " checked" : ""}${off}> Clean up every day</label>
-      <div class="settings-field"><label for="cleanup-time">Time (UTC)</label><input id="cleanup-time" name="cleanup-time" type="time" required value="${esc(draft.schedule.timeUtc)}"${off}></div>
-      <fieldset class="col"><legend>Machines</legend>${machines.map((machine, index) => `<label class="settings-inherit"><input type="checkbox" id="cleanup-machine-${index}" name="cleanup-machine" value="${esc(machine.id)}"${draft!.schedule.machines.includes(machine.id) ? " checked" : ""}${off}> ${esc(machine.name)}</label>`).join("")}</fieldset>
-      <div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Delete</th><th>Age</th></tr></thead><tbody>
-      <tr><td><label class="settings-inherit"><input type="checkbox" id="cleanup-temporary" name="cleanup-temporary"${draft.categories.temporary.enabled ? " checked" : ""}${off}> Temporary files</label></td><td><label class="sr-only" for="cleanup-hours">Temporary files older than hours</label><input id="cleanup-hours" name="cleanup-hours" type="number" min="1" max="8760" step="1" required value="${draft.categories.temporary.olderThanHours}"${off}> hours</td></tr>
-      <tr><td><label class="settings-inherit"><input type="checkbox" id="cleanup-closeout" name="cleanup-closeout"${draft.categories.closeout_logs.enabled ? " checked" : ""}${off}> Closeout logs</label></td><td>After the Closeout log retention above</td></tr>
-      </tbody></table></div>
-      <h3>Never deleted</h3><ul>${NEVER_DELETED.map((entry) => `<li>${entry}</li>`).join("")}</ul>
-      <div class="settings-actions"><button class="btn primary" type="submit"${off}>Save rules</button><button class="btn" type="button" data-disk="preview-rules"${off}>Preview with these rules</button></div></form></details>`;
-  };
-
-  const historyTable = () => {
-    if (history.length === 0) return '<p class="sub">No cleanups yet.</p>';
-    const rows = history.slice(0, 20).map((run) => {
-      const open = opened.has(run.id);
-      const summary = `<tr><td class="mono">${when(run.startedAt)}</td><td>${esc(run.actor)}</td><td class="mono">${bytes(run.freedBytes)}</td><td>${run.deleted.length} deleted, ${run.skipped.length} skipped${run.error ? `, failed: ${esc(run.error)}` : run.finishedAt === null ? ", running" : ""}</td><td><button class="btn sm" type="button" data-disk="toggle" data-run="${esc(run.id)}" aria-expanded="${open}">${open ? "Hide" : "Show"} items</button></td></tr>`;
-      if (!open) return summary;
-      return `${summary}<tr><td colspan="5"><div class="col"><h4>Deleted</h4>${run.deleted.length ? preCategory(run.deleted) : '<p class="sub">None</p>'}<h4>Skipped</h4>${run.skipped.length ? preCategory(run.skipped) : '<p class="sub">None</p>'}</div></td></tr>`;
-    });
-    const last = history[0]!;
-    return `<p id="cleanup-last">Last cleanup ${when(last.startedAt)} by ${esc(last.actor)}, freed ${bytes(last.freedBytes)}${last.error ? ", failed" : last.finishedAt === null ? ", running" : ""}</p><details id="cleanup-history"><summary class="btn">Show history</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>Started</th><th>By</th><th>Freed</th><th>Result</th><th><span class="sr-only">Items</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></div></details>`;
-  };
-
-  const dialog = () => {
-    if (!preview) return "";
-    const actions = (confirm: string) =>
-      `<div class="settings-actions"><button class="btn" type="button" data-disk="cancel">Cancel</button>${confirm}</div>`;
-    if (expired)
-      return `<dialog id="cleanup-preview" aria-labelledby="cleanup-preview-heading"><div class="dialog-body"><h2 id="cleanup-preview-heading">Preview expired</h2><p role="alert">This preview expired. Preview again to see what a cleanup would delete now.</p>${actions(`<button class="btn primary" type="button" data-disk="preview-again"${busy ? " disabled" : ""}>Preview again</button>`)}</div></dialog>`;
-    const groups = ["temporary", "closeout_logs"]
-      .map(
-        (category) =>
-          [category, preview!.items.filter((item) => item.category === category)] as const,
-      )
-      .filter(([, items]) => items.length > 0)
-      .map(
-        ([category, items]) =>
-          `<h3>${label(category)}: ${count(items.length)}, ${bytes(sum(items))}</h3>${preCategory(items)}`,
-      )
-      .join("");
-    const kept = preview.kept.length
-      ? `<h3>Kept</h3><ul>${preview.kept.map((entry) => `<li>${esc(label(entry.category))}: ${count(entry.count)} kept, ${esc(entry.reason)}</li>`).join("")}</ul>`
-      : "";
-    const total = preview.items.length;
-    return `<dialog id="cleanup-preview" aria-labelledby="cleanup-preview-heading"><div class="dialog-body"><h2 id="cleanup-preview-heading">Clean up the Paws server</h2><p><b>${bytes(sum(preview.items))}</b> in ${count(total)}</p>${groups || '<p class="sub">Nothing to delete.</p>'}${kept}${actions(`<button class="btn !bg-state-failed !text-main-foreground" type="button" data-disk="run"${total === 0 || busy ? " disabled" : ""}>Delete ${count(total)}</button>`)}</div></dialog>`;
+    return `<p class="checkout-note warn" role="status">/tmp is more than 80% full on ${full.map((entry) => `${esc(entry.name)} (${percent(entry.fs!)}%)`).join(", ")}.</p>`;
   };
 
   const paint = () => {
@@ -349,18 +197,8 @@ export function createStorageDisk() {
     const off = busy || !engine ? " disabled" : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button><button class="btn" type="button" data-disk="preview"${off}>Preview cleanup</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage && !failed ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>
-      ${rules ? `<section class="settings-section"><div class="settings-label"><h2>Cleanup</h2></div><div class="col"><div class="col">${rulesForm()}</div><div class="col">${historyTable()}</div></div></section>` : ""}${dialog()}`,
+      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage && !failed ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>`,
     );
-    const open = root.querySelector<HTMLDialogElement>("#cleanup-preview");
-    if (open) {
-      open.showModal();
-      open.addEventListener("close", () => {
-        if (!open.isConnected || !preview) return;
-        preview = null;
-        paint();
-      });
-    }
   };
 
   const act = async (work: () => Promise<string>) => {
@@ -382,12 +220,6 @@ export function createStorageDisk() {
     paint();
   };
 
-  const loadBackground = async () => {
-    background = await call<Preview>("/api/settings/storage-cleanup/preview", "POST", {
-      machine: SERVER,
-    }).catch(() => null);
-  };
-
   const loadUsage = async () => {
     usage = await call<Usage>("/api/settings/storage-usage");
     diskError = "";
@@ -402,63 +234,18 @@ export function createStorageDisk() {
       paint();
       if ((usage.scanning || usage.runners.some((runner) => runner.reporting)) && ++polls < 40)
         poll();
-      else {
-        await loadBackground();
-        if (started === generation) paint();
-      }
     };
     setTimeout(() => void tick(), 3_000);
   };
 
   const load = () =>
     act(async () => {
-      const [read, saved, past] = await Promise.all([
-        call<Usage>("/api/settings/storage-usage").catch((cause: unknown) => {
-          diskError = cause instanceof Error ? cause.message : "Request failed.";
-          return null;
-        }),
-        call<Rules>("/api/settings/storage-cleanup"),
-        call<Cleanup[]>("/api/settings/storage-cleanup/history"),
-      ]);
-      usage = read;
-      rules = saved;
-      draft = structuredClone(saved);
-      history = past;
-      await loadBackground();
-      return "";
-    });
-
-  const openPreview = (categories?: string[]) =>
-    act(async () => {
-      previewCategories = categories;
-      preview = await call<Preview>("/api/settings/storage-cleanup/preview", "POST", {
-        machine: SERVER,
-        ...(categories ? { categories } : {}),
+      usage = await call<Usage>("/api/settings/storage-usage").catch((cause: unknown) => {
+        diskError = cause instanceof Error ? cause.message : "Request failed.";
+        return null;
       });
-      expired = preview.expiresAt <= Date.now();
       return "";
     });
-
-  const read = () => {
-    if (!draft) return;
-    const field = (name: string) => root.querySelector<HTMLInputElement>(`[name="${name}"]`);
-    draft.schedule.enabled = !!field("cleanup-enabled")?.checked;
-    draft.schedule.timeUtc = field("cleanup-time")?.value ?? draft.schedule.timeUtc;
-    draft.schedule.machines = [
-      ...root.querySelectorAll<HTMLInputElement>('[name="cleanup-machine"]'),
-    ]
-      .filter((input) => input.checked)
-      .map((input) => input.value);
-    draft.categories.temporary.enabled = !!field("cleanup-temporary")?.checked;
-    draft.categories.temporary.olderThanHours = Number(field("cleanup-hours")?.value);
-    draft.categories.closeout_logs.enabled = !!field("cleanup-closeout")?.checked;
-  };
-
-  const save = async () => {
-    rules = await call<Rules>("/api/settings/storage-cleanup", "PUT", draft);
-    draft = structuredClone(rules);
-    return "Cleanup rules saved.";
-  };
 
   const click = (event: Event) => {
     const target = (event.target as Element).closest<HTMLElement>("[data-disk]");
@@ -476,83 +263,20 @@ export function createStorageDisk() {
         poll();
         return "Scanning disk use…";
       });
-    if (action === "preview") void openPreview();
-    if (action === "preview-again") void openPreview(previewCategories);
-    if (action === "preview-rules") {
-      const form = root.querySelector<HTMLFormElement>("#cleanup-form");
-      if (!form?.reportValidity()) return;
-      read();
-      void act(async () => {
-        await save();
-        previewCategories = (["temporary", "closeout_logs"] as const).filter(
-          (category) => rules!.categories[category].enabled,
-        );
-        preview = await call<Preview>("/api/settings/storage-cleanup/preview", "POST", {
-          machine: SERVER,
-          categories: previewCategories,
-        });
-        expired = false;
-        return "Cleanup rules saved.";
-      });
-    }
-    if (action === "cancel") root.querySelector<HTMLDialogElement>("#cleanup-preview")?.close();
-    if (action === "toggle") {
-      const id = target.dataset.run!;
-      if (!opened.delete(id)) opened.add(id);
-      paint();
-    }
-    if (action === "run" && preview) {
-      const id = preview.id;
-      if (preview.expiresAt <= Date.now()) {
-        expired = true;
-        paint();
-        return;
-      }
-      void act(async () => {
-        try {
-          const done = await call<Cleanup>("/api/settings/storage-cleanup/run", "POST", {
-            previewId: id,
-          });
-          preview = null;
-          history = await call<Cleanup[]>("/api/settings/storage-cleanup/history");
-          await Promise.all([loadUsage().catch(() => undefined), loadBackground()]);
-          if (done.error) throw new Error(`The cleanup stopped: ${done.error}`);
-          return `Deleted ${count(done.deleted.length)} and freed ${bytes(done.freedBytes)}.`;
-        } catch (cause) {
-          const status = (cause as { status?: number }).status;
-          if (status !== 410 && status !== 404) throw cause;
-          expired = true;
-          return "";
-        }
-      });
-    }
-  };
-
-  const change = () => read();
-  const submit = (event: Event) => {
-    event.preventDefault();
-    read();
-    void act(save);
   };
 
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("click", click);
-      root?.removeEventListener("change", change);
-      root?.removeEventListener("submit", submit);
       generation++;
       busy = false;
-      usage = rules = draft = background = preview = null;
+      usage = null;
       diskError = "";
-      history = [];
-      opened = new Set();
       message = "";
       root = next;
       engine = nextEngine;
       root.addEventListener("click", click);
-      root.addEventListener("change", change);
-      root.addEventListener("submit", submit);
       if (engine) void load();
       else paint();
     },

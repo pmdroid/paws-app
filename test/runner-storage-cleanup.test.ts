@@ -2,17 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pawsPaths } from "../src/config";
-import type { Q } from "../src/db";
-import {
-  MINIMUM_RUNNER_VERSION,
-  type RunnerCommand,
-  type RunnerStorageCleanupResult,
-} from "../src/runner-protocol";
-import { handleStorageCleanupRequest } from "../src/settings";
-import { createRunnerStorageCleaner, createStorageCleanup } from "../src/storage-cleanup";
-import { describePglite, seed } from "./pglite-fixtures";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { type RunnerCommand, type RunnerStorageCleanupResult } from "../src/runner-protocol";
+import { createRunnerStorageCleaner } from "../src/storage-cleanup";
+import { NOW } from "./runner-slot-fixture";
 
 const DAY = 86_400_000;
 const FINISHED = "01KAAAAAAAAAAAAAAAAAAAAAAA";
@@ -145,125 +137,4 @@ test("a runner previews old logs of finished executions, deletes only those and 
   await cleaner.tick();
   expect(posted[2]).toEqual(run);
   expect(existsSync(files.finished)).toBe(true);
-});
-
-describePglite((connect) => {
-  test("the server previews and runs a runner's cleanup through storage.cleanup and keeps one pending", async () => {
-    const { db, close } = await connect();
-    closers.push(close);
-    const { pair } = await workspaceWithRunners(db);
-    const current = await pair("current", 1, null);
-    const old = await pair("old", 1, null);
-    const host = (runnerId: string, runnerVersion: string) => (q: Q) =>
-      q.orm
-        .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion, reportedAt: NOW })
-        .onConflictDoUpdate({ target: q.t.runnerHostStatus.runnerId, set: { runnerVersion } });
-    await seed(db, host(current, MINIMUM_RUNNER_VERSION.join(".")), host(old, "0.1.101"));
-    const clock = { now: NOW };
-    const sent: RunnerCommand[] = [];
-    const service = createStorageCleanup({
-      paths: pawsPaths(join(root, "paws")),
-      store: db,
-      removeCloseoutLog: async () => undefined,
-      now: () => clock.now,
-      runners: async () => ({
-        *enqueueSteps(_q: Q, command: RunnerCommand) {
-          sent.push(command);
-          yield* [];
-        },
-      }),
-    });
-    const request = (method: string, path: string, body?: unknown) =>
-      handleStorageCleanupRequest(
-        new Request(`http://127.0.0.1:8787/api/settings/storage-cleanup${path}`, {
-          method,
-          headers: { "x-paws-csrf": "csrf", "content-type": "application/json" },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        }),
-        { cleanup: service, csrfToken: "csrf", role: "admin", actor: "user-1" },
-      );
-    const { home, files, workers } = runnerHome(NOW);
-    const daemon = fakeDaemon(async (result) =>
-      (
-        await service.fetch(
-          new Request("https://runner.invalid/v1/storage-cleanup", {
-            method: "POST",
-            body: JSON.stringify(result),
-          }),
-          current,
-        )
-      )?.json(),
-    );
-    const cleaner = createRunnerStorageCleaner({
-      root: home,
-      daemon,
-      workers: () => workers,
-      now: () => NOW,
-    });
-
-    const preview = (machine: string) =>
-      request("POST", "/preview", { machine, categories: ["worker_logs"] });
-    const started = await preview(current);
-    expect(started?.status).toBe(202);
-    const { id } = (await started!.json()) as { id: string };
-    expect((await preview(current))?.status).toBe(409);
-    expect(await (await preview(old))!.json()).toEqual(
-      expect.objectContaining({ state: "unsupported" }),
-    );
-    expect((await request("POST", "/run", { previewId: id }))?.status).toBe(409);
-    expect(sent.map((command) => command.type === "storage.cleanup" && command.mode)).toEqual([
-      "preview",
-    ]);
-
-    daemon.commands.push(...sent.splice(0));
-    await cleaner.tick();
-    const answered = (await (await request("GET", `/preview?id=${id}`))!.json()) as {
-      pending: boolean;
-      items: { category: string; ref: string }[];
-    };
-    expect(answered.pending).toBe(false);
-    expect(answered.items.map((item) => item.ref).sort()).toEqual([
-      `${FINISHED}.log`,
-      `${ABANDONED}.log`,
-      `${HEALTH}.log`,
-    ]);
-
-    const run = await request("POST", "/run", { previewId: id });
-    expect(run?.status).toBe(202);
-    expect((await preview(current))?.status).toBe(409);
-    daemon.commands.push(...sent.splice(0));
-    await cleaner.tick();
-    expect(existsSync(files.finished)).toBe(false);
-    expect(existsSync(files.running)).toBe(true);
-    const [row] = (await (await request("GET", "/history"))!.json()) as {
-      machine: string;
-      actor: string;
-      finishedAt: number | null;
-      deleted: { category: string; ref: string }[];
-    }[];
-    expect(row).toEqual(
-      expect.objectContaining({ machine: current, actor: "user-1", finishedAt: NOW }),
-    );
-    expect(row!.deleted.map((item) => item.category)).toEqual(Array(3).fill("worker_logs"));
-
-    await service.save({
-      schedule: { enabled: true, timeUtc: "00:00", machines: [current] },
-      categories: {
-        temporary: { enabled: false, olderThanHours: 24 },
-        closeout_logs: { enabled: false },
-        worker_logs: { enabled: true, olderThanDays: 7 },
-      },
-    });
-    await service.tick();
-    await service.tick();
-    expect(sent.map((command) => command.type === "storage.cleanup" && command.mode)).toEqual([
-      "preview",
-    ]);
-    daemon.commands.push(...sent.splice(0));
-    await cleaner.tick();
-    expect(sent.map((command) => command.type === "storage.cleanup" && command.mode)).toEqual([
-      "run",
-    ]);
-  });
 });
