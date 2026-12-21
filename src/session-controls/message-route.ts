@@ -68,7 +68,8 @@ type QueuedMessage = {
   requestedAt: number;
 };
 
-type Permission =
+/** Whether a person may send a message, or Start fresh, on an item; `missing` means they can't see it. */
+export type SessionMessagePermission =
   | { status: "missing" }
   | { status: "refused"; subject: string }
   | { status: "conflict"; error: string }
@@ -79,12 +80,12 @@ type Permission =
  * permission that action has in Linear. Answering, deciding and bypassing are checked by their own
  * routes and are not granted by this one.
  */
-async function messagePermission(
+export async function sessionMessagePermission(
   store: Db,
   input: { itemId: string; startFresh: boolean },
   principal: { workspaceId: string; userId: string },
   sessionIds: readonly string[],
-): Promise<Permission> {
+): Promise<SessionMessagePermission> {
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
   const pawsOnly = pawsOnlySession(item);
@@ -109,7 +110,7 @@ async function messagePermission(
 async function deliver(
   store: Db,
   message: QueuedMessage,
-  permission: Extract<Permission, { status: "allowed" }>,
+  permission: Extract<SessionMessagePermission, { status: "allowed" }>,
   send: SendSessionMessage,
 ): Promise<"sent" | "not_running" | "rejected"> {
   const outcome = await send({
@@ -175,16 +176,9 @@ async function applyQueuedMessage(
   send: SendSessionMessage,
 ): Promise<"sent" | "not_running" | "rejected" | "refused"> {
   const item = await getWorkItem(store, message.itemId);
-  const sessionIds = item?.sessionKey
-    ? await store.run(function* (q) {
-        const clientId = yield* linearSessionClientIdSteps(q, item.sessionKey!);
-        return clientId
-          ? yield* workspaceSessionIdsSteps(q, message.workspaceId, message.userId, clientId)
-          : [];
-      })
-    : [];
+  const sessionIds = await memberSessionIds(store, item, message);
   const principal = { workspaceId: message.workspaceId, userId: message.userId };
-  const permission = await messagePermission(store, message, principal, sessionIds);
+  const permission = await sessionMessagePermission(store, message, principal, sessionIds);
   if (permission.status === "refused") {
     await auditWorkspaceAccess(store, {
       ...principal,
@@ -196,6 +190,22 @@ async function applyQueuedMessage(
   }
   if (permission.status !== "allowed") return "rejected";
   return await deliver(store, message, permission, send);
+}
+
+/** The Linear sessions on `item` that a member can see now, read from the store. */
+export async function memberSessionIds(
+  store: Db,
+  item: { sessionKey: string | null } | null,
+  member: { workspaceId: string; userId: string },
+): Promise<string[]> {
+  const sessionKey = item?.sessionKey;
+  if (!sessionKey) return [];
+  return await store.run(function* (q) {
+    const clientId = yield* linearSessionClientIdSteps(q, sessionKey);
+    return clientId
+      ? yield* workspaceSessionIdsSteps(q, member.workspaceId, member.userId, clientId)
+      : [];
+  });
 }
 
 export async function handleSessionMessage(
@@ -230,7 +240,7 @@ export async function handleSessionMessage(
     return Response.json({ error: "Send an item and a message." }, { status: 400 });
   const startFresh = body.startFresh === true;
   const now = (options.now ?? Date.now)();
-  const permission = await messagePermission(
+  const permission = await sessionMessagePermission(
     store,
     { itemId: body.itemId, startFresh },
     principal,

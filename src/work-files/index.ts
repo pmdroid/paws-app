@@ -20,3 +20,16 @@ export { createWorkFileInputLoader, WORK_FILE_INPUT_DIRECTORY } from "./inputs";
 export { createWorkFileArtifactPublisher, WORK_FILES_API_PATH, workFilePath } from "./publisher";
 export { handleWorkFilesRequest, isWorkFilesPath, workFormFiles } from "./http";
 export type { WorkFilesRequestOptions, WorkFilesResponse, WorkFileView } from "./http";
+export {
+  addWorkFilesAccess,
+  deleteWorkFileAccess,
+  memberMayAddWorkFiles,
+  seeWorkFiles,
+  WORK_FILE_CLOSED,
+  WORK_FILE_DELETE_OUTPUT_REFUSED,
+  WORK_FILE_DELETE_REFUSED,
+  WORK_FILE_NO_MESSAGES,
+  WORK_FILE_NOT_OWNER,
+  WORK_FILE_OBSERVER,
+} from "./access";
+export type { WorkFileAccess, WorkFileAsker, WorkFilesSeen } from "./access";

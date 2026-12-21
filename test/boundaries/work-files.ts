@@ -1,1 +1,10 @@
-export default ["acp", "core", "db", "evidence", "journal", "webhook-body", "workspace"];
+export default [
+  "acp",
+  "core",
+  "db",
+  "evidence",
+  "journal",
+  "session-controls",
+  "webhook-body",
+  "workspace",
+];

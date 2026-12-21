@@ -1,21 +1,16 @@
-import { isTerminalWorkItemState, ULID_PATTERN } from "../core";
+import { ULID_PATTERN } from "../core";
 import {
-  getWorkItem,
   getWorkItemFileSteps,
   workItemFilesSteps,
-  workspaceMember,
   workspaceMemberNamesSteps,
-  workspaceMemberUsable,
-  workStartSteps,
   type Db,
   type WorkItemFileRecord,
-  type WorkItemRecord,
-  type WorkStartRecord,
 } from "../db";
 import { openEvidenceFile } from "../evidence";
 import { journalCaught } from "../journal";
 import { createBodyReader } from "../webhook-body";
-import { canAct, isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import type { WorkspacePrincipal } from "../workspace";
+import { addWorkFilesAccess, seeWorkFiles, type WorkFilesSeen } from "./access";
 import {
   INLINE_WORK_FILE_TYPES,
   WORK_FILE_INPUT_LIMITS,
@@ -57,8 +52,6 @@ export type WorkFilesRequestOptions = {
 
 const PRIVATE = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const NOT_FOUND = "This work is not available.";
-const OBSERVER = "Observers can follow work in Paws but can't add files.";
-const OWNER = "Only the person who started this work and workspace admins can add files to it.";
 const MAX_UPLOAD = WORK_FILE_INPUT_LIMITS.bytes + 1024 * 1024;
 
 /** Whether a path is one this module serves. */
@@ -86,38 +79,10 @@ export async function handleWorkFilesRequest(
   return download(request, id, options, principal);
 }
 
-type Visible = { item: WorkItemRecord; start: WorkStartRecord; member: Member };
-type Member = NonNullable<Awaited<ReturnType<typeof workspaceMember>>>;
-
-/** The item and its start, when the signed-in member may see its files. */
-async function visible(
-  store: Db,
-  principal: WorkspacePrincipal,
-  itemId: string,
-): Promise<Visible | null> {
-  if (!ULID_PATTERN.test(itemId)) return null;
-  const member = await workspaceMember(store, principal.workspaceId, principal.userId);
-  if (member === null || !workspaceMemberUsable(member)) return null;
-  const item = await getWorkItem(store, itemId);
-  if (item === null || item.linearIssueId !== null || item.sessionKey !== null) return null;
-  const start = await store.run((q) => workStartSteps(q, itemId));
-  if (start === null || start.workspaceId !== principal.workspaceId) return null;
-  return { item, start, member };
-}
-
-/** The stored role allows `observer` while the typed role names only admin and member. */
-const isObserver = (role: string): boolean => role === "observer";
-
 /** Null when the person may add files to the item, else why not. */
-function addRefusal(principal: WorkspacePrincipal, seen: Visible): string | null {
-  const { item, start, member } = seen;
-  if (isObserver(principal.role) || isObserver(member.role)) return OBSERVER;
-  const eligibility = canAct({ id: member.linearUserId, member }, "delegate");
-  if (!eligibility.allowed) return eligibility.reason;
-  if (isTerminalWorkItemState(item.state)) return "This work is closed, so it takes no more files.";
-  const owner = start.startedBy ?? start.proposedBy;
-  if (owner !== principal.userId && !isWorkspaceAdmin(member.role)) return OWNER;
-  return null;
+function addRefusal(principal: WorkspacePrincipal, seen: WorkFilesSeen): string | null {
+  const access = addWorkFilesAccess(principal, seen);
+  return access.status === "forbidden" ? access.reason : null;
 }
 
 async function listOrAdd(
@@ -129,7 +94,7 @@ async function listOrAdd(
   if (request.method !== "GET" && request.method !== "POST")
     return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, POST" } });
   const itemId = url.searchParams.get("item") ?? "";
-  const seen = await visible(options.store, principal, itemId);
+  const seen = await seeWorkFiles(options.store, principal, itemId);
   if (seen === null) return Response.json({ error: NOT_FOUND }, { status: 404, headers: PRIVATE });
   if (request.method === "GET")
     return Response.json(await filesResponse(options, principal, seen), { headers: PRIVATE });
@@ -231,7 +196,7 @@ export async function storeWorkFormFiles(
 async function filesResponse(
   options: WorkFilesRequestOptions,
   principal: WorkspacePrincipal,
-  seen: Visible,
+  seen: WorkFilesSeen,
 ): Promise<WorkFilesResponse> {
   const { files, members } = await options.store.run(function* (q) {
     const rows = yield* workItemFilesSteps(q, seen.item.id);
@@ -279,7 +244,7 @@ async function download(
   if (!ULID_PATTERN.test(id) || !options.storage) return notFound();
   const file = await options.store.run((q) => getWorkItemFileSteps(q, id));
   if (file === null) return notFound();
-  if ((await visible(options.store, principal, file.itemId)) === null) return notFound();
+  if ((await seeWorkFiles(options.store, principal, file.itemId)) === null) return notFound();
   const opened = await openEvidenceFile(options.store, options.storage, id);
   if (opened === null || opened.size !== file.sizeBytes) return notFound();
   const head = request.method === "HEAD";
