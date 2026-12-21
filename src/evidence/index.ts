@@ -23,5 +23,10 @@ export {
   withCloseoutOutput,
 } from "./closeout-logs";
 export type { CloseoutOutput } from "./closeout-logs";
-export { openEvidenceFile, removeEvidenceFile, writeEvidenceFile } from "./objects";
+export {
+  openEvidenceFile,
+  removeEvidenceFile,
+  WORK_ITEM_FILE_OBJECT_PREFIX,
+  writeEvidenceFile,
+} from "./objects";
 export type { WorkItemFileLocation } from "./objects";

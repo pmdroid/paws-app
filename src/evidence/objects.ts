@@ -23,6 +23,8 @@ export type WorkItemFileLocation = { workItemFile: string };
 
 type Location = CheckLocation | WorkItemFileLocation;
 
+export const WORK_ITEM_FILE_OBJECT_PREFIX = `${S3_OBJECT_PREFIXES.evidence}/files/`;
+
 export function evidenceObjectPrefix(location: Location, id: string): string {
   const parts =
     "workItemFile" in location
@@ -168,7 +170,7 @@ export async function uploadLocalEvidence(
   store: Db,
   storage: EvidenceStorage,
   now: () => number = Date.now,
-  files: typeof localEvidenceFiles = localEvidenceFiles,
+  files: (store: Db) => Promise<({ id: string; itemId: string } & Location)[]> = localEvidenceFiles,
 ): Promise<number> {
   const objects = storage.objects?.();
   if (!objects) return 0;

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, like, lt } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
 export const WORK_ITEM_FILE_DIRECTIONS = ["input", "output"] as const;
@@ -112,4 +112,31 @@ export function* deleteWorkItemFilesSteps(q: Q, itemId: string): Steps<string[]>
       .returning({ id: workItemFile.id }),
   );
   return removed.map((row) => row.id);
+}
+
+export function* localWorkItemFilesSteps(q: Q): Steps<{ id: string; itemId: string }[]> {
+  const { workItemFile: f, evidenceObject: o } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ id: f.id, itemId: f.itemId })
+      .from(f)
+      .leftJoin(o, eq(o.id, f.id))
+      .where(isNull(o.id)),
+  );
+}
+
+export function* orphanWorkItemFileObjectsSteps(
+  q: Q,
+  prefix: string,
+  storedBefore: number,
+): Steps<{ id: string; prefix: string; sizeBytes: number }[]> {
+  const { workItemFile: f, evidenceObject: o } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: o.id, prefix: o.prefix, sizeBytes: o.sizeBytes })
+      .from(o)
+      .leftJoin(f, eq(f.id, o.id))
+      .where(and(like(o.prefix, `${prefix}%`), lt(o.storedAt, storedBefore), isNull(f.id))),
+  );
+  return rows.filter((row) => row.prefix.startsWith(prefix));
 }

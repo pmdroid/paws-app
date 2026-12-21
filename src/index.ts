@@ -497,6 +497,7 @@ import {
 } from "./runner-coordinator";
 import { createRunnerSessionMoves } from "./runner-control";
 import { memberVmRunnerControl } from "./member-vm-control";
+import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
 import {
@@ -1620,6 +1621,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     objects: evidenceObjects,
   };
   const workFiles = { root: join(paths.home, "work-files"), objects: evidenceObjects };
+  void moveWorkItemFilesToObjects(store, workFiles).catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.moveWorkItemFilesToObjects", null),
+  );
   useEvidenceRecordObjects(closeoutRecordObjects(store, closeoutEvidence));
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),
