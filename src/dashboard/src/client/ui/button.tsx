@@ -11,10 +11,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-main text-main-foreground hover:bg-main/90",
-        noShadow: "bg-main text-main-foreground hover:bg-main/90",
         neutral: "border border-border bg-secondary-background text-foreground hover:bg-accent",
-        reverse: "text-foreground hover:bg-accent",
-        outline: "border border-border bg-secondary-background text-foreground hover:bg-accent",
         ghost: "text-foreground hover:bg-accent",
       },
       size: {
@@ -23,11 +20,7 @@ const buttonVariants = cva(
           "min-h-[var(--control)] whitespace-nowrap rounded-[var(--radius-s)] px-3 py-0 text-[length:var(--t-body)] leading-none",
         xs: "min-h-control gap-1.5 px-2.5 py-1",
         sm: "min-h-control px-3 py-1.5",
-        lg: "min-h-control px-6 py-2",
         icon: "size-control",
-        "icon-xs": "size-control",
-        "icon-sm": "size-control",
-        "icon-lg": "size-control",
       },
     },
     defaultVariants: {

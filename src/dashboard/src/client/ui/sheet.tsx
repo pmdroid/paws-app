@@ -15,10 +15,6 @@ function SheetTrigger({ ...props }: React.ComponentProps<typeof SheetPrimitive.T
   return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
 }
 
-function SheetClose({ ...props }: React.ComponentProps<typeof SheetPrimitive.Close>) {
-  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
-}
-
 function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
 }
@@ -42,12 +38,10 @@ function SheetOverlay({
 function SheetContent({
   className,
   children,
-  side = "right",
-  showCloseButton = true,
+  side,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Popup> & {
-  side?: "top" | "bottom" | "left" | "right";
-  showCloseButton?: boolean;
+  side: "left" | "right";
 }) {
   return (
     <SheetPortal>
@@ -61,46 +55,20 @@ function SheetContent({
             "data-closed:slide-out-to-right data-open:slide-in-from-right inset-y-0 right-0 h-dvh max-h-dvh w-3/4 border-l sm:max-w-sm",
           side === "left" &&
             "data-closed:slide-out-to-left data-open:slide-in-from-left inset-y-0 left-0 h-dvh max-h-dvh w-3/4 border-r sm:max-w-sm",
-          side === "top" &&
-            "data-closed:slide-out-to-top data-open:slide-in-from-top inset-x-0 top-0 h-auto border-b",
-          side === "bottom" &&
-            "data-closed:slide-out-to-bottom data-open:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t",
           className,
         )}
         {...props}
       >
         {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            className="absolute right-2 top-2 inline-flex size-control items-center justify-center rounded-base ring-offset-secondary-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
-          >
-            <X className="h-4 w-4" />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
-        )}
+        <SheetPrimitive.Close
+          data-slot="sheet-close"
+          className="absolute right-2 top-2 inline-flex size-control items-center justify-center rounded-base ring-offset-secondary-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
+        >
+          <X className="h-4 w-4" />
+          <span className="sr-only">Close</span>
+        </SheetPrimitive.Close>
       </SheetPrimitive.Popup>
     </SheetPortal>
-  );
-}
-
-function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sheet-header"
-      className={cn("flex shrink-0 flex-col gap-1.5 p-4 pr-14", className)}
-      {...props}
-    />
-  );
-}
-
-function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sheet-footer"
-      className={cn("mt-auto flex flex-col gap-3 p-4", className)}
-      {...props}
-    />
   );
 }
 
@@ -127,15 +95,4 @@ function SheetDescription({
   );
 }
 
-export {
-  Sheet,
-  SheetPortal,
-  SheetOverlay,
-  SheetTrigger,
-  SheetClose,
-  SheetContent,
-  SheetHeader,
-  SheetFooter,
-  SheetTitle,
-  SheetDescription,
-};
+export { Sheet, SheetTrigger, SheetContent, SheetTitle, SheetDescription };
