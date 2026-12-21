@@ -237,7 +237,7 @@ if (import.meta.main) {
     const config = options(process.argv.slice(2), process.env);
     if (!config) {
       console.log(
-        `DRY RUN: Hetzner ${SIZE}/${IMAGE}/${LOCATION}; no provider requests. See docs/create-vm.md.`,
+        `DRY RUN: Hetzner ${SIZE}/${IMAGE}/${LOCATION}; no provider requests. Live runs require explicit consent and --firewall-id and --max-monthly-eur.`,
       );
     } else {
       const result = await verifyHetzner(config, {
@@ -252,7 +252,9 @@ if (import.meta.main) {
       }
     }
   } catch {
-    console.error("Hetzner smoke refused. See docs/create-vm.md for required options.");
+    console.error(
+      "Hetzner smoke refused. Check consent, credentials and --firewall-id and --max-monthly-eur.",
+    );
     process.exitCode = 1;
   }
 }

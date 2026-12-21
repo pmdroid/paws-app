@@ -169,7 +169,9 @@ async function main() {
   }
   if (!options) {
     console.log("Dry run: exe.dev only; one VM (1 vCPU, 2 GB, 25 GB), no standalone mode.");
-    console.log("No credentials read and no provider calls. See docs/create-vm.md.");
+    console.log(
+      "No credentials read and no provider calls. Live runs require explicit consent and --pool.",
+    );
     return;
   }
   const { token, pool } = options;

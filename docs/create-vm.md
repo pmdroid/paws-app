@@ -29,22 +29,6 @@ Set these environment variables on the Paws process before starting it. Values m
 
 For boat, set CPU and memory together or leave both unset. boat accepts these CPU and memory pairs in GB: 2/4, 4/8, 8/16 and 16/32. The variables apply to new VMs created through Create VM.
 
-## Run a real exe.dev plugin smoke test locally
-
-The ordinary adapter tests are offline. To exercise the **real exe.dev VM lifecycle** from a checkout, run:
-
-```sh
-bun --no-env-file scripts/verify-vm-provider-live.ts  # dry run: no provider requests
-PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
-  bun --no-env-file scripts/verify-vm-provider-live.ts --live --pool paws-smoke-local
-```
-
-Before the live command, use a separate test-only exe.dev account/team and an active dedicated [Work or Enterprise pool](https://exe.dev/docs/pools) whose name starts with `paws-smoke-` and whose provider VM limit is set to one (`--max-vms=1`). Configure your provider-side budget and plan limits first. The script requires the named pool, but cannot verify or enforce billing limits. Pools can accrue charges when empty; the smoke does not create or delete the pool. Do not use a production or shared team, and do not let another process create or rename VMs in the test team during this run. Supply a test token in `PAWS_VM_SMOKE_EXE_DEV_TOKEN` through your shell or secret manager, never as a command argument or in a checkout; it needs `pool list`, `new`, `ls`, `ssh`, `pause`, `resume` and `rm`. Explicitly set `PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm`.
-
-The smoke creates only one small VM (1 vCPU, 2 GB RAM and 25 GB disk), without standalone mode. It runs a harmless command before and after pause/resume, then verifies deletion through exact-name status and team inventory. The main lifecycle has a five-minute deadline to begin cleanup; in-flight requests and cleanup can take additional time. An uncertain create is never retried. If the create response is lost, it requires both targeted status and authenticated team inventory to find the same unique name that was absent before create, then verifies deletion. It exits nonzero when cleanup cannot be verified. The provider CLI does not consistently report pool identity per VM, so reconciling a lost response relies on the dedicated team, pre-create absence check, and random name. If interrupted or told cleanup is unverified, keep the printed name and verify its deletion in the provider dashboard; this matters even if a create response never arrived. This test uses real provider resources and may cost money.
-
-This command tests only exe.dev. The separate Boat and Hetzner commands below also test provider operations, not runner installation or enrollment.
-
 ## boat
 
 [boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key. Create VM uses boat once exe.dev isn't usable, for example when exe.dev is turned off there.
@@ -80,24 +64,6 @@ Hetzner is for short-lived **issue VMs**, not member VM pools. Operators configu
 For rollback, set `placement: false` and restart while **keeping the provider profile, project token, and installation ID**. This closes admission but lets Paws reconcile and retire owned VMs. Remove the provider configuration only after there are no tracked resources or open allocations. Unknown create outcomes keep the allocation open until the exact server and billed IPs can be verified; an empty list alone is not proof that an uncertain request never created a server.
 
 The Paws-managed firewall is retained when individual VMs are deleted. It is not created at startup or by a health check, and Paws never updates or deletes it. Back up the Paws database: the firewall's durable ownership claim lives there. If a firewall create response is lost, Paws reuses the matching resource once it is visible, but never sends a second create while the claim is unresolved. If no matching firewall can be recovered, inspect the dedicated project before taking any action. You can supply the ID of an operator-verified empty firewall to resume admission without retrying the uncertain create; remove a retained managed firewall manually only after all of its VMs and their IPs are gone.
-
-## Verify a fresh VM end to end in staging
-
-First run the offline lifecycle proof from the rollout revision:
-
-```sh
-bun install --frozen-lockfile
-bun run verify:proof exe-dev-issue-vm
-```
-
-This uses a simulated cloud provider. The standalone live smoke commands in this guide use real providers but do **not** enroll a runner into Paws. To verify that last mile, use a separate staging Paws, workspace, repository, and provider account or project. A live test can create billable resources. Limit it to one new VM, cap the staging spend, and note the VM ID so you can verify cleanup. Do not copy production credentials into staging.
-
-1. Run the staging Paws on the rollout revision. Verify [HTTPS enrollment and the runner listener](runner-enrollment.md#prepare-paws-and-the-host) are reachable **from the new VM**, not just from your laptop. For a Tailscale-only deployment use the [exe.dev or Boat tailnet setup](#paws-reachable-only-on-tailscale). The Hetzner bootstrap needs reachable public HTTPS origins.
-2. Keep **Experimental → Plugin system** off. For **exe.dev or Boat**, connect only the provider under test in **Settings → Runner VMs**. For the clean-install test, do not use a Boat snapshot or the exe.dev prebuilt runner image. As a workspace admin, choose **Runners → Create VM** for the staging member who will delegate the issue.
-3. For **Hetzner**, use the [operator profile above](#hetzner-cloud-operator-managed-issue-vms) with a dedicated empty-rule firewall and stock Ubuntu. Do not use **Create VM**: Hetzner is issue-only. In the isolated staging deployment, exclude self-hosted VM hosts, exe.dev and Boat from new issue-VM placement. Give the staging member a nonzero issue-VM allowance, verify the spending limit and quote, set `placement: true`, and delegate one small issue whose repository fits the profile and requests no extra packages.
-4. Confirm the new VM passes install and enrollment. Open that **exact** runner in **Runners** and make sure the reported version is the intended one and **Last seen** moves as new heartbeats arrive. For exe.dev/Boat, if you have approved provider console access, `dpkg-query -W paws-runner`, `systemctl is-active paws-runner.service` and `journalctl -u paws-runner.service -n 80 --no-pager` can help diagnose a failed install. Do not open inbound access to debug it.
-5. Use a healthy agent account and one tiny staging issue, for example a text-file edit with one check and manual review. For an exe.dev/Boat **member** VM, keep other eligible runners out of the staging pool so they cannot pick up the issue first. Verify Paws shows that the issue’s **first agent turn ran on the newly enrolled runner** and that its check output reaches the issue. A created server, a queued issue, or even a first heartbeat alone does not prove dispatch worked. Do not merge the test issue automatically.
-6. For exe.dev/Boat, delete the test VM from **Runners** and verify its exact provider record is gone. For Hetzner, finish or cancel the issue, set `placement: false` and let Paws retire the VM. Keep the same profile, token and installation ID until the server and both exact Primary IPs are gone. Treat unverified cleanup as a failed test; check the provider dashboard.
 
 ## Paws reachable only on Tailscale
 
@@ -138,56 +104,27 @@ Without a saved Tailscale auth key, the step is skipped and a Paws on a public U
 
 If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve <host>` usually means MagicDNS is off for the tailnet. `<url> did not answer` usually means the ACL does not let `tag:paws-runner` reach port 8787.
 
-### Hetzner Cloud adapter smoke
-
-This smoke uses the Hetzner plugin without starting Paws. It tests the provider's firewall, create, shutdown, wake and cleanup, not installation or runner enrollment. The default is a dry run with no API requests.
-
-```sh
-bun --no-env-file scripts/verify-vm-provider-hetzner.ts
-PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
-  bun --no-env-file scripts/verify-vm-provider-hetzner.ts --live \
-  --firewall-id YOUR_FIREWALL_ID --max-monthly-eur YOUR_APPROVED_LIMIT
-```
-
-Set `PAWS_VM_SMOKE_HETZNER_TOKEN` locally with a read/write token from a dedicated disposable project with no servers or primary IPs. Don't run this concurrently or use a production project. Create an empty-rule Cloud Firewall in that project and supply its numeric ID. The smoke uses one CX23 with Ubuntu 24.04 in Falkenstein, no private network, and no guest workloads or secrets. It checks the current gross monthly server and IP list prices against your EUR limit before creating anything. This is a price check, not a provider-side billing cap; abandoned resources keep accruing charges.
-
-Keep the recovery name printed before create. If cleanup is unverified or the process is interrupted, check that exact server name and its `paws-installation` label in the dedicated project, and check the printed primary IP IDs or the project's IP inventory. Clean up only resources from this run. A successful receipt verifies both IP IDs and the server are gone. Run `bun test test/vm-provider-hetzner-smoke.test.ts` to verify the command without a token or spend.
-
-### Boat adapter smoke
-
-The Boat smoke uses one `small` sandbox outside Paws, checks its managed inbound policy after create and resume, runs a fixed guest command, and verifies the exact sandbox is gone.
-
-```sh
-bun --no-env-file scripts/verify-vm-provider-boat.ts  # dry run, no API requests
-PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
-  PAWS_VM_SMOKE_BOAT_WALLET=dedicated-no-auto-top-up \
-  bun --no-env-file scripts/verify-vm-provider-boat.ts --live \
-  --org YOUR_TEAM_ID --hourly-usd CURRENT_SMALL_RATE --max-usd YOUR_APPROVED_LIMIT
-```
-
-Set `PAWS_VM_SMOKE_BOAT_TOKEN` locally to a narrowly scoped token for an empty, disposable organization wallet. Verify auto top-up is off, and enter the current hourly USD rate for [Boat's small size](https://docs.boat.dev/pricing). Ensure the test organization's default environment has no repository or setup scripts; the smoke requests no environment secrets. The policy gives each of the two starts a 600-second auto-stop and checks their estimated compute cost against your limit before create. The estimate is not a provider-side spending cap and does not cover an existing plan fee, future rate changes or a failed cleanup.
-
-Keep the organization, sandbox name and label printed before create. If the process is interrupted or reports unverified cleanup, use those exact identifiers in the same organization; do not rerun create or use a broad prefix to clean up. Run `bun test test/vm-provider-boat-smoke.test.ts` to verify the command without a token or spend.
-
-## Diagnose the Issue VM path in staging
-
-On a staging Paws deployment, set `PAWS_ISSUE_VM_DEBUG` to a JSON object with four identifiers: `workspaceId` (the Paws workspace ID), `organizationId` (the Linear workspace UUID), and the Linear `teamId` and `projectId` UUIDs for a dedicated test project. Restart Paws to apply it. Invalid or missing configuration leaves diagnostics unavailable. Do not set this on production.
-
-1. Sign into staging as a Paws workspace admin who belongs to the test Linear team. In Workspace › Debug, enter a fresh disposable issue's key and choose **Check test issue**.
-2. Follow the Linear link and delegate the issue to Paws as yourself. The diagnostics panel does not delegate for you or call a provider. This is the same intake, repository policy, placement, and VM budget path a normal issue uses. It can spend real provider capacity if the test account is configured for it.
-3. Check the issue again and open its Paws run. Look for runner installation and connection, then verify that the run reports **Ready** and starts on the issue VM. A successful lookup, a Linear delegation, or a previous run’s healthy heartbeat does not prove a fresh runner installation. Compare the session start time with this test and check for **Reused issue VM**. If no new VM is requested, confirm that staging is using the intended test provider and not reusing a VM before retrying.
-4. Stop the disposable issue when finished and verify cleanup in the provider's test account. Use a separate test account with an appropriate VM and spending limit; do not use the staging panel to test on production issues.
-
-### Provider settings and installation permissions
+## Provider settings and installation permissions
 
 Settings › Runner VMs renders the fields declared by each installed provider. Workspace admins can configure the Boat issue VM snapshot without changing the separate Issue VMs limits. The installation operator can configure the installation-wide exe.dev runner-image and standalone options. The existing connection controls still manage and check exe.dev and Boat credentials.
 
 A workspace admin does not get installation privileges automatically. To permit edits to installation-scoped settings, the deployment operator must set both `PAWS_VM_OPERATOR_WORKSPACE_ID` and `PAWS_VM_OPERATOR_LINEAR_USER_ID` to the exact Paws workspace ID and verified Linear user ID of an active workspace admin. Neither value is configurable from the dashboard. The installation must already have an approved profile in `PAWS_HETZNER_ISSUE_VM`. The UI writes the initial token to the encrypted credential store, does not return the token, and cannot replace an existing token. Use the operator secret store for rotation so existing allocations remain manageable.
 
-The profile, runner package pins and trust roots, quoted costs, network policy and rollout approval remain under installation operator control. Saving a token is not a live connectivity or provisioning test. Opt into provider smoke tests separately and use a dedicated test account.
+The profile, runner package pins and trust roots, quoted costs, network policy and rollout approval remain under installation operator control. Saving a token is not a live connectivity or provisioning test.
 
 For a new installation that has not allocated Hetzner VMs, the operator can instead supply `PAWS_HETZNER_UI_PROFILES`: a JSON object keyed by profile name. Each value uses the approved `PAWS_HETZNER_ISSUE_VM` shape, with `placement` absent or false. Include the operator-approved stock Ubuntu image, server type, region, size, runner package pins and trust roots, and a matching current USD quote. Set an existing empty inbound firewall ID or omit it to use the managed deny-inbound firewall; private networks are not supported.
 
 1. The authorized installation operator selects an approved profile under Settings › Runner VMs. Restart all Paws processes to load it, then save the initial token in the same card. Selection is immutable so pending and existing allocations cannot be redirected to another account, installation namespace, shape, or firewall.
 2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and the installation operator enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
 3. Turning placement off keeps the original configuration for existing VM cleanup. To renew the quote or update the trusted runner release, edit the catalogue entry under the same profile name without changing its allocation identity, then restart. Existing deployments configured directly using `PAWS_HETZNER_ISSUE_VM` keep their configuration and rollout path; the UI does not migrate them.
+
+## Troubleshoot issue VMs in a test workspace
+
+Use a staging installation with a dedicated Linear project and a separate provider account with spending limits. Delegating the test issue can incur charges. Keep diagnostics disabled in production.
+
+Set `PAWS_ISSUE_VM_DEBUG` to a JSON object with the Paws `workspaceId`, Linear workspace UUID (`organizationId`), and Linear `teamId` and `projectId` UUIDs. Restart Paws. If any identifier is missing or invalid, diagnostics stay unavailable.
+
+1. Sign in as a workspace admin who belongs to the test team. In Workspace › Debug, enter a new test issue key and select **Check test issue**.
+2. Follow the Linear link and delegate the issue to Paws. The check alone does not start a VM.
+3. Check the issue again and open its run. Confirm the runner reports **Ready** and the run starts. If you see **Reused issue VM**, this run did not test a fresh installation.
+4. Stop the issue and confirm the provider has cleaned up the test resources.
