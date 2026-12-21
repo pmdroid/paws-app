@@ -55,7 +55,7 @@ function startForm(startable: readonly string[], advance: readonly string[]): st
       }),
     )
     .join("");
-  return `<form data-start-form hidden><fieldset><legend class="ds-hint">Approve starts in advance in</legend>${choices}</fieldset><div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
+  return `<form data-start-form hidden><fieldset><legend class="ds-hint">Approve starts in advance in</legend><div>${choices}</div></fieldset><div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
 }
 
 function connectionRow(connection: Connection): string {
@@ -86,7 +86,7 @@ function connectionRow(connection: Connection): string {
       : [active ? "Expires" : "Expired", esc(day(connection.expiresAt))],
   );
   const actions = active
-    ? `<div class="row">${canEditStarts ? '<button class="btn" type="button" data-edit-starts>Change approved repositories</button>' : ""}<button class="btn" type="button" data-revoke>Revoke</button></div>`
+    ? `<div class="row" data-connection-actions>${canEditStarts ? '<button class="btn" type="button" data-edit-starts>Change approved repositories</button>' : ""}<button class="btn" type="button" data-revoke>Revoke</button></div>`
     : "";
   return `<div data-connection="${esc(connection.id)}">${settingsRow(
     { label: connection.label, hint: connection.client ?? "Unknown client" },
@@ -170,15 +170,16 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
   function editStarts(row: HTMLElement, connection: Connection, feedback: HTMLElement) {
     const form = row.querySelector<HTMLFormElement>("[data-start-form]")!;
     const edit = row.querySelector<HTMLButtonElement>("[data-edit-starts]")!;
+    const actions = row.querySelector<HTMLElement>("[data-connection-actions]")!;
     const controls = () =>
       form.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input");
     edit.addEventListener("click", () => {
       form.hidden = false;
-      edit.hidden = true;
+      actions.hidden = true;
     });
     form.querySelector("[data-cancel]")!.addEventListener("click", () => {
       form.hidden = true;
-      edit.hidden = false;
+      actions.hidden = false;
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
