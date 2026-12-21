@@ -215,3 +215,19 @@ test("migrating keeps Linear links, open questions and in-flight runs, and gives
     await migrated.close();
   }
 });
+
+test("a writer that leaves the Paws session out gets the Linear session, or the item id", async () => {
+  const db = await openStore();
+  await sqlRun(
+    db,
+    `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, session_key, title, state, branch_name, position, created_at)
+     VALUES ('bound', 'delegation', 'issue-9', 'PAS-9', 'linear-session-9', 'Bound', 'queued', 'paws/pas-9', 0, 1),
+            ('unbound', 'delegation', 'issue-10', 'PAS-10', NULL, 'Unbound', 'queued', 'paws/pas-10', 1, 1)`,
+  );
+  expect((await db.run((q) => getWorkItemSteps(q, "bound")))!.sessionId).toBe("linear-session-9");
+  expect((await db.run((q) => getWorkItemSteps(q, "unbound")))!.sessionId).toBe("unbound");
+  await sqlRun(db, `UPDATE work_item SET session_key = 'linear-session-10' WHERE id = 'unbound'`);
+  expect((await db.run((q) => getWorkItemSteps(q, "unbound")))!.sessionId).toBe(
+    "linear-session-10",
+  );
+});
