@@ -84,7 +84,7 @@ test("Groups renders the shared fix, scope, severity, members, explicit actions 
   ])
     expect(html).toContain(value);
   expect(groupingRun(data)).toBe(
-    "Last run 2026-10-28 06:00 UTC found 1 group, took 12.0 s and used 1500 tokens.",
+    "Last run 2026-10-28 06:00 UTC found 1 group, took 12.0 s and used 1,500 tokens.",
   );
   expect(html).toContain("?status=all#finding-1");
   expect(html).toContain("&lt;img");

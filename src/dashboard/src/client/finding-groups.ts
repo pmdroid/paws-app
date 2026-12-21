@@ -142,7 +142,8 @@ export function groupingRun(data: FindingGroupsResponse): string {
   if (run.finishedAt === null) return `Grouping has been running since ${when}.`;
   if (run.skipReason) return `Last run ${when}. Skipped: ${run.skipReason}`;
   const seconds = ((run.finishedAt - run.startedAt) / 1000).toFixed(1);
-  const tokens = run.tokens === null ? "" : ` and used ${run.tokens} tokens`;
+  const tokens =
+    run.tokens === null ? "" : ` and used ${run.tokens.toLocaleString("en-US")} tokens`;
   return `Last run ${when} found ${run.groupCount} group${run.groupCount === 1 ? "" : "s"}, took ${seconds} s${tokens}.`;
 }
 

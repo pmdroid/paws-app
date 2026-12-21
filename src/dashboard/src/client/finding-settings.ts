@@ -32,7 +32,7 @@ export function renderGrouping(
         settingsChoice({
           kind: "toggle",
           name: "finding-grouping",
-          label: "Group similar findings into suggested fixes once a day",
+          label: "Group similar findings once a day",
           hint: run,
           defaultChecked: groups.enabled,
           disabled: busy,

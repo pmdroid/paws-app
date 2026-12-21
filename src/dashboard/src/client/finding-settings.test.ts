@@ -103,7 +103,7 @@ test("the Findings page shows the grouping switch and saves through the settings
   const schedule = root.querySelector('[popover][id="findings-grouping"]')!;
   expect(root.querySelector('[popovertarget="findings-grouping"]')?.textContent).toBe("Change");
   expect(schedule.contains(grouping(root))).toBe(true);
-  expect(root.textContent).toContain("Group similar findings into suggested fixes once a day");
+  expect(root.textContent).toContain("Group similar findings once a day");
   expect(root.textContent).toContain("Last run 2026-11-12 06:00 UTC");
   expect(grouping(root).checked).toBe(true);
   expect(grouping(root).disabled).toBe(false);
