@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { LINEAR_PROVIDER } from "../core";
 import { journalCaught } from "../journal";
 import {
   definePlugin,
@@ -37,9 +38,6 @@ import { isRecord, readString } from "./read";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
 
-/** The source plugin's name: its settings, install and linked identities are kept under it. */
-export const LINEAR_SOURCE = "linear";
-
 /** The environment variables the Linear source reads. Each one wins over the saved setting. */
 export const LINEAR_SOURCE_ENV = {
   clientId: "LINEAR_CLIENT_ID",
@@ -58,7 +56,8 @@ const TEXT = { type: "string", minLength: 1, maxLength: 4096, pattern: "^\\S+$" 
 
 export const linearSourceDefinition = definePlugin({
   kind: "issue-provider",
-  name: LINEAR_SOURCE,
+  // Its settings, install and linked identities are kept under this name.
+  name: LINEAR_PROVIDER,
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
@@ -242,7 +241,7 @@ export type LinearSource = IssueSource & {
 
 export function isLinearSource(source: IssueSource): source is LinearSource {
   return (
-    source.definition.name === LINEAR_SOURCE &&
+    source.definition.name === LINEAR_PROVIDER &&
     typeof (source as Partial<LinearSource>).signedIn === "function"
   );
 }

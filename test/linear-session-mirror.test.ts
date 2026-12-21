@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { FakeClock } from "../src/core";
+import { FakeClock, LINEAR_PROVIDER } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -17,14 +17,15 @@ import { createExecutionControls } from "../src/execution-controls";
 import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../src/issue-intake";
 import {
   createFakeTracker,
-  createLinearIssueProviderInstance,
+  createLinearIssueProvider,
   createLinearSessionMirror,
   createMemoryLinearMirrorState,
   linearMirrorSettings,
-  LINEAR_ISSUE_PROVIDER,
+  linearSourceDefinition,
   type AcceptedLinearEvent,
   type IntakeSighting,
   type LinearMirrorSettings,
+  type LinearSessionMirror,
   type LinearSessionMirrorOptions,
   type ProgressUpdate,
 } from "../src/linear";
@@ -32,6 +33,7 @@ import { attachOrchestrator } from "../src/loop";
 import {
   runSessionMirrorContract,
   type IssueProviderContractCheck,
+  type IssueProviderInstance,
   type IssueWebhookRequest,
   type SessionMirrorEvent,
 } from "../src/plugins";
@@ -82,6 +84,18 @@ function overridesWithoutSettings<T extends { settings?: unknown }>(value: T): O
   return rest;
 }
 
+/** The Linear plugin as an installed provider: its provider and the mirror beside it. */
+function linearInstance(
+  options: Parameters<typeof createLinearIssueProvider>[0] & { mirror: LinearSessionMirror },
+): IssueProviderInstance {
+  return {
+    instance: LINEAR_PROVIDER,
+    definition: linearSourceDefinition,
+    provider: createLinearIssueProvider(options),
+    sessionMirror: options.mirror,
+  };
+}
+
 function mirrorFixture(
   overrides: Partial<Omit<LinearSessionMirrorOptions, "settings">> & {
     settings?: LinearMirrorSettings;
@@ -91,7 +105,7 @@ function mirrorFixture(
   const state = createMemoryLinearMirrorState();
   const settings = overrides.settings ?? { mirror: true, detail: "standard" };
   const mirror = createLinearSessionMirror({
-    instance: LINEAR_ISSUE_PROVIDER,
+    instance: LINEAR_PROVIDER,
     sessions,
     state,
     sessionUrl: (sessionId) => `https://paws.example/sessions/${sessionId}`,
@@ -210,13 +224,13 @@ describe("the Linear session mirror contract", () => {
     await state.mapId("agent-session", "linear-session-1", "contract-session-1");
     await state.mapId("agent-session", "linear-session-2", "contract-session-2");
     const mirror = createLinearSessionMirror({
-      instance: LINEAR_ISSUE_PROVIDER,
+      instance: LINEAR_PROVIDER,
       sessions,
       state,
       settings: async () => ({ mirror: true, detail: "detailed" }),
       now: () => NOW,
     });
-    const instance = createLinearIssueProviderInstance({
+    const instance = linearInstance({
       tracker,
       webhookSecret: async () => SECRET,
       connection: async () => ({ connected: true }),
@@ -250,7 +264,7 @@ describe("the Linear session mirror contract", () => {
       await runSessionMirrorContract({
         mirror: watched,
         provider: instance.provider,
-        instance: LINEAR_ISSUE_PROVIDER,
+        instance: LINEAR_PROVIDER,
         issue: ISSUE,
         signedSessionWebhook: delivery,
         tamperedSessionWebhook: (sessionId) => tamper(delivery(sessionId)),
@@ -662,13 +676,13 @@ describe("the Linear plugin in Paws", () => {
     const { tracker, sessions } = reconcilingTracker();
     const state = createMemoryLinearMirrorState();
     const linearMirror = createLinearSessionMirror({
-      instance: LINEAR_ISSUE_PROVIDER,
+      instance: LINEAR_PROVIDER,
       sessions,
       state,
       settings: async () => ({ mirror: true, detail: "standard" }),
       now,
     });
-    const linear = createLinearIssueProviderInstance({
+    const linear = linearInstance({
       tracker,
       webhookSecret: async () => SECRET,
       users: async (id) =>
@@ -725,7 +739,7 @@ describe("the Linear plugin in Paws", () => {
     const send = async (payload: Record<string, unknown>, deliveryId: string) => {
       const raw = signed(payload, deliveryId);
       const response = await intake.handleWebhook(
-        LINEAR_ISSUE_PROVIDER,
+        LINEAR_PROVIDER,
         new Request("https://paws.example/webhooks/linear", {
           method: "POST",
           headers: raw.headers,
@@ -747,7 +761,7 @@ describe("the Linear plugin in Paws", () => {
           linearIssueId: null,
           linearIdentifier: null,
           sessionKey: null,
-          issueProvider: LINEAR_ISSUE_PROVIDER,
+          issueProvider: LINEAR_PROVIDER,
           issueExternalId: ISSUE.externalId,
           issueKey: ISSUE.key,
         })

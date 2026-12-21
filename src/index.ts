@@ -257,11 +257,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import {
-  authorizeWorkspaceMemberByEmail,
-  createIssueIntake,
-  type IssueIntakeHandlers,
-} from "./issue-intake";
+import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "./issue-intake";
 import { createIssueSources } from "./issue-sources";
 import {
   ALERTS_EXPORT_EVERY_MS,
@@ -345,7 +341,6 @@ import {
   POLL_INTERVAL_FAILING_MS,
   type LinearRunning,
   createLinearPathRouter,
-  LINEAR_ISSUE_PROVIDER,
 } from "./linear";
 import {
   acceptGitHubDelivery,
@@ -626,8 +621,6 @@ export type StartOptions = {
   issueProviders?: readonly IssueProviderInstance[];
   /** Source plugins a workspace can connect from Workspace › Integrations. */
   issueSources?: readonly IssueSource[];
-  /** Starts work for an authorised start request. Without it, the start command starts it. */
-  issueStart?: IssueIntakeHandlers["start"];
   /**
    * Load the Linear plugin, as the `paws` command does. It loads whenever Linear is connected and
    * takes a workspace's Linear work only once that workspace is on the plugin path. Off in tests.
@@ -2382,29 +2375,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           authorize: authorizeWorkspaceMemberByEmail(store),
           sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
           handlers: {
-            start:
-              options?.issueStart ??
-              (async (request) => {
-                // A Linear start that the old path already took stays there.
-                if (
-                  isLinearSourceInstance(request.instance) &&
-                  (await store.transaction((q) =>
-                    claimLinearDeliverySteps(q, {
-                      dedupeKey: request.eventKey,
-                      sessionId: null,
-                      sessionStartKey: request.eventKey,
-                      workspaceId: request.owner.workspaceId,
-                      path: "plugin",
-                      now: Date.now(),
-                    }),
-                  )) !== "plugin"
-                )
-                  return {
-                    kind: "refused" as const,
-                    reason: "The built-in Linear path already took this start.",
-                  };
-                return startWorkFromIssue(store, request);
-              }),
+            start: async (request) => {
+              // A Linear start that the old path already took stays there.
+              if (
+                isLinearSourceInstance(request.instance) &&
+                (await store.transaction((q) =>
+                  claimLinearDeliverySteps(q, {
+                    dedupeKey: request.eventKey,
+                    sessionId: null,
+                    sessionStartKey: request.eventKey,
+                    workspaceId: request.owner.workspaceId,
+                    path: "plugin",
+                    now: Date.now(),
+                  }),
+                )) !== "plugin"
+              )
+                return {
+                  kind: "refused" as const,
+                  reason: "The built-in Linear path already took this start.",
+                };
+              return startWorkFromIssue(store, request);
+            },
           },
         })
       : null;
@@ -2422,23 +2413,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       : null;
   const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
-  // The Linear plugin path takes a workspace's deliveries once its Linear install is connected and
-  // served. A provider a test registers under the Linear name counts for every workspace.
-  const testLinearProvider = (options?.issueProviders ?? []).some(
-    (entry) => entry.instance === LINEAR_ISSUE_PROVIDER,
-  );
+  // The plugin path takes a workspace's deliveries once its Linear install is connected and served.
   const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
-    if (testLinearProvider) return LINEAR_ISSUE_PROVIDER;
     if (workspaceId === null || !linearSource || !issueSources) return null;
     const install = linearSource.install(workspaceId);
     if (install === null || !(await install.connection()).connected) return null;
     return install.instance;
   };
-  const linearPluginWired = issueIntake !== null && (testLinearProvider || linearSource !== null);
   const linearPath = linearWebhookDeps
     ? createLinearPathRouter({
         webhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
-        ...(linearPluginWired && issueIntake
+        ...(linearSource && issueIntake
           ? {
               plugin: async (request: Request, workspaceId: string | null) => {
                 const linearInstance = await linearInstanceFor(workspaceId);
