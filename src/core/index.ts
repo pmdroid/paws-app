@@ -1,4 +1,24 @@
 export type { IssueBrief, WorkBrief } from "./brief";
+export { LINEAR_PROVIDER, linearIssueRef, type IssueRef, type SessionIdentity } from "./identity";
+export {
+  closesIssue,
+  isWorkKeyPrefix,
+  PAWS_KEY_MAX,
+  PAWS_KEY_PREFIX,
+  pawsKey,
+  pawsKeyPrefixCandidates,
+  pullRequestTitleFor,
+  WORK_KEY_FORMAT,
+  workKeyPrefix,
+} from "./paws-key";
+export {
+  connectionChangeResetsAccess,
+  type ConnectionChange,
+  type ConnectionChangedEvent,
+  type IssueClosedEvent,
+  type IssueClosedOutcome,
+  type SourceIssue,
+} from "./source-events";
 export {
   TASK_MODES,
   isReadOnlyTaskMode,
@@ -14,11 +34,18 @@ export {
   type PlanProjectFiled,
   type SubIssueDraft,
 } from "./plan";
-export { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./sub-issue-format";
+export {
+  checkSubIssueSections,
+  parseSubIssue,
+  renderSubIssue,
+  type ParsedSubIssue,
+  type SubIssueSections,
+} from "./sub-issue-format";
 export {
   MAX_REMAINING_PARTS,
   parseRemainingParts,
   parseRemainingSubIssues,
+  remainingPartDrafts,
   withLeftForLater,
   type RemainingPart,
 } from "./remaining";
@@ -266,3 +293,16 @@ export {
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";
+export {
+  blockerLabelHold,
+  DEPLOY_LABEL,
+  hasWorkItemLabel,
+  MAX_WORK_ITEM_LABEL_LENGTH,
+  MAX_WORK_ITEM_LABELS,
+  MAX_WORK_ITEM_PROJECT_LENGTH,
+  RUNNER_RELEASE_LABEL,
+  workItemLabels,
+  workItemProject,
+  workItemScopeProblem,
+  type WorkItemProject,
+} from "./work-scope";

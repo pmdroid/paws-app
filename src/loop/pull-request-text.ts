@@ -15,7 +15,7 @@ import {
   updatePullRequestText,
   type GitHubBinding,
 } from "../github";
-import { withLeftForLater } from "../core";
+import { closesIssue, pullRequestTitleFor, withLeftForLater } from "../core";
 import { formatStoredPullRequestCloseout } from "../closeout";
 
 const CLOSED_STATES = new Set(["merged", "completed", "cancelled"]);
@@ -42,7 +42,7 @@ export async function applyPullRequestDraft(input: {
   });
   const state = item?.state;
   if (pull && item?.linkedPull) return "unchanged";
-  if (!pull || !input.repository || !input.github || !state || CLOSED_STATES.has(state))
+  if (!pull || !item || !input.repository || !input.github || !state || CLOSED_STATES.has(state))
     return "no_pull";
   const { tokenProvider, ...app } = input.github;
   const target = {
@@ -53,16 +53,18 @@ export async function applyPullRequestDraft(input: {
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.publishable ? { publishable: input.publishable } : {}),
   };
-  const title = input.draft.title;
+  const closes = closesIssue(item);
+  const title = pullRequestTitleFor(item, input.draft.title);
+  const text = { issue: input.issue, closes };
   try {
     if (await input.stopped()) return "stopped";
     let written = await store.run((q) => getPullRequestTextSteps(q, input.itemId));
-    if (written && sameText(written, input.issue, input.draft)) return "unchanged";
+    if (written && sameText(written, text, title, input.draft)) return "unchanged";
     const live = await readPullRequestText(target);
     if (await input.stopped()) return "stopped";
     if (!live.open) return "no_pull";
     if (!written) {
-      written = recoveredText(input.issue, live, [
+      written = recoveredText(text, live, [
         input.previous
           ? withLeftForLater(input.previous.body, input.previous.remaining ?? [])
           : undefined,
@@ -70,10 +72,10 @@ export async function applyPullRequestDraft(input: {
       ]);
       const recovered = written;
       await store.run((q) => savePullRequestTextSteps(q, input.itemId, recovered, input.now));
-      if (sameText(written, input.issue, input.draft)) return "unchanged";
+      if (sameText(written, text, title, input.draft)) return "unchanged";
     }
     const evidence = refreshCloseout(written.evidence);
-    const body = textBody(evidence, input.issue, input.draft);
+    const body = textBody(evidence, text, input.draft);
     await updatePullRequestText({ ...target, title, body });
     if (await input.stopped()) return "stopped";
     const saved = { title, body, evidence };
@@ -98,16 +100,24 @@ function refreshCloseout(evidence: string): string {
   return formatStoredPullRequestCloseout(summary, risk) + evidence.slice(prefix.length);
 }
 
-function textBody(evidence: string, issue: string, draft: PullRequestDraft): string {
+/** The issue key the body is written for, and whether the body closes that issue. */
+type BodyIssue = { issue: string; closes: boolean };
+
+function textBody(evidence: string, issue: BodyIssue, draft: PullRequestDraft): string {
   return publishedPullRequestBody({
-    issue,
+    ...issue,
     description: withLeftForLater(draft.body, draft.remaining ?? []),
     evidence,
   });
 }
 
-function sameText(written: PullRequestText, issue: string, draft: PullRequestDraft): boolean {
-  return draft.title === written.title && textBody(written.evidence, issue, draft) === written.body;
+function sameText(
+  written: PullRequestText,
+  issue: BodyIssue,
+  title: string,
+  draft: PullRequestDraft,
+): boolean {
+  return title === written.title && textBody(written.evidence, issue, draft) === written.body;
 }
 
 async function acceptedSummary(store: Db, itemId: string): Promise<string | undefined> {
@@ -115,18 +125,23 @@ async function acceptedSummary(store: Db, itemId: string): Promise<string | unde
 }
 
 function recoveredText(
-  issue: string,
+  issue: BodyIssue,
   live: { title: string; body: string },
   hints: readonly (string | undefined)[],
 ): PullRequestText {
-  const head = publishedPullRequestBody({ issue, evidence: "" }).trimEnd();
-  const rest = live.body.startsWith(`${head}\n\n`) ? live.body.slice(head.length + 2) : null;
+  const head = publishedPullRequestBody({ ...issue, evidence: "" }).trimEnd();
+  const rest =
+    head === ""
+      ? live.body
+      : live.body.startsWith(`${head}\n\n`)
+        ? live.body.slice(head.length + 2)
+        : null;
   const trimmed = rest?.trim();
   if (trimmed)
     for (const evidence of candidateEvidence(trimmed, hints)) {
       const description = trimmed.slice(0, trimmed.length - evidence.length).trim();
       const rebuilt = publishedPullRequestBody({
-        issue,
+        ...issue,
         ...(description ? { description } : {}),
         evidence,
       });

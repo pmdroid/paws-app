@@ -1,0 +1,808 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { FakeClock } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  SESSION_MIRROR_EVENT_KINDS,
+  applyWorkItemEvent,
+  beginImplementRun,
+  enqueueOutboxOnce,
+  getWorkItem,
+  insertQueuedItem,
+  publishSessionMetadataSteps,
+  sessionMirrorEventsSteps,
+  sessionMirrorInboundSteps,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
+import { createExecutionControls } from "../src/execution-controls";
+import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../src/issue-intake";
+import { attachOrchestrator } from "../src/loop";
+import {
+  createFakeIssueProvider,
+  fakeIssueProviderDefinition,
+  runSessionMirrorContract,
+  type FakeIssueProvider,
+  type IssueProviderContractCheck,
+  type IssueProviderInstance,
+  type IssueWebhookRequest,
+  type SessionMirrorEvent,
+  type SessionMirrorInboundEvent,
+} from "../src/plugins";
+import {
+  SESSION_TIMELINE_PATH,
+  getQuestion,
+  handleSessionTimeline,
+  type SessionTimeline,
+} from "../src/questions";
+import {
+  MAX_MIRROR_ACT_ATTEMPTS,
+  MAX_MIRROR_DELIVERY_ATTEMPTS,
+  createSessionMirror,
+  sessionPageActs,
+  type SessionMirrorActs,
+} from "../src/session-mirror";
+import { askPg, openQuestionPg } from "./questions";
+import { seed } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
+
+const START = 1_700_000_000_000;
+const ISSUE = { externalId: "iss-1", key: "FAKE-1" };
+
+let store: { db: Db; close(): Promise<void> };
+let db: Db;
+let clock: number;
+let provider: FakeIssueProvider;
+let stops: { stop(): Promise<void> }[];
+const now = () => clock;
+
+beforeEach(async () => {
+  store = await tempStore();
+  db = store.db;
+  clock = START;
+  stops = [];
+  provider = createFakeIssueProvider({ instance: "fake", now });
+  provider.addIssue({ externalId: ISSUE.externalId, key: ISSUE.key, title: "Sort widgets" });
+  provider.users.set("outside-pat", { id: "outside-pat", name: "Pat", email: "pat@example.com" });
+  provider.users.set("outside-guest", {
+    id: "outside-guest",
+    name: "Guest",
+    email: "guest@elsewhere.example",
+  });
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: START }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "user-2", linearUserId: "linear-2", name: "Pat", email: "pat@example.com" }),
+  );
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws",
+    userId: "user-2",
+    role: "member",
+    active: true,
+    teamIds: [],
+    now: START,
+  });
+});
+
+afterEach(async () => {
+  for (const entry of stops) await entry.stop();
+  await store.close();
+});
+
+function mirroring(entry: FakeIssueProvider): IssueProviderInstance {
+  return {
+    instance: entry.instance,
+    definition: fakeIssueProviderDefinition,
+    provider: entry,
+    sessionMirror: entry.sessionMirror,
+  };
+}
+
+/** Paws wired as a worker runs it: the mirror, the session page's acts and the provider's intake. */
+function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
+  const followUps: { itemId: string; body: string }[] = [];
+  const fake = new FakeClock(START + 1_000);
+  const orchestrator = attachOrchestrator({
+    store: db,
+    jobs: new JobLoop(db, fake),
+    outbox: new OutboxDispatcher(db, fake),
+    pawsRoot: "/tmp/paws-session-mirror",
+    tracker: null,
+    clock: fake,
+    remoteFollowUp: (itemId, body) => {
+      followUps.push({ itemId, body });
+      return true;
+    },
+  });
+  const controls = createExecutionControls({
+    db,
+    bus: orchestrator.bus,
+    getPort: () => orchestrator,
+    now,
+  });
+  const providers = [mirroring(provider)];
+  const mirror = createSessionMirror({
+    db,
+    providers,
+    now,
+    acts:
+      options.acts ??
+      sessionPageActs({
+        db,
+        send: () => (input) => orchestrator.sendFromPaws(input),
+        submit: () => (input) => orchestrator.answerFromPaws(input),
+        stop: () => controls.stopAs,
+        now,
+      }),
+    ...(options.works === undefined ? {} : { works: options.works }),
+  });
+  const intake = createIssueIntake({
+    db,
+    providers,
+    handlers: {
+      start: async () => ({ kind: "started" }),
+      changed: async () => {},
+      closed: async () => {},
+    },
+    authorize: authorizeWorkspaceMemberByEmail(db),
+    sessionEvents: (instance, events) => mirror.receive(instance, events),
+    now,
+  });
+  stops.push(mirror, intake);
+  return { mirror, intake, followUps };
+}
+
+/** Running work the fake source asked for: its outside issue and its Paws session, nothing else. */
+async function sourcedItem(id: string, issue = ISSUE) {
+  await insertQueuedItem(db, { id, title: "Sort widgets" });
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        linearIssueId: null,
+        linearIdentifier: null,
+        sessionKey: null,
+        issueProvider: fakeIssueProviderDefinition.name,
+        issueExternalId: issue.externalId,
+        issueKey: issue.key,
+      })
+      .where(eq(q.t.workItem.id, id)),
+  );
+  await beginImplementRun(db, id, clock);
+  return (await getWorkItem(db, id))!;
+}
+
+/** What the agent says, as the loop records it for work with no Linear session. */
+const says = (itemId: string, kind: "thought" | "action" | "response" | "error", body: string) =>
+  enqueueOutboxOnce(db, {
+    target: "linear",
+    op: "activity",
+    orderingKey: itemId,
+    idempotencyKey: `${kind}:${itemId}:${body}`,
+    payload: { kind, body, itemId },
+    now: clock,
+  });
+
+const publishes = (itemId: string, field: "plan" | "summary", value: unknown) =>
+  db.transaction((q) =>
+    publishSessionMetadataSteps(q, {
+      sessionId: itemId,
+      generation: 0,
+      op: `linear.session.${field}`,
+      field,
+      value,
+      payload: { [field]: value },
+      final: false,
+      idempotencyKey: `${field}:${itemId}:${JSON.stringify(value)}`,
+      intervalMs: 0,
+      at: clock,
+    }),
+  );
+
+const stored = (sessionId: string) => db.run((q) => sessionMirrorEventsSteps(q, sessionId));
+const inbound = (eventId: string) => db.run((q) => sessionMirrorInboundSteps(q, `fake:${eventId}`));
+const shown = (sessionId: string): SessionMirrorEvent[] =>
+  provider.sessionMirror.shown.get(provider.sessionMirror.sessions.get(sessionId) ?? "") ?? [];
+
+const timeline = async (itemId: string) =>
+  (await (await handleSessionTimeline(
+    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${itemId}`),
+    { store: db, principal: { workspaceId: "ws", userId: "user-2" }, sessionIds: [] },
+  ))!.json()) as SessionTimeline;
+
+function expectAllOk(checks: readonly IssueProviderContractCheck[]) {
+  expect(
+    checks.filter((check) => !check.ok).map((check) => `${check.name}: ${check.detail}`),
+  ).toEqual([]);
+  expect(checks.length).toBeGreaterThan(0);
+}
+
+function tamper(request: IssueWebhookRequest): IssueWebhookRequest {
+  const body = new TextDecoder().decode(request.body).replace("}", ',"tampered":true}');
+  return { ...request, body: new TextEncoder().encode(body) };
+}
+
+describe("the session mirror contract", () => {
+  test("the synthetic provider's mirror passes", async () => {
+    const delivery = (sessionId: string) =>
+      provider.deliver([], {
+        deliveryId: `delivery-${sessionId}`,
+        sessionEvents: [
+          {
+            instance: "fake",
+            eventId: `said-${sessionId}`,
+            sessionId,
+            kind: "message",
+            body: "Use the blue palette.",
+            actor: { id: "outside-pat" },
+            occurredAtMs: START,
+          },
+        ],
+      }).raw;
+    expectAllOk(
+      await runSessionMirrorContract({
+        mirror: provider.sessionMirror,
+        provider,
+        instance: "fake",
+        issue: ISSUE,
+        signedSessionWebhook: delivery,
+        tamperedSessionWebhook: (sessionId) => tamper(delivery(sessionId)),
+        shownEventIds: async (sessionId) => shown(sessionId).map((event) => event.eventId),
+      }),
+    );
+  });
+
+  test("the fake source plugin mirrors a whole session and sends a message, an answer and a stop back", async () => {
+    const { mirror, intake, followUps } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-1");
+    const send = async (events: SessionMirrorInboundEvent[]) => {
+      const response = await intake.handleWebhook(
+        "fake",
+        provider.deliver([], { sessionEvents: events }).request,
+      );
+      expect(response.status).toBe(200);
+      await mirror.apply();
+    };
+
+    await says(item.id, "thought", "Reading the issue.");
+    await publishes(item.id, "plan", [
+      { content: "Implement", status: "inProgress" },
+      { content: "Verify", status: "pending" },
+    ]);
+    await says(item.id, "action", "Ran the tests.");
+    await mirror.deliver();
+    expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
+      "session_started",
+      "thought",
+      "plan",
+      "action",
+    ]);
+
+    // A person writes in the outside session: the running agent gets it, as from the session page.
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    await send([said]);
+    expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
+    expect((await inbound(said.eventId))?.outcome).toBe("applied");
+    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+      "Pat sent a message: Use the blue palette.",
+    );
+
+    // The agent asks, and the person answers in the outside session.
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const { question } = await askPg(
+      db,
+      { itemId: item.id, runId: null, sessionId: item.sessionId },
+      "agent",
+      "Should grey count as a colour?",
+      { options: ["Yes", "No"], now: clock },
+    );
+    await mirror.deliver();
+    const opened = shown(item.sessionId).find((event) => event.kind === "question_opened");
+    expect(opened).toMatchObject({
+      questionId: question.id,
+      body: "Should grey count as a colour?",
+      options: [
+        { value: "Yes", label: "Yes" },
+        { value: "No", label: "No" },
+      ],
+      answerable: true,
+    });
+    const answered = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "answer",
+      questionId: question.id,
+      body: "Yes",
+    });
+    await send([answered]);
+    expect(await getQuestion(db, question.id)).toMatchObject({
+      status: "answered",
+      answer: "Yes",
+      answeredBy: "linear-2",
+    });
+
+    await says(item.id, "error", "The first push was refused.");
+    await says(item.id, "response", "The change is ready.");
+    await publishes(item.id, "summary", "Made the widget blue.");
+
+    // The person stops the work from the outside session.
+    const stop = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "stop",
+    });
+    await send([stop]);
+    expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
+    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+      "Pat stopped the work.",
+    );
+
+    await mirror.deliver();
+    const events = shown(item.sessionId);
+    const kinds = events.map((event) => event.kind);
+    expect(SESSION_MIRROR_EVENT_KINDS).toHaveLength(11);
+    for (const kind of SESSION_MIRROR_EVENT_KINDS) expect(kinds).toContain(kind);
+    expect(kinds[0]).toBe("session_started");
+    expect(kinds.at(-1)).toBe("session_ended");
+    expect(events.at(-1)).toMatchObject({ kind: "session_ended", outcome: "cancelled" });
+    expect(kinds.indexOf("question_opened")).toBeLessThan(kinds.indexOf("question_answered"));
+    // Every event names the Paws session, the work item and the outside issue, with its own id.
+    for (const event of events)
+      expect(event).toMatchObject({ sessionId: item.sessionId, itemId: item.id, issue: ISSUE });
+    expect(new Set(events.map((event) => event.eventId)).size).toBe(events.length);
+    expect(events.map((event) => event.sequence)).toEqual(
+      events.map((event) => event.sequence).toSorted((a, b) => a - b),
+    );
+    // The plugin keeps the mapping to its own session; Paws stored every event as delivered.
+    expect([...provider.sessionMirror.sessions]).toEqual([[item.sessionId, "outside-session-1"]]);
+    expect((await stored(item.sessionId)).map((record) => record.outcome)).toEqual(
+      events.map(() => "delivered"),
+    );
+  });
+
+  test("how much the mirror shows is the plugin's own setting", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    provider.sessionMirror.detail = "milestones";
+    const item = await sourcedItem("sourced-quiet");
+    await says(item.id, "thought", "Reading the issue.");
+    await says(item.id, "response", "The change is ready.");
+    await mirror.deliver();
+    expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
+      "session_started",
+      "response",
+    ]);
+    expect(provider.sessionMirror.deliveries.map((event) => event.kind)).toEqual([
+      "session_started",
+      "thought",
+      "response",
+    ]);
+  });
+});
+
+describe("a failing mirror", () => {
+  test("a mirror that fails every call does not delay or fail the work item", async () => {
+    const { mirror, intake } = paws();
+    await mirror.sync();
+    provider.sessionMirror.failing = true;
+    const item = await sourcedItem("sourced-2");
+    await says(item.id, "thought", "Reading the issue.");
+    await mirror.deliver();
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const { question } = await askPg(
+      db,
+      { itemId: item.id, runId: null, sessionId: item.sessionId },
+      "agent",
+      "Should grey count as a colour?",
+      { options: ["Yes", "No"], now: clock },
+    );
+    await mirror.deliver();
+
+    // The session page still works: the answer and the stop came in through the source.
+    const answer = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "answer",
+      questionId: question.id,
+      body: "No",
+    });
+    const stop = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "stop",
+    });
+    await intake.handleWebhook(
+      "fake",
+      provider.deliver([], { sessionEvents: [answer, stop] }).request,
+    );
+    await mirror.apply();
+    expect((await getQuestion(db, question.id))?.status).toBe("answered");
+    expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
+
+    // Paws stays the record: nothing reached the mirror, and nothing is missing in Paws.
+    expect(shown(item.sessionId)).toEqual([]);
+    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+      "Reading the issue.",
+    );
+    const waiting = await stored(item.sessionId);
+    expect(waiting.map((record) => record.kind)).toContain("session_ended");
+    expect(waiting.every((record) => record.outcome === null)).toBe(true);
+    expect(waiting[0]).toMatchObject({ kind: "session_started", attempts: 1 });
+    expect(waiting[0]?.lastError).toContain("failing");
+
+    // Each event is tried a bounded number of times and then passed over, so the queue empties.
+    for (let round = 0; round < waiting.length * MAX_MIRROR_DELIVERY_ATTEMPTS; round++) {
+      clock += 60 * 60_000;
+      await mirror.deliver();
+    }
+    const given = await stored(item.sessionId);
+    expect(given.map((record) => record.outcome)).toEqual(given.map(() => "failed"));
+    expect(given.map((record) => record.attempts)).toEqual(
+      given.map(() => MAX_MIRROR_DELIVERY_ATTEMPTS),
+    );
+    expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
+  });
+
+  test("the work does not wait while a call to the mirror hangs", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    let release = () => {};
+    let entered = () => {};
+    const calling = new Promise<void>((resolve) => (entered = resolve));
+    const real = provider.sessionMirror.deliver.bind(provider.sessionMirror);
+    let hung = false;
+    provider.sessionMirror.deliver = async (event, options) => {
+      if (!hung) {
+        hung = true;
+        entered();
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      await real(event, options);
+    };
+    const item = await sourcedItem("sourced-3");
+    const delivering = mirror.deliver();
+    await calling;
+    await says(item.id, "thought", "Reading the issue.");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    expect((await getWorkItem(db, item.id))!.state).toBe("awaiting_input");
+    expect(shown(item.sessionId)).toEqual([]);
+    release();
+    await delivering;
+    await mirror.deliver();
+    expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
+      "session_started",
+      "thought",
+      "waiting_on_person",
+    ]);
+  });
+
+  test("a failed delivery is retried later, in order, and shows once", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-4");
+    await says(item.id, "thought", "Reading the issue.");
+    provider.sessionMirror.failures.push(new Error("outside system is down"));
+    await mirror.deliver();
+    // The session's later events wait behind the one that failed.
+    expect(shown(item.sessionId)).toEqual([]);
+    expect((await stored(item.sessionId))[0]).toMatchObject({
+      attempts: 1,
+      outcome: null,
+      lastError: "outside system is down",
+    });
+    await mirror.deliver();
+    expect(provider.sessionMirror.deliveries).toHaveLength(1);
+    clock += 60_000;
+    await mirror.deliver();
+    expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
+      "session_started",
+      "thought",
+    ]);
+    expect(provider.sessionMirror.deliveries.map((event) => event.kind)).toEqual([
+      "session_started",
+      "session_started",
+      "thought",
+    ]);
+  });
+
+  test("with no mirror installed the work runs and nothing is stored for a mirror", async () => {
+    const item = await sourcedItem("sourced-5");
+    await says(item.id, "thought", "Reading the issue.");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    expect((await getWorkItem(db, item.id))!.state).toBe("awaiting_input");
+    expect(await stored(item.sessionId)).toEqual([]);
+  });
+
+  test("an event stored for a plugin that is no longer installed is passed over", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-6");
+    const later = createSessionMirror({
+      db,
+      providers: [
+        {
+          instance: "other",
+          definition: { ...fakeIssueProviderDefinition, name: "other-issues" },
+          provider,
+          sessionMirror: provider.sessionMirror,
+        },
+      ],
+      acts: sessionPageActs({ db, send: () => null, submit: () => null, stop: () => null }),
+      now,
+    });
+    stops.push(later);
+    await later.deliver();
+    expect((await stored(item.sessionId)).map((record) => record.outcome)).toEqual([null]);
+    expect(provider.sessionMirror.deliveries).toEqual([]);
+  });
+});
+
+describe("only work from a mirroring source is mirrored", () => {
+  test("work with no source and work from Linear store no session events", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    await insertQueuedItem(db, { id: "linear-1", sessionKey: "ses_1", title: "Policy" });
+    await beginImplementRun(db, "linear-1", clock);
+    await insertQueuedItem(db, { id: "native-1", title: "Sort widgets" });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: null, linearIdentifier: null, sessionKey: null })
+        .where(eq(q.t.workItem.id, "native-1")),
+    );
+    await beginImplementRun(db, "native-1", clock);
+    await says("native-1", "thought", "Reading the issue.");
+    for (const id of ["linear-1", "native-1"])
+      expect(await stored((await getWorkItem(db, id))!.sessionId)).toEqual([]);
+    await mirror.deliver();
+    expect(provider.sessionMirror.deliveries).toEqual([]);
+  });
+});
+
+describe("what a mirror sends back", () => {
+  test("a redelivered event is applied once", async () => {
+    const { mirror, intake, followUps } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-7");
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    for (const deliveryId of ["d-1", "d-2"]) {
+      const response = await intake.handleWebhook(
+        "fake",
+        provider.deliver([], { deliveryId, sessionEvents: [said] }).request,
+      );
+      expect(response.status).toBe(200);
+      await mirror.apply();
+    }
+    // The catch-up poll reads the same event again.
+    await intake.pollOnce("fake");
+    await mirror.apply();
+    expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
+  });
+
+  test("the catch-up poll brings in an event a lost delivery carried", async () => {
+    const { mirror, intake, followUps } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-8");
+    provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Any news?",
+    });
+    await intake.pollOnce("fake");
+    await mirror.apply();
+    expect(followUps).toEqual([{ itemId: item.id, body: "Any news?" }]);
+  });
+
+  test("a tampered delivery is refused and nothing is stored", async () => {
+    const { mirror, intake, followUps } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-9");
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    const signed = provider.deliver([], { sessionEvents: [said] }).request;
+    const body = (await signed.text()).replace("blue", "red");
+    const response = await intake.handleWebhook(
+      "fake",
+      new Request(signed.url, { method: "POST", headers: signed.headers, body }),
+    );
+    expect(response.status).toBe(401);
+    await mirror.apply();
+    expect(await inbound(said.eventId)).toBeNull();
+    expect(followUps).toEqual([]);
+  });
+
+  test("an act is refused for a stranger, a non-member, another source's session and idle work", async () => {
+    const { mirror, intake, followUps } = paws();
+    await mirror.sync();
+    const item = await sourcedItem("sourced-10");
+    await insertQueuedItem(db, { id: "linear-2", sessionKey: "ses_2", title: "Policy" });
+    await beginImplementRun(db, "linear-2", clock);
+    const other = (await getWorkItem(db, "linear-2"))!;
+    const act = (sessionId: string, actorId: string, kind: "message" | "stop" = "message") =>
+      provider.recordSessionEvent(
+        kind === "stop"
+          ? { sessionId, actorId, kind }
+          : { sessionId, actorId, kind, body: "Use the blue palette." },
+      );
+    const stranger = act(item.sessionId, "outside-nobody", "stop");
+    const guest = act(item.sessionId, "outside-guest", "stop");
+    const foreign = act(other.sessionId, "outside-pat", "stop");
+    const unknown = act("no-such-session", "outside-pat");
+    const long = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "x".repeat(10_001),
+    });
+    await intake.handleWebhook(
+      "fake",
+      provider.deliver([], { sessionEvents: [stranger, guest, foreign, unknown, long] }).request,
+    );
+    await mirror.apply();
+    for (const event of [stranger, guest, foreign, unknown, long])
+      expect((await inbound(event.eventId))?.outcome).toBe("refused");
+    expect((await inbound(stranger.eventId))?.lastError).toContain("doesn't know the actor");
+    expect((await inbound(guest.eventId))?.lastError).toContain("invited workspace member");
+    expect((await inbound(foreign.eventId))?.lastError).toContain("isn't one of this source's");
+    expect((await getWorkItem(db, item.id))!.state).toBe("running");
+    expect((await getWorkItem(db, other.id))!.state).toBe("running");
+
+    // A message to work whose agent isn't running is refused, as on the session page.
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const idle = act(item.sessionId, "outside-pat");
+    // An answer has to name a question of the same session.
+    const question = await openQuestionPg(db, {
+      itemId: other.id,
+      sessionId: other.sessionId,
+      body: "Which way?",
+      options: ["Left", "Right"],
+      now: clock,
+    });
+    const crossed = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "answer",
+      questionId: question.id,
+      body: "Left",
+    });
+    await intake.handleWebhook(
+      "fake",
+      provider.deliver([], { sessionEvents: [idle, crossed] }).request,
+    );
+    await mirror.apply();
+    expect((await inbound(idle.eventId))?.lastError).toContain("isn't running");
+    expect((await inbound(crossed.eventId))?.lastError).toContain("isn't part of this session");
+    expect((await getQuestion(db, question.id))?.status).not.toBe("answered");
+    expect(followUps).toEqual([]);
+  });
+
+  test("an event from an instance that mirrors nothing, or a malformed one, is dropped", async () => {
+    const { mirror } = paws();
+    await mirror.sync();
+    const event: SessionMirrorInboundEvent = {
+      instance: "fake",
+      eventId: "evt-a",
+      sessionId: "session-a",
+      kind: "message",
+      body: "Hello",
+      actor: { id: "outside-pat" },
+      occurredAtMs: START,
+    };
+    expect(await mirror.receive("elsewhere", [{ ...event, instance: "elsewhere" }])).toBe(0);
+    expect(
+      await mirror.receive("fake", [
+        { ...event, eventId: "evt-b", instance: "elsewhere" },
+        { ...event, eventId: "evt-c", body: "   " },
+        { ...event, eventId: "" },
+      ]),
+    ).toBe(0);
+    expect(await mirror.receive("fake", [event])).toBe(1);
+    expect(await mirror.receive("fake", [event])).toBe(0);
+  });
+
+  test("a web process stores the event and a worker applies it", async () => {
+    const web = paws({ works: false });
+    await web.mirror.sync();
+    const item = await sourcedItem("sourced-11");
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    await web.intake.handleWebhook("fake", provider.deliver([], { sessionEvents: [said] }).request);
+    expect(await inbound(said.eventId)).toMatchObject({ outcome: null, attempts: 0 });
+    const worker = paws();
+    await worker.mirror.apply();
+    expect((await inbound(said.eventId))?.outcome).toBe("applied");
+    expect(worker.followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
+    expect(web.followUps).toEqual([]);
+  });
+
+  test("an act that keeps failing is retried a bounded number of times and never applied twice", async () => {
+    let calls = 0;
+    const refusing: SessionMirrorActs = {
+      message: async () => {
+        calls++;
+        throw new Error("Paws isn't ready");
+      },
+      answer: async () => ({ outcome: "applied" }),
+      stop: async () => ({ outcome: "applied" }),
+    };
+    const { mirror } = paws({ acts: refusing });
+    await mirror.sync();
+    const item = await sourcedItem("sourced-12");
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    await mirror.receive("fake", [said]);
+    await mirror.apply();
+    expect(await inbound(said.eventId)).toMatchObject({ outcome: null, attempts: 1 });
+    for (let round = 0; round < MAX_MIRROR_ACT_ATTEMPTS; round++) {
+      clock += 60 * 60_000;
+      await mirror.apply();
+    }
+    expect(await inbound(said.eventId)).toMatchObject({
+      outcome: "failed",
+      attempts: MAX_MIRROR_ACT_ATTEMPTS,
+    });
+    expect(calls).toBe(MAX_MIRROR_ACT_ATTEMPTS);
+  });
+});
+
+describe("core names no Linear session in the mirror", () => {
+  const root = join(import.meta.dir, "..", "src");
+  const files = [
+    ...readdirSync(join(root, "session-mirror")).map((name) => join("session-mirror", name)),
+    join("db", "session-mirror.ts"),
+    join("db", "schema-pg", "session-mirror.ts"),
+    join("plugins", "session-mirror-contract.ts"),
+  ];
+
+  test("the mirror's code never mentions Linear and imports nothing from it", () => {
+    expect(files.length).toBeGreaterThan(4);
+    for (const file of files) {
+      const source = readFileSync(join(root, file), "utf8");
+      expect({ file, linear: /linear/i.test(source) }).toEqual({ file, linear: false });
+    }
+  });
+
+  test("the mirror part of the plugin interface carries only the Paws session id", () => {
+    const api = readFileSync(join(root, "plugins", "api.ts"), "utf8");
+    const start = api.indexOf("export type SessionMirrorPlanStep");
+    const end = api.indexOf("export interface SessionMirror ");
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const mirror = api.slice(start, api.indexOf("}", end) + 1);
+    expect(/linear/i.test(mirror)).toBe(false);
+    expect(mirror).toContain("sessionId");
+  });
+});

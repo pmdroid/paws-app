@@ -18,6 +18,16 @@ export function readIssueViewMode(): IssueViewMode {
   }
 }
 
+export function writeIssueViewMode(mode: IssueViewMode): boolean {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, mode);
+    return true;
+  } catch (error) {
+    journalCaught(error, "issue-view-preference.write", null);
+    return false;
+  }
+}
+
 export function renderIssueViewPreference(): string {
   const mode = readIssueViewMode();
   return `<section aria-labelledby="issue-display-heading"><h2 id="issue-display-heading" class="ds-settings-section">Display</h2><div class="ds-setting"><div><label for="issue-view-mode">Issue detail view</label><p id="issue-view-mode-hint" class="ds-hint">Simple shows progress and next steps. Detailed adds stage timings and check output. Saved in this browser only.</p></div><div class="ds-controls"><select id="issue-view-mode" aria-describedby="issue-view-mode-hint"><option value="simple"${mode === "simple" ? " selected" : ""}>Simple</option><option value="detailed"${mode === "detailed" ? " selected" : ""}>Detailed</option></select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p></div></div></section>`;

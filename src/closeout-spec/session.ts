@@ -1152,24 +1152,35 @@ function ruleBroke(result: SessionRuleResult): boolean {
   return !result.timedOut && result.exitCode !== null && result.exitCode !== 0;
 }
 
-const MATCHED_PATHS_KEPT = 20;
+const MATCHED_PATHS_KEPT = [20, 5, 0];
+const FAILED_TESTS_KEPT = 20;
+const REPORT_BYTES = 60_000;
+
+type ReportEntry = {
+  matched_paths?: string[];
+  matched_paths_omitted?: number;
+  result?: SessionCommandResult | SessionRuleResult;
+};
 
 function boundedReport(listing: Record<string, unknown>): string {
   let text = JSON.stringify(listing);
-  if (Buffer.byteLength(text) <= 60_000) return text;
+  if (Buffer.byteLength(text) <= REPORT_BYTES) return text;
   const report = JSON.parse(text) as Record<string, unknown>;
   const entries = [
-    ...((report.required ?? []) as { result?: SessionCommandResult }[]),
-    ...((report.rules ?? []) as { result?: SessionRuleResult }[]),
+    ...((report.required ?? []) as ReportEntry[]),
+    ...((report.rules ?? []) as ReportEntry[]),
   ];
-  for (const entry of entries as { matched_paths?: string[]; matched_paths_omitted?: number }[]) {
-    const paths = entry.matched_paths;
-    if (!paths || paths.length <= MATCHED_PATHS_KEPT) continue;
-    entry.matched_paths_omitted = paths.length - MATCHED_PATHS_KEPT;
-    entry.matched_paths = paths.slice(0, MATCHED_PATHS_KEPT);
-  }
-  text = JSON.stringify(report);
-  while (Buffer.byteLength(text) > 60_000) {
+  const fits = () => Buffer.byteLength((text = JSON.stringify(report))) <= REPORT_BYTES;
+  const keepPaths = (kept: number) => {
+    for (const entry of entries) {
+      const paths = entry.matched_paths;
+      if (!paths || paths.length <= kept) continue;
+      entry.matched_paths_omitted = (entry.matched_paths_omitted ?? 0) + paths.length - kept;
+      entry.matched_paths = paths.slice(0, kept);
+    }
+  };
+  keepPaths(MATCHED_PATHS_KEPT[0]!);
+  while (!fits()) {
     const streams = entries.flatMap(({ result }) =>
       result ? (["stdout", "stderr"] as const).map((key) => ({ result, key })) : [],
     );
@@ -1180,14 +1191,47 @@ function boundedReport(listing: Record<string, unknown>): string {
       Math.ceil(largest.result[largest.key].length / 2),
     );
     largest.result.truncated = true;
-    text = JSON.stringify(report);
   }
-  if (Buffer.byteLength(text) > 60_000) {
-    for (const { result } of (report.required ?? []) as { result?: SessionCommandResult }[])
-      delete result?.testSelection?.targets;
-    text = JSON.stringify(report);
+  const cuts = [
+    () => {
+      for (const { result } of (report.required ?? []) as { result?: SessionCommandResult }[])
+        delete result?.testSelection?.targets;
+    },
+    ...MATCHED_PATHS_KEPT.slice(1).map((kept) => () => keepPaths(kept)),
+    () => {
+      for (const { result } of (report.required ?? []) as { result?: SessionCommandResult }[])
+        if (result?.failedTests)
+          result.failedTests = result.failedTests.slice(0, FAILED_TESTS_KEPT);
+    },
+  ];
+  for (const cut of cuts) {
+    if (fits()) return text;
+    cut();
   }
-  return text;
+  if (fits()) return text;
+  throw new Error(
+    `Closeout report too large (${Buffer.byteLength(text)} bytes; largest: ${largestFields(report).join(", ")})`,
+  );
+}
+
+function largestFields(report: Record<string, unknown>): string[] {
+  const sizes = new Map<string, number>();
+  const visit = (value: unknown, path: string) => {
+    if (Array.isArray(value) && value.some((item) => item && typeof item === "object")) {
+      for (const item of value) visit(item, path);
+      return;
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [key, child] of Object.entries(value)) visit(child, path ? `${path}.${key}` : key);
+      return;
+    }
+    sizes.set(path, (sizes.get(path) ?? 0) + Buffer.byteLength(JSON.stringify(value) ?? ""));
+  };
+  visit(report, "");
+  return [...sizes]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([path]) => path);
 }
 
 function statusOf(state: ItemMemory | undefined, max: number | null): string {
@@ -1957,7 +2001,13 @@ function fileMark(workspace: string, path: string): Buffer | string {
     if (!info.isFile()) return "other";
     return readFileSync(absolute);
   } catch (caughtError2) {
-    journalCaught(caughtError2, "session.fileMark.lstatSync", null, "optional file may be absent");
+    if ((caughtError2 as NodeJS.ErrnoException).code !== "ENOENT")
+      journalCaught(
+        caughtError2,
+        "session.fileMark.lstatSync",
+        null,
+        "optional file may be absent",
+      );
     return "missing";
   }
 }

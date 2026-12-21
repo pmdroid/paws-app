@@ -73,7 +73,11 @@ function people(names: readonly string[]): string {
 export type GitHubIntegration = {
   check(item: WorkItemRecord, signal: AbortSignal): Promise<boolean>;
   /** False, or a `GitHubDenial` with its reason, cancels the item. */
-  authorize?(item: WorkItemRecord, signal: AbortSignal): Promise<boolean | GitHubDenial>;
+  authorize?(
+    item: WorkItemRecord,
+    signal: AbortSignal,
+    options: { fresh: boolean },
+  ): Promise<boolean | GitHubDenial>;
   administrators(q: Q, item: WorkItemRecord): Steps<readonly string[]>;
   recoveryUrl: string;
   identity(q: Q, item: WorkItemRecord): Steps<string>;
@@ -186,7 +190,7 @@ export class GitHubInstallationCheck {
     const result =
       !options.fresh && this.reusable(item, authority, generation)
         ? "ready"
-        : await this.reachable(item, signal);
+        : await this.reachable(item, signal, options.fresh === true);
     if (this.closed || signal.aborted || isUnreachable(result)) return false;
     const held = { version, checkpoint, runId, generation, authority };
     const current = await this.store.run((q) => this.unchangedSteps(q, item.id, held));
@@ -386,9 +390,10 @@ export class GitHubInstallationCheck {
   private async reachable(
     item: WorkItemRecord,
     signal: AbortSignal,
+    fresh: boolean,
   ): Promise<"ready" | "installation" | "unavailable" | Denied | Unreachable> {
     for (;;) {
-      const result = await this.probe(item, signal);
+      const result = await this.probe(item, signal, undefined, undefined, fresh);
       if (!isUnreachable(result) || this.closed || signal.aborted) {
         this.outages.delete(item.id);
         return result;
@@ -430,9 +435,10 @@ export class GitHubInstallationCheck {
     signal: AbortSignal,
     retryMs: readonly number[] = this.integration.unavailableRetryMs ?? [],
     limits = RATE_LIMIT_RETRIES,
+    fresh = false,
   ): Promise<"ready" | "installation" | "unavailable" | Denied | Unreachable> {
     try {
-      const result = await this.check(item, signal);
+      const result = await this.check(item, signal, fresh);
       if (result === "ready") {
         const { generation, authority } = await this.store.run((q) => this.stampSteps(q, item));
         this.lastReady.set(item.id, {
@@ -463,18 +469,20 @@ export class GitHubInstallationCheck {
         this.lastReady.delete(item.id);
         if (limits > 0 && !this.closed && !signal.aborted) {
           await sleep(limited, signal);
-          if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs, limits - 1);
+          if (!this.closed && !signal.aborted)
+            return this.probe(item, signal, retryMs, limits - 1, fresh);
         }
         return { unreachable: message };
       }
       const [delay, ...rest] = retryMs;
       if (delay !== undefined && !this.closed && !signal.aborted) {
         await sleep(delay, signal);
-        if (!this.closed && !signal.aborted) return this.probe(item, signal, rest, limits);
+        if (!this.closed && !signal.aborted) return this.probe(item, signal, rest, limits, fresh);
       }
       const last = this.lastReady.get(item.id);
       if (!TRANSIENT_CHECK_ERROR.test(message) && !isTransient(error)) return "unavailable";
-      return last !== undefined &&
+      return !fresh &&
+        last !== undefined &&
         last.authority === (await this.store.run((q) => this.integration.identity(q, item))) &&
         this.now() - last.at <= RECENT_READY_MS
         ? "ready"
@@ -498,10 +506,11 @@ export class GitHubInstallationCheck {
   private async check(
     item: WorkItemRecord,
     signal: AbortSignal,
+    fresh: boolean,
   ): Promise<"ready" | "installation" | Denied> {
     const ready = await this.integration.check(item, signal);
     const authorized = this.integration.authorize
-      ? denial(await this.integration.authorize(item, signal))
+      ? denial(await this.integration.authorize(item, signal, { fresh }))
       : true;
     if (authorized !== true) return authorized;
     return ready ? "ready" : "installation";

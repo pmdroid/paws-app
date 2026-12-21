@@ -66,6 +66,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
   api("POST", "/api/settings/linear-client", "canonical", "src/settings"),
+  api("GET PUT", "/api/settings/linear-path", "canonical", "src/linear", {
+    sample: "/api/settings/linear-path",
+  }),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),
@@ -124,5 +127,21 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ),
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
+  }),
+  api("GET", "/api/settings/issue-sources", "canonical", "src/issue-sources", {
+    sample: "/api/settings/issue-sources",
+    member: 403,
+  }),
+  api("PUT", "/api/settings/issue-sources/:source/settings", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("POST", "/api/settings/issue-sources/:source/connect", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("POST", "/api/settings/issue-sources/:source/disconnect", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("GET", "/api/settings/issue-sources/:source/callback", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
   }),
 ];

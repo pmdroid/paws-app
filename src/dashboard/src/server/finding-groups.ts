@@ -21,6 +21,7 @@ import {
   type ReviewFindingItem,
   type ReviewFindingRecord,
   type Steps,
+  itemVisibleWith,
 } from "../../../db";
 import { journalCaught } from "../journal";
 import { findingView, type FindingsOptions } from "./findings";
@@ -72,8 +73,8 @@ function members(
     sessions !== undefined &&
     group.memberIds.some(
       (id) =>
-        !(items.get(id) ?? []).some(
-          (i) => i.sessionKey !== null && sessions.includes(i.sessionKey),
+        !(items.get(id) ?? []).some((i) =>
+          itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, sessions),
         ),
     )
   )
@@ -130,7 +131,7 @@ export async function handleFindingGroupsRequest(
                 (items.get(f.id) ?? []).filter(
                   (i) =>
                     options.sessionIds === undefined ||
-                    (i.sessionKey !== null && options.sessionIds.includes(i.sessionKey)),
+                    itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, options.sessionIds),
                 ),
               ),
             ),

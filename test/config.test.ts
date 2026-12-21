@@ -121,7 +121,7 @@ describe("config", () => {
       LINEAR_TEAM: "OPS",
       LINEAR_TEAM_ID: "team_ops",
       LINEAR_APP_USER_ID: "viewer_2",
-      LINEAR_WEBHOOKS: "1",
+      PAWS_WEBHOOKS: "1",
       PAWS_GITHUB_REPOS: "acme/env",
       PAWS_PUBLIC_URL: "https://env.example",
       LINEAR_ACCESS_TOKEN: "lin_oauth_from_env",
@@ -136,6 +136,25 @@ describe("config", () => {
       publicUrl: "https://env.example",
       linearAccessToken: "lin_oauth_from_env",
     });
+  });
+
+  test("PAWS_WEBHOOKS turns the inbound webhook routes on and off", () => {
+    const home = tempHome();
+    ensureLayout(pawsPaths(home));
+    for (const value of ["1", "true"])
+      expect(loadRuntime({ PAWS_HOME: home, PAWS_WEBHOOKS: value }).webhooks).toBe(true);
+    for (const value of ["0", "false", ""])
+      expect(loadRuntime({ PAWS_HOME: home, PAWS_WEBHOOKS: value }).webhooks).toBe(false);
+    expect(loadRuntime({ PAWS_HOME: home }).webhooks).toBe(false);
+  });
+
+  test("LINEAR_WEBHOOKS no longer turns webhooks on", () => {
+    const home = tempHome();
+    ensureLayout(pawsPaths(home));
+    expect(loadRuntime({ PAWS_HOME: home, LINEAR_WEBHOOKS: "true" }).webhooks).toBe(false);
+    expect(
+      loadRuntime({ PAWS_HOME: home, LINEAR_WEBHOOKS: "true", PAWS_WEBHOOKS: "false" }).webhooks,
+    ).toBe(false);
   });
 
   test("PAWS_GITHUB_REPOS names the startup repositories", () => {

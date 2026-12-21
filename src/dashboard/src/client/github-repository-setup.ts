@@ -25,14 +25,23 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: string) {
+export function initializeGitHubRepositorySetup(
+  root: HTMLElement,
+  csrfToken: string,
+  linear = true,
+) {
+  // Without Linear the workspace has one team holding every member, so a repository is either
+  // available to every member or not chosen.
+  const intro = linear
+    ? "Connect GitHub. Paws picks the repository from Linear's suggestion among those the app can access. Add repositories to a Linear team to limit that team to them."
+    : "Connect GitHub and choose the repositories Paws can work on. Every member can start work on every repository you choose.";
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
   section.className = "settings-section";
   section.dataset.settingsPage = "integrations";
   renderMarkup(
     section,
-    '<div><h2>GitHub</h2><p class="sub">Connect GitHub. Paws picks the repository from Linear\'s suggestion among those the app can access. Add repositories to a Linear team to limit that team to them.</p></div><div class="settings-account w-full"><div data-badge class="row empty:hidden"></div><p data-status role="status">Checking GitHub…</p><div class="row" data-actions></div><p data-feedback role="alert" class="empty:hidden"></p><div data-repository-editor class="w-full min-w-0"></div></div>',
+    `<div><h2>GitHub</h2><p class="sub">${esc(intro)}</p></div><div class="settings-account w-full"><div data-badge class="row empty:hidden"></div><p data-status role="status">Checking GitHub…</p><div class="row" data-actions></div><p data-feedback role="alert" class="empty:hidden"></p><div data-repository-editor class="w-full min-w-0"></div></div>`,
   );
   root.append(section);
   const status = section.querySelector<HTMLElement>("[data-status]")!;
@@ -175,11 +184,11 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     page = Math.min(page, lastPage);
     renderMarkup(
       rows,
-      `<table aria-label="GitHub repositories"><thead><tr><th scope="col">Repository</th><th scope="col">Linear teams</th></tr></thead><tbody>${repositories
+      `<table aria-label="GitHub repositories"><thead><tr><th scope="col">Repository</th><th scope="col">${linear ? "Linear teams" : "Available to"}</th></tr></thead><tbody>${repositories
         .slice(page * 25, page * 25 + 25)
         .map(
           (repo) =>
-            `<tr><td><strong>${esc(repo.repository)}</strong><p class="sub">${repo.private ? "Private" : "Public"}</p></td><td><fieldset class="flex flex-wrap gap-3"><legend class="sr-only">Linear teams for ${esc(repo.repository)}</legend>${(catalog!.teams ?? []).map((team) => `<label class="flex items-center gap-2"><input type="checkbox" name="mapping" data-repository="${esc(repo.repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repo.repository)} to ${esc(team.name)}"${selection.some((entry) => entry.repository === repo.repository && entry.teamId === team.id) ? " checked" : ""} /><span>${esc(team.name)} (${esc(team.key)})</span></label>`).join("")}</fieldset></td></tr>`,
+            `<tr><td><strong>${esc(repo.repository)}</strong><p class="sub">${repo.private ? "Private" : "Public"}</p></td><td><fieldset class="flex flex-wrap gap-3"><legend class="sr-only">${linear ? "Linear teams" : "Members"} for ${esc(repo.repository)}</legend>${(catalog!.teams ?? []).map((team) => `<label class="flex items-center gap-2"><input type="checkbox" name="mapping" data-repository="${esc(repo.repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repo.repository)} to ${esc(team.name)}"${selection.some((entry) => entry.repository === repo.repository && entry.teamId === team.id) ? " checked" : ""} /><span>${linear ? `${esc(team.name)} (${esc(team.key)})` : "Every member"}</span></label>`).join("")}</fieldset></td></tr>`,
         )
         .join("")}</tbody></table>`,
     );
@@ -206,7 +215,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     const missing = catalog.missingPermissions ?? [];
     renderMarkup(
       editor,
-      `<form class="flex min-w-0 flex-col gap-4">${missing.length ? `<div role="alert"><p>The Paws GitHub App needs Read and write access to: ${missing.map((permission) => esc(permissionNames[permission] ?? permission)).join(", ")}.</p><p>Ask the Paws operator to update the App permissions, then approve the update on GitHub and refresh repositories.</p><a class="btn" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Review GitHub App permissions</a></div>` : ""}${catalog.cached ? "" : `<p>Signed in as <strong>@${esc(catalog.login ?? "")}</strong></p>`}${(catalog.installations?.length ?? 0) ? `<label class="field"><span>GitHub account</span><select name="installationId">${catalog.installations!.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select></label>` : ""}${repositories.length && teams.length ? '<label class="field"><span>Find a repository</span><input type="search" name="repositorySearch" placeholder="Search repositories" /></label><p class="sub">Select the Linear teams that can use each repository.</p><div data-repository-rows role="region" aria-label="Repository choices" tabindex="0" class="max-h-[28rem] overflow-auto"></div><div class="row"><button class="btn" type="button" data-previous>Previous</button><span data-page></span><button class="btn" type="button" data-next>Next</button></div>' : `<p>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</p>`}<div data-unavailable role="status" class="flex flex-col gap-3 empty:hidden"></div><p data-selection role="status"></p><button class="btn primary" type="submit">Save repository access</button></form>`,
+      `<form class="flex min-w-0 flex-col gap-4">${missing.length ? `<div role="alert"><p>The Paws GitHub App needs Read and write access to: ${missing.map((permission) => esc(permissionNames[permission] ?? permission)).join(", ")}.</p><p>Ask the Paws operator to update the App permissions, then approve the update on GitHub and refresh repositories.</p><a class="btn" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Review GitHub App permissions</a></div>` : ""}${catalog.cached ? "" : `<p>Signed in as <strong>@${esc(catalog.login ?? "")}</strong></p>`}${(catalog.installations?.length ?? 0) ? `<label class="field"><span>GitHub account</span><select name="installationId">${catalog.installations!.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select></label>` : ""}${repositories.length && teams.length ? '<label class="field"><span>Find a repository</span><input type="search" name="repositorySearch" placeholder="Search repositories" /></label><p class="sub">' + (linear ? "Select the Linear teams that can use each repository." : "Select the repositories every member can work on.") + '</p><div data-repository-rows role="region" aria-label="Repository choices" tabindex="0" class="max-h-[28rem] overflow-auto"></div><div class="row"><button class="btn" type="button" data-previous>Previous</button><span data-page></span><button class="btn" type="button" data-next>Next</button></div>' : `<p>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</p>`}<div data-unavailable role="status" class="flex flex-col gap-3 empty:hidden"></div><p data-selection role="status"></p><button class="btn primary" type="submit">Save repository access</button></form>`,
     );
     if (repositories.length && teams.length) paintRows();
     else updateSelection();
@@ -287,7 +296,9 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
           status.textContent = `${updated}${githubDeliveryLine(health.lastDelivery)}`.trim();
         } else
           status.textContent = catalog.signedIn
-            ? "Choose repositories and match them to Linear teams."
+            ? linear
+              ? "Choose repositories and match them to Linear teams."
+              : "Choose the repositories Paws can work on."
             : "Sign in with GitHub to choose your repositories.";
         paintEditor();
       }

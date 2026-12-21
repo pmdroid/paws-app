@@ -7,6 +7,12 @@ import { git } from "./git";
 /** Paws' folder for Linear attachments in a task worktree. It is never committed. */
 export const LINEAR_INPUT_DIRECTORY = ".paws-linear-inputs";
 
+/**
+ * Where the files a person attached to work with no issue go. The prompt names them and the agent
+ * reads them from disk; they are never embedded in the prompt.
+ */
+export const WORK_FILE_INPUT_DIRECTORY = `${LINEAR_INPUT_DIRECTORY}/files`;
+
 export async function excludeInputs(workspace: string, name: string): Promise<void> {
   let info;
   try {

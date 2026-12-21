@@ -161,7 +161,7 @@ test("40 tasks stay under 680 Linear requests and spend one per 25 minutes while
     payload: JSON.stringify({ agentSession: { creatorId: "human" } }),
   });
   const tasks = async () =>
-    (await listWorkItems(db)).filter((item) => item.linearIdentifier.startsWith("ENG-"));
+    (await listWorkItems(db)).filter((item) => item.linearIdentifier!.startsWith("ENG-"));
   const count = async (state: string) =>
     (await tasks()).filter((item) => item.state === state).length;
   const step = async (ms = STEP_MS) => {

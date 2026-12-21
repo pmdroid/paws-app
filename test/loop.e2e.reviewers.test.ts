@@ -1106,7 +1106,7 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     }
     const result = JSON.parse(await readFile(resultPath, "utf8")) as FakeResult;
     expect(result.updates).toEqual([
-      ...[1, 2, 3, 4, 5].map(() => ({ ok: true, text: "Posted in the Linear conversation." })),
+      ...[1, 2, 3, 4, 5].map(() => ({ ok: true, text: "Posted in the conversation." })),
       { ok: true, text: "Not posted: at most 5 replies per turn" },
     ]);
     while (Date.now() < deadline && !(await settled(db, "ENG-94"))) {

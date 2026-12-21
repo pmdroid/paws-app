@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { LINEAR_PROVIDER } from "../core";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
@@ -92,16 +93,39 @@ function* carriedFilesSteps(q: Q, value: string | null) {
   return files;
 }
 
+type LinearOrigin = {
+  issue: { provider: string } | null;
+  linearIssueId: string | null;
+  linearIdentifier: string | null;
+};
+
+/**
+ * Whether the item came from a Linear issue. Work that has no issue, or whose issue is in another
+ * system, has no Linear conversation to link to.
+ */
+export function itemFromLinear(item: LinearOrigin): boolean {
+  return (
+    item.linearIssueId !== null ||
+    item.linearIdentifier !== null ||
+    item.issue?.provider === LINEAR_PROVIDER
+  );
+}
+
+/**
+ * The item's Linear conversation: its session's stored Linear address, else its issue's address.
+ * `null` for work that did not come from Linear.
+ */
 export async function linearConversationUrlAsync(
   store: Db,
-  sessionId: string | null,
-  identifier: string,
-): Promise<string> {
+  item: LinearOrigin & { sessionKey: string | null; key: string },
+): Promise<string | null> {
+  if (!itemFromLinear(item)) return null;
+  const sessionId = item.sessionKey;
   const source =
     sessionId === null
       ? null
       : await store.run((q) => getLinearConversationSourceSteps(q, sessionId));
-  return linearConversationUrl(source, identifier);
+  return linearConversationUrl(source, item.key);
 }
 
 export function linearConversationUrl(source: string | null, identifier: string): string {

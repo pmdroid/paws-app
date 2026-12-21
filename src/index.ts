@@ -1,15 +1,19 @@
 import { openHetznerUiProfile } from "./issue-vm";
+import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
+import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
   browserSetupRuntime,
+  forgetSetupToken,
   resolveLinearClient,
   SETUP_TOKEN_FILE,
   setupLink,
+  setupToken,
 } from "./onboarding";
 import {
   createFindingGrouping,
@@ -18,6 +22,7 @@ import {
 } from "./finding-groups";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
+import { startWorkFromIssue } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
@@ -67,7 +72,9 @@ import {
   useDatabaseSecrets,
   completeSecretStart,
   migrateAgentCredentials,
+  openSecret,
   readAgentCredentialSteps,
+  sealSecret,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -123,6 +130,7 @@ import {
   readMergeSettings,
   readQueueSettings,
   MERGE_OVERRIDES_IGNORED,
+  signInModeOf,
   useSettingsStore,
   SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
@@ -135,6 +143,7 @@ import {
   type LinearCommand,
   type GitCommitPolicy,
   type Clock,
+  connectionChangeResetsAccess,
   isTransient,
   JOB_KIND,
 } from "./core";
@@ -185,6 +194,7 @@ import {
   missingSnapshotTargetsSteps,
   webhookIntakeItemSteps,
   keepTaskLinearReadSteps,
+  applyLinearIssueLabelsSteps,
   applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
@@ -207,6 +217,9 @@ import {
   submitCommandSteps,
   workItemForSessionSteps,
   workspaceForOrganizationSteps,
+  claimLinearDeliverySteps,
+  effectiveLinearPluginPathSteps,
+  recordLinearWatchSteps,
   workspaceLinearMemberSteps,
   latestCloseoutProgressMarkerSteps,
   listWorkspaceMembersSteps,
@@ -230,6 +243,7 @@ import {
   memberVmProviderId,
   observeDb,
   onCommittedTransition,
+  standaloneWorkspace,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -242,7 +256,13 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
-import type { PluginInstallation } from "./plugins";
+import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
+import {
+  authorizeWorkspaceMemberByEmail,
+  createIssueIntake,
+  type IssueIntakeHandlers,
+} from "./issue-intake";
+import { createIssueSources } from "./issue-sources";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -297,15 +317,23 @@ import {
   openLinear,
   importLinearTokenFile,
   createLinearAuth,
+  createLinearSource,
+  gateLinearSource,
+  isLinearSourceInstance,
+  type LinearAuth,
   linearNeedsReconnect,
   readStoredToken,
+  linearConnectionChangedEvent,
+  linearIssueClosedEvent,
   parseLinearAdministration,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUndelegation,
   parsePolledUndelegation,
   parseLinearUserChange,
   cacheLinearMemberships,
+  isLinearSource,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -316,6 +344,8 @@ import {
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
   type LinearRunning,
+  createLinearPathRouter,
+  LINEAR_ISSUE_PROVIDER,
 } from "./linear";
 import {
   acceptGitHubDelivery,
@@ -364,10 +394,17 @@ import {
 } from "./probe-collector";
 import {
   handleLinkAskAnswer,
+  handleSessionTimeline,
+  handleNeedsInput,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
   runQueuedAnswer,
 } from "./questions";
+import {
+  handleSessionMessage,
+  runQueuedSessionMessage,
+  SESSION_MESSAGE_JOB,
+} from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
 import {
@@ -376,6 +413,7 @@ import {
   createItemReconciler,
   createRelationsPolls,
   createParentDelegations,
+  createPublicationGate,
   createPublicationReadiness,
   RELATIONS_POLL_MS,
   liftCheckHoldsSteps,
@@ -383,6 +421,7 @@ import {
   mainCommitRepository,
 } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
+import { createSessionMirror, sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
   createHetznerIssueVmRuntime,
@@ -401,6 +440,7 @@ import {
 import {
   createAdmission,
   registerScheduler,
+  workspaceAdmitsStarts,
   saveSchedulingContextSteps,
   type StoredSessionMove,
 } from "./scheduler";
@@ -483,6 +523,7 @@ import {
 } from "./runner-coordinator";
 import { createRunnerSessionMoves } from "./runner-control";
 import { memberVmRunnerControl } from "./member-vm-control";
+import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
 import {
@@ -581,6 +622,17 @@ export type PawsProcess = {
 export type StartOptions = {
   /** Trusted registrations supplied by the host, never by repository config. */
   pluginInstallations?: readonly PluginInstallation[];
+  /** Trusted issue provider instances supplied by the host. None are built in yet. */
+  issueProviders?: readonly IssueProviderInstance[];
+  /** Source plugins a workspace can connect from Workspace › Integrations. */
+  issueSources?: readonly IssueSource[];
+  /** Starts work for an authorised start request. Without it, the start command starts it. */
+  issueStart?: IssueIntakeHandlers["start"];
+  /**
+   * Load the Linear plugin, as the `paws` command does. It loads whenever Linear is connected and
+   * takes a workspace's Linear work only once that workspace is on the plugin path. Off in tests.
+   */
+  linearPlugin?: boolean;
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -605,6 +657,7 @@ const WORKER_NEEDS_SETUP =
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
   const publicDashboard = envSource.PAWS_PUBLIC_DASHBOARD === "1";
+  const githubSignIn = readSignIn(envSource, publicDashboard) === "github";
   const proxy = publicTlsProxy(envSource);
   const tls =
     proxy || !roleComponents(settings.role).web
@@ -636,7 +689,28 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     )
       throw new Error("Public dashboard requires an HTTPS origin in PAWS_PUBLIC_URL.");
   }
-  return { settings, publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls };
+  return {
+    settings,
+    publicDashboard,
+    githubSignIn,
+    proxy,
+    tls,
+    runnerConfig,
+    runnerDispatch,
+    runnerTls,
+  };
+}
+
+/**
+ * `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or
+ * `github`, which runs Paws without a Linear installation and admits only invited people.
+ */
+function readSignIn(envSource: EnvSource, publicDashboard: boolean): "linear" | "github" {
+  const value = signInModeOf(envSource);
+  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear" or "github".');
+  if (value === "github" && !publicDashboard)
+    throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
+  return value;
 }
 
 async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
@@ -665,7 +739,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
+  const { publicDashboard, githubSignIn, proxy, tls, runnerConfig, runnerDispatch, runnerTls } =
+    startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -764,6 +839,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   if (
     publicDashboard &&
+    !githubSignIn &&
     (browserSetup.pending ||
       runtime.linearClientId === null ||
       (await linearRevoked()) ||
@@ -999,23 +1075,39 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } catch (error) {
     journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
   }
-  const reconnectLinear = publicDashboard
-    ? createBrowserOnboarding({
-        db: store,
-        home: paths.home,
-        origin: runtime.publicUrl!,
-        clientId: null,
-        clientSecret: null,
-        client: linearClient,
-        expectedOrganizationId: runtime.linearOrganizationId,
-        reconnect: true,
-        installed() {
-          linearReconnect = false;
-        },
-      })
-    : null;
+  const reconnectLinear =
+    publicDashboard && !githubSignIn
+      ? createBrowserOnboarding({
+          db: store,
+          home: paths.home,
+          origin: runtime.publicUrl!,
+          clientId: null,
+          clientSecret: null,
+          client: linearClient,
+          expectedOrganizationId: runtime.linearOrganizationId,
+          reconnect: true,
+          installed() {
+            linearReconnect = false;
+          },
+        })
+      : null;
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home, envSource);
   const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const repositoryReadCheck = createGitHubInstallationCheck({
+    home: runtime.env.home,
+    env: envSource,
+    resolve: resolveApp,
+  });
+  /** The GitHub App's OAuth client, for GitHub sign-in and commit attribution. */
+  const githubAppClient = () => {
+    try {
+      const { clientId, clientSecret } = appActivation.template();
+      return { clientId, clientSecret };
+    } catch (error) {
+      journalCaught(error, "index.startPaws.template", null);
+      return undefined;
+    }
+  };
   const snapshotReader = createGitHubSnapshotReader({
     locate: (name) => {
       const repository = repositoryBinding(name);
@@ -1266,6 +1358,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     store,
     signal: abort.signal,
+    // A session the Linear plugin started stays with it; the old path leaves its events alone.
+    ...(options?.linearPlugin
+      ? {
+          ownedElsewhere: async (event: AcceptedLinearEvent) =>
+            (await store.transaction((q) =>
+              claimLinearDeliverySteps(q, {
+                dedupeKey: event.dedupeKey,
+                sessionId: event.sessionId,
+                sessionStartKey:
+                  event.sessionId === null ? null : sessionCreatedKey(event.sessionId),
+                workspaceId: null,
+                path: "builtin",
+                now: Date.now(),
+              }),
+            )) === "plugin",
+        }
+      : {}),
     consume: roleRunsJobs(runtime.role),
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
@@ -1341,6 +1450,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await store.run((q) =>
           applyLinearIssueProjectSteps(q, projectChange.issueId, projectChange.project),
         );
+      const labelsChange = parseLinearIssueLabelsChange(event);
+      if (labelsChange)
+        await store.run((q) =>
+          applyLinearIssueLabelsSteps(q, labelsChange.issueId, labelsChange.labels),
+        );
       const polledUndelegation = parsePolledUndelegation(
         event,
         runtime.linearViewerId,
@@ -1363,7 +1477,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       const closedIssue = parseLinearIssueClosed(event);
       if (closedIssue) {
-        await closeClosedIssueTasks(store, closedIssue, {
+        await closeClosedIssueTasks(store, linearIssueClosedEvent(closedIssue), {
           notify: (command) => {
             if (orchestrator === null) throw new Error("The loop is not attached.");
             orchestrator.bus.emit(command);
@@ -1430,7 +1544,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       ) {
         const administration = parseLinearAdministration(event);
-        if (administration?.kind === "revoked" || administration?.kind === "teams")
+        if (
+          administration &&
+          connectionChangeResetsAccess(linearConnectionChangedEvent(administration))
+        )
           await invalidateAuthorization();
         return false;
       }
@@ -1495,7 +1612,43 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     members = cacheLinearMemberships(linear.memberships);
     memberSync = createWorkspaceMemberSync(store, linear.memberships);
   }
-  if (publicDashboard) {
+  if (githubSignIn) {
+    try {
+      const secretsDir = paths.secretsDir;
+      const claimed = async () => (await standaloneWorkspace(store)) !== null;
+      if (components.web && !(await claimed())) {
+        await setupToken(secretsDir);
+        console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
+      }
+      workspace = startWorkspaceAccess({
+        store,
+        publicUrl: runtime.publicUrl!,
+        clientId: "",
+        secretsDir,
+        githubAttributionClient: githubAppClient(),
+        setup: {
+          token: async () => ((await claimed()) ? null : await setupToken(secretsDir)),
+          forget: () => forgetSetupToken(secretsDir),
+        },
+        onMemberRevoked: async () => {
+          await runnerReady;
+          await runnerHttp?.control.expireConnections();
+        },
+        interruptItem: async (itemId) => {
+          await orchestrator?.interruptItem(itemId);
+        },
+        onboardingReadiness: createOnboardingReadiness(store),
+        refreshIntervalMs: null,
+        onError: () => console.error("Paws workspace access refresh failed."),
+      });
+    } catch (error) {
+      abort.abort();
+      releaseSettings();
+      await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
+      await database.close();
+      throw error;
+    }
+  } else if (publicDashboard) {
     if (linear?.memberships === null || linear?.memberships === undefined) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
@@ -1529,21 +1682,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         assignments,
         onboardingReadiness: createOnboardingReadiness(store),
         secretsDir: paths.secretsDir,
-        githubAttributionClient: (() => {
-          try {
-            const { clientId, clientSecret } = appActivation.template();
-            return { clientId, clientSecret };
-          } catch (caughtError2) {
-            journalCaught(caughtError2, "index.startPaws.template", null);
-            return undefined;
-          }
-        })(),
+        githubAttributionClient: githubAppClient(),
         store,
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
         memberships: linear.memberships,
         verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
         readTeams: (signal) => linear.access!.teams!({ signal }),
+        ...linearSignInLink(options?.issueSources),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
@@ -1605,6 +1751,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     root: join(paths.home, "closeout", "evidence"),
     objects: evidenceObjects,
   };
+  const workFiles = {
+    root: join(paths.home, "work-files"),
+    objects: evidenceObjects,
+    secrets: (text: string) => revokeTokensInText(store, text, Date.now()),
+  };
+  void moveWorkItemFilesToObjects(store, workFiles).catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.moveWorkItemFilesToObjects", null),
+  );
   useEvidenceRecordObjects(closeoutRecordObjects(store, closeoutEvidence));
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),
@@ -1865,13 +2019,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
         })
       : null;
-  const placement = linear
-    ? createRunnerPlacement({
-        store,
-        ...signInChecks,
-        ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
-      })
-    : undefined;
+  const placement = createRunnerPlacement({
+    store,
+    ...signInChecks,
+    ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
+  });
   const placementBrowser = createRunnerPlacementBrowser({ store });
   const agentAuth = createAgentAuth({ store, secretsDir: paths.secretsDir });
   periodic.push({
@@ -1981,7 +2133,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const remote = placeOnRunner
     ? runnerReady.then((coordinator) => {
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
-        if (!placement) throw new Error("Remote execution requires current Linear ownership.");
         return {
           agents: createRemoteAgentRunner({
             store,
@@ -2159,33 +2310,178 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : null;
       });
     const member = await load();
+    // A Linear issue needs a Linear account, so a member who signed in with GitHub only is refused.
+    const linearUserId = member?.linearUserId ?? null;
     if (
       !member ||
-      !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate").allowed
+      linearUserId === null ||
+      !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linear.memberships.member(
-      scope.organizationId,
-      member.linearUserId,
-      signal,
-    );
+    const identity = await linear.memberships.member(scope.organizationId, linearUserId, signal);
     const latest = await load();
-    return latest?.linearUserId === member.linearUserId &&
-      canAct(
-        { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
-        "delegate",
-      ).allowed
+    return latest?.linearUserId === linearUserId &&
+      canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
+        .allowed
       ? {
           workspaceId: latest.workspaceId,
           userId: latest.userId,
-          linearUserId: latest.linearUserId,
+          linearUserId,
         }
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  // The source plugins Paws ships are offered while the experimental plugin system is on.
+  const issueSourcePlugins =
+    options?.issueSources ??
+    (experimentalSettings(paths.home).pluginSystem
+      ? (await import("./plugins")).builtinIssueSources()
+      : []);
+  // What a source plugin's session mirror sends back is applied as the same act on the session page.
+  const sessionMirror = createSessionMirror({
+    db: store,
+    providers: options?.issueProviders ?? [],
+    works: roleRunsJobs(runtime.role),
+    acts: sessionPageActs({
+      db: store,
+      send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
+      submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
+      stop: () => executionControls?.stopAs ?? null,
+    }),
+  });
+  // Whether a workspace's Linear deliveries go to the plugin: its own choice or the default.
+  const onLinearPluginPath = async (workspaceId: string) =>
+    (await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "plugin";
+  let sharedLinearAuth: Promise<LinearAuth> | null = null;
+  const oldLinearAuth = () =>
+    (sharedLinearAuth ??= createLinearAuth({
+      db: store,
+      secretsDir: paths.secretsDir,
+      clientId: null,
+      clientSecret: null,
+      client: linearClient,
+    }));
+  // Both paths use the old path's one token while it is kept as a way back.
+  const linearAuthFacade: LinearAuth = {
+    hasToken: async () => (await readStoredToken(store, paths.secretsDir)) !== null,
+    ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
+    forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
+  };
+  const linearSource = options?.linearPlugin
+    ? createLinearSource({ env: envSource, sharedAuth: () => linearAuthFacade })
+    : null;
+  const allIssueSources = [
+    ...issueSourcePlugins,
+    ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
+  ];
+  const issueIntake =
+    (options?.issueProviders?.length ?? 0) > 0 || allIssueSources.length > 0
+      ? createIssueIntake({
+          db: store,
+          providers: options?.issueProviders ?? [],
+          authorize: authorizeWorkspaceMemberByEmail(store),
+          sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
+          handlers: {
+            start:
+              options?.issueStart ??
+              (async (request) => {
+                // A Linear start that the old path already took stays there.
+                if (
+                  isLinearSourceInstance(request.instance) &&
+                  (await store.transaction((q) =>
+                    claimLinearDeliverySteps(q, {
+                      dedupeKey: request.eventKey,
+                      sessionId: null,
+                      sessionStartKey: request.eventKey,
+                      workspaceId: request.owner.workspaceId,
+                      path: "plugin",
+                      now: Date.now(),
+                    }),
+                  )) !== "plugin"
+                )
+                  return {
+                    kind: "refused" as const,
+                    reason: "The built-in Linear path already took this start.",
+                  };
+                return startWorkFromIssue(store, request);
+              }),
+          },
+        })
+      : null;
+  const issueSources =
+    issueIntake && allIssueSources.length > 0
+      ? createIssueSources({
+          db: store,
+          sources: allIssueSources,
+          intake: issueIntake,
+          secrets: {
+            seal: (name, value) => sealSecret(paths.secretsDir, name, value),
+            open: (name, text) => openSecret(paths.secretsDir, name, text),
+          },
+          publicUrl: runtime.publicUrl,
+        })
+      : null;
+  const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
+  // The Linear plugin path takes a workspace's deliveries once its Linear install is connected and
+  // served. A provider a test registers under the Linear name counts for every workspace.
+  const testLinearProvider = (options?.issueProviders ?? []).some(
+    (entry) => entry.instance === LINEAR_ISSUE_PROVIDER,
+  );
+  const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
+    if (testLinearProvider) return LINEAR_ISSUE_PROVIDER;
+    if (workspaceId === null || !linearSource || !issueSources) return null;
+    const install = linearSource.install(workspaceId);
+    if (install === null || !(await install.connection()).connected) return null;
+    return install.instance;
+  };
+  const linearPluginWired = issueIntake !== null && (testLinearProvider || linearSource !== null);
+  const linearPath = linearWebhookDeps
+    ? createLinearPathRouter({
+        webhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
+        ...(linearPluginWired && issueIntake
+          ? {
+              plugin: async (request: Request, workspaceId: string | null) => {
+                const linearInstance = await linearInstanceFor(workspaceId);
+                if (linearInstance === null)
+                  return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+                return issueIntake.handleWebhook(linearInstance, request);
+              },
+              pluginReadyFor: async (workspaceId: string | null) =>
+                (await linearInstanceFor(workspaceId)) !== null,
+            }
+          : {}),
+        store: {
+          modeFor: (organizationId) =>
+            store.run(function* (q) {
+              const found =
+                organizationId === null
+                  ? null
+                  : yield* workspaceForOrganizationSteps(q, organizationId);
+              if (!found) return { workspaceId: null, mode: "builtin" as const };
+              const setting = yield* effectiveLinearPluginPathSteps(q, found.id);
+              return { workspaceId: found.id, mode: setting.mode };
+            }),
+          claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
+          record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
+        },
+      })
+    : undefined;
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
+      ...(linearPath ? { linearPath } : {}),
+      ...(issueIntake
+        ? {
+            issueIntake: {
+              // Linear reaches its plugin through /webhooks/linear only, past the path switch.
+              handleWebhook: (target: string, request: Request) =>
+                linearSource && isLinearSourceInstance(target)
+                  ? Promise.resolve(new Response("not found", { status: 404 }))
+                  : issueIntake.handleWebhook(target, request),
+            },
+          }
+        : {}),
+      ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
       ...(issueVmDebugScope && linear.hootIssues
         ? {
@@ -2204,7 +2500,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               tracker: linear.hootIssues,
               store,
               secretsDir: paths.secretsDir,
-              enabled: async () => !!workspace && !linearReconnect && !(await linearRevoked()),
+              // With no Linear values, Hoot starts Paws work and needs no Linear connection.
+              enabled: async () =>
+                hootConfig.linear === null ||
+                (!!workspace && !linearReconnect && !(await linearRevoked())),
               member: verifyDelegatingMember,
             }),
           }
@@ -2216,7 +2515,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
-      doctor: async () => {
+      doctor: async (scope) => {
+        let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
+        try {
+          sourceChecks = ((await issueSources?.health(scope?.workspaceId ?? null)) ?? []).map(
+            (row) => ({
+              name: row.label,
+              ok: row.ok,
+              detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+              ...(row.fix === null ? {} : { fix: row.fix }),
+            }),
+          );
+        } catch (error) {
+          journalCaught(error, "index.doctor.issueSources", null);
+        }
         const pluginChecks =
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem
             ? [
@@ -2238,6 +2550,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           async (probe) => [
             ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
             ...pluginChecks,
+            ...sourceChecks,
           ],
           (error: unknown) => [
             {
@@ -2246,6 +2559,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               detail: error instanceof Error ? error.message : String(error),
             },
             ...pluginChecks,
+            ...sourceChecks,
           ],
         );
       },
@@ -2331,6 +2645,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
+      readRepositoryAccess: (repository, signal) => repositoryReadCheck(repository, "read", signal),
+      mcpControls: () => executionControls,
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
@@ -2372,7 +2688,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
         },
       },
-      linearWebhook: linear?.webhook ?? (webhooks ? { store: inbox } : undefined),
+      linearWebhook: linearWebhookDeps,
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
       store,
@@ -2395,6 +2711,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       evidenceDir: paths.evidenceDir,
       evidenceObjects,
       closeoutEvidence,
+      workFiles,
       visualReviewChanges: async (input) =>
         orchestrator ? orchestrator.requestVisualReviewChanges(input) : "rejected",
       linkAsks: (request, principal, sessionIds) =>
@@ -2404,6 +2721,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           sessionIds,
           submit: async (input) => (orchestrator ? orchestrator.decideLinkAsk(input) : "rejected"),
         }),
+      sessionTimeline: (request, principal, sessionIds) =>
+        handleSessionTimeline(request, { store, principal, sessionIds }),
+      sessionMessages: (request, principal, sessionIds) =>
+        handleSessionMessage(request, {
+          store,
+          principal,
+          sessionIds,
+          send: async (input) => (orchestrator ? orchestrator.sendFromPaws(input) : "rejected"),
+          queue: !roleRunsJobs(runtime.role),
+        }),
+      needsInput: (request, principal, sessionIds) =>
+        handleNeedsInput(request, { store, principal, sessionIds }),
       questionAnswers: (request, principal, sessionIds) =>
         handleQuestionAnswer(request, {
           store,
@@ -2467,14 +2796,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
 
   storageUsage.start();
-  void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
-    journalCaught(error, "storage-cleanup.sweep", null),
-  );
   const startedServer = [
+    { name: "issue sources", stop: async () => issueSources?.stop() },
+    { name: "issue intake", stop: async () => issueIntake?.stop() },
+    { name: "session mirror", stop: () => sessionMirror.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },
   ];
+  // Connected installs register with intake before it starts, so their first poll runs.
+  if (issueSources)
+    await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
+  issueIntake?.start();
+  void sessionMirror
+    .start()
+    .catch((error: unknown) => journalCaught(error, "sessionMirror.start", null));
+  void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
+    journalCaught(error, "storage-cleanup.sweep", null),
+  );
   let running: LinearRunning = linear
     ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
     : down();
@@ -2488,9 +2827,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
 
   const tracker = linear?.tracker ?? null;
-  const managed = Boolean(workspace && linear?.tracker && linear.issueLifecycle);
-  if (!managed) journal(LINEAR_WORKSPACE_REQUIRED);
+  const managed = workspaceAdmitsStarts({
+    workspace: workspace !== undefined,
+    githubSignIn,
+    linear: linear.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
+  });
+  if (!managed && !githubSignIn) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
+  const publicationGate = createPublicationGate({
+    store,
+    linear: () => publication,
+    canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
+  });
   if (components.worker) {
     await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
     await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
@@ -2560,7 +2908,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     async prepare(created) {
       created.outbox.setTargetHandler(
         "webhook",
-        workspaceWebhookDeliverer({ store, secretsDir: paths.secretsDir }),
+        workspaceWebhookDeliverer({
+          store,
+          secretsDir: paths.secretsDir,
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        }),
       );
       // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(
@@ -2898,7 +3250,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         publicationReady: (
           ...args: Parameters<NonNullable<OrchestratorOptions["publicationReady"]>>
-        ) => Promise.resolve(publication?.publicationReady(...args) ?? false),
+        ) => publicationGate.publicationReady(...args),
         githubInstallation: createGitHubIntegration({
           runtime,
           env: envSource,
@@ -2934,7 +3286,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ? "read"
                 : "write";
             }),
-          authorizeItem: async (item, signal, selectedRepository) => {
+          authorizeItem: async (item, signal, selectedRepository, { fresh }) => {
             const deny = <T>(result: T): T => {
               members?.forget();
               return result;
@@ -2951,12 +3303,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
               : null;
             const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
-            if (!currentWorkspace || !actorId || !session?.teamId || !members) return deny(false);
+            if (!currentWorkspace?.organizationId || !actorId || !session?.teamId || !members)
+              return deny(false);
+            const currentOrganizationId = currentWorkspace.organizationId;
             const member = await store.run((q) =>
               workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
             );
             const identity = await members
-              .member(currentWorkspace.organizationId, actorId, signal)
+              .member(currentOrganizationId, actorId, signal, { fresh })
               .catch((error: unknown) => {
                 members?.forget();
                 throw error;
@@ -2973,7 +3327,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               currentSession.oauthClientId !== session.oauthClientId ||
               currentSession.appUserId !== session.appUserId ||
               currentSession.teamId !== session.teamId ||
-              identity.organizationId !== currentWorkspace.organizationId ||
+              identity.organizationId !== currentOrganizationId ||
               identity.userId !== actorId
             )
               return deny(false);
@@ -3040,6 +3394,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearArtifactObjects,
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
+        workFiles,
+        mcpConnectionLive: mcpConnectionLive(store),
         evidence: runtime.publicUrl
           ? {
               publicUrl: runtime.publicUrl,
@@ -3101,6 +3457,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(QUESTION_ANSWER_JOB, async (job) => {
         await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
+      });
+      created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
+        await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
       });
       if (workspace && linear?.tracker && linear.issueLifecycle) {
         reconciler = createItemReconciler({
@@ -3169,7 +3528,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const item = await store.run((q) => getWorkItemSteps(q, target.itemId));
           const reconcile = () => reconciler?.reconcile({ ...target, signal: abort.signal });
           await linearCaller("item-reconcile", () =>
-            item ? linearItem(item.linearIdentifier, reconcile, item.id) : reconcile(),
+            item ? linearItem(item.key, reconcile, item.id) : reconcile(),
           );
           await attached.reconcileExecution();
         });
@@ -3810,6 +4169,7 @@ export function createGitHubIntegration(input: {
     item: WorkItemRecord,
     signal: AbortSignal,
     repository: RepositoryBinding,
+    options: { fresh: boolean },
   ) => Promise<boolean | GitHubDenial>;
   integrationIdentity: (q: Q, item: WorkItemRecord) => Steps<string>;
   currentIntegrationItem?: (q: Q, item: WorkItemRecord) => Steps<boolean | GitHubDenial>;
@@ -3830,7 +4190,7 @@ export function createGitHubIntegration(input: {
     current: input.currentIntegrationItem ?? (() => syncSteps(() => true)),
     unavailableRetryMs: [2_000, 5_000, 10_000, 20_000, 30_000],
     identity: input.integrationIdentity,
-    authorize: async (item: WorkItemRecord, signal: AbortSignal) => {
+    authorize: async (item: WorkItemRecord, signal: AbortSignal, options: { fresh: boolean }) => {
       const selected = await input.repositoryForItem(item);
       if (selected === null)
         return {
@@ -3838,7 +4198,7 @@ export function createGitHubIntegration(input: {
           reason:
             "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
         };
-      return input.authorizeItem ? input.authorizeItem(item, signal, selected) : true;
+      return input.authorizeItem ? input.authorizeItem(item, signal, selected, options) : true;
     },
     async check(item: WorkItemRecord, signal: AbortSignal) {
       const selected = await input.repositoryForItem(item);
@@ -3862,7 +4222,7 @@ function linearEnv(runtime: RuntimeConfig, source: EnvSource): EnvSource {
   if (runtime.linearAccessToken !== null) next.LINEAR_ACCESS_TOKEN = runtime.linearAccessToken;
   if (runtime.linearRefreshToken !== null) next.LINEAR_REFRESH_TOKEN = runtime.linearRefreshToken;
   if (runtime.publicUrl !== null) next.PAWS_PUBLIC_URL = runtime.publicUrl;
-  next.LINEAR_WEBHOOKS = runtime.webhooks ? "true" : "false";
+  next.PAWS_WEBHOOKS = runtime.webhooks ? "true" : "false";
   return next;
 }
 
@@ -4054,6 +4414,7 @@ if (import.meta.main || compiled()) {
   const starting = startPaws(process.env, {
     refreshRepositories: true,
     refreshAgentCatalog: true,
+    linearPlugin: true,
   });
   let exiting = false;
   const shutdown = (exitCode = 0) => {
@@ -4139,4 +4500,10 @@ function acceptedIssueChange(event: AcceptedLinearEvent): {
       : {}),
     actorId,
   };
+}
+
+/** Links a Linear sign-in to its member through the Linear source plugin, when one is given. */
+function linearSignInLink(sources: readonly IssueSource[] | undefined) {
+  const linearSource = sources?.find(isLinearSource);
+  return linearSource ? { onLinearSignIn: linearSource.signedIn } : {};
 }

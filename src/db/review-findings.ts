@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, desc, eq, inArray, lt, lte, notInArray, sql, type SQL } from "drizzle-orm";
 import { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -335,7 +336,7 @@ export function* reviewFindingItemsSteps(
       .select({
         findingId: reviewFindingItem.findingId,
         itemId: reviewFindingItem.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         title: workItem.title,
         sessionKey: workItem.sessionKey,
         head: reviewFindingItem.headSha,

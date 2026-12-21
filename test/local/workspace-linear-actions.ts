@@ -583,7 +583,7 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
     LINEAR_ACCESS_TOKEN: "fixture-access",
     LINEAR_APP_USER_ID: "app",
     LINEAR_TEAM_ID: "team",
-    LINEAR_WEBHOOKS: "true",
+    PAWS_WEBHOOKS: "true",
     LINEAR_WEBHOOK_SECRET: "fixture-signing",
   });
   const db = paws.store,
@@ -784,8 +784,8 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
       workspaceId: "workspace",
       generation: 1,
       scope: "[]",
-      linearStates: "{}",
-      linearIdentifiers: "{}",
+      blockerStates: "{}",
+      blockerKeys: "{}",
     });
     polled = [permittedStop.activity];
     await paws.catchUp();

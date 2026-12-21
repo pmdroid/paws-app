@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -72,7 +73,7 @@ export function* runnerBlockingTasksSteps(
     q.orm
       .selectDistinct({
         itemId: i.id,
-        identifier: i.linearIdentifier,
+        identifier: itemKeySql(i),
         title: i.title,
         createdAt: r.createdAt,
       })

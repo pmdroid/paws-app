@@ -1,3 +1,5 @@
+import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
+import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
 import {
@@ -24,7 +26,27 @@ import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
-import { refreshStoredSecrets } from "../credentials";
+import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
+import {
+  createLiveAttachmentStore,
+  createLiveRuntimeReader,
+  createLiveWorkWriter,
+  type ReadRepositoryAccess,
+} from "../mcp";
+import {
+  createMcpWorkControl,
+  handleMcpWritesRequest,
+  isMcpWritesPath,
+  type ExecutionControlCore,
+  type McpWorkControl,
+} from "../mcp-writes";
+import {
+  createMcpEndpoint,
+  handleMcpConnectionsRequest,
+  isMcpOAuthPath,
+  MCP_CONNECTIONS_API_PATH,
+  type McpEndpoint,
+} from "../mcp-oauth";
 import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
@@ -52,15 +74,21 @@ import {
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
+import { createFollowUpRoute } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
+  LINEAR_PATH_SETTINGS_PATH,
+  manageLinearPluginPath,
   webhookChecksNeeded,
+  type LinearPathRouter,
   type LinearUsage,
   type LinearWebhookDeps,
 } from "../linear";
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   fakeStatusProvider,
   FINDINGS_API_PATH,
   handleFindingsRequest,
@@ -142,6 +170,7 @@ import {
   STORAGE_USAGE_REFRESH_PATH,
   MEMBER_VM_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
+  localRequest,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
@@ -166,6 +195,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  itemVisibleWith,
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
@@ -187,7 +217,14 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
-import { isDashboardPage, isDashboardPath } from "../dashboard-links";
+import { handleWorkRequest, WORK_API_PATH } from "../work-start";
+import {
+  handleWorkFilesRequest,
+  isWorkFilesPath,
+  workFormFiles,
+  type WorkFileStorage,
+} from "../work-files";
+import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
   handleVmHostsListRequest,
@@ -222,7 +259,8 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  doctor?: () => Promise<readonly DoctorCheck[]>;
+  /** Doctor's checks; `scope` names the workspace whose source plugin rows to include. */
+  doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
@@ -231,6 +269,10 @@ export type ServerOptions = {
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
+  /** Reads live whether the GitHub App can still read a repository, before an MCP start. */
+  readRepositoryAccess?: ReadRepositoryAccess;
+  /** The execution controls MCP pause, resume and stop requests apply through, once approved. */
+  mcpControls?: () => ExecutionControlCore | null;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -243,6 +285,24 @@ export type ServerOptions = {
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
   questionAnswers?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  /** `GET /api/session`: one item's Paws session, its activities and questions. */
+  sessionTimeline?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
+  sessionMessages?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  /** `GET /api/needs-input`: the waits on work the signed-in person started. */
+  needsInput?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
@@ -268,11 +328,20 @@ export type ServerOptions = {
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
+  /** Sends each Linear delivery down the old path or the Linear plugin's, per workspace. */
+  linearPath?: Pick<LinearPathRouter, "route" | "pluginReadyFor">;
+  /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  /** Source plugins a workspace connects from Workspace › Integrations. */
+  issueSources?: Pick<
+    IssueSources,
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect"
+  >;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
   /**
-   * Webhook routes. Default follows `LINEAR_WEBHOOKS` via `webhookChecksNeeded`.
+   * Webhook routes. Default follows `PAWS_WEBHOOKS` via `webhookChecksNeeded`.
    * Off, every `/webhooks/*` path is 404.
    */
   webhooks?: boolean;
@@ -301,6 +370,8 @@ export type ServerOptions = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  /** Where the files of work with no issue are kept. */
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -398,6 +469,49 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       },
     );
   const metrics = options.metrics ?? { recordDuration };
+  let mcpWrites: McpWorkControl | undefined;
+  function workControl(): McpWorkControl | null {
+    if (!workspaceAccess || !store || !options.mcpControls) return null;
+    const access = workspaceAccess;
+    mcpWrites ??= createMcpWorkControl({
+      store,
+      controls: options.mcpControls,
+      linearClientId: () => access.clientId(),
+    });
+    return mcpWrites;
+  }
+  let mcpEndpoint: McpEndpoint | undefined;
+  /** The MCP endpoint and its sign-in, built once workspace sign-in is configured. */
+  function mcp(): McpEndpoint | null {
+    if (!workspaceAccess || !store) return null;
+    if (mcpEndpoint === undefined) {
+      const access = workspaceAccess;
+      const env = options.statusEnv ?? process.env;
+      const home = loadRuntime(env).env.home;
+      const control = workControl();
+      mcpEndpoint = createMcpEndpoint({
+        store,
+        ...(control ? { control } : {}),
+        origin: () => access.origin,
+        reader: createLiveRuntimeReader({
+          store,
+          linearClientId: () => access.clientId(),
+          pawsHome: home,
+          env,
+        }),
+        ...(options.workFiles
+          ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }
+          : {}),
+        writer: createLiveWorkWriter({
+          store,
+          origin: () => access.origin,
+          ...(options.readRepositoryAccess ? { readRepository: options.readRepositoryAccess } : {}),
+        }),
+        registrationKey: envelopeSubkey(pawsPaths(home).secretsDir, "paws-mcp-client-registration"),
+      });
+    }
+    return mcpEndpoint;
+  }
   const requests = new Set<Promise<Response>>();
   let stopping = false;
   const serveOptions = {
@@ -423,6 +537,9 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
               clientIp: ip,
             })
           : null) ??
+        (isMcpOAuthPath(new URL(request.url).pathname)
+          ? await mcp()?.handle(request, { ip })
+          : null) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -431,6 +548,8 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhook,
           githubWebhookSecret,
           linearWebhook,
+          ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
+          ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
@@ -457,10 +576,18 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
+          ...(options.readRepositoryAccess
+            ? { readRepositoryAccess: options.readRepositoryAccess }
+            : {}),
+          mcpWrites: workControl(),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
+          ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
+          ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
+          ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
+          ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -480,6 +607,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
           ...(options.closeoutEvidence ? { closeoutEvidence: options.closeoutEvidence } : {}),
+          ...(options.workFiles ? { workFiles: options.workFiles } : {}),
           ...(options.visualReviewChanges
             ? { visualReviewChanges: options.visualReviewChanges }
             : {}),
@@ -532,14 +660,22 @@ type Secrets = {
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
   executionControls?: ServerOptions["executionControls"];
+  readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
+  mcpWrites?: McpWorkControl | null;
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
+  linearPath?: ServerOptions["linearPath"];
   questionAnswers?: ServerOptions["questionAnswers"];
+  sessionTimeline?: ServerOptions["sessionTimeline"];
+  sessionMessages?: ServerOptions["sessionMessages"];
+  needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  issueSources?: ServerOptions["issueSources"];
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
@@ -564,6 +700,8 @@ type Secrets = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  /** Where the files of work with no issue are kept. */
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
 
@@ -702,6 +840,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { status: 403 },
         );
       }
+      if (path === LINEAR_PATH_SETTINGS_PATH)
+        return manageLinearPluginPath(request, {
+          store,
+          workspaceId: access.principal.workspaceId,
+          userId: access.principal.userId,
+          pluginReady:
+            (await secrets.linearPath?.pluginReadyFor(access.principal.workspaceId)) ?? false,
+        });
       if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);
         return manageWebhookSetup(request, {
@@ -760,6 +906,20 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         return Response.json(setup, { headers: setupHeaders });
       }
+      if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
+        const response = await handleMcpConnectionsRequest(request, {
+          store,
+          principal: access.principal,
+          now: Date.now,
+          ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
+        });
+        if (response !== null) return response;
+      }
+      if (isMcpWritesPath(path))
+        return (await handleMcpWritesRequest(request, {
+          control: secrets.mcpWrites ?? null,
+          principal: access.principal,
+        }))!;
       if (path === ISSUE_VM_DEBUG_PATH)
         return secrets.issueVmDebug
           ? secrets.issueVmDebug(
@@ -802,10 +962,31 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === WORK_API_PATH)
+        return (await handleWorkRequest(request, {
+          store,
+          principal: access.principal,
+          ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+        }))!;
+      if (isWorkFilesPath(path))
+        return (await handleWorkFilesRequest(request, {
+          store,
+          storage: secrets.workFiles,
+          principal: access.principal,
+        }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,
         })(request, access.principal);
+        if (response !== null) return response;
+      }
+      if (path === FOLLOW_UP_START_PATH || path === FOLLOW_UP_DISMISS_PATH) {
+        const response = await createFollowUpRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
         if (response !== null) return response;
       }
       if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {
@@ -825,6 +1006,18 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/questions/answer" && secrets.questionAnswers !== undefined) {
     const response = await secrets.questionAnswers(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session" && secrets.sessionTimeline !== undefined) {
+    const response = await secrets.sessionTimeline(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {
+    const response = await secrets.sessionMessages(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/needs-input" && secrets.needsInput !== undefined) {
+    const response = await secrets.needsInput(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {
@@ -911,7 +1104,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === FINDING_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     const home = secrets.agentSettings?.home;
     return (await handleFindingSettingsRequest(request, {
       store,
@@ -930,10 +1123,54 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
+  if (
+    (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
+    secrets.issueSources &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+    // On a local Paws with no sign-in, only the local origin may change sources. The browser comes
+    // back to the callback from the source's own site, so that one GET is checked for a local host
+    // only; its single-use connect state is what ties it to the connect that began here.
+    const callback = request.method === "GET" && path.endsWith("/callback");
+    if (
+      workspace === undefined &&
+      !(callback
+        ? ["127.0.0.1", "localhost", "[::1]"].includes(new URL(request.url).hostname)
+        : localRequest(request))
+    )
+      return Response.json(
+        { error: "Source plugins are only available on the local Paws origin" },
+        { status: 403 },
+      );
+    if (principal !== undefined && !isWorkspaceAdmin(principal.role))
+      return Response.json(
+        { error: "Only workspace admins can connect sources." },
+        { status: 403 },
+      );
+    return (await handleIssueSourceRequest(request, {
+      sources: secrets.issueSources,
+      workspaceId,
+      userId: principal?.userId ?? null,
+      csrfToken,
+      origin: workspace?.origin ?? new URL(request.url).origin,
+      integrationsPath: dashboardPath("/workspace/integrations"),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+    }))!;
+  }
   if (path === CLOSEOUT_SUMMARY_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return (await handleCloseoutSummaryRequest(request, {
       store,
       workspaceId,
@@ -982,7 +1219,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     );
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return secrets.probeCollection(request, {
       csrfToken,
       workspaceId,
@@ -1056,7 +1293,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json({ checks: await secrets.doctor() });
+    return Response.json({
+      checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
+    });
   }
   if (
     (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
@@ -1137,7 +1376,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   ) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return (await handleRunnerPackagesSettingsRequest(request, {
       store,
       workspaceId,
@@ -1344,7 +1583,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
                 artifact === null
                   ? null
                   : await store.run((q) => getWorkItemSteps(q, artifact.itemId));
-              if (item?.sessionKey == null || !sessionIds.includes(item.sessionKey)) return null;
+              if (item === null || !itemVisibleWith(item, sessionIds)) return null;
             }
             return secrets.readLinearArtifact!(id, signal);
           },
@@ -1414,14 +1653,23 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
       return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
     }
+    const issueInstance = issueWebhookInstance(path);
+    if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
+      try {
+        return await secrets.issueIntake.handleWebhook(issueInstance, request);
+      } catch (error) {
+        journalCaught(error, "serve.route.issueWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
+    }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
       try {
-        return await handleLinearWebhook(
-          request,
-          secrets.linearWebhookSecret,
-          secrets.linearWebhook,
-        );
+        const builtin = (delivery: Request) =>
+          handleLinearWebhook(delivery, secrets.linearWebhookSecret, secrets.linearWebhook);
+        return await (secrets.linearPath
+          ? secrets.linearPath.route(request, builtin)
+          : builtin(request));
       } catch (error) {
         journalCaught(error, "serve.route.linearWebhook", null);
         return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });

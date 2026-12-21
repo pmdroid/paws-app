@@ -62,6 +62,7 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 - [Declare your repository's runtimes](docs/runtimes.md).
 - [Add local implementation skills](docs/local-skills.md).
 - [Write a Closeout policy](docs/closeout-policy.md).
+- [Connect an MCP client](docs/mcp.md).
 
 ## Manage your installation
 

@@ -9,7 +9,7 @@ import {
   noCostDimension,
   type CostQuery,
 } from "./cost-query";
-import type { Q } from "./db";
+import type { Q, Steps } from "./db";
 import type { infraCost } from "./schema-pg";
 
 export type InfraCostRow = typeof infraCost.$inferInsert;
@@ -102,8 +102,8 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
   const item = {
     itemId: workItem.id,
     ownerUserId: workItem.ownerUserId,
-    linearProjectId: workItem.linearProjectId,
-    linearProjectName: workItem.linearProjectName,
+    linearProjectId: workItem.projectId,
+    linearProjectName: workItem.projectName,
     repository: sql<
       string | null
     >`${workItemRepository.owner} || '/' || ${workItemRepository.repo}`,
@@ -240,4 +240,52 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       )
       .groupBy(grouping.sets),
   );
+}
+
+/** One daily ledger row charged to an item: an issue VM's charge or its share of a runner. */
+export type ItemInfraCostRow = {
+  day: string;
+  kind: "runner" | "issue_vm";
+  sourceId: string;
+  itemId: string;
+  seconds: number;
+  micros: number;
+  currency: string;
+};
+
+/**
+ * The daily infra cost ledger rows charged to the given items, and the ledger days written
+ * since `fromDay`, so a reader can tell a day the ledger priced at zero from one it hasn't
+ * priced yet.
+ */
+export function* listItemInfraCostsSteps(
+  q: Q,
+  itemIds: readonly string[],
+  fromDay: string,
+): Steps<{ rows: ItemInfraCostRow[]; days: string[] }> {
+  if (itemIds.length === 0) return { rows: [], days: [] };
+  const { infraCost: cost, infraCostDay } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        day: sql<string>`${cost.day}::text`,
+        kind: cost.kind,
+        sourceId: cost.sourceId,
+        itemId: sql<string>`${cost.itemId}`,
+        seconds: sql`${cost.seconds}`.mapWith(Number),
+        micros: sql`${cost.amountMicros}`.mapWith(Number),
+        currency: cost.currency,
+      })
+      .from(cost)
+      .where(inArray(cost.itemId, [...itemIds]))
+      .orderBy(cost.day, cost.kind, cost.sourceId),
+  );
+  const days = yield* q.all(
+    q.orm
+      .select({ day: sql<string>`${infraCostDay.day}::text` })
+      .from(infraCostDay)
+      .where(gte(infraCostDay.day, fromDay))
+      .orderBy(infraCostDay.day),
+  );
+  return { rows, days: days.map((row) => row.day) };
 }

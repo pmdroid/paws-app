@@ -133,6 +133,11 @@ export { openLinear, sessionHasItemInFlight } from "./runtime";
 export type { LinearRunning, OpenLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
 export { subIssueDescription, subIssueId, type SubIssueRequest } from "./sub-issues";
+export {
+  linearConnectionChangedEvent,
+  linearIssueClosedEvent,
+  linearSourceIssue,
+} from "./source-events";
 export { planProjectContent, type PlanProjectRequest } from "./plan-project";
 export {
   findingIssueId,
@@ -181,6 +186,29 @@ export {
   parseAgentEvent,
 } from "./webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
+export {
+  createLinearIssueProvider,
+  createLinearIssueProviderInstance,
+  LINEAR_ISSUE_PROVIDER,
+  linearIssueProviderDefinition,
+} from "./issue-provider";
+export {
+  answeredInPawsNote,
+  createLinearSessionMirror,
+  createMemoryLinearMirrorState,
+  DEFAULT_LINEAR_MIRROR_SETTINGS,
+  LINEAR_MIRROR_DETAILS,
+  linearMirrorSettings,
+} from "./session-mirror";
+export type {
+  LinearActivityDetail,
+  LinearMirrorDetail,
+  LinearMirrorSettings,
+  LinearMirrorState,
+  LinearSessionMirror,
+  LinearSessionMirrorOptions,
+} from "./session-mirror";
+export type { LinearIssueProviderOptions } from "./issue-provider";
 export { createSessionStarter } from "./start-session";
 export { createLinearProjectScopeReads, projectOverviewText } from "./project-scope";
 export type {
@@ -205,6 +233,7 @@ export {
   parseLinearUndelegation,
   parsePolledUndelegation,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUserChange,
   parseLinearSessionInstallation,
@@ -251,3 +280,30 @@ export {
   type HootLinearToken,
 } from "./hoot-issues";
 export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;
+export {
+  createLinearSource,
+  isLinearSource,
+  LINEAR_SOURCE,
+  LINEAR_SOURCE_ENV,
+  linearSourceDefinition,
+  linearSourceSettings,
+  type LinearAdoptedConnection,
+  type LinearSource,
+  type LinearSourceConnectionChange,
+  type LinearSourceInstall,
+  type LinearSourceOptions,
+  type LinearSourceSettings,
+} from "./source";
+export { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
+export type { LinearPathAct, LinearPathComparison } from "./plugin-watch";
+export { LINEAR_PARITY, openParityLines } from "./parity";
+export type { LinearParityHome, LinearParityLine } from "./parity";
+export { createLinearPathRouter } from "./plugin-path";
+export type {
+  LinearPathMode,
+  LinearPathRouter,
+  LinearPathRouterOptions,
+  LinearPathRouterStore,
+} from "./plugin-path";
+export { LINEAR_PATH_SETTINGS_PATH, manageLinearPluginPath } from "./plugin-path-settings";
+export { gateLinearSource, isLinearSourceInstance } from "./plugin-gate";

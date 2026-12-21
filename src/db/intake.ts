@@ -18,10 +18,12 @@ import { alias } from "drizzle-orm/pg-core";
 import {
   delegationHasOpenWork,
   delegationIssueIdSql,
+  LINEAR_PROVIDER,
   parentTaskKeySql,
   type WorkItemState,
 } from "../core";
 import { type Q, type Steps } from "./db";
+import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { jsonField, jsonText } from "./json-text";
 
 const FINISHED = ["completed", "merged", "cancelled"];
@@ -65,9 +67,10 @@ export function* readDelegatedIntakeSteps(
   );
 }
 
+/** The items of a Linear delegation: those that came from a Linear issue. */
 export function* listDelegationItemsSteps(q: Q, delegationId: string): Steps<IntakeItemRow[]> {
   const { workItem } = q.t;
-  return yield* q.all(
+  return (yield* q.all(
     q.orm
       .select({
         id: workItem.id,
@@ -81,9 +84,15 @@ export function* listDelegationItemsSteps(q: Q, delegationId: string): Steps<Int
         version: workItem.version,
       })
       .from(workItem)
-      .where(eq(workItem.delegationId, delegationId))
+      .where(
+        and(
+          eq(workItem.delegationId, delegationId),
+          isNotNull(workItem.linearIssueId),
+          isNotNull(workItem.linearIdentifier),
+        ),
+      )
       .orderBy(asc(workItem.position), asc(workItem.linearIdentifier)),
-  );
+  )) as IntakeItemRow[];
 }
 
 type IntakeItem = Omit<IntakeItemRow, "state" | "version"> & {
@@ -101,13 +110,38 @@ export function* webhookIntakeItemSteps(q: Q, sessionId: string): Steps<IntakeIt
       .from(workItem)
       .where(eq(workItem.taskKey, `webhook-intake:${sessionId}`)),
   );
-  return item ? { ...item, state: item.state as WorkItemState } : undefined;
+  if (!item || item.linearIssueId === null || item.linearIdentifier === null) return undefined;
+  return {
+    ...item,
+    linearIssueId: item.linearIssueId,
+    linearIdentifier: item.linearIdentifier,
+    state: item.state as WorkItemState,
+  };
+}
+
+/**
+ * The provider-neutral issue reference of an item that came from a Linear issue, and the
+ * Paws session of its Linear agent session when it has one.
+ */
+function linearIssueRefColumns(item: {
+  linearIssueId: string;
+  linearIdentifier: string;
+  sessionKey: string | null;
+}) {
+  return {
+    issueProvider: LINEAR_PROVIDER,
+    issueExternalId: item.linearIssueId,
+    issueKey: item.linearIdentifier,
+    ...(item.sessionKey ? { sessionId: pawsSessionIdOf(item.sessionKey) } : {}),
+  };
 }
 
 export function* insertIntakeItemSteps(q: Q, item: IntakeItem, pending = false): Steps<void> {
   const brief = item.brief === undefined ? item.brief : JSON.parse(item.brief);
   const { workItem } = q.t;
-  const insert = q.orm.insert(workItem).values({ ...item, brief, state: "queued", version: 0 });
+  const insert = q.orm
+    .insert(workItem)
+    .values({ ...item, ...linearIssueRefColumns(item), brief, state: "queued", version: 0 });
   if (pending) yield* q.exec(insert.onConflictDoNothing());
   else yield* q.exec(insert);
 }
@@ -118,7 +152,11 @@ export function* hydrateWebhookIntakeSteps(q: Q, item: IntakeItem): Steps<void> 
   const updated = yield* q.one(
     q.orm
       .update(workItem)
-      .set({ ...fields, brief: brief === undefined ? null : JSON.parse(brief) })
+      .set({
+        ...fields,
+        ...linearIssueRefColumns(item),
+        brief: brief === undefined ? null : JSON.parse(brief),
+      })
       .where(
         and(
           eq(workItem.id, id),
@@ -241,7 +279,7 @@ export function* readUnlandedAttemptSteps(
       q.orm
         .select({
           id: workItem.id,
-          linearIdentifier: workItem.linearIdentifier,
+          linearIdentifier: itemKeySql(workItem),
           branchName: workItem.branchName,
         })
         .from(workItem)
@@ -372,7 +410,7 @@ export function* issueHasUnfinishedItemSteps(
   return row !== undefined;
 }
 
-type ItemDelegation = { delegationId: string; issueId: string; cancelRequested: number };
+type ItemDelegation = { delegationId: string; issueId: string | null; cancelRequested: number };
 
 export function* readItemDelegationSteps(q: Q, itemId: string): Steps<ItemDelegation | null> {
   const { workItem } = q.t;
@@ -390,6 +428,22 @@ export function* readItemDelegationSteps(q: Q, itemId: string): Steps<ItemDelega
   );
 }
 
+/**
+ * Whether an item came from Linear: it has a Linear issue or a Linear session. Null when there is
+ * no such item.
+ */
+export function* itemFromLinearSteps(q: Q, itemId: string): Steps<boolean | null> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ issueId: workItem.linearIssueId, sessionKey: workItem.sessionKey })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
+  );
+  if (!row) return null;
+  return row.issueId !== null || row.sessionKey !== null;
+}
+
 export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<string | undefined> {
   const { linearSession, workItem, workspace } = q.t;
   const row = yield* q.one(
@@ -401,7 +455,18 @@ export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<s
       .where(eq(workItem.delegationId, delegationId))
       .limit(1),
   );
-  return row?.id;
+  if (row) return row.id;
+  // Work started in Paws has no Linear session; its start names its workspace.
+  const { workStart } = q.t;
+  const started = yield* q.one(
+    q.orm
+      .select({ id: workStart.workspaceId })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(and(eq(workItem.delegationId, delegationId), isNull(workItem.sessionKey)))
+      .limit(1),
+  );
+  return started?.id;
 }
 
 export type PublicationIdentity = {

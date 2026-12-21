@@ -1,0 +1,815 @@
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { FakeClock } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  applyWorkItemEvent,
+  beginImplementRun,
+  enqueueOutboxOnce,
+  getWorkItem,
+  insertQueuedItem,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
+import { createExecutionControls } from "../src/execution-controls";
+import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../src/issue-intake";
+import {
+  createFakeTracker,
+  createLinearIssueProviderInstance,
+  createLinearSessionMirror,
+  createMemoryLinearMirrorState,
+  linearMirrorSettings,
+  LINEAR_ISSUE_PROVIDER,
+  type AcceptedLinearEvent,
+  type IntakeSighting,
+  type LinearMirrorSettings,
+  type LinearSessionMirrorOptions,
+  type ProgressUpdate,
+} from "../src/linear";
+import { attachOrchestrator } from "../src/loop";
+import {
+  runSessionMirrorContract,
+  type IssueProviderContractCheck,
+  type IssueWebhookRequest,
+  type SessionMirrorEvent,
+} from "../src/plugins";
+import { getQuestion } from "../src/questions";
+import { createSessionMirror, sessionPageActs } from "../src/session-mirror";
+import { askPg } from "./questions";
+import { seed } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
+
+const NOW = Date.parse("2026-12-21T12:00:00.000Z");
+const SECRET = "fake-linear-webhook-secret";
+const ISSUE = { externalId: "issue-1", key: "PAS-1" };
+
+/**
+ * The fake tracker with Linear's activity reconciliation: an activity whose client id Linear
+ * already has is found, not posted again.
+ */
+function reconcilingTracker() {
+  const tracker = createFakeTracker();
+  const posted = new Set<string>();
+  const sessions: LinearSessionMirrorOptions["sessions"] = {
+    async createActivity(update, options, session) {
+      if (options?.reconcile && update.id !== undefined && posted.has(update.id)) {
+        // As Linear's adapter does, a found activity still gets its session update.
+        if (session) await tracker.updateSession(session, options);
+        return { id: update.id };
+      }
+      const receipt = await tracker.createActivity(update, options);
+      if (update.id !== undefined) posted.add(update.id);
+      if (session) await tracker.updateSession(session, options);
+      return receipt;
+    },
+    async createElicitation(question, options) {
+      if (options?.reconcile && question.id !== undefined && posted.has(question.id))
+        return { id: question.id };
+      const receipt = await tracker.createElicitation(question, options);
+      if (question.id !== undefined) posted.add(question.id);
+      return receipt;
+    },
+    updateSession: (update, options) => tracker.updateSession(update, options),
+    createSessionOnIssue: (input, options) => tracker.createSessionOnIssue(input, options),
+  };
+  return { tracker, sessions };
+}
+
+function overridesWithoutSettings<T extends { settings?: unknown }>(value: T): Omit<T, "settings"> {
+  const { settings: _settings, ...rest } = value;
+  return rest;
+}
+
+function mirrorFixture(
+  overrides: Partial<Omit<LinearSessionMirrorOptions, "settings">> & {
+    settings?: LinearMirrorSettings;
+  } = {},
+) {
+  const { tracker, sessions } = reconcilingTracker();
+  const state = createMemoryLinearMirrorState();
+  const settings = overrides.settings ?? { mirror: true, detail: "standard" };
+  const mirror = createLinearSessionMirror({
+    instance: LINEAR_ISSUE_PROVIDER,
+    sessions,
+    state,
+    sessionUrl: (sessionId) => `https://paws.example/sessions/${sessionId}`,
+    now: () => NOW,
+    ...overridesWithoutSettings(overrides),
+    settings: async () => settings,
+  });
+  return { tracker, state, mirror };
+}
+
+function event(
+  part: Record<string, unknown> & { kind: SessionMirrorEvent["kind"] },
+  index: number,
+  sessionId = "paws-session-1",
+): SessionMirrorEvent {
+  return {
+    eventId: `${sessionId}:${index}`,
+    sessionId,
+    itemId: "item-1",
+    issue: ISSUE,
+    sequence: index,
+    occurredAtMs: NOW + index,
+    ...part,
+  } as SessionMirrorEvent;
+}
+
+function expectAllOk(checks: readonly IssueProviderContractCheck[]) {
+  expect(
+    checks.filter((check) => !check.ok).map((check) => `${check.name}: ${check.detail}`),
+  ).toEqual([]);
+  expect(checks.length).toBeGreaterThan(0);
+}
+
+function signed(payload: Record<string, unknown>, deliveryId: string): IssueWebhookRequest {
+  const body = JSON.stringify(payload);
+  return {
+    headers: {
+      "content-type": "application/json",
+      "linear-delivery": deliveryId,
+      "linear-signature": createHmac("sha256", SECRET).update(body).digest("hex"),
+    },
+    body: new TextEncoder().encode(body),
+    receivedAtMs: NOW,
+  };
+}
+
+function tamper(request: IssueWebhookRequest): IssueWebhookRequest {
+  const body = new TextDecoder().decode(request.body).replace("}", ',"tampered":true}');
+  return { ...request, body: new TextEncoder().encode(body) };
+}
+
+function sessionCreated(linearSessionId = "linear-session-1"): Record<string, unknown> {
+  return {
+    type: "AgentSessionEvent",
+    action: "created",
+    organizationId: "org-1",
+    createdAt: new Date(NOW - 1_000).toISOString(),
+    agentSession: {
+      id: linearSessionId,
+      issue: { id: ISSUE.externalId, identifier: ISSUE.key },
+      creatorId: "linear-2",
+      createdAt: new Date(NOW - 1_000).toISOString(),
+    },
+    webhookTimestamp: NOW,
+  };
+}
+
+function prompted(input: {
+  linearSessionId?: string;
+  activityId: string;
+  body: string;
+  actorId?: string | null;
+}): Record<string, unknown> {
+  return {
+    type: "AgentSessionEvent",
+    action: "prompted",
+    organizationId: "org-1",
+    createdAt: new Date(NOW).toISOString(),
+    agentSession: {
+      id: input.linearSessionId ?? "linear-session-1",
+      issue: { id: ISSUE.externalId, identifier: ISSUE.key },
+    },
+    agentActivity: {
+      id: input.activityId,
+      createdAt: new Date(NOW).toISOString(),
+      content: { type: "prompt", body: input.body },
+      ...(input.actorId === null ? {} : { userId: input.actorId ?? "linear-2" }),
+    },
+    webhookTimestamp: NOW,
+  };
+}
+
+const accepted = (input: Partial<AcceptedLinearEvent>): AcceptedLinearEvent => ({
+  dedupeKey: "activity:a-1",
+  deliveryId: "delivery-1",
+  source: "webhook",
+  action: "prompted",
+  sessionId: "linear-session-1",
+  issueId: ISSUE.externalId,
+  activityId: "a-1",
+  actorId: "linear-2",
+  body: "Use the blue palette.",
+  signal: null,
+  updatedAtMs: NOW,
+  payload: "{}",
+  ...input,
+});
+
+const bodies = (progress: readonly ProgressUpdate[], sessionId = "linear-session-1") =>
+  progress.filter((entry) => entry.sessionId === sessionId).map((entry) => entry.body);
+
+describe("the Linear session mirror contract", () => {
+  test("the Linear plugin's mirror passes", async () => {
+    const { tracker, sessions } = reconcilingTracker();
+    const state = createMemoryLinearMirrorState();
+    await state.mapId("agent-session", "linear-session-1", "contract-session-1");
+    await state.mapId("agent-session", "linear-session-2", "contract-session-2");
+    const mirror = createLinearSessionMirror({
+      instance: LINEAR_ISSUE_PROVIDER,
+      sessions,
+      state,
+      settings: async () => ({ mirror: true, detail: "detailed" }),
+      now: () => NOW,
+    });
+    const instance = createLinearIssueProviderInstance({
+      tracker,
+      webhookSecret: async () => SECRET,
+      connection: async () => ({ connected: true }),
+      mirror,
+      now: () => NOW,
+    });
+    // What each delivered event posted, read from the tracker: a redelivery the reconcile finds
+    // posts nothing, so it shows nothing new.
+    const shown = new Map<string, string[]>();
+    const posts = () => tracker.progress.length + tracker.questions.length;
+    const watched = {
+      async deliver(entry: SessionMirrorEvent) {
+        const before = posts();
+        await mirror.deliver(entry);
+        if (posts() > before)
+          shown.set(entry.sessionId, [...(shown.get(entry.sessionId) ?? []), entry.eventId]);
+      },
+    };
+    const shownEventIds = async (sessionId: string) => shown.get(sessionId) ?? [];
+    const delivery = (sessionId: string) =>
+      signed(
+        prompted({
+          linearSessionId:
+            sessionId === "contract-session-1" ? "linear-session-1" : "linear-session-2",
+          activityId: `prompt-${sessionId}`,
+          body: "Use the blue palette.",
+        }),
+        `delivery-${sessionId}`,
+      );
+    expectAllOk(
+      await runSessionMirrorContract({
+        mirror: watched,
+        provider: instance.provider,
+        instance: LINEAR_ISSUE_PROVIDER,
+        issue: ISSUE,
+        signedSessionWebhook: delivery,
+        tamperedSessionWebhook: (sessionId) => tamper(delivery(sessionId)),
+        shownEventIds,
+      }),
+    );
+    expect(instance).toMatchObject({ instance: "linear", sessionMirror: mirror });
+  });
+});
+
+describe("the Linear session mirror", () => {
+  test("a delegation is acknowledged at once and shows the Paws session that starts on it", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW - 1_000,
+    });
+    expect(tracker.progress).toHaveLength(1);
+    expect(tracker.progress[0]).toMatchObject({ sessionId: "linear-session-1", kind: "thought" });
+
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    // The same acknowledgement is found again, and the Paws session link is added once.
+    expect(tracker.progress).toHaveLength(1);
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    await mirror.deliver(
+      event({ kind: "plan", steps: [{ content: "Implement", status: "inProgress" }] }, 3),
+    );
+    await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
+    await mirror.deliver(event({ kind: "summary", body: "Made\nthe widget blue." }, 5));
+    expect(bodies(tracker.progress).slice(1)).toEqual([
+      "Reading the issue.",
+      "The change is ready.",
+    ]);
+    expect(tracker.sessionUpdates).toEqual([
+      {
+        sessionId: "linear-session-1",
+        addedExternalUrls: [
+          { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
+        ],
+      },
+      {
+        sessionId: "linear-session-1",
+        plan: [{ content: "Implement", status: "inProgress" }],
+      },
+      { sessionId: "linear-session-1", summary: "Made the widget blue." },
+    ]);
+
+    // A restart delivers the same events again: nothing posts twice.
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
+    expect(bodies(tracker.progress)).toHaveLength(3);
+  });
+
+  test("a Paws session with no delegation shows nowhere", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    expect(tracker.progress).toEqual([]);
+  });
+
+  test("one Linear session shows one Paws session", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(event({ kind: "session_started" }, 1, "paws-session-2"));
+    await mirror.deliver(event({ kind: "thought", body: "Second." }, 2, "paws-session-2"));
+    expect(bodies(tracker.progress)).not.toContain("Second.");
+  });
+
+  test("Linear updates set how much shows", async () => {
+    const quiet = mirrorFixture({ settings: { mirror: true, detail: "quiet" } });
+    await quiet.mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    for (const [index, part] of [
+      { kind: "session_started" },
+      { kind: "thought", body: "Reading the issue." },
+      { kind: "action", body: "Ran the tests." },
+      { kind: "error", body: "The first push was refused." },
+      { kind: "response", body: "The change is ready." },
+    ].entries())
+      await quiet.mirror.deliver(event(part as never, index + 1));
+    expect(bodies(quiet.tracker.progress).slice(1)).toEqual([
+      "The first push was refused.",
+      "The change is ready.",
+    ]);
+
+    // Paws's own policy decides each entry's level, from its kind and the key it was recorded under.
+    const detailed = mirrorFixture({
+      settings: { mirror: true, detail: "standard" },
+      activityDetail: (kind, key) =>
+        key.startsWith("tool-detail:") ? "detailed" : kind === "response" ? "quiet" : "standard",
+    });
+    await detailed.mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await detailed.mirror.deliver(event({ kind: "session_started" }, 1));
+    await detailed.mirror.deliver({
+      ...event({ kind: "action", body: "Read src/a.ts" }, 2),
+      eventId: "activity:tool-detail:1",
+    });
+    await detailed.mirror.deliver(event({ kind: "action", body: "Ran the tests." }, 3));
+    expect(bodies(detailed.tracker.progress).slice(1)).toEqual(["Ran the tests."]);
+  });
+
+  test("switched off, the Linear session shows the acknowledgement and the links only", async () => {
+    const { tracker, mirror } = mirrorFixture({ settings: { mirror: false, detail: "detailed" } });
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 3));
+    await mirror.deliver(
+      event(
+        {
+          kind: "question_opened",
+          questionId: "q-1",
+          body: "Which colour?",
+          options: [],
+          answerable: true,
+        },
+        4,
+      ),
+    );
+    await mirror.addLink(ISSUE.externalId, { label: "pmdroid/paws-app #1", url: "https://x/1" });
+    expect(tracker.progress).toHaveLength(1);
+    expect(tracker.questions).toEqual([]);
+    expect(tracker.sessionUpdates).toEqual([
+      {
+        sessionId: "linear-session-1",
+        addedExternalUrls: [
+          { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
+        ],
+      },
+      {
+        sessionId: "linear-session-1",
+        addedExternalUrls: [{ label: "pmdroid/paws-app #1", url: "https://x/1" }],
+      },
+    ]);
+  });
+
+  test("the plugin's settings read the switch and the detail level", () => {
+    expect(linearMirrorSettings(undefined)).toEqual({ mirror: true, detail: "standard" });
+    expect(linearMirrorSettings({ session_mirror: false, session_detail: "quiet" })).toEqual({
+      mirror: false,
+      detail: "quiet",
+    });
+    expect(linearMirrorSettings({ session_detail: "loud" })).toEqual({
+      mirror: true,
+      detail: "standard",
+    });
+  });
+
+  test("a question shows as an elicitation, and an answer given in Paws leaves a note", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(
+      event(
+        {
+          kind: "question_opened",
+          questionId: "q-1",
+          body: "Which colour?",
+          options: [
+            { value: "Blue", label: "Blue" },
+            { value: "Green", label: "Green" },
+          ],
+          answerable: true,
+        },
+        2,
+      ),
+    );
+    expect(tracker.questions).toEqual([
+      expect.objectContaining({
+        sessionId: "linear-session-1",
+        questionId: "q-1",
+        body: "Which colour?",
+        options: [
+          { label: "Blue", value: "Blue" },
+          { label: "Green", value: "Green" },
+        ],
+      }),
+    ]);
+    await mirror.deliver(
+      event(
+        { kind: "question_answered", questionId: "q-1", answer: "Blue", answeredByName: "Pat" },
+        3,
+      ),
+    );
+    expect(bodies(tracker.progress).at(-1)).toBe("Answered in Paws by Pat: Blue");
+    // With the question answered, the next prompt is a message again.
+    expect(await mirror.fromWebhook(accepted({}))).toEqual([
+      expect.objectContaining({ kind: "message", body: "Use the blue palette." }),
+    ]);
+  });
+
+  test("a prompt while a question is open is its answer, and Linear's own answer is not posted back", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(
+      event(
+        {
+          kind: "question_opened",
+          questionId: "q-1",
+          body: "Which colour?",
+          options: [],
+          answerable: true,
+        },
+        2,
+      ),
+    );
+    expect(await mirror.fromWebhook(accepted({ body: "  Blue " }))).toEqual([
+      {
+        instance: "linear",
+        eventId: "activity:a-1",
+        sessionId: "paws-session-1",
+        kind: "answer",
+        questionId: "q-1",
+        body: "Blue",
+        actor: { id: "linear-2" },
+        occurredAtMs: NOW,
+      },
+    ]);
+    const before = tracker.progress.length;
+    await mirror.deliver(
+      event(
+        { kind: "question_answered", questionId: "q-1", answer: "Blue", answeredByName: "Pat" },
+        3,
+      ),
+    );
+    expect(tracker.progress).toHaveLength(before);
+  });
+
+  test("a message a person sent in Linear is not posted back to Linear", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver({
+      ...event({ kind: "thought", body: "Pat sent a message: hi" }, 2),
+      origin: { instance: "linear", eventId: "activity:a-1" },
+    } as SessionMirrorEvent);
+    await mirror.deliver({
+      ...event({ kind: "thought", body: "Sam sent a message: hello" }, 3),
+      origin: { instance: "other-source", eventId: "x" },
+    } as SessionMirrorEvent);
+    expect(bodies(tracker.progress).slice(1)).toEqual(["Sam sent a message: hello"]);
+  });
+
+  test("a stop or a Paws stop command comes back as a stop; an unknown session or actor does not", async () => {
+    const { mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    expect(await mirror.fromWebhook(accepted({ signal: "stop", body: null }))).toEqual([
+      expect.objectContaining({ kind: "stop", sessionId: "paws-session-1" }),
+    ]);
+    expect(await mirror.fromWebhook(accepted({ sessionId: "linear-elsewhere" }))).toEqual([]);
+    expect(await mirror.fromWebhook(accepted({ actorId: null }))).toEqual([]);
+    expect(await mirror.fromWebhook(accepted({ action: "created" }))).toEqual([]);
+  });
+
+  test("the session's end shows a stop or a failure", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(event({ kind: "session_ended", outcome: "cancelled" }, 2));
+    expect(bodies(tracker.progress).at(-1)).toBe("Stopped.");
+  });
+
+  test("the catch-up read finds a missed delegation and a missed prompt", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    const sighting: Pick<IntakeSighting, "activities" | "sessions"> = {
+      sessions: [
+        {
+          id: "linear-session-1",
+          issueId: ISSUE.externalId,
+          createdAtMs: NOW - 5_000,
+          updatedAtMs: NOW - 5_000,
+        },
+      ],
+      activities: [],
+    };
+    expect(await mirror.fromPoll(sighting)).toEqual([]);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    expect(tracker.progress).toHaveLength(1);
+    expect(
+      await mirror.fromPoll({
+        sessions: [],
+        activities: [
+          {
+            id: "a-2",
+            actorId: "linear-2",
+            activityCreatedAtMs: NOW,
+            issueId: ISSUE.externalId,
+            sessionId: "linear-session-1",
+            body: "Also update the docs.",
+            signal: null,
+            updatedAtMs: NOW,
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        instance: "linear",
+        eventId: "activity:a-2",
+        sessionId: "paws-session-1",
+        kind: "message",
+        body: "Also update the docs.",
+        actor: { id: "linear-2" },
+        occurredAtMs: NOW,
+      },
+    ]);
+  });
+
+  test("Start Linear session opens one on the issue and shows the Paws session there", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    const { linearSessionId } = await mirror.startSession({
+      sessionId: "paws-session-1",
+      issueId: ISSUE.externalId,
+    });
+    expect(tracker.issueSessions).toEqual([
+      {
+        issueId: ISSUE.externalId,
+        externalUrls: [
+          { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
+        ],
+      },
+    ]);
+    expect(
+      await mirror.startSession({ sessionId: "paws-session-1", issueId: ISSUE.externalId }),
+    ).toEqual({ linearSessionId });
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    expect(bodies(tracker.progress, linearSessionId)).toEqual(["Reading the issue."]);
+  });
+});
+
+describe("the Linear plugin in Paws", () => {
+  let store: { db: Db; close(): Promise<void> };
+  let db: Db;
+  let stops: { stop(): Promise<void> }[];
+  const now = () => NOW;
+
+  beforeEach(async () => {
+    store = await tempStore();
+    db = store.db;
+    stops = [];
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "user-2",
+          linearUserId: "linear-2",
+          name: "Pat",
+          email: "pat@example.com",
+        }),
+    );
+    await syncWorkspaceMember(db, {
+      workspaceId: "ws",
+      userId: "user-2",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: NOW,
+    });
+  });
+
+  afterEach(async () => {
+    for (const entry of stops) await entry.stop();
+    await store.close();
+  });
+
+  function paws() {
+    const { tracker, sessions } = reconcilingTracker();
+    const state = createMemoryLinearMirrorState();
+    const linearMirror = createLinearSessionMirror({
+      instance: LINEAR_ISSUE_PROVIDER,
+      sessions,
+      state,
+      settings: async () => ({ mirror: true, detail: "standard" }),
+      now,
+    });
+    const linear = createLinearIssueProviderInstance({
+      tracker,
+      webhookSecret: async () => SECRET,
+      users: async (id) =>
+        id === "linear-2" ? { id, name: "Pat", email: "pat@example.com" } : null,
+      connection: async () => ({ connected: true }),
+      mirror: linearMirror,
+      now,
+    });
+    const followUps: { itemId: string; body: string }[] = [];
+    const fake = new FakeClock(NOW + 1_000);
+    const orchestrator = attachOrchestrator({
+      store: db,
+      jobs: new JobLoop(db, fake),
+      outbox: new OutboxDispatcher(db, fake),
+      pawsRoot: "/tmp/paws-linear-session-mirror",
+      tracker: null,
+      clock: fake,
+      remoteFollowUp: (itemId, body) => {
+        followUps.push({ itemId, body });
+        return true;
+      },
+    });
+    const controls = createExecutionControls({
+      db,
+      bus: orchestrator.bus,
+      getPort: () => orchestrator,
+      now,
+    });
+    const mirror = createSessionMirror({
+      db,
+      providers: [linear],
+      now,
+      acts: sessionPageActs({
+        db,
+        send: () => (input) => orchestrator.sendFromPaws(input),
+        submit: () => (input) => orchestrator.answerFromPaws(input),
+        stop: () => controls.stopAs,
+        now,
+      }),
+    });
+    const intake = createIssueIntake({
+      db,
+      providers: [linear],
+      handlers: {
+        start: async () => ({ kind: "started" }),
+        changed: async () => {},
+        closed: async () => {},
+      },
+      authorize: authorizeWorkspaceMemberByEmail(db),
+      sessionEvents: (instance, events) => mirror.receive(instance, events),
+      now,
+    });
+    stops.push(mirror, intake);
+    const send = async (payload: Record<string, unknown>, deliveryId: string) => {
+      const raw = signed(payload, deliveryId);
+      const response = await intake.handleWebhook(
+        LINEAR_ISSUE_PROVIDER,
+        new Request("https://paws.example/webhooks/linear", {
+          method: "POST",
+          headers: raw.headers,
+          body: raw.body,
+        }),
+      );
+      expect(response.status).toBe(200);
+      await mirror.apply();
+    };
+    return { mirror, tracker, followUps, send };
+  }
+
+  async function linearItem(id: string) {
+    await insertQueuedItem(db, { id, title: "Sort widgets" });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          linearIssueId: null,
+          linearIdentifier: null,
+          sessionKey: null,
+          issueProvider: LINEAR_ISSUE_PROVIDER,
+          issueExternalId: ISSUE.externalId,
+          issueKey: ISSUE.key,
+        })
+        .where(eq(q.t.workItem.id, id)),
+    );
+    await beginImplementRun(db, id, NOW);
+    return (await getWorkItem(db, id))!;
+  }
+
+  const says = (itemId: string, kind: "thought" | "response", body: string) =>
+    enqueueOutboxOnce(db, {
+      target: "linear",
+      op: "activity",
+      orderingKey: itemId,
+      idempotencyKey: `${kind}:${itemId}:${body}`,
+      payload: { kind, body, itemId },
+      now: NOW,
+    });
+
+  test("a delegated Linear issue's agent session shows the Paws session and takes a message, an answer and a stop", async () => {
+    const { mirror, tracker, followUps, send } = paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("linear-item-1");
+    await says(item.id, "thought", "Reading the issue.");
+    await mirror.deliver();
+    expect(bodies(tracker.progress).slice(1)).toEqual(["Reading the issue."]);
+
+    await send(
+      prompted({ activityId: "prompt-1", body: "Use the blue palette." }),
+      "delivery-prompt-1",
+    );
+    expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
+    // The note Paws records about the message is not posted back to Linear.
+    await mirror.deliver();
+    expect(bodies(tracker.progress).filter((body) => body?.includes("sent a message"))).toEqual([]);
+
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const { question } = await askPg(
+      db,
+      { itemId: item.id, runId: null, sessionId: item.sessionId },
+      "agent",
+      "Should grey count as a colour?",
+      { options: ["Yes", "No"], now: NOW },
+    );
+    await mirror.deliver();
+    expect(tracker.questions.map((entry) => entry.body)).toEqual([
+      "Should grey count as a colour?",
+    ]);
+    await send(prompted({ activityId: "prompt-2", body: "Yes" }), "delivery-prompt-2");
+    expect(await getQuestion(db, question.id)).toMatchObject({
+      status: "answered",
+      answer: "Yes",
+    });
+    await mirror.deliver();
+    expect(bodies(tracker.progress).filter((body) => body?.startsWith("Answered in Paws"))).toEqual(
+      [],
+    );
+
+    await send(prompted({ activityId: "prompt-3", body: "/paws stop" }), "delivery-prompt-3");
+    expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
+    await mirror.deliver();
+    expect(bodies(tracker.progress).at(-1)).toBe("Stopped.");
+  });
+});

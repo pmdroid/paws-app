@@ -27,11 +27,12 @@ const CHILDREN_QUERY = `query IssueSnapshot($id: String!, $after: String) {
     description
     team { id }
     project { id name lead { id } }
+    labels(first: 100) { nodes { name } }
     assignee { id }
     priority
     state { type }
     children(first: 50, after: $after) {
-      nodes { id identifier title url description subIssueSortOrder state { type } team { id } project { id name lead { id } } assignee { id } priority }
+      nodes { id identifier title url description subIssueSortOrder state { type } team { id } project { id name lead { id } } labels(first: 100) { nodes { name } } assignee { id } priority }
       pageInfo { hasNextPage endCursor }
     }
   }

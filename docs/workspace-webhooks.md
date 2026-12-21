@@ -37,19 +37,27 @@ bodies are ignored. A test contains no project or issue details.
 ## Runtime events (version 1)
 
 Every event contains `version`, `id`, `type`, `occurred_at` (UTC ISO timestamp), `workspace_id`,
-`project_id`, and `data`. `project_id` is the Linear project of the issue, or `null` when the issue
+`project_id`, and `data`. `project_id` is the work's project: the Linear project for work from a
+Linear issue, or the project set on the work item for work with no issue. It is `null` when the work
 has no project; only a subscription for all projects receives those. Every `data` object has
-`issue_id` (Linear UUID) and `issue_key`.
+`item_id` and `item_key` (the Paws work item and its key) and `item_url` (the item's page in the
+Paws dashboard). Events queued before Paws added the item fields are sent without them.
 
-| Type                  | Other fields in `data`                                       | Meaning                                                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `question.opened`     | `question_id`, `url` (Linear)                                | An agent or clarification question opened. Paws checks the question is still current before sending.                                                                          |
-| `question.answered`   | `question_id`, `url` (Linear)                                | A question announced by `question.opened` was answered. The answer itself is not sent.                                                                                        |
-| `pull_request.opened` | `pull_number`, `url` (GitHub)                                | Paws recorded the pull request for the issue. Sent once per pull request, not each time Paws publishes to it again.                                                           |
-| `pull_request.ready`  | `pull_number`, `head` (Git SHA), `url` (GitHub)              | The accepted head passed the checks required by the active merge path. This records readiness at a point in time, not a request to merge or a guarantee the PR is still open. |
-| `pull_request.merged` | `pull_number`, `merge_sha` when known, `url` (GitHub)        | GitHub confirmed the merge and Paws finished the work.                                                                                                                        |
-| `item.failed`         | `reason` (a short code such as `run_failed`), `url` (Linear) | The work stopped as failed. Paws does not send the event if the work was restarted before delivery. The failure text is not sent.                                             |
-| `item.cancelled`      | `url` (Linear)                                               | The work was cancelled.                                                                                                                                                       |
+Work from a Linear issue also has `issue_id` (Linear UUID) and `issue_key`, with the same names and
+values as before. Work that has no issue, such as work started in Paws, has neither field, and its
+`url` is the item's page in Paws wherever the table below says Linear. Use `item_id` to match events
+for the same work. Work with no issue belongs to the workspace of the person who started it; when
+that person is a member of more than one workspace, Paws sends no events for it.
+
+| Type                  | Other fields in `data`                                               | Meaning                                                                                                                                                                                                                                                           |
+| --------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `question.opened`     | `question_id`, `answer_url` (Paws), `url` (Linear or Paws)           | The work waits on a person: an agent or clarification question, Closeout asking for help, spent review rounds, or a risk approval before the merge, whose `answer_url` opens the approval on the item page. Paws checks the wait is still current before sending. |
+| `question.answered`   | `question_id`, `url` (Linear or Paws)                                | A wait announced by `question.opened` was answered. The answer itself is not sent.                                                                                                                                                                                |
+| `pull_request.opened` | `pull_number`, `url` (GitHub)                                        | Paws recorded the pull request for the work. Sent once per pull request, not each time Paws publishes to it again.                                                                                                                                                |
+| `pull_request.ready`  | `pull_number`, `head` (Git SHA), `url` (GitHub)                      | The accepted head passed the checks required by the active merge path. This records readiness at a point in time, not a request to merge or a guarantee the PR is still open.                                                                                     |
+| `pull_request.merged` | `pull_number`, `merge_sha` when known, `url` (GitHub)                | GitHub confirmed the merge and Paws finished the work.                                                                                                                                                                                                            |
+| `item.failed`         | `reason` (a short code such as `run_failed`), `url` (Linear or Paws) | The work stopped as failed. Paws does not send the event if the work was restarted before delivery. The failure text is not sent.                                                                                                                                 |
+| `item.cancelled`      | `url` (Linear or Paws)                                               | The work was cancelled.                                                                                                                                                                                                                                           |
 
 A subscription receives only the types it selected. New types may be added to version 1, so ignore
 types you do not handle.

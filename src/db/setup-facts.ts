@@ -58,7 +58,14 @@ export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string
       .limit(1),
   );
   const account = yield* q.one(signedInAgentAccounts(q, workspaceId, userId).limit(1));
+  const workspace = yield* q.one(
+    q.orm
+      .select({ organization: q.t.workspace.linearOrganizationId })
+      .from(q.t.workspace)
+      .where(eq(q.t.workspace.id, workspaceId)),
+  );
   return {
+    linear: (workspace?.organization ?? null) !== null,
     github: yield* githubSetupSteps(q, workspaceId),
     ownRunner: runner !== undefined,
     agent: account !== undefined,

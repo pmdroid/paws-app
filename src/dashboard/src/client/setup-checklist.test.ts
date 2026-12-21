@@ -8,6 +8,7 @@ import { createResourceReader } from "./resource-reader";
 
 const admin: SetupResponse = {
   role: "admin",
+  linear: true,
   github: true,
   issueVms: false,
   ownRunner: false,
@@ -68,4 +69,21 @@ test("a failed setup request leaves Overview visible without the checklist", asy
   const { document, checklist } = await overview(new Response(null, { status: 503 }));
   expect(document.querySelector("h1")?.textContent).toBe("Overview");
   expect(checklist).toBeNull();
+});
+
+test("an admin of a workspace with no Linear sets up with GitHub and starts the first work here", async () => {
+  const ready = { ...admin, linear: false, issueVms: true, agent: true };
+  const { checklist } = await overview(Response.json(ready));
+  const titles = [...(checklist?.querySelectorAll("li b") ?? [])].map((b) => b.textContent);
+  expect(titles).toEqual([
+    "Sign in with GitHub",
+    "Install the GitHub App and choose repositories",
+    "Set up issue VMs",
+    "Add your agent account",
+    "Start your first work",
+  ]);
+  expect(checklist?.textContent).not.toContain("Linear");
+  const next = checklist?.querySelector('[aria-current="step"]');
+  expect(next?.querySelector("b")?.textContent).toBe("Start your first work");
+  expect(next?.querySelector("a")?.getAttribute("href")).toBe("/issues");
 });

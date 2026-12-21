@@ -146,9 +146,19 @@ async function world(extra: number): Promise<Db> {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.taskBlock).values([
-        { blockerLinearIssueId: "lin-PAS-1", blockedLinearIssueId: "lin-PAS-2" },
-        { blockerLinearIssueId: "lin-PAS-3", blockedLinearIssueId: "lin-PAS-2" },
+      q.orm.insert(q.t.workDependency).values([
+        {
+          blockerKind: "linear",
+          blockerRef: "lin-PAS-1",
+          blockedKind: "linear",
+          blockedRef: "lin-PAS-2",
+        },
+        {
+          blockerKind: "linear",
+          blockerRef: "lin-PAS-3",
+          blockedKind: "linear",
+          blockedRef: "lin-PAS-2",
+        },
       ]),
     (q) =>
       q.orm

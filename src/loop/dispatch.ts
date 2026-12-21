@@ -56,7 +56,7 @@ import {
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
-import { parseRemainingParts, type FiledSubIssue } from "../core";
+import { parseRemainingParts, remainingPartDrafts, type FiledSubIssue } from "../core";
 
 /** What `linear.evidence` rows need to upload a Closeout file: the transfer and the store root. */
 export type EvidenceUploads = { files: LinearFileTransfer } & EvidenceStorage;
@@ -337,12 +337,14 @@ async function fileSubIssues(
   const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
   if (!questionId || !sessionId || !proposal)
     throw new Error("Sub-issue filing is missing its approved proposal");
+  const parentIssueId = proposal.parentIssueId;
+  if (parentIssueId === null) throw new Error("Sub-issue filing needs a Linear parent issue");
   const filed =
     proposal.filed ??
     (await tracker.createSubIssues(
       {
         key: questionId,
-        parentIssueId: proposal.parentIssueId,
+        parentIssueId,
         drafts: proposal.drafts,
         repository: proposal.repository,
       },
@@ -381,7 +383,8 @@ async function filePlanProject(
   const sessionId = readString(payload, "sessionId");
   const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
   const project = proposal?.project;
-  if (!questionId || !sessionId || !proposal || !project)
+  const placeholderIssueId = proposal?.parentIssueId;
+  if (!questionId || !sessionId || !proposal || !project || !placeholderIssueId)
     throw new Error("Project filing is missing its approved proposal");
   const filed =
     proposal.filed && proposal.projectFiled
@@ -389,7 +392,7 @@ async function filePlanProject(
       : await tracker.createPlanProject(
           {
             key: questionId,
-            placeholderIssueId: proposal.parentIssueId,
+            placeholderIssueId,
             project,
             drafts: proposal.drafts,
             repository: proposal.repository,
@@ -484,12 +487,7 @@ function remainingIssuesRequest(message: OutboxRow, payload: Record<string, unkn
     parentIssueId: issueId,
     repository: readString(payload, "repository"),
     delegate: true,
-    drafts: parseRemainingParts(payload["parts"]).map((part) => ({
-      title: part.title,
-      description: `${part.scope}\n\nContinues ${identifier}, whose pull request merged: ${pullUrl}`,
-      acceptanceCriteria: ["Everything the scope above lists is done"],
-      blockedBy: [],
-    })),
+    drafts: remainingPartDrafts(parseRemainingParts(payload["parts"]), identifier, pullUrl),
   };
 }
 

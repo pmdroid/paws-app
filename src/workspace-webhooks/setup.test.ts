@@ -331,7 +331,7 @@ test("an explicit workspace-wide setup delivers selected events across projects 
             title: "Synthetic issue",
             linearIdentifier: `EX-${n}`,
             linearIssueId: issueId,
-            linearProjectId: project,
+            projectId: project,
             state: "awaiting_input",
             branchName: `paws/ex-${n}`,
             position: n,
@@ -361,6 +361,7 @@ test("an explicit workspace-wide setup delivers selected events across projects 
     const deliver = workspaceWebhookDeliverer({
       store: f.store,
       secretsDir: f.secretsDir,
+      origin: "https://paws.example.com",
       transport: {
         resolve: async () => [{ address: "8.8.8.8", family: 4 }],
         post: async (_url, init) => {

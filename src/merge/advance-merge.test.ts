@@ -311,7 +311,7 @@ describe("Hoot review-only merge policy", () => {
   test("pending CI is not ready; green CI waits for a human and observes their merge", async () => {
     const h = await start();
     const item = await h.addItem("ENG-1");
-    const linear = (await getWorkItem(h.db, item.id))!.linearIssueId;
+    const linear = (await getWorkItem(h.db, item.id))!.linearIssueId!;
     expect(await reserveHootWrite(h.db, linear, "synthetic-payload-digest")).toBe(true);
     h.state.ci = pendingCi;
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
@@ -357,14 +357,14 @@ describe("Hoot review-only merge policy", () => {
     const child = await h.addItem("ENG-2");
     const parent = (await getWorkItem(h.db, "ENG-1"))!;
     const part = (await getWorkItem(h.db, "ENG-2"))!;
-    await reserveHootWrite(h.db, parent.linearIssueId, "synthetic-parent");
+    await reserveHootWrite(h.db, parent.linearIssueId!, "synthetic-parent");
     await h.db.transaction(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.issueSplit).values({
           id: "split",
           itemId: parent.id,
-          parentIssueId: parent.linearIssueId,
-          parentIdentifier: parent.linearIdentifier,
+          parentIssueId: parent.linearIssueId!,
+          parentIdentifier: parent.linearIdentifier!,
           drafts: [],
           status: "filed",
           createdAt: h.clock.now(),
@@ -372,9 +372,9 @@ describe("Hoot review-only merge policy", () => {
       );
       yield* q.exec(
         q.orm.insert(q.t.issueSplitPart).values({
-          issueId: part.linearIssueId,
+          issueId: part.linearIssueId!,
           splitId: "split",
-          identifier: part.linearIdentifier,
+          identifier: part.linearIdentifier!,
           position: 0,
         }),
       );

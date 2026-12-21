@@ -1,9 +1,12 @@
+import { LINEAR_PROVIDER } from "../core";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   claimReviewFindingIssueSteps,
   getReviewFindingIssueSteps,
   getWorkItemRepositorySteps,
+  ITEM_DEPENDENCY,
+  itemVisibleWith,
   listWorkItemsSteps,
   reviewFindingKey,
   reviewFindingPlace,
@@ -12,10 +15,12 @@ import {
   workspaceMemberSteps,
   type Q,
   type ReviewFindingIssue,
+  type Steps,
   type WorkItemRecord,
   type WorkspaceSession,
 } from "../db";
 import { journalCaught } from "../journal";
+import { saveFollowUpsSteps, workVisibleSteps } from "../follow-ups";
 import type { FiledFindingIssue, FindingIssueRequest } from "../linear";
 import { FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
 import { validWorkspaceCsrf } from "../workspace";
@@ -102,7 +107,7 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         { error: "Send the issue, the review, and the finding's location and text." },
         { status: 400 },
       );
-    const item = await store.run((q) => visibleItemSteps(q, itemId, access.sessionIds));
+    const item = await store.run((q) => visibleItemSteps(q, itemId, access));
     if (item === null) return Response.json({ error: "Issue not found." }, { status: 404 });
     const found = latestPreExisting(
       await options.reviews(item.id),
@@ -128,6 +133,36 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
       return Response.json({ error: "The finding names no line." }, { status: 409 });
     const stored = await store.run((q) => getReviewFindingIssueSteps(q, key));
     if (stored) return Response.json(reply(stored, false));
+    const description = findingIssueDescription({
+      finding: found.finding,
+      reviewId,
+      headSha: found.headSha,
+      repository,
+      identifier: item.key,
+      pageUrl: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(item.key)}`,
+    });
+    const relatedIssueId = item.linearIssueId;
+    if (relatedIssueId === null) {
+      // Work with no Linear issue keeps the finding as follow-up work in Paws.
+      const followUp = {
+        key,
+        finding: { repository, location, text: explanation },
+        place,
+        title: findingIssueTitle(explanation),
+        description,
+      };
+      try {
+        const kept = await store.transaction((q) =>
+          keepFindingSteps(q, item, followUp, access, principal, now()),
+        );
+        return Response.json(reply(kept, true));
+      } catch (error) {
+        if (error instanceof NotKept)
+          return Response.json({ error: error.message }, { status: 409 });
+        journalCaught(error, "finding-issues.keep", item.id);
+        return Response.json({ error: "Paws did not keep the follow-up." }, { status: 500 });
+      }
+    }
     if (options.file === undefined)
       return Response.json({ error: "Linear is not connected." }, { status: 503 });
     let pending = filing.get(key);
@@ -147,16 +182,9 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         const issue = await file(
           {
             key,
-            relatedIssueId: item.linearIssueId,
+            relatedIssueId,
             title: findingIssueTitle(explanation),
-            description: findingIssueDescription({
-              finding: found.finding,
-              reviewId,
-              headSha: found.headSha,
-              repository,
-              identifier: item.linearIdentifier || item.id,
-              pageUrl: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(item.linearIdentifier || item.id)}`,
-            }),
+            description,
           },
           { signal: request.signal },
         );
@@ -165,7 +193,8 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
           repository,
           path: place.path,
           lines: place.lines,
-          linearIssueId: issue.id,
+          sourceKind: LINEAR_PROVIDER,
+          sourceRef: issue.id,
           identifier: issue.identifier,
           url: issue.url,
           itemId: item.id,
@@ -186,20 +215,82 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
   };
 }
 
+class NotKept extends Error {}
+
+type KeptFinding = {
+  key: string;
+  finding: { repository: string; location: string; text: string };
+  place: { path: string; lines: string };
+  title: string;
+  description: string;
+};
+
+/**
+ * Keep a finding on work with no Linear issue as a proposed follow-up work item, and record it
+ * against the finding so the review shows it as filed. A refusal undoes the claim.
+ */
+function* keepFindingSteps(
+  q: Q,
+  item: WorkItemRecord,
+  kept: KeptFinding,
+  access: FindingIssueAccess,
+  principal: FindingIssueAccess["principal"],
+  at: number,
+): Steps<ReviewFindingIssue> {
+  const claim = {
+    key: kept.key,
+    finding: kept.finding,
+    itemId: item.id,
+    by: principal.userId,
+    now: at,
+  };
+  yield* claimReviewFindingIssueSteps(q, claim);
+  const saved = yield* saveFollowUpsSteps(q, {
+    originItemId: item.id,
+    kind: "finding",
+    key: `finding:${kept.key}`,
+    drafts: [
+      {
+        title: kept.title,
+        description: kept.description,
+        acceptanceCriteria: ["The finding is fixed."],
+        blockedBy: [],
+      },
+    ],
+    actor: principal,
+    now: at,
+  });
+  if (!saved.ok) throw new NotKept(saved.refusal.message);
+  const followUp = saved.items[0]!;
+  return yield* saveReviewFindingIssueSteps(q, {
+    key: kept.key,
+    repository: kept.finding.repository,
+    path: kept.place.path,
+    lines: kept.place.lines,
+    sourceKind: ITEM_DEPENDENCY,
+    sourceRef: followUp.id,
+    identifier: followUp.identifier,
+    url: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(followUp.identifier)}`,
+    itemId: item.id,
+    filedBy: principal.userId,
+    filedAt: at,
+  });
+}
+
 function reply(issue: ReviewFindingIssue, filed: boolean) {
   return { identifier: issue.identifier, url: issue.url, filed };
 }
 
 /** The newest visible work item with public id `id`. */
-function* visibleItemSteps(q: Q, id: string, sessionIds: readonly string[]) {
+function* visibleItemSteps(q: Q, id: string, access: FindingIssueAccess) {
   const items: WorkItemRecord[] = yield* listWorkItemsSteps(q);
-  const matches = items.filter(
-    (item) =>
-      (item.linearIdentifier === id || item.id === id) &&
-      item.sessionKey !== null &&
-      sessionIds.includes(item.sessionKey),
+  const named = items.filter(
+    (item) => item.linearIdentifier === id || item.key === id || item.id === id,
   );
-  return matches.at(-1) ?? null;
+  for (const item of named.reverse())
+    if (itemVisibleWith(item, access.sessionIds) || (yield* workVisibleSteps(q, item, access)))
+      return item;
+  return null;
 }
 
 /** The latest round's copy of the pre-existing finding, and the commit that round reviewed. */

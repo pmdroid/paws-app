@@ -5,7 +5,7 @@ import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, type Clock } from "../c
 import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { idleBackstopMs, listenForNotify } from "./notify";
-import { jobInstanceElsewhereSteps, newerMigrationsElsewhereSteps } from "./instances";
+import { liveInstancesSteps, newerMigrationsElsewhereSteps, roleRunsJobs } from "./instances";
 import { journal } from "./journal";
 import { accrueAtJobBoundary } from "./items";
 import {
@@ -27,6 +27,8 @@ export const JOB_IDLE_CLAIM_MS = 1_000;
 const JOB_READY_CHANNEL = "paws_job_ready";
 
 const MIGRATION_HOLD_READ_MS = 5_000;
+
+const RECURRING_REMOVAL_RETRY_MS = 5 * 60_000;
 
 export function jobIdleClaimMs(store: Db): number {
   return idleBackstopMs(store, JOB_IDLE_CLAIM_MS);
@@ -218,10 +220,7 @@ export class JobLoop {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new Error("Invalid job concurrency");
     // run() starts after prepare has registered the complete handler set.
-    for (const job of await this.removeUnknownRecurring())
-      journal(
-        `job ${job.id} ${job.queue} recurring definition removed: No handler for ${job.queue}`,
-      );
+    let removalRetryAt = await this.removeUnknownRecurring();
     this.polling = true;
     // One claimer fills free slots. The control slot still runs when every general slot is busy.
     const stopWake = onJobReady((db) => {
@@ -235,6 +234,8 @@ export class JobLoop {
     );
     try {
       while (!signal.aborted) {
+        if (removalRetryAt !== null && this.clock.mono() >= removalRetryAt)
+          removalRetryAt = await this.removeUnknownRecurring();
         const generation = this.readyGeneration;
         await this.fill(signal, concurrency);
         if (signal.aborted) break;
@@ -248,17 +249,25 @@ export class JobLoop {
     }
   }
 
-  private async removeUnknownRecurring(): Promise<{ id: number; queue: string }[]> {
+  private async removeUnknownRecurring(): Promise<number | null> {
     const registered = [...this.handlers.keys()];
+    const retryAt = this.clock.mono() + RECURRING_REMOVAL_RETRY_MS;
     try {
       const instanceId = this.options.instanceId;
       const now = this.clock.now();
-      if (await this.store.run((q) => jobInstanceElsewhereSteps(q, instanceId, now))) return [];
-      return await this.store.run((q) => removeUnknownRecurringJobsSteps(q, registered));
+      const live = await this.store.run((q) => liveInstancesSteps(q, now));
+      const version = live.find((entry) => entry.id === instanceId)?.version ?? null;
+      const others = live.filter((entry) => entry.id !== instanceId && roleRunsJobs(entry.role));
+      if (others.some((entry) => version === null || entry.version !== version)) return retryAt;
+      for (const job of await this.store.run((q) => removeUnknownRecurringJobsSteps(q, registered)))
+        journal(
+          `job ${job.id} ${job.queue} recurring definition removed: No handler for ${job.queue}`,
+        );
+      return null;
     } catch (error) {
       // The same lock that used to reject tick also rejected run() before workers existed.
       journalCaught(error, "loop.run.removeUnknownRecurring", null);
-      return [];
+      return retryAt;
     }
   }
 

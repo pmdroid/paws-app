@@ -131,3 +131,64 @@ test("a configured GitHub App checks GitHub at once when Integrations is already
   await settle();
   expect(requested).toContain("/api/workspaces/github-connect");
 });
+
+test("an admin setting up Paws without Linear sees the GitHub sign-in steps", async () => {
+  respond(
+    Response.json({
+      role: "admin",
+      workspaceId: "w",
+      csrfToken: "t",
+      workspaces: [],
+      signIn: "github",
+      setup: { repositories: 0, complete: false },
+    }),
+  );
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  const content = window.document.querySelector("#page-content")!;
+  expect([...content.querySelectorAll("[data-setup-step] b")].map((b) => b.textContent)).toEqual([
+    "Signed in with GitHub",
+    "Connect GitHub",
+    "Choose repositories",
+  ]);
+  expect(content.textContent).not.toContain("Linear");
+});
+
+test("a workspace without Linear leaves out the Linear account, connection and updates", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url) === "/api/auth/session"
+      ? Response.json({
+          role: "admin",
+          workspaceId: "w",
+          csrfToken: "t",
+          user: { name: "Ada", email: "ada@example.com" },
+          workspaces: [{ id: "w", name: "Paws", role: "admin" }],
+          signIn: "github",
+          setup: { repositories: 1, complete: true },
+        })
+      : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(true);
+  const root = window.document.querySelector("#workspace-access")!;
+  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe("Your account");
+  expect(root.querySelector("#linear-updates-title")).toBeNull();
+  expect([...root.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain("Linear");
+});
+
+test("a Linear workspace keeps the Linear account and connection", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url) === "/api/auth/session"
+      ? Response.json({
+          role: "admin",
+          workspaceId: "w",
+          csrfToken: "t",
+          workspaces: [{ id: "w", name: "Acme", role: "admin" }],
+          signIn: "linear",
+          setup: { repositories: 1, complete: true },
+        })
+      : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(true);
+  const root = window.document.querySelector("#workspace-access")!;
+  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe(
+    "Linear account",
+  );
+  expect([...root.querySelectorAll("h2")].map((h) => h.textContent)).toContain("Linear");
+});

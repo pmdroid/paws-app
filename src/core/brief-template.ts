@@ -38,8 +38,8 @@ export const BRIEF_TEMPLATE_MAX = 64_000;
 export const BRIEF_RUN_SAMPLES: Record<(typeof BRIEF_RUN_PLACEHOLDERS)[number], string> = {
   user_updates: "[Sample] User update:\nThis stands in for messages the person sends during a run.",
   task_context: "[Sample] Task context filled when a turn runs.",
-  session_context: "[Sample] Linear session context filled when a turn runs.",
-  conversation: "[Sample] Immutable Linear conversation history:\n[]",
+  session_context: "[Sample] Session context filled when a turn runs.",
+  conversation: "[Sample] Immutable conversation history:\n[]",
 };
 
 export type WorkContextInput = {
@@ -109,7 +109,7 @@ export function legacyWorkContext(input: WorkContextInput): string {
     input.taskContext,
     input.sessionContext,
     input.activities.length
-      ? `Immutable Linear conversation history:\n${JSON.stringify(input.activities)}`
+      ? `Immutable conversation history:\n${JSON.stringify(input.activities)}`
       : "",
   ]
     .filter(Boolean)
@@ -131,7 +131,7 @@ export function briefValues(input: WorkContextInput): BriefValues {
     task_context: input.taskContext,
     session_context: input.sessionContext,
     conversation: input.activities.length
-      ? `Immutable Linear conversation history:\n${JSON.stringify(input.activities)}`
+      ? `Immutable conversation history:\n${JSON.stringify(input.activities)}`
       : "",
   };
 }

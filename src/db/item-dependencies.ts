@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -10,16 +11,19 @@ import {
   ne,
   not,
   notInArray,
+  or,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
+  LINEAR_PROVIDER,
   delegationHasOpenWork,
   parentIssueIdSql,
   type TaskMode,
   type WorkItemState,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
+import { ITEM_DEPENDENCY, type DependencyNode } from "./task-blocks";
 
 export type DependencyItem = {
   id: string;
@@ -48,8 +52,10 @@ export type DependencyIdentity = {
 export type DependencySnapshot = {
   generation: number;
   scope: string;
-  linearStates: string;
-  linearIdentifiers: string;
+  /** Each blocker's state in its source, as JSON `[ref, state]` pairs. */
+  blockerStates: string;
+  /** Each blocker's key in its source, as JSON `[ref, key]` pairs. */
+  blockerKeys: string;
   externalEvidence: string;
   workspaceId: string;
 };
@@ -163,7 +169,7 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
         id: workItem.id,
         delegationId: workItem.delegationId,
         linearIssueId: workItem.linearIssueId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         title: workItem.title,
         state: workItem.state,
         cancelRequested: workItem.cancelRequested,
@@ -176,6 +182,8 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
       .where(
         and(
           inArray(workItem.delegationId, [...delegationIds]),
+          // Dependencies are Linear blocker links, so only items from a Linear issue take part.
+          isNotNull(workItem.linearIssueId),
           sql`COALESCE(${workItemSpecification.present},1)=1`,
         ),
       )
@@ -183,6 +191,7 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
   );
   return rows.map((row): DependencyItem => ({
     ...row,
+    linearIssueId: row.linearIssueId!,
     state: row.state as WorkItemState,
     mode: row.mode as TaskMode | null,
     brief: row.brief === null ? null : JSON.stringify(row.brief),
@@ -205,8 +214,8 @@ export function* listDependencySnapshotsSteps(q: Q, itemIds: readonly string[]) 
         itemId: itemDependencySnapshot.itemId,
         generation: itemDependencySnapshot.generation,
         scope: itemDependencySnapshot.scope,
-        linearStates: itemDependencySnapshot.linearStates,
-        linearIdentifiers: itemDependencySnapshot.linearIdentifiers,
+        blockerStates: itemDependencySnapshot.blockerStates,
+        blockerKeys: itemDependencySnapshot.blockerKeys,
         externalEvidence: itemDependencySnapshot.externalEvidence,
         workspaceId: itemDependencySnapshot.workspaceId,
       })
@@ -219,8 +228,8 @@ export function* listDependencySnapshotsSteps(q: Q, itemIds: readonly string[]) 
       {
         generation: row.generation,
         scope: storedText(row.scope),
-        linearStates: storedText(row.linearStates),
-        linearIdentifiers: storedText(row.linearIdentifiers),
+        blockerStates: storedText(row.blockerStates),
+        blockerKeys: storedText(row.blockerKeys),
         externalEvidence: storedText(row.externalEvidence),
         workspaceId: row.workspaceId,
       } satisfies DependencySnapshot,
@@ -249,6 +258,8 @@ export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: strin
         and(
           eq(workItem.delegationId, delegationId),
           notInArray(workItem.state, ["completed", "merged", "cancelled"]),
+          // Only work from Linear reads its blockers into a snapshot.
+          isNotNull(workItem.linearIssueId),
           sql`NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)`,
           sql`NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})`,
         ),
@@ -290,17 +301,24 @@ export async function delegationHasReconciliationWork(
   return store.run((q) => delegationHasReconciliationWorkSteps(q, delegationId));
 }
 
+/** The Linear blocking relations stored for the given blocked Linear issues. */
 export function* listBlocksOfSteps(q: Q, blockedLinearIssueIds: string[]) {
   if (blockedLinearIssueIds.length === 0) return [];
-  const { taskBlock } = q.t;
+  const { workDependency } = q.t;
   return yield* q.all(
     q.orm
       .select({
-        blockerLinearIssueId: taskBlock.blockerLinearIssueId,
-        blockedLinearIssueId: taskBlock.blockedLinearIssueId,
+        blockerLinearIssueId: workDependency.blockerRef,
+        blockedLinearIssueId: workDependency.blockedRef,
       })
-      .from(taskBlock)
-      .where(inArray(taskBlock.blockedLinearIssueId, blockedLinearIssueIds)),
+      .from(workDependency)
+      .where(
+        and(
+          eq(workDependency.blockerKind, LINEAR_PROVIDER),
+          eq(workDependency.blockedKind, LINEAR_PROVIDER),
+          inArray(workDependency.blockedRef, blockedLinearIssueIds),
+        ),
+      ),
   );
 }
 
@@ -322,8 +340,8 @@ type NewDependencySnapshot = {
   workspaceId: string;
   generation: number;
   scope: string;
-  linearStates: string;
-  linearIdentifiers: string;
+  blockerStates: string;
+  blockerKeys: string;
   externalEvidence?: string;
 };
 
@@ -337,8 +355,8 @@ export function* saveDependencySnapshotSteps(q: Q, snapshot: NewDependencySnapsh
         workspaceId: snapshot.workspaceId,
         generation: snapshot.generation,
         scope: JSON.parse(snapshot.scope),
-        linearStates: JSON.parse(snapshot.linearStates),
-        linearIdentifiers: JSON.parse(snapshot.linearIdentifiers),
+        blockerStates: JSON.parse(snapshot.blockerStates),
+        blockerKeys: JSON.parse(snapshot.blockerKeys),
         externalEvidence: JSON.parse(snapshot.externalEvidence ?? "{}"),
       })
       .onConflictDoUpdate({
@@ -346,8 +364,8 @@ export function* saveDependencySnapshotSteps(q: Q, snapshot: NewDependencySnapsh
         set: {
           generation: sql`excluded.generation`,
           scope: sql`excluded.scope`,
-          linearStates: sql`excluded.linear_states`,
-          linearIdentifiers: sql`excluded.linear_identifiers`,
+          blockerStates: sql`excluded.blocker_states`,
+          blockerKeys: sql`excluded.blocker_keys`,
           externalEvidence: sql`excluded.external_evidence`,
         },
         setWhere: sql`${itemDependencySnapshot.workspaceId}=excluded.workspace_id`,
@@ -487,4 +505,127 @@ export function* missingSnapshotTargetsSteps(q: Q) {
         ),
       ),
   );
+}
+
+/** A work item that orders its work by edges between work items, not by a Linear snapshot. */
+export type ItemDependencyTarget = {
+  id: string;
+  delegationId: string;
+  key: string;
+  state: WorkItemState;
+  cancelRequested: number;
+  mode: TaskMode | null;
+  /** The outside issue the item came from, as a dependency end, when it has one. */
+  issue: DependencyNode | null;
+};
+
+/** The work item, when it is present and did not come from Linear. */
+export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
+  const { workItem, workItemSpecification, workItemTask } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        id: workItem.id,
+        delegationId: workItem.delegationId,
+        key: itemKeySql(workItem),
+        state: workItem.state,
+        cancelRequested: workItem.cancelRequested,
+        mode: workItemTask.mode,
+        issueProvider: workItem.issueProvider,
+        issueExternalId: workItem.issueExternalId,
+      })
+      .from(workItem)
+      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
+      .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
+      .where(
+        and(
+          eq(workItem.id, itemId),
+          isNull(workItem.linearIssueId),
+          sql`COALESCE(${workItemSpecification.present},1)=1`,
+        ),
+      ),
+  );
+  if (!row) return null;
+  const { issueProvider, issueExternalId, ...item } = row;
+  return {
+    ...item,
+    state: item.state as WorkItemState,
+    mode: item.mode as TaskMode | null,
+    issue:
+      issueProvider !== null && issueExternalId !== null
+        ? { kind: issueProvider, ref: issueExternalId }
+        : null,
+  } satisfies ItemDependencyTarget;
+}
+
+/** A work item at the blocking end of a dependency. */
+export type DependencyBlockerItem = {
+  id: string;
+  key: string;
+  state: WorkItemState;
+  mode: TaskMode | null;
+  cancelRequested: number;
+  mergeSha: string | null;
+};
+
+/** The key of a dependency end, for maps. */
+export function dependencyNodeKey(node: DependencyNode): string {
+  return `${node.kind}:${node.ref}`;
+}
+
+/**
+ * The work items behind each dependency end, oldest first: the work item itself, or every work
+ * item that holds the outside issue. An end with no work item is missing from the map.
+ */
+export function* listDependencyBlockerItemsSteps(q: Q, nodes: readonly DependencyNode[]) {
+  const { remoteMergeFact, workItem, workItemSpecification, workItemTask } = q.t;
+  const itemIds = nodes.filter((node) => node.kind === ITEM_DEPENDENCY).map((node) => node.ref);
+  const issues = nodes.filter((node) => node.kind !== ITEM_DEPENDENCY);
+  const found = new Map<string, DependencyBlockerItem[]>();
+  if (itemIds.length === 0 && issues.length === 0) return found;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: workItem.id,
+        key: itemKeySql(workItem),
+        state: workItem.state,
+        mode: workItemTask.mode,
+        cancelRequested: workItem.cancelRequested,
+        mergeSha: remoteMergeFact.mergeSha,
+        issueProvider: workItem.issueProvider,
+        issueExternalId: workItem.issueExternalId,
+      })
+      .from(workItem)
+      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
+      .leftJoin(remoteMergeFact, eq(remoteMergeFact.itemId, workItem.id))
+      .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
+      .where(
+        and(
+          sql`COALESCE(${workItemSpecification.present},1)=1`,
+          or(
+            itemIds.length ? inArray(workItem.id, itemIds) : undefined,
+            ...issues.map((node) =>
+              and(eq(workItem.issueProvider, node.kind), eq(workItem.issueExternalId, node.ref)),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(workItem.createdAt), asc(workItem.id)),
+  );
+  const wanted = new Set(itemIds);
+  for (const { issueProvider, issueExternalId, ...row } of rows) {
+    const item: DependencyBlockerItem = {
+      ...row,
+      state: row.state as WorkItemState,
+      mode: row.mode as TaskMode | null,
+    };
+    const keys = [
+      ...(wanted.has(row.id) ? [dependencyNodeKey({ kind: ITEM_DEPENDENCY, ref: row.id })] : []),
+      ...(issueProvider !== null && issueExternalId !== null
+        ? [dependencyNodeKey({ kind: issueProvider, ref: issueExternalId })]
+        : []),
+    ];
+    for (const key of keys) found.set(key, [...(found.get(key) ?? []), item]);
+  }
+  return found;
 }

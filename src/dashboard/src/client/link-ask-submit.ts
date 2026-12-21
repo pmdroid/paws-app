@@ -1,8 +1,9 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
+import { dismissClosedQuestion } from "./issue-questions";
 import {
   linkAskMessage,
-  linkAskPending,
+  linkAskLocked,
   setBypassMode,
   setBypassReason,
   setBypassSelection,
@@ -44,7 +45,7 @@ function updateBypassSelection(form: HTMLFormElement, questionId: string): void 
   const chosen = chosenChecks(form);
   setBypassSelection(questionId, chosen);
   const button = form.querySelector<HTMLButtonElement>('button[value="approve"]');
-  if (button) button.disabled = chosen.length === 0 || linkAskPending(questionId);
+  if (button) button.disabled = chosen.length === 0 || linkAskLocked(questionId);
 }
 
 export function linkAskBody(input: {
@@ -67,13 +68,19 @@ export function linkAskBody(input: {
   return { questionId, decision, note: input.note };
 }
 
+function serverError(body: unknown): string | null {
+  return typeof body === "object" && body && "error" in body && typeof body.error === "string"
+    ? body.error
+    : null;
+}
+
 /** Posts the decision with the CSRF token. Returns whether the event was a link ask form. */
 export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): boolean {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset["linkAsk"] === undefined) return false;
   event.preventDefault();
   const questionId = form.dataset["linkAsk"];
-  if (linkAskPending(questionId)) return true;
+  if (linkAskLocked(questionId)) return true;
   const decision = event.submitter instanceof HTMLButtonElement ? event.submitter.value : "approve";
   const note = form.querySelector<HTMLTextAreaElement>('textarea[name="note"]')?.value ?? "";
   const status = form.querySelector("[role=status]");
@@ -121,20 +128,23 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
         ),
       });
       const body: unknown = await response.json().catch(() => null);
-      if (!response.ok)
-        throw new Error(
-          typeof body === "object" && body && "error" in body && typeof body.error === "string"
-            ? body.error
-            : "The decision was not sent. Refresh and try again.",
-        );
-      setLinkAskDraft(questionId, null);
-      setLinkAskStatus(questionId, "Decision sent.", false);
+      if (!response.ok) {
+        const message = serverError(body) ?? "The decision was not sent. Refresh and try again.";
+        // A refusal keeps the typed note and locks the buttons: retrying would be refused again.
+        if (response.status === 403) setLinkAskStatus(questionId, message, false, "refused");
+        else setLinkAskStatus(questionId, message, false, "failed");
+      } else {
+        setLinkAskDraft(questionId, null);
+        // Locked until the refresh drops the card, so a second press cannot send it twice.
+        setLinkAskStatus(questionId, "Decision sent.", false, "sent");
+      }
     } catch (error) {
       journalCaught(error, "link-ask.submit.fetch", null);
       setLinkAskStatus(
         questionId,
         error instanceof Error ? error.message : "The decision was not sent. Try again.",
         false,
+        "failed",
       );
     }
     if (status) status.textContent = linkAskMessage(questionId);
@@ -151,7 +161,7 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
   const itemId = button?.dataset["linkAskStop"];
   const questionId = form?.dataset["linkAsk"];
   if (!button || !itemId || !questionId) return false;
-  if (linkAskPending(questionId)) return true;
+  if (linkAskLocked(questionId)) return true;
   const status = form?.querySelector("[role=status]");
   setLinkAskStatus(questionId, "Stopping…", true);
   if (status) status.textContent = "Stopping…";
@@ -181,5 +191,18 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
     if (status) status.textContent = linkAskMessage(questionId);
     await reload();
   })();
+  return true;
+}
+
+/** Removes a kept-reply note when its Dismiss is pressed. Returns whether the click was one. */
+export function dismissClosedQuestionClick(event: MouseEvent): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const button = target.closest<HTMLButtonElement>("[data-dismiss-closed-question]");
+  const questionId = button?.dataset["dismissClosedQuestion"];
+  const itemId = button?.dataset["item"];
+  if (!button || !questionId || !itemId) return false;
+  dismissClosedQuestion(itemId, questionId);
+  button.closest("[data-closed-question]")?.remove();
   return true;
 }

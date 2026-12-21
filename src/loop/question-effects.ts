@@ -41,6 +41,7 @@ import {
   unreportedReviewRepliesSteps,
   commandInstance,
   type HeldHandoff,
+  type PlanProposal,
   type Q,
   type Steps,
   type VisualReviewMark,
@@ -50,6 +51,7 @@ import {
   findOpenQuestionSteps,
   getVisualReviewSteps,
   handoffNote,
+  pawsOnlySession,
   type AnswerEffects,
   type StoredQuestion,
 } from "../questions";
@@ -59,7 +61,9 @@ import {
   planDecision,
   planEditHandoff,
   planOptions,
+  planSavedResponse,
 } from "./plan-proposal";
+import { saveFollowUpsSteps } from "../follow-ups";
 import {
   RETRY_CLOSEOUT,
   RETRY_REVIEW,
@@ -99,10 +103,10 @@ import {
 } from "./nothing-to-publish";
 
 function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
-  if (
-    question.answerEventKey !== null &&
-    (yield* getWorkItemSteps(q, question.itemId))?.sessionKey === question.sessionId
-  )
+  if (question.answerEventKey === null) return;
+  const item = yield* getWorkItemSteps(q, question.itemId);
+  // Only a Linear session has turns to consume; work with no source answers in Paws alone.
+  if (item?.sessionId === question.sessionId && !pawsOnlySession(item))
     yield* applyLinearTurnsSteps(q, question.sessionId, [question.answerEventKey], question.itemId);
 }
 
@@ -306,7 +310,7 @@ export function questionEffects(
         q,
         item,
         "review",
-        `Stopped after the fix rounds were spent, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+        `Stopped after the fix rounds were spent, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
         input.now,
         { stoppedByAnswer: true },
       );
@@ -324,7 +328,7 @@ export function questionEffects(
         q,
         item,
         "review",
-        `Stopped, as asked in Linear, instead of building on someone else's commits. Paws doesn't force-push over them: reset \`${item.branchName || worktreeBranch(item)}\` to ${head ? `\`${head.slice(0, 12)}\`` : "Paws's last head"} on GitHub, then restart the task.`,
+        `Stopped, as asked, instead of building on someone else's commits. Paws doesn't force-push over them: reset \`${item.branchName || worktreeBranch(item)}\` to ${head ? `\`${head.slice(0, 12)}\`` : "Paws's last head"} on GitHub, then restart the task.`,
         input.now,
         { stoppedByAnswer: true },
       );
@@ -395,7 +399,7 @@ export function questionEffects(
       q,
       item,
       question.reason === SLOW_CI_REASON ? "merge" : "cap:time",
-      `${question.reason === SLOW_CI_REASON ? "Stopped while GitHub CI was pending" : "Stopped at the time limit"}, as asked in Linear. The ${item.acceptedHead === null ? "work" : "accepted work"} is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+      `${question.reason === SLOW_CI_REASON ? "Stopped while GitHub CI was pending" : "Stopped at the time limit"}, as asked. The ${item.acceptedHead === null ? "work" : "accepted work"} is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
       input.now,
       { stoppedByAnswer: true },
     );
@@ -476,6 +480,7 @@ export function questionEffects(
         },
         now: input.now,
       });
+    else if (proposal.parentIssueId === null) yield* savePlanStepsInPaws(q, question, proposal);
     else
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
@@ -492,6 +497,41 @@ export function questionEffects(
         },
         now: input.now,
       });
+  }
+  /**
+   * Work with no Linear issue keeps its plan in Paws: each step becomes a proposed work item in
+   * the plan's group, ordered by its blockers, for a person to start from the dashboard. The
+   * answer's transaction saves them, and the question's key saves nothing twice.
+   */
+  function* savePlanStepsInPaws(
+    q: Q,
+    question: StoredQuestion,
+    proposal: PlanProposal,
+  ): Steps<void> {
+    const saved = yield* saveFollowUpsSteps(q, {
+      originItemId: question.itemId,
+      kind: "plan",
+      key: `plan:${question.id}`,
+      drafts: proposal.drafts,
+      runId: question.runId,
+      now: input.now,
+    });
+    const item = yield* getWorkItemSteps(q, question.itemId);
+    yield* enqueueOutboxOnceSteps(q, {
+      target: "linear",
+      op: "activity",
+      orderingKey: question.sessionId,
+      idempotencyKey: `plan-filed:${question.id}`,
+      payload: {
+        sessionId: question.sessionId,
+        itemId: question.itemId,
+        kind: "response",
+        body: saved.ok
+          ? planSavedResponse(item?.key ?? question.itemId, saved.items)
+          : `Paws saved none of the steps: ${saved.refusal.message}`,
+      },
+      now: input.now,
+    });
   }
   function* agentHung(q: Q, question: StoredQuestion): Steps<void> {
     if (question.answer?.trim().toLowerCase() !== AGENT_HUNG_STOP.toLowerCase()) {
@@ -529,7 +569,7 @@ export function questionEffects(
       q,
       item,
       "run_error",
-      `Stopped after ${cause}, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+      `Stopped after ${cause}, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
       input.now,
       { stoppedByAnswer: true },
     );
@@ -608,7 +648,7 @@ export function questionEffects(
             q,
             item,
             "reverify",
-            `Stopped because the reviewer model matched the implementation model, as asked in Linear. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
+            `Stopped because the reviewer model matched the implementation model, as asked. The work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
             input.now,
             { stoppedByAnswer: true },
           );

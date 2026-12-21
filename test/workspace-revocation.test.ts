@@ -544,7 +544,7 @@ test("revocation stops explicit owners and delegators without session metadata",
         ),
       )
       .catch((error: unknown) => error)) as Error;
-    expect(String(nullIdentity.cause)).toContain("not-null");
+    expect(String(nullIdentity.cause)).toContain("workspace_user_sign_in");
     const cases = [
       ["owner-no-session", "member", "outside", null, true, true],
       ["owner-missing-session", "member", null, "missing-owner", true, false],
