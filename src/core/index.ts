@@ -34,7 +34,13 @@ export {
   type PlanProjectFiled,
   type SubIssueDraft,
 } from "./plan";
-export { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./sub-issue-format";
+export {
+  checkSubIssueSections,
+  parseSubIssue,
+  renderSubIssue,
+  type ParsedSubIssue,
+  type SubIssueSections,
+} from "./sub-issue-format";
 export {
   MAX_REMAINING_PARTS,
   parseRemainingParts,

@@ -439,6 +439,17 @@ export const LINK_ASK_KINDS = [
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
+export const LINK_ASK_DECISION_NAMES = [
+  "approve",
+  "changes",
+  "answer",
+  "rethink",
+  "continue",
+  "split",
+  "stop",
+] as const;
+export type LinkAskDecisionName = (typeof LINK_ASK_DECISION_NAMES)[number];
+
 /** A decision a signed-in person makes on the item page. Linear carries its `link`. */
 export interface StatusLinkAsk {
   kind: LinkAskKind;
@@ -457,6 +468,11 @@ export interface StatusLinkAsk {
   /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
   spend?: StatusSpendAsk;
+  /**
+   * The decisions the server takes for this ask, Split only when it is offered. Absent from older
+   * servers; the card then shows the kind's usual choices.
+   */
+  decisions?: LinkAskDecisionName[];
 }
 
 export interface StatusSpendAsk {
@@ -466,6 +482,13 @@ export interface StatusSpendAsk {
   runs: number;
   diff?: { lines: number; files: number };
   split: boolean;
+  /**
+   * Set when the item reached its agent turn limit: the turns it had, the limit, and how many
+   * more turns Keep going allows.
+   */
+  turns?: { count: number; limit: number; step: number };
+  /** True when spend stayed under the budget, so only the turn limit stopped the work. */
+  underBudget?: boolean;
 }
 
 /**
@@ -522,6 +545,10 @@ export interface StatusReviewRounds {
   bugClass: string | null;
   /** How many more rounds Keep going grants, when the policy says. */
   limit: number | null;
+  /** Whether Split the issue is offered. */
+  split?: boolean;
+  /** Why Paws recommends splitting; Split leads the choices when set. */
+  recommendSplit?: string;
 }
 
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
@@ -1018,6 +1045,8 @@ export interface IssueDetailResponse {
   timeCost?: StatusTimeCost;
   /** The item's Paws session: its activity and every question with who answered it. */
   session?: StatusSessionTimeline;
+  /** The latest split Paws stored for this item, read from its split decision. */
+  split?: StatusSplit;
 }
 
 const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
@@ -1042,6 +1071,58 @@ export interface StatusSessionTimeline {
     askedAt: string;
     answeredAt: string | null;
   }[];
+}
+
+export const SPLIT_STATUSES = ["asked", "approved", "auto", "rejected", "edited"] as const;
+export type SplitStatus = (typeof SPLIT_STATUSES)[number];
+
+/**
+ * A split proposal and its decision. `asked` waits on `questionId`; `stale` marks an `asked`
+ * split whose question is no longer open or whose item no longer waits for it. `approved` and
+ * `auto` file `drafts` once; `children` holds what was filed, by draft position.
+ */
+export interface StatusSplit {
+  id: string;
+  status: SplitStatus;
+  questionId: string | null;
+  stale: boolean;
+  /** 1 for the first proposal on this item; higher after feedback asked for a revision. */
+  revision: number;
+  proposedAt: string;
+  filedAt: string | null;
+  closedAt: string | null;
+  drafts: StatusSplitDraft[];
+  children: StatusSplitChild[];
+}
+
+/** One proposed sub-issue. Sections absent from the stored description are left out. */
+export interface StatusSplitDraft {
+  title: string;
+  problem?: string;
+  evidence?: string;
+  change?: string[];
+  hardCases?: string;
+  leaveAlone?: string;
+  sizeBudget?: number;
+  other?: string;
+  acceptance: string[];
+  /** Positions of earlier drafts that must merge first. */
+  waitsFor: number[];
+}
+
+export interface StatusSplitChild {
+  position: number;
+  identifier: string;
+  url: string | null;
+  merged: boolean;
+  /** Present when the viewer can open the child's own item. */
+  path?: string;
+  state?: ItemState;
+  /**
+   * The child's open questions, as `/api/questions` lists them to this viewer. Present only with
+   * `path`; answers go through the question answer route like any other question.
+   */
+  questions?: StatusQuestion[];
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1268,6 +1349,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
           ? {}
           : { session: readSessionTimeline(body.session, `${path}.session`) }),
         ...timeCostOf(body.timeCost),
+        ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -2146,6 +2228,72 @@ function readPullCiAndSize(
 
 const CI_STATES = ["pending", "passed", "failed"] as const;
 
+function readSplit(input: unknown, path: string): StatusSplit {
+  const body = object(input, path);
+  const drafts = array(body, "drafts", path).map((entry, index) =>
+    readSplitDraft(entry, `${path}.drafts[${index}]`),
+  );
+  return {
+    id: text(body, "id", path),
+    status: oneOf(string(body, "status", path), SPLIT_STATUSES, `${path}.status`),
+    questionId: nullableText(body, "questionId", path),
+    stale: boolean(body, "stale", path),
+    revision: positiveInteger(body, "revision", path),
+    proposedAt: dateString(body, "proposedAt", path),
+    filedAt: nullableDate(body, "filedAt", path),
+    closedAt: nullableDate(body, "closedAt", path),
+    drafts,
+    children: array(body, "children", path).map((entry, index) =>
+      readSplitChild(entry, `${path}.children[${index}]`),
+    ),
+  };
+}
+
+function readSplitDraft(input: unknown, path: string): StatusSplitDraft {
+  const body = object(input, path);
+  const optional = (key: "problem" | "evidence" | "hardCases" | "leaveAlone" | "other") =>
+    body[key] === undefined ? {} : { [key]: text(body, key, path) };
+  return {
+    title: text(body, "title", path),
+    ...optional("problem"),
+    ...optional("evidence"),
+    ...(body.change === undefined ? {} : { change: stringArray(body, "change", path) }),
+    ...optional("hardCases"),
+    ...optional("leaveAlone"),
+    ...(body.sizeBudget === undefined
+      ? {}
+      : { sizeBudget: positiveInteger(body, "sizeBudget", path) }),
+    ...optional("other"),
+    acceptance: stringArray(body, "acceptance", path),
+    waitsFor: array(body, "waitsFor", path).map((entry, index) => {
+      if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 0)
+        throw new DashboardContractError(`${path}.waitsFor[${index}] must be an integer >= 0`);
+      return entry;
+    }),
+  };
+}
+
+function readSplitChild(input: unknown, path: string): StatusSplitChild {
+  const body = object(input, path);
+  return {
+    position: count(body, "position", path),
+    identifier: text(body, "identifier", path),
+    url: body.url === null ? null : text(body, "url", path),
+    merged: boolean(body, "merged", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    ...(body.state === undefined
+      ? {}
+      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.questions === undefined
+      ? {}
+      : {
+          questions: array(body, "questions", path).map((entry, index) =>
+            readQuestion(entry, index),
+          ),
+        }),
+  };
+}
+
 function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const body = object(input, path);
   const identifier = text(body, "identifier", path);
@@ -2680,7 +2828,8 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
 function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
   const kind = oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`);
-  const loose = kind === "spend" ? string : text;
+  // A spend ask and a question asked before the first commit have no head.
+  const loose = kind === "spend" || kind === "question" ? string : text;
   return {
     kind,
     head: loose(body, "head", path),
@@ -2693,6 +2842,15 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
     ...(body.spend === undefined ? {} : { spend: readSpendAsk(body.spend, `${path}.spend`) }),
+    ...(body.decisions === undefined
+      ? {}
+      : {
+          // A decision this dashboard does not know is left out rather than failing the page.
+          decisions: stringArray(body, "decisions", path).filter(
+            (decision): decision is LinkAskDecisionName =>
+              (LINK_ASK_DECISION_NAMES as readonly string[]).includes(decision),
+          ),
+        }),
   };
 }
 
@@ -2705,6 +2863,7 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
     return value;
   };
   const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
+  const turns = body.turns === undefined ? undefined : object(body.turns, `${path}.turns`);
   return {
     ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
     runs: count(body, "runs", path),
@@ -2717,6 +2876,16 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
         }
       : {}),
     split: optionalBoolean(body, "split"),
+    ...(turns
+      ? {
+          turns: {
+            count: count(turns, "count", `${path}.turns`),
+            limit: count(turns, "limit", `${path}.turns`),
+            step: count(turns, "step", `${path}.turns`),
+          },
+        }
+      : {}),
+    ...(body.underBudget === true ? { underBudget: true } : {}),
   };
 }
 
@@ -2784,6 +2953,10 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),
     limit: optionalCount(body, "limit", path),
+    ...(body.split === true ? { split: true } : {}),
+    ...(typeof body.recommendSplit === "string" && body.recommendSplit.trim()
+      ? { recommendSplit: body.recommendSplit }
+      : {}),
   };
 }
 

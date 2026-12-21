@@ -132,6 +132,7 @@ import {
   type CloseoutStepRecord,
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
+  type LinkAsk,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
   itemVisibleWith,
@@ -139,6 +140,7 @@ import {
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
+import { splitFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -195,6 +197,8 @@ import {
   type StatusPullRequest,
   type StatusQuestion,
   type StatusSpendAsk,
+  type LinkAskDecisionName,
+  type StatusSplit,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -383,6 +387,7 @@ type ItemDetail = IssueScope &
     | "untrustedFeedback"
     | "session"
     | "timeCost"
+    | "split"
   > & {
     id: string;
     issue: StatusItem;
@@ -458,9 +463,20 @@ async function readQuestionList(
 }
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
-  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  const { spentUsd, budgetUsd, stepUsd, runs, diff, turns } = spend;
   const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
+  return {
+    ...{ spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split },
+    ...(turns ? { turns: { count: turns.count, limit: turns.limit, step: turns.step } } : {}),
+    ...(spend.underBudget ? { underBudget: true } : {}),
+  };
+}
+
+/** The decisions the link ask route takes for this ask, Split only where the ask offers it. */
+function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
+  const split =
+    ask.kind === "rounds" ? !!ask.rounds?.split : ask.kind === "spend" ? !!ask.spend?.split : true;
+  return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {
@@ -622,6 +638,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
     ...(detail.session === undefined ? {} : { session: detail.session }),
     ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
+    ...(detail.split === undefined ? {} : { split: detail.split }),
   };
 }
 
@@ -769,6 +786,7 @@ async function readItemDetail(
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -2511,9 +2529,14 @@ export async function questionsFor(
                       open: linkAsk.rounds.open,
                       bugClass: linkAsk.rounds.bugClass,
                       limit: linkAsk.rounds.limit,
+                      ...(linkAsk.rounds.split ? { split: true } : {}),
+                      ...(linkAsk.rounds.split && linkAsk.rounds.recommendSplit
+                        ? { recommendSplit: linkAsk.rounds.recommendSplit }
+                        : {}),
                     },
                   }),
               ...(linkAsk.spend === null ? {} : { spend: spendAsk(linkAsk.spend) }),
+              decisions: linkAskDecisions(linkAsk),
             },
           }
         : {}),
@@ -2550,6 +2573,26 @@ export async function questionsFor(
   return questions;
 }
 
+async function splitProps(
+  store: Db,
+  options: LiveStatusOptions,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ split?: StatusSplit }> {
+  // A child's questions come from the viewer's own question list, so the parent page shows no
+  // question the viewer could not open on the child's page or the questions page.
+  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+    const wanted = new Set(itemIds);
+    const byItem = new Map<string, StatusQuestion[]>();
+    for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
+      if (wanted.has(question.itemId))
+        byItem.set(question.itemId, [...(byItem.get(question.itemId) ?? []), question]);
+    return byItem;
+  });
+  return split === undefined ? {} : { split };
+}
+
 const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "agent",
   "clarification",
@@ -2559,6 +2602,7 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "closeout-help",
   "ci-help",
   "plan-approval",
+  "split",
   "push-outage",
   "policy-outage",
 ]);

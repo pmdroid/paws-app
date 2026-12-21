@@ -68,9 +68,15 @@ import { createNeedsInput } from "./needs-input";
 import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
-import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
+import {
+  dismissClosedQuestionClick,
+  rememberLinkAskDraft,
+  stopFromLinkAsk,
+  submitLinkAsk,
+} from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
 import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
+import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -1009,6 +1015,7 @@ function onClick(event: MouseEvent): void {
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
+  if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   if (action === "issue-mode") {
@@ -1019,6 +1026,15 @@ function onClick(event: MouseEvent): void {
       temporaryIssueView = { issue, mode };
       if (mode === "simple" && parseCheckHash(location.hash))
         history.replaceState(history.state, "", location.pathname + location.search);
+      paint();
+    }
+    return;
+  }
+  if (action === "split-draft") {
+    const button = target.closest<HTMLElement>("[data-split-id]");
+    const splitId = button?.dataset["splitId"];
+    if (splitId) {
+      selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
     }
     return;
