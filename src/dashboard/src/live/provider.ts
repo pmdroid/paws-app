@@ -3429,6 +3429,8 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
 export function itemState(state: WorkItemRecord["state"]): ItemState {
   switch (state) {
     case "planning":
+    // Saved but not started. The dashboard has no state of its own for it yet.
+    case "proposed":
       return "planning";
     case "queued":
       return "queued";
