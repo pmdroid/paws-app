@@ -1,5 +1,5 @@
 import { openHetznerUiProfile } from "./issue-vm";
-import { verifyVmInstallationOperator, type VmPluginSettings } from "./settings";
+import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
@@ -863,7 +863,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         )
       : null;
-    const operator = verifyVmInstallationOperator(envSource, store);
+    const admin = verifyVmWorkspaceAdmin(store);
     const profileSettings = {
       description: {
         ...pluginModule.hetznerVmProfileSettings,
@@ -874,14 +874,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       canEdit: async (actor) =>
         !secretFileExists(hetznerTokenPath) &&
-        (await operator(actor)) &&
+        (await admin(actor)) &&
         (await hetznerUi.profileUnclaimed()),
       values: async () => ({ profile: null }),
       save: async (actor, { profile }) => {
         if (
           typeof profile !== "string" ||
           secretFileExists(hetznerTokenPath) ||
-          !(await operator(actor))
+          !(await admin(actor))
         )
           throw new Error("Hetzner profile installation is not permitted.");
         await hetznerUi.select(profile);
@@ -889,10 +889,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     } satisfies VmPluginSettings;
     const placementSettings = {
       description: pluginModule.hetznerVmPlacementSettings,
-      canEdit: operator,
+      canEdit: admin,
       values: async () => ({ placement: await hetznerUi.requested() }),
       save: async (actor, { placement }) => {
-        if (typeof placement !== "boolean" || !(await operator(actor)))
+        if (typeof placement !== "boolean" || !(await admin(actor)))
           throw new Error("Hetzner placement changes are not permitted.");
         await hetznerUi.setPlacement(placement);
       },
@@ -900,10 +900,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const tokenSettings = {
       description: pluginModule.hetznerVmSettings,
       canEdit: async (actor) =>
-        !!hetznerConfig && !secretFileExists(hetznerTokenPath) && (await operator(actor)),
+        !!hetznerConfig && !secretFileExists(hetznerTokenPath) && (await admin(actor)),
       values: async () => ({}),
       save: async (actor, { apiToken }) => {
-        if (!hetznerConfig || typeof apiToken !== "string" || !(await operator(actor)))
+        if (!hetznerConfig || typeof apiToken !== "string" || !(await admin(actor)))
           throw new Error("Hetzner initial setup is not permitted.");
         // Preserve the allocation account through cleanup; never rotate from UI.
         await saveSecret(hetznerTokenPath, apiToken, true);
@@ -912,7 +912,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const settings = {
       exeDev: {
         description: pluginModule.exeDevVmSettings,
-        canEdit: operator,
+        canEdit: admin,
         values: async () => {
           const { exeDevImage, exeDevStandalone } = issueVmSettings(
             loadSettings(paths.home).issueVm,
@@ -920,7 +920,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return { exeDevImage, exeDevStandalone };
         },
         save: async (actor, { exeDevImage, exeDevStandalone }) => {
-          if (!(await operator(actor)))
+          if (!(await admin(actor)))
             throw new Error("exe.dev installation setup is not permitted.");
           await patchIssueVmPluginOptions(paths.home, {
             exeDevImage: typeof exeDevImage === "boolean" ? exeDevImage : undefined,
@@ -930,14 +930,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       boat: {
         description: pluginModule.boatVmSettings,
-        canEdit: async () => true,
+        canEdit: admin,
         values: async ({ workspaceId }) => ({
           snapshot:
             (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.boatSnapshot ??
             null,
         }),
-        save: async ({ workspaceId, userId }, { snapshot }) => {
-          if (typeof snapshot !== "string") throw new Error("Missing snapshot.");
+        save: async (actor, { snapshot }) => {
+          if (typeof snapshot !== "string" || !(await admin(actor)))
+            throw new Error("Boat snapshot changes are not permitted.");
+          const { workspaceId, userId } = actor;
           await store.transaction((q) =>
             saveIssueVmSpendSettingsSteps(q, {
               workspaceId,
@@ -2293,8 +2295,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     : "Placement changes apply after all Paws processes restart. The chosen profile cannot be changed."
                   : hetznerRuntime
                     ? vmPlugins.hetznerTokenReadable()
-                      ? "Token configured. Placement and credential rotation remain under installation operator control."
-                      : "The installation operator can set the first token. An approved profile and current quote are still required for placement."
+                      ? "Token configured."
+                      : "Save the first token below. An approved profile and current quote are still required for placement."
                     : "Needs an operator-approved Ubuntu profile, runner release and quote before setup.",
           },
         ] as const;
@@ -3830,7 +3832,12 @@ export function createGitHubIntegration(input: {
     identity: input.integrationIdentity,
     authorize: async (item: WorkItemRecord, signal: AbortSignal) => {
       const selected = await input.repositoryForItem(item);
-      if (selected === null) return false;
+      if (selected === null)
+        return {
+          denied: true,
+          reason:
+            "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
+        };
       return input.authorizeItem ? input.authorizeItem(item, signal, selected) : true;
     },
     async check(item: WorkItemRecord, signal: AbortSignal) {

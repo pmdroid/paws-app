@@ -106,6 +106,13 @@ export function* parentSubIssueForSessionSteps(q: Q, sessionId: string) {
   );
 }
 
+export function* anyParentSubIssueForSessionSteps(q: Q, sessionId: string) {
+  const { parentDelegationIssue: c } = q.t;
+  return (
+    (yield* q.one(q.orm.select(subColumns(q)).from(c).where(eq(c.sessionId, sessionId)))) ?? null
+  );
+}
+
 export function* activeParentSubIssueSteps(q: Q, issueId: string, organizationId: string) {
   const { parentDelegationIssue: c, workspace: w } = q.t;
   return (

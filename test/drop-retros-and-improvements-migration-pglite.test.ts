@@ -46,7 +46,7 @@ const queues = async (store: Db) =>
 
 test("migrating drops the retro and improvement tables and their recurring jobs", async () => {
   const dir = join(tempHome(), "pglite");
-  const old = await migratedBefore(dir, "0163_drop_retros_and_improvements");
+  const old = await migratedBefore(dir, "0164_drop_retros_and_improvements");
   expect(await retiredTables(old.store)).toHaveLength(27);
   for (const queue of [...RETIRED_QUEUES, "kept.queue"])
     await sqlRun(
