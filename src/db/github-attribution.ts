@@ -284,7 +284,9 @@ export function* attributionItemScopeSteps(q: Q, itemId: string) {
       .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
       .where(eq(workItem.id, itemId)),
   );
-  return row ?? null;
+  // The join matches a Linear organization, so the workspace always has one here.
+  if (row === undefined || row.organizationId === null) return null;
+  return { ...row, organizationId: row.organizationId };
 }
 
 export async function attributionItemScope(

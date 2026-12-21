@@ -111,6 +111,7 @@ export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
 export * from "./workspace-auth";
+export * from "./workspace-invites";
 export * from "./workspace-scope";
 export * from "./dashboard-aliases";
 export * from "./linear-issue-context";
