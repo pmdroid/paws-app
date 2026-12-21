@@ -46,15 +46,7 @@ export const WORKSPACE_PAGES = [
     name: "Agents",
     description:
       "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
-    sections: [
-      "Global defaults",
-      "Allowed agents and models",
-      "Label presets",
-      "Implementer",
-      "Reviewer",
-      "Model",
-      "Effort",
-    ],
+    sections: ["Global defaults", "Presets", "Implementer", "Reviewer", "Model", "Effort"],
   },
   {
     id: "merging",
@@ -69,15 +61,9 @@ export const WORKSPACE_PAGES = [
       "When main moved before the merge",
       "CI fix attempts",
       "High-risk approval",
-      "High-risk paths",
       "Conflict-prone files",
       "Pull request checks",
-      "Pull request comments",
-      "Ignored PR comments",
-      "Issues without a project",
-      "Repositories and projects",
       "When Paws finishes the Linear session",
-      "Suggested findings",
     ],
   },
   {
@@ -98,16 +84,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "storage",
     name: "Storage",
-    description: "Object storage, Closeout log retention, disk use and cleanups.",
+    description: "Object storage, Closeout log retention and disk use.",
 
-    sections: [
-      "Storage kind",
-      "Closeout logs",
-      "Disk use",
-      "Cleanup schedule and rules",
-      "Cleanup history",
-      "Clean up the Paws server",
-    ],
+    sections: ["Storage kind", "Closeout logs", "Disk use"],
   },
   {
     id: "limits",
@@ -185,7 +164,6 @@ export const WORKSPACE_PAGES = [
       "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
 
     sections: [
-      "At a glance",
       "Where an issue's time goes",
       "Responsiveness",
       "Queues",
