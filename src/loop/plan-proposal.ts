@@ -11,7 +11,7 @@ import type { QuestionOption } from "../questions";
 
 /** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
 export const PLAN_PROMPT = [
-  "Plan the requested work as sub-issues of this Linear issue. Do not change any files; this turn is read-only.",
+  "Plan the requested work as sub-issues of this issue. Do not change any files; this turn is read-only.",
   "Read the repository first, including its Closeout policy in .agents/closeout.yaml when it exists, so every sub-issue is small enough for one pull request and names how Closeout proves it done.",
   "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.",
   "For each sub-issue, give the problem, supporting evidence, the change as a list of lines with at least one starting with decided:, hard cases, acceptance criteria, what to leave alone, and a size budget as an integer from 1 to 1000 changed lines.",

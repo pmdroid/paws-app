@@ -59,7 +59,7 @@ async function spawnPaws(role: "web" | "worker", shared: Record<string, string>)
     PAWS_ROLE: role,
     PAWS_STORAGE: "shared",
     PAWS_SECRET_KEY: KEY,
-    LINEAR_WEBHOOKS: "1",
+    PAWS_WEBHOOKS: "1",
     LINEAR_WEBHOOK_SECRET: LINEAR_SECRET,
     GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
   });

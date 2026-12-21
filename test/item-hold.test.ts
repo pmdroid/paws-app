@@ -252,8 +252,8 @@ test("without a workspace every queued item is held for the workspace, journaled
     ]);
     expect(lines).toEqual([
       "item PAS-8 held: blocked by PAS-7",
-      "item PAS-8 held: no Linear workspace",
-      "item PAS-9 held: no Linear workspace",
+      "item PAS-8 held: its workspace is not ready",
+      "item PAS-9 held: its workspace is not ready",
     ]);
     expect(
       (await createLiveStatusProvider(db).issues()).issues.find((entry) => entry.id === "PAS-9")

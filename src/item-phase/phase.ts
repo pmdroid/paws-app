@@ -63,9 +63,9 @@ const WORKING: Partial<Record<WorkItemState, string>> = {
 
 const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">, string> = {
   project: "Waiting for its project to release it",
-  workspace: "Waiting for a Linear workspace",
-  reconciling: "Waiting for Linear changes to sync",
-  snapshot: "Reading its dependencies from Linear",
+  workspace: "Waiting for its workspace to be ready",
+  reconciling: "Waiting for issue changes to sync",
+  snapshot: "Reading its dependencies",
   paused: "New starts in its repository are paused",
   cap: "Waiting: its owner already runs the most tasks at once",
 };

@@ -652,7 +652,7 @@ async function handleConnection(
       if (!options.reply) throw new Error("reply is unavailable");
       const result = await options.reply.post(parseReply(parsed.arguments ?? {}));
       socket.end(
-        `${JSON.stringify({ id, answer: result.posted ? "Posted in the Linear conversation." : `Not posted: ${result.reason}` })}\n`,
+        `${JSON.stringify({ id, answer: result.posted ? "Posted in the conversation." : `Not posted: ${result.reason}` })}\n`,
       );
       return;
     }

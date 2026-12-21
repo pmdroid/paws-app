@@ -33,7 +33,7 @@ export async function handleRunnerPricesRequest(
   if (principal ? !isWorkspaceAdmin(principal.role) : !localRequest(request, trustedOrigin))
     return Response.json({ error: "Workspace administration is required." }, { status: 403 });
   const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-  if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+  if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
   if (request.method === "GET") {
     const runners = await store.run((q) => listRunnerPricesSteps(q, workspaceId));
     return Response.json({
@@ -88,7 +88,7 @@ export async function handleModelPricesRequest(
   if (principal ? !isWorkspaceAdmin(principal.role) : !localRequest(request, trustedOrigin))
     return Response.json({ error: "Workspace administration is required." }, { status: 403 });
   const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-  if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+  if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
   if (request.method === "GET")
     return Response.json(await store.run((q) => listModelPricesSteps(q, workspaceId)));
   if (request.method !== "PUT") return new Response(null, { status: 405 });

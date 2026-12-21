@@ -298,7 +298,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
 
 /** Why a localhost-only Paws leaves a human visual review unapproved. */
 export const VISUAL_REVIEW_NEEDS_LINK =
-  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply in Linear cannot approve screens.";
+  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
 
 /** Posts the one reminder while the review is still open and the task still waits on it. */
 export async function remindVisualReview(

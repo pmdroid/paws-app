@@ -17,7 +17,6 @@ import {
   type Steps,
   type WorkItemRecord,
   type WorkspaceSession,
-  itemVisibleWith,
 } from "../db";
 import { journalCaught } from "../journal";
 import { saveFollowUpsSteps, workVisibleSteps } from "../follow-ups";

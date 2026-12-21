@@ -77,7 +77,7 @@ const paws = await startPaws({
   LINEAR_CLIENT_ID: "client",
   LINEAR_ACCESS_TOKEN: "fixture-access",
   LINEAR_APP_USER_ID: "app",
-  LINEAR_WEBHOOKS: "false",
+  PAWS_WEBHOOKS: "false",
 });
 await paws.ready;
 const now = Date.now();

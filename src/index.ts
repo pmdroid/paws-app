@@ -4243,7 +4243,7 @@ function linearEnv(runtime: RuntimeConfig, source: EnvSource): EnvSource {
   if (runtime.linearAccessToken !== null) next.LINEAR_ACCESS_TOKEN = runtime.linearAccessToken;
   if (runtime.linearRefreshToken !== null) next.LINEAR_REFRESH_TOKEN = runtime.linearRefreshToken;
   if (runtime.publicUrl !== null) next.PAWS_PUBLIC_URL = runtime.publicUrl;
-  next.LINEAR_WEBHOOKS = runtime.webhooks ? "true" : "false";
+  next.PAWS_WEBHOOKS = runtime.webhooks ? "true" : "false";
   return next;
 }
 
