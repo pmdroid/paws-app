@@ -31,9 +31,13 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { journal } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { issueVmAllowanceSteps } from "../issue-vm";
-import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
+import {
+  PlacementUnavailableError,
+  capacityWaitReadySteps,
+  itemOwnerScopeSteps,
+} from "../runner-placement";
 import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
@@ -80,13 +84,21 @@ export function* ownerRunnerInsteadSteps(
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   const live = hasLiveIssueVm(vm);
   if (live && (vm!.state !== "creating" || vm!.runnerId !== null)) return false;
-  const candidates = yield* preview(q, {
-    sessionId: item.sessionKey,
-    purpose: "helper",
-    role: "implementer",
-    profile: helperProfile(resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer),
-  });
-  if (!candidates.length) return false;
+  try {
+    const candidates = yield* preview(q, {
+      sessionId: item.sessionKey,
+      purpose: "helper",
+      role: "implementer",
+      profile: helperProfile(
+        resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
+      ),
+    });
+    if (!candidates.length) return false;
+  } catch (error) {
+    if (!(error instanceof PlacementUnavailableError)) throw error;
+    journalCaught(error, "runner-waits.ownerRunnerInstead.preview", itemId);
+    return false;
+  }
   if (live && !(yield* releaseIssueVmSteps(q, { id: vm!.id, now: state.now() }))) return false;
   if (live) afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${itemId}`));
   return true;

@@ -16513,10 +16513,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ))
         )
           return false;
-        if (auth && !(await auth.ensure(item, "initial", controller.signal))) {
+        const gateOpen = async () => {
+          if (!auth || (await auth.ensure(item, "initial", controller.signal))) return true;
           await this.flush();
           return false;
-        }
+        };
+        if (savedAnswer && !(await gateOpen())) return false;
         const accessible =
           !this.options.repositoryAccess ||
           (await this.options.repositoryAccess(selected, controller.signal, access));
@@ -16524,6 +16526,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (await this.stopped(item.id)) return false;
         if (accessible) {
           await this.store.transaction((q) => bindWorkItemRepositorySteps(q, item.id, selected!));
+          if (!savedAnswer && !(await gateOpen())) return false;
           if (savedAnswer)
             await this.store.transaction((q) =>
               enqueueOutboxOnceSteps(q, {
