@@ -1,5 +1,6 @@
 export {
   checkWorkFile,
+  isWorkFileText,
   WORK_FILE_INPUT_LIMITS,
   WORK_FILE_MAX_BYTES,
   WORK_FILE_OUTPUT_LIMIT,
@@ -16,6 +17,7 @@ export {
   createFakeWorkItemFileRemoval,
   listWorkItemFiles,
   readWorkItemFile,
+  readWorkItemFileStart,
   removeWorkItemFiles,
 } from "./store";
 export type {

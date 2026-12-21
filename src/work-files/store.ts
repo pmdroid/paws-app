@@ -194,6 +194,22 @@ export async function readWorkItemFile(
   return { file, bytes };
 }
 
+export async function readWorkItemFileStart(
+  store: Db,
+  storage: WorkFileStorage,
+  id: string,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const file = await store.run((q) => getWorkItemFileSteps(q, id));
+  if (file === null) return null;
+  const length = Math.min(Math.max(0, Math.floor(maxBytes)), file.sizeBytes);
+  if (length === 0) return new Uint8Array(0);
+  const opened = await openEvidenceFile(store, storage, id, { start: 0, end: length - 1 });
+  if (opened === null || opened.size !== file.sizeBytes) return null;
+  const bytes = new Uint8Array(await new Response(opened.body).arrayBuffer());
+  return bytes.byteLength === length ? bytes : null;
+}
+
 export function digest(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }

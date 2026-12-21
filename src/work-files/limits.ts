@@ -135,6 +135,10 @@ export function workFileServedType(mediaType: string): string {
     : mediaType;
 }
 
+export function isWorkFileText(mediaType: string): boolean {
+  return mediaType in STORED_TYPES && workFileServedType(mediaType) === "text/plain; charset=utf-8";
+}
+
 /** Whether one file may be stored, and under which name and type. */
 export function checkWorkFile(
   name: string,
