@@ -150,6 +150,37 @@ test("the work shows to the MCP reader with no Linear app", async () => {
   expect((await reader.getWork(scope("bo"), added.id.toLowerCase()))?.issue.id).toBe(added.id);
 });
 
+test("started work shows once, with its question, with and without a Linear app", async () => {
+  const store = await openStore();
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, readRepository: readable });
+  const advance = scope("bo", { startRepositories: ["acme/widgets"] });
+  const added = await writer.addWork(advance, work);
+  if ("refused" in added) throw new Error("refused");
+  await writer.startWork(advance, { id: added.id, idempotencyKey: "s1" });
+  const started = await store.run((q) =>
+    q.one(q.orm.select({ itemId: q.t.workStart.itemId }).from(q.t.workStart).limit(1)),
+  );
+  await seed(store, (q) =>
+    q.orm.insert(q.t.question).values({
+      id: "q1",
+      itemId: started!.itemId,
+      sessionId: "none",
+      body: "Which way?",
+      options: ["Left", "Right"],
+      status: "open",
+      createdAt: 2,
+    }),
+  );
+  for (const clientId of [null, "linear-app"]) {
+    const reader = createLiveRuntimeReader({ store, linearClientId: () => clientId, env: {} });
+    const listed = await reader.listWork(scope("bo"));
+    expect(listed.items.map((item) => item.id)).toEqual([added.id]);
+    expect((await reader.getWork(scope("bo"), added.id))?.issue.timeline).toBeDefined();
+    const { questions } = await reader.listQuestions(scope("bo"));
+    expect(questions.map((question) => question.id)).toEqual(["q1"]);
+  }
+});
+
 test("an observer and a repository outside the grant are refused", async () => {
   const store = await openStore();
   const writer = createLiveWorkWriter({ store, origin: () => ORIGIN });

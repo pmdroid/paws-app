@@ -340,7 +340,7 @@ export function* workStartForItemSteps(
 
 /**
  * The work a workspace took in through the start command that has no Linear session, oldest
- * first. The dashboard's session-scoped reads do not show it yet, so readers ask for it here.
+ * first, with its stored request.
  */
 export function* nativeWorkSteps(
   q: Q,
