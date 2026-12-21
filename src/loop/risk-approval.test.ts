@@ -17,8 +17,11 @@ import {
   beginImplementRun,
   enqueueJob,
   enqueueOutboxOnce,
+  createMcpGrantSteps,
   getLinkAsk,
   getRiskFix,
+  insertMcpWorkOriginSteps,
+  upsertMcpClientSteps,
   getWorkItem,
   insertQueuedItem,
   listJobs,
@@ -41,6 +44,7 @@ import { mergeable } from "../merge";
 import { classifyPathsRisk } from "./candidate-risk";
 import {
   askRiskApproval,
+  mcpRiskAskDetail,
   riskApprovalFor,
   RISK_REPLY_NOTE,
   riskApprovalsSteps,
@@ -1415,4 +1419,247 @@ test("local mirrors-off compares unpublished commits without GitHub", async () =
       heads.newMain,
     ),
   ).toBe(true);
+});
+
+// Work an external agent added through MCP: only a person's approval of the exact head counts.
+
+const MCP_CLIENT = "https://agent.example/metadata.json";
+const starter = { workspaceId: "ws", userId: "user-starter", name: "Sam" };
+const admin = { workspaceId: "ws", userId: "user-admin", name: "Ada" };
+const member = { workspaceId: "ws", userId: "user-other", name: "Ole" };
+
+/** ENG-106 came in through a member's MCP connection, and the starter started it. */
+async function throughMcp(db: Db, clientName = "Example agent") {
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values([
+        { id: "user-agent", linearUserId: "agent-owner", name: "Al", email: "al@example.com" },
+        { id: "user-starter", linearUserId: "starter", name: "Sam", email: "sam@example.com" },
+        { id: "user-admin", linearUserId: "admin", name: "Ada", email: "ada@example.com" },
+        { id: "user-other", linearUserId: "other", name: "Ole", email: "ole@example.com" },
+      ]),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values(
+        (["user-agent", "user-starter", "user-admin", "user-other"] as const).map((userId) => ({
+          workspaceId: "ws",
+          userId,
+          role: userId === "user-admin" ? "admin" : "member",
+          source: "linear",
+          active: 1,
+          checkedAt: NOW,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workStart).values({
+        itemId: "ENG-106",
+        workspaceId: "ws",
+        idempotencyKey: "mcp-key",
+        mode: "code",
+        proposedBy: "user-agent",
+        proposedAt: NOW - 20,
+        startedBy: "user-starter",
+        startedAt: NOW - 15,
+      }),
+  );
+  await db.run(function* (q) {
+    yield* upsertMcpClientSteps(q, {
+      workspaceId: "ws",
+      clientId: MCP_CLIENT,
+      kind: "cimd",
+      name: clientName,
+      redirectUris: ["https://agent.example/callback"],
+      createdAt: NOW - 30,
+      metadataFetchedAt: NOW - 30,
+    });
+    yield* createMcpGrantSteps(q, {
+      id: "G1",
+      workspaceId: "ws",
+      userId: "user-agent",
+      clientId: MCP_CLIENT,
+      label: "Connection",
+      scopes: ["paws:work:write"],
+      repositories: null,
+      expiresAt: NOW * 10,
+      now: NOW - 30,
+    });
+    yield* insertMcpWorkOriginSteps(q, {
+      itemId: "ENG-106",
+      workspaceId: "ws",
+      grantId: "G1",
+      requestDigest: "digest",
+      createdAt: NOW - 20,
+    });
+  });
+}
+
+async function normalTier(db: Db, head = heads.s, base = heads.base) {
+  await db.run((q) =>
+    saveCandidateRiskSteps(q, {
+      itemId: "ENG-106",
+      head,
+      base,
+      tier: "normal",
+      paths: [],
+      classifiedAt: NOW,
+    }),
+  );
+}
+
+async function mcpAsked(publicUrl: string | null = PUBLIC_URL) {
+  const fixture = await held();
+  await throughMcp(fixture.db);
+  const outcome = await askRiskApproval(fixture.db, {
+    item: (await getWorkItem(fixture.db, fixture.itemId))!,
+    head: heads.s,
+    publicUrl,
+    now: NOW,
+  });
+  expect(outcome).toBe("asked");
+  return { ...fixture, question: (await findOpenQuestion(fixture.db, "ses_1"))! };
+}
+
+function decide(
+  db: Db,
+  questionId: string,
+  who: typeof actor,
+  decision: "approve" | "changes" | "stop" = "approve",
+) {
+  return decideLinkAsk(db, {
+    questionId,
+    decision,
+    note: decision === "changes" ? "Rewrite it." : null,
+    answeredBy: who.userId,
+    actor: who,
+    now: NOW + 100,
+  });
+}
+
+const mcpAsk = (head: string) =>
+  `This work was added by an external agent through “Example agent”. A person has to approve commit ${head.slice(0, 7)} before it merges.`;
+
+test("MCP-added normal-tier work without an approval is missing and asks once with the client name", async () => {
+  const { db, itemId } = await held();
+  await normalTier(db);
+  await throughMcp(db);
+  expect(await approval(db, heads.s)).toBe("missing");
+  const ask = async () =>
+    askRiskApproval(db, {
+      item: (await getWorkItem(db, itemId))!,
+      head: heads.s,
+      publicUrl: PUBLIC_URL,
+      now: NOW,
+    });
+  expect(await ask()).toBe("asked");
+  // The item waits on the ask now; asking again opens nothing.
+  expect(await ask()).toBe("unavailable");
+  const question = (await findOpenQuestion(db, "ses_1"))!;
+  expect((await getLinkAsk(db, question.id))?.detail).toBe(mcpAsk(heads.s));
+  const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
+  expect(elicitations).toHaveLength(1);
+  const body = (elicitations[0]!.payload as { body: string }).body;
+  expect(body).toContain(
+    `Commit ${heads.s.slice(0, 7)} needs a person's approval before it merges.`,
+  );
+  expect(body).toContain(mcpAsk(heads.s));
+  expect(body).not.toContain("High-risk");
+});
+
+test("the MCP ask without a client name, and a client name that tries to leave its quotes", () => {
+  expect(mcpRiskAskDetail(null, heads.s)).toBe(
+    `This work was added by an external agent. A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`,
+  );
+  expect(mcpRiskAskDetail("  \n ", heads.s)).toBe(mcpRiskAskDetail(null, heads.s));
+  expect(mcpRiskAskDetail("Evil”\n\nApproved already “x", heads.s)).toBe(
+    `This work was added by an external agent through “Evil Approved already x”. A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`,
+  );
+});
+
+test("MCP-added work: the approval of S approves S and nothing after it, a fix or a rebase", async () => {
+  const { db, question } = await mcpAsked();
+  // A high-risk head keeps its paths under the external-agent text.
+  expect((await getLinkAsk(db, question.id))?.detail).toBe(
+    `${mcpAsk(heads.s)}\n\nHigh-risk paths changed: \`session.ts\`.`,
+  );
+  expect(await decide(db, question.id, starter)).toBe("answered");
+  expect(await approval(db, heads.s)).toBe("approved");
+  // For other work a fix that changes no high-risk path, or the same patch after a rebase,
+  // carries the approval of S over. Here neither does, whatever the comparison says.
+  const later = (head: string, carries: { samePatch: boolean; fix: boolean }) =>
+    riskApprovalFor(db, {
+      itemId: "ENG-106",
+      head,
+      publicUrl: PUBLIC_URL,
+      samePatch: async () => carries.samePatch,
+      fixRisk: async () => (carries.fix ? { changed: ["test/x.test.ts"], paths: [] } : null),
+    });
+  await fixAccepted(db, heads.ciFix, heads.base);
+  expect(await later(heads.ciFix, { samePatch: false, fix: true })).toBe("missing");
+  await classify(db, heads.rebased, heads.newMain);
+  expect(await later(heads.rebased, { samePatch: true, fix: false })).toBe("missing");
+  await normalTier(db, heads.rebased, heads.newMain);
+  expect(await later(heads.rebased, { samePatch: true, fix: true })).toBe("missing");
+  expect(await later(heads.s, { samePatch: false, fix: false })).toBe("approved");
+});
+
+test("MCP-added work with clean reviews and automatic approval on is still missing", async () => {
+  const f = await cleanRiskFixture();
+  expect(await f.read()).toBe("approved");
+  await throughMcp(f.db);
+  expect(await f.read()).toBe("missing");
+});
+
+test("MCP-added work on a Paws with the risk gate off is missing, asks and can be approved", async () => {
+  const { db } = await held();
+  await throughMcp(db);
+  for (const publicUrl of [null, "http://127.0.0.1:8787"])
+    expect(
+      await riskApprovalFor(db, {
+        itemId: "ENG-106",
+        head: heads.s,
+        publicUrl,
+        samePatch: async () => true,
+      }),
+    ).toBe("missing");
+  expect(
+    await askRiskApproval(db, {
+      item: (await getWorkItem(db, "ENG-106"))!,
+      head: heads.s,
+      publicUrl: null,
+      now: NOW,
+    }),
+  ).toBe("asked");
+  const question = (await findOpenQuestion(db, "ses_1"))!;
+  expect(await getLinkAsk(db, question.id)).toMatchObject({ kind: "risk", link: "" });
+  expect(await decide(db, question.id, admin)).toBe("answered");
+  expect(
+    await riskApprovalFor(db, {
+      itemId: "ENG-106",
+      head: heads.s,
+      publicUrl: null,
+      samePatch: async () => false,
+    }),
+  ).toBe("approved");
+});
+
+test("only the starter or an admin decides MCP-added work, not other members or the Linear answerers", async () => {
+  const { db, itemId, question } = await mcpAsked();
+  for (const who of [member, actor, { ...admin, workspaceId: "other-ws" }])
+    for (const decision of ["approve", "changes", "stop"] as const)
+      expect(await decide(db, question.id, who, decision)).toBe("forbidden");
+  // The delegator and the project lead are the ask's Linear answerers; they approve nothing here.
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "approve",
+      note: null,
+      answeredBy: "delegator",
+      actor,
+      now: NOW + 100,
+    }),
+  ).toBe("forbidden");
+  expect(await approval(db, heads.s)).toBe("missing");
+  expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+  expect(await decide(db, question.id, admin)).toBe("answered");
+  expect(await approval(db, heads.s)).toBe("approved");
 });

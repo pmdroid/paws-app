@@ -31,6 +31,7 @@ import {
   type Steps,
   type WorkItemRecord,
   getItemCandidate,
+  mcpWorkOriginSteps,
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
@@ -365,6 +366,9 @@ export async function advanceMerge(
   const published = await caps.publish(item);
   if ("kind" in published) return published;
   const riskApproval = await caps.riskApproval(item, published);
+  // Work added through MCP merges only at a head a person approved: a head the lane rebased, or
+  // any other head the pull request moved to, reads its own approval and never inherits this one.
+  const exactHeadOnly = (await store.run((q) => mcpWorkOriginSteps(q, item.id))) !== null;
   if (await caps.stopped()) return { kind: "obsolete" };
   const { repository, github, pull } = published;
   const { voice } = caps;
@@ -461,10 +465,14 @@ export async function advanceMerge(
     facts: async (facts) => {
       facts.readiness = await collectCiFailure(merge, pull.number, facts.head, facts.readiness);
       mainPolicy = await caps.policyDigests(item, published.worktree);
-      return mergeFacts(store, item.id, facts, mainPolicy, mergeSettings.mainMoved, {
-        head: published.head,
-        approval: riskApproval,
-      });
+      const risk =
+        exactHeadOnly && facts.head !== published.head
+          ? {
+              head: facts.head,
+              approval: await caps.riskApproval(item, { ...published, head: facts.head }),
+            }
+          : { head: published.head, approval: riskApproval };
+      return mergeFacts(store, item.id, facts, mainPolicy, mergeSettings.mainMoved, risk);
     },
     rebase: async (facts) => {
       const rebased =
@@ -680,7 +688,16 @@ export async function advanceMerge(
       base: step.base,
       head: step.head,
     });
-  if (step.kind === "ask_risk") return holdForRisk(store, item, caps, published);
+  if (step.kind === "ask_risk")
+    // MCP-added work asks a person about the head the lane holds, not the one it published.
+    return holdForRisk(
+      store,
+      item,
+      caps,
+      exactHeadOnly && turn.kind === "blocked" && turn.pull.head !== published.head
+        ? { ...published, head: turn.pull.head }
+        : published,
+    );
   if (step.kind === "reverify") {
     await reverify(merge, step, input.jobId);
     if (step.rebased) await voice.flush();
@@ -1222,6 +1239,7 @@ async function mergeFacts(
           : "satisfied",
     // The approval was read for the published head. A head the lane rebased from it onto main
     // is the same patch on a newer main, so it keeps the approval; any other head has none yet.
+    // MCP-added work reads the approval for the pull request's own head, so nothing carries.
     riskApproval:
       pull.head === risk.head || (carried && risk.head === acceptedHead)
         ? risk.approval
