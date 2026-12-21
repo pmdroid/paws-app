@@ -60,6 +60,7 @@ import {
   linearConversationUrl,
   listBlockedConversationsSteps,
   listCiRerunsForItemsSteps,
+  listWorkItemOriginsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
   listRunsForItemsSteps,
@@ -208,6 +209,7 @@ import type { AliasKind } from "../aliases";
 /** Keep aligned with `WORK_ITEM_STATES` / the `work_item.state` check. */
 export const WORK_ITEM_STATES = [
   "planning",
+  "proposed",
   "queued",
   "running",
   "paused",
@@ -1646,6 +1648,26 @@ function* itemReadsSteps(
     active: yield* runnerWorkActiveForRunsSteps(q, running),
     pauses: yield* usagePausesSteps(q, running),
     quotaChecks: yield* quotaCheckedAtSteps(q),
+    origins: yield* listWorkItemOriginsSteps(q, ids),
+  };
+}
+
+function originOf(reads: ItemReads, record: WorkItemRecord): Pick<StatusItem, "origin" | "start"> {
+  const origin = reads.origins.get(record.id);
+  if (origin === undefined) return {};
+  const start: StatusItem["start"] =
+    origin.owner !== null && origin.startedAt !== null
+      ? {
+          state: "started",
+          owner: origin.owner,
+          startedAt: new Date(origin.startedAt).toISOString(),
+        }
+      : origin.startRequestedAt !== null && record.state === "proposed"
+        ? { state: "requested", requestedAt: new Date(origin.startRequestedAt).toISOString() }
+        : undefined;
+  return {
+    origin: { via: origin.via, proposedBy: origin.proposer, client: origin.clientName },
+    ...(start === undefined ? {} : { start }),
   };
 }
 
@@ -1698,13 +1720,14 @@ function toItem(
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
   const riskCarryOver = riskCarryOverOf(reads, record);
+  const origin = originOf(reads, record);
   return {
     id,
     title: textOr(record.title, id),
     state: itemState(record.state),
     agent: runs.find((run) => run.id === runId)?.agent ?? "Paws",
     assignee: "Unassigned",
-    owner: ownerName(fact),
+    owner: ownerName(fact) ?? (origin.start?.state === "started" ? origin.start.owner : null),
     project: itemProject(fact),
     blockers,
     attempts,
@@ -1723,6 +1746,7 @@ function toItem(
 
     ...hostDiskFullOf(record, jobs),
     ...usageWaitOf(reads, record, queue),
+    ...origin,
   };
 }
 

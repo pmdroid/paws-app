@@ -240,3 +240,4 @@ export * from "./connection-reads";
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";
 export * from "./item-key";
+export * from "./work-item-origin";

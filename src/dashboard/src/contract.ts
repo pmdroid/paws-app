@@ -167,7 +167,32 @@ export interface StatusItem {
   hostDiskFull?: string;
   usageWait?: StatusUsageWait;
   currentPhase?: StatusCurrentPhase;
+  /** How work added from outside Paws's own pages came in. Absent for any other work. */
+  origin?: StatusItemOrigin;
+  /** Where a start asked for work added through MCP stands. Absent for any other work. */
+  start?: StatusItemStart;
 }
+
+export const ORIGIN_VIAS = ["mcp"] as const;
+export type OriginVia = (typeof ORIGIN_VIAS)[number];
+
+/**
+ * Who added a work item and through which client. Holds no connection id, token or hash.
+ * `client` is the client's own name: untrusted text that pages show as text.
+ */
+export interface StatusItemOrigin {
+  via: OriginVia;
+  /** The proposer's GitHub login, or their name in Paws when they linked no GitHub account. */
+  proposedBy: string;
+  client: string;
+}
+
+export const START_STATES = ["requested", "started"] as const;
+
+/** `requested` while a start asked through MCP waits for a person; `started` names the owner. */
+export type StatusItemStart =
+  | { state: "requested"; requestedAt: string }
+  | { state: "started"; owner: string; startedAt: string };
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -846,6 +871,7 @@ export type IssueListItem = Pick<
   | "stateTimes"
   | "ownerId"
   | "currentPhase"
+  | "origin"
 > & { agent?: string; finishedAt?: string; pullNumber?: number };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -866,6 +892,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     pr,
     ownerId,
     currentPhase,
+    origin,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -881,6 +908,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(queue === undefined ? {} : { queue }),
     ...(held === undefined ? {} : { held }),
     ...(currentPhase === undefined ? {} : { currentPhase }),
+    ...(origin === undefined ? {} : { origin }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -1338,7 +1366,25 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
+    ...optional("origin", readOrigin),
   };
+}
+
+function readOrigin(input: unknown, path: string): StatusItemOrigin {
+  const body = object(input, path);
+  return {
+    via: oneOf(string(body, "via", path), ORIGIN_VIAS, `${path}.via`),
+    proposedBy: text(body, "proposedBy", path),
+    client: text(body, "client", path),
+  };
+}
+
+function readStart(input: unknown, path: string): StatusItemStart {
+  const body = object(input, path);
+  const state = oneOf(string(body, "state", path), START_STATES, `${path}.state`);
+  return state === "requested"
+    ? { state, requestedAt: dateString(body, "requestedAt", path) }
+    : { state, owner: text(body, "owner", path), startedAt: dateString(body, "startedAt", path) };
 }
 
 function readOverviewIssue(input: unknown, path: string): OverviewIssue {
@@ -2171,6 +2217,8 @@ function readItem(input: unknown, index: number): StatusItem {
       ? {}
       : { stageTimes: readStageTimes(body.stageTimes, `${path}.stageTimes`) }),
     ...readCurrentPhase(body, path),
+    ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
+    ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
   };
 }
 
