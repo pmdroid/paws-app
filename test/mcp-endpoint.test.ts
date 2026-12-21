@@ -704,13 +704,13 @@ describe("MCP endpoint over direct requests", () => {
       const both = `${RUNTIME_READ_SCOPE} ${WORK_WRITE_SCOPE}`;
       const { challenge } = pkce();
       const asked = await getAuthorize(world, authorizeParams(world, challenge, { scope: both }));
-      expect(await asked.text()).toContain('name="allow_write"');
+      expect(await asked.text()).toContain('name="write"');
       const readOnly = await getAuthorize(world, authorizeParams(world, challenge));
-      expect(await readOnly.text()).not.toContain('name="allow_write"');
+      expect(await readOnly.text()).not.toContain('name="write"');
       expect((await connect(world, { scope: both })).scope).toBe(RUNTIME_READ_SCOPE);
-      const allowed = await connect(world, { scope: both, extra: [["allow_write", "yes"]] });
+      const allowed = await connect(world, { scope: both, extra: [["write", "allow"]] });
       expect(allowed.scope).toBe(both);
-      const ignored = await connect(world, { extra: [["allow_write", "yes"]] });
+      const ignored = await connect(world, { extra: [["write", "allow"]] });
       expect(ignored.scope).toBe(RUNTIME_READ_SCOPE);
     });
 

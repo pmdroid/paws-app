@@ -83,7 +83,7 @@ const refresh = pawsToken("pawsrt_");
 async function attach(itemId: string, name: string, bytes: Uint8Array) {
   const result = await addWorkItemFile(
     db,
-    { root, objects: () => null },
+    { root, objects: () => null, secrets: async () => false },
     {
       itemId,
       direction: "input",
