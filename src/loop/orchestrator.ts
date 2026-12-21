@@ -477,6 +477,7 @@ import {
   linearOutboxRetryAfterSteps,
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
+  completePlanResponseTaskSteps,
   completeArtifactTaskSteps,
   clearQueueWait,
   announceLinearTurnSteps,
@@ -1010,7 +1011,7 @@ import { createTaskPlanner } from "./task-planner";
 import { classifyTask } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { PLAN_PROMPT } from "./plan-proposal";
+import { PAWS_PLAN_PROMPT, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
 import { applyPullRequestDraft } from "./pull-request-text";
@@ -4468,7 +4469,9 @@ export class Orchestrator {
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
     const taskMode = (await this.store.run((q) => getTaskSteps(q, loaded.id)))?.mode ?? null;
-    const response = this.options.linearTaskModes && isResponseTaskMode(taskMode);
+    // Work with no source runs in the mode its start saved, whether or not Linear modes are on.
+    const savedModes = this.options.linearTaskModes || pawsOnlySession(loaded);
+    const response = savedModes && isResponseTaskMode(taskMode);
     if (loaded.state === "recovering" && !response && (await this.heldAtSpend(loaded, payload)))
       return;
     if (loaded.state === "recovering")
@@ -4488,8 +4491,14 @@ export class Orchestrator {
       const freshRun = (current: WorkItemRecord) =>
         readBoolean(payload, "freshRun") === true &&
         readString(payload, "runId") === current.currentRunId;
-      if (this.options.linearTaskModes && item.sessionKey) {
-        if (!(await this.resolveTaskMode(item, handoff))) return;
+      const pawsOnly = pawsOnlySession(item);
+      if ((this.options.linearTaskModes && item.sessionKey) || pawsOnly) {
+        // A mode saved at start is final for work with no source: there is no Linear request to
+        // classify or clarify.
+        if (pawsOnly) {
+          if ((await this.store.run((q) => getConversationSteps(q, item!.id))).blocked)
+            throw new Error("ACP process cleanup could not be verified");
+        } else if (!(await this.resolveTaskMode(item, handoff))) return;
         item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
         if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
           return;
@@ -5290,8 +5299,11 @@ export class Orchestrator {
     keepAlive.unref?.();
     let starting = true;
     let toolCalled = false;
+    // Work with no source has no Linear issue to check and keeps its result on the Paws session.
+    const pawsOnly = pawsOnlySession(item);
     try {
-      await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
+      if (!pawsOnly)
+        await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       let repositoryContext = "";
       if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
@@ -5317,12 +5329,14 @@ export class Orchestrator {
       await this.hydrateLinearContext(item.sessionKey, controller.signal);
       const responseComments = await this.linearCommentBrief(item);
       const prompt = [
-        mode === "answer"
-          ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
-          : mode === "plan"
-            ? PLAN_PROMPT
-            : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
-        "Use ask_team when a product decision is required.",
+        pawsOnly
+          ? PAWS_SESSION_PROMPT[mode]
+          : mode === "answer"
+            ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
+            : mode === "plan"
+              ? PLAN_PROMPT
+              : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
+        pawsOnly ? "" : "Use ask_team when a product decision is required.",
         "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
         POST_UPDATE_PROMPT,
         repositoryContext,
@@ -5394,7 +5408,7 @@ export class Orchestrator {
         if (!(await turn(again, later))) return;
       }
       activity.flush();
-      if (mode === "plan") {
+      if (mode === "plan" && !pawsOnly) {
         await proposePlan(this.planStepState(), item, run.id, activity.resultBody(), handoff);
         return;
       }
@@ -5404,7 +5418,12 @@ export class Orchestrator {
           if (sessionProgress) yield* sessionProgress.steps.phase(q, "completed");
         },
       };
-      if (mode === "artifact") {
+      if (mode === "plan") {
+        const body = planSessionResponse(item.key, activity.resultBody());
+        await this.store.transaction((q) =>
+          completePlanResponseTaskSteps(q, item.id, body, this.now(), finish),
+        );
+      } else if (mode === "artifact") {
         const links = (await this.store.run((q) => listArtifactsSteps(q, item.id)))
           .filter((artifact) => artifact.state === "uploaded")
           .map(
@@ -16901,6 +16920,18 @@ const PROMPT_REFUSED =
 const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
+
+/**
+ * The first line of a response turn for work with no source: the result is the final message,
+ * shown on the Paws session. The session can't host files, so a deliverable is written out in it.
+ */
+const PAWS_SESSION_PROMPT: Record<ResponseTaskMode, string> = {
+  answer:
+    "Answer the user's request in this Paws session. Provide the complete answer in your final message.",
+  plan: PAWS_PLAN_PROMPT,
+  artifact:
+    "Create the requested deliverable in this workspace. This Paws session can't host files, so put the complete deliverable in your final message: write a document out in full, and put each file's complete contents in its own fenced block after a line that names the file.",
+};
 
 const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
   answer:
