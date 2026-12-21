@@ -1,6 +1,5 @@
-import { ensureBareMirror, git, mirrorPath } from "../acp";
+import { git, mirrorPath } from "../acp";
 import {
-  diskMirrorMain,
   FETCH_TIMEOUT_MS,
   policySummary,
   type GitReader,
@@ -14,7 +13,6 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { createRepositoryGit } from "./repository-git";
 
 export async function saveMirrorPolicySummary(
   store: Db,
@@ -81,11 +79,9 @@ async function saveGitHubPolicySummary(
 export async function refreshCloseoutPolicySummary(options: {
   store: Db;
   pawsRoot: string;
-  mirrors: boolean;
   github: (repository: RepositoryBinding, workspaceId: string, signal: AbortSignal) => GitReader;
   signal: AbortSignal;
   now: number;
-  repositoryToken: (repository: RepositoryBinding, workspaceId: string) => Promise<string>;
   resolveRepository: (name: string) => RepositoryBinding | null;
 }) {
   const { store, now } = options;
@@ -96,27 +92,9 @@ export async function refreshCloseoutPolicySummary(options: {
   try {
     const binding = options.resolveRepository(repository);
     if (!binding) throw new Error("Invalid repository name.");
-    if (!options.mirrors) {
-      const path = mirrorPath(options.pawsRoot, binding.owner, binding.repo);
-      const reader = options.github(binding, workspaceId, signal);
-      await saveGitHubPolicySummary(store, workspaceId, repository, path, reader, now, signal);
-      return true;
-    }
-    const { path } = await ensureBareMirror({
-      ...binding,
-      pawsRoot: options.pawsRoot,
-      networkGit: createRepositoryGit({
-        remoteUrl: binding.remoteUrl,
-        token: () => options.repositoryToken(binding, workspaceId),
-        signal,
-        assert: async () => signal.throwIfAborted(),
-        onCleanupFailure: () =>
-          journalCaught("Git cleanup could not be verified", "closeout-policy.refresh", null),
-      }),
-    });
-    const main = await diskMirrorMain(path);
-    if (!main.ok) throw new Error(main.message);
-    await saveMirrorPolicySummary(store, workspaceId, repository, path, main.commit, now);
+    const path = mirrorPath(options.pawsRoot, binding.owner, binding.repo);
+    const reader = options.github(binding, workspaceId, signal);
+    await saveGitHubPolicySummary(store, workspaceId, repository, path, reader, now, signal);
   } catch (error) {
     options.signal.throwIfAborted();
     journalCaught(error, "closeout-policy.refresh", null);

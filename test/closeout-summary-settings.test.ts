@@ -14,7 +14,6 @@ import {
   type Db,
 } from "../src/db";
 import { mirrorPath } from "../src/acp";
-import { createFakeGitReader } from "../src/closeout-spec";
 import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import { Orchestrator, refreshCloseoutPolicySummary } from "../src/loop";
 import { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "../src/settings";
@@ -193,10 +192,7 @@ test("work-time policy reads persist their commit and summaries survive losing t
 
 test("refreshes the stalest repository per run and skips fresh rows", async () => {
   const now = 24 * 60 * 60_000;
-  const names = ["api", "bad", "new", "web"];
-  const paths = new Map(
-    names.filter((repo) => repo !== "bad").map((repo) => [repo, source(repo, PLAIN).path]),
-  );
+  const served = githubServing(PLAIN);
   for (const [repo, readAt] of [
     ["api", 2],
     ["bad", 1],
@@ -215,17 +211,13 @@ test("refreshes the stalest repository per run and skips fresh rows", async () =
     refreshCloseoutPolicySummary({
       store: db,
       pawsRoot: home,
-      mirrors: true,
-      github: () => createFakeGitReader(),
+      github: served.github,
       now,
       signal: new AbortController().signal,
-      repositoryToken: async () => {
-        throw new Error("Only local Git is expected");
-      },
       resolveRepository(name) {
         seen.push(name);
         const [owner, repo] = name.split("/") as [string, string];
-        return { owner, repo, remoteUrl: paths.get(repo) ?? join(home, "missing") };
+        return { owner, repo, remoteUrl: join(home, "missing") };
       },
     });
   expect(await refresh()).toBe(true);
@@ -315,13 +307,9 @@ function refreshMirrorsOff(
   return refreshCloseoutPolicySummary({
     store: db,
     pawsRoot: home,
-    mirrors: false,
     github,
     now: MIRRORS_OFF_NOW,
     signal,
-    repositoryToken: async () => {
-      throw new Error("Mirrors are off");
-    },
     resolveRepository: (name) => {
       const [owner, repo] = name.split("/") as [string, string];
       return { owner, repo, remoteUrl: join(home, "missing") };

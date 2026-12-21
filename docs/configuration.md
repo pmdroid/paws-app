@@ -87,7 +87,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 
 - **Merge order**: how pull requests in one repository merge. **Merge queue: one pull request at a time, in order** (default) merges through Paws' merge lane. **Merge each pull request when its CI is green** merges each one on its own green CI. Whatever the order, a pull request whose base branch has a GitHub merge queue always merges through it: Paws adds it to the queue once its checks pass and follows it until GitHub merges it or takes it out. Paws checks whether the base branch has a queue at most every 10 minutes, and a merge GitHub refuses because it must go through the queue is added to the queue on the next step.
 - **When main moved before the merge**:
-  - **Always update the branch and wait for CI** (default): rebase onto main, and the new head merges once its CI is green. Closeout does not run again; the new head carries Closeout's acceptance of the head it was rebased from. With **Use local mirrors** off in [GitHub access](#github-access), GitHub rebases the pull request instead, guarded by the head the lane read and the same `patch-id` check. A conflict GitHub reports goes back to the agent like a rebase conflict; any other refusal falls back to the runner rebase, and the journal says why.
+  - **Always update the branch and wait for CI** (default): rebase onto main, and the new head merges once its CI is green. Closeout does not run again; the new head carries Closeout's acceptance of the head it was rebased from. GitHub rebases the pull request, guarded by the head the lane read and the same `patch-id` check. A conflict GitHub reports goes back to the agent like a rebase conflict; any other refusal falls back to the runner rebase, and the journal says why.
   - **Update and re-test only when main changed the same files or package**: when main's new commits touch none of the pull request's files, grouped by the repository's package roots, merge without a rebase. When they do, or when GitHub requires branches to be up to date before merging, rebase and wait for CI.
   - **Merge on green CI without updating the branch onto main**: a pull request behind main merges once its own CI is green. Main's new commits aren't tested together with the change; GitHub still refuses a pull request that conflicts. When GitHub requires branches to be up to date, the branch is updated first.
   - **Always update the branch and run Closeout again**: rebase and run Closeout on the new head before it can merge.
@@ -170,10 +170,7 @@ Workspace › Agent instructions.
 
 ### GitHub access
 
-Workspace › Repositories › **GitHub access**:
-
-- **Agents may read the repository** (default on): off gives no agent turn a read-only GitHub token, from the next turn on; see [the agent's token](runner-enrollment.md#the-agents-read-only-github-token).
-- **Use local mirrors** (default on): off uses GitHub API reads instead of local repository mirrors. Restart Paws after changing it. Existing worktrees become independent checkouts with their commits and uncommitted work kept; keep the old mirror until the conversion finishes.
+Paws reads repositories through the GitHub API and keeps no local repository mirrors. Every implementation and fix turn gets a read-only GitHub token for its repository; see [the agent's token](runner-enrollment.md#the-agents-read-only-github-token). There is no setting for either; a saved `[github_access]` section is dropped at startup.
 
 ### Findings
 

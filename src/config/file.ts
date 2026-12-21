@@ -51,7 +51,6 @@ export function isImplementer(value: string): value is ImplementerName {
  * Secret values are paths, never the secret itself.
  */
 export type PawsConfigFile = {
-  githubAccess?: GitHubAccess;
   agents: AgentsConfig;
   deploymentDefaults: DeploymentDefaults;
   agentSettings?: AgentSettings;
@@ -151,16 +150,6 @@ export const SETTINGS_CONVERSION = {
   upgrade: upgradeStoredSettings,
 };
 
-export type GitHubAccess = { agentRead?: boolean; mirrors?: boolean };
-
-export function agentReadAllowed(config: Pick<PawsConfigFile, "githubAccess">) {
-  return config.githubAccess?.agentRead ?? true;
-}
-
-export function githubMirrorsOn(config: Pick<PawsConfigFile, "githubAccess">) {
-  return config.githubAccess?.mirrors ?? true;
-}
-
 type ConfigValue = string | number | boolean | string[];
 
 /**
@@ -190,13 +179,8 @@ function assignConfig(
     config.findingsGroupingTime = value;
     return;
   }
-  if (section === "github_access") {
-    const access = (config.githubAccess ??= {});
-    if (key === "agent_read") access.agentRead = asBoolean(value, at);
-    else if (key === "mirrors") access.mirrors = asBoolean(value, at);
-    else throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
-    return;
-  }
+  // Agents may always read the repository and Paws never keeps local mirrors.
+  if (section === "github_access") return;
   if (section === "merge") {
     // Retired keys still load and are ignored; the startup settings upgrade drops them.
     if (RETIRED_MERGE_KEYS.has(key)) return;

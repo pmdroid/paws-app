@@ -294,8 +294,6 @@ import {
 import {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   REVIEW_WAIT_MAX_SECONDS,
-  agentReadAllowed,
-  githubMirrorsOn,
   loadSettings,
   storedExperimental,
   effectiveItemLimits,
@@ -1180,6 +1178,10 @@ export type OrchestratorOptions = {
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
+  /**
+   * Paws runs without local mirrors and passes false. Tests that work on local fixture
+   * repositories leave it out and still go through a mirror.
+   */
   githubMirrors?: boolean;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy | undefined>;
   pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
@@ -15791,9 +15793,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(repositories ? { addRepositories: true as const } : {}),
       ...(suggested.length ? { suggestedFindings: suggested } : {}),
       ...(failed.length ? { reviewFindings: failed } : {}),
-      ...(!input.readOnly && this.agentReadAllowed(item)
-        ? { githubRead: { prompt: GITHUB_READ_PROMPT } }
-        : {}),
+      ...(!input.readOnly ? { githubRead: { prompt: GITHUB_READ_PROMPT } } : {}),
       ...(pull && github && !input.readOnly
         ? {
             ciRerun: async (reason: string) => {
@@ -15893,21 +15893,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  private agentReadAllowed(item: WorkItemRecord): boolean {
-    try {
-      return agentReadAllowed(loadSettings(this.options.pawsRoot));
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.agentReadAllowed.loadSettings",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-      return false;
-    }
-  }
-
   private async runtimeList(
     item: WorkItemRecord,
     repo: string,
@@ -15985,7 +15970,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private mirrorsOff(): boolean {
-    return !(this.options.githubMirrors ?? githubMirrorsOn(loadSettings(this.options.pawsRoot)));
+    return this.options.githubMirrors === false;
   }
 
   private storedCandidates(): boolean {

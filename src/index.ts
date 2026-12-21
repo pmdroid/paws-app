@@ -105,8 +105,6 @@ import {
   startupSettings,
   resolveAgentProfiles,
   loadEnv,
-  githubMirrorsOn,
-  useActiveGitHubMirrors,
   loadSettings,
   issueVmSettings,
   patchIssueVmPluginOptions,
@@ -1048,8 +1046,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...repositoryAccess,
     granted: repositoryGrant({ store, reader: snapshotReader }),
   };
-  const startupMirrors = githubMirrorsOn(loadSettings(paths.home));
-  useActiveGitHubMirrors(startupMirrors);
   const githubGitReader = createGitHubGitReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
@@ -1075,7 +1071,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
-  useGitReader(!startupMirrors ? githubGitReader : null);
+  useGitReader(githubGitReader);
   if (components.worker) {
     // Before this instance's runs can move to another one, store the profiles only its home has.
     await backfillRunProfiles(store, paths.home);
@@ -2034,14 +2030,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
             checkpointBot: repositoryAccess?.checkpointBot,
-            ...(!githubMirrorsOn(loadSettings(paths.home))
-              ? {
-                  storedCandidates: githubCommits,
-                  ...(coordinator.runBundles && {
-                    storedCheckpoint: storedCheckpoint(coordinator.runBundles),
-                  }),
-                }
-              : {}),
+            storedCandidates: githubCommits,
+            ...(coordinator.runBundles && {
+              storedCheckpoint: storedCheckpoint(coordinator.runBundles),
+            }),
             placement,
             instanceId: instance.id,
           }),
@@ -3188,7 +3180,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         githubForRepository: (selected) =>
           githubBinding(authProvider(runtime, selected, "write", resolveApp), githubClient),
-        githubMirrors: githubMirrorsOn(loadSettings(paths.home)),
+        githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
           limits: () => resolveTimeLimits(loadSettings(paths.home), runtime.maxAwakeMs),
@@ -3419,7 +3411,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const refreshed = await refreshCloseoutPolicySummary({
           store,
           pawsRoot: paths.home,
-          mirrors: githubMirrorsOn(loadSettings(paths.home)),
           github: (repository, workspaceId, signal) =>
             createGitHubGitReader({
               locate: () => {
@@ -3436,8 +3427,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           signal: AbortSignal.any([context.signal, abort.signal]),
           now: Date.now(),
           resolveRepository: repositoryBinding,
-          repositoryToken: (repository, workspaceId) =>
-            authProvider(runtime, repository, "read", workspaceApp(workspaceId))!.token(),
         });
         if (refreshed && (await context.isCurrent()))
           await enqueueJobOnce(store, {

@@ -82,9 +82,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "repositories",
     name: "Repositories",
-    description: "Repository access.",
+    description: "Repository settings live in each repository's .agents/paws.yaml.",
 
-    sections: ["GitHub access"],
+    sections: [],
   },
   {
     id: "closeout",
