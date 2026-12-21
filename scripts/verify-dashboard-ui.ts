@@ -1889,7 +1889,19 @@ async function verifyDashboard() {
           ...providers,
           [body.provider]: { ...(providers[body.provider] as object), off: body.off },
         };
-      await route.fulfill({ json: providers });
+      const plugins = ["exe-dev", "boat"].map((id) => ({
+        id,
+        label: id === "boat" ? "Boat" : "exe.dev",
+        credential: {
+          key: id === "boat" ? "boat" : "exeDev",
+          label: `${id} key`,
+          help: "Paste the key.",
+        },
+        canCheck: true,
+        canPlace: true,
+        status: providers[id],
+      }));
+      await route.fulfill({ json: { ...providers, plugins } });
     });
     await admin.route("**/api/settings/runner-vm-keys*", async (route) => {
       if (route.request().method() === "DELETE") {
@@ -1903,9 +1915,9 @@ async function verifyDashboard() {
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
     await visit(admin, width, "runner-vms", "/dashboard/workspace/runner-vms", "Runner VMs");
     await expect(admin.locator("[data-provider-state]")).toHaveText([
-      "✓Working",
-      "✕Key rejected",
-      "✓Working",
+      /^Working/,
+      /^Key rejected/,
+      /^Working/,
     ]);
     await expect(admin.locator('[data-vm-provider="boat"] [role="alert"]')).toHaveText(
       "boat answered 401: the key was revoked.",
@@ -1916,20 +1928,23 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-check="boat"]').click();
     await expect(admin.locator('[data-vm-provider="boat"] [data-provider-state]')).toHaveText(
-      "✓Working",
+      /^Working/,
     );
-    await admin.locator('[data-provider-on="exe-dev"]').click();
+    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
+    await admin.locator("#runner-vms-save").click();
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
-      "○Off",
+      /^Off/,
     );
-    await admin.locator('[data-vm-provider="boat"] details > summary').click();
     await admin.locator('[data-clear="boat"]').click();
-    await admin.locator('[data-connect-open="boat"]').click();
+    await admin.locator("#runner-vm-connect-boat").click();
     await admin.locator("#runner-vm-boat").fill("boat-synthetic");
     await admin.locator('[data-runner-vm-key="boat"] button[type="submit"]').click();
-    await expect(admin.locator("[data-connect-result]")).toContainText("boat accepted the key.");
+    await expect(admin.locator('[data-vm-provider="boat"] [role="status"]')).toHaveText(
+      "boat accepted the key.",
+    );
     await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)

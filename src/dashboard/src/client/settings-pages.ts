@@ -154,9 +154,8 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Connect and configure VM provider plugins, control where new VMs can run, and check tailnet setup.",
-
-    sections: ["VM provider plugins", "Network"],
+      "Where Create VM can make runner VMs, whether each key still works, and the key that joins them to your tailnet. Monthly runner prices land in the cost ledger.",
+    sections: ["VM providers", "Network", "Runner prices"],
   },
   {
     id: "brief",

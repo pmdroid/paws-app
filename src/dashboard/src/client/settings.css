@@ -104,6 +104,60 @@
   font-size: var(--t-meta);
 }
 
+.settings-provider-line,
+.settings-provider-runners {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s-1);
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 20px;
+}
+.settings-provider-runners {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.settings-provider-line a:hover,
+.settings-provider-runners a:hover {
+  text-decoration: underline;
+}
+.settings-provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-1) var(--s-4);
+}
+.settings-provider-size,
+.settings-provider-notice {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 20px;
+}
+.settings-provider-size strong {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-panel,
+.settings-panel-field {
+  display: grid;
+  gap: var(--s-3);
+  width: 100%;
+}
+.settings-panel-field {
+  gap: var(--s-1);
+}
+.settings-panel-field > label {
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.settings-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
 .settings-usage {
   display: grid;
   gap: var(--s-2);
