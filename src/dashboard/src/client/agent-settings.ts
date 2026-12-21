@@ -13,6 +13,8 @@ import { readCsrfToken } from "./csrf";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
+// Match the runner catalog refresh interval, even when settings remounts.
+const CATALOG_TTL_MS = 60_000;
 const ENVIRONMENT_DEFAULTS = {
   reviewerFallback: {
     label: "Reviewer fallback",
@@ -271,6 +273,8 @@ export function createAgentSettings(
   let reader = "";
   let generation = 0;
   let catalogTimer: ReturnType<typeof setTimeout> | undefined;
+  let catalogFreshUntil = 0;
+  let catalogLoading = false;
   let view: SettingsView = {
     data: null,
     busy: null,
@@ -325,15 +329,23 @@ export function createAgentSettings(
     view.saved = false;
     view.error = null;
   };
+  const scheduleCatalog = (delay: number) => {
+    clearTimeout(catalogTimer);
+    catalogTimer = setTimeout(() => void loadCatalog(), delay);
+  };
   const loadCatalog = async () => {
-    if (!engine || !root?.isConnected) return;
+    if (!engine || !root?.isConnected || catalogLoading) return;
+    const remaining = catalogFreshUntil - Date.now();
+    if (remaining > 0) return scheduleCatalog(remaining);
     const started = generation;
+    catalogLoading = true;
     const before = JSON.stringify({ catalogs: view.catalogs, error: view.catalogError });
     try {
       const response = await fetch(new URL("/api/runners/models", engine), {
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
+      if (started !== generation) return;
       if (!response.ok) {
         if ([401, 403].includes(response.status)) view.catalogs = [];
         throw new Error("Model choices could not be loaded.");
@@ -342,11 +354,15 @@ export function createAgentSettings(
       if (started !== generation) return;
       view.catalogs = data.catalogs;
       view.catalogError = null;
+      catalogFreshUntil = Date.now() + CATALOG_TTL_MS;
     } catch (error) {
       journalCaught(error, "agent-settings.createAgentSettings.fetch", null);
       if (started !== generation) return;
+      catalogFreshUntil = 0;
       view.catalogError =
         error instanceof Error ? error.message : "Model choices could not be loaded.";
+    } finally {
+      if (started === generation) catalogLoading = false;
     }
     if (
       !view.busy &&
@@ -359,8 +375,7 @@ export function createAgentSettings(
       view.error = error;
       paint();
     }
-    clearTimeout(catalogTimer);
-    catalogTimer = setTimeout(() => void loadCatalog(), 10_000);
+    scheduleCatalog(view.catalogError ? 10_000 : CATALOG_TTL_MS);
   };
   const request = async (busy: string, operation: () => Promise<void>, revealFailure = false) => {
     const started = generation;
@@ -551,6 +566,8 @@ export function createAgentSettings(
       engine = nextEngine;
       if (sourceChanged) {
         generation += 1;
+        catalogFreshUntil = 0;
+        catalogLoading = false;
         view = { data: null, busy: null, error: null, saved: false };
       }
       root.addEventListener("click", click);

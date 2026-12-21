@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { waitFor } from "../../../../test/wait-for";
 import type { AgentModelCatalog, AgentProfile, AgentSettings } from "../agent-settings";
 import { renderAgentSettings, settingsProblems, settingsRequest } from "./agent-settings";
 import { render } from "./render";
@@ -316,6 +317,63 @@ async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise
     await win.happyDOM.close();
   }
 }
+
+test("model choices share a pending load and stay fresh for one minute across remounts", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = withPreset({ agent: "opencode", model: null }, settings().defaults.reviewer);
+    const first = Promise.withResolvers<Response>();
+    const choices = (id: string) =>
+      Response.json({
+        catalogs: [{ agent: "opencode", models: [{ id, name: id }], efforts: [], updatedAt: 1 }],
+      });
+    let requests = 0;
+    globalThis.fetch = (async (url) => {
+      if (!String(url).endsWith("/models")) return Response.json(data);
+      requests++;
+      if (requests === 1) return first.promise;
+      if (requests === 2) return new Response(null, { status: 403 });
+      return choices("opencode/zen-model");
+    }) as typeof fetch;
+    const controller = createAgentSettings(() => {});
+    let root = document.createElement("div");
+    const mount = (engine = "http://localhost:8787") => {
+      root.remove();
+      root = document.createElement("div");
+      win.document.body.appendChild(root as never);
+      controller.mount(root, engine);
+    };
+    const has = (id: string) => root.querySelector(`option[value="${id}"]`) !== null;
+    try {
+      mount();
+      mount();
+      expect(requests).toBe(1);
+      first.resolve(choices("opencode-go/go-model"));
+      await waitFor(() => has("opencode-go/go-model"));
+      const now = Date.now();
+      setSystemTime(new Date(now + 30_000));
+      mount();
+      expect(has("opencode-go/go-model")).toBe(true);
+      expect(requests).toBe(1);
+
+      setSystemTime(new Date(now + 61_000));
+      mount();
+      expect(requests).toBe(2);
+      setSystemTime();
+      await waitFor(() => root.querySelector('[data-settings="models"]'));
+      expect(has("opencode-go/go-model")).toBe(false);
+      root.querySelector<HTMLButtonElement>('[data-settings="models"]')!.click();
+      await waitFor(() => has("opencode/zen-model"));
+      expect(requests).toBe(3);
+      mount("http://localhost:8788");
+      expect(requests).toBe(4);
+      expect(has("opencode/zen-model")).toBe(false);
+    } finally {
+      setSystemTime();
+      controller.mount(root, null);
+    }
+  });
+});
 
 test("preset rows render both roles, add, remove, save and show errors on the row", async () => {
   await withSettingsDom(async (win) => {
