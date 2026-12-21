@@ -784,8 +784,8 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
       workspaceId: "workspace",
       generation: 1,
       scope: "[]",
-      linearStates: "{}",
-      linearIdentifiers: "{}",
+      blockerStates: "{}",
+      blockerKeys: "{}",
     });
     polled = [permittedStop.activity];
     await paws.catchUp();

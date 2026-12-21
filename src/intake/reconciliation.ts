@@ -589,7 +589,7 @@ export function createItemReconciler(input: {
 
   /**
    * Reads the relations of the open items in `scope` and reconciles the delegations whose
-   * blockers no longer match `task_block`. One request per poll where the tracker reads relations
+   * blockers no longer match `work_dependency`. One request per poll where the tracker reads relations
    * in a batch, against the epic, child and status reads of a full reconcile.
    */
   function pollRelations(

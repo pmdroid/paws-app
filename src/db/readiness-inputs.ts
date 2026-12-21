@@ -39,6 +39,7 @@ export function* readinessInputsSteps(q: Q, itemIds: readonly string[]) {
         reconciling: sql<boolean>`BOOL_OR(EXISTS(SELECT 1 FROM item_reconciliation_request r WHERE r.item_id=${t.workItem.id})
           OR EXISTS(SELECT 1 FROM item_reconciliation_effect e WHERE e.item_id=${t.workItem.id}))`,
         withoutSnapshot: sql<boolean>`BOOL_OR(${t.workItem.state} NOT IN ('completed','merged','cancelled')
+          AND ${t.workItem.linearIssueId} IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${t.workItem.id} AND p.present=0)
           AND NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${t.workItem.id}))`,
       })
