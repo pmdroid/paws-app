@@ -2,6 +2,7 @@ import {
   isTerminalWorkItemState,
   type DelegationState,
   type WorkBrief,
+  type WorkItemProject,
   type WorkItemState,
   ulid,
 } from "../core";
@@ -16,10 +17,10 @@ import {
   readDelegatedIntakeSteps,
   readUnlandedAttemptSteps,
   saveTaskBlocksSteps,
-  saveWorkItemLinearProjectSteps,
+  saveWorkItemLabelsSteps,
+  saveWorkItemProjectSteps,
   type Q,
   type Steps,
-  type WorkItemLinearProject,
   type Db,
 } from "../db";
 import type { DependencyEdge } from "../linear";
@@ -106,7 +107,9 @@ export function* insertRunningQueueSteps(
     ordered: readonly OrderNode[];
     briefs: ReadonlyMap<string, WorkBrief>;
     /** Each issue's Linear project from the intake snapshot. Missing issues keep none. */
-    projects?: ReadonlyMap<string, WorkItemLinearProject | null>;
+    projects?: ReadonlyMap<string, WorkItemProject | null>;
+    /** Each issue's label names from the intake snapshot, when the read included them. */
+    labels?: ReadonlyMap<string, readonly string[]>;
     edges: readonly DependencyEdge[];
     now: number;
     sessionKey?: string | null;
@@ -149,7 +152,9 @@ export function* insertRunningQueueSteps(
       if (continued)
         yield* insertItemContinuationSteps(tx, item.id, continued.itemId, continued.branchName);
       const project = input.projects?.get(item.linearIssueId);
-      if (project) yield* saveWorkItemLinearProjectSteps(tx, item.id, project);
+      if (project) yield* saveWorkItemProjectSteps(tx, item.id, project);
+      const labels = input.labels?.get(item.linearIssueId);
+      if (labels) yield* saveWorkItemLabelsSteps(tx, item.id, labels);
     }
     yield* saveTaskBlocksSteps(
       tx,

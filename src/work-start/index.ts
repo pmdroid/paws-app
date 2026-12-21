@@ -1,6 +1,8 @@
 export {
   approveWork,
   approveWorkSteps,
+  dismissWork,
+  dismissWorkSteps,
   reviseWork,
   reviseWorkSteps,
   saveAndStartWork,

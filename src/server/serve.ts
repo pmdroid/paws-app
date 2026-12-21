@@ -52,6 +52,7 @@ import {
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
+import { createFollowUpRoute } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -61,6 +62,8 @@ import {
 } from "../linear";
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   fakeStatusProvider,
   FINDINGS_API_PATH,
   handleFindingsRequest,
@@ -832,6 +835,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await createNotebookHttp({
           db: store,
         })(request, access.principal);
+        if (response !== null) return response;
+      }
+      if (path === FOLLOW_UP_START_PATH || path === FOLLOW_UP_DISMISS_PATH) {
+        const response = await createFollowUpRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
         if (response !== null) return response;
       }
       if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {

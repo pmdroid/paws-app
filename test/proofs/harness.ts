@@ -31,7 +31,12 @@ import {
 } from "../../src/config";
 import { count as countRows, inArray, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { createFakeTracker, type AcceptedLinearEvent, type FakeTracker } from "../../src/linear";
+import {
+  createFakeTracker,
+  linearIssueClosedEvent,
+  type AcceptedLinearEvent,
+  type FakeTracker,
+} from "../../src/linear";
 import {
   createFakeGitHub,
   createFakeMergeQueue,
@@ -992,13 +997,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       linear.issueStateTypes.set(ACME.issueId, "canceled");
       await closeClosedIssueTasks(
         db,
-        {
+        linearIssueClosedEvent({
           issueId: ACME.issueId,
           organizationId: null,
           identifier: ACME.identifier,
           stateType: "canceled",
           closedAtMs: Date.now(),
-        },
+        }),
         {
           notify: (command) => orchestrator.bus.emit(command),
           interrupt: (sessionId) => orchestrator.interruptLinearSession(sessionId),

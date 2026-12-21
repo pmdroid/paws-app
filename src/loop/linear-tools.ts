@@ -1,3 +1,4 @@
+import { LINEAR_PROVIDER } from "../core";
 import type { RunAgentOptions } from "../acp";
 import {
   getLinearSessionSteps,
@@ -233,7 +234,8 @@ export async function linearToolsFor(input: LinearToolsInput): Promise<HostTools
       await store.run((q) =>
         recordItemFiledIssueSteps(q, {
           itemId: item.id,
-          linearIssueId: issue.id,
+          sourceKind: LINEAR_PROVIDER,
+          sourceRef: issue.id,
           identifier: issue.identifier,
           title,
           url: issue.url,

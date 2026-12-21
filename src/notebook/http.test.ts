@@ -44,7 +44,7 @@ beforeEach(async () => {
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ ownerUserId: "ann", linearProjectId: "p1", linearProjectName: "Launch" })
+        .set({ ownerUserId: "ann", projectId: "p1", projectName: "Launch" })
         .where(eq(q.t.workItem.id, "PAS-1")),
     );
   });

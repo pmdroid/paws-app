@@ -50,13 +50,8 @@ export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
 export { HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS } from "./hand-merges";
 
-export {
-  closeClosedIssueTasks,
-  handleLinearAdministration,
-  ISSUE_CLOSED_RESPONSE,
-  stopUndelegatedIssue,
-} from "./linear-administration";
-export type { ClosedIssueTask } from "./linear-administration";
+export { handleLinearAdministration, stopUndelegatedIssue } from "./linear-administration";
+export { closeClosedIssueTasks, issueClosedResponse, type ClosedIssueTask } from "./issue-closed";
 export {
   FAILED_ISSUE_SWEEP_JOB,
   FAILED_ISSUE_SWEEP_MS,

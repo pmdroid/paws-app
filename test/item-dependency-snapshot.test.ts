@@ -35,7 +35,7 @@ function snapshot(db: Db, itemId: string, generation = 1, evidence?: object) {
       workspaceId: "workspace",
       generation,
       scope: jsonValue(q, []),
-      linearStates: jsonValue(q, []),
+      blockerStates: jsonValue(q, []),
       ...(evidence === undefined ? {} : { externalEvidence: jsonValue(q, evidence) }),
     }),
   );

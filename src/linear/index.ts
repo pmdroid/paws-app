@@ -133,6 +133,11 @@ export { openLinear, sessionHasItemInFlight } from "./runtime";
 export type { LinearRunning, OpenLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
 export { subIssueDescription, subIssueId, type SubIssueRequest } from "./sub-issues";
+export {
+  linearConnectionChangedEvent,
+  linearIssueClosedEvent,
+  linearSourceIssue,
+} from "./source-events";
 export { planProjectContent, type PlanProjectRequest } from "./plan-project";
 export {
   findingIssueId,
@@ -205,6 +210,7 @@ export {
   parseLinearUndelegation,
   parsePolledUndelegation,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUserChange,
   parseLinearSessionInstallation,

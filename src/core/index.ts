@@ -12,6 +12,14 @@ export {
   workKeyPrefix,
 } from "./paws-key";
 export {
+  connectionChangeResetsAccess,
+  type ConnectionChange,
+  type ConnectionChangedEvent,
+  type IssueClosedEvent,
+  type IssueClosedOutcome,
+  type SourceIssue,
+} from "./source-events";
+export {
   TASK_MODES,
   isReadOnlyTaskMode,
   isResponseTaskMode,
@@ -278,3 +286,16 @@ export {
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";
+export {
+  blockerLabelHold,
+  DEPLOY_LABEL,
+  hasWorkItemLabel,
+  MAX_WORK_ITEM_LABEL_LENGTH,
+  MAX_WORK_ITEM_LABELS,
+  MAX_WORK_ITEM_PROJECT_LENGTH,
+  RUNNER_RELEASE_LABEL,
+  workItemLabels,
+  workItemProject,
+  workItemScopeProblem,
+  type WorkItemProject,
+} from "./work-scope";

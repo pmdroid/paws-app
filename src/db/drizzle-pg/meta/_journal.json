@@ -1184,6 +1184,27 @@
       "when": 1797847571077,
       "tag": "0174_standalone_github_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1797847572077,
+      "tag": "0177_dependencies_by_work_item",
+      "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1797847573077,
+      "tag": "0191_follow_ups_in_paws",
+      "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1797847574077,
+      "tag": "0192_work_item_project_and_labels",
+      "breakpoints": true
     }
   ]
 }
