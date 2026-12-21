@@ -20,6 +20,7 @@ import {
 } from "./finding-groups";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
+import { startWorkFromIssue } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
@@ -215,7 +216,7 @@ import {
   workItemForSessionSteps,
   workspaceForOrganizationSteps,
   claimLinearDeliverySteps,
-  linearPluginPathSteps,
+  effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
   workspaceLinearMemberSteps,
   latestCloseoutProgressMarkerSteps,
@@ -314,6 +315,10 @@ import {
   openLinear,
   importLinearTokenFile,
   createLinearAuth,
+  createLinearSource,
+  gateLinearSource,
+  isLinearSourceInstance,
+  type LinearAuth,
   linearNeedsReconnect,
   readStoredToken,
   linearConnectionChangedEvent,
@@ -623,8 +628,13 @@ export type StartOptions = {
   issueProviders?: readonly IssueProviderInstance[];
   /** Source plugins a workspace can connect from Workspace › Integrations. */
   issueSources?: readonly IssueSource[];
-  /** Starts work for an authorised start request. Without it, starts are refused. */
+  /** Starts work for an authorised start request. Without it, the start command starts it. */
   issueStart?: IssueIntakeHandlers["start"];
+  /**
+   * Load the Linear plugin, as the `paws` command does. It loads whenever Linear is connected and
+   * takes a workspace's Linear work only once that workspace is on the plugin path. Off in tests.
+   */
+  linearPlugin?: boolean;
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -1345,6 +1355,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     store,
     signal: abort.signal,
+    // A session the Linear plugin started stays with it; the old path leaves its events alone.
+    ...(options?.linearPlugin
+      ? {
+          ownedElsewhere: async (event: AcceptedLinearEvent) =>
+            (await store.transaction((q) =>
+              claimLinearDeliverySteps(q, {
+                dedupeKey: event.dedupeKey,
+                sessionId: event.sessionId,
+                sessionStartKey:
+                  event.sessionId === null ? null : sessionCreatedKey(event.sessionId),
+                workspaceId: null,
+                path: "builtin",
+                now: Date.now(),
+              }),
+            )) === "plugin",
+        }
+      : {}),
     consume: roleRunsJobs(runtime.role),
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
@@ -2314,8 +2341,33 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stop: () => executionControls?.stopAs ?? null,
     }),
   });
+  // Whether a workspace's Linear deliveries go to the plugin: its own choice or the default.
+  const onLinearPluginPath = async (workspaceId: string) =>
+    (await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "plugin";
+  let sharedLinearAuth: Promise<LinearAuth> | null = null;
+  const oldLinearAuth = () =>
+    (sharedLinearAuth ??= createLinearAuth({
+      db: store,
+      secretsDir: paths.secretsDir,
+      clientId: null,
+      clientSecret: null,
+      client: linearClient,
+    }));
+  // Both paths use the old path's one token while it is kept as a way back.
+  const linearAuthFacade: LinearAuth = {
+    hasToken: async () => (await readStoredToken(store, paths.secretsDir)) !== null,
+    ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
+    forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
+  };
+  const linearSource = options?.linearPlugin
+    ? createLinearSource({ env: envSource, sharedAuth: () => linearAuthFacade })
+    : null;
+  const allIssueSources = [
+    ...(options?.issueSources ?? []),
+    ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
+  ];
   const issueIntake =
-    (options?.issueProviders?.length ?? 0) > 0 || (options?.issueSources?.length ?? 0) > 0
+    (options?.issueProviders?.length ?? 0) > 0 || allIssueSources.length > 0
       ? createIssueIntake({
           db: store,
           providers: options?.issueProviders ?? [],
@@ -2324,18 +2376,35 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           handlers: {
             start:
               options?.issueStart ??
-              (async () => ({
-                kind: "refused" as const,
-                reason: "Paws can't start work from this issue provider yet.",
-              })),
+              (async (request) => {
+                // A Linear start that the old path already took stays there.
+                if (
+                  isLinearSourceInstance(request.instance) &&
+                  (await store.transaction((q) =>
+                    claimLinearDeliverySteps(q, {
+                      dedupeKey: request.eventKey,
+                      sessionId: null,
+                      sessionStartKey: request.eventKey,
+                      workspaceId: request.owner.workspaceId,
+                      path: "plugin",
+                      now: Date.now(),
+                    }),
+                  )) !== "plugin"
+                )
+                  return {
+                    kind: "refused" as const,
+                    reason: "The built-in Linear path already took this start.",
+                  };
+                return startWorkFromIssue(store, request);
+              }),
           },
         })
       : null;
   const issueSources =
-    issueIntake && (options?.issueSources?.length ?? 0) > 0
+    issueIntake && allIssueSources.length > 0
       ? createIssueSources({
           db: store,
-          sources: options?.issueSources ?? [],
+          sources: allIssueSources,
           intake: issueIntake,
           secrets: {
             seal: (name, value) => sealSecret(paths.secretsDir, name, value),
@@ -2345,19 +2414,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       : null;
   const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
-  // The Linear plugin path is ready only when its provider is registered with issue intake and
-  // something starts its work; until then every workspace stays on the old path.
-  const linearPluginReady =
-    issueIntake !== null &&
-    options?.issueStart !== undefined &&
-    (options?.issueProviders ?? []).some((entry) => entry.instance === LINEAR_ISSUE_PROVIDER);
+  // The Linear plugin path takes a workspace's deliveries once its Linear install is connected and
+  // served. A provider a test registers under the Linear name counts for every workspace.
+  const testLinearProvider = (options?.issueProviders ?? []).some(
+    (entry) => entry.instance === LINEAR_ISSUE_PROVIDER,
+  );
+  const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
+    if (testLinearProvider) return LINEAR_ISSUE_PROVIDER;
+    if (workspaceId === null || !linearSource || !issueSources) return null;
+    const install = linearSource.install(workspaceId);
+    if (install === null || !(await install.connection()).connected) return null;
+    return install.instance;
+  };
+  const linearPluginWired = issueIntake !== null && (testLinearProvider || linearSource !== null);
   const linearPath = linearWebhookDeps
     ? createLinearPathRouter({
         webhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
-        ...(linearPluginReady && issueIntake
+        ...(linearPluginWired && issueIntake
           ? {
-              plugin: (request: Request) =>
-                issueIntake.handleWebhook(LINEAR_ISSUE_PROVIDER, request),
+              plugin: async (request: Request, workspaceId: string | null) => {
+                const linearInstance = await linearInstanceFor(workspaceId);
+                if (linearInstance === null)
+                  return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+                return issueIntake.handleWebhook(linearInstance, request);
+              },
+              pluginReadyFor: async (workspaceId: string | null) =>
+                (await linearInstanceFor(workspaceId)) !== null,
             }
           : {}),
         store: {
@@ -2368,7 +2450,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ? null
                   : yield* workspaceForOrganizationSteps(q, organizationId);
               if (!found) return { workspaceId: null, mode: "builtin" as const };
-              const setting = yield* linearPluginPathSteps(q, found.id);
+              const setting = yield* effectiveLinearPluginPathSteps(q, found.id);
               return { workspaceId: found.id, mode: setting.mode };
             }),
           claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
@@ -2380,7 +2462,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   try {
     server = startServer({
       ...(linearPath ? { linearPath } : {}),
-      ...(issueIntake ? { issueIntake } : {}),
+      ...(issueIntake
+        ? {
+            issueIntake: {
+              // Linear reaches its plugin through /webhooks/linear only, past the path switch.
+              handleWebhook: (target: string, request: Request) =>
+                linearSource && isLinearSourceInstance(target)
+                  ? Promise.resolve(new Response("not found", { status: 404 }))
+                  : issueIntake.handleWebhook(target, request),
+            },
+          }
+        : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
       ...(issueVmDebugScope && linear.hootIssues
@@ -4325,6 +4417,7 @@ if (import.meta.main || compiled()) {
   const starting = startPaws(process.env, {
     refreshRepositories: true,
     refreshAgentCatalog: true,
+    linearPlugin: true,
   });
   let exiting = false;
   const shutdown = (exitCode = 0) => {

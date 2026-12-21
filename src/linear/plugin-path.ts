@@ -44,7 +44,12 @@ export type LinearPathRouterOptions = {
    * The plugin path's handler: issue intake for the Linear provider instance. Without it the
    * plugin path isn't ready, and every delivery stays on the old path whatever the switch says.
    */
-  plugin?: (request: Request) => Promise<Response>;
+  plugin?: (request: Request, workspaceId: string | null) => Promise<Response>;
+  /**
+   * Whether the plugin path can take this workspace's deliveries now, such as when its Linear
+   * install is connected. Without it, a wired plugin path is ready for every workspace.
+   */
+  pluginReadyFor?: (workspaceId: string | null) => Promise<boolean>;
   now?: () => number;
 };
 
@@ -74,6 +79,18 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
   });
   const watching = new Set<Promise<void>>();
 
+  async function pluginReadyFor(workspaceId: string | null): Promise<boolean> {
+    if (!options.plugin) return false;
+    if (!options.pluginReadyFor) return true;
+    try {
+      return await options.pluginReadyFor(workspaceId);
+    } catch (caught) {
+      // A check that fails keeps the delivery on the old path.
+      journalCaught(caught, "linear.pluginPath.ready", null);
+      return false;
+    }
+  }
+
   async function route(
     request: Request,
     builtin: (request: Request) => Promise<Response>,
@@ -86,7 +103,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     if (accepted === null) return builtin(replay(request, bytes));
     const { event, organizationId } = accepted;
     const { workspaceId, mode } = await options.store.modeFor(organizationId);
-    const wanted = mode === "plugin" && options.plugin ? "plugin" : "builtin";
+    const wanted = mode === "plugin" && (await pluginReadyFor(workspaceId)) ? "plugin" : "builtin";
     const sessionId = event.sessionId;
     const path = await options.store.claim({
       dedupeKey: event.dedupeKey,
@@ -97,7 +114,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
       now: receivedAt,
     });
     if (path === "plugin") {
-      if (options.plugin) return options.plugin(replay(request, bytes));
+      if (options.plugin) return options.plugin(replay(request, bytes), workspaceId);
       // The plugin took this delivery or its session before a restart that left it unregistered.
       journalCaught(
         new Error("A Linear delivery claimed by the plugin path went to the old path."),
@@ -171,8 +188,10 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     async settled(): Promise<void> {
       while (watching.size > 0) await Promise.all([...watching]);
     },
-    /** Whether a workspace may switch to the plugin path in this process. */
+    /** Whether this process has a plugin path at all. */
     pluginReady: options.plugin !== undefined,
+    /** Whether this workspace's deliveries can go to the plugin path now. */
+    pluginReadyFor,
   };
 }
 

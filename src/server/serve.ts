@@ -298,7 +298,7 @@ export type ServerOptions = {
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
   /** Sends each Linear delivery down the old path or the Linear plugin's, per workspace. */
-  linearPath?: Pick<LinearPathRouter, "route" | "pluginReady">;
+  linearPath?: Pick<LinearPathRouter, "route" | "pluginReadyFor">;
   /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   /** Source plugins a workspace connects from Workspace › Integrations. */
@@ -757,7 +757,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           workspaceId: access.principal.workspaceId,
           userId: access.principal.userId,
-          pluginReady: secrets.linearPath?.pluginReady ?? false,
+          pluginReady:
+            (await secrets.linearPath?.pluginReadyFor(access.principal.workspaceId)) ?? false,
         });
       if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);

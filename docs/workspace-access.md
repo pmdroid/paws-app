@@ -46,7 +46,7 @@ PAWS_PUBLIC_URL=https://paws.example.com:8787 \
 bun run paws
 ```
 
-`PAWS_SIGN_IN` is `linear` by default, which keeps the Linear sign-in described above. With `github`, Paws starts without Linear credentials, offers no Linear sign-in, and the dashboard shows **Sign in with GitHub**. Local-address use without the public dashboard is unchanged.
+`PAWS_SIGN_IN` is `linear` by default, which keeps the Linear sign-in described above. With `github`, Paws starts without Linear credentials, offers no Linear sign-in, and the dashboard shows **Sign in with GitHub**. Local-address use without the public dashboard is unchanged. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
 
 1. Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the link.
 2. Sign in with GitHub. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.

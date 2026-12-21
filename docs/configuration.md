@@ -80,7 +80,7 @@ A setting without a control on its page is described by what it does and marked 
 
 ### Plugin system (experimental)
 
-Experimental plugins are disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load experimental installations. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup.
+Experimental plugins are disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load experimental installations. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup. The Linear plugin is not experimental: it loads whenever Linear is connected ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
 
 ### Merging
 

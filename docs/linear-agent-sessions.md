@@ -38,10 +38,14 @@ Check the issue page for the reason. It may need a dependency to finish, a runne
 
 ## Move Linear to the Linear plugin
 
-Paws is moving Linear from built-in code to the Linear plugin. Until a workspace switches, the built-in code takes every Linear delivery. A workspace admin can read and change which path takes the workspace's deliveries at `GET` and `PUT /api/settings/linear-path`, with a mode of:
+Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts; it is not behind **Settings → Experimental → Plugin system**. The plugin uses the Linear connection the workspace already has, so moving to it needs no new Linear sign-in, no reconnect and no new webhook address: Linear keeps sending to `/webhooks/linear`, and Paws hands each delivery to the path the workspace is on.
 
-- `builtin`: the built-in code takes every delivery. This is the default.
+Every workspace follows one default path, and a workspace admin can give their workspace its own. Both are read and changed at `GET` and `PUT /api/settings/linear-path`. A path is one of:
+
+- `builtin`: the built-in code takes every delivery. This is the default until the installation's default is changed.
 - `watch`: the built-in code still takes every delivery, and Paws records what the plugin would have done with each one beside what the built-in code did. `GET` shows how many matched over the last seven days and the newest differences.
-- `plugin`: the Linear plugin takes new deliveries. Paws refuses this mode until the Linear plugin is registered and can start work in this Paws process. Switching copies the workspace's Linear state into the plugin's storage again first.
+- `plugin`: the Linear plugin takes new deliveries and starts the work itself. Paws refuses this path until the Linear plugin is loaded and connected for the workspace. Switching copies the workspace's Linear state into the plugin's storage again first.
+
+`PUT` with `{"mode": …}` sets this workspace's own path, and `{"mode": "default"}` drops it so the workspace follows the default again. `PUT` with `{"default": …}` changes the default for every workspace without a path of its own; setting it to `plugin` copies each such workspace's Linear state first. `GET` returns the path in use (`mode`), the workspace's own path (`override`, or `null`), the `default`, and `rollbackUntil`: two weeks after the last change, during which the built-in code is kept so a workspace can go back with `{"mode": "builtin"}`. Each change is recorded in the audit log.
 
 A delivery Linear sends again goes to the path that took it the first time, and every delivery of a Linear agent session goes to the path that took the session's start, so a session that started before a switch finishes where it started.

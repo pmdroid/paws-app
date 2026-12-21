@@ -215,6 +215,12 @@ export type LinearSourceOptions = {
   onConnectionChanged?: (change: LinearSourceConnectionChange) => void | Promise<void>;
   /** How the plugin waits for another Paws process that is refreshing the token. */
   wait?: (ms: number) => Promise<void>;
+  /**
+   * The built-in Linear path's token, for a workspace that connected before the plugin. While the
+   * old path is kept as a way back, both paths use this one token, so a refresh by one never
+   * leaves the other with a refresh token Linear already rotated. No new sign-in is needed.
+   */
+  sharedAuth?: (workspaceId: string) => LinearAuth | null;
 };
 
 export type LinearSource = IssueSource & {
@@ -345,6 +351,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   }
 
   function authOf(context: IssueSourceContext): LinearAuth {
+    const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
+    if (shared !== null) return shared;
     const { state } = context;
     let held: StoredToken | null = null;
     let pending: Promise<string> | null = null;
@@ -490,14 +498,17 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   }
 
   async function connection(context: IssueSourceContext): Promise<IssueProviderConnection> {
-    const token = tokenOf(await context.state.secret(TOKEN));
-    if (token === null) return { connected: false, reason: "Linear is not connected." };
+    const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
+    const token = shared === null ? tokenOf(await context.state.secret(TOKEN)) : null;
+    if (shared === null ? token === null : !(await shared.hasToken()))
+      return { connected: false, reason: "Linear is not connected." };
     const flagged = await context.state.get(RECONNECT);
     if (isRecord(flagged) && typeof flagged["reason"] === "string")
       return { connected: false, reason: flagged["reason"] };
     const settings = settingsOf(context);
     if (settings.clientError !== null) return { connected: false, reason: settings.clientError };
     if (
+      token !== null &&
       token.clientId !== null &&
       settings.clientId !== null &&
       token.clientId !== settings.clientId
