@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import type { Q } from "./db";
@@ -130,7 +131,7 @@ export function* runnerUsageListSteps(
         accountFallback: u.accountFallback,
         accountLabel: a.label,
         accountNamed: c.named,
-        identifier: w.linearIdentifier,
+        identifier: itemKeySql(w),
         title: w.title,
       })
       .from(u)

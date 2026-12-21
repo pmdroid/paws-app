@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
@@ -209,7 +210,7 @@ export function* notebookChangeLabelsSteps(
   const items = input.itemIds.length
     ? yield* q.all(
         q.orm
-          .select({ id: item.id, linearIdentifier: item.linearIdentifier })
+          .select({ id: item.id, linearIdentifier: itemKeySql(item) })
           .from(item)
           .where(inArray(item.id, input.itemIds)),
       )

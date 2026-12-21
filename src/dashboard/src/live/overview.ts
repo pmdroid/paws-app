@@ -190,7 +190,7 @@ function* overviewReadsSteps(
   );
   const edges = yield* listTaskBlockersForIssuesSteps(
     q,
-    records.map((record) => record.linearIssueId),
+    records.flatMap((record) => record.linearIssueId ?? []),
   );
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
   return {

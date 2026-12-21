@@ -222,24 +222,29 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   const item = yield* getWorkItemSteps(q, source.itemId);
   // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
+  const issueKey = item?.linearIdentifier ?? null;
+  const issueId = item?.linearIssueId ?? null;
+  // Only an item from a Linear issue has the issue this envelope names.
   if (
     !item?.sessionKey ||
+    issueKey === null ||
+    issueId === null ||
     (!ended && (item.cancelRequested || item.state === "cancelled")) ||
-    !identifier.test(item.linearIdentifier) ||
-    !uuid.test(item.linearIssueId) ||
+    !identifier.test(issueKey) ||
+    !uuid.test(issueId) ||
     (!!item.linearProjectId && !uuid.test(item.linearProjectId))
   )
     return;
   const projectId = item.linearProjectId || null;
   const scope = yield* webhookItemScopeSteps(q, {
     sessionKey: item.sessionKey,
-    linearIssueId: item.linearIssueId,
+    linearIssueId: issueId,
     linearProjectId: projectId,
   });
   if (!scope) return;
   const { workspaceId } = scope;
-  const issue = { issue_id: item.linearIssueId, issue_key: item.linearIdentifier };
-  const linearUrl = `https://linear.app/issue/${item.linearIdentifier}`;
+  const issue = { issue_id: issueId, issue_key: issueKey };
+  const linearUrl = `https://linear.app/issue/${issueKey}`;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {

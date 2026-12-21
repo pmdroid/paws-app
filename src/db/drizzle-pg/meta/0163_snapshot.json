@@ -1,5 +1,5 @@
 {
-  "id": "ab59addd-9829-4844-80ff-ee0e20a97c56",
+  "id": "93ba5fcb-5007-43da-a7be-77559d83464e",
   "prevId": "8a75cc65-4dbf-4dcd-91c9-f8302d54fd74",
   "version": "7",
   "dialect": "postgresql",
@@ -8988,13 +8988,43 @@
           "name": "linear_issue_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "linear_identifier": {
           "name": "linear_identifier",
           "type": "text",
           "primaryKey": false,
+          "notNull": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
           "notNull": true
+        },
+        "issue_provider": {
+          "name": "issue_provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issue_external_id": {
+          "name": "issue_external_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issue_key": {
+          "name": "issue_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issue_url": {
+          "name": "issue_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "title": {
           "name": "title",
@@ -9214,6 +9244,43 @@
           "method": "btree",
           "with": {}
         },
+        "work_item_active_issue_ref": {
+          "name": "work_item_active_issue_ref",
+          "columns": [
+            {
+              "expression": "issue_provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issue_external_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "work_item_session": {
+          "name": "work_item_session",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "work_item_delegation_position": {
           "name": "work_item_delegation_position",
           "columns": [
@@ -9257,6 +9324,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "work_item_issue_ref": {
+          "name": "work_item_issue_ref",
+          "value": "(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)"
+        },
         "work_item_check_1": {
           "name": "work_item_check_1",
           "value": "state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )"
@@ -25416,387 +25487,6 @@
         "untrusted_pull_feedback_kind": {
           "name": "untrusted_pull_feedback_kind",
           "value": "kind IN ('review','review_comment','issue_comment','review_reply')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.mcp_auth_code": {
-      "name": "mcp_auth_code",
-      "schema": "",
-      "columns": {
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirect_uri": {
-          "name": "redirect_uri",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code_challenge": {
-          "name": "code_challenge",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_auth_code_grant": {
-          "name": "mcp_auth_code_grant",
-          "columns": [
-            {
-              "expression": "grant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "mcp_auth_code_grant_id_mcp_grant_id_fk": {
-          "name": "mcp_auth_code_grant_id_mcp_grant_id_fk",
-          "tableFrom": "mcp_auth_code",
-          "tableTo": "mcp_grant",
-          "columnsFrom": ["grant_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_client": {
-      "name": "mcp_client",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirect_uris": {
-          "name": "redirect_uris",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "metadata_fetched_at": {
-          "name": "metadata_fetched_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "mcp_client_workspace_id_workspace_id_fk": {
-          "name": "mcp_client_workspace_id_workspace_id_fk",
-          "tableFrom": "mcp_client",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "mcp_client_workspace_id_client_id_pk": {
-          "name": "mcp_client_workspace_id_client_id_pk",
-          "columns": ["workspace_id", "client_id"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "mcp_client_kind": {
-          "name": "mcp_client_kind",
-          "value": "kind IN ('cimd','registered')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.mcp_grant": {
-      "name": "mcp_grant",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "repositories": {
-          "name": "repositories",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_reason": {
-          "name": "revoked_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_grant_member": {
-          "name": "mcp_grant_member",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "mcp_grant_workspace_id_workspace_id_fk": {
-          "name": "mcp_grant_workspace_id_workspace_id_fk",
-          "tableFrom": "mcp_grant",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "mcp_grant_user_id_workspace_user_id_fk": {
-          "name": "mcp_grant_user_id_workspace_user_id_fk",
-          "tableFrom": "mcp_grant",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["user_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "mcp_grant_client_fk": {
-          "name": "mcp_grant_client_fk",
-          "tableFrom": "mcp_grant",
-          "tableTo": "mcp_client",
-          "columnsFrom": ["workspace_id", "client_id"],
-          "columnsTo": ["workspace_id", "client_id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_token": {
-      "name": "mcp_token",
-      "schema": "",
-      "columns": {
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rotated_at": {
-          "name": "rotated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_token_grant": {
-          "name": "mcp_token_grant",
-          "columns": [
-            {
-              "expression": "grant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "mcp_token_grant_id_mcp_grant_id_fk": {
-          "name": "mcp_token_grant_id_mcp_grant_id_fk",
-          "tableFrom": "mcp_token",
-          "tableTo": "mcp_grant",
-          "columnsFrom": ["grant_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "mcp_token_kind": {
-          "name": "mcp_token_kind",
-          "value": "kind IN ('access','refresh')"
-        },
-        "mcp_token_rotated": {
-          "name": "mcp_token_rotated",
-          "value": "rotated_at IS NULL OR kind = 'refresh'"
         }
       },
       "isRLSEnabled": false

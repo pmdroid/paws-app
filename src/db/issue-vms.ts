@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   type AnyColumn,
@@ -116,7 +117,7 @@ export function* listIssueVmsSteps(
         operation: vm.operation,
         spec: vm.spec,
         failure: vm.failure,
-        identifier: item.linearIdentifier,
+        identifier: itemKeySql(item),
         title: item.title,
         memberName: member.name,
         hostRunnerName: host.name,

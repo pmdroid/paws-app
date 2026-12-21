@@ -38,7 +38,7 @@ export async function reaskDeadQuestion(
       item.cancelRequested ||
       item.sessionKey === null ||
       question.itemId !== item.id ||
-      question.sessionId !== item.sessionKey ||
+      question.sessionId !== item.sessionId ||
       question.status !== "open" ||
       question.cancelledAt !== null
     )
@@ -54,7 +54,7 @@ export async function reaskDeadQuestion(
       {
         itemId: item.id,
         runId: item.currentRunId,
-        sessionId: item.sessionKey,
+        sessionId: item.sessionId,
         version: item.version,
       },
       question.kind,

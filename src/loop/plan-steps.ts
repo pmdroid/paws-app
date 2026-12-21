@@ -107,6 +107,7 @@ export async function proposePlan(
   const sessionId = activitySession(item);
   if (!sessionId) throw new Error("A plan proposal requires a Linear session");
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
+  if (parentIssueId === null) throw new Error("A plan proposal requires a Linear issue");
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   const now = state.now;
   await state.store.transaction((q) =>
@@ -132,13 +133,13 @@ export function* proposePlanSteps(
     q,
     { itemId: item.id, runId, sessionId, version: current.version },
     "plan-approval",
-    planProposalBody(item.linearIdentifier, plan),
+    planProposalBody(item.key, plan),
     { options: planOptions(plan.drafts.length, plan.project !== undefined), now: now() },
   );
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
     itemId: item.id,
-    parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
+    parentIssueId: (plan.project ? item.linearIssueId : null) ?? parentIssueId,
     repository: repository ? `${repository.owner}/${repository.repo}` : null,
     drafts: plan.drafts,
     project: plan.project ?? null,

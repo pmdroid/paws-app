@@ -576,7 +576,7 @@ export default {
         clock.advance(1);
         await store.run((q) => markIssueVmTokenMintedSteps(q, { id: bound!.id, now: now() }));
         await observeTwice();
-        const installing = await vmStatus(boundItem.linearIdentifier);
+        const installing = await vmStatus(boundItem.linearIdentifier!);
         proof.expect(
           "The status contract preserves the installing phase and its token timestamp",
           installing?.phase === "installing" &&

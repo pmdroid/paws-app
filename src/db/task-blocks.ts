@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Q, type Db } from "./db";
@@ -96,7 +97,7 @@ export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLine
   const { taskBlock, workItem } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: workItem.id, identifier: workItem.linearIdentifier })
+      .select({ id: workItem.id, identifier: itemKeySql(workItem) })
       .from(taskBlock)
       .innerJoin(
         workItem,
@@ -144,7 +145,7 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
     q.orm
       .select({
         id: workItem.id,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         checkpoint: jsonText(run.checkpoint),
       })
       .from(taskBlock)

@@ -101,7 +101,7 @@ import {
 function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
   if (
     question.answerEventKey !== null &&
-    (yield* getWorkItemSteps(q, question.itemId))?.sessionKey === question.sessionId
+    (yield* getWorkItemSteps(q, question.itemId))?.sessionId === question.sessionId
   )
     yield* applyLinearTurnsSteps(q, question.sessionId, [question.answerEventKey], question.itemId);
 }
