@@ -2363,6 +2363,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
+      mcpControls: () => executionControls,
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
       ...(workspace ? { workspaceAccess: workspace.access } : {}),

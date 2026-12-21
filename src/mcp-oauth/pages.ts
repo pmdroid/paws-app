@@ -62,6 +62,7 @@ export interface ConsentPageInput {
   clientHost: string;
   redirectHost: string;
   repositories: readonly string[];
+  control?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;
   error?: string;
@@ -85,7 +86,7 @@ export function consentPage(input: ConsentPageInput): Response {
           .join("");
   const body = `
 <h1>Let ${escapeHtml(input.clientName)} read your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It can't start, stop, answer or change anything.</p>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${input.control ? "Reading alone can't change anything." : "It can't start, stop, answer or change anything."}</p>
 <p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
@@ -100,6 +101,15 @@ ${hidden}
 <label><input type="radio" name="access" value="selected"> Only the ones I pick</label>
 ${repositories}
 </fieldset>
+${
+  input.control
+    ? `<fieldset><legend>Pause, resume and stop</legend>
+<p>The app also asks to pause, resume and stop work you started. It can't do this from a read-only connection.</p>
+<label><input type="checkbox" name="control" value="allow"> Also let it ask to pause, resume and stop work I started</label>
+<p class="muted">Each request waits for your approval in Paws unless you pre-approve that action for a repository. Stopping ends the work for good and may close its pull request.</p>
+</fieldset>`
+    : ""
+}
 <div class="actions"><button type="submit" name="decision" value="allow">Allow reading</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
   return htmlResponse(page("Connect an app to Paws", body));

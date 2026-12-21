@@ -1,5 +1,5 @@
 {
-  "id": "2b655582-831c-44f1-b859-afbcb3bc185b",
+  "id": "38db05bb-2d94-4060-9681-8bfb0e85b024",
   "prevId": "c7041561-f0dd-4fbe-ace0-0eb0c1c6f4be",
   "version": "7",
   "dialect": "postgresql",
@@ -25872,6 +25872,309 @@
       },
       "isRLSEnabled": false
     },
+    "public.mcp_pre_approval": {
+      "name": "mcp_pre_approval",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "repository": {
+          "name": "repository",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mcp_pre_approval_workspace_id_workspace_id_fk": {
+          "name": "mcp_pre_approval_workspace_id_workspace_id_fk",
+          "tableFrom": "mcp_pre_approval",
+          "tableTo": "workspace",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mcp_pre_approval_user_id_workspace_user_id_fk": {
+          "name": "mcp_pre_approval_user_id_workspace_user_id_fk",
+          "tableFrom": "mcp_pre_approval",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "mcp_pre_approval_pk": {
+          "name": "mcp_pre_approval_pk",
+          "columns": ["workspace_id", "user_id", "action", "repository"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mcp_pre_approval_action": {
+          "name": "mcp_pre_approval_action",
+          "value": "action IN ('pause','resume','stop')"
+        },
+        "mcp_pre_approval_repository": {
+          "name": "mcp_pre_approval_repository",
+          "value": "repository = lower(repository) AND repository ~ '^[a-z0-9_.-]+/[a-z0-9_.-]+$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.mcp_write_request": {
+      "name": "mcp_write_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "work_id": {
+          "name": "work_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "work_item_id": {
+          "name": "work_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repository": {
+          "name": "repository",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expected_version": {
+          "name": "expected_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "session_generation": {
+          "name": "session_generation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pre_approved": {
+          "name": "pre_approved",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "mcp_write_request_key": {
+          "name": "mcp_write_request_key",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mcp_write_request_member": {
+          "name": "mcp_write_request_member",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mcp_write_request_workspace_id_workspace_id_fk": {
+          "name": "mcp_write_request_workspace_id_workspace_id_fk",
+          "tableFrom": "mcp_write_request",
+          "tableTo": "workspace",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mcp_write_request_grant_id_mcp_grant_id_fk": {
+          "name": "mcp_write_request_grant_id_mcp_grant_id_fk",
+          "tableFrom": "mcp_write_request",
+          "tableTo": "mcp_grant",
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mcp_write_request_user_id_workspace_user_id_fk": {
+          "name": "mcp_write_request_user_id_workspace_user_id_fk",
+          "tableFrom": "mcp_write_request",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mcp_write_request_decided_by_workspace_user_id_fk": {
+          "name": "mcp_write_request_decided_by_workspace_user_id_fk",
+          "tableFrom": "mcp_write_request",
+          "tableTo": "workspace_user",
+          "columnsFrom": ["decided_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mcp_write_request_action": {
+          "name": "mcp_write_request_action",
+          "value": "action IN ('pause','resume','stop')"
+        },
+        "mcp_write_request_status": {
+          "name": "mcp_write_request_status",
+          "value": "status IN ('requested','queued','applied','refused')"
+        },
+        "mcp_write_request_pre_approved": {
+          "name": "mcp_write_request_pre_approved",
+          "value": "pre_approved IN (0,1)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.work_start": {
       "name": "work_start",
       "schema": "",
@@ -26048,109 +26351,6 @@
         "work_start_started": {
           "name": "work_start_started",
           "value": "(started_by IS NULL) = (started_at IS NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.work_item_origin": {
-      "name": "work_item_origin",
-      "schema": "",
-      "columns": {
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "via": {
-          "name": "via",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "client_name": {
-          "name": "client_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "proposed_by": {
-          "name": "proposed_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "start_requested_at": {
-          "name": "start_requested_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "work_item_origin_item_id_work_item_id_fk": {
-          "name": "work_item_origin_item_id_work_item_id_fk",
-          "tableFrom": "work_item_origin",
-          "tableTo": "work_item",
-          "columnsFrom": ["item_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "work_item_origin_workspace_id_workspace_id_fk": {
-          "name": "work_item_origin_workspace_id_workspace_id_fk",
-          "tableFrom": "work_item_origin",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "work_item_origin_grant_id_mcp_grant_id_fk": {
-          "name": "work_item_origin_grant_id_mcp_grant_id_fk",
-          "tableFrom": "work_item_origin",
-          "tableTo": "mcp_grant",
-          "columnsFrom": ["grant_id"],
-          "columnsTo": ["id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "work_item_origin_proposed_by_workspace_user_id_fk": {
-          "name": "work_item_origin_proposed_by_workspace_user_id_fk",
-          "tableFrom": "work_item_origin",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["proposed_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "work_item_origin_via": {
-          "name": "work_item_origin_via",
-          "value": "via IN ('mcp')"
         }
       },
       "isRLSEnabled": false

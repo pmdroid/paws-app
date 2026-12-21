@@ -4,6 +4,11 @@ export const routes: readonly string[] = `
 /.well-known/oauth-protected-resource/mcp
 /api/mcp-connections
 /api/mcp-connections/revoke
+/api/mcp-pre-approvals
+/api/mcp-pre-approvals/remove
+/api/mcp-requests
+/api/mcp-requests/approve
+/api/mcp-requests/refuse
 /mcp
 /oauth/authorize
 /oauth/register
