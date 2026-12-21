@@ -3,7 +3,6 @@ import { Window } from "happy-dom";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
 import { unmountReactRoots } from "./react-roots";
-import { initializeWorkspaceGitHub } from "./workspace-github";
 
 const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
 const saved = new Map<string, unknown>();
@@ -31,7 +30,6 @@ afterEach(async () => {
 
 function serve(status: string, setup: Record<string, unknown>) {
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
-    if (String(url) === "/api/workspaces/github-app") return Response.json({ configured: true });
     if (String(url) === "/api/workspaces/github-connect")
       return Response.json({ status, repositoryCount: 2, lastDelivery: null });
     if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
@@ -39,26 +37,18 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(member = false, linear = true) {
+async function mount(linear = true) {
   const root = window.document.createElement("div");
   window.document.body.append(root as never);
-  if (member) initializeWorkspaceGitHub(root as unknown as HTMLElement, "t");
-  else initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear);
+  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear);
   settingsPageShown("integrations");
-  for (
-    let i = 0;
-    i < 20 &&
-    !root.querySelector(
-      "[data-badge] .pill, [data-login], [data-install], [data-github-repositories] li",
-    );
-    i++
-  )
+  for (let i = 0; i < 20 && !root.querySelector("form, [data-login], [data-install]"); i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   await new Promise((resolve) => setTimeout(resolve, 5));
   return root;
 }
 
-test("a connected workspace shows the Connected badge and the cached selector without sign-in or refresh", async () => {
+test("a connected workspace shows Connected and the cached selector without sign-in or refresh", async () => {
   serve("connected", {
     signedIn: true,
     cached: true,
@@ -72,8 +62,8 @@ test("a connected workspace shows the Connected badge and the cached selector wi
     refreshedAt: Date.now(),
   });
   const root = await mount();
-  expect(root.querySelector("[data-badge] .pill")?.textContent).toBe("Connected");
-  expect(root.querySelector("[data-badge]")?.textContent).toContain("acme");
+  expect(root.querySelector("[data-status] .ds-status")?.textContent).toBe("Connected · acme");
+  expect(root.querySelector("[data-status] .ds-glyph-merged")).not.toBeNull();
   expect(root.querySelector("[data-status]")?.textContent).toContain("Updated just now.");
   expect(root.querySelector("[data-login],[data-refresh],[data-install]")).toBeNull();
   expect(root.textContent).not.toContain("Signed in as");
@@ -113,9 +103,9 @@ test("without Linear each repository is offered to every member, not to Linear t
     mappings: [{ repository: "acme/api", teamId: "w1" }],
     refreshedAt: Date.now(),
   });
-  const root = await mount(false, false);
+  const root = await mount(false);
   expect(root.textContent).not.toContain("Linear");
-  expect(root.querySelector("th:nth-child(2)")?.textContent).toBe("Available to");
+  expect(root.querySelector("th:last-child")?.textContent).toBe("Available to");
   const boxes = [
     ...(root as unknown as HTMLElement).querySelectorAll<HTMLInputElement>('input[name="mapping"]'),
   ];
@@ -143,26 +133,64 @@ test("a workspace without GitHub keeps Sign in with GitHub", async () => {
   serve("needs_connection", { signedIn: false, mappings: [] });
   const root = await mount();
   expect(root.querySelector("[data-login]")?.textContent).toBe("Sign in with GitHub");
-  expect(root.querySelector("[data-badge] .pill")).toBeNull();
+  expect(root.querySelector("[data-status] .ds-status")?.textContent).toBe("Not connected");
 });
 
-test("a member of a connected workspace sees the badge and the mapped repositories read-only", async () => {
-  serve("connected", {
-    repositories: [
-      { repository: "acme/api", teamId: "t1" },
-      { repository: "acme/api", teamId: "t2" },
-      { repository: "acme/web", teamId: "t1" },
-    ],
+test("an unavailable connection is a calm row that keeps both ways on", async () => {
+  globalThis.fetch = (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+  const root = await mount();
+  expect(root.querySelector("[data-status]")?.textContent).toBe("GitHub connection unavailable");
+  expect(root.querySelector("[data-status] .ds-glyph-human")).not.toBeNull();
+  expect([...root.querySelectorAll("[data-actions] button")].map((b) => b.textContent)).toEqual([
+    "Sign in with GitHub",
+    "Refresh repositories",
+  ]);
+});
+
+test("a reason from the server shows under the unavailable connection", async () => {
+  globalThis.fetch = (async () =>
+    Response.json(
+      { error: "GitHub is over its limit." },
+      { status: 503 },
+    )) as unknown as typeof fetch;
+  const root = await mount();
+  expect(root.querySelector("[data-status] .ds-hint")?.textContent).toBe(
+    "GitHub is over its limit.",
+  );
+});
+
+test("more than one page of repositories can be paged and searched", async () => {
+  serve("needs_repositories", {
+    signedIn: true,
+    login: "aisha",
+    installationId: "7",
+    installations: [{ id: "7", account: "acme" }],
+    repositories: Array.from({ length: 30 }, (_, i) => ({
+      repository: `acme/repo-${String(i).padStart(2, "0")}`,
+      private: true,
+    })),
+    teams: [{ id: "t1", name: "Core", key: "COR" }],
+    mappings: [],
   });
-  const root = await mount(true);
-  expect(root.querySelector("[data-github-status] .pill")?.textContent).toBe("Connected");
-  expect(root.querySelector("[data-github-status]")?.textContent).toContain("acme");
-  expect(
-    [...root.querySelectorAll("[data-github-repositories] li")].map((li) => li.textContent),
-  ).toEqual(["acme/api", "acme/web"]);
-  expect(
-    root.querySelector("input, select, [data-github-refresh], [data-github-connect]"),
-  ).toBeNull();
+  const root = (await mount()) as unknown as HTMLElement;
+  const shown = () => root.querySelectorAll("tbody tr").length;
+  expect(root.querySelector("[data-status]")?.textContent).toContain("Signed in as @aisha.");
+  expect([shown(), root.querySelector("[data-page]")?.textContent]).toEqual([
+    25,
+    "1–25 of 30 repositories",
+  ]);
+  root.querySelector<HTMLButtonElement>("[data-next]")!.click();
+  expect(shown()).toBe(5);
+  const search = root.querySelector<HTMLInputElement>('[name="repositorySearch"]')!;
+  search.value = "repo-07";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  expect(shown()).toBe(1);
+  expect(root.querySelector<HTMLElement>("[data-paging]")!.hidden).toBe(true);
+  search.value = "nothing";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  expect(root.querySelector("[data-repository-rows]")?.textContent).toBe(
+    "No matching repositories.",
+  );
 });
 
 test("a stale installation starts authorized reconnect with the workspace CSRF token", async () => {

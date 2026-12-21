@@ -168,9 +168,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "integrations",
     name: "Integrations",
-    description: "Connect the services your workspace uses.",
+    description: "Linear and GitHub connections, and the checks that tell you when one breaks.",
 
-    sections: ["GitHub", "Configure the GitHub App", "Prerequisites"],
+    sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
   },
   {
     id: "webhooks",
@@ -358,7 +358,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
   experimental: () => mountPoint("experimental-settings", "skill-settings"),
   performance: () => mountPoint("performance-settings"),
-  integrations: () => mountPoint("issue-sources") + mountPoint("doctor-checks"),
+  integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
   webhooks: () => mountPoint("webhook-settings"),
   debug: () => mountPoint("debug-settings", "agent-settings"),
   members: () => "",

@@ -3052,8 +3052,7 @@ async function verifyDashboard() {
       "Integrations",
     );
     const github = admin.locator("#workspace-github-integration");
-    await expect(github.locator(".pill")).toHaveText("Connected");
-    await expect(github).toContainText("acme");
+    await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
     await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
     await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
     await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();

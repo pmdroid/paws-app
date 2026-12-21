@@ -1,6 +1,9 @@
 import { envNote, envVariable, type FieldSources } from "./env-source";
 import { esc } from "./format";
+import { plainMarkup, settingsButtons, settingsInput, settingsSubmitRow } from "./settings-forms";
+import { settingsStatus, settingsTable } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 export async function initializeGitHubAppSetup(
   root: HTMLElement,
@@ -9,10 +12,15 @@ export async function initializeGitHubAppSetup(
 ) {
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
-  section.className = "settings-section";
-  section.textContent = "Checking GitHub App…";
   section.dataset.settingsPage = "integrations";
   root.append(section);
+  const connection = (controls: string, hint?: string) =>
+    settingsSection("GitHub") +
+    settingsRow({ label: "GitHub App", ...(hint ? { hint } : {}) }, controls);
+  renderMarkup(
+    section,
+    `<div>${connection('<p class="ds-hint" role="status">Checking GitHub App…</p>')}</div>`,
+  );
   async function load() {
     const response = await fetch("/api/workspaces/github-app", { cache: "no-store" });
     if (!response.ok) throw new Error("GitHub setup could not be checked. Try again.");
@@ -26,9 +34,14 @@ export async function initializeGitHubAppSetup(
     };
     const variable = (name: string) =>
       envVariable(data.sources, name === "privateKeyPem" ? "privateKeyPath" : name);
-    const state = (name: string) => {
+    const input = (name: string, label: string, type: "text" | "password", more = "") => {
       const set = variable(name);
-      return set ? ` readonly>${envNote(set)}` : " required>";
+      return settingsInput({
+        id: `github-app-${name}`,
+        label,
+        attributes: `name="${name}" type="${type}"${more}${set ? " readonly" : " required"}`,
+        ...(set ? { note: envNote(set) } : {}),
+      });
     };
     const pemVariable = variable("privateKeyPem");
     if (data.configured) {
@@ -37,25 +50,54 @@ export async function initializeGitHubAppSetup(
       return;
     }
     const collapsed = data.canManage && !root.matches("[data-setup-github]");
+    const status = settingsStatus("off", "Not configured");
+    const toggle = settingsButtons(
+      '<button class="btn primary" type="button" data-github-app-setup-toggle aria-controls="workspace-github-app-setup" aria-expanded="false">Set up GitHub App</button>',
+    );
+    const permissions = Object.entries(data.permissions);
+    const requirements = settingsFold(
+      {
+        id: "github-app-requirements",
+        label: "Required permissions and events",
+        value: `${permissions.length} permissions, ${data.events.length} events`,
+      },
+      settingsRow(
+        { label: "Permissions" },
+        settingsTable({
+          label: "Required permissions",
+          columns: [{ label: "Permission" }, { label: "Access" }],
+          rows: permissions.map(([name, access]) => ({ cells: [esc(name), esc(access)] })),
+          empty: "No permissions are required.",
+        }),
+      ) + settingsRow({ label: "Events" }, `<p>${data.events.map(esc).join(", ")}</p>`),
+    );
+    const fields =
+      input("appId", "App ID", "text", ' inputmode="numeric"') +
+      input("clientId", "OAuth client ID", "text") +
+      input("clientSecret", "OAuth client secret", "password") +
+      settingsRow(
+        { label: "Private key PEM", controlId: "github-app-privateKeyPem" },
+        `<textarea id="github-app-privateKeyPem" name="privateKeyPem" rows="6" spellcheck="false"${pemVariable ? " readonly" : " required"}></textarea>${pemVariable ? envNote(pemVariable) : ""}`,
+      ) +
+      (pemVariable
+        ? ""
+        : settingsInput({
+            id: "github-app-keyFile",
+            label: "Or upload a private key",
+            attributes: 'name="keyFile" type="file" accept=".pem"',
+          })) +
+      input("webhookSecret", "Webhook secret", "password") +
+      settingsSubmitRow(
+        '<div role="alert" data-error hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save GitHub App</button></div>',
+      );
     renderMarkup(
       section,
-      `<div><h2>Configure the GitHub App</h2><p class="sub">Enter the credentials from your GitHub App settings.</p></div><div class="settings-account w-full">${collapsed ? '<div class="row"><span class="pill warn">Not configured</span><button class="btn primary" type="button" data-github-app-setup-toggle aria-controls="workspace-github-app-setup" aria-expanded="false">Set up GitHub App</button></div>' : ""}<div id="workspace-github-app-setup" class="flex w-full min-w-0 flex-col items-start gap-4"${collapsed ? " hidden" : ""}><p>Webhook URL: <code class="break-all">${esc(data.webhookUrl)}</code></p><details><summary>Required permissions and events</summary><ul>${Object.entries(
-        data.permissions,
-      )
-        .map(([name, access]) => `<li>${esc(name)}: ${esc(access)}</li>`)
-        .join("")}</ul><p>Events: ${data.events.map(esc).join(", ")}</p></details>${
+      `<div>${connection(
+        status + (collapsed ? toggle : ""),
         data.canManage
-          ? `<form class="flex min-w-0 flex-col gap-4" autocomplete="off">
-      <label class="field"><span>App ID</span><input name="appId" inputmode="numeric"${state("appId")}</label>
-      <label class="field"><span>OAuth client ID</span><input name="clientId"${state("clientId")}</label>
-      <label class="field"><span>OAuth client secret</span><input name="clientSecret" type="password"${state("clientSecret")}</label>
-      <label class="field"><span>Private key PEM</span><textarea name="privateKeyPem" rows="6" spellcheck="false"${pemVariable ? " readonly" : " required"}></textarea>${pemVariable ? envNote(pemVariable) : ""}</label>
-      ${pemVariable ? "" : '<label class="field"><span>Or upload a private key</span><input name="keyFile" type="file" accept=".pem" /></label>'}
-      <label class="field"><span>Webhook secret</span><input name="webhookSecret" type="password"${state("webhookSecret")}</label>
-      <p role="alert" data-error></p><button class="btn primary" type="submit">Save GitHub App</button>
-    </form>`
-          : "<p>Ask a workspace admin to configure the GitHub App.</p>"
-      }</div></div>`,
+          ? "Enter the credentials from your GitHub App settings."
+          : "Ask a workspace admin to configure the GitHub App.",
+      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${settingsRow({ label: "Webhook URL" }, `<code class="break-all">${esc(data.webhookUrl)}</code>`)}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
     );
     section.querySelector("[data-github-app-setup-toggle]")?.addEventListener("click", (event) => {
       const panel = section.querySelector<HTMLElement>("#workspace-github-app-setup")!;
@@ -67,6 +109,10 @@ export async function initializeGitHubAppSetup(
     const pem = form.elements.namedItem("privateKeyPem") as HTMLTextAreaElement;
     const file = form.elements.namedItem("keyFile") as HTMLInputElement | null;
     const error = form.querySelector<HTMLElement>("[data-error]")!;
+    const say = (text: string) => {
+      renderMarkup(error, text ? settingsStatus("bad", text) : "");
+      error.hidden = text === "";
+    };
     file?.addEventListener("change", () => {
       void (async () => {
         try {
@@ -76,7 +122,7 @@ export async function initializeGitHubAppSetup(
             pem.value = await file.files[0].text();
           }
         } catch (caught) {
-          error.textContent = (caught as Error).message;
+          say((caught as Error).message);
         }
       })();
     });
@@ -84,10 +130,10 @@ export async function initializeGitHubAppSetup(
       event.preventDefault();
       void (async () => {
         event.preventDefault();
-        const button = form.querySelector("button")!;
+        const button = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
         button.disabled = true;
         button.textContent = "Checking GitHub App…";
-        error.textContent = "";
+        say("");
         try {
           const values = new FormData(form);
           const body = Object.fromEntries(
@@ -108,7 +154,7 @@ export async function initializeGitHubAppSetup(
           section.remove();
           proceed();
         } catch (caught) {
-          error.textContent = (caught as Error).message;
+          say((caught as Error).message);
           button.disabled = false;
           button.textContent = "Save GitHub App";
         }
@@ -120,7 +166,7 @@ export async function initializeGitHubAppSetup(
   } catch {
     renderMarkup(
       section,
-      '<p role="alert">GitHub setup could not be checked.</p><button class="btn" type="button">Try again</button>',
+      `<div>${connection(`<div role="alert">${settingsStatus("bad", "GitHub setup could not be checked")}</div>${settingsButtons('<button class="btn" type="button">Try again</button>')}`)}</div>`,
     );
     section.querySelector("button")!.addEventListener("click", () => {
       section.remove();

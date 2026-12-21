@@ -175,6 +175,48 @@
   font-size: var(--t-body);
 }
 
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+  width: 100%;
+}
+.settings-stack label {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
+}
+form.settings-stack {
+  gap: var(--s-3);
+}
+.settings-buttons,
+.settings-buttons > div:only-child {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.settings-buttons .btn {
+  min-height: var(--control);
+  padding-block: 0;
+  border-radius: var(--radius-s);
+}
+.settings-table .settings-buttons {
+  column-gap: var(--s-4);
+}
+.settings-fill {
+  width: 100%;
+}
+.ds-controls input.settings-narrow {
+  max-width: 400px;
+}
+
+/* The GitHub section is appended beside the others, so the sections space themselves. */
+.settings-page #workspace-access:has(> #workspace-github-integration:not([hidden])) {
+  gap: 0;
+}
+
 @media (max-width: 767px) {
   .settings-page > main {
     padding-inline: var(--s-4);

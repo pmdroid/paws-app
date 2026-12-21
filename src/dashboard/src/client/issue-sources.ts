@@ -1,7 +1,16 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import {
+  plainMarkup,
+  settingsButtons,
+  settingsCheckbox,
+  settingsInput,
+  settingsSubmitRow,
+} from "./settings-forms";
+import { settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type SourceState = "disconnected" | "connecting" | "connected";
 
@@ -23,7 +32,7 @@ export type IssueSource = {
 
 type IssueSourcesView = {
   error?: string;
-  notice?: { text: string; failed: boolean } | null;
+  notice?: { source: string; text: string; failed: boolean } | null;
   formErrors?: Readonly<Record<string, string>>;
   busy?: boolean;
 };
@@ -39,30 +48,11 @@ type Field = {
 
 const PATH = "/api/settings/issue-sources";
 
-const STATE: Record<SourceState, [string, string]> = {
-  connected: [
-    '<circle cx="7" cy="7" r="6" fill="currentColor" stroke="none"></circle><path d="m4.4 7.2 1.9 1.9 3.3-3.8" stroke="var(--g0)"></path>',
-    "Connected",
-  ],
-  connecting: [
-    '<circle cx="7" cy="7" r="5.2"></circle><path d="M7 3.6a3.4 3.4 0 010 6.8z" fill="currentColor" stroke="none"></path>',
-    "Connecting…",
-  ],
-  disconnected: [
-    '<circle cx="7" cy="7" r="5.2" stroke-dasharray="2.2 2.2"></circle>',
-    "Not connected",
-  ],
+const STATE: Record<SourceState, readonly [Parameters<typeof settingsStatus>[0], string]> = {
+  connected: ["ok", "Connected"],
+  connecting: ["attention", "Connecting…"],
+  disconnected: ["off", "Not connected"],
 };
-const GLYPH: Record<SourceState, string> = {
-  connected: "merged",
-  connecting: "running",
-  disconnected: "queued",
-};
-
-function status(state: SourceState): string {
-  const [shape, label] = STATE[state];
-  return `<span class="ds-status" data-source-state="${state}"><svg class="ds-glyph ds-glyph-${GLYPH[state]}" viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape}</svg>${label}</span>`;
-}
 
 function schemaFields(schema: IssueSource["settings"]["schema"]): Field[] {
   if (typeof schema !== "object" || schema === null) return [];
@@ -102,15 +92,22 @@ function schemaFields(schema: IssueSource["settings"]["schema"]): Field[] {
 }
 
 function fieldMarkup(item: IssueSource, field: Field, disabled: string): string {
-  const id = `issue-source-${esc(item.source)}-${esc(field.name)}`;
+  const id = `issue-source-${item.source}-${field.name}`;
   const name = esc(field.name);
   const value = item.settings.values[field.name];
-  const label = `${esc(field.label)}${field.required ? " (required)" : ""}`;
-  const help = field.help ? `<p class="sub" id="${id}-help">${esc(field.help)}</p>` : "";
-  const described = help ? ` aria-describedby="${id}-help"` : "";
+  const label = `${field.label}${field.required ? " (required)" : ""}`;
+  const hint = field.help ? { hint: field.help } : {};
+  const described = field.help ? ` aria-describedby="${esc(id)}-hint"` : "";
   const required = field.required ? " required" : "";
   if (field.kind === "boolean")
-    return `<div class="settings-field"><label class="settings-inherit" for="${id}"><input type="checkbox" id="${id}" name="${name}"${value === true ? " checked" : ""}${described}${disabled}><span>${label}</span></label>${help}</div>`;
+    return settingsRow(
+      { label, controlId: id, ...hint },
+      settingsCheckbox(
+        `id="${esc(id)}" name="${name}"${described}${disabled}`,
+        "On",
+        value === true,
+      ),
+    );
   if (field.kind === "choice") {
     const choices = field.choices
       .map(
@@ -118,11 +115,20 @@ function fieldMarkup(item: IssueSource, field: Field, disabled: string): string 
           `<option value="${esc(choice)}"${choice === value ? " selected" : ""}>${esc(choice)}</option>`,
       )
       .join("");
-    return `<div class="settings-field"><label for="${id}">${label}</label><select id="${id}" name="${name}"${described}${required}${disabled}><option value="">${field.required ? "Choose an option" : "None"}</option>${choices}</select>${help}</div>`;
+    return settingsRow(
+      { label, controlId: id, ...hint },
+      `<select id="${esc(id)}" name="${name}"${described}${required}${disabled}><option value="">${field.required ? "Choose an option" : "None"}</option>${choices}</select>`,
+    );
   }
   if (field.kind === "secret") {
     const saved = item.settings.secretsSet.includes(field.name);
-    return `<div class="settings-field"><label for="${id}">${label}</label><input type="password" id="${id}" name="${name}" autocomplete="new-password" spellcheck="false"${saved ? ' placeholder="Saved"' : required}${described}${disabled}>${help}</div>`;
+    return settingsInput({
+      id,
+      label,
+      ...hint,
+      attributes: `type="password" name="${name}" autocomplete="new-password" spellcheck="false"${saved ? ' placeholder="Saved"' : required}${disabled}`,
+      note: saved ? '<p class="ds-hint">Leave it blank to keep the saved one.</p>' : "",
+    });
   }
   const number = field.kind === "number" || field.kind === "integer";
   const shown =
@@ -131,40 +137,61 @@ function fieldMarkup(item: IssueSource, field: Field, disabled: string): string 
       : !number && typeof value === "string"
         ? value
         : "";
-  return `<div class="settings-field"><label for="${id}">${label}</label><input type="${number ? "number" : "text"}" id="${id}" name="${name}" autocomplete="off"${field.kind === "integer" ? ' step="1"' : number ? ' step="any"' : ""} value="${esc(shown)}"${described}${required}${disabled}>${help}</div>`;
+  return settingsInput({
+    id,
+    label,
+    ...hint,
+    attributes: `type="${number ? "number" : "text"}" name="${name}" autocomplete="off"${field.kind === "integer" ? ' step="1"' : number ? ' step="any"' : ""} value="${esc(shown)}"${required}${disabled}`,
+  });
 }
 
 function settingsForm(item: IssueSource, error: string, disabled: string): string {
   const fields = schemaFields(item.settings.schema);
   if (!fields.length) return "";
-  const source = esc(item.source);
-  const hint = fields.some(({ kind }) => kind === "secret")
-    ? '<p class="sub">Leave a saved password or token blank to keep it.</p>'
-    : "";
   const failure = error
-    ? `<p class="settings-message err text-state-failed" role="alert" data-source-settings-error>${esc(error)}</p>`
+    ? `<div role="alert" data-source-settings-error>${settingsStatus("bad", error)}</div>`
     : "";
-  return `<form class="col" data-source-settings="${source}"><fieldset><legend class="sr-only">${esc(item.label)} settings</legend>${fields.map((field) => fieldMarkup(item, field, disabled)).join("")}</fieldset>${hint}${failure}<div class="row"><button class="btn" type="submit"${disabled}>Save settings</button></div></form>`;
+  return plainMarkup(
+    `<form data-source-settings="${esc(item.source)}" aria-label="${esc(item.label)} settings">${fields.map((field) => fieldMarkup(item, field, disabled)).join("")}${settingsSubmitRow(`${failure}${settingsButtons(`<button class="btn" type="submit"${disabled}>Save settings</button>`)}`)}</form>`,
+  );
 }
 
-function sourceRow(item: IssueSource, view: IssueSourcesView): string {
+function noticeMarkup(notice: IssueSourcesView["notice"]): string {
+  return notice
+    ? `<div role="${notice.failed ? "alert" : "status"}" data-source-notice>${settingsStatus(notice.failed ? "bad" : "ok", notice.text)}</div>`
+    : "";
+}
+
+function sourceSection(item: IssueSource, view: IssueSourcesView): string {
   const source = esc(item.source);
-  const headingId = `issue-source-${source}-heading`;
   const problemId = `issue-source-${source}-problem`;
   const disabled = view.busy ? " disabled" : "";
   const connected = item.state === "connected";
   const account = connected && item.account ? (item.account.name ?? item.account.id) : "";
-  const webhook = item.webhookUrl ?? item.webhookPath;
-  const details = connected
-    ? `${account ? `<p data-source-account>Connected as ${esc(account)}</p>` : ""}${webhook ? `<p data-source-webhook>Webhook URL: <code class="break-all">${esc(webhook)}</code></p>${item.webhookUrl ? "" : '<p class="sub">Add your Paws address in front of this path.</p>'}` : ""}`
-    : "";
+  const webhook = connected ? (item.webhookUrl ?? item.webhookPath) : null;
+  const [state, word] = STATE[item.state];
+  const status = `<div data-source-state="${item.state}">${settingsStatus(state, account ? `${word} · ${account}` : word)}</div>`;
   const problem = item.settings.problem
-    ? `<p class="text-sm text-state-failed" id="${problemId}" data-source-problem>Fix these settings before connecting: ${esc(item.settings.problem)}</p>`
+    ? `<p class="ds-hint" id="${problemId}" data-source-problem>Fix these settings before connecting: ${esc(item.settings.problem)}</p>`
     : "";
   const action = connected
-    ? `<button class="btn self-start" type="button" data-source-disconnect="${source}"${disabled}>Disconnect</button>`
-    : `<button class="btn primary self-start" type="button" data-source-connect="${source}"${item.settings.problem ? ` disabled aria-describedby="${problemId}"` : disabled}>Connect</button>`;
-  return `<article class="grid min-w-0 grid-cols-1 items-start gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[11rem_minmax(0,1fr)]" data-issue-source="${source}" aria-labelledby="${headingId}"><div class="col"><h3 class="min-w-0" id="${headingId}">${esc(item.label)}</h3>${status(item.state)}</div><div class="col min-w-0">${details}${problem}${action}${settingsForm(item, view.formErrors?.[item.source] ?? "", disabled)}</div></article>`;
+    ? `<button class="btn" type="button" data-source-disconnect="${source}"${disabled}>Disconnect</button>`
+    : `<button class="btn primary" type="button" data-source-connect="${source}"${item.settings.problem ? ` disabled aria-describedby="${problemId}"` : disabled}>Connect</button>`;
+  const notice = view.notice?.source === item.source ? noticeMarkup(view.notice) : "";
+  return `<section data-issue-source="${source}" aria-label="${esc(item.label)}">${settingsSection(item.label)}${settingsRow(
+    { label: "Connection", hint: `Paws takes work from ${item.label}.` },
+    `${status}${problem}${settingsButtons(action)}${notice}`,
+  )}${
+    webhook
+      ? settingsRow(
+          {
+            label: "Webhook URL",
+            ...(item.webhookUrl ? {} : { hint: "Add your Paws address in front of this path." }),
+          },
+          `<code class="break-all" data-source-webhook>${esc(webhook)}</code>`,
+        )
+      : ""
+  }${settingsForm(item, view.formErrors?.[item.source] ?? "", disabled)}</section>`;
 }
 
 export function renderIssueSources(
@@ -173,18 +200,15 @@ export function renderIssueSources(
 ): string {
   const error = view.error ?? "";
   if (error === "" && !sources?.length) return "";
-  const heading =
-    '<div class="col items-start gap-3"><h2>Sources</h2><p class="sub">Connect the places Paws takes work from.</p></div>';
-  const notice = view.notice
-    ? `<p class="settings-message${view.notice.failed ? " err" : ""}" role="${view.notice.failed ? "alert" : "status"}" data-source-notice>${esc(view.notice.text)}</p>`
-    : "";
+  const summary = (html: string) =>
+    `${settingsSection("Sources")}${settingsRow({ label: "Connections" }, html)}`;
+  // Someone can come back from signing in to a source that is no longer installed.
+  const unlisted = view.notice && !sources?.some((item) => item.source === view.notice?.source);
   const body =
     error !== ""
-      ? `<p class="text-state-failed" role="alert">${esc(error)}</p>`
-      : `<div class="col min-w-0 gap-2" data-issue-sources>${notice}<div class="min-w-0">${sources!
-          .map((item) => sourceRow(item, view))
-          .join("")}</div></div>`;
-  return `<section class="settings-section" data-settings-page="integrations">${heading}${body}</section>`;
+      ? summary(`<div role="alert">${settingsStatus("bad", error)}</div>`)
+      : `${unlisted ? summary(noticeMarkup(view.notice)) : ""}${sources!.map((item) => sourceSection(item, view)).join("")}`;
+  return `<div data-settings-page="integrations" data-issue-sources>${body}</div>`;
 }
 
 function readIssueSourceSettings(
@@ -211,10 +235,13 @@ function readIssueSourceSettings(
   return config;
 }
 
-function connectNotice(connect: string, label: string): IssueSourcesView["notice"] {
+function connectNotice(source: string, connect: string, label: string): IssueSourcesView["notice"] {
   if (connect === "connected") return null;
-  if (connect === "expired") return { text: "That sign-in expired. Connect again.", failed: true };
-  return { text: `${label} could not be connected. Try again.`, failed: true };
+  const text =
+    connect === "expired"
+      ? "That sign-in expired. Connect again."
+      : `${label} could not be connected. Try again.`;
+  return { source, text, failed: true };
 }
 
 export function createIssueSources() {
@@ -284,6 +311,7 @@ export function createIssueSources() {
         const { source, connect } = returned;
         returned = null;
         notice = connectNotice(
+          source,
           connect,
           sources.find((item) => item.source === source)?.label ?? source,
         );
@@ -330,7 +358,7 @@ export function createIssueSources() {
       async () => {
         const data = await call(sourcePath(source, "settings"), "PUT", { config });
         sources = data.sources ?? sources;
-        notice = { text: `Saved ${item.label} settings.`, failed: false };
+        notice = { source, text: `Saved ${item.label} settings.`, failed: false };
       },
       (message) => {
         formErrors = { ...formErrors, [source]: message };
@@ -348,7 +376,7 @@ export function createIssueSources() {
     const item = sources?.find((entry) => entry.source === source);
     if (!item) return;
     const failed = (message: string) => {
-      notice = { text: message, failed: true };
+      notice = { source: item.source, text: message, failed: true };
     };
     if (sourceConnect !== undefined) {
       if (item.settings.problem) return;
@@ -373,7 +401,7 @@ export function createIssueSources() {
     void run(async () => {
       const data = await call(sourcePath(item.source, "disconnect"), "POST");
       sources = data.sources ?? sources;
-      notice = { text: `Disconnected ${item.label}.`, failed: false };
+      notice = { source: item.source, text: `Disconnected ${item.label}.`, failed: false };
     }, failed);
   };
 

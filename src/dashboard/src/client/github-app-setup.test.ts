@@ -42,7 +42,7 @@ test("a GitHub App field set by the environment is read-only and the save leaves
     const field = (name: string) =>
       form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
     expect(field("privateKeyPem").readOnly).toBe(true);
-    expect(field("privateKeyPem").closest("label")?.textContent).toContain(
+    expect(field("privateKeyPem").closest(".ds-setting")?.textContent).toContain(
       "Set by GITHUB_APP_PRIVATE_KEY_PATH in the service environment",
     );
     expect(form.querySelector('[name="keyFile"]')).toBeNull();

@@ -1,6 +1,9 @@
 import { journalCaught } from "../journal";
 import { clock24, esc } from "./format";
+import { settingsButtons, settingsField } from "./settings-forms";
+import { settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsRow } from "./ui/design-markup";
 
 export type SecretRotation = {
   id: string;
@@ -18,7 +21,6 @@ export function mountSecretRotations(
   list: SecretRotation[],
 ) {
   const container = document.createElement("div");
-  container.className = "flex w-full min-w-0 flex-col gap-3";
   parent?.append(container);
   const rows = list.map((rotation) => ({
     ...rotation,
@@ -31,23 +33,36 @@ export function mountSecretRotations(
   type Row = (typeof rows)[number];
   const markup = (row: Row) => {
     const off = row.busy ? " disabled" : "";
-    const input = (field: Row["fields"][number]) =>
-      `<label class="field"><span>${esc(field.label)}</span><input id="rotate-${row.id}-${field.name}" name="${field.name}" type="${field.plain ? "text" : "password"}" autocomplete="off"${field.optional ? "" : " required"}></label>`;
-    return `<div class="flex w-full min-w-0 flex-col gap-2" data-rotation="${row.id}"><div class="row"><b>${esc(row.label)}</b>${
-      row.variables.length
-        ? `<small class="sub font-normal" data-env-source>Set by ${row.variables.map((name) => `<code>${esc(name)}</code>`).join(" and ")} in the service environment</small>`
-        : `<span class="muted" data-rotation-current>Stored encrypted in Settings</span>${row.open ? "" : `<button class="btn" type="button" data-rotate${off}>Rotate</button>`}`
-    }</div>${
+    const input = (field: Row["fields"][number]) => {
+      const id = `rotate-${row.id}-${field.name}`;
+      return settingsField(
+        id,
+        field.label,
+        `<input id="${id}" name="${field.name}" type="${field.plain ? "text" : "password"}" autocomplete="off"${field.optional ? "" : " required"}>`,
+      );
+    };
+    const stored = row.variables.length
+      ? `<p class="ds-hint" data-env-source>Set by ${row.variables.map((name) => `<code>${esc(name)}</code>`).join(" and ")} in the service environment</p>`
+      : `<p class="ds-hint" data-rotation-current>Set</p>${row.open ? "" : settingsButtons(`<button class="btn" type="button" data-rotate${off}>Rotate</button>`)}`;
+    const pending =
       row.since === null
         ? ""
-        : `<div class="row" data-rotation-pending><span>Rotation pending since ${clock24(new Date(row.since).toISOString())}</span><button class="btn" type="button" data-rotation-retry${off}>Retry</button></div>`
-    }${
-      row.open
-        ? `<form class="flex w-full min-w-0 flex-col gap-4" autocomplete="off">${row.note ? `<p class="sub">${esc(row.note)}</p>` : ""}${row.fields.map(input).join("")}<div class="row"><button class="btn primary" type="submit"${off}>Rotate ${esc(row.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase()))}</button><button class="btn" type="button" data-rotation-cancel${off}>Cancel</button></div></form>`
-        : ""
-    }${row.result ? `<p ${row.result.kind === "success" ? 'role="status"' : 'role="alert" class="text-state-failed"'} data-rotation-result="${row.result.kind}">${esc(row.result.text)}</p>` : ""}</div>`;
+        : `<div data-rotation-pending>${settingsStatus("attention", `Rotation pending since ${clock24(new Date(row.since).toISOString())}`)}</div>${settingsButtons(`<button class="btn" type="button" data-rotation-retry${off}>Retry</button>`)}`;
+    const form = row.open
+      ? `<form class="settings-stack" autocomplete="off">${row.note ? `<p class="ds-hint">${esc(row.note)}</p>` : ""}${row.fields.map(input).join("")}${settingsButtons(`<button class="btn primary" type="submit"${off}>Rotate ${esc(row.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase()))}</button><button class="btn" type="button" data-rotation-cancel${off}>Cancel</button>`)}</form>`
+      : "";
+    const result = row.result
+      ? `<div role="${row.result.kind === "success" ? "status" : "alert"}" data-rotation-result="${row.result.kind}">${settingsStatus(row.result.kind === "success" ? "ok" : "bad", row.result.text)}</div>`
+      : "";
+    return `<div data-rotation="${row.id}">${settingsRow(
+      {
+        label: row.label,
+        ...(row.variables.length ? {} : { hint: "Stored encrypted in Settings." }),
+      },
+      stored + pending + form + result,
+    )}</div>`;
   };
-  const paint = () => renderMarkup(container, rows.map(markup).join(""));
+  const paint = () => renderMarkup(container, `<div>${rows.map(markup).join("")}</div>`);
   async function submit(row: Row, form: HTMLFormElement | null) {
     if (row.busy) return;
     const values = form ? new FormData(form) : null;

@@ -133,13 +133,11 @@ test("run checks, transcripts, and stop controls keep their columns aligned", ()
   expect(details).toContain("self-start");
 });
 
-test("the Linear connection lines up in columns", () => {
-  const linear = linearConnectionMarkup("Acme");
-  expect(linear).toContain('class="settings-account"');
-  expect(linear).toContain('class="row"');
-  expect(linear).toContain(">Acme</span>");
-  const connected = markup(linear);
-  expect(classNames(connected, "settings-account")[0]).toContain("items-start");
+test("the Linear connection is a settings row", () => {
+  const connected = markup(linearConnectionMarkup("Acme & Co"));
+  expect(classNames(connected, "ds-setting")).toHaveLength(1);
+  expect(classNames(connected, "ds-glyph-merged")).toHaveLength(1);
+  expect(connected).toContain("Connected · Acme &amp; Co");
 });
 
 test("light appearance does not let the system color scheme paint controls", () => {

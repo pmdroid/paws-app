@@ -1,5 +1,170 @@
-import { statusApi, type Screen } from "./screen";
+import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+
+const now = Date.parse(SCREEN_NOW);
+
+const PASSING = [
+  { name: "git", ok: true, detail: "/usr/bin/git" },
+  { name: "bun", ok: true, detail: "1.4.4" },
+  { name: "home", ok: true, detail: "/home/paws/.paws" },
+  { name: "linear-client", ok: true, detail: "OAuth client from settings" },
+  { name: "linear-webhook", ok: true, detail: "secret configured (settings)" },
+  { name: "github-app", ok: true, detail: "app 123456" },
+  { name: "repository", ok: true, detail: "acme/platform, acme/web" },
+  { name: "public-url", ok: true, detail: "https://paws.example.com" },
+  { name: "tailscale-authkey", ok: true, note: true, detail: "the key expires in 6 days" },
+];
+const WEBHOOK_MISSING = {
+  name: "github-webhook",
+  ok: false,
+  detail: "no signed GitHub webhook delivery has arrived",
+  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+};
+
+const jira = {
+  source: "jira",
+  label: "Jira",
+  state: "connected",
+  account: { id: "acme", name: "acme.atlassian.net" },
+  connectedAt: now - 86_400_000,
+  webhookPath: "/webhooks/sources/jira",
+  webhookUrl: "https://paws.example.com/webhooks/sources/jira",
+  settings: {
+    schema: {
+      type: "object",
+      required: ["site", "email", "apiToken", "startLabel"],
+      properties: {
+        site: {
+          type: "string",
+          title: "Jira site",
+          description: "Your Jira Cloud site, such as acme or acme.atlassian.net.",
+        },
+        email: {
+          type: "string",
+          title: "Account email",
+          description: "The email of the Jira account Paws acts as.",
+        },
+        apiToken: {
+          type: "string",
+          title: "API token",
+          description: "An API token of that account, made at id.atlassian.com.",
+          writeOnly: true,
+        },
+        startLabel: {
+          type: "string",
+          title: "Start label",
+          description: "Adding this label to an issue asks Paws to start work on it.",
+        },
+        projects: {
+          type: "string",
+          title: "Projects",
+          description:
+            "Project keys to take work from, separated by commas. Empty takes every project.",
+        },
+      },
+    },
+    values: { site: "acme", email: "paws@example.com", startLabel: "paws", projects: "PLT, PRD" },
+    secretsSet: ["apiToken"],
+    problem: null,
+  },
+};
+
+/** `null` is an answer the page can't read, so GitHub shows as unavailable. */
+const api = {
+  ...statusApi(),
+  "/api/settings/doctor": { checks: [...PASSING, WEBHOOK_MISSING] },
+  "/api/settings/issue-sources": { sources: [] },
+  "/api/workspaces/github-app": { configured: true, canManage: true },
+  "/api/workspaces/github-connect": null,
+};
+
+const connected = {
+  ...api,
+  "/api/settings/doctor": { checks: PASSING },
+  "/api/workspaces/github-connect": {
+    status: "connected",
+    canManage: true,
+    requiresSignIn: false,
+    repositoryCount: 2,
+    lastDelivery: { event: "check_suite", receivedAt: now - 240_000 },
+  },
+  "/api/workspaces/github-setup": {
+    signedIn: true,
+    cached: true,
+    installationId: "1",
+    installations: [{ id: "1", account: "acme" }],
+    repositories: [
+      { repository: "acme/platform", private: true },
+      { repository: "acme/web", private: true },
+      { repository: "acme/docs", private: false },
+      { repository: "acme/mobile", private: true },
+    ],
+    teams: [
+      { id: "platform", name: "Platform", key: "PLT" },
+      { id: "product", name: "Product", key: "PRD" },
+    ],
+    mappings: [
+      { repository: "acme/platform", teamId: "platform" },
+      { repository: "acme/web", teamId: "platform" },
+      { repository: "acme/web", teamId: "product" },
+    ],
+    refreshedAt: now - 120_000,
+  },
+};
 
 export default [
-  { name: "workspace-integrations", path: "/workspace/integrations", api: statusApi() },
+  { name: "workspace-integrations", path: "/workspace/integrations", api },
+  {
+    name: "workspace-integrations-connected",
+    path: "/workspace/integrations",
+    api: connected,
+    async act(page) {
+      await page.locator("[data-selection]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-integrations-source",
+    path: "/workspace/integrations",
+    api: { ...connected, "/api/settings/issue-sources": { sources: [jira] } },
+  },
+  {
+    name: "workspace-integrations-open",
+    path: "/workspace/integrations",
+    api,
+    async act(page) {
+      await page.locator("#doctor-checks summary").click();
+      await page.locator('[data-rotation="linear-client"] [data-rotate]').click();
+      await page
+        .locator('[data-rotation="linear-client"] [data-rotation-cancel]')
+        .scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-integrations-github-app",
+    path: "/workspace/integrations",
+    api: {
+      ...api,
+      "/api/workspaces/github-app": {
+        configured: false,
+        canManage: true,
+        webhookUrl: "https://paws.example.com/webhooks/github",
+        permissions: {
+          contents: "write",
+          pull_requests: "write",
+          checks: "write",
+          issues: "write",
+        },
+        events: ["check_run", "check_suite", "status", "pull_request", "merge_group"],
+      },
+    },
+    async act(page) {
+      await page.locator("[data-github-app-setup-toggle]").click();
+      await page.locator('#workspace-github-app-setup [type="submit"]').scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-integrations-narrow",
+    path: "/workspace/integrations",
+    api: connected,
+    widths: [390],
+  },
 ] satisfies Screen[];

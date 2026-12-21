@@ -35,19 +35,18 @@ test("a connected source shows its account, webhook address and a Disconnect but
       webhookUrl: "https://paws.example.test/webhooks/issues/github-issues",
     }),
   ]);
-  expect(html).toContain("<h2>Sources</h2>");
+  expect(html).toContain('<h2 class="ds-settings-section">GitHub Issues</h2>');
   expect(html).toContain('data-source-state="connected"');
-  expect(html).toContain("Connected</span>");
-  expect(html).toContain("Connected as octo-org");
+  expect(html).toContain("Connected · octo-org</span>");
   expect(html).toContain(
-    '<code class="break-all">https://paws.example.test/webhooks/issues/github-issues</code>',
+    "data-source-webhook>https://paws.example.test/webhooks/issues/github-issues</code>",
   );
   expect(html).toContain('data-source-disconnect="github-issues"');
   expect(html).toContain(">Disconnect</button>");
   expect(html).not.toContain("data-source-connect=");
   expect(
     renderIssueSources([source({ state: "connected", account: { id: "42", name: null } })]),
-  ).toContain("Connected as 42");
+  ).toContain("Connected · 42</span>");
 });
 
 test("a disconnected source shows Connect and a settings form for the supported fields", () => {
@@ -62,7 +61,7 @@ test("a disconnected source shows Connect and a settings form for the supported 
     }),
   ]);
   expect(html).toContain("Not connected</span>");
-  expect(html).toContain('class="btn primary self-start" type="button" data-source-connect');
+  expect(html).toContain('class="btn primary" type="button" data-source-connect');
   expect(html).not.toContain('data-source-connect="github-issues" disabled');
   expect(html).toContain("Owner (required)</label>");
   expect(html).toContain('value="octo-org"');
@@ -105,15 +104,23 @@ test("a schema with no supported properties renders no form", () => {
   expect(html).toContain('data-source-connect="other"');
 });
 
+test("a notice shows in the row of the source it is about", () => {
+  const html = renderIssueSources([source(), source({ source: "other", label: "Other" })], {
+    notice: { source: "other", text: "That sign-in expired. Connect again.", failed: true },
+  });
+  expect(html.split("data-source-notice")).toHaveLength(2);
+  expect(html.indexOf("data-source-notice")).toBeGreaterThan(html.indexOf('"other"'));
+});
+
 test("no source plugins render nothing at all", () => {
   expect(renderIssueSources([])).toBe("");
   expect(renderIssueSources(null)).toBe("");
 });
 
-test("an access error is shown under the heading", () => {
+test("an access error is shown under a Sources heading", () => {
   const html = renderIssueSources(null, { error: "Workspace admin required." });
-  expect(html).toContain("<h2>Sources</h2>");
-  expect(html).toContain('role="alert">Workspace admin required.');
+  expect(html).toContain(">Sources</h2>");
+  expect(html).toMatch(/role="alert">.*Workspace admin required\./);
 });
 
 test("values are escaped", () => {
@@ -132,7 +139,7 @@ test("values are escaped", () => {
     }),
   ]);
   expect(html).toContain("&lt;b&gt;Evil&lt;/b&gt;");
-  expect(html).toContain("Connected as &lt;img src=x&gt;");
+  expect(html).toContain("Connected · &lt;img src=x&gt;");
   expect(html).toContain('data-source-disconnect="x&quot;y"');
   expect(html).toContain('value="&quot;&gt;&lt;script&gt;"');
   expect(html).not.toContain("<script>");
