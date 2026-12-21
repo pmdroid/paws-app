@@ -521,7 +521,7 @@ function issuePage(
               return `<span${active === index ? ' aria-current="step"' : ""}>${index < active ? "✓ " : ""}${name}</span>`;
             })
             .join("")}</nav>
-        ${notice}${asks}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+        ${notice}${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${section}${detailed ? agentChecksSection(snapshot) : ""}
@@ -564,6 +564,7 @@ function issuePage(
     })}
     ${ciWait ? waitingCiPanel(ciWait, snapshot.generatedAt) : ciRound && failedCi.length ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt) : ""}
     ${blocking}
+    ${mcpStartRequestSlot(item)}
     ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
@@ -1091,6 +1092,16 @@ export function runSetupSection(setup: StatusRunSetup): string {
         .join("")}</ul>`
     : '<p class="muted">No hooks.</p>';
   return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Skills and hooks</h3><div class="run-setup-group"><h4>Skills</h4>${skills}</div><div class="run-setup-group"><h4>Hooks</h4>${hooks}</div></section>`;
+}
+
+/**
+ * A proposed item, which the dashboard shows as planning: the client asks whether an MCP
+ * client's start request waits on it.
+ */
+function mcpStartRequestSlot(item: StatusItem): string {
+  return item.state === "planning" && item.workItemId
+    ? `<div id="mcp-start-request" data-work-item="${esc(item.workItemId)}" hidden></div>`
+    : "";
 }
 
 /** The client asks which controls apply; `data-version` and `data-no-controls` spare that question. */
