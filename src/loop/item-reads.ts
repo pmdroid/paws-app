@@ -27,6 +27,15 @@ export function activitySession(item: WorkItemRecord): string | null {
   return session;
 }
 
+/**
+ * The session a question about the item is asked under: its Linear session, or, for work with no
+ * Linear issue, its Paws session, where the question shows on the Paws session page. Null for
+ * work from Linear that has lost its Linear session.
+ */
+export function questionSession(item: WorkItemRecord): string | null {
+  return activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
+}
+
 export function* itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   return item ? activitySession(item) : null;

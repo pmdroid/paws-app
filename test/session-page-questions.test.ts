@@ -63,12 +63,12 @@ async function workspace(db: Db, admins: readonly string[] = []) {
 }
 
 /** Work with no source: no Linear issue and no Linear session, only its Paws session. */
-async function pawsOnlyItem(db: Db, id: string) {
+async function pawsOnlyItem(db: Db, id: string, ownerUserId: string | null = null) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>
     q.orm
       .update(q.t.workItem)
-      .set({ linearIssueId: null, linearIdentifier: null, sessionKey: null })
+      .set({ linearIssueId: null, linearIdentifier: null, sessionKey: null, ownerUserId })
       .where(eq(q.t.workItem.id, id)),
   );
   await beginImplementRun(db, id, NOW - 10);
@@ -102,11 +102,11 @@ const mirror = (db: Db, on: boolean) =>
     })),
   );
 
-test("any member answers work with no source in Paws, it resumes and nothing goes to Linear", async () => {
+test("the person who started work with no source answers in Paws, it resumes and nothing goes to Linear", async () => {
   const { db, close } = await tempStore();
   try {
     await workspace(db);
-    const item = await pawsOnlyItem(db, "native-1");
+    const item = await pawsOnlyItem(db, "native-1", principal.userId);
     const question = await openQuestionPg(db, {
       itemId: item.id,
       sessionId: item.sessionId,

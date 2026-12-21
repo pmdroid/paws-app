@@ -1,6 +1,7 @@
 import {
   activitySession,
   allItemsSteps,
+  questionSession,
   assignSessionSteps,
   delegationItemsSteps,
   hasPublishedPullRequestSteps,
@@ -4307,7 +4308,7 @@ export class Orchestrator {
       !["queued", "running", "verifying", "recovering"].includes(current.state)
     )
       return false;
-    const sessionId = this.activitySession(current);
+    const sessionId = this.questionSession(current);
     if (sessionId === null) return false;
     if (current.currentRunId !== null) {
       const run = yield* getRunSteps(q, current.currentRunId);
@@ -6971,7 +6972,7 @@ export class Orchestrator {
         (current.state !== "running" && current.state !== "verifying")
       )
         return null;
-      const sessionId = current.sessionKey;
+      const sessionId = questionSession(current);
       if (!sessionId) return false;
       yield* askSteps(
         q,
@@ -7819,7 +7820,7 @@ export class Orchestrator {
     runnerName: string,
     reason: string,
   ): Promise<RunnerWaitQuestion> {
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (sessionId === null) return { answer: () => null, cancel() {} };
     const minutes = Math.round((this.options.runnerWait?.askAfterMs ?? 30 * 60_000) / 60_000);
     const body = `Runner ${runnerName} has been unavailable for ${minutes} minutes, so Closeout for ${item.key} has not started. Move the task to another runner, or keep waiting?`;
@@ -7856,7 +7857,7 @@ export class Orchestrator {
     runId: string,
     error: AgentHungError,
   ): Promise<void> {
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (sessionId === null) {
       await this.fail(item, "run_error", error.message, error);
       return;
@@ -8047,7 +8048,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     { role, agent, model, alternatives }: RunnerModelUnavailable,
   ): Steps<boolean> {
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (
       !sessionId ||
       item.cancelRequested ||
@@ -8090,7 +8091,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     if (!(conflict instanceof ReviewerModelConflict)) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    const sessionId = item && this.activitySession(item);
+    const sessionId = item && this.questionSession(item);
     const runId = item?.currentRunId;
     if (!item || !sessionId || !runId) return false;
     const choices = conflict.alternatives.length ? conflict.alternatives : ["Retry"];
@@ -8164,7 +8165,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     message: string | undefined,
     profile: { agent: string; model?: string | null },
   ): Promise<boolean> {
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (sessionId === null) return false;
     const now = this.now();
     const cause = (message ?? "The runner ran out of memory.").split("\n\n")[0]!.trim();
@@ -8197,7 +8198,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const timedOut = checks
       .filter((c) => c.kind === "command" && c.state === "failed" && /timed out/.test(c.message))
       .map((c) => c.id);
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     const runId = item.currentRunId;
     if (timedOut.length === 0 || sessionId === null || !runId) return false;
     const now = this.now();
@@ -8718,7 +8719,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
     };
     if (fixing && stop === null && escalate.length === 0) return restartWithFindings();
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (sessionId === null) throw new Error("Closeout recovery has no tracker session");
     await this.pullCloseoutEvidence(item);
     let retryBaseline: string[] = [];
@@ -8846,7 +8847,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     checks: readonly { id: string; kind: string; state: string }[],
   ): Promise<string[]> {
     const runId = item.currentRunId;
-    if (!runId || this.activitySession(item) === null) return [];
+    if (!runId || this.questionSession(item) === null) return [];
     if (routeEscalationOptions(await this.readProfileSnapshot(runId)) === null) return [];
     const [rounds, run] = await this.store.run(function* (q) {
       return [yield* listCloseoutProgressSteps(q, [item.id]), yield* getRunSteps(q, runId)];
@@ -8932,7 +8933,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     result: GateResult | undefined,
     reviewExhausted = false,
   ): Promise<{ early: number | null; seen: string[] } | null> {
-    if (!result || this.activitySession(item) === null) return null;
+    if (!result || this.questionSession(item) === null) return null;
     const [all, runs] = await this.store.run(function* (q) {
       return [yield* listLinkAsksSteps(q, item.id), yield* listCloseoutProgressSteps(q, [item.id])];
     });
@@ -9079,7 +9080,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       this.options.journal?.(
         `reverify job ${job.id} stalled for item ${item.id}: ${noRunner ? "no runner" : "ownership held"} for ${minutes} minutes`,
       );
-      if (this.activitySession(current) === null) {
+      if (this.questionSession(current) === null) {
         await this.fail(
           current,
           "no_tracker_session",
@@ -10856,7 +10857,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private askHook(item: WorkItemRecord, runId: string): AskTeamHook {
     return {
       ask: async (request, context) => {
-        const sessionId = this.activitySession(item);
+        const sessionId = this.questionSession(item);
         if (sessionId === null) {
           throw new Error("ask_team has no session");
         }
@@ -14778,7 +14779,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     head: string,
   ): Promise<boolean> {
     const evidence = this.options.evidence;
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (!evidence || sessionId === null) return false;
     const requirements = await this.visualReviewRequirements(item, worktree);
     if (requirements.length === 0) return false;
@@ -15469,6 +15470,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private activitySession(item: WorkItemRecord): string | null {
     return activitySession(item);
+  }
+
+  /**
+   * The session a question about the item is asked under: its Linear session, or, for work with
+   * no Linear issue, its Paws session.
+   */
+  private questionSession(item: WorkItemRecord): string | null {
+    return this.activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
   }
 
   private async candidateForItem(
@@ -16530,7 +16539,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.repositoryForItem(item),
       pullNumber,
     );
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     if (sessionId === null) return `${this.withheldText(item)}${dequeued}`;
     const question = `${this.withheldText(item)}${dequeued} Reply to continue, or with guidance for the agent.`;
     await this.store.transaction((q) =>
@@ -16916,7 +16925,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const running = await this.beginQueuedItem(item);
       if (!running) return false;
-      const sessionId = this.activitySession(running);
+      const sessionId = this.questionSession(running);
       if (sessionId === null) throw new Error("Repository selection has no tracker session");
       const now = this.now();
       await this.store.transaction(function* (q) {

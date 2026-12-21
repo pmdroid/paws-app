@@ -69,6 +69,7 @@ import {
 } from "./risk-approval";
 import { decideVisualReviewSteps, postNoteSteps, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
+import { questionSession } from "./item-reads";
 
 /** A Paws that only listens on localhost has no link a person can open, so it cannot ask this way. */
 export const LINK_ASK_NEEDS_PUBLIC_URL =
@@ -122,7 +123,8 @@ export function* askWithLinkSteps(
   if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend")
     throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
-  if (item.sessionKey === null) throw new Error("Question owner is stale");
+  // Work from Linear asks in its Linear session; work with no issue asks on its Paws session.
+  if (questionSession(item) === null) throw new Error("Question owner is stale");
   const answerers = [
     yield* delegatedLinearUserIdSteps(q, item.id),
     yield* schedulingProjectLeadSteps(q, item.id),
@@ -179,6 +181,8 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
     if (question?.status !== "open" || linkAsk === null || linkAsk.closedAt !== null) return false;
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
+    // Work with no Linear session shows the ask on its Paws session page; Linear gets no reminder.
+    if (pawsOnlySession(item)) return false;
     if (yield* outboxKeyExistsSteps(q, `link-ask-reminder:${questionId}`)) return false;
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
