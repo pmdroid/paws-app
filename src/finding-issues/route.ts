@@ -6,6 +6,7 @@ import {
   getReviewFindingIssueSteps,
   getWorkItemRepositorySteps,
   ITEM_DEPENDENCY,
+  itemVisibleWith,
   listWorkItemsSteps,
   reviewFindingKey,
   reviewFindingPlace,

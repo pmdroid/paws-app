@@ -31,11 +31,6 @@ const TEXT_TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
-const TEXT_MEDIA_TYPES = new Set(["text/plain", ...Object.values(TEXT_TYPES)]);
-
-export function isWorkFileText(mediaType: string): boolean {
-  return TEXT_MEDIA_TYPES.has(mediaType);
-}
 
 /** The only types Paws stores a work item file as, each with the extension it downloads with. */
 const STORED_TYPES: Record<string, { extension: string; matches: readonly string[] }> = {

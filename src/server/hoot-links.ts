@@ -128,7 +128,7 @@ function pawsMember(
   if (principal.workspaceId !== workspaceId) return Promise.resolve(null);
   return store.run(function* (q) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    if (!member || !canAct({ id: member.linearUserId, member }, "delegate").allowed) return null;
+    if (!member || !canAct({ id: member.linearUserId ?? member.userId, member }, "delegate").allowed) return null;
     return { workspaceId: member.workspaceId, userId: member.userId, linearUserId: null };
   });
 }
@@ -509,7 +509,7 @@ export function createHootLinks(options: {
           if (actor.linearUserId === null)
             return (
               actor.workspaceId === config.workspaceId &&
-              canAct({ id: row.linearUserId, member: row }, "delegate").allowed
+              canAct({ id: row.linearUserId ?? row.userId, member: row }, "delegate").allowed
             );
           return (
             row.linearUserId === actor.linearUserId &&

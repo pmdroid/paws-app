@@ -324,6 +324,7 @@ test("a start that waits shows once in the asker's Needs your input list until i
     deciderId: "ada",
     itemId: listed[0]!.itemId,
     decision: "approve",
+    readRepository: async () => true,
   });
   expect(await needsInput(store, "bo")).toEqual([]);
 });
@@ -341,6 +342,7 @@ test("refusing, revoking or approving in advance leaves no start in the list", a
     deciderId: "bo",
     itemId: first!.itemId,
     decision: "refuse",
+    readRepository: async () => true,
   });
   expect(await needsInput(store, "bo")).toEqual([]);
 

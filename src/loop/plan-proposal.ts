@@ -224,10 +224,3 @@ export function planSavedResponse(
   const names = saved.map((step) => `${step.identifier} ${step.title}`);
   return `Saved ${saved.length} step${saved.length === 1 ? "" : "s"} under ${identifier} as work in Paws, in blocks order: ${names.join(", ")}. Nothing has started; start the first one from the dashboard.`;
 }
-/** The one response that ends the session after Create. */
-export function planFiledResponse(identifier: string, filed: readonly FiledSubIssue[]): string {
-  const links = filed.map((issue) =>
-    issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,
-  );
-  return `Created ${filed.length} sub-issue${filed.length === 1 ? "" : "s"} under ${identifier} in blocks order: ${links.join(", ")}. Nothing was delegated; delegate the first one to start.`;
-}
