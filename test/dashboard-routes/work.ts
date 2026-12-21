@@ -4,7 +4,7 @@ export const WORK_ROUTES: RouteEntry[] = [
   api("GET", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("POST", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("GET POST", "/api/work/files", "canonical", "PAS-4227", { sample: "/api/work/files" }),
-  api("GET HEAD", "/api/work/files/:id", "canonical", "PAS-4227", {
+  api("GET HEAD DELETE", "/api/work/files/:id", "canonical", "PAS-4227", {
     via: "/api/work/files",
     sample: "/api/work/files/01JWXRKF11E000000000000000",
   }),

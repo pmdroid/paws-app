@@ -37,14 +37,6 @@ const STORED_TYPES: Record<string, { extension: string; matches: readonly string
   "text/csv": { extension: ".csv", matches: [".csv"] },
 };
 
-/** Types a browser may show inline: pictures. Everything else downloads. */
-export const INLINE_WORK_FILE_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-]);
-
 export const WORK_FILE_TYPES_TEXT =
   "Pictures (PNG, JPEG, GIF, WebP), MP4 and WebM videos, PDF, and UTF-8 text such as Markdown, CSV and JSON";
 

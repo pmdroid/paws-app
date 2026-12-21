@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db";
-import { handleWorkFilesRequest, workFormFiles, type WorkFileStorage } from "../src/work-files";
+import {
+  handleWorkFilesRequest,
+  WORK_FILE_DELETE_FORBIDDEN,
+  workFormFiles,
+  type WorkFileStorage,
+} from "../src/work-files";
 import {
   addWorkItemFile,
   checkWorkFile,
@@ -270,7 +275,7 @@ describe("New work form with files", () => {
       new Request(`http://paws.test${body.inputs[1]!.url}`),
       { store: db, storage, principal: ADA },
     );
-    expect(picture!.headers.get("content-disposition")).toStartWith("inline;");
+    expect(picture!.headers.get("content-disposition")).toStartWith("attachment;");
     expect(picture!.headers.get("content-type")).toBe("image/png");
   });
 
@@ -416,6 +421,174 @@ describe("files route", () => {
     });
     expect(response!.status).toBe(400);
     expect(await listWorkItemFiles(db, itemId, "input")).toEqual([]);
+  });
+});
+
+const fileUrl = (id: string) => `http://paws.test/api/work/files/${id}`;
+
+async function fileIds(db: Db, itemId: string): Promise<Map<string, string>> {
+  const files = await listWorkItemFiles(db, itemId, "input");
+  return new Map(files.map((file) => [`${file.filename} ${file.mediaType}`, file.id]));
+}
+
+async function call(db: Db, storage: WorkFileStorage, request: Request, who = ADA) {
+  return (await handleWorkFilesRequest(request, { store: db, storage, principal: who }))!;
+}
+
+describe("downloads", () => {
+  const HEADERS = {
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+    "content-security-policy": "sandbox; default-src 'none'",
+    "cross-origin-resource-policy": "same-origin",
+    "accept-ranges": "bytes",
+  };
+
+  test("every file downloads as an attachment with its served type and a safe name", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [
+      { name: "chart.png", bytes: PNG },
+      { name: "note.txt", bytes: text("<script>alert(1)</script>") },
+      { name: "notes.md", bytes: text("# Notes\n") },
+      { name: "data.json", bytes: text('{"a":1}') },
+      { name: "page.html", bytes: PNG },
+      { name: "page.html", bytes: text("<p>hi</p>") },
+    ]);
+    const ids = await fileIds(db, itemId);
+    const expected: [string, string, string][] = [
+      ["chart.png image/png", "image/png", "chart.png"],
+      ["note.txt text/plain", "text/plain; charset=utf-8", "note.txt"],
+      ["notes.md text/markdown", "text/plain; charset=utf-8", "notes.md"],
+      ["data.json application/json", "text/plain; charset=utf-8", "data.json"],
+      ["page.html image/png", "image/png", "page.html.png"],
+      ["page.html text/plain", "text/plain; charset=utf-8", "page.html.txt"],
+    ];
+    for (const [key, type, name] of expected) {
+      const response = await call(db, storage, new Request(fileUrl(ids.get(key)!)), BEA);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe(type);
+      expect(response.headers.get("content-disposition")).toBe(
+        `attachment; filename="${name}"; filename*=UTF-8''${name}`,
+      );
+      for (const [header, value] of Object.entries(HEADERS))
+        expect(response.headers.get(header)).toBe(value);
+    }
+    const script = await call(db, storage, new Request(fileUrl(ids.get("note.txt text/plain")!)));
+    expect(await script.text()).toBe("<script>alert(1)</script>");
+  });
+
+  test("ranges answer 206 or 416, and HEAD sends no body", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [{ name: "a.txt", bytes: text("0123456789abcdef") }]);
+    const id = [...(await fileIds(db, itemId)).values()][0]!;
+    const part = await call(
+      db,
+      storage,
+      new Request(fileUrl(id), { headers: { range: "bytes=0-9" } }),
+    );
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 0-9/16");
+    expect(await part.text()).toBe("0123456789");
+    const past = await call(
+      db,
+      storage,
+      new Request(fileUrl(id), { headers: { range: "bytes=100-" } }),
+    );
+    expect(past.status).toBe(416);
+    expect(past.headers.get("content-range")).toBe("bytes */16");
+    const head = await call(db, storage, new Request(fileUrl(id), { method: "HEAD" }));
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBe("16");
+    expect(await head.text()).toBe("");
+  });
+
+  test("an unknown, malformed or hidden id answers the same 404, and other methods 405", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [{ name: "a.txt", bytes: text("a") }]);
+    const id = [...(await fileIds(db, itemId)).values()][0]!;
+    const stranger: WorkspacePrincipal = { ...ADA, workspaceId: "elsewhere" };
+    const answers = [
+      await call(db, storage, new Request(fileUrl("01JWXRKF11E000000000000000"))),
+      await call(db, storage, new Request(fileUrl("not-an-id"))),
+      await call(db, storage, new Request(fileUrl("%E0%A4%A"))),
+      await call(db, storage, new Request(fileUrl(id)), stranger),
+      await call(db, storage, new Request(fileUrl(id), { method: "DELETE" }), stranger),
+    ];
+    for (const answer of answers) {
+      expect(answer.status).toBe(404);
+      expect(answer.headers.get("location")).toBeNull();
+      expect(await answer.json()).toEqual({ error: "Not found." });
+    }
+    const put = await call(db, storage, new Request(fileUrl(id), { method: "PUT" }));
+    expect(put.status).toBe(405);
+    expect(put.headers.get("allow")).toBe("GET, HEAD, DELETE");
+  });
+});
+
+describe("deleting a file", () => {
+  const audits = (db: Db) =>
+    rows<{ user_id: string; action: string; subject: string }>(
+      db,
+      sql`SELECT user_id, action, subject FROM workspace_access_audit WHERE action = 'work_file.deleted'`,
+    );
+
+  test("the uploader deletes it from the page and from storage, and one audit record names them", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [{ name: "a.txt", bytes: text("a") }]);
+    const id = [...(await fileIds(db, itemId)).values()][0]!;
+    const response = await call(db, storage, new Request(fileUrl(id), { method: "DELETE" }));
+    expect(response.status).toBe(204);
+    const list = (await (await call(db, storage, new Request(filesUrl(itemId)))).json()) as {
+      inputs: unknown[];
+    };
+    expect(list.inputs).toEqual([]);
+    expect(await Bun.file(join(storage.root, id)).exists()).toBe(false);
+    expect(await audits(db)).toEqual([
+      { user_id: "ada", action: "work_file.deleted", subject: `${itemId}/${id} a.txt` },
+    ]);
+    expect((await call(db, storage, new Request(fileUrl(id)))).status).toBe(404);
+  });
+
+  test("another member gets 403, an admin 204, and an observer 403", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [{ name: "a.txt", bytes: text("a") }]);
+    const id = [...(await fileIds(db, itemId)).values()][0]!;
+    const remove = (who: WorkspacePrincipal) =>
+      call(db, storage, new Request(fileUrl(id), { method: "DELETE" }), who);
+    for (const who of [BEA, OLA]) {
+      const refused = await remove(who);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: WORK_FILE_DELETE_FORBIDDEN });
+    }
+    expect(await audits(db)).toEqual([]);
+    expect((await remove(ROOT)).status).toBe(204);
+    expect((await audits(db)).map((row) => row.user_id)).toEqual(["root"]);
+  });
+
+  test("a file whose bytes are Closeout evidence loses its row and keeps the evidence", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage, [{ name: "shot.png", bytes: PNG }]);
+    const id = [...(await fileIds(db, itemId)).values()][0]!;
+    await seed(db, (q) =>
+      q.orm.insert(q.t.evidence).values({
+        id,
+        itemId,
+        runId: "run-1",
+        checkId: "ui",
+        attempt: 1,
+        mediaType: "image/png",
+        sizeBytes: PNG.byteLength,
+        sha256: "0".repeat(64),
+        displayName: "shot.png",
+        headCommit: "abc",
+        createdAt: 1,
+      }),
+    );
+    expect((await call(db, storage, new Request(fileUrl(id), { method: "DELETE" }))).status).toBe(
+      204,
+    );
+    expect(await listWorkItemFiles(db, itemId)).toEqual([]);
+    expect(await Bun.file(join(storage.root, id)).exists()).toBe(true);
   });
 });
 

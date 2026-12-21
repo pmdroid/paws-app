@@ -1,18 +1,25 @@
 import { ULID_PATTERN } from "../core";
 import {
+  auditWorkspaceAccessSteps,
+  deleteWorkItemFileSteps,
+  getEvidenceSteps,
   getWorkItemFileSteps,
   workItemFilesSteps,
   workspaceMemberNamesSteps,
   type Db,
   type WorkItemFileRecord,
 } from "../db";
-import { openEvidenceFile } from "../evidence";
+import { openEvidenceFile, parseRange, removeEvidenceFile } from "../evidence";
 import { journalCaught } from "../journal";
 import { createBodyReader } from "../webhook-body";
 import type { WorkspacePrincipal } from "../workspace";
-import { addWorkFilesAccess, seeWorkFiles, type WorkFilesSeen } from "./access";
 import {
-  INLINE_WORK_FILE_TYPES,
+  addWorkFilesAccess,
+  deleteWorkFileAccess,
+  seeWorkFiles,
+  type WorkFilesSeen,
+} from "./access";
+import {
   WORK_FILE_INPUT_LIMITS,
   WORK_FILE_MAX_BYTES,
   WORK_FILE_TYPES_TEXT,
@@ -52,8 +59,11 @@ export type WorkFilesRequestOptions = {
   now?: () => number;
 };
 
-const PRIVATE = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const PRIVATE = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const NOT_FOUND = "This work is not available.";
+const FILE_NOT_FOUND = "Not found.";
+export const WORK_FILE_DELETE_FORBIDDEN = "You cannot delete this file.";
+const FILE_METHODS = "GET, HEAD, DELETE";
 const MAX_UPLOAD = WORK_FILE_INPUT_LIMITS.bytes + 1024 * 1024;
 
 /** Whether a path is one this module serves. */
@@ -75,9 +85,10 @@ export async function handleWorkFilesRequest(
   if (principal === undefined)
     return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: PRIVATE });
   if (url.pathname === WORK_FILES_API_PATH) return listOrAdd(request, url, options, principal);
-  if (request.method !== "GET" && request.method !== "HEAD")
-    return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, HEAD" } });
-  const id = decodeURIComponent(url.pathname.slice(WORK_FILES_API_PATH.length + 1));
+  if (!FILE_METHODS.split(", ").includes(request.method))
+    return new Response(null, { status: 405, headers: { ...PRIVATE, allow: FILE_METHODS } });
+  const id = fileId(url.pathname);
+  if (request.method === "DELETE") return remove(id, options, principal);
   return download(request, id, options, principal);
 }
 
@@ -236,40 +247,100 @@ async function filesResponse(
   };
 }
 
+function fileId(path: string): string {
+  try {
+    return decodeURIComponent(path.slice(WORK_FILES_API_PATH.length + 1));
+  } catch {
+    return "";
+  }
+}
+
+const fileNotFound = () =>
+  Response.json({ error: FILE_NOT_FOUND }, { status: 404, headers: PRIVATE });
+
 async function download(
   request: Request,
   id: string,
   options: WorkFilesRequestOptions,
   principal: WorkspacePrincipal,
 ): Promise<Response> {
-  const notFound = () => Response.json({ error: "Not found." }, { status: 404, headers: PRIVATE });
-  if (!ULID_PATTERN.test(id) || !options.storage) return notFound();
+  if (!ULID_PATTERN.test(id) || !options.storage) return fileNotFound();
   const file = await options.store.run((q) => getWorkItemFileSteps(q, id));
-  if (file === null) return notFound();
-  if ((await seeWorkFiles(options.store, principal, file.itemId)) === null) return notFound();
-  const opened = await openEvidenceFile(options.store, options.storage, id);
-  if (opened === null || opened.size !== file.sizeBytes) return notFound();
+  if (file === null) return fileNotFound();
+  if ((await seeWorkFiles(options.store, principal, file.itemId)) === null) return fileNotFound();
+  const size = file.sizeBytes;
+  const headers: Record<string, string> = {
+    ...PRIVATE,
+    "content-type": workFileServedType(file.mediaType),
+    "content-disposition": attachment(workFileDownloadName(file.filename, file.mediaType)),
+    "content-security-policy": "sandbox; default-src 'none'",
+    "cross-origin-resource-policy": "same-origin",
+    "accept-ranges": "bytes",
+  };
+  const header = request.headers.get("range");
+  const range = header === null ? null : parseRange(header, size);
+  if (range === "unsatisfiable")
+    return new Response(null, {
+      status: 416,
+      headers: { ...headers, "content-range": `bytes */${size}` },
+    });
+  const opened = await openEvidenceFile(options.store, options.storage, id, range ?? undefined);
+  if (opened === null || opened.size !== size) return fileNotFound();
   const head = request.method === "HEAD";
   if (head && opened.body instanceof ReadableStream) await opened.body.cancel();
+  if (range === null)
+    return new Response(head ? null : opened.body, {
+      status: 200,
+      headers: { ...headers, "content-length": String(size) },
+    });
   return new Response(head ? null : opened.body, {
-    status: 200,
+    status: 206,
     headers: {
-      ...PRIVATE,
-      "content-type": workFileServedType(file.mediaType),
-      "content-length": String(file.sizeBytes),
-      "content-disposition": disposition(
-        workFileDownloadName(file.filename, file.mediaType),
-        INLINE_WORK_FILE_TYPES.has(file.mediaType),
-      ),
-      "content-security-policy": "sandbox; default-src 'none'",
-      "cross-origin-resource-policy": "same-origin",
+      ...headers,
+      "content-length": String(range.end - range.start + 1),
+      "content-range": `bytes ${range.start}-${range.end}/${size}`,
     },
   });
 }
 
-function disposition(name: string, inline: boolean): string {
+function attachment(name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
-  return `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+async function remove(
+  id: string,
+  options: WorkFilesRequestOptions,
+  principal: WorkspacePrincipal,
+): Promise<Response> {
+  const access = await deleteWorkFileAccess(options.store, principal, id);
+  if (access.status === "forbidden")
+    return Response.json({ error: WORK_FILE_DELETE_FORBIDDEN }, { status: 403, headers: PRIVATE });
+  if (access.status === "hidden" || access.file === undefined) return fileNotFound();
+  const { storage } = options;
+  if (!storage)
+    return Response.json(
+      { error: "Paws has no place to keep files." },
+      { status: 503, headers: PRIVATE },
+    );
+  const file = access.file;
+  const audit = {
+    workspaceId: principal.workspaceId,
+    userId: principal.userId,
+    action: "work_file.deleted",
+    subject: `${file.itemId}/${file.id} ${file.filename}`,
+    now: options.now?.() ?? Date.now(),
+  };
+  const evidence = await options.store.transaction(function* (q) {
+    yield* deleteWorkItemFileSteps(q, file.id);
+    yield* auditWorkspaceAccessSteps(q, audit);
+    return yield* getEvidenceSteps(q, file.id);
+  });
+  if (evidence === null)
+    await removeEvidenceFile(options.store, storage, file.id).catch((error: unknown) =>
+      journalCaught(error, "work-files.remove", file.itemId),
+    );
+  return new Response(null, { status: 204, headers: PRIVATE });
 }
 
 /**

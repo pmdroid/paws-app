@@ -28,6 +28,12 @@ The Session section of an issue page has a message box. A message there does wha
 
 Each message, Start fresh, Stop, Pause and Resume from Paws is listed in the Session section with the name of the person who did it.
 
+## Files on work with no Linear issue
+
+Work that has no Linear issue keeps its files in Paws, on its work item page. Every workspace member who can see the work can download them while signed in to the dashboard; there is no link that works without signing in. Every file downloads as a file to save, never as a page, and a file whose name doesn't match its contents gets the matching extension added, so a picture named `page.html` saves as `page.html.png`.
+
+The person who attached a file and workspace administrators can delete it. The files the agent produced can be deleted by the person who started the work and by administrators. Each deletion is recorded in the workspace access audit with who deleted which file.
+
 ## Stop work
 
 Use Stop in Paws or stop the agent session in Linear. Stop in Paws also works on work that has no Linear issue, and any workspace member may use it there. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
