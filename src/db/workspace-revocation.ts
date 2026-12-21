@@ -141,7 +141,7 @@ export function* memberOpenItemsSteps(
   q: Q,
   workspaceId: string,
   userId: string,
-  linearUserId: string,
+  linearUserId: string | null,
 ): Steps<{ id: string }[]> {
   const { linearSession: s, workItem: i, workspace: w } = q.t;
   return yield* q.all(
@@ -153,13 +153,15 @@ export function* memberOpenItemsSteps(
       .where(
         and(
           or(isNull(s.organizationId), eq(s.organizationId, w.linearOrganizationId)),
-          or(
-            eq(i.ownerUserId, userId),
-            and(
-              isNull(i.ownerUserId),
-              sql`${sql.raw(delegatedLinearUserIdSql("work_item", "linear_session"))}=${linearUserId}`,
-            ),
-          ),
+          linearUserId === null
+            ? eq(i.ownerUserId, userId)
+            : or(
+                eq(i.ownerUserId, userId),
+                and(
+                  isNull(i.ownerUserId),
+                  sql`${sql.raw(delegatedLinearUserIdSql("work_item", "linear_session"))}=${linearUserId}`,
+                ),
+              ),
           notInArray(i.state, [...TERMINAL_WORK_ITEM_STATES, "manual"]),
         ),
       )

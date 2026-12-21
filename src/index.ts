@@ -2173,26 +2173,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : null;
       });
     const member = await load();
+    // A Linear issue needs a Linear account, so a member who signed in with GitHub only is refused.
+    const linearUserId = member?.linearUserId ?? null;
     if (
       !member ||
-      !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate").allowed
+      linearUserId === null ||
+      !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linear.memberships.member(
-      scope.organizationId,
-      member.linearUserId,
-      signal,
-    );
+    const identity = await linear.memberships.member(scope.organizationId, linearUserId, signal);
     const latest = await load();
-    return latest?.linearUserId === member.linearUserId &&
-      canAct(
-        { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
-        "delegate",
-      ).allowed
+    return latest?.linearUserId === linearUserId &&
+      canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
+        .allowed
       ? {
           workspaceId: latest.workspaceId,
           userId: latest.userId,
-          linearUserId: latest.linearUserId,
+          linearUserId,
         }
       : null;
   };
@@ -3004,12 +3001,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
               : null;
             const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
-            if (!currentWorkspace || !actorId || !session?.teamId || !members) return deny(false);
+            if (
+              !currentWorkspace?.organizationId ||
+              !actorId ||
+              !session?.teamId ||
+              !members
+            )
+              return deny(false);
+            const currentOrganizationId = currentWorkspace.organizationId;
             const member = await store.run((q) =>
               workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
             );
             const identity = await members
-              .member(currentWorkspace.organizationId, actorId, signal)
+              .member(currentOrganizationId, actorId, signal)
               .catch((error: unknown) => {
                 members?.forget();
                 throw error;
@@ -3026,7 +3030,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               currentSession.oauthClientId !== session.oauthClientId ||
               currentSession.appUserId !== session.appUserId ||
               currentSession.teamId !== session.teamId ||
-              identity.organizationId !== currentWorkspace.organizationId ||
+              identity.organizationId !== currentOrganizationId ||
               identity.userId !== actorId
             )
               return deny(false);
