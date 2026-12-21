@@ -1,6 +1,7 @@
 import { boundAccountSteps } from "./bound-runner-account";
 import { bindFixtureAccounts, offerFixtureModels } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -37,6 +38,7 @@ import {
 import { recordIssueVmSteps } from "../src/issue-vm";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { RunnerCapacityWait, placementWaitMs } from "../src/core";
+import { createRunnerWork } from "../src/runner-work";
 import { saveSchedulingContextSteps } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { handleWorkRequest, saveWork, startWork, WORK_API_PATH } from "../src/work-start";
@@ -1975,7 +1977,7 @@ test("work started in Paws with no issue is placed on the starter's own runner",
         })
       ).offered,
     ).toEqual(["starter-box"]);
-    const need = await started.placement.setupNeed({
+    const need = await started.placement.setupNeed!({
       itemId: started.itemId,
       profile: { agent: "codex", model: "implementation-model" },
       role: "implementer",
@@ -2062,6 +2064,53 @@ test("work saved in Paws but not started is not placed", async () => {
     await expect(started.place({ itemId: saved.item.id })).rejects.toMatchObject({
       missing: { missing: "session_missing" },
     });
+  } finally {
+    await started.close();
+  }
+});
+
+test("a runner in the starter's workspace may work on started work, and no other workspace may", async () => {
+  const started = await placeStartedWork({ via: "api" });
+  try {
+    const now = Date.now();
+    await seed(
+      started.db,
+      (q) =>
+        q.orm.insert(q.t.run).values({
+          id: "run",
+          itemId: started.itemId,
+          kind: "implement",
+          agent: "codex",
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ currentRunId: "run", state: "running" })
+          .where(eq(q.t.workItem.id, started.itemId)),
+    );
+    const work = createRunnerWork({
+      store: started.db,
+      keyId: "test",
+      privateKey: generateKeyPairSync("ed25519").privateKey,
+      eventKey: Buffer.alloc(32, 7),
+    });
+    const scoped = await work.scope("run", started.workspace);
+    expect(scoped.item.id).toBe(started.itemId);
+    expect(scoped.repository).toMatchObject({ owner: "acme", repo: "widgets" });
+    await expect(work.scope("run", workspaceId())).rejects.toThrow(
+      "Run is outside the runner workspace repository access.",
+    );
+    await seed(
+      started.db,
+      (q) => q.orm.delete(q.t.workspaceRepository),
+      (q) => q.orm.delete(q.t.repositoryCatalog),
+    );
+    await expect(work.scope("run", started.workspace)).rejects.toThrow(
+      "Run is outside the runner workspace repository access.",
+    );
   } finally {
     await started.close();
   }

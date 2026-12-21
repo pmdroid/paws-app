@@ -22,7 +22,9 @@ import {
   extendRunnerWorkLeaseSteps,
   finishRunnerWorkSteps,
   reactivateIdleDrainedRunnerSteps,
+  connectedRepositorySteps,
   getLinearSessionAccessSteps,
+  workStartSteps,
   getLinearSessionSteps,
   getRunSteps,
   getTaskModeGenerationSteps,
@@ -244,7 +246,7 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
     retryAfterAnswer = true,
-  ): Steps<{ item: WorkItemRecord; sessionId: string }> {
+  ): Steps<{ item: WorkItemRecord; sessionId: string | null; startedIn: string | null }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     // A run Paws stops for a cap or a restart publishes its WIP commit first: until that
@@ -267,7 +269,13 @@ export function createRunnerWork(options: {
     )
       throw new Error("Run is no longer active.");
     const sessionId = item.sessionKey;
-    if (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    // Work started in Paws has no Linear session: its start record names its workspace.
+    const start = sessionId ? null : yield* workStartSteps(q, item.id);
+    const startedIn = start?.startedAt != null ? start.workspaceId : null;
+    if (
+      startedIn === null &&
+      (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    )
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
       const question = yield* findOpenQuestionSteps(q, item.sessionId);
@@ -277,7 +285,7 @@ export function createRunnerWork(options: {
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId };
+    return { item, sessionId, startedIn };
   }
   function* taskSteps(
     q: Q,
@@ -286,16 +294,19 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
   ) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    const { item, sessionId, startedIn } = yield* activeTaskSteps(
+      q,
+      runId,
+      allowPendingQuestion,
+      allowQueued,
+    );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
+    const name = `${repository.owner}/${repository.repo}`;
     if (
-      !(yield* workspaceSessionRepositoryAllowedSteps(
-        q,
-        workspaceId,
-        sessionId,
-        `${repository.owner}/${repository.repo}`,
-      ))
+      sessionId === null
+        ? startedIn !== workspaceId || !(yield* connectedRepositorySteps(q, workspaceId, name))
+        : !(yield* workspaceSessionRepositoryAllowedSteps(q, workspaceId, sessionId, name))
     )
       throw new Error("Run is outside the runner workspace repository access.");
     return { item, repository };
@@ -309,6 +320,8 @@ export function createRunnerWork(options: {
     allowQueued = false,
   ) {
     const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    // Answer, artifact and plan tasks still need their Linear session.
+    if (sessionId === null) throw new Error("Linear task access is unavailable.");
     const session = yield* getLinearSessionSteps(q, sessionId);
     const purpose = yield* getTaskModeSteps(q, item.id);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
