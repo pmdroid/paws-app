@@ -37,6 +37,7 @@ export type {
 } from "./onboarding-page";
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
 export { createGitHubAttributionLink } from "./github-attribution";
+export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
 
 export { readWorkspaceJson } from "./administration";
