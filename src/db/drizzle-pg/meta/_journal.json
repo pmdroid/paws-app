@@ -1163,6 +1163,27 @@
       "when": 1797842087219,
       "tag": "0165_work_start",
       "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1797842473055,
+      "tag": "0166_standalone_github_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1797842493340,
+      "tag": "0167_paws_work_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1797868010101,
+      "tag": "0168_mcp_connections",
+      "breakpoints": true
     }
   ]
 }
