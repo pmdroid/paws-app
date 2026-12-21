@@ -133,7 +133,7 @@ test("migrating keeps each stored Linear blocker as a Linear edge", async () => 
   cpSync(PG_MIGRATIONS_FOLDER, folder, { recursive: true });
   const entries = journal.entries.slice(
     0,
-    journal.entries.findIndex((entry) => entry.tag === "0165_dependencies_by_work_item"),
+    journal.entries.findIndex((entry) => entry.tag === "0177_dependencies_by_work_item"),
   );
   writeFileSync(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   const client = new PGlite(dir, { extensions: { citext } });
