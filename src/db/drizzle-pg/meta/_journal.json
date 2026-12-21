@@ -1170,6 +1170,13 @@
       "when": 1797869467959,
       "tag": "0166_issue_source_installs",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1797869527959,
+      "tag": "0167_linear_state_in_plugin_storage",
+      "breakpoints": true
     }
   ]
 }
