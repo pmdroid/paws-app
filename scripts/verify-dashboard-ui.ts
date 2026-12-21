@@ -2474,15 +2474,15 @@ async function verifyDashboard() {
       "/dashboard/workspace/performance",
       "Performance",
     );
-    for (const name of ["work", "responsiveness", "queues", "services"])
+    for (const name of ["services", "work", "responsiveness", "calls"])
       await expect(admin.locator(`[data-perf-section="${name}"]`)).toBeVisible();
-    await expect(admin.locator("[data-perf-tile]")).toHaveCount(4);
+    await expect(admin.locator("[data-perf-reading]")).toHaveCount(2);
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
     const before = metricCalls.length;
-    await admin.getByRole("button", { name: "1 h", exact: true }).click();
-    await expect(admin.getByText("No data in this range")).toBeVisible();
+    await admin.getByRole("button", { name: "1h", exact: true }).click();
+    await expect(admin.getByText("Shown as sparklines once data exists.")).toBeVisible();
     expect(metricCalls.length).toBe(before + 1);
     await admin.screenshot({ path: join(out, `settings-performance-empty-${width}.png`) });
     await admin.unroute("**/api/metrics?**");
@@ -2516,8 +2516,8 @@ async function verifyDashboard() {
       "/dashboard/workspace/performance",
       "Performance",
     );
-    await expect(admin.locator("[data-perf-section]")).toHaveCount(1);
-    await expect(admin.locator("[data-perf-tile]")).toHaveCount(0);
+    await expect(admin.locator("[data-perf-section]")).toHaveCount(2);
+    await expect(admin.locator("[data-perf-chart]")).toHaveCount(0);
     await expect(admin.locator("[data-perf-unavailable]")).toHaveCount(1);
     await expect(admin.locator('[data-perf-section="work"] a').first()).toBeInViewport();
     await admin.screenshot({ path: join(out, `settings-performance-partial-view-${width}.png`) });

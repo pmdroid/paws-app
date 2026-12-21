@@ -185,11 +185,12 @@ export const WORKSPACE_PAGES = [
       "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
 
     sections: [
-      "At a glance",
-      "Where an issue's time goes",
-      "Responsiveness",
-      "Queues",
-      "Linear, GitHub and the dashboard",
+      "Linear request budget",
+      "GitHub rate limit",
+      "Slowest issues",
+      "Delegation to merge",
+      "Event loop, queues, CPU",
+      "Calls and routes",
     ],
   },
   {

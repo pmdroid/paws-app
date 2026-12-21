@@ -175,6 +175,92 @@
   font-size: var(--t-body);
 }
 
+.settings-usage > div svg {
+  width: 14px;
+  height: 14px;
+}
+.settings-spark > svg {
+  height: 40px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--g3);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings-spark > svg > * {
+  vector-effect: non-scaling-stroke;
+}
+.settings-spark polyline {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.settings-spark .settings-spark-warning {
+  stroke: var(--g5);
+  stroke-dasharray: 3 3;
+}
+.settings-spark circle {
+  fill: transparent;
+  stroke: none;
+}
+.settings-spark > div:first-child > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-spark > div:first-child > strong {
+  flex: none;
+}
+.settings-spark summary {
+  width: fit-content;
+  color: var(--g7);
+  cursor: pointer;
+}
+.settings-spark summary:hover {
+  color: var(--g9);
+}
+.settings-spark .settings-table {
+  max-height: 240px;
+  margin-top: var(--s-2);
+  overflow-y: auto;
+}
+.settings-sparks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--s-4) var(--s-5);
+  width: 100%;
+}
+.ds-controls:has(.settings-sparks) {
+  max-width: none;
+}
+.settings-perf-issues {
+  width: 100%;
+  max-width: 520px;
+}
+.settings-table td:has(.settings-perf-title) {
+  width: 100%;
+  max-width: 0;
+  color: var(--g9);
+}
+.settings-perf-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-perf-id {
+  color: var(--g7);
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  letter-spacing: 0;
+}
+:is(a, button).settings-perf-id:hover {
+  color: var(--g9);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.settings-perf-pick {
+  color: var(--accent);
+  cursor: pointer;
+}
+
 @media (max-width: 767px) {
   .settings-page > main {
     padding-inline: var(--s-4);

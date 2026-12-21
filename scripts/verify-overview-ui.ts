@@ -263,7 +263,7 @@ try {
     if (!before && scheme === "light") {
       await page.goto(`${origin()}/workspace/performance`);
       const services = page.getByRole("region", { name: "Linear, GitHub and the dashboard" });
-      await expect(services).toContainText("Linear budget: 4999 of 5000 requests left this hour");
+      await expect(services).toContainText("4,999 of 5,000 left");
       await page.screenshot({ path: join(directory, `after-performance-${width}.png`) });
     }
     await page.close();
