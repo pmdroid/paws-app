@@ -127,7 +127,7 @@ test("run checks, transcripts, and stop controls keep their columns aligned", ()
   const summary = action.match(/<summary class="([^"]*)"/)?.[1] ?? "";
   expect(summary).toContain("inline-flex");
   expect(summary).toContain("min-h-control");
-  expect(summary).toContain("px-4");
+  expect(summary).toContain("px-3");
   const details = action.match(/<details class="([^"]*)"/)?.[1] ?? "";
   expect(details).not.toContain("my-2");
   expect(details).toContain("self-start");
