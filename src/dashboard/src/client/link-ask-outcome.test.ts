@@ -29,6 +29,9 @@ beforeEach(() => {
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   requests = [];
   reloads = 0;
+  respond = () => {
+    throw new Error("No request is waiting for a response.");
+  };
   globalThis.fetch = ((url: string, init: RequestInit) => {
     requests.push({ url, init });
     return new Promise<Response>((resolve) => (respond = resolve));
@@ -62,36 +65,39 @@ function card(id: string, note: string) {
 }
 
 test("Split sends the split decision with the note, then locks the card", async () => {
-  const submit = card("Q-O1", "smaller please");
+  const id = questionId("Q-O1");
+  const submit = card(id, "smaller please");
   submit("split");
   expect(requests).toHaveLength(1);
   expect(requests[0]!.url).toBe("/api/link-asks");
   expect(JSON.parse(requests[0]!.init.body as string)).toEqual({
-    questionId: "Q-O1",
+    questionId: id,
     decision: "split",
     note: "smaller please",
   });
   respond(Response.json({ ok: true }));
   await waitForReload();
-  expect(linkAskMessage("Q-O1")).toBe("Decision sent.");
-  expect(linkAskLocked("Q-O1")).toBe(true);
-  expect(linkAskDraft("Q-O1")).toBe("");
+  expect(linkAskMessage(id)).toBe("Decision sent.");
+  expect(linkAskLocked(id)).toBe(true);
+  expect(linkAskDraft(id)).toBe("");
   submit("continue");
   expect(requests).toHaveLength(1);
 });
 
 test("a refusal shows who can decide, keeps the note and locks the buttons", async () => {
-  const submit = card("Q-O2", "go on");
+  const id = questionId("Q-O2");
+  const submit = card(id, "go on");
   submit("continue");
   respond(Response.json({ error: "Only the delegator can decide." }, { status: 403 }));
   await waitForReload();
-  expect(linkAskMessage("Q-O2")).toBe("Only the delegator can decide.");
-  expect(linkAskLocked("Q-O2")).toBe(true);
-  expect(linkAskDraft("Q-O2")).toBe("go on");
+  expect(linkAskMessage(id)).toBe("Only the delegator can decide.");
+  expect(linkAskLocked(id)).toBe(true);
+  expect(linkAskDraft(id)).toBe("go on");
 });
 
 test("a stale decision or a failed send keeps the note and lets the person try again", async () => {
-  const submit = card("Q-O3", "go on");
+  const id = questionId("Q-O3");
+  const submit = card(id, "go on");
   submit("continue");
   respond(
     Response.json(
@@ -100,14 +106,14 @@ test("a stale decision or a failed send keeps the note and lets the person try a
     ),
   );
   await waitForReload();
-  expect(linkAskMessage("Q-O3")).toBe("This decision is no longer waiting. Refresh the issue.");
-  expect(linkAskLocked("Q-O3")).toBe(false);
-  expect(linkAskDraft("Q-O3")).toBe("go on");
+  expect(linkAskMessage(id)).toBe("This decision is no longer waiting. Refresh the issue.");
+  expect(linkAskLocked(id)).toBe(false);
+  expect(linkAskDraft(id)).toBe("go on");
   submit("continue");
   respond(new Response("oops", { status: 500 }));
   await waitForReload(2);
-  expect(linkAskMessage("Q-O3")).toBe("The decision was not sent. Refresh and try again.");
-  expect(linkAskLocked("Q-O3")).toBe(false);
+  expect(linkAskMessage(id)).toBe("The decision was not sent. Refresh and try again.");
+  expect(linkAskLocked(id)).toBe(false);
 });
 
 test("Dismiss removes the note about a reply that was not sent", () => {
@@ -119,6 +125,14 @@ test("Dismiss removes the note about a reply that was not sent", () => {
   expect(dismissClosedQuestionClick(event as unknown as MouseEvent)).toBe(true);
   expect(window.document.querySelector("[data-closed-question]")).toBeNull();
 });
+
+/**
+ * A question id unique to this run of the test. The drafts, locks and messages in link-ask.ts are
+ * module state that outlives a test, so a rerun with a fixed id would start locked.
+ */
+function questionId(base: string): string {
+  return `${base}-${crypto.randomUUID()}`;
+}
 
 /** Waits until the submit handler reloaded the page `count` times in total. */
 async function waitForReload(count = 1): Promise<void> {
