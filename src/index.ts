@@ -135,6 +135,7 @@ import {
   type LinearCommand,
   type GitCommitPolicy,
   type Clock,
+  connectionChangeResetsAccess,
   isTransient,
   JOB_KIND,
 } from "./core";
@@ -300,6 +301,8 @@ import {
   createLinearAuth,
   linearNeedsReconnect,
   readStoredToken,
+  linearConnectionChangedEvent,
+  linearIssueClosedEvent,
   parseLinearAdministration,
   parseLinearIssueClosed,
   parseLinearIssueLabelsChange,
@@ -1378,7 +1381,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       const closedIssue = parseLinearIssueClosed(event);
       if (closedIssue) {
-        await closeClosedIssueTasks(store, closedIssue, {
+        await closeClosedIssueTasks(store, linearIssueClosedEvent(closedIssue), {
           notify: (command) => {
             if (orchestrator === null) throw new Error("The loop is not attached.");
             orchestrator.bus.emit(command);
@@ -1445,7 +1448,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       ) {
         const administration = parseLinearAdministration(event);
-        if (administration?.kind === "revoked" || administration?.kind === "teams")
+        if (
+          administration &&
+          connectionChangeResetsAccess(linearConnectionChangedEvent(administration))
+        )
           await invalidateAuthorization();
         return false;
       }

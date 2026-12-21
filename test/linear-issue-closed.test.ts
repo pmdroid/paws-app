@@ -20,6 +20,7 @@ import { intakeDelegatedIssue } from "../src/intake";
 import {
   createFakeTracker,
   createInboxStore,
+  linearIssueClosedEvent,
   openLinear,
   parseAgentEvent,
   parseLinearIssueClosed,
@@ -32,7 +33,7 @@ import {
 import {
   closeClosedIssueTasks,
   deliverLinearOutbox,
-  ISSUE_CLOSED_RESPONSE,
+  issueClosedResponse,
   stopUndelegatedIssue,
 } from "../src/loop";
 import { startServer } from "../src/server";
@@ -125,7 +126,7 @@ test("a failed task whose issue moves to Done leaves Needs a person and complete
     beforeEvent: async (event) => {
       const closed = parseLinearIssueClosed(event);
       if (closed)
-        await closeClosedIssueTasks(f.db, closed, {
+        await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), {
           notify: (command) => bus.emit(command),
           interrupt: async (sessionId) => {
             interrupted.push(sessionId);
@@ -178,7 +179,7 @@ test("a failed task whose issue moves to Done leaves Needs a person and complete
     deliverLinearOutbox(message, opened.tracker!, async () => {}, context),
   );
   while ((await dispatcher.tick()).length > 0) await dispatcher.idle();
-  expect(requests.map((request) => request.body)).toEqual([ISSUE_CLOSED_RESPONSE.completed]);
+  expect(requests.map((request) => request.body)).toEqual([issueClosedResponse("completed", "Linear")]);
   expect(requests.every((request) => request.query.trim().startsWith("mutation"))).toBe(true);
   const responses = (await listOutbox(f.db)).filter(
     (row) => (row.payload as { kind?: string }).kind === "response",
@@ -197,7 +198,7 @@ test("an issue moved to Canceled cancels a queued task", async () => {
   )!;
   const closed = parseLinearIssueClosed(event);
   expect(closed).toMatchObject({ issueId: "issue", organizationId: "org", stateType: "canceled" });
-  const outcomes = await closeClosedIssueTasks(f.db, closed!, {
+  const outcomes = await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed!), {
     notify: (command) => notified.push(command.itemId),
   });
   expect(outcomes).toEqual([{ itemId: f.item.id, outcome: "cancelled" }]);
@@ -207,7 +208,7 @@ test("an issue moved to Canceled cancels a queued task", async () => {
     (row) => (row.payload as { kind?: string }).kind === "response",
   );
   expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
-    ISSUE_CLOSED_RESPONSE.canceled,
+    issueClosedResponse("cancelled", "Linear"),
   ]);
   expect(f.journal.some((line) => line.includes("ENG-1 cancelled"))).toBe(true);
 });
@@ -220,7 +221,7 @@ test("a failed task whose issue moves to Duplicate is cancelled with the cancele
     parseAgentEvent(JSON.stringify(issueUpdate("duplicate")), "issue-duplicate", Date.now())!,
   )!;
   expect(closed.stateType).toBe("canceled");
-  expect(await closeClosedIssueTasks(f.db, closed, { notify: () => {} })).toEqual([
+  expect(await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} })).toEqual([
     { itemId: f.item.id, outcome: "cancelled" },
   ]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
@@ -228,7 +229,7 @@ test("a failed task whose issue moves to Duplicate is cancelled with the cancele
     (row) => (row.payload as { kind?: string }).kind === "response",
   );
   expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
-    ISSUE_CLOSED_RESPONSE.canceled,
+    issueClosedResponse("cancelled", "Linear"),
   ]);
 });
 
@@ -248,7 +249,7 @@ test("a confirmed merge from the task's own branch completes the task as merged"
   const closed = parseLinearIssueClosed(
     parseAgentEvent(JSON.stringify(issueUpdate("completed")), "issue-merged", Date.now())!,
   )!;
-  const outcomes = await closeClosedIssueTasks(f.db, closed, { notify: () => {} });
+  const outcomes = await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} });
   expect(outcomes).toEqual([{ itemId: f.item.id, outcome: "merged" }]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("merged");
 });
@@ -260,7 +261,7 @@ test("Done cancels a merge-queue task without a confirmed merge and completes it
   const closed = parseLinearIssueClosed(
     parseAgentEvent(JSON.stringify(issueUpdate("completed")), "issue-queued", Date.now())!,
   )!;
-  expect(await closeClosedIssueTasks(f.db, closed, { notify: () => {} })).toEqual([
+  expect(await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} })).toEqual([
     { itemId: f.item.id, outcome: "cancelled" },
   ]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
@@ -268,7 +269,7 @@ test("Done cancels a merge-queue task without a confirmed merge and completes it
     (row) => (row.payload as { kind?: string }).kind === "response",
   );
   expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
-    ISSUE_CLOSED_RESPONSE.completed,
+    issueClosedResponse("completed", "Linear"),
   ]);
   expect(
     (await listJobs(f.db)).some(
@@ -283,13 +284,13 @@ test("a task created after the issue closed is a later delegation and stays", as
   const f = await fixture();
   const outcomes = await closeClosedIssueTasks(
     f.db,
-    {
+    linearIssueClosedEvent({
       issueId: "issue",
       organizationId: "org",
       identifier: "ENG-1",
       stateType: "completed",
       closedAtMs: 0,
-    },
+    }),
     { notify: () => {} },
   );
   expect(outcomes).toEqual([]);
@@ -335,7 +336,7 @@ test("the catch-up poll closes the tasks of an issue whose webhook was missed", 
     onEvent: async (event) => {
       seen.push(event);
       const closed = parseLinearIssueClosed(event);
-      if (closed) await closeClosedIssueTasks(f.db, closed, { notify: () => {} });
+      if (closed) await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} });
       return false;
     },
     sleeper: { wait: () => new Promise(() => {}), wake: () => {} },
@@ -464,7 +465,7 @@ for (const exit of ["closed", "undelegated"] as const) {
       const closed = parseLinearIssueClosed(
         parseAgentEvent(JSON.stringify(issueUpdate("canceled")), "closed", now)!,
       )!;
-      expect(await closeClosedIssueTasks(f.db, closed, { ...options, now: () => now })).toEqual([]);
+      expect(await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { ...options, now: () => now })).toEqual([]);
     } else {
       await stopUndelegatedIssue(
         f.db,

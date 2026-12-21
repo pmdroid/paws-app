@@ -1,6 +1,14 @@
 export type { IssueBrief, WorkBrief } from "./brief";
 export { LINEAR_PROVIDER, linearIssueRef, type IssueRef, type SessionIdentity } from "./identity";
 export {
+  connectionChangeResetsAccess,
+  type ConnectionChange,
+  type ConnectionChangedEvent,
+  type IssueClosedEvent,
+  type IssueClosedOutcome,
+  type SourceIssue,
+} from "./source-events";
+export {
   TASK_MODES,
   isReadOnlyTaskMode,
   isResponseTaskMode,

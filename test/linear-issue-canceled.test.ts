@@ -12,7 +12,7 @@ import {
   recordItemPullRequest,
   type Db,
 } from "../src/db";
-import { parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
+import { linearIssueClosedEvent, parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
 import { closeClosedIssueTasks } from "../src/loop";
 import { tempStore } from "./pglite";
 
@@ -44,13 +44,13 @@ async function itemIn(state: WorkItemState) {
 const close = (db: Db, stateType: "completed" | "canceled") =>
   closeClosedIssueTasks(
     db,
-    {
+    linearIssueClosedEvent({
       issueId: `lin-item-${ITEM}`,
       organizationId: null,
       identifier: ITEM,
       stateType,
       closedAtMs: 1,
-    },
+    }),
     { notify: () => {}, now: () => 10 },
   );
 
@@ -107,7 +107,7 @@ test("a Duplicate issue arrives as canceled and closes the PR the same way", asy
   )!;
   const closed = parseLinearIssueClosed(event)!;
   expect(closed.stateType).toBe("canceled");
-  await closeClosedIssueTasks(db, closed, { notify: () => {}, now: () => 10 });
+  await closeClosedIssueTasks(db, linearIssueClosedEvent(closed), { notify: () => {}, now: () => 10 });
   expect(await responses(db)).toEqual([
     "Canceled in Linear. PR #42 was closed; the branch is kept.",
   ]);

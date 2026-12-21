@@ -1,6 +1,6 @@
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { and, asc, desc, eq, isNull, lte, ne, notExists, notInArray, sql } from "drizzle-orm";
-import { delegationIssueIdSql, parentTaskKeySql } from "../core";
+import { and, asc, desc, eq, isNull, lte, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { delegationIssueIdSql, LINEAR_PROVIDER, parentTaskKeySql } from "../core";
 import { type Q } from "./db";
 import { hasTableSteps } from "./linear-session-url";
 
@@ -209,8 +209,20 @@ export function* itemsForLinearIssueSteps(q: Q, issueId: string) {
 }
 
 /** The issue's items created by `createdBy`, oldest first, with each one's Linear organization. */
-export function* issueItemsCreatedBySteps(q: Q, issueId: string, createdBy: number) {
+/**
+ * The work items of one source issue created by `createdBy`, oldest first. A Linear issue also
+ * matches by its Linear id, which every Linear item has.
+ */
+export function* issueItemsCreatedBySteps(
+  q: Q,
+  issue: { provider: string; externalId: string },
+  createdBy: number,
+) {
   const { linearSession, workItem } = q.t;
+  const sameIssue = and(
+    eq(workItem.issueProvider, issue.provider),
+    eq(workItem.issueExternalId, issue.externalId),
+  );
   return yield* q.all(
     q.orm
       .select({
@@ -222,7 +234,14 @@ export function* issueItemsCreatedBySteps(q: Q, issueId: string, createdBy: numb
       })
       .from(workItem)
       .leftJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-      .where(and(eq(workItem.linearIssueId, issueId), lte(workItem.createdAt, createdBy)))
+      .where(
+        and(
+          issue.provider === LINEAR_PROVIDER
+            ? or(sameIssue, eq(workItem.linearIssueId, issue.externalId))
+            : sameIssue,
+          lte(workItem.createdAt, createdBy),
+        ),
+      )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
 }
