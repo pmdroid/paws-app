@@ -11,7 +11,6 @@ import {
   resolveMcpStartRequestSteps,
   workspaceMemberSteps,
   workStartForItemSteps,
-  WorkStartKeyTakenError,
   type Db,
   type McpStartRequestRow,
   type Q,
@@ -22,7 +21,13 @@ import {
   workStartForKeySteps,
 } from "../db";
 import { setWorkDependenciesSteps } from "../intake";
-import { actorRefusalSteps, approveWorkSteps, saveWorkSteps, startWorkSteps } from "../work-start";
+import {
+  actorRefusalSteps,
+  approveWorkSteps,
+  retryRacedWrite,
+  saveWorkSteps,
+  startWorkSteps,
+} from "../work-start";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   WORK_WRITE_LIMITS,
@@ -363,20 +368,6 @@ function* auditAddWorkSteps(
   });
 }
 
-/** Two calls racing for the same item: the loser rolls back and reads what the winner stored. */
-async function retried<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
-  try {
-    return await store.transaction(steps);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const raced =
-      error instanceof WorkStartKeyTakenError ||
-      /duplicate key|unique constraint|changed before work_started/i.test(message);
-    if (!raced) throw error;
-    return await store.transaction(steps);
-  }
-}
-
 /** The MCP write tools over the start command. No tracker, GitHub or runner is called. */
 export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter {
   const { store } = options;
@@ -410,7 +401,7 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
       }
       const origin = options.origin();
       const digest = addWorkDigest(input);
-      const added = await retried(store, function* (q) {
+      const added = await retryRacedWrite(store, function* (q) {
         const at = now();
         const result = yield* addSteps(q, scope, input, digest, at);
         if ("refused" in result)
@@ -457,7 +448,7 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
         }
       }
       try {
-        return await retried(store, (q) =>
+        return await retryRacedWrite(store, (q) =>
           startSteps(q, scope, input, origin, at, advance?.repository ?? null),
         );
       } catch (error) {
