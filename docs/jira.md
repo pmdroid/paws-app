@@ -1,6 +1,6 @@
 # Jira
 
-Paws can take work from Jira Cloud issues. The Jira source ships with Paws and is offered while **Settings → Experimental → Plugin system** is on. Jira Data Center and Server sites are refused.
+Paws can take work from Jira Cloud issues. The Jira source ships with Paws and is offered while **Workspace → Experimental → Plugin system** is on. Jira Data Center and Server sites are refused.
 
 ## Connect
 

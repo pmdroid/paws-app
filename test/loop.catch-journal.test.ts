@@ -130,7 +130,7 @@ test("mergeSettingsFor names a refused value and continues on the workspace defa
   }
 });
 
-test("a Settings › Merging save reaches the next item without a restart", async () => {
+test("a Workspace › Merging save reaches the next item without a restart", async () => {
   const f = await fixture();
   const configPath = f.root;
   const store = f.db;

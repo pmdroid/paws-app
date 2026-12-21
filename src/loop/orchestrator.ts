@@ -10112,7 +10112,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * Classifies the head about to be published and stores its tier. The settings globs are read
-   * on every publication, so a change in Settings › Merging applies to the next head. When the
+   * on every publication, so a change in Workspace › Merging applies to the next head. When the
    * paths cannot be read the head gets no stored tier and the pull request says the risk is
    * unknown; a head without a stored tier is unclassified, never normal.
    */
@@ -10809,7 +10809,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   /**
-   * Settings → Merging for this task: the workspace default, kept with the task together with the
+   * Workspace → Merging for this task: the workspace default, kept with the task together with the
    * issue's Linear project and labels once Linear answers, or the item's own project and labels
    * when Linear is not connected. A failed Linear read tries again next time.
    */
@@ -14382,7 +14382,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.askCloseoutHelp(
         item,
         undefined,
-        `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nChange the reviewer in Settings › Agents, then retry.`,
+        `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nChange the reviewer in Workspace › Agents, then retry.`,
         reviewerFault,
       );
       return;
@@ -14430,7 +14430,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const names = held.map((entry) => entry.key).join(", ");
     return {
       key,
-      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Settings › Agents to retry sooner.`,
+      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Workspace › Agents to retry sooner.`,
     };
   }
 

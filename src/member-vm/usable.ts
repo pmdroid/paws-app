@@ -14,7 +14,7 @@ const PROVIDER_NAMES: Record<MemberVmProviderName, string> = {
   boat: "boat",
 };
 
-const PAGE = "Settings › Runner VMs";
+const PAGE = "Workspace › Runner VMs";
 
 export async function usableVmProvider(
   id: MemberVmProviderName,

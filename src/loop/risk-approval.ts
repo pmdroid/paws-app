@@ -35,7 +35,7 @@ import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
 import { questionSession } from "./item-reads";
 
-/** Why Settings › Merging shows the risk gate as off on a Paws without an https dashboard link. */
+/** Why Workspace › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
 

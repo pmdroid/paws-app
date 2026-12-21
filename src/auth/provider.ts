@@ -10,7 +10,7 @@ export type GitHubFetch = (input: string, init?: RequestInit) => Promise<Respons
 
 /** Shown when GitHub App credentials are missing. Names the setup document. */
 export const MISSING_GITHUB_APP_MESSAGE =
-  "GitHub App credentials are missing. Set GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY_PATH, or connect the App in Settings > Integrations. See docs/github-app.md.";
+  "GitHub App credentials are missing. Set GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY_PATH, or connect the App in Workspace > Integrations. See docs/github-app.md.";
 
 /**
  * GitHub App installation token provider. `token()` mints an installation token,

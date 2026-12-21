@@ -354,7 +354,7 @@ describe("member VM routes", () => {
     f.setOff(["boat"]);
     expect(await f.create(f.member)).toMatchObject({
       status: 409,
-      body: { error: "boat is turned off on Settings › Runner VMs." },
+      body: { error: "boat is turned off on Workspace › Runner VMs." },
     });
     expect(await findMemberVm(f.db, f.member)).toBeNull();
     expect(f.exeDev.calls).toEqual([]);
@@ -377,7 +377,7 @@ describe("member VM routes", () => {
     expect(await f.create(f.member)).toMatchObject({
       status: 409,
       body: {
-        error: "exe.dev rejected its key at 04:12 UTC; replace it on Settings › Runner VMs.",
+        error: "exe.dev rejected its key at 04:12 UTC; replace it on Workspace › Runner VMs.",
       },
     });
     expect(await findMemberVm(f.db, f.member)).toBeNull();
@@ -708,7 +708,7 @@ describe("member VM provider choice", () => {
     f.setOff(["boat"]);
     expect(await f.create(f.member)).toMatchObject({
       status: 409,
-      body: { error: "exe.dev has no saved key; save one on Settings › Runner VMs." },
+      body: { error: "exe.dev has no saved key; save one on Workspace › Runner VMs." },
     });
     expect(await findMemberVm(f.db, f.member)).toBeNull();
   });

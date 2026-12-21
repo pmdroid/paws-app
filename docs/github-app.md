@@ -28,7 +28,7 @@ Set these on the Paws server:
 | `GITHUB_APP_PRIVATE_KEY_PATH` | Path to the private key, mode `0600`.                       |
 | `GITHUB_APP_INSTALLATION_ID`  | Optional. Integrations finds the installation when omitted. |
 
-You can instead save the App in Settings › Integrations, where Paws stores it encrypted. Each variable that is set wins over the saved value, and Settings shows that field as read-only. When `GITHUB_APP_PRIVATE_KEY_PATH` is set, Paws reads the key only from that path. If that file is missing or isn't a valid private key, GitHub access stops and Paws doesn't use the saved key. Paws imports an older `~/.paws/secrets/github-app.json` and `github-webhook` once, on its first start without a saved App.
+You can instead save the App in Workspace › Integrations, where Paws stores it encrypted. Each variable that is set wins over the saved value, and Settings shows that field as read-only. When `GITHUB_APP_PRIVATE_KEY_PATH` is set, Paws reads the key only from that path. If that file is missing or isn't a valid private key, GitHub access stops and Paws doesn't use the saved key. Paws imports an older `~/.paws/secrets/github-app.json` and `github-webhook` once, on its first start without a saved App.
 
 Paws needs no GitHub credential besides the App.
 

@@ -48,7 +48,7 @@ PAWS_S3_ACCESS_KEY_ID=<access key id>
 PAWS_S3_SECRET_ACCESS_KEY=<secret access key>
 ```
 
-You can save the S3 settings in Settings › Storage instead, from an instance on the same database. Before a shared process accepts work, it checks that:
+You can save the S3 settings in Workspace › Storage instead, from an instance on the same database. Before a shared process accepts work, it checks that:
 
 - `PAWS_DATABASE_URL` names a Postgres server. Paws does not open PGlite in shared mode.
 - `PAWS_SECRET_KEY` is set and decrypts the secrets in the database. Paws does not create or read `~/.paws/secrets/.envelope-key` in shared mode. The first shared start saves a key check secret, and every later start must decrypt it.

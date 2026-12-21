@@ -179,7 +179,7 @@ test("doctor reports whether the exe.dev token is present and readable", () => {
   for (const status of ["empty", "unreadable"] as const) {
     const item = exeDev(status);
     expect(item?.ok).toBe(false);
-    expect(item?.fix).toContain("Settings › Runner VMs");
+    expect(item?.fix).toContain("Workspace › Runner VMs");
   }
 });
 
@@ -239,7 +239,7 @@ test("doctor reports the Tailscale auth key like the exe.dev token", () => {
   expect(tailscale("absent", "https://paws.example.com")).toMatchObject({ ok: true, note: true });
   const tailnet = tailscale("absent", "https://agentbox.taile07e4.ts.net:8787");
   expect(tailnet?.ok).toBe(false);
-  expect(tailnet?.fix).toContain("Settings › Runner VMs");
+  expect(tailnet?.fix).toContain("Workspace › Runner VMs");
   for (const status of ["empty", "unreadable"] as const) {
     const item = tailscale(status);
     expect(item?.ok).toBe(false);
@@ -609,7 +609,7 @@ test("a missing installation or push access fails with the App fix", () => {
     (item) => item.name === "github-app-installation",
   );
   expect(installation?.ok).toBe(false);
-  expect(installation?.fix).toContain("Settings > Integrations");
+  expect(installation?.fix).toContain("Workspace > Integrations");
 
   const readOnly = probe(true);
   readOnly.facts = {

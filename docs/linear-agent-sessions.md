@@ -44,7 +44,7 @@ Check the issue page for the reason. It may need a dependency to finish, a runne
 
 ## Move Linear to the Linear plugin
 
-Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts; it is not behind **Settings → Experimental → Plugin system**. The plugin uses the Linear connection the workspace already has, so moving to it needs no new Linear sign-in, no reconnect and no new webhook address: Linear keeps sending to `/webhooks/linear`, and Paws hands each delivery to the path the workspace is on.
+Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts; it is not behind **Workspace → Experimental → Plugin system**. The plugin uses the Linear connection the workspace already has, so moving to it needs no new Linear sign-in, no reconnect and no new webhook address: Linear keeps sending to `/webhooks/linear`, and Paws hands each delivery to the path the workspace is on.
 
 Every workspace follows one default path, and a workspace admin can give their workspace its own. Both are read and changed at `GET` and `PUT /api/settings/linear-path`. A path is one of:
 

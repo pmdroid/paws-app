@@ -56,7 +56,7 @@ export type MergeSettingsOptions = {
 export type OverlapHold = { held: string; holder: string };
 export type OverlapHoldView = OverlapHold & { repository: string; files: string[] };
 
-/** One conflict-prone file under Settings › Merging. */
+/** One conflict-prone file under Workspace › Merging. */
 export type HotFileView = {
   repository: string;
   path: string;

@@ -231,7 +231,7 @@ describe("merge lane turn", () => {
         kind: "carry",
         head: S2,
         base: MAIN,
-        message: `Branch updated onto main ${MAIN.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Settings → Merging.`,
+        message: `Branch updated onto main ${MAIN.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`,
       },
       leaveQueue: false,
     });

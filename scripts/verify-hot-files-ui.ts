@@ -1,5 +1,5 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Merging lists the conflict-prone files and what each holds, without per-file controls,
+// Workspace → Merging lists the conflict-prone files and what each holds, without per-file controls,
 // and an issue the scheduler holds for one shows which item it waits for.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-hot-files-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";

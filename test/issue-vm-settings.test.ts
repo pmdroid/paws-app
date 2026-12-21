@@ -129,7 +129,7 @@ test("the old VM limits route cannot change provider settings", async () => {
     const response = await handleIssueVmSettingsRequest(put(body), options("admin"));
     expect(response?.status).toBe(400);
     expect(await response?.json()).toEqual({
-      error: "Change provider options in Settings › Runner VMs.",
+      error: "Change provider options in Workspace › Runner VMs.",
     });
   }
   const patch = new Request(url, {

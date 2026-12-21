@@ -307,14 +307,14 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     } catch {
       throw new BootstrapError(
         "tailnet",
-        "tailnet: could not read the Tailscale auth key saved on Settings › Runner VMs.",
+        "tailnet: could not read the Tailscale auth key saved on Workspace › Runner VMs.",
       );
     }
     if (key === null) return null;
     if (typeof key !== "string" || !AUTHKEY.test(key))
       throw new BootstrapError(
         "tailnet",
-        "tailnet: the key saved on Settings › Runner VMs is not a Tailscale auth key (tskey-…).",
+        "tailnet: the key saved on Workspace › Runner VMs is not a Tailscale auth key (tskey-…).",
       );
     return key;
   }
@@ -627,9 +627,9 @@ function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
 
 const JOIN_FAILURE = {
   rejected:
-    "tailnet: the Tailscale auth key saved on Settings › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
+    "tailnet: the Tailscale auth key saved on Workspace › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
   unapproved:
-    "tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Settings › Runner VMs, then retry.",
+    "tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Workspace › Runner VMs, then retry.",
 } as const;
 
 function classifyJoinFailure(output: string): keyof typeof JOIN_FAILURE | null {

@@ -383,7 +383,7 @@ export type ServerOptions = {
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
-    /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
+    /** Whether high-risk pull requests wait for an approval in Paws, for Workspace → Merging. */
     riskGate?: { on: boolean; reason?: string };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
     readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];

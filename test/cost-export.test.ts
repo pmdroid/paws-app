@@ -127,7 +127,7 @@ test("admin export writes typed daily Parquet and records redacted failures", as
     const refused = await request("", "PUT", { enabled: true }, null);
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
-      error: "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
+      error: "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
     });
     let daily: JobHandler = () => {};
     let clock = time;

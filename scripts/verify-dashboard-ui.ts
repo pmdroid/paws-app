@@ -244,7 +244,7 @@ async function verifyRepositories() {
   }
   expect(errors).toEqual([]);
   console.log(
-    `PASS: Settings › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
+    `PASS: Workspace › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
   );
 }
 
@@ -1046,7 +1046,7 @@ async function verifyCostsSettings() {
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(toggle).toBeDisabled();
     await expect(form.getByRole("alert")).toHaveText(
-      "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
+      "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
     );
     await page.screenshot({ path: join(out, `costs-settings-local-${width}.png`) });
     await storageLink.click();

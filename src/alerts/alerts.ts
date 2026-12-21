@@ -396,7 +396,7 @@ export function agentQuotaExhausted(
         : `: ${waiting.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
     const hint =
       agents?.reviewer.agent === account.agent && agents.reviewerFallback === undefined
-        ? " To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents."
+        ? " To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents."
         : "";
     return {
       id: `agent_quota_exhausted:${account.agent}:${account.accountId}`,
@@ -988,7 +988,7 @@ export async function readAlerts(
       id: `reviewer_failure:${Bun.hash(JSON.stringify([agent, model, message])).toString(16)}`,
       severity: "warning",
       title: `Reviews are failing with ${agent} ${model}: ${message}`,
-      detail: "Change the reviewer in Settings › Agents, then retry.",
+      detail: "Change the reviewer in Workspace › Agents, then retry.",
       since: since ?? now,
       count,
     })),
