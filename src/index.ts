@@ -2508,7 +2508,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               tracker: linear.hootIssues,
               store,
               secretsDir: paths.secretsDir,
-              enabled: async () => !!workspace && !linearReconnect && !(await linearRevoked()),
+              // With no Linear values, Hoot starts Paws work and needs no Linear connection.
+              enabled: async () =>
+                hootConfig.linear === null ||
+                (!!workspace && !linearReconnect && !(await linearRevoked())),
               member: verifyDelegatingMember,
             }),
           }

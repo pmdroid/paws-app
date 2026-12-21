@@ -1,6 +1,7 @@
 import { and, desc, eq, like, lt } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { readSettingSteps } from "./settings";
+import { getWorkItemSteps, type WorkItemRecord } from "./items";
 
 const authKey = (kind: HootStateKind, id: string) => `integration.hoot.${kind}:${id}`;
 type HootStateKind = "request" | "provider" | "code" | "grant";
@@ -116,10 +117,13 @@ export function* markHootSplitSteps(
 /** The originating Hoot issue and its Paws rows share review-only provenance. */
 export function* hootReviewOnlySteps(
   q: Q,
-  item: { linearIssueId: string | null; sessionKey: string | null },
+  item: { id?: string; linearIssueId: string | null; sessionKey: string | null },
 ): Steps<boolean> {
   const { issueSplit, issueSplitPart, linearSession, parentDelegationIssue, parentDelegation } =
     q.t;
+  // Paws work Hoot started carries the mark on the work item itself.
+  if (item.id !== undefined && (yield* readSettingSteps(q, hootWriteKey(item.id))) !== null)
+    return true;
   const issues = item.linearIssueId === null ? [] : [item.linearIssueId];
   if (item.sessionKey) {
     const session = yield* q.one(
@@ -185,4 +189,48 @@ export async function hootItemState(
     );
     return row?.state ?? null;
   });
+}
+
+/**
+ * Mark Paws work Hoot started, in the transaction that saves it and before it can start. The
+ * mark is the work's permanent review-only provenance, like a Hoot issue's, and it scopes which
+ * work items Hoot may read the status of.
+ */
+export function* markHootWorkSteps(q: Q, itemId: string, now: number): Steps<void> {
+  yield* q.exec(
+    q.orm
+      .insert(q.t.setting)
+      .values({ key: hootWriteKey(itemId), value: "hoot:work", updatedAt: now })
+      .onConflictDoNothing(),
+  );
+}
+
+/**
+ * The work item Hoot started, for Hoot's status read: only work with Hoot's mark, saved in the
+ * one workspace this Hoot setup serves. A workspace named by its Linear organization is the one
+ * that organization's Paws connection belongs to.
+ */
+export function* hootWorkSteps(
+  q: Q,
+  itemId: string,
+  scope: { workspaceId: string } | { organizationId: string },
+): Steps<WorkItemRecord | null> {
+  if ((yield* readSettingSteps(q, hootWriteKey(itemId))) !== "hoot:work") return null;
+  const { workStart, workspace } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        workspaceId: workStart.workspaceId,
+        organizationId: workspace.linearOrganizationId,
+      })
+      .from(workStart)
+      .innerJoin(workspace, eq(workspace.id, workStart.workspaceId))
+      .where(eq(workStart.itemId, itemId)),
+  );
+  const inScope =
+    row !== undefined &&
+    ("workspaceId" in scope
+      ? row.workspaceId === scope.workspaceId
+      : row.organizationId === scope.organizationId);
+  return inScope ? yield* getWorkItemSteps(q, itemId) : null;
 }

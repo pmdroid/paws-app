@@ -28,15 +28,19 @@ function* currentSteps(
   const item = yield* getWorkItemSteps(q, delivery.itemId);
   // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = event.type === "item.failed" || event.type === "item.cancelled";
+  // Delivery matches the event to its work item by id. An issue the event names must still be
+  // the item's issue, and work with no issue names none.
   if (
-    !item?.sessionKey ||
-    item.linearIssueId !== event.data.issue_id ||
-    item.linearIdentifier !== event.data.issue_key ||
+    !item ||
+    (event.data.item_id !== undefined && event.data.item_id !== item.id) ||
+    (item.linearIssueId ?? undefined) !== event.data.issue_id ||
+    (item.linearIdentifier ?? undefined) !== event.data.issue_key ||
     (item.projectId || null) !== event.project_id ||
     (!ended && (item.cancelRequested || item.state === "cancelled"))
   )
     return false;
   const scope = yield* webhookItemScopeSteps(q, {
+    id: item.id,
     sessionKey: item.sessionKey,
     linearIssueId: item.linearIssueId,
     projectId: event.project_id,

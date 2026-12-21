@@ -10800,7 +10800,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const policy = readPolicy();
     let context: LinearMergeContext | null = { projectId: null, labels: [] };
     if (!this.tracker?.issueMergeContext || item.linearIssueId === null) {
-      // Without Linear, the item's own project and labels are what the settings match on.
+      // Without Linear, or for work with no issue, the item's own project and labels are what
+      // the settings match on.
       const stored = await this.store.run((q) => getWorkItemScopeSteps(q, item.id));
       context = { projectId: stored?.project?.id ?? null, labels: stored?.labels ?? [] };
     } else {
