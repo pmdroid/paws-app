@@ -463,7 +463,7 @@ describePglite((connect) => {
     );
   });
 
-  test("an account's slots count open commands and unreleased retro dispatches", async () => {
+  test("an account's slots count open commands", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
@@ -502,7 +502,6 @@ describePglite((connect) => {
         }),
       commandAccount("open"),
       commandAccount("ended"),
-      commandAccount("retro"),
       (q) =>
         q.orm.insert(q.t.runnerCommand).values(
           ["open", "ended"].map((id) => ({
@@ -525,26 +524,11 @@ describePglite((connect) => {
             endedAt: commandId === "ended" ? NOW : null,
           })),
         ),
-      (q) =>
-        q.orm.insert(q.t.retroDispatch).values({
-          commandId: "retro",
-          retroId: "retro",
-          attempt: 1,
-          workspaceId: "acme",
-          runnerId: "R1",
-          runnerFence: 1,
-          command: json(db, {}),
-          envelope: json(db, {}),
-          createdAt: NOW,
-          issuedAt: NOW,
-          expiresAt: NOW + 1000,
-        }),
     );
     const slots = (at: number, except: string | null = null) =>
       db.run((q) => accountSlotsInUseSteps(q, "A", at, except));
-    expect(await slots(NOW)).toBe(2);
-    expect(await slots(NOW, "open")).toBe(1);
-    expect(await slots(NOW, "retro")).toBe(1);
-    expect(await slots(NOW + 1000)).toBe(1);
+    expect(await slots(NOW)).toBe(1);
+    expect(await slots(NOW, "open")).toBe(0);
+    expect(await slots(NOW + 1000)).toBe(0);
   });
 });

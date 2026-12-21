@@ -134,12 +134,9 @@ const occupiedWorkSql = (now: number, excludeRunId = "") =>
   AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)} AND w.run_id<>${excludeRunId})
     OR ${teardownUnresolved})`;
 
-const unreleasedRetro = sql`released_at IS NULL`;
-
 export const runnerSlotOccupancySql = (runnerId: string | SQL, now: number, excludeRunId = "") =>
   num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=${runnerId}
-    AND ${occupiedWorkSql(now, excludeRunId)}) +
-  (SELECT count(*) FROM retro_dispatch WHERE runner_id=${runnerId} AND ${unreleasedRetro})`);
+    AND ${occupiedWorkSql(now, excludeRunId)})`);
 
 export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, excludeRunId = "") {
   const { runner, runnerCapacity: c } = q.t;
@@ -281,7 +278,7 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
   );
   if (!runnerIds.length) return fleet;
-  const { runner: r, runnerCapacity: c, retroDispatch: retro } = q.t;
+  const { runner: r, runnerCapacity: c } = q.t;
   const w = alias(q.t.runnerWork, "w");
   for (const row of yield* q.all(
     q.orm
@@ -304,14 +301,6 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runner.occupied += 1;
     if (row.endedAt === null) runner.leasedRunIds.push(row.runId);
   }
-  for (const row of yield* q.all(
-    q.orm
-      .select({ runnerId: retro.runnerId, count: num(sql`count(*)`) })
-      .from(retro)
-      .where(and(inArray(retro.runnerId, runnerIds), unreleasedRetro))
-      .groupBy(retro.runnerId),
-  ))
-    if (row.runnerId) fleet.get(row.runnerId)!.occupied += row.count;
   for (const row of yield* betweenCommandHoldersSteps(q, runnerIds, now))
     fleet.get(row.runnerId)!.holderRunIds.push(row.runId);
   return fleet;

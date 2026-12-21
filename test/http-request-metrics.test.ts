@@ -6,13 +6,7 @@ import { DASHBOARD_ROUTES } from "./dashboard-routes";
 
 type Recorded = { name: string; labels: MetricLabels; value: number };
 
-const CATCH_ALLS = [
-  "/api/*",
-  "/api/settings/*",
-  "/api/improvements/*",
-  "/api/notebooks/*",
-  "/webhooks/*",
-];
+const CATCH_ALLS = ["/api/*", "/api/settings/*", "/api/notebooks/*", "/webhooks/*"];
 
 let server: ReturnType<typeof startServer> | null = null;
 

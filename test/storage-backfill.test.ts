@@ -1,22 +1,16 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  createRetro,
   getArtifactSteps,
-  getRetro,
   insertQueuedItem,
   listArtifacts,
   markArtifact,
-  recordRetroArtifactSteps,
   saveArtifact,
-  saveRetroSettingsRevision,
   storeArtifactObjectSteps,
   type Db,
-  type RetroArtifactKind,
 } from "../src/db";
 import { createLinearFileTransfer } from "../src/linear";
 import {
@@ -24,7 +18,6 @@ import {
   createLinearArtifactPublisher,
   createLinearArtifactReader,
 } from "../src/loop";
-import { createRetroArtifacts, createSharedRetroArtifactObjects } from "../src/retros";
 import {
   createFakeRunFileObjects,
   withSealedRunFileObjects,
@@ -38,7 +31,6 @@ import {
 import { storageBackfillMain } from "../src/index";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
 
 const ASSET = "https://uploads.linear.app/workspace/pending.png";
 const SIGNED = "https://storage.example/upload?signature=private-secret";
@@ -122,98 +114,15 @@ async function originalHost() {
     { mode: 0o600 },
   );
 
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: 0 }),
-  );
-  const { revision } = await saveRetroSettingsRevision(db, {
-    workspaceId: "ws",
-    prompt: "Review {{digest}}",
-    agentProfile: { agent: "codex" },
-    repositories: ["acme/app"],
-    outputLimits: {},
-    executionLimits: {},
-    schedule: {},
-    createdBy: "admin",
-    now: 1,
-  });
-  const retros = join(home, "retros");
-  mkdirSync(retros, { recursive: true, mode: 0o700 });
-  const retroFile = async (
-    retroId: string,
-    kind: RetroArtifactKind,
-    content: string,
-    where: { local?: string; shared?: boolean },
-  ) => {
-    const recorded = text(content);
-    const fileName = `${retroId}.${kind}.${sha256(recorded)}`;
-    await db.run((q) =>
-      recordRetroArtifactSteps(q, {
-        retroId,
-        kind,
-        sha256: sha256(recorded),
-        sizeBytes: recorded.byteLength,
-        fileName,
-        createdAt: 11,
-      }),
-    );
-    if (where.local !== undefined) writeFileSync(join(retros, fileName), text(where.local));
-    if (where.shared) await createSharedRetroArtifactObjects(bucket).write(fileName, recorded);
-  };
-  for (const [index, retroId] of ["r1", "r2"].entries())
-    await createRetro(db, {
-      id: retroId,
-      workspaceId: "ws",
-      windowStart: index * 10,
-      windowEnd: index * 10 + 10,
-      origin: "manual",
-      settingsRevision: revision,
-      now: 10,
-    });
-  const completed: Record<string, string> = {
-    digest: "r1 digest",
-    manifest: "r1 manifest",
-    prompt: "r1 prompt",
-    report: "r1 report",
-  };
-  for (const [kind, content] of Object.entries(completed))
-    await retroFile("r1", kind as RetroArtifactKind, content, { local: content });
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.retro)
-      .set({
-        state: "published",
-        digestSha256: sha256(text(completed.digest!)),
-        manifestSha256: sha256(text(completed.manifest!)),
-        result: { items: [] },
-        resultSha256: sha256(text(completed.report!)),
-      })
-      .where(eq(q.t.retro.id, "r1")),
-  );
-  await retroFile("r2", "digest", "r2 digest", {});
-  await retroFile("r2", "manifest", "r2 manifest", { local: "r2 manifest, edited" });
-  await retroFile("r2", "prompt", "r2 prompt", { shared: true });
-
-  return { db, home, secretsDir, snapshots, retros, raw, bucket, bytes, completed };
+  return { db, home, secretsDir, snapshots, raw, bucket, bytes };
 }
 
-const expectedReport = (copied: { linear: string[]; retro: string[] }) => ({
+const expectedReport = (copied: { linear: string[] }) => ({
   linearSnapshots: {
     copied: copied.linear,
     alreadyShared: [LOCAL, PENDING, SHARED].filter((one) => !copied.linear.includes(one)),
     missing: [MISSING],
     corrupt: [CORRUPT],
-    unreadable: [],
-    failed: [],
-  },
-  retroArtifacts: {
-    copied: copied.retro,
-    alreadyShared: ["r1/digest", "r1/manifest", "r1/prompt", "r1/report", "r2/prompt"].filter(
-      (one) => !copied.retro.includes(one),
-    ),
-    missing: ["r2/digest"],
-    corrupt: ["r2/manifest"],
     unreadable: [],
     failed: [],
   },
@@ -223,10 +132,7 @@ test("a mixed backfill copies local-only files, keeps shared ones and reports th
   const host = await originalHost();
   const report = await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
   expect(report).toEqual({
-    ...expectedReport({
-      linear: [LOCAL, PENDING],
-      retro: ["r1/digest", "r1/manifest", "r1/prompt", "r1/report"],
-    }),
+    ...expectedReport({ linear: [LOCAL, PENDING] }),
     linearUploads: { imported: 1, unresolved: [UNREADABLE_MANIFEST] },
   });
   expect(storageBackfillComplete(report)).toBe(false);
@@ -235,15 +141,11 @@ test("a mixed backfill copies local-only files, keeps shared ones and reports th
   expect(printed).toContain(`missing ${MISSING}`);
   expect(printed).toContain(`corrupt ${CORRUPT}`);
   expect(printed).toContain(`unresolved ${UNREADABLE_MANIFEST}`);
-  expect(printed).toContain("Retro files: 4 copied, 1 already shared, 1 missing, 1 corrupt");
-  expect(printed).toContain("missing r2/digest");
-  expect(printed).toContain("corrupt r2/manifest");
   for (const secret of [
     "private-secret",
     ASSET,
     "local-only snapshot",
     "altered snapshot!",
-    "r1 digest",
     process.env.PAWS_SECRET_KEY!,
   ])
     expect(printed).not.toContain(secret);
@@ -282,7 +184,7 @@ test("an interrupted backfill resumes without rewriting verified objects or touc
 
   const report = await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
   expect(report).toEqual({
-    ...expectedReport({ linear: [PENDING], retro: [] }),
+    ...expectedReport({ linear: [PENDING] }),
     linearUploads: { imported: 0, unresolved: [UNREADABLE_MANIFEST] },
   });
   expect(host.raw.writes.slice(0, firstWrites.length)).toEqual(firstWrites);
@@ -290,35 +192,32 @@ test("an interrupted backfill resumes without rewriting verified objects or touc
 
   const again = await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
   expect(again).toEqual({
-    ...expectedReport({ linear: [], retro: [] }),
+    ...expectedReport({ linear: [] }),
     linearUploads: { imported: 0, unresolved: [UNREADABLE_MANIFEST] },
   });
   for (const kept of [LOCAL, PENDING, CORRUPT])
     expect(existsSync(join(host.snapshots, `${kept}.bytes`))).toBe(true);
   expect(existsSync(join(host.snapshots, `${MISSING}.bytes`))).toBe(false);
   expect([...host.raw.objects.keys()].some((key) => key.includes(MISSING))).toBe(false);
-  expect([...host.raw.objects.keys()].some((key) => key.includes("r2.digest"))).toBe(false);
 });
 
 test("a damaged shared copy is replaced from the intact original instead of stopping the run", async () => {
   const host = await originalHost();
   await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
-  const digestName = `r1.digest.${sha256(text(host.completed.digest!))}`;
-  const damaged = [`linear-artifacts/${LOCAL}/0`, `retros/${digestName}/0`];
-  for (const key of damaged) {
-    expect(host.raw.objects.has(key)).toBe(true);
-    host.raw.objects.set(key, host.raw.objects.get(key)!.subarray(0, 5));
-  }
+  const damaged = `linear-artifacts/${LOCAL}/0`;
+  expect(host.raw.objects.has(damaged)).toBe(true);
+  host.raw.objects.set(damaged, host.raw.objects.get(damaged)!.subarray(0, 5));
   const report = await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
   expect(report).toEqual({
-    ...expectedReport({ linear: [LOCAL], retro: ["r1/digest"] }),
+    ...expectedReport({ linear: [LOCAL] }),
     linearUploads: { imported: 0, unresolved: [UNREADABLE_MANIFEST] },
   });
-  const reader = createRetroArtifacts({
+  const read = createLinearArtifactReader({
     store: host.db,
-    objects: createSharedRetroArtifactObjects(host.bucket),
+    secretsDir: host.secretsDir,
+    objects: () => host.bucket,
   });
-  expect(await reader.read("r1", "digest")).toMatchObject({ ok: true, bytes: text("r1 digest") });
+  expect((await read(LOCAL))?.bytes).toEqual(host.bytes.local);
 });
 
 test("a database or bucket error on one snapshot is reported for that file and the rest still copy", async () => {
@@ -454,19 +353,6 @@ test("an empty home reads every migrated file and finishes the pending upload wi
   expect(prepares).toBe(0);
   expect(puts).toEqual([{ url: SIGNED, body: snapshot }]);
   expect(existsSync(join(secretsDir, "linear-artifacts"))).toBe(false);
-
-  expect((await getRetro(host.db, "r1"))?.state).toBe("published");
-  const retros = createRetroArtifacts({
-    store: host.db,
-    objects: createSharedRetroArtifactObjects(host.bucket),
-  });
-  for (const [kind, content] of Object.entries(host.completed))
-    expect(await retros.read("r1", kind as RetroArtifactKind)).toMatchObject({
-      ok: true,
-      bytes: text(content),
-    });
-  expect(await retros.read("r2", "prompt")).toMatchObject({ ok: true, bytes: text("r2 prompt") });
-  expect(await retros.read("r2", "digest")).toEqual({ ok: false, reason: "missing_artifact" });
 });
 
 test("paws storage backfill refuses to run without the shared deployment's database and key", async () => {
