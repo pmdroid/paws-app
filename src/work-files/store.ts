@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ulid } from "../core";
 import {
+  deleteWorkItemFilesSteps,
   getWorkItemFileSteps,
   insertWorkItemFileSteps,
   workItemFilesSteps,
@@ -146,6 +147,28 @@ async function removeBytes(store: Db, storage: WorkFileStorage, id: string, item
   await removeEvidenceFile(store, storage, id).catch((error: unknown) =>
     journalCaught(error, "work-files.removeBytes", itemId),
   );
+}
+
+export async function removeWorkItemFiles(
+  store: Db,
+  storage: WorkFileStorage,
+  itemId: string,
+): Promise<number> {
+  const removed = await store.run((q) => deleteWorkItemFilesSteps(q, itemId));
+  for (const id of removed) await removeBytes(store, storage, id, itemId);
+  return removed.length;
+}
+
+export function createFakeWorkItemFileRemoval(store: Db) {
+  const calls: string[] = [];
+  return {
+    calls,
+    async remove(itemId: string): Promise<number> {
+      calls.push(itemId);
+      const removed = await store.run((q) => deleteWorkItemFilesSteps(q, itemId));
+      return removed.length;
+    },
+  };
 }
 
 export async function listWorkItemFiles(

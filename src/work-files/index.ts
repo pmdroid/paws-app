@@ -9,7 +9,14 @@ export {
   workFileType,
 } from "./limits";
 export type { WorkFileRefusal } from "./limits";
-export { addWorkItemFile, checkWorkFileInputs, listWorkItemFiles, readWorkItemFile } from "./store";
+export {
+  addWorkItemFile,
+  checkWorkFileInputs,
+  createFakeWorkItemFileRemoval,
+  listWorkItemFiles,
+  readWorkItemFile,
+  removeWorkItemFiles,
+} from "./store";
 export type {
   AddWorkFileInput,
   AddWorkFileResult,
