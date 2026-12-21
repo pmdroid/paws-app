@@ -22,6 +22,7 @@ import {
   syncWorkspaceMember,
   syncSteps,
   setIssueVmRunnerSteps,
+  standaloneTeamId,
   type Db,
   type Q,
 } from "../src/db";
@@ -38,6 +39,7 @@ import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { RunnerCapacityWait, placementWaitMs } from "../src/core";
 import { saveSchedulingContextSteps } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { handleWorkRequest, saveWork, startWork, WORK_API_PATH } from "../src/work-start";
 import { probeRunnerPlacement } from "./local/runner-placement";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -1812,5 +1814,255 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
     expect(await placed.ids({ pinnedRunnerId: "second" })).toEqual(["second"]);
   } finally {
     await placed.close();
+  }
+});
+
+/**
+ * A workspace with no Linear organization, as a GitHub sign-in makes it: a starter, a colleague
+ * and an admin, each with a runner, and one connected repository. Work is started in Paws from
+ * the New work form or through the start command, so it has no Linear session.
+ */
+async function placeStartedWork(input: {
+  via: "form" | "api";
+  starter?: "member" | "admin";
+  repository?: string | null;
+}) {
+  const store = await tempStore();
+  const { db } = store;
+  const now = Date.now();
+  const workspace = workspaceId();
+  const people = { starter: workspaceId(), colleague: workspaceId(), admin: workspaceId() };
+  const roles = { starter: input.starter ?? "member", colleague: "member", admin: "admin" };
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: workspace, linearOrganizationId: null, name: "Acme", createdAt: now }),
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values(
+        Object.entries(people).map(([name, id], index) => ({
+          id,
+          linearUserId: null,
+          githubId: index + 1,
+          name,
+          email: `${name}@example.invalid`,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values(
+        Object.entries(people).map(([name, userId]) => ({
+          workspaceId: workspace,
+          userId,
+          role: roles[name as keyof typeof roles],
+          source: "invite",
+          active: 1,
+          checkedAt: now,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workspaceUserTeam).values(
+        Object.values(people).map((userId) => ({
+          workspaceId: workspace,
+          userId,
+          teamId: standaloneTeamId(workspace),
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/widgets",
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        defaultBranch: "main",
+        refreshedAt: now,
+      }),
+    (q) =>
+      q.orm.insert(q.t.workspaceRepository).values({
+        workspaceId: workspace,
+        teamId: standaloneTeamId(workspace),
+        repository: "acme/widgets",
+      }),
+  );
+  for (const [id, ownerUserId] of [
+    ["starter-box", people.starter],
+    ["colleague-box", people.colleague],
+    ["admin-box", people.admin],
+  ] as const)
+    await insertRunner(db, {
+      id,
+      workspaceId: workspace,
+      ownerUserId,
+      createdAt: now,
+      lastSeenAt: now,
+    });
+  const brief = {
+    title: "Sort widgets by colour",
+    brief: "Add a colour sort to the widget list.",
+    repository: input.repository === undefined ? "acme/widgets" : input.repository,
+    mode: "code" as const,
+  };
+  let itemId: string;
+  if (input.via === "form") {
+    const response = (await handleWorkRequest(
+      new Request(`http://paws.test${WORK_API_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          clientToken: "form-1",
+          acceptanceCriteria: "",
+          ...brief,
+          repository: brief.repository ?? "",
+        }),
+      }),
+      {
+        store: db,
+        principal: {
+          workspaceId: workspace,
+          userId: people.starter,
+          role: roles.starter,
+          authenticatedAt: now,
+          teamIds: [standaloneTeamId(workspace)],
+        },
+      },
+    ))!;
+    expect(response.status).toBe(201);
+    itemId = ((await response.json()) as { itemId: string }).itemId;
+  } else {
+    const actor = { workspaceId: workspace, userId: people.starter };
+    const saved = await saveWork(db, { actor, idempotencyKey: "api-1", ...brief });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    const started = await startWork(db, { actor, itemId: saved.item.id });
+    if (!started.ok) throw new Error(started.refusal.message);
+    itemId = started.item.id;
+  }
+  const placement = createRunnerPlacement({ store: db, now: () => now });
+  return {
+    db,
+    close: store.close,
+    itemId,
+    people,
+    workspace,
+    placement,
+    async place(request: Partial<PlacementRequest> = {}) {
+      const rejected: PlacementRefusal[] = [];
+      const offered = await placement.candidates({
+        itemId,
+        profile: { agent: "codex", model: "implementation-model" },
+        role: "implementer",
+        purpose: "work",
+        onRejected: (refusal) => rejected.push(refusal),
+        ...request,
+      });
+      return { offered: offered.map((row) => row.id), rejected };
+    },
+  };
+}
+
+test("work started in Paws with no issue is placed on the starter's own runner", async () => {
+  const started = await placeStartedWork({ via: "api" });
+  try {
+    const item = await started.db.run((q) =>
+      q.one(q.orm.select().from(q.t.workItem).where(eq(q.t.workItem.id, started.itemId))),
+    );
+    expect(item).toMatchObject({ sessionKey: null, ownerUserId: started.people.starter });
+    expect((await started.place()).offered).toEqual(["starter-box"]);
+    expect(
+      (
+        await started.place({
+          role: "reviewer",
+          profile: { agent: "codex", model: "review-model" },
+        })
+      ).offered,
+    ).toEqual(["starter-box"]);
+    const need = await started.placement.setupNeed({
+      itemId: started.itemId,
+      profile: { agent: "codex", model: "implementation-model" },
+      role: "implementer",
+      purpose: "work",
+    });
+    expect(need).toBeNull();
+  } finally {
+    await started.close();
+  }
+});
+
+for (const via of ["form", "api"] as const)
+  for (const starter of ["member", "admin"] as const)
+    test(`work an ${starter} starts with no issue from the ${via === "form" ? "New work form" : "start API"} never lands on another member's runner, an admin's included`, async () => {
+      const started = await placeStartedWork({ via, starter });
+      try {
+        const { offered, rejected } = await started.place();
+        expect(offered).toEqual(["starter-box"]);
+        expect(
+          rejected
+            .map(({ runnerId, code }) => [runnerId, code])
+            .sort(([left], [right]) => left!.localeCompare(right!)),
+        ).toEqual([
+          ["admin-box", "not_yours"],
+          ["colleague-box", "not_yours"],
+        ]);
+        // With the starter's runner gone, the work waits rather than moving to someone else's.
+        await setRunner(started.db, "starter-box", { status: "revoked", revokedAt: Date.now() });
+        expect((await started.place()).offered).toEqual([]);
+      } finally {
+        await started.close();
+      }
+    });
+
+test("work started with no issue and no repository is still placed only on the starter's runner", async () => {
+  const started = await placeStartedWork({ via: "api", repository: null });
+  try {
+    expect((await started.place()).offered).toEqual(["starter-box"]);
+  } finally {
+    await started.close();
+  }
+});
+
+test("work started with no issue may use another member's issue VM runner, as Linear work may", async () => {
+  const started = await placeStartedWork({ via: "api" });
+  try {
+    await setIsolation(started.db, "colleague-box", "issue_vm");
+    expect((await started.place()).offered).toEqual(["starter-box", "colleague-box"]);
+  } finally {
+    await started.close();
+  }
+});
+
+test("work started with no issue is not placed once its starter loses access", async () => {
+  const started = await placeStartedWork({ via: "api" });
+  try {
+    await seed(started.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(eq(q.t.workspaceMember.userId, started.people.starter)),
+    );
+    await expect(started.place()).rejects.toMatchObject({
+      missing: { missing: "access_pending", access: "workspace", denied: true },
+    });
+  } finally {
+    await started.close();
+  }
+});
+
+test("work saved in Paws but not started is not placed", async () => {
+  const started = await placeStartedWork({ via: "api" });
+  try {
+    const actor = { workspaceId: started.workspace, userId: started.people.starter };
+    const saved = await saveWork(started.db, {
+      actor,
+      idempotencyKey: "api-unstarted",
+      title: "Later",
+      brief: "Not started yet.",
+      repository: "acme/widgets",
+      mode: "code",
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    await expect(started.place({ itemId: saved.item.id })).rejects.toMatchObject({
+      missing: { missing: "session_missing" },
+    });
+  } finally {
+    await started.close();
   }
 });

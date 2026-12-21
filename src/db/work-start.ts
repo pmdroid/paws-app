@@ -305,3 +305,28 @@ export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<st
     left.toLowerCase().localeCompare(right.toLowerCase()),
   );
 }
+
+/**
+ * The teams of a workspace that map `repository`, by `owner/repo` in any case, sorted. Empty when
+ * no team maps it, as for a repository only the GitHub App's catalog lists.
+ */
+export function* connectedRepositoryTeamIdsSteps(
+  q: Q,
+  workspaceId: string,
+  repository: string,
+): Steps<string[]> {
+  const { workspaceRepository } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ teamId: workspaceRepository.teamId })
+      .from(workspaceRepository)
+      .where(
+        and(
+          eq(workspaceRepository.workspaceId, workspaceId),
+          sql`lower(${workspaceRepository.repository}) = ${repository.toLowerCase()}`,
+        ),
+      )
+      .orderBy(workspaceRepository.teamId),
+  );
+  return rows.map((row) => row.teamId);
+}
