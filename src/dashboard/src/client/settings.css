@@ -133,6 +133,51 @@
   fill: var(--accent);
 }
 
+.settings-overview-row {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) auto;
+  gap: 0 var(--s-5);
+  padding-block: var(--s-2);
+  border-top: 1px solid var(--g3);
+  color: var(--g8);
+  font-size: var(--t-body);
+  line-height: 20px;
+}
+/* The whole row opens the page. */
+.settings-overview-row > a::after,
+.settings-overview-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--s-2));
+}
+.settings-overview-row::before {
+  z-index: -1;
+  border-radius: var(--radius-s);
+}
+.settings-overview-row:hover::before {
+  background: var(--g1);
+}
+.settings-overview-row:focus-within::before {
+  background: var(--accent-bg);
+}
+.settings-overview-row > a {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-overview-row > a:focus-visible {
+  outline: none;
+}
+.settings-overview-row > a:focus-visible::after {
+  border-radius: var(--radius-s);
+  outline: 2px solid var(--accent);
+}
+.settings-overview-state {
+  color: var(--g8);
+  font-size: var(--t-meta);
+}
+
 .ds-controls:has(.settings-table) {
   max-width: none;
 }
@@ -184,6 +229,16 @@
   }
 }
 @container settings (width < 704px) {
+  .settings-overview-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .settings-overview-row > p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    color: var(--g7);
+    font-size: var(--t-meta);
+    line-height: 18px;
+  }
   .settings-head {
     flex-wrap: wrap;
   }

@@ -3,15 +3,17 @@ import { latestDoctorChecks } from "./doctor-checks";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import {
-  isWorkspacePage,
   onSettingsRoleChange,
   openableSettingsPages,
   settingsAreEditable,
   settingsPageRoute,
   type SettingsPage,
+  type WorkspacePage,
 } from "./settings-pages";
+import { settingsStatus } from "./settings-markup";
 import { typing } from "./shortcuts";
 import { renderMarkup } from "./theme";
+import { settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace";
 
 type Flags = Record<string, boolean | undefined>;
@@ -20,7 +22,17 @@ type Summaries = {
   doctor: { missing: number; checks: number } | null;
 };
 
-const LEADING: readonly string[] = ["integrations", "agents", "members", "audit", "experimental"];
+type Destination = Exclude<WorkspacePage, "overview">;
+
+const GROUPS: readonly (readonly [string, readonly Destination[]])[] = [
+  ["Services and access", ["integrations", "webhooks", "members", "audit"]],
+  [
+    "Agents and work",
+    ["agents", "brief", "repositories", "closeout", "merging", "limits", "item-limits"],
+  ],
+  ["Virtual machines", ["issue-vms", "runner-vms"]],
+  ["System", ["storage", "telemetry", "alerts", "performance", "experimental", "debug"]],
+];
 
 const SWITCH_NAMES: Record<string, string> = {
   prLabelTool: "Pull request label tool",
@@ -32,55 +44,37 @@ const SWITCH_NAMES: Record<string, string> = {
 const empty = (): Summaries => ({ flags: null, doctor: null });
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function overviewState(id: SettingsPage, summaries: Summaries): string | null {
+function pageState(id: SettingsPage, summaries: Summaries): string {
   if (id === "experimental" && summaries.flags) {
-    const on = Object.keys(SWITCH_NAMES).filter((key) => summaries.flags![key] === true);
-    if (on.length === 0) return "All off";
-    return `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
+    const switches = Object.keys(SWITCH_NAMES);
+    const on = switches.filter((key) => summaries.flags![key] === true).length;
+    return `<span>${on === 0 ? "All off" : `${on} of ${switches.length} on`}</span>`;
   }
   if (id === "integrations" && summaries.doctor)
     return summaries.doctor.missing === 0
-      ? `All ${plural(summaries.doctor.checks, "prerequisite")} pass`
-      : `${plural(summaries.doctor.missing, "prerequisite")} missing`;
-  return null;
+      ? settingsStatus("ok", `All ${plural(summaries.doctor.checks, "prerequisite")} pass`)
+      : settingsStatus("bad", `${plural(summaries.doctor.missing, "prerequisite")} missing`);
+  return "";
 }
 
 type Page = ReturnType<typeof openableSettingsPages>[number];
 
-function row(page: Page, summaries: Summaries): string {
-  const state = overviewState(page.id, summaries);
-  const detail = state ?? (page.sections as readonly string[]).slice(0, 3).join(", ");
-  return `<div class="ds-setting settings-overview-row" data-overview-page="${page.id}"><div><a href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${esc(page.name)}</a><p class="ds-hint">${esc(page.description)}</p></div><p class="settings-overview-state"${state ? ' role="status"' : ""}>${esc(detail)}</p></div>`;
-}
+/** The rest of a description belongs to the page itself. */
+const firstSentence = (text: string) => text.split(/(?<=\.) (?=[A-Z])/, 1)[0]!;
 
-function section(id: string, title: string, hint: string, rows: string[]): string {
-  if (rows.length === 0) return "";
-  return `<section aria-labelledby="overview-${id}"><h2 class="ds-settings-section" id="overview-${id}">${title}</h2><p class="ds-hint settings-overview-hint">${hint}</p>${rows.join("")}</section>`;
+function row(page: Page, summaries: Summaries): string {
+  const state = pageState(page.id, summaries);
+  return `<li class="settings-overview-row" data-overview-page="${page.id}"><a href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${esc(page.name)}</a><p>${esc(firstSentence(page.description))}</p>${state && `<div class="settings-overview-state">${state}</div>`}</li>`;
 }
 
 /** Workspace destinations an admin may open. A member gets nothing: the page is admin-only. */
 export function renderOverview(summaries: Summaries): string {
   if (!settingsAreEditable()) return "";
-  const workspace = openableSettingsPages().filter(
-    (page) => page.id !== "overview" && isWorkspacePage(page.id),
-  );
-  const leading = LEADING.flatMap((id) => workspace.filter((page) => page.id === id));
-  const rest = workspace.filter((page) => !LEADING.includes(page.id));
-  const rows = (list: Page[]) => list.map((page) => row(page, summaries));
-  return (
-    section(
-      "workspace",
-      "Services and access",
-      "Connected services, agents and who may change them.",
-      rows(leading),
-    ) +
-    section(
-      "more",
-      "More workspace settings",
-      "How work runs, merges and is stored, for everyone.",
-      rows(rest),
-    )
-  );
+  const pages = new Map(openableSettingsPages().map((page) => [page.id, page]));
+  return `<div data-design-primitive>${GROUPS.map(([title, ids]) => {
+    const rows = ids.flatMap((id) => pages.get(id) ?? []).map((page) => row(page, summaries));
+    return `<section data-overview-group="${esc(title)}">${settingsSection(title)}<ul role="list">${rows.join("")}</ul></section>`;
+  }).join("")}</div>`;
 }
 
 async function read<T>(engine: string, path: string): Promise<T> {
