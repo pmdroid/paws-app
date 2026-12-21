@@ -122,3 +122,71 @@ test("with no external issue the page keeps Paws navigation and leaves out track
   expect(linked).toContain("Restart it from its Linear session.");
   expect(linked.split('href="https://linear.app/acme/issue/ENG-102"').length).toBe(2);
 });
+
+function transcriptOf(html: string): string {
+  const start = html.indexOf('<section class="issue-line-section issue-transcript"');
+  return start < 0 ? "" : html.slice(start, html.indexOf("</section>", start) + 10);
+}
+
+test("Detailed shows the bounded agent transcript and Simple leaves it out", () => {
+  expect(transcriptOf(page("ENG-102", "simple"))).toBe("");
+  const detailed = transcriptOf(page("ENG-102", "detailed"));
+  expect(detailed).toContain("Agent transcript");
+  expect(detailed).toContain('href="/dashboard/runs/r-102/transcript"');
+  expect(detailed).toContain("edit packages/audit/format/csv.ts");
+  expect(detailed.match(/Open full transcript/g)?.length).toBe(1);
+  expect(page("ENG-102", "detailed").match(/Open full transcript/g)?.length).toBe(1);
+});
+
+test("the transcript is read-only on a live run, ended on a terminal one, and warns when disconnected", () => {
+  expect(transcriptOf(page("ENG-102", "detailed"))).toContain('data-steering="unavailable"');
+  expect(
+    transcriptOf(page("ENG-102", "detailed", (item) => void (item.state = "completed"))),
+  ).toContain('data-steering="ended"');
+  const unlinked = transcriptOf(
+    page("ENG-102", "detailed", (item, data) => {
+      item.links = [];
+      item.session = undefined;
+      for (const run of data.issue!.runs) run.links = [];
+    }),
+  );
+  expect(unlinked).not.toContain("Linear session");
+  const disconnected = transcriptOf(
+    page(
+      "ENG-102",
+      "detailed",
+      (item) =>
+        void (item.currentPhase = {
+          code: "unknown",
+          kind: "unknown",
+          text: "No report",
+        } as StatusItem["currentPhase"]),
+    ),
+  );
+  expect(disconnected).toContain("data-transcript-disconnected");
+  const empty = transcriptOf(
+    page("ENG-102", "detailed", (_item, data) => {
+      for (const run of data.issue!.runs) run.activity = [];
+    }),
+  );
+  expect(empty).toContain("No agent updates yet.");
+});
+
+test("an opened output stays open across a refresh of the same snapshot", () => {
+  const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
+  const tool = data.issue!.runs[0]!.activity.findIndex((line) => line.kind === "tool");
+  data.issue!.runs[0]!.activity[tool]!.text = "bun test\n1 fail";
+  const key = `transcript:r-102:${tool}`;
+  const html = (open: boolean) =>
+    render({
+      phase: "ready",
+      error: null,
+      engineUrl: null,
+      ...data,
+      issueViewMode: "detailed",
+      closeout: { attempt: {}, open: open ? { [`section\n${key}`]: true } : {}, wrap: {} },
+    }).content as string;
+  expect(html(false)).not.toContain("1 fail");
+  expect(html(true)).toContain("1 fail");
+  expect(html(true)).toContain(`data-item="${key}"`);
+});

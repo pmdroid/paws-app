@@ -95,6 +95,7 @@ import { phaseCellHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper } from "./journey";
 import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
+import { steeringFor, transcriptPreview } from "./issue-transcript";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -499,16 +500,24 @@ function issuePage(
           .join("")}</section>`
       : "";
     const direct =
-      detailed && (evidence.length || transcriptHref)
+      detailed && evidence.length
         ? `<div class="row wrap issue-mode-links">${evidence
             .map(
               (entry) =>
                 `<a href="${esc(evidencePageHref(entry.id))}">${esc(entry.displayName)}</a>`,
             )
-            .join(
-              "",
-            )}${transcriptHref ? `<a href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>` : ""}</div>`
+            .join("")}</div>`
         : "";
+    const transcript = detailed
+      ? transcriptPreview({
+          run,
+          steering: steeringFor(item.state, run?.state, Boolean(linear)),
+          disconnected: layoutStatus.kind === "unavailable",
+          transcriptHref,
+          open: (key) => sectionOpen(closeout, key, false),
+          plain: plainTask,
+        })
+      : "";
     const restart = linear ? "Restart it from its Linear session." : "Start it again to continue.";
     const line = (lead: string, text: string) =>
       `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
@@ -561,7 +570,7 @@ function issuePage(
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
         ${detailed ? checks + agentChecksSection(snapshot) + ciRunsSection(snapshot.ciRuns) + riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}`,
+        ${recent}${transcript}${direct}`,
       rail: issueProperties(snapshot, item, run, linear, null, detailed ? "" : checks),
     })}`;
   }
