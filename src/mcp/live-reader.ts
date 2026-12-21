@@ -47,8 +47,8 @@ function pullUrl(binding: RepositoryBinding, number: number): string | null {
 }
 
 /** The dashboard's public id of a work item: its tracker key, else its own id. */
-function publicId(record: { id: string; linearIdentifier: string }): string {
-  return record.linearIdentifier.trim() || record.id;
+function publicId(record: { id: string; linearIdentifier: string | null }): string {
+  return record.linearIdentifier?.trim() || record.id;
 }
 
 /**

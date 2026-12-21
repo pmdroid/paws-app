@@ -39,3 +39,4 @@ export * from "./connection-reads";
 export * from "./untrusted-feedback";
 export * from "./mcp";
 export * from "./work-start";
+export * from "./work-mcp-origin";
