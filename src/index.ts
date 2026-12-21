@@ -2211,8 +2211,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  // The source plugins Paws ships are offered while the experimental plugin system is on.
+  const issueSourcePlugins =
+    options?.issueSources ??
+    (experimentalSettings(paths.home).pluginSystem
+      ? (await import("./plugins")).builtinIssueSources()
+      : []);
   const issueIntake =
-    (options?.issueProviders?.length ?? 0) > 0 || (options?.issueSources?.length ?? 0) > 0
+    (options?.issueProviders?.length ?? 0) > 0 || issueSourcePlugins.length > 0
       ? createIssueIntake({
           db: store,
           providers: options?.issueProviders ?? [],
@@ -2228,10 +2234,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       : null;
   const issueSources =
-    issueIntake && (options?.issueSources?.length ?? 0) > 0
+    issueIntake && issueSourcePlugins.length > 0
       ? createIssueSources({
           db: store,
-          sources: options?.issueSources ?? [],
+          sources: issueSourcePlugins,
           intake: issueIntake,
           secrets: {
             seal: (name, value) => sealSecret(paths.secretsDir, name, value),

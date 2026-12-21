@@ -1,7 +1,14 @@
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
-import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
+import {
+  PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
+  type IssueSource,
+  type JsonValue,
+  type PluginDefinition,
+} from "./api";
+import { createJiraIssueSource } from "./builtins/jira";
 
 export {
   PLUGIN_API_VERSION,
@@ -111,6 +118,19 @@ export {
   hetznerVmProfileSettings,
   hetznerVmPlacementSettings,
 } from "./builtins/hetzner";
+
+export {
+  createJiraIssueSource,
+  jiraIssueSourceDefinition,
+  JIRA_DELIVERY_HEADER,
+  JIRA_SIGNATURE_HEADER,
+  type JiraIssueSourceOptions,
+} from "./builtins/jira";
+
+/** The source plugins Paws ships. A workspace connects them from Workspace › Integrations. */
+export function builtinIssueSources(): IssueSource[] {
+  return [createJiraIssueSource()];
+}
 
 export {
   createFakeIssueProvider,
