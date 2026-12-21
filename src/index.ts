@@ -185,6 +185,7 @@ import {
   missingSnapshotTargetsSteps,
   webhookIntakeItemSteps,
   keepTaskLinearReadSteps,
+  applyLinearIssueLabelsSteps,
   applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
@@ -301,6 +302,7 @@ import {
   readStoredToken,
   parseLinearAdministration,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUndelegation,
   parsePolledUndelegation,
@@ -1350,6 +1352,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (projectChange)
         await store.run((q) =>
           applyLinearIssueProjectSteps(q, projectChange.issueId, projectChange.project),
+        );
+      const labelsChange = parseLinearIssueLabelsChange(event);
+      if (labelsChange)
+        await store.run((q) =>
+          applyLinearIssueLabelsSteps(q, labelsChange.issueId, labelsChange.labels),
         );
       const polledUndelegation = parsePolledUndelegation(
         event,

@@ -124,8 +124,8 @@ export function* webhookProjectOptionsSteps(q: Q, workspaceId: string) {
   const named = yield* q.all(
     q.orm
       .selectDistinct({
-        id: workItem.linearProjectId,
-        name: workItem.linearProjectName,
+        id: workItem.projectId,
+        name: workItem.projectName,
       })
       .from(workItem)
       .innerJoin(linearSession, eq(workItem.sessionKey, linearSession.sessionId))
@@ -191,7 +191,7 @@ const pull = (source: { url: string; pullNumber: number }) =>
  */
 export function* webhookItemScopeSteps(
   q: Q,
-  item: { sessionKey: string; linearIssueId: string; linearProjectId: string | null },
+  item: { sessionKey: string; linearIssueId: string; projectId: string | null },
 ): Steps<{ workspaceId: string; mapped: boolean } | null> {
   const { linearSession, workspace, linearProjectTeam } = q.t;
   const owner = yield* q.one(
@@ -207,7 +207,7 @@ export function* webhookItemScopeSteps(
       ),
   );
   if (!owner) return null;
-  if (!item.linearProjectId || owner.teamId === null)
+  if (!item.projectId || owner.teamId === null)
     return { workspaceId: owner.workspaceId, mapped: false };
   const mapping = yield* q.one(
     q.orm
@@ -216,7 +216,7 @@ export function* webhookItemScopeSteps(
       .where(
         and(
           eq(linearProjectTeam.workspaceId, owner.workspaceId),
-          eq(linearProjectTeam.projectId, item.linearProjectId),
+          eq(linearProjectTeam.projectId, item.projectId),
           eq(linearProjectTeam.teamId, owner.teamId),
         ),
       )
@@ -275,14 +275,14 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     (!ended && (item.cancelRequested || item.state === "cancelled")) ||
     !identifier.test(issueKey) ||
     !uuid.test(issueId) ||
-    (!!item.linearProjectId && !uuid.test(item.linearProjectId))
+    (!!item.projectId && !uuid.test(item.projectId))
   )
     return;
-  const projectId = item.linearProjectId || null;
+  const projectId = item.projectId || null;
   const scope = yield* webhookItemScopeSteps(q, {
     sessionKey: item.sessionKey,
     linearIssueId: issueId,
-    linearProjectId: projectId,
+    projectId,
   });
   if (!scope) return;
   const { workspaceId } = scope;

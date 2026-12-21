@@ -205,6 +205,7 @@ export {
   parseLinearUndelegation,
   parsePolledUndelegation,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUserChange,
   parseLinearSessionInstallation,

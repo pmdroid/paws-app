@@ -22,7 +22,7 @@ import {
 } from "./store";
 import type { EarlierAttempt, StoredDelegation, StoredWorkItem } from "./store";
 import { ulid } from "../core";
-import { snapshotProject } from "./project";
+import { snapshotLabels, snapshotProject } from "./project";
 import { delegatedSubIssues } from "./scope";
 
 export type IntakeResult =
@@ -225,6 +225,12 @@ export async function intakeDelegatedIssue(
             issue.linearIssueId,
             snapshotProject(issue) ?? null,
           ]),
+        ),
+        labels: new Map(
+          (delegatedAlone ? [snapshot] : snapshot.subIssues).flatMap((issue) => {
+            const labels = snapshotLabels(issue);
+            return labels === undefined ? [] : [[issue.linearIssueId, labels] as const];
+          }),
         ),
         edges,
         now,

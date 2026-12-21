@@ -487,7 +487,8 @@ import {
   getConfirmedRemoteMergeSteps,
   getLinearSessionContextSteps,
   getLinearTaskDelegationSteps,
-  getWorkItemLinearProjectIdSteps,
+  getWorkItemProjectIdSteps,
+  getWorkItemScopeSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
   latestHumanTurnSteps,
@@ -10468,7 +10469,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           await this.store.run(function* (q) {
             return {
               id: item.id,
-              project: yield* getWorkItemLinearProjectIdSteps(q, item.id),
+              project: yield* getWorkItemProjectIdSteps(q, item.id),
               owner: yield* itemOwnerUserIdSteps(q, item.id),
             };
           }),
@@ -10676,8 +10677,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * Settings → Merging for this task: the workspace default, kept with the task together with the
-   * issue's Linear project and labels once Linear answers. A failed Linear read tries again next
-   * time.
+   * issue's Linear project and labels once Linear answers, or the item's own project and labels
+   * when Linear is not connected. A failed Linear read tries again next time.
    */
   private async mergeSettingsFor(
     item: WorkItemRecord,
@@ -10688,7 +10689,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (kept) return kept;
     const policy = readPolicy();
     let context: LinearMergeContext | null = { projectId: null, labels: [] };
-    if (this.tracker?.issueMergeContext && item.linearIssueId !== null) {
+    if (!this.tracker?.issueMergeContext || item.linearIssueId === null) {
+      // Without Linear, or for work with no issue, the item's own project and labels are what
+      // the settings match on.
+      const stored = await this.store.run((q) => getWorkItemScopeSteps(q, item.id));
+      context = { projectId: stored?.project?.id ?? null, labels: stored?.labels ?? [] };
+    } else {
       try {
         context = await this.tracker.issueMergeContext(
           item.linearIssueId,

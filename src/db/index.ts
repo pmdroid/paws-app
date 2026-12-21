@@ -72,7 +72,7 @@ export * from "./runner-lease";
 export * from "./seed";
 export * from "./runs";
 export * from "./reads";
-export * from "./linear-project";
+export * from "./work-item-scope";
 export * from "./runner-session-moves";
 export * from "./runners";
 export * from "./closeout-progress";

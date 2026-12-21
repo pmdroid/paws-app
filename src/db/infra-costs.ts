@@ -102,8 +102,8 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
   const item = {
     itemId: workItem.id,
     ownerUserId: workItem.ownerUserId,
-    linearProjectId: workItem.linearProjectId,
-    linearProjectName: workItem.linearProjectName,
+    linearProjectId: workItem.projectId,
+    linearProjectName: workItem.projectName,
     repository: sql<
       string | null
     >`${workItemRepository.owner} || '/' || ${workItemRepository.repo}`,
