@@ -66,6 +66,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
   api("POST", "/api/settings/linear-client", "canonical", "src/settings"),
+  api("GET PUT", "/api/settings/linear-path", "canonical", "src/linear", {
+    sample: "/api/settings/linear-path",
+  }),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),

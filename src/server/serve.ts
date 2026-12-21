@@ -58,7 +58,10 @@ import { createFollowUpRoute } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
+  LINEAR_PATH_SETTINGS_PATH,
+  manageLinearPluginPath,
   webhookChecksNeeded,
+  type LinearPathRouter,
   type LinearUsage,
   type LinearWebhookDeps,
 } from "../linear";
@@ -294,6 +297,8 @@ export type ServerOptions = {
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
+  /** Sends each Linear delivery down the old path or the Linear plugin's, per workspace. */
+  linearPath?: Pick<LinearPathRouter, "route" | "pluginReady">;
   /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   /** Source plugins a workspace connects from Workspace › Integrations. */
@@ -496,6 +501,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
+          ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
@@ -573,6 +579,7 @@ type Secrets = {
   executionControls?: ServerOptions["executionControls"];
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
+  linearPath?: ServerOptions["linearPath"];
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionTimeline?: ServerOptions["sessionTimeline"];
   sessionMessages?: ServerOptions["sessionMessages"];
@@ -745,6 +752,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { status: 403 },
         );
       }
+      if (path === LINEAR_PATH_SETTINGS_PATH)
+        return manageLinearPluginPath(request, {
+          store,
+          workspaceId: access.principal.workspaceId,
+          userId: access.principal.userId,
+          pluginReady: secrets.linearPath?.pluginReady ?? false,
+        });
       if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);
         return manageWebhookSetup(request, {
@@ -1541,11 +1555,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
       try {
-        return await handleLinearWebhook(
-          request,
-          secrets.linearWebhookSecret,
-          secrets.linearWebhook,
-        );
+        const builtin = (delivery: Request) =>
+          handleLinearWebhook(delivery, secrets.linearWebhookSecret, secrets.linearWebhook);
+        return await (secrets.linearPath
+          ? secrets.linearPath.route(request, builtin)
+          : builtin(request));
       } catch (error) {
         journalCaught(error, "serve.route.linearWebhook", null);
         return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });

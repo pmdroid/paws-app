@@ -35,3 +35,13 @@ Use Stop in Paws or stop the agent session in Linear. Stop in Paws also works on
 ## When work is waiting
 
 Check the issue page for the reason. It may need a dependency to finish, a runner with repository access, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
+
+## Move Linear to the Linear plugin
+
+Paws is moving Linear from built-in code to the Linear plugin. Until a workspace switches, the built-in code takes every Linear delivery. A workspace admin can read and change which path takes the workspace's deliveries at `GET` and `PUT /api/settings/linear-path`, with a mode of:
+
+- `builtin`: the built-in code takes every delivery. This is the default.
+- `watch`: the built-in code still takes every delivery, and Paws records what the plugin would have done with each one beside what the built-in code did. `GET` shows how many matched over the last seven days and the newest differences.
+- `plugin`: the Linear plugin takes new deliveries. Paws refuses this mode until the Linear plugin is registered and can start work in this Paws process. Switching copies the workspace's Linear state into the plugin's storage again first.
+
+A delivery Linear sends again goes to the path that took it the first time, and every delivery of a Linear agent session goes to the path that took the session's start, so a session that started before a switch finishes where it started.

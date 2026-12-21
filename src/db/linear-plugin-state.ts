@@ -70,12 +70,20 @@ export const LINEAR_TABLES: Readonly<Record<string, LinearStateEntry>> = {
     decision: "rebuilt",
     where: "Conversation history read from Linear.",
   },
+  linear_delivery_route: {
+    decision: "rebuilt",
+    where: "Which path took each delivery while both paths run; goes with the old path.",
+  },
   linear_installation_permission: {
     decision: "rebuilt",
     where: "Permissions the plugin checks again with its own token.",
   },
   linear_issue_context: { decision: "rebuilt", where: "Cache of an issue's text and links." },
   linear_item_request: { decision: "rebuilt", where: "Per-item request count for metrics." },
+  linear_plugin_path: {
+    decision: "rebuilt",
+    where: "The switch between the two paths; goes with the old path.",
+  },
   linear_project_team: { decision: "rebuilt", where: "Cache of the teams of a Linear project." },
   linear_request_budget: {
     decision: "plugin",
@@ -104,6 +112,10 @@ export const LINEAR_TABLES: Readonly<Record<string, LinearStateEntry>> = {
     decision: "rebuilt",
     where: "Prompts waiting for a turn; dedupe moves with the inbox keys.",
   },
+  linear_watch_record: {
+    decision: "rebuilt",
+    where: "What watch mode compared while both paths run; goes with the old path.",
+  },
   work_item_linear_read: { decision: "rebuilt", where: "Cache of what an item read from Linear." },
 };
 
@@ -114,42 +126,16 @@ export const LINEAR_COLUMNS: Readonly<Record<string, LinearStateEntry>> = {
   "fix_record.linear_identifier": { decision: "rename", where: "Fix history: issue_key." },
   "infra_cost.linear_project_id": { decision: "rename", where: "Cost history: project_id." },
   "infra_cost.linear_project_name": { decision: "rename", where: "Cost history: project_name." },
-  "item_dependency_snapshot.linear_states": {
-    decision: "rename",
-    where: "Dependency snapshot: issue_states.",
-  },
-  "item_dependency_snapshot.linear_identifiers": {
-    decision: "rename",
-    where: "Dependency snapshot: issue_keys.",
-  },
-  "item_filed_issue.linear_issue_id": {
-    decision: "rename",
-    where: "Filed follow-up issues: the issue's source id.",
-  },
   "link_ask.pending_linear_choice": { decision: "rename", where: "Ask state: pending_choice." },
-  "review_finding_issue.linear_issue_id": {
-    decision: "rename",
-    where: "Filed finding issues: the issue's source id.",
-  },
   "slack_thread_note.linear_team_ids": {
     decision: "rename",
     where: "Slack notes: the source's team ids.",
-  },
-  "task_block.blocker_linear_issue_id": {
-    decision: "rename",
-    where: "Blocks: the blocker's source id.",
-  },
-  "task_block.blocked_linear_issue_id": {
-    decision: "rename",
-    where: "Blocks: the blocked issue's source id.",
   },
   "work_item.linear_issue_id": {
     decision: "neutral",
     where: "work_item.issue_external_id (0163).",
   },
   "work_item.linear_identifier": { decision: "neutral", where: "work_item.issue_key (0163)." },
-  "work_item.linear_project_id": { decision: "rename", where: "Item project: project_id." },
-  "work_item.linear_project_name": { decision: "rename", where: "Item project: project_name." },
   "workspace.linear_organization_id": {
     decision: "plugin",
     where: "issue_source_install.account_id of the workspace's linear install.",

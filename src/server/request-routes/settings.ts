@@ -26,6 +26,7 @@ export const routes: readonly string[] = `
 /api/settings/item-limits
 /api/settings/linear-client
 /api/settings/linear-client/webhook-secret
+/api/settings/linear-path
 /api/settings/linear-session
 /api/settings/merging
 /api/settings/model-prices

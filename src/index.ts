@@ -214,6 +214,9 @@ import {
   submitCommandSteps,
   workItemForSessionSteps,
   workspaceForOrganizationSteps,
+  claimLinearDeliverySteps,
+  linearPluginPathSteps,
+  recordLinearWatchSteps,
   workspaceLinearMemberSteps,
   latestCloseoutProgressMarkerSteps,
   listWorkspaceMembersSteps,
@@ -334,6 +337,8 @@ import {
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
   type LinearRunning,
+  createLinearPathRouter,
+  LINEAR_ISSUE_PROVIDER,
 } from "./linear";
 import {
   acceptGitHubDelivery,
@@ -2339,9 +2344,42 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           publicUrl: runtime.publicUrl,
         })
       : null;
+  const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
+  // The Linear plugin path is ready only when its provider is registered with issue intake and
+  // something starts its work; until then every workspace stays on the old path.
+  const linearPluginReady =
+    issueIntake !== null &&
+    options?.issueStart !== undefined &&
+    (options?.issueProviders ?? []).some((entry) => entry.instance === LINEAR_ISSUE_PROVIDER);
+  const linearPath = linearWebhookDeps
+    ? createLinearPathRouter({
+        webhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
+        ...(linearPluginReady && issueIntake
+          ? {
+              plugin: (request: Request) =>
+                issueIntake.handleWebhook(LINEAR_ISSUE_PROVIDER, request),
+            }
+          : {}),
+        store: {
+          modeFor: (organizationId) =>
+            store.run(function* (q) {
+              const found =
+                organizationId === null
+                  ? null
+                  : yield* workspaceForOrganizationSteps(q, organizationId);
+              if (!found) return { workspaceId: null, mode: "builtin" as const };
+              const setting = yield* linearPluginPathSteps(q, found.id);
+              return { workspaceId: found.id, mode: setting.mode };
+            }),
+          claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
+          record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
+        },
+      })
+    : undefined;
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
+      ...(linearPath ? { linearPath } : {}),
       ...(issueIntake ? { issueIntake } : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
@@ -2563,7 +2601,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
         },
       },
-      linearWebhook: linear?.webhook ?? (webhooks ? { store: inbox } : undefined),
+      linearWebhook: linearWebhookDeps,
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
       store,

@@ -304,3 +304,15 @@ export {
   type LinearSourceOptions,
   type LinearSourceSettings,
 } from "./source";
+export { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
+export type { LinearPathAct, LinearPathComparison } from "./plugin-watch";
+export { LINEAR_PARITY, openParityLines } from "./parity";
+export type { LinearParityHome, LinearParityLine } from "./parity";
+export { createLinearPathRouter } from "./plugin-path";
+export type {
+  LinearPathMode,
+  LinearPathRouter,
+  LinearPathRouterOptions,
+  LinearPathRouterStore,
+} from "./plugin-path";
+export { LINEAR_PATH_SETTINGS_PATH, manageLinearPluginPath } from "./plugin-path-settings";
