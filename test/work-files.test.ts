@@ -560,6 +560,21 @@ describe("upload limits", () => {
     expect((await handleWorkFilesRequest(upload(itemId, note(1)), options))!.status).toBe(201);
   });
 
+  test("files sent together keep the order they were attached in", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const files = Array.from({ length: 6 }, (_, index) => note(index)[0]!);
+    const response = await handleWorkFilesRequest(upload(itemId, files), {
+      store: db,
+      storage,
+      principal: ADA,
+      now: () => 5_000,
+    });
+    expect(response!.status).toBe(201);
+    const stored = await listWorkItemFiles(db, itemId, "input");
+    expect(stored.map((file) => file.filename)).toEqual(files.map((file) => file.name));
+  });
+
   test("a request refused for access answers as before and counts nothing", async () => {
     const { db, storage } = await setup();
     const itemId = await start(db, storage);
