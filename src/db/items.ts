@@ -2085,17 +2085,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
-export function* workItemSessionKeysSteps(q: Q, ids: readonly string[]) {
-  if (ids.length === 0) return [];
-  const { workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, sessionKey: workItem.sessionKey })
-      .from(workItem)
-      .where(inArray(workItem.id, [...ids])),
-  );
-}
-
 export function* runSessionKeysSteps(q: Q, runIds: readonly string[]) {
   if (runIds.length === 0) return [];
   const { run, workItem } = q.t;
