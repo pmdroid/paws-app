@@ -143,8 +143,9 @@ test("a risk approval before the merge announces one waiting event and shows onc
       ],
     });
 
-    // The 24-hour reminder notifies nobody new.
-    expect(await remindLinkAsk(db, risk.question.id, NOW + 86_400_000)).toBe(true);
+    // The 24-hour reminder notifies nobody new: work with no Linear session gets no Linear
+    // reminder at all, and no second waiting event.
+    expect(await remindLinkAsk(db, risk.question.id, NOW + 86_400_000)).toBe(false);
     expect(await webhooks(db)).toHaveLength(1);
 
     // Approving sends the clear once and no second opening, and the wait leaves the list.
