@@ -602,6 +602,11 @@ export type Proof = {
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
   linearTaskModes?: boolean;
+  /**
+   * Admission and the publication check as Paws wires them at startup, in place of the fake
+   * workspace admission and no publication check.
+   */
+  startupGates?: (db: Db) => Required<Pick<OrchestratorOptions, "admission" | "publicationReady">>;
   run(context: ProofContext): Promise<void>;
 };
 
@@ -735,7 +740,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ...(proof.conversations
         ? { conversations: proof.conversations, linearComments: { appUserId: null } }
         : {}),
-      admission: workspaceAdmission(db),
+      ...(proof.startupGates?.(db) ?? { admission: workspaceAdmission(db) }),
       jobs,
       outbox,
       pawsRoot,

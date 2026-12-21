@@ -55,6 +55,8 @@ bun run paws
 
 A GitHub account without an invite is refused, even when it can write to a connected repository. A member an admin revoked on Workspace > Members is refused until restored. Every invited member works on every connected repository: repositories added in Integrations are not split by team.
 
+Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
+
 On a work item with no source issue, the person who started it and the workspace's admins can decide on its questions; other members cannot.
 
 Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link). Linking a Linear account to a member who signs in with GitHub is not available yet.
