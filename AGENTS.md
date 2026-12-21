@@ -1,6 +1,6 @@
 # Paws agent guide
 
-Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes delegated Linear issues, places that work on a paired remote runner, verifies with Closeout, asks questions through Linear elicitations, and opens or merges pull requests with a GitHub App token.
+Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)).
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
