@@ -72,6 +72,15 @@ const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds" | "spend">, str
 export const LINK_ASK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can decide.";
 
+/** Who decides on work started in Paws with no Linear issue behind it. */
+export const LINK_ASK_SOURCELESS_ANSWERERS =
+  "Only the person who started this work or a workspace admin can decide.";
+
+/** Who can decide and what a Linear reply does; work with no Linear issue has no reply. */
+function answerersLine(kind: LinkAskKind, sourceless: boolean): string {
+  return sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[kind]}`;
+}
+
 const drafts = new Map<string, string>();
 const selections = new Map<string, Set<string>>();
 const messages = new Map<string, string>();
@@ -83,12 +92,12 @@ export function linkAskAnchor(hash: string): boolean {
 }
 
 /** The card a link ask opens on the item page: what to decide, the commit, and the form. */
-export function linkAskCard(question: StatusQuestion): string {
+export function linkAskCard(question: StatusQuestion, sourceless = false): string {
   const ask = question.linkAsk;
   if (!ask) return "";
-  if (ask.kind === "bypass" && ask.bypass) return bypassCard(question, ask.bypass);
-  if (ask.kind === "risk" && ask.risk) return riskCard(question, ask.risk);
-  if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass);
+  if (ask.kind === "bypass" && ask.bypass) return bypassCard(question, ask.bypass, sourceless);
+  if (ask.kind === "risk" && ask.risk) return riskCard(question, ask.risk, sourceless);
+  if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass, sourceless);
   const id = question.id;
   const busy = pending.has(id);
   const disabled = busy ? ' disabled=""' : "";
@@ -100,14 +109,14 @@ export function linkAskCard(question: StatusQuestion): string {
         : ask.kind === "spend"
           ? `<button class="btn primary" type="submit" name="decision" value="continue"${disabled}>${esc(keepGoingLabel(ask.spend?.stepUsd ?? 0))}</button>${ask.spend?.split ? `<button class="btn" type="submit" name="decision" value="split"${disabled}>Split the issue</button>` : ""}<button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
           : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
-  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${HEADINGS[ask.kind]}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask.rounds) : ""}${ask.spend ? spendBudget(ask.spend) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[ask.kind]}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${HEADINGS[ask.kind]}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask.rounds) : ""}${ask.spend ? spendBudget(ask.spend) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${answerersLine(ask.kind, sourceless)}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
 /**
  * The "Rule break" card: each broken rule with its finding, one reason field,
  * Approve for this commit and policy, and Send back to the agent.
  */
-function ruleCard(question: StatusQuestion, rules: StatusBypassAsk): string {
+function ruleCard(question: StatusQuestion, rules: StatusBypassAsk, sourceless: boolean): string {
   const ask = question.linkAsk!;
   const id = question.id;
   const busy = pending.has(id) ? ' disabled=""' : "";
@@ -118,7 +127,7 @@ function ruleCard(question: StatusQuestion, rules: StatusBypassAsk): string {
         `<div class="bypass-check"><p><b>${esc(rule.id)}</b> <span class="tag failed">Failed</span></p>${rule.finding ? `<div class="bypass-finding">${esc(rule.finding)}</div>` : ""}</div>`,
     )
     .join("");
-  return `<section id="${LINK_ASK_ANCHORS.rule}" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">${HEADINGS.rule}</h2></div><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${list}<label class="field"><span>${NOTE_LABELS.rule}</span><span class="muted">Required. Saved with your name in Audit history and, on Approve, in the pull request body.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.rule}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${APPROVE.rule}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted"><b>Approve</b> accepts the break for commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(rules.policyDigest))}</span> only; the next commit checks the rule again. <b>Send back</b> hands the finding to the agent.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  return `<section id="${LINK_ASK_ANCHORS.rule}" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">${HEADINGS.rule}</h2></div><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${list}<label class="field"><span>${NOTE_LABELS.rule}</span><span class="muted">Required. Saved with your name in Audit history and, on Approve, in the pull request body.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${answerersLine("rule", sourceless)}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${APPROVE.rule}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted"><b>Approve</b> accepts the break for commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(rules.policyDigest))}</span> only; the next commit checks the rule again. <b>Send back</b> hands the finding to the agent.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
 function dollars(usd: number): string {
@@ -175,7 +184,11 @@ function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string
   return `<div class="decision-log"><pre class="decision-log-tail">${esc(lines.slice(-3).join("\n"))}</pre><details id="bypass-log-${esc(id)}-${esc(check.id)}"><summary ><span class="decision-show-log">Show full log</span><span class="decision-hide-log">Hide full log</span></summary><pre>${esc(check.finding)}</pre></details></div>`;
 }
 
-function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
+function bypassCard(
+  question: StatusQuestion,
+  bypass: StatusBypassAsk,
+  sourceless: boolean,
+): string {
   const ask = question.linkAsk!;
   const id = question.id;
   const busy = pending.has(id) ? ' disabled=""' : "";
@@ -209,7 +222,7 @@ function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
             `<label class="decision-chip"><input type="checkbox" name="check" value="${esc(check.id)}"${chosen.has(check.id) ? ' checked=""' : ""}${busy}><span class="mono">${esc(check.id)}</span></label>`,
         )
         .join("")}</fieldset>`;
-  const help = `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.bypass}`;
+  const help = answerersLine("bypass", sourceless);
   const reasonLabel = single ? `Why bypass ${esc(single.id)}?` : "Why bypass the selected checks?";
   const panels = BYPASS_MODES.map(([value, , button]) => {
     const field =
@@ -241,7 +254,7 @@ export function riskApproveLabel(head: string): string {
  * The Risk card: the high-risk paths the head changes, Closeout's summary and the review
  * findings; approve the head, request changes with a note, or stop with the pull request open.
  */
-function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
+function riskCard(question: StatusQuestion, risk: StatusRiskAsk, sourceless: boolean): string {
   const ask = question.linkAsk!;
   const id = question.id;
   const busy = pending.has(id) ? ' disabled=""' : "";
@@ -258,7 +271,7 @@ function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
   const findings = risk.findings.length
     ? `<h3>Review findings</h3>${risk.findings.map((entry) => `<div class="bypass-finding"><b>${esc(entry.id)}</b> ${esc(entry.finding)}</div>`).join("")}`
     : "";
-  return `<section id="risk" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Risk</h2></div><p><b>${esc(ask.title)}</b></p>${paths}${summary}${findings}<form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS.risk}</span><span class="muted">Required to request changes; the agent gets it.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear only requests changes and never approves.</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${esc(riskApproveLabel(ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes</button><details><summary class="btn">Stop</summary><p>Stop this item? The pull request stays open.</p><button class="btn" type="submit" name="decision" value="stop"${busy}>Confirm stop</button></details></div><p class="muted">The approval covers commit <span class="mono">${esc(head)}</span>. A later fix keeps it when it changes no high-risk path, and a rebase onto main keeps it when the patch is the same.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  return `<section id="risk" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Risk</h2></div><p><b>${esc(ask.title)}</b></p>${paths}${summary}${findings}<form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS.risk}</span><span class="muted">Required to request changes; the agent gets it.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${answerersLine("risk", sourceless)}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${esc(riskApproveLabel(ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes</button><details><summary class="btn">Stop</summary><p>Stop this item? The pull request stays open.</p><button class="btn" type="submit" name="decision" value="stop"${busy}>Confirm stop</button></details></div><p class="muted">The approval covers commit <span class="mono">${esc(head)}</span>. A later fix keeps it when it changes no high-risk path, and a rebase onto main keeps it when the patch is the same.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
 /**

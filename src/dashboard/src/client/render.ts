@@ -92,7 +92,7 @@ import { renderPushOutages } from "./push-outage";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { phaseCellHtml, phaseLine } from "./current-phase";
-import { journey, journeyStepper } from "./journey";
+import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -482,7 +482,7 @@ function issuePage(
       ? `<section id="issue-questions" aria-label="Decisions needed">${asked
           .map((question) =>
             question.linkAsk
-              ? linkAskCard(question)
+              ? linkAskCard(question, sourcelessItem(item))
               : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
           )
           .join("")}</section>`
@@ -576,7 +576,7 @@ function issuePage(
         ? `<div id="issue-questions">${asked
             .map((question) =>
               question.linkAsk
-                ? linkAskCard(question)
+                ? linkAskCard(question, sourcelessItem(item))
                 : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
             )
             .join("")}</div>`
