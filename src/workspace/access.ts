@@ -9,6 +9,7 @@ import {
   countWorkspaceRepositoriesSteps,
   deleteWorkspaceSessionSteps,
   getWorkspaceSteps,
+  standaloneTeamId,
   githubAttribution,
   listUserWorkspacesSteps,
   listWorkspaceMembersSteps,
@@ -797,8 +798,16 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     repositoryTeams: (request: Request, signal: AbortSignal) =>
       track(async () => {
         const access = await authenticate(request);
-        if (access?.principal.role !== "admin" || !options.readTeams)
+        if (access?.principal.role !== "admin")
           throw new Error("Workspace team access is unavailable.");
+        if (signIn === "github") {
+          // Without Linear the workspace has one team, and every connected repository is in it.
+          const workspaceId = access.principal.workspaceId;
+          const workspace = await options.store.run((q) => getWorkspaceSteps(q, workspaceId));
+          if (workspace === null) throw new Error("Workspace no longer exists.");
+          return [{ id: standaloneTeamId(workspaceId), name: workspace.name, key: "" }];
+        }
+        if (!options.readTeams) throw new Error("Workspace team access is unavailable.");
         return options.readTeams(signal);
       }),
     handle: (request: Request, client?: WorkspaceClient) => track(() => handle(request, client)),
