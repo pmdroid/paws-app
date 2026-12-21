@@ -1,0 +1,235 @@
+// The issue page's time and cost meter on fixture data: open and closed, a finished item's whole
+// table, and the issue VM setup rows. Every name, key and amount here is made up.
+import type { Page } from "@playwright/test";
+import type { StatusIssueVm, StatusIssueVmAttempt } from "../../src/dashboard/src/contract";
+import {
+  timeCostFor,
+  type TimeCostRecords,
+  type TimeCostSubject,
+} from "../../src/dashboard/src/live/time-costs";
+import {
+  fullStatusFixture,
+  issueResource,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
+import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+
+const MIN = 60_000;
+const NOW = Date.parse(SCREEN_NOW);
+/** A time `minutes` before the screens' now. */
+const ago = (minutes: number) => NOW - minutes * MIN;
+const iso = (at: number) => new Date(at).toISOString();
+
+type Change = TimeCostSubject["events"][number];
+const change = (
+  minutesAgo: number,
+  fromState: string,
+  toState: string,
+  event: string,
+  extra: Partial<Change> = {},
+): Change => ({
+  at: ago(minutesAgo),
+  fromState,
+  toState,
+  event,
+  kind: "transition",
+  reason: null,
+  ...extra,
+});
+
+function subject(key: string, createdMinutesAgo: number, events: Change[]): TimeCostSubject {
+  return {
+    workItemId: `wi-${key.toLowerCase()}`,
+    role: "issue",
+    key,
+    title: key,
+    state: (events.at(-1)?.toState ?? "queued") as TimeCostSubject["state"],
+    createdAt: ago(createdMinutesAgo),
+    events,
+  };
+}
+
+/** An agent turn that reported its cost, in micros of a US dollar. */
+const turn = (key: string, minutesAgo: number, micros: number, n: number) => ({
+  id: `${key}-u${n}`,
+  itemId: `wi-${key.toLowerCase()}`,
+  workspaceId: "workspace",
+  commandId: `${key}-c${n}`,
+  observedAt: ago(minutesAgo),
+  costMicros: micros,
+  currency: "USD",
+  estimateMicros: null,
+  estimable: false,
+  turn: true,
+});
+
+/** One exe.dev issue VM awake from `from` to `to` minutes ago (`null` while still awake). */
+const vm = (key: string, from: number, to: number | null): TimeCostRecords["vms"][number] => ({
+  id: `${key}-vm`,
+  itemId: `wi-${key.toLowerCase()}`,
+  workspaceId: "workspace",
+  provider: "exe-dev",
+  state: to === null ? "awake" : "deleted",
+  createdAt: ago(from + 1),
+  stateAt: ago(to ?? from),
+  deletedAt: to === null ? null : ago(to),
+  spec: null,
+  provisionedSize: null,
+  awake: [
+    {
+      id: `${key}-awake`,
+      startedAt: ago(from),
+      endedAt: to === null ? null : ago(to),
+      hourlyUsd: 0.6,
+    },
+  ],
+});
+
+/** The issue's own read, with its time and cost model and, when given, its issue VM. */
+function issueApi(
+  full: FullStatus,
+  key: string,
+  time: { subject: TimeCostSubject; records: TimeCostRecords },
+  vmSetup?: { issueVm: StatusIssueVm; issueVmAttempts: StatusIssueVmAttempt[] },
+): Record<string, unknown> {
+  return {
+    ...statusApi(full),
+    [`/api/issues/${key}`]: {
+      ...issueResource(full, key),
+      ...vmSetup,
+      timeCost: timeCostFor(
+        [time.subject],
+        time.records,
+        NOW,
+        (_vm, interval) => interval.hourlyUsd,
+      ),
+    },
+  };
+}
+
+// ENG-102 is running: queued, a first turn, a question, then a second turn still going.
+const running = issueApi(fullStatusFixture(), "ENG-102", {
+  subject: subject("ENG-102", 47, [
+    change(35, "queued", "running", "dispatched"),
+    change(23, "running", "awaiting_input", "ask", { kind: "ask", reason: "question" }),
+    change(17, "awaiting_input", "running", "answer_received"),
+  ]),
+  records: {
+    agent: [
+      turn("ENG-102", 30, 1_840_000, 1),
+      turn("ENG-102", 24, 960_000, 2),
+      turn("ENG-102", 8, 1_420_000, 3),
+    ],
+    vms: [vm("ENG-102", 44, null)],
+    ledger: [],
+    ledgerDays: [],
+  },
+});
+
+// ENG-99 merged after a question, a Closeout retry and the merge queue: every row of the table.
+const mergedFull = fullStatusFixture();
+const merged = issueApi(mergedFull, "ENG-99", {
+  subject: subject("ENG-99", 180, [
+    change(172, "queued", "running", "dispatched"),
+    change(140, "running", "awaiting_input", "ask", { kind: "ask", reason: "question" }),
+    change(118, "awaiting_input", "running", "answer_received"),
+    change(96, "running", "verifying", "turn_ended"),
+    change(88, "verifying", "running", "restart", { kind: "restart", reason: "findings" }),
+    change(70, "running", "verifying", "turn_ended"),
+    change(62, "verifying", "merge_queue", "closeout_accepted"),
+    change(48, "merge_queue", "merged", "merge_accepted"),
+  ]),
+  records: {
+    agent: [
+      turn("ENG-99", 160, 2_310_000, 1),
+      turn("ENG-99", 141, 1_120_000, 2),
+      turn("ENG-99", 104, 1_870_000, 3),
+      turn("ENG-99", 75, 940_000, 4),
+    ],
+    vms: [vm("ENG-99", 177, 50)],
+    ledger: [],
+    ledgerDays: [],
+  },
+});
+
+// ENG-104 waits for its issue VM: created, packages installed, the runner online and waiting
+// for a scheduler slot. No agent turn yet.
+const setupFull = fullStatusFixture();
+const setupItem = setupFull.items.find((entry) => entry.id === "ENG-104")!;
+setupItem.blockers = [];
+const setup = issueApi(
+  setupFull,
+  "ENG-104",
+  {
+    subject: subject("ENG-104", 9, []),
+    records: { agent: [], vms: [vm("ENG-104", 7, null)], ledger: [], ledgerDays: [] },
+  },
+  {
+    issueVm: {
+      provider: "exe-dev",
+      state: "awake",
+      phase: "online",
+      since: iso(ago(1)),
+      detail: "Its issue VM is online: waiting for its slot to free up.",
+    },
+    issueVmAttempts: [
+      {
+        attempt: 1,
+        provider: "exe-dev",
+        state: "awake",
+        runner: "issue-vm-eng-104",
+        host: null,
+        requestedAt: iso(ago(9)),
+        createdAt: iso(ago(7)),
+        packagesAt: iso(ago(6)),
+        runnerInstallAt: iso(ago(3)),
+        runnerOnlineAt: iso(ago(1)),
+        reusedAt: null,
+        endedAt: null,
+        failure: null,
+      },
+    ],
+  },
+);
+
+const detailed = async (page: Page) => {
+  await page.locator("#issue-view-detailed").click();
+  await page.locator(".issue-meter[open]").waitFor();
+};
+
+const METER = ".issue-meter";
+const widths = [1440, 390];
+
+export default [
+  {
+    name: "issue-meter-running-simple",
+    path: "/issues/ENG-102",
+    api: running,
+    widths,
+    ready: METER,
+  },
+  {
+    name: "issue-meter-running-detailed",
+    path: "/issues/ENG-102",
+    api: running,
+    widths,
+    ready: METER,
+    act: detailed,
+  },
+  {
+    name: "issue-meter-merged-detailed",
+    path: "/issues/ENG-99",
+    api: merged,
+    widths,
+    ready: METER,
+    act: detailed,
+  },
+  {
+    name: "issue-meter-vm-setup-detailed",
+    path: "/issues/ENG-104",
+    api: setup,
+    widths,
+    ready: METER,
+    act: detailed,
+  },
+] satisfies Screen[];
