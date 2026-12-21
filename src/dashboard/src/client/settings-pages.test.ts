@@ -311,9 +311,13 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
     { method: "GET", path: "/api/settings/hooks" },
   ]);
   expect(root("brief-settings").textContent).toContain("Customized for this workspace");
-  expect(root("brief-settings").querySelector("#brief-editor [data-brief='reset']")).not.toBeNull();
+  expect(root("brief-settings").querySelector("[data-brief='reset']")).not.toBeNull();
   requests = [];
-  for (const button of ['[data-brief="save"]', '[data-skill="remove"]', '[data-hook="remove"]']) {
+  root("brief-settings")
+    .querySelector("#brief-settings-form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  for (const button of ['[data-skill="remove"]', '[data-hook="remove"]']) {
     (window.document.querySelector(button) as unknown as HTMLButtonElement).click();
     await settle();
   }
@@ -343,10 +347,10 @@ test("Agent instructions leads with the brief source and keeps Hooks usable when
   };
   await until(() => !!root("hook-settings").querySelector("#hook-add"));
   await until(() => !!root("skill-settings").querySelector('[role="alert"]'));
-  await until(() => !!root("brief-settings").querySelector("#brief-editor"));
+  await until(() => !!root("brief-settings").querySelector("#brief-template"));
   const brief = root("brief-settings");
   expect(brief.textContent).toContain("Built-in default");
-  expect(brief.querySelector<HTMLDetailsElement>("#brief-editor")!.open).toBe(false);
+  expect(brief.querySelector("details")).toBeNull();
   expect(brief.querySelector('[data-brief="reset"]')).toBeNull();
   expect(root("skill-settings").textContent).toContain("Skills could not be read");
   const hooks = root("hook-settings");

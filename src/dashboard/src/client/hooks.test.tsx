@@ -64,7 +64,7 @@ describe("hooks section", () => {
 
   test("lists each hook with its event, command, details and agents", () => {
     expect(html).toContain(">Hooks</h2>");
-    expect(html).toContain("Run alongside Paws&#x27;s own Closeout hook.");
+    expect(html).toContain("These run alongside Paws&#x27;s own Closeout hook.");
     expect(html).toContain("<b>After a file edit</b>");
     expect(html).toContain("bun run fmt");
     expect(html).toContain("60s timeout");
@@ -84,7 +84,7 @@ describe("hooks section", () => {
     ])
       expect(html).toContain(`>${label}</option>`);
     expect(html).toContain('value="session_start"');
-    expect(html).toContain('placeholder="Command"');
+    expect(html).toContain('<label for="hook-command">Command</label>');
     expect(html).toContain('name="hook-matcher"');
     expect(html).toContain('name="hook-timeout"');
     expect(html).toContain('<option value="guard">guard</option>');
@@ -93,22 +93,10 @@ describe("hooks section", () => {
     expect(html).toContain(">Add hook</button>");
   });
 
-  test("the section fits a 390 px phone without horizontal scroll", () => {
-    const section = classNames(html, "settings-section")[0]!;
-    expect(section).toContain("grid-cols-1");
-    expect(section).toContain("min-w-0");
-    expect(section).toContain("lg:grid-cols-");
-    // Long commands wrap inside their cell instead of widening the table.
-    for (const cell of classNames(html, "skill-cell")) {
-      expect(cell).toContain("min-w-0");
-      expect(cell).toContain("[overflow-wrap:anywhere]");
-    }
-    // The agents column only grows to its Remove button.
-    for (const cell of classNames(html, "skill-state")) {
-      expect(cell).toContain("w-px");
-      expect(cell).toContain("[overflow-wrap:normal]");
-    }
-    for (const row of classNames(html, "row")) expect(row).toContain("flex-wrap");
+  test("a wide list scrolls in its own region on a phone, not the page", () => {
+    expect(html).toContain(
+      '<div class="settings-table" role="region" aria-label="Hooks" tabindex="0"><table>',
+    );
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
     expect(html).not.toContain("whitespace-nowrap");
     for (const button of classNames(html, "btn")) expect(button).toContain("whitespace-normal");
@@ -121,7 +109,7 @@ describe("hooks section", () => {
       error: "Enter the hook's command.",
       notice: null,
     });
-    expect(empty).toContain("Every run still gets Paws's Closeout hook.");
+    expect(markup(empty)).toContain("Every run still gets Paws&#x27;s Closeout hook.");
     expect(empty).toContain('role="alert"');
   });
 });
@@ -215,7 +203,9 @@ test("an uploaded hook script prefills the open Add hook draft for review", asyn
       return true;
     };
     const controls = [...root.querySelectorAll("button, summary, input, select")].filter(shown);
-    expect(controls.map((control) => control.textContent)).toEqual(["Add hook"]);
+    expect(controls.map((control) => control.querySelector("h3")?.textContent)).toEqual([
+      "Add a hook",
+    ]);
     root.querySelector<HTMLDetailsElement>("#hook-add")!.open = true;
     const input = root.querySelector<HTMLInputElement>("#hook-upload")!;
     Object.defineProperty(input, "files", { value: [new File(["#!/bin/sh\n"], "guard.sh")] });

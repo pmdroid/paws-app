@@ -2,6 +2,9 @@ import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { instructionsFeedback, instructionsLoading } from "./instructions-markup";
+import { settingsNumber, settingsTable } from "./settings-markup";
+import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 export type HookAgent = "claude" | "codex";
 export type HookEvent = "after_edit" | "before_shell" | "before_tool" | "stop" | "session_start";
@@ -48,23 +51,21 @@ export type HookView = {
 const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex" };
 const PATH = "/api/settings/hooks";
 
-const heading = (lead: string) =>
-  `<div class="settings-label"><h2>Hooks</h2>${lead ? `<p class="sub">${lead}</p>` : ""}</div>`;
-
-function hookRow(hook: WorkspaceHook, label: string, busy: boolean): string {
+function hookCells(hook: WorkspaceHook, label: string, busy: boolean): string[] {
   const details = [
     hook.matcher ? `Tools ${esc(hook.matcher)}` : "",
     hook.skill ? `Skill ${esc(hook.skill)}` : "",
     `${hook.timeoutSeconds}s timeout`,
   ].filter(Boolean);
-  return `<tr><td class="skill-cell"><b>${esc(label)}</b><p class="mono">${esc(hook.command)}</p><p class="sub">${details.join(" · ")}</p></td><td class="skill-state"><p class="sub">${hook.agents.map((agent) => AGENT_NAMES[agent]).join(", ")}</p><div class="skill-actions"><button class="btn" type="button" data-hook="remove" data-id="${esc(hook.id)}" ${busy ? "disabled" : ""} aria-label="Remove hook ${esc(hook.command)}">Remove</button></div></td></tr>`;
+  return [
+    `<b>${esc(label)}</b>`,
+    `<span class="mono">${esc(hook.command)}</span><p class="ds-hint">${details.join(" · ")}</p>`,
+    hook.agents.map((agent) => AGENT_NAMES[agent]).join(", "),
+    `<button class="btn sm" type="button" data-hook="remove" data-id="${esc(hook.id)}"${busy ? " disabled" : ""} aria-label="Remove hook ${esc(hook.command)}">Remove</button>`,
+  ];
 }
 
-export function renderHookSettings(view: HookView): string {
-  if (view.denied) return "";
-  if (!view.data)
-    return `<section class="settings-section">${heading("")}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading hooks…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-hook="reload">Try again</button></div>' : ""}</div></section>`;
-  const data = view.data;
+function addHookFold(view: HookView, data: HookListing): string {
   const draft: HookDraft = view.draft ?? {
     event: "after_edit",
     matcher: "",
@@ -73,34 +74,105 @@ export function renderHookSettings(view: HookView): string {
     skill: "",
     agents: data.agents,
   };
-  const busy = view.busy !== null;
-  const labels = new Map(data.events.map((event) => [event.id, event.label]));
-  const table = data.hooks.length
-    ? `<table class="skills-table"><thead><tr><th>Hook</th><th class="skill-state">Agents</th></tr></thead><tbody>${data.hooks.map((hook) => hookRow(hook, labels.get(hook.event) ?? hook.event, busy)).join("")}</tbody></table>`
-    : '<p class="settings-message">No hooks yet. Every run still gets Paws\'s Closeout hook.</p>';
-  const feedback = view.error
-    ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
-    : view.busy
-      ? `<p class="settings-message" role="status">${esc(view.busy)}</p>`
-      : view.notice
-        ? `<p class="settings-message" role="status">${esc(view.notice)}</p>`
-        : "";
-  const skills = data.skills.length
-    ? `<div class="settings-field"><label for="hook-skill">Script from a skill</label><select id="hook-skill" name="hook-skill"><option value="">No skill</option>${data.skills.map((skill) => `<option value="${esc(skill.name)}" ${draft.skill === skill.name ? "selected" : ""}>${esc(skill.name)}</option>`).join("")}</select><small class="sub">The command runs with $PAWS_SKILL_DIR set to the skill's installed folder.</small></div>`
-    : "";
+  const disabled = view.busy === null ? "" : " disabled";
   const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
-  const lead = data.hooks.length ? "Run alongside Paws's own Closeout hook." : "";
-  return `<section class="settings-section">${heading(esc(lead))}<div class="col">${table}${feedback}
-    <details id="hook-add"><summary class="btn">Add hook</summary><form id="hook-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
-      <div class="settings-field"><label for="hook-event">Event</label><select id="hook-event" name="hook-event">${data.events.map((event) => `<option value="${event.id}" ${draft.event === event.id ? "selected" : ""}>${esc(event.label)}</option>`).join("")}</select></div>
-      <div class="settings-field"><label for="hook-command">Command</label><input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="Command" autocapitalize="none" spellcheck="false" aria-describedby="hook-command-help"><small class="sub" id="hook-command-help">Runs as the agent's user and never sees your secrets.</small></div>
-      <details id="hook-options" class="skill-options"><summary>Tool matcher, timeout and skill</summary><div class="settings-controls"><div class="settings-field"><label for="hook-matcher">Tool matcher</label><input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-help"><small class="sub" id="hook-matcher-help">Only for a hook before a tool call. Empty matches every tool.</small></div><div class="settings-field"><label for="hook-timeout">Timeout in seconds</label><input id="hook-timeout" name="hook-timeout" type="number" min="1" max="600" inputmode="numeric" value="${esc(draft.timeout)}"></div>${skills}</div></details>
-      <div class="settings-field"><span class="sub">Agents</span><div class="row">${data.agents.map((agent) => `<label class="settings-inherit"><input type="checkbox" name="hook-agent" value="${agent}" ${draft.agents.includes(agent) ? "checked" : ""}>${AGENT_NAMES[agent]}</label>`).join("")}</div></div>
-      <div class="row"><button class="btn primary" type="submit">Add hook</button><button class="btn" type="button" data-hook="cancel">Cancel</button></div>
+  const skills = data.skills.length
+    ? settingsRow(
+        {
+          label: "Script from a skill",
+          controlId: "hook-skill",
+          hint: "The command runs with $PAWS_SKILL_DIR set to the skill's installed folder.",
+        },
+        `<select id="hook-skill" name="hook-skill" aria-describedby="hook-skill-hint"><option value="">No skill</option>${data.skills.map((skill) => `<option value="${esc(skill.name)}"${draft.skill === skill.name ? " selected" : ""}>${esc(skill.name)}</option>`).join("")}</select>`,
+      )
+    : "";
+  return settingsFold(
+    { id: "hook-add", label: "Add a hook", value: "Run a command at a point in every new run" },
+    `<form id="hook-add-form"><fieldset${disabled}>
+      ${settingsRow(
+        { label: "Event", controlId: "hook-event", hint: "When the command runs." },
+        `<select id="hook-event" name="hook-event" aria-describedby="hook-event-hint">${data.events.map((event) => `<option value="${event.id}"${draft.event === event.id ? " selected" : ""}>${esc(event.label)}</option>`).join("")}</select>`,
+      )}
+      ${settingsRow(
+        {
+          label: "Command",
+          controlId: "hook-command",
+          hint: "Runs as the agent's user and never sees your secrets.",
+        },
+        `<input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="bun run fmt" autocapitalize="none" spellcheck="false" aria-describedby="hook-command-hint">`,
+      )}
+      ${settingsRow(
+        {
+          label: "Tool matcher",
+          controlId: "hook-matcher",
+          hint: "Only for a hook before a tool call. Empty matches every tool.",
+        },
+        `<input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-hint">`,
+      )}
+      ${settingsRow(
+        { label: "Timeout", controlId: "hook-timeout", hint: "Stop the command after this long." },
+        settingsNumber({
+          id: "hook-timeout",
+          name: "hook-timeout",
+          value: draft.timeout,
+          unit: "seconds",
+          min: 1,
+          max: 600,
+          hint: "Default 60",
+        }),
+      )}
+      ${skills}
+      ${settingsRow(
+        { label: "Agents", hint: "Which agents run the hook." },
+        `<div role="group" aria-label="Agents">${data.agents
+          .map((agent) =>
+            settingsChoice({
+              kind: "checkbox",
+              name: "hook-agent",
+              value: agent,
+              defaultChecked: draft.agents.includes(agent),
+              label: AGENT_NAMES[agent],
+            }),
+          )
+          .join("")}</div>`,
+      )}
+      <div class="settings-fold-actions"><button class="btn primary" type="submit">Add hook</button><button class="btn" data-variant="ghost" type="button" data-hook="cancel">Cancel</button></div>
     </fieldset></form>
-    <form id="hook-upload-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
-      <div class="settings-field"><label for="hook-upload">Upload a hook script</label><input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-help"><small class="sub" id="hook-upload-help">One executable script, up to ${megabytes} MB. Paws stores it as a skill and fills in the command above; review it, then add the hook.</small></div>
-    </fieldset></form></details></div></section>`;
+    <form id="hook-upload-form"><fieldset${disabled}>${settingsRow(
+      {
+        label: "Upload a hook script",
+        controlId: "hook-upload",
+        hint: `One executable script, up to ${megabytes} MB. Paws stores it as a skill and fills in the command above; review it, then add the hook.`,
+      },
+      '<input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-hint">',
+    )}</fieldset></form>`,
+  );
+}
+
+export function renderHookSettings(view: HookView): string {
+  if (view.denied) return "";
+  const heading = settingsSection("Hooks");
+  const data = view.data;
+  if (!data)
+    return `<section>${heading}${instructionsLoading(view.error, "Loading hooks…", "data-hook")}</section>`;
+  const labels = new Map(data.events.map((event) => [event.id, event.label]));
+  const table = settingsTable({
+    label: "Hooks",
+    columns: [
+      { label: "Event" },
+      { label: "Command" },
+      { label: "Agents" },
+      { label: "Actions", hidden: true, end: true },
+    ],
+    rows: data.hooks.map((hook) => ({
+      cells: hookCells(hook, labels.get(hook.event) ?? hook.event, view.busy !== null),
+    })),
+    empty: "No hooks yet. Every run still gets Paws's Closeout hook.",
+  });
+  const lead = data.hooks.length
+    ? `<p class="ds-hint">These run alongside Paws's own Closeout hook.</p>`
+    : "";
+  return `<section>${heading}<div class="settings-list">${table}${lead}${instructionsFeedback(view)}</div>${addHookFold(view, data)}</section>`;
 }
 
 async function hookRequest(

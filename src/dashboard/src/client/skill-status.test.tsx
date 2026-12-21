@@ -167,9 +167,8 @@ describe("skills waiting on running items", () => {
       failed: [],
     };
     const html = skillRolloutMarkup(rollout);
-    expect(html).toContain(
-      '<span class="tag running wrap">Waiting for 3 running items on goldbox</span>',
-    );
+    expect(html).toContain("ds-glyph-running");
+    expect(html).toContain("</svg>Waiting for 3 running items on goldbox</span>");
     expect(html).not.toContain("installing");
   });
 });
@@ -216,9 +215,9 @@ describe("skill settings rollout", () => {
 
   test("each skill shows how many runners are up to date and which ones lag", () => {
     expect(html).toContain(">Runners</th>");
-    expect(html).toContain(">2 of 2 up to date</span>");
-    expect(html).toContain(">1 of 2 up to date</span>");
-    expect(html).toContain(">goldbox installing</span>");
+    expect(html).toContain("</svg>2 of 2 up to date</span>");
+    expect(html).toContain("</svg>1 of 2 up to date</span>");
+    expect(html).toContain("</svg>goldbox installing</span>");
     const behind = skillRolloutMarkup({
       name: "polish",
       total: 4,
@@ -227,22 +226,12 @@ describe("skill settings rollout", () => {
       outOfDate: ["goldbox"],
       failed: ["kyoto", "osaka", "nara"],
     });
-    expect(behind).toContain('<span class="tag bad wrap">3 runners failed</span>');
-    expect(behind).toContain('<span class="tag warn wrap">goldbox out of date</span>');
+    expect(behind).toContain("</svg>3 runners failed</span>");
+    expect(behind).toContain("</svg>goldbox out of date</span>");
     expect(skillRolloutMarkup({ ...listing.rollouts![0]!, total: 0, upToDate: 0 })).toContain(
       "No runners yet",
     );
     expect(skillRolloutMarkup(undefined)).toBe("");
-  });
-
-  test("runner names wrap inside the badge at 390 px", () => {
-    for (const tag of classNames(html, "wrap")) {
-      expect(tag).toContain("whitespace-normal");
-      expect(tag).toContain("[overflow-wrap:anywhere]");
-      expect(tag).toContain("max-w-full");
-    }
-    expect(classNames(html, "wrap")).toHaveLength(1);
-    expectNoFixedWidths(html);
   });
 });
 

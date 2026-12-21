@@ -163,7 +163,17 @@ export const WORKSPACE_PAGES = [
     name: "Agent instructions",
     description: "What coding agents are told: the brief, skills and hooks.",
 
-    sections: ["Agent brief", "Template", "Preview", "Skills", "Repository skill roots", "Hooks"],
+    sections: [
+      "Agent brief",
+      "Template",
+      "Placeholders",
+      "Preview",
+      "Skills",
+      "Add a skill",
+      "Repository skill roots",
+      "Hooks",
+      "Add a hook",
+    ],
   },
   {
     id: "integrations",
@@ -340,9 +350,9 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   agents: () => mountPoint("agent-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),
   brief: () =>
-    mountPoint("brief-settings", "agent-settings") +
-    mountPoint("skill-settings", "skill-settings") +
-    mountPoint("hook-settings", "skill-settings"),
+    mountPoint("brief-settings", "settings-instructions") +
+    mountPoint("skill-settings", "settings-instructions") +
+    mountPoint("hook-settings", "settings-instructions"),
   repositories: () => mountPoint("repositories-settings"),
   closeout: () => mountPoint("closeout-settings", "agent-settings"),
   storage: () =>

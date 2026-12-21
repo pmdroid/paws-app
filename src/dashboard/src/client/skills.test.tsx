@@ -86,13 +86,16 @@ describe("skills section", () => {
   test("lists each pin with its version, source, agents and checksum", () => {
     expect(html).toContain("<h2");
     expect(html).toContain(">Skills</h2>");
-    expect(html).toContain("<b>impeccable</b><span>2.4.1</span>");
-    expect(html).toContain("npm impeccable · Claude, Codex");
-    expect(html).toContain("sha256 aaaaaaaaaaaa");
+    expect(html).toMatch(
+      new RegExp(
+        `<b>impeccable</b> <span[^>]*title="SHA-256 ${"a".repeat(64)}"[^>]*>2\\.4\\.1</span>`,
+      ),
+    );
+    expect(html).toContain("<td>npm impeccable</td><td>Claude, Codex</td>");
     // A commit pin shows short; the source drops the scheme and .git.
-    expect(html).toContain("<span>a1b2c3d</span>");
+    expect(html).toContain(">a1b2c3d</span>");
     expect(html).toContain(
-      "github.com/pmdroid/a-repository-with-a-long-name-for-skills#main /skills/review-paws · Claude",
+      "<td>github.com/pmdroid/a-repository-with-a-long-name-for-skills#main /skills/review-paws</td><td>Claude</td>",
     );
     expect(html).toContain('aria-label="Update impeccable"');
     expect(html).toContain('aria-label="Remove impeccable"');
@@ -105,52 +108,28 @@ describe("skills section", () => {
 
   test("a git skill whose ref moved shows the new short commit", () => {
     expect(html).toMatch(
-      /<b>a-review-skill-with-a-rather-long-name-for-a-phone<\/b><span>a1b2c3d<\/span><span[^>]*title="Update moves the pin to f0e1d2c3b4a5968778695a4b3c2d1e0f12345678"[^>]*>Update available · f0e1d2c<\/span>/,
+      /<b>a-review-skill-with-a-rather-long-name-for-a-phone<\/b> <span[^>]*>a1b2c3d<\/span><p[^>]*title="Update moves the pin to f0e1d2c3b4a5968778695a4b3c2d1e0f12345678"[^>]*>Update available · f0e1d2c<\/p>/,
     );
     expect(html.match(/Update available/g)).toHaveLength(1);
   });
 
   test("the add form takes a source, ref, subfolder, agents, or an uploaded folder", () => {
-    expect(html).toContain('placeholder="npm package, git URL, or upload a folder"');
+    expect(html).toContain('placeholder="npm package or git URL"');
     expect(html).toContain('name="skill-ref"');
     expect(html).toContain('name="skill-subfolder"');
     for (const agent of ["claude", "codex", "grok"])
       expect(html).toContain(`name="skill-agent" checked="" value="${agent}"`);
     expect(html).toContain('type="file"');
     expect(html).toContain("webkitdirectory");
-    expect(html).toContain("under 50 MB");
+    expect(html).toContain("stays under 50 MB");
   });
 
-  test("the section fits a 390 px phone without horizontal scroll", () => {
-    // One column on phones; the label column only appears from lg.
-    const section = classNames(html, "settings-section")[0]!;
-    expect(section).toContain("grid-cols-1");
-    expect(section).toContain("min-w-0");
-    expect(section).toContain("lg:grid-cols-");
-    // Long names, URLs and checksums wrap inside the cell instead of widening the table.
-    for (const cell of classNames(html, "skill-cell")) {
-      expect(cell).toContain("min-w-0");
-      expect(cell).toContain("[overflow-wrap:anywhere]");
-    }
-    for (const name of classNames(html, "skill-name")) expect(name).toContain("flex-wrap");
-    // The pin column shrinks to its buttons, which stack until sm.
-    // Buttons keep whole words, so the column is as wide as "Remove" and no wider.
-    for (const cell of classNames(html, "skill-state")) {
-      expect(cell).toContain("w-px");
-      expect(cell).toContain("[overflow-wrap:normal]");
-    }
-    for (const actions of classNames(html, "skill-actions")) {
-      expect(actions).toContain("flex-col");
-      expect(actions).toContain("sm:flex-row");
-    }
-    // Agent choices and buttons wrap; no fixed widths anywhere in the section.
-    for (const row of classNames(html, "row")) expect(row).toContain("flex-wrap");
-    expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
-    // The only unbreakable text is the short removal badge, inside the wrapping name row.
-    expect(html.match(/whitespace-nowrap/g)).toHaveLength(1);
-    expect(html).toMatch(
-      /class="skill-name[^"]*flex-wrap[^"]*"><b>retired<\/b><span>1\.0\.0<\/span><span[^>]*whitespace-nowrap/,
+  test("a wide list scrolls in its own region on a phone, not the page", () => {
+    expect(html).toContain(
+      '<div class="settings-table" role="region" aria-label="Skills" tabindex="0"><table>',
     );
+    expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
+    expect(html).not.toContain("whitespace-nowrap");
     for (const button of classNames(html, "btn")) expect(button).toContain("whitespace-normal");
   });
 
@@ -259,25 +238,11 @@ describe("filled-in ref and subfolder", () => {
     }),
   );
 
-  test("opens the section and shows what was read from the URL", () => {
-    expect(html).toMatch(/<details[^>]*open=""/);
+  test("shows what was read from the URL", () => {
     expect(html).toContain(`value="${TREE}"`);
     expect(html).toContain('value="main"');
     expect(html).toContain('value=".claude/skills/impeccable"');
-    expect(html).toContain("A GitHub tree or blob URL fills these in.");
-  });
-
-  test("fits a 390 px phone without horizontal scroll", () => {
-    const controls = classNames(html, "settings-controls")[0]!;
-    expect(controls).toContain("grid-cols-1");
-    expect(controls).toContain("sm:grid-cols-2");
-    for (const field of classNames(html, "settings-field")) expect(field).toContain("min-w-0");
-    expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
-  });
-
-  test("a plain source keeps the section closed", () => {
-    const closed = renderSkillSettings({ data: listing, busy: null, error: null, notice: null });
-    expect(closed).not.toMatch(/<details[^>]*open/);
+    expect(html).toContain("A GitHub tree or blob URL fills this in.");
   });
 });
 
@@ -316,7 +281,7 @@ describe("skills found in a repository", () => {
     const html = found([impeccable]);
     expect(html).toContain("Skills in this repository");
     expect(html).toMatch(/name="skill-pick" checked="" value="\.claude\/skills\/impeccable"/);
-    expect(html).toContain("<b>impeccable</b>");
+    expect(html).toContain("<span>impeccable<small");
     expect(html).toContain("Use when the user wants to design");
     expect(html).toContain(">.claude/skills/impeccable<");
     expect(html).toContain("Add selected skills");
@@ -332,7 +297,7 @@ describe("skills found in a repository", () => {
 
   test("a skill that is already added says so and stays unchecked", () => {
     const html = found(several);
-    expect(html).toMatch(/<b>polish<\/b><span[^>]*>Already added<\/span>/);
+    expect(html).toContain("<span>polish (already added)<small");
     expect(html).toMatch(/<input[^>]*disabled=""[^>]*name="skill-pick" value=""/);
     expect(found([impeccable, several[2]!])).toMatch(
       /name="skill-pick" checked="" value="\.claude\/skills\/impeccable"/,
@@ -340,29 +305,14 @@ describe("skills found in a repository", () => {
     expect(found([{ ...impeccable, added: true }])).not.toContain('name="skill-pick" checked');
   });
 
-  test("no skill found asks for the folder and opens the subfolder field", () => {
+  test("no skill found asks for the folder", () => {
     const html = found([]);
     expect(html).toContain(
       "This repository has no SKILL.md in the usual places. Enter its folder.",
     );
-    expect(html).toMatch(/<details[^>]*open=""/);
+    expect(html).toContain('<label for="skill-subfolder">Subfolder</label>');
     expect(html).not.toContain('name="skill-pick"');
     expect(html).toContain(">Add skill<");
-  });
-
-  test("the list fits a 390 px phone without horizontal scroll", () => {
-    const html = found([impeccable, ...several]);
-    expect(classNames(html, "skill-pick")).toHaveLength(4);
-    for (const pick of classNames(html, "skill-pick")) {
-      expect(pick).toContain("grid-cols-[auto_minmax(0,1fr)]");
-      expect(pick).toContain("min-w-0");
-      expect(pick).toContain("[overflow-wrap:anywhere]");
-    }
-    for (const copy of classNames(html, "skill-pick-copy")) expect(copy).toContain("min-w-0");
-    expect(html).toMatch(
-      /<b>polish<\/b><span[^>]*class="[^"]*whitespace-normal[^"]*">Already added/,
-    );
-    expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 
   test("a git source without a subfolder looks for skills first", () => {
@@ -440,9 +390,9 @@ describe("a found skill's own hooks", () => {
     expect(html).toContain("Also add its 3 hooks");
     expect(html.match(/name="skill-hook" checked=""/g)).toHaveLength(3);
     expect(html).toContain('value=".claude/skills/impeccable#1"');
-    expect(html).toContain("<b>When a session starts</b>");
-    expect(html).toContain("<b>After a file edit</b>");
-    expect(html).toContain("<b>When the agent stops</b>");
+    expect(html).toContain("<span>When a session starts<small");
+    expect(html).toContain("<span>After a file edit<small");
+    expect(html).toContain("<span>When the agent stops<small");
     expect(html).toContain("PostToolUse Edit|Write · 5s timeout");
     expect(html).toContain("Stop · 30s timeout");
     expect(html).toContain("$PAWS_SKILL_DIR/scripts/impeccable");
@@ -456,7 +406,7 @@ describe("a found skill's own hooks", () => {
     expect(html).toMatch(
       /<input[^>]*disabled=""[^>]*name="skill-hook" value="\.claude\/skills\/impeccable#3"/,
     );
-    expect(html).toMatch(/<span[^>]*>Not supported<\/span>/);
+    expect(html).toContain("<span>Not supported<small");
     expect(html).toContain("UserPromptSubmit · 60s timeout");
     expect(html).toContain("Paws has no UserPromptSubmit hook.");
   });
@@ -478,19 +428,6 @@ describe("a found skill's own hooks", () => {
     ]);
     expect(html).toContain("Also add impeccable&#x27;s 1 hook");
     expect(html).toContain("Also add lint&#x27;s 1 hook");
-  });
-
-  test("the hook list fits a 390 px phone without horizontal scroll", () => {
-    const html = found([skill([sessionStart, afterEdit, stop, unsupported])]);
-    expect(classNames(html, "skill-pick")).toHaveLength(5);
-    for (const pick of classNames(html, "skill-pick")) {
-      expect(pick).toContain("grid-cols-[auto_minmax(0,1fr)]");
-      expect(pick).toContain("min-w-0");
-      expect(pick).toContain("[overflow-wrap:anywhere]");
-    }
-    for (const copy of classNames(html, "skill-pick-copy")) expect(copy).toContain("min-w-0");
-    expect(html).toMatch(/<span[^>]*class="[^"]*whitespace-normal[^"]*">Not supported/);
-    expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 });
 
@@ -523,7 +460,8 @@ test("installed skills lead; Add skill and skill roots open on demand and close 
     expect(roots.open).toBe(false);
     expect(add().contains(root.querySelector("#skill-upload"))).toBe(true);
     expect(roots.contains(root.querySelector("#skill-roots-form"))).toBe(true);
-    expect(roots.querySelector("summary")?.textContent).toBe("Repository skill roots (1)");
+    expect(roots.querySelector("summary h3")?.textContent).toBe("Repository skill roots");
+    expect(roots.querySelector(".ds-fold-value")?.textContent).toBe("1 repository");
     expect(root.querySelector("table")?.compareDocumentPosition(add() as never)).toBe(4);
     add().open = true;
     root.querySelector<HTMLInputElement>("#skill-source")!.value = "polish@2.0.0";

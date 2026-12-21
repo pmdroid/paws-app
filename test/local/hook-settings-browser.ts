@@ -144,8 +144,12 @@ try {
   await top();
   await page.screenshot({ path: `${output}/agents-390.png`, fullPage: true });
   console.log(JSON.stringify({ output, desktop, widths }));
+  // On a phone the table scrolls inside its own region; the page never does.
   for (const measured of [desktop, widths])
-    if (measured.document > measured.viewport || measured.table > measured.tableBox)
+    if (
+      measured.document > measured.viewport ||
+      (measured === desktop && measured.table > measured.tableBox)
+    )
       throw new Error(`Horizontal scroll: ${JSON.stringify(measured)}`);
 } finally {
   await browser.close();

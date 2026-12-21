@@ -175,7 +175,66 @@
   font-size: var(--t-body);
 }
 
+/* Agent instructions: rows and tables of three modules under one another. */
+.settings-instructions :is(form, fieldset),
+.settings-instructions > div {
+  gap: 0;
+}
+.settings-instructions .ds-controls:has(textarea, pre) {
+  max-width: none;
+}
+.settings-instructions .ds-choice .font-mono {
+  overflow-wrap: anywhere;
+}
+.settings-instructions .ds-controls > pre {
+  width: 100%;
+  white-space: pre-wrap;
+}
+.settings-instructions textarea {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding-bottom: var(--s-4);
+  font-size: var(--t-body);
+}
+.settings-instructions .settings-list :is(th, td) {
+  white-space: normal;
+}
+.settings-instructions .settings-list b {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-instructions .settings-list th:nth-child(2) {
+  min-width: 200px;
+}
+.settings-instructions .settings-list td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.settings-instructions .settings-list .settings-cell-end {
+  white-space: nowrap;
+}
+.settings-placeholders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+}
+.settings-fold-actions {
+  display: flex;
+  gap: var(--s-2);
+  padding-block: 0 var(--s-4);
+  padding-inline-start: 304px;
+}
+
 @media (max-width: 767px) {
+  .settings-fold-actions {
+    padding-inline-start: 0;
+  }
   .settings-page > main {
     padding-inline: var(--s-4);
   }
