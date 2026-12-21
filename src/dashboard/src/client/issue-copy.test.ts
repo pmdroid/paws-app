@@ -122,7 +122,7 @@ describe("pages outside the issue page talk about issues", () => {
     expect(views).not.toContain("runs");
     for (const view of views) {
       const entry = PAGES[view as keyof typeof PAGES];
-      expect(`${entry.title} ${entry.description}`).not.toMatch(RUN_WORD);
+      expect(entry.title).not.toMatch(RUN_WORD);
     }
   });
 

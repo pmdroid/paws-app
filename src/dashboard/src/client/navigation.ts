@@ -1,53 +1,23 @@
 import type { Route } from "./route";
 
 export const PAGES = {
-  overview: {
-    title: "Overview",
-    description: "Work delegated to Paws, verified and delivered.",
-  },
-  issues: {
-    title: "Issues",
-    description: "Every issue delegated to Paws, who owns it and what blocks it.",
-  },
-  alias: {
-    title: "Issues",
-    description: "Every issue delegated to Paws, who owns it and what blocks it.",
-  },
-  mergeQueue: {
-    title: "Merge queue",
-    description: "Every issue Closeout accepted that is waiting to merge, per repository.",
-  },
-  costs: { title: "Costs", description: "Agent, runner and VM costs." },
-  findings: {
-    title: "Findings",
-    description: "Review findings that did not block a merge and are still open, across issues.",
-  },
-  evidence: {
-    title: "Evidence",
-    description: "A Closeout video or screenshot the agent published for an issue.",
-  },
-  questions: {
-    title: "Questions",
-    description: "Review blocked work and answer questions.",
-  },
+  overview: { title: "Overview" },
+  issues: { title: "Issues" },
+  alias: { title: "Issues" },
+  mergeQueue: { title: "Merge queue" },
+  costs: { title: "Costs" },
+  findings: { title: "Findings" },
+  evidence: { title: "Evidence" },
+  questions: { title: "Questions" },
   notebooks: {
     title: "Notebooks",
     description:
       "What agents wrote down for your projects and repositories, and your own notebook. Correct an entry or undo a change.",
   },
-  runners: {
-    title: "Runners",
-    description: "Manage the runners that execute work for Paws.",
-  },
-  settings: {
-    title: "Settings",
-    description: "Manage your sign-in and your agent accounts.",
-  },
-  workspace: {
-    title: "Workspace",
-    description: "Configure agents, merging, repositories, and workspace access.",
-  },
-} satisfies Record<Route["view"], { title: string; description: string }>;
+  runners: { title: "Runners" },
+  settings: { title: "Settings" },
+  workspace: { title: "Workspace" },
+} satisfies Record<Route["view"], { title: string; description?: string }>;
 
 export const NAVIGATION = [
   {
