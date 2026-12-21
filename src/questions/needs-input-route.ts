@@ -1,4 +1,4 @@
-import { START_WAIT_KIND, needsInputSteps, type Db } from "../db";
+import { needsInputSteps, RISK_WAIT_REASON, START_WAIT_KIND, type Db } from "../db";
 
 /**
  * `GET /api/needs-input`: the waits on work the signed-in person started, with their count.
@@ -13,10 +13,11 @@ export type NeedsInputItem = {
   itemKey: string;
   title: string;
   /**
-   * `question` for a question to answer, `rounds` for spent review rounds to decide, `start` for
-   * work asked to start through MCP that waits for approval on its page.
+   * `question` for a question to answer, `rounds` for spent review rounds to decide, `closeout`
+   * for a blocked Closeout, `start` for work asked to start through MCP that waits for approval on
+   * its page, `risk` for a merge waiting on a risk approval.
    */
-  wait: "question" | "rounds" | "closeout" | "start";
+  wait: "question" | "rounds" | "closeout" | "start" | "risk";
   askedAt: number;
 };
 
@@ -29,9 +30,11 @@ export type NeedsInputOptions = {
   sessionIds: readonly string[] | undefined;
 };
 
-const waitOf = (kind: string): NeedsInputItem["wait"] =>
+const waitOf = (kind: string, reason: string | null): NeedsInputItem["wait"] =>
   kind === "link"
-    ? "rounds"
+    ? reason === RISK_WAIT_REASON
+      ? "risk"
+      : "rounds"
     : kind === "closeout-help"
       ? "closeout"
       : kind === START_WAIT_KIND
@@ -63,7 +66,7 @@ export async function handleNeedsInput(
       itemId: row.itemId,
       itemKey: row.itemKey,
       title: row.title,
-      wait: waitOf(row.kind),
+      wait: waitOf(row.kind, row.reason),
       askedAt: row.askedAt,
     })),
   };

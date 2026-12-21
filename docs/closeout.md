@@ -24,4 +24,4 @@ After verification accepts the candidate, the pull request enters the merge queu
 
 To compare Rulecheck's CI receipts with Closeout without changing what Closeout decides, see [Rulecheck shadow comparison](rulecheck-shadow.md).
 
-Keep work left for later in tracker issues so it can be delegated and reviewed separately.
+When the pull request merges, each part it left for later becomes a Linear issue under the item's issue, delegated to Paws. Work with no Linear issue keeps those parts as follow-up work in Paws instead, linked to the merged item. That follow-up work waits for a person to start or dismiss it.

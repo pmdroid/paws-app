@@ -13,8 +13,11 @@ import {
 } from "../db";
 import { saveWorkSteps, type StartActor, type StartRefusal } from "../work-start";
 
-/** Why the follow-ups are kept as they are. */
-export type FollowUpKind = "plan" | "finding";
+/**
+ * Where the follow-ups came from: a plan's steps, a review finding, or the parts a merged pull
+ * request left for later.
+ */
+export type FollowUpKind = "plan" | "finding" | "left_for_later";
 
 export type SaveFollowUpsInput = {
   /** The work item that produced the follow-ups. It must have been started in Paws. */

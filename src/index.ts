@@ -3339,7 +3339,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ? "read"
                 : "write";
             }),
-          authorizeItem: async (item, signal, selectedRepository) => {
+          authorizeItem: async (item, signal, selectedRepository, { fresh }) => {
             const deny = <T>(result: T): T => {
               members?.forget();
               return result;
@@ -3363,7 +3363,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
             );
             const identity = await members
-              .member(currentOrganizationId, actorId, signal)
+              .member(currentOrganizationId, actorId, signal, { fresh })
               .catch((error: unknown) => {
                 members?.forget();
                 throw error;
@@ -4222,6 +4222,7 @@ export function createGitHubIntegration(input: {
     item: WorkItemRecord,
     signal: AbortSignal,
     repository: RepositoryBinding,
+    options: { fresh: boolean },
   ) => Promise<boolean | GitHubDenial>;
   integrationIdentity: (q: Q, item: WorkItemRecord) => Steps<string>;
   currentIntegrationItem?: (q: Q, item: WorkItemRecord) => Steps<boolean | GitHubDenial>;
@@ -4242,7 +4243,7 @@ export function createGitHubIntegration(input: {
     current: input.currentIntegrationItem ?? (() => syncSteps(() => true)),
     unavailableRetryMs: [2_000, 5_000, 10_000, 20_000, 30_000],
     identity: input.integrationIdentity,
-    authorize: async (item: WorkItemRecord, signal: AbortSignal) => {
+    authorize: async (item: WorkItemRecord, signal: AbortSignal, options: { fresh: boolean }) => {
       const selected = await input.repositoryForItem(item);
       if (selected === null)
         return {
@@ -4250,7 +4251,7 @@ export function createGitHubIntegration(input: {
           reason:
             "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
         };
-      return input.authorizeItem ? input.authorizeItem(item, signal, selected) : true;
+      return input.authorizeItem ? input.authorizeItem(item, signal, selected, options) : true;
     },
     async check(item: WorkItemRecord, signal: AbortSignal) {
       const selected = await input.repositoryForItem(item);
