@@ -44,6 +44,17 @@ export interface StatusVmUsage {
   /** Awake time Paws has no price for. Time on a host runner is a runner charge instead. */
   unpricedMs: number;
   status: AmountStatus;
+  /**
+   * The hourly rates Paws priced this runtime at, one per distinct rate, in micros. Absent in
+   * older payloads. Ledger days use the ledger's charge, not these rates.
+   */
+  rates?: StatusVmRate[];
+}
+
+/** One hourly VM rate: `hourlyMicros` of `currency` per hour of awake runtime. */
+export interface StatusVmRate {
+  currency: string;
+  hourlyMicros: number;
 }
 
 /** The item's share of priced runners, from the daily ledger. Never part of `combined`. */
@@ -203,6 +214,16 @@ function readAmounts(body: Record<string, unknown>, key: string, path: string): 
   return list(body, key, path).map((entry, index) => readAmount(entry, `${path}.${key}[${index}]`));
 }
 
+function readRates(body: Record<string, unknown>, path: string): StatusVmRate[] {
+  return list(body, "rates", path).map((entry, index) => {
+    const rate = object(entry, `${path}.rates[${index}]`);
+    return {
+      currency: text(rate, "currency", `${path}.rates[${index}]`),
+      hourlyMicros: count(rate, "hourlyMicros", `${path}.rates[${index}]`),
+    };
+  });
+}
+
 function status(body: Record<string, unknown>, path: string): AmountStatus {
   return oneOf(text(body, "status", path), AMOUNT_STATUSES, `${path}.status`);
 }
@@ -238,6 +259,7 @@ function readTotals(input: unknown, path: string): StatusTimeCostTotals {
       amounts: readAmounts(vm, "amounts", at("vm")),
       unpricedMs: count(vm, "unpricedMs", at("vm")),
       status: status(vm, at("vm")),
+      ...(vm.rates === undefined ? {} : { rates: readRates(vm, at("vm")) }),
     },
     runner: {
       amounts: readAmounts(runner, "amounts", at("runner")),

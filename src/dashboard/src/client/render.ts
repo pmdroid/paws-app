@@ -628,9 +628,10 @@ function issuePage(
                         : line("No action needed.", now.reason);
     const summary = `${originLine(item, snapshot.generatedAt)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}${
       issueTimeCost(snapshot.timeCost, {
-        detailed,
+        view: mode,
         itemId: item.id,
-        open: sectionOpen(closeout, timeCostToggleKey(item.id), false),
+        open: sectionOpen(closeout, timeCostToggleKey(item.id, mode), detailed),
+        setup: { view: vmSetup, phase: snapshot.issueVm?.phase ?? null },
       }) || '<p id="issue-costs" class="tabular-nums" hidden></p>'
     }`;
     return `${pageHeading("issues")}${issueLayout({

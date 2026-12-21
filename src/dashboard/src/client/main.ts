@@ -1085,6 +1085,8 @@ function onClick(event: MouseEvent): void {
   const checkId = holder?.getAttribute("data-check") ?? "";
   if (!itemId || !Number.isInteger(attempt) || attempt < 1) return;
   if (action === "section-toggle") {
+    // A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
+    if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }
