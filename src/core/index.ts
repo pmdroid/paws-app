@@ -1,5 +1,5 @@
 export type { IssueBrief, WorkBrief } from "./brief";
-export { LINEAR_PROVIDER, linearIssueRef, type IssueRef, type SessionIdentity } from "./identity";
+export { LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
   isWorkKeyPrefix,
@@ -9,7 +9,6 @@ export {
   pawsKeyPrefixCandidates,
   pullRequestTitleFor,
   WORK_KEY_FORMAT,
-  workKeyPrefix,
 } from "./paws-key";
 export {
   connectionChangeResetsAccess,

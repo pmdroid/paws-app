@@ -10,10 +10,7 @@ export const PAWS_KEY_PREFIX = "PAWS";
 /** A key prefix: what comes before the dash. Hoot accepts up to 32 of these characters. */
 const PREFIX = /^[A-Z][A-Z0-9_]{0,31}$/;
 
-/**
- * The key format the Hoot integration accepts, `PREFIX-<n>` with n from 1; the same pattern as
- * `src/server/hoot-integration.ts`, which also caps n at {@link PAWS_KEY_MAX}.
- */
+/** The key of a work item or an issue, `PREFIX-<n>` with n from 1. */
 export const WORK_KEY_FORMAT = /^[A-Z][A-Z0-9_]{0,31}-([1-9][0-9]{0,9})$/;
 
 /** The largest key number Hoot accepts, so every Paws key is one Hoot can name. */
@@ -29,12 +26,6 @@ export function pawsKey(prefix: string, n: number): string {
   if (!Number.isSafeInteger(n) || n < 1 || n > PAWS_KEY_MAX)
     throw new Error(`Paws key counter out of range: ${n}`);
   return `${prefix}-${n}`;
-}
-
-/** What comes before the last dash of a key, or `null` for a key without one. */
-export function workKeyPrefix(key: string): string | null {
-  const dash = key.lastIndexOf("-");
-  return dash > 0 ? key.slice(0, dash) : null;
 }
 
 /**
