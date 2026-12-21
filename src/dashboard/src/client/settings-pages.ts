@@ -201,9 +201,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "audit",
     name: "Audit history",
-    description: "Review changes to workspace access and settings.",
+    description: "Changes to workspace access and settings.",
 
-    sections: ["Recent changes"],
+    sections: [],
   },
   {
     id: "experimental",
@@ -360,8 +360,8 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   integrations: () => mountPoint("issue-sources") + mountPoint("doctor-checks"),
   webhooks: () => mountPoint("webhook-settings"),
   debug: () => mountPoint("debug-settings", "agent-settings"),
-  members: () => "",
-  audit: () => "",
+  members: () => mountPoint("members-settings"),
+  audit: () => mountPoint("audit-settings"),
 };
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {

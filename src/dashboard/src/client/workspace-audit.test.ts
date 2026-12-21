@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLButtonElement } from "happy-dom";
-import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
-import { initializeWorkspaceAudit } from "./workspace-audit";
+import { initializeWorkspaceAccess } from "./workspace";
+import { createAuditSettings } from "./workspace-audit";
 
-const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+const globals = [
+  "window",
+  "document",
+  "location",
+  "sessionStorage",
+  "Element",
+  "HTMLElement",
+  "Event",
+] as const;
 const saved = new Map<string, unknown>();
 const originalFetch = globalThis.fetch;
 let window: Window;
@@ -24,6 +32,8 @@ beforeEach(() => {
   }
   requests = [];
   globalThis.fetch = (async (url: string) => {
+    if (url === "/api/auth/session")
+      return Response.json({ userId: "u1", role: "admin", workspaceId: "w", workspaces: [] });
     requests.push(url);
     return Response.json(
       url.includes("before=")
@@ -38,7 +48,6 @@ beforeEach(() => {
 afterEach(async () => {
   await unmountReactRoots();
   globalThis.fetch = originalFetch;
-  clearSettingsLoads();
   for (const key of globals) (globalThis as Record<string, unknown>)[key] = saved.get(key);
   void window.happyDOM.abort();
 });
@@ -48,13 +57,19 @@ const rows = () =>
     [...row.querySelectorAll("td")].map((cell) => cell.textContent),
   );
 
-test("each audit row leads with the change, then person, exact time and subject", async () => {
-  initializeWorkspaceAudit(window.document.body as unknown as HTMLElement);
-  settingsPageShown("audit");
+async function open() {
+  await initializeWorkspaceAccess(() => "audit");
+  window.document.body.innerHTML =
+    '<div id="settings-head-actions"></div><div id="audit-settings"></div>';
+  createAuditSettings().mount(
+    window.document.querySelector("#audit-settings") as unknown as HTMLElement,
+  );
   await settleReactWork();
-  const heading = window.document.querySelector("h2")!;
-  expect(heading.textContent).toBe("Recent changes");
-  expect(heading.parentElement!.querySelector('[data-audit="refresh"]')!.textContent).toBe(
+}
+
+test("each audit row leads with the change, then person, exact time and subject", async () => {
+  await open();
+  expect(window.document.querySelector("#settings-head-actions button")!.textContent).toBe(
     "Refresh history",
   );
   expect(
@@ -64,20 +79,18 @@ test("each audit row leads with the change, then person, exact time and subject"
   expect(rows()[0]).toEqual([
     "workspace member role changed",
     "Admin",
-    date.toLocaleString(),
+    window.document.querySelector("time")!.textContent,
     "Person",
   ]);
+  expect(window.document.querySelector("time")!.title).toBe(date.toLocaleString());
   expect(rows()[1]![1]).toBe("u2");
   expect(window.document.querySelector("time")!.getAttribute("datetime")).toBe(date.toISOString());
   expect(requests).toEqual(["/api/workspaces/audit"]);
 });
 
 test("Load older changes appends after the entries and hides on the last page", async () => {
-  initializeWorkspaceAudit(window.document.body as unknown as HTMLElement);
-  settingsPageShown("audit");
-  await settleReactWork();
+  await open();
   const older = window.document.querySelector<HTMLButtonElement>('[data-audit="older"]')!;
-  expect(older.hidden).toBe(false);
   expect(
     window.document.querySelector("[data-audit-table]")!.nextElementSibling!.contains(older),
   ).toBe(true);
@@ -89,5 +102,23 @@ test("Load older changes appends after the entries and hides on the last page", 
     ["u2", "workspace"],
     ["Paws", "github-integration"],
   ]);
-  expect(older.hidden).toBe(true);
+  expect(window.document.querySelector('[data-audit="older"]')).toBeNull();
+});
+
+test("a refused reader sees no changes, and Refresh history tries again", async () => {
+  await open();
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(null, { status: 403 })) as unknown as typeof fetch;
+  const refresh = () =>
+    window.document.querySelector<HTMLButtonElement>("#settings-head-actions button")!;
+  refresh().click();
+  await settleReactWork();
+  expect(rows()).toEqual([]);
+  expect(window.document.querySelector('[role="status"]')!.textContent).toContain(
+    "Workspace administration is required.",
+  );
+  globalThis.fetch = answer;
+  refresh().click();
+  await settleReactWork();
+  expect(rows()).toHaveLength(2);
 });

@@ -1,7 +1,11 @@
 import { journalCaught } from "../journal";
+import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { loadWhenShown } from "./settings-loads";
+import { paintSettingsActions, settingsStatus, settingsTable } from "./settings-markup";
+import { settingsTime } from "./settings-time";
 import { renderMarkup } from "./theme";
+import { filterTab } from "./ui/design-markup";
+import { workspaceReader, workspaceUserId } from "./workspace";
 
 export type WorkspaceMemberRow = {
   id: string;
@@ -24,130 +28,177 @@ const FILTERS: [MemberFilter, string][] = [
   ["active", "Active"],
   ["revoked", "Revoked"],
 ];
-
-const LAST_ADMIN = "The workspace must keep an active admin.";
+const EMPTY: Record<MemberFilter, string> = {
+  all: "No members yet.",
+  active: "No member is active.",
+  revoked: "No member has revoked access.",
+};
+const ROLES = { admin: "Admin", member: "Member" } as const;
+const COLUMNS = ["Member", "Role", "Status", "Last sign-in", "Runners", "Open items"].map(
+  (label) => ({ label }),
+);
 
 function memberStatus(member: WorkspaceMemberRow): "active" | "revoked" | "inactive" {
   if (member.revokedAt !== null) return "revoked";
   return member.active ? "active" : "inactive";
 }
 
+const matches = (member: WorkspaceMemberRow, filter: MemberFilter) =>
+  filter === "all" || memberStatus(member) === filter;
+
 function count(value: number, noun: string): string {
   return `${value} ${noun}${value === 1 ? "" : "s"}`;
 }
 
-function time(at: number): string {
-  const date = new Date(at);
-  return `<time datetime="${date.toISOString()}">${esc(date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}</time>`;
+function statusCell(member: WorkspaceMemberRow): string {
+  const status = memberStatus(member);
+  if (status === "active") return settingsStatus("ok", "Active");
+  if (status === "inactive") return settingsStatus("attention", "Not in Linear");
+  return `${settingsStatus("off", "Revoked")}<span class="ds-hint">by ${esc(member.revokedByName ?? member.revokedBy ?? "an admin")}, ${settingsTime(member.revokedAt!)}</span>`;
+}
+
+/** The role, with a menu when this admin may change something about the member. */
+function roleCell(member: WorkspaceMemberRow, own: boolean, lastAdmin: boolean): string {
+  const id = esc(member.id);
+  const role = ROLES[member.role];
+  const status = memberStatus(member);
+  const other = member.role === "admin" ? "member" : "admin";
+  const actions = [
+    ...(status === "active" && !lastAdmin
+      ? [
+          `<button type="button" data-member-role="${id}" value="${other}">Make ${ROLES[other].toLowerCase()}</button>`,
+        ]
+      : []),
+    ...(status === "revoked"
+      ? [`<button type="button" data-member-restore="${id}">Restore access</button>`]
+      : own || lastAdmin
+        ? []
+        : [`<button type="button" data-member-revoke="${id}">Revoke access</button>`]),
+  ];
+  if (actions.length === 0) return role;
+  return `<div data-design-primitive><button class="settings-menu-button" type="button" id="member-actions-${id}" popovertarget="member-menu-${id}">${role}<span class="sr-only">, change role or access for ${esc(member.name)}</span><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><div class="settings-menu" id="member-menu-${id}" popover>${actions.join("")}</div></div>`;
 }
 
 export function membersTableMarkup(
   members: readonly WorkspaceMemberRow[],
-  input: { userId: string; filter: MemberFilter },
+  input: { userId: string | null; filter: MemberFilter },
 ): string {
   const usableAdmins = members.filter(
     (member) => member.role === "admin" && memberStatus(member) === "active",
   ).length;
-  const shown = members.filter(
-    (member) => input.filter === "all" || memberStatus(member) === input.filter,
-  );
-  if (shown.length === 0)
-    return `<p class="muted">${input.filter === "revoked" ? "No member has revoked access." : "No members match this filter."}</p>`;
-  const rows = shown.map((member) => {
-    const status = memberStatus(member);
-    const lastAdmin = member.role === "admin" && status === "active" && usableAdmins <= 1;
-    const reasonId = `member-reason-${esc(member.id)}`;
-    const statusCell =
-      status === "revoked"
-        ? `<span class="pill err">Revoked</span><span class="muted">by ${esc(member.revokedByName ?? member.revokedBy ?? "an admin")} · ${time(member.revokedAt!)}</span>`
-        : status === "inactive"
-          ? '<span class="pill warn">Not in Linear</span>'
-          : '<span class="pill ok">Active</span>';
-    const roleDisabled = status !== "active" || lastAdmin;
-    const roleSelect = `<label><span class="sr-only">Role for ${esc(member.name)}</span><select class="min-w-32" data-member-role="${esc(member.id)}"${roleDisabled ? " disabled" : ""}${lastAdmin ? ` aria-describedby="${reasonId}"` : ""}>${(
-      [
-        ["admin", "Admin"],
-        ["member", "Member"],
-      ] as const
-    )
-      .map(
-        ([role, label]) =>
-          `<option value="${role}"${role === member.role ? " selected" : ""}>${label}</option>`,
-      )
-      .join("")}</select></label>`;
-    const action =
-      status === "revoked"
-        ? `<button class="btn" type="button" data-member-restore="${esc(member.id)}">Restore access</button>`
-        : member.id === input.userId
-          ? ""
-          : `<button class="btn" type="button" data-member-revoke="${esc(member.id)}"${lastAdmin ? ` disabled aria-describedby="${reasonId}"` : ""}>Revoke access</button>`;
-    const reason = lastAdmin
-      ? `<span class="muted" id="${reasonId}" data-member-reason>${LAST_ADMIN}</span>`
-      : "";
-    return `<tr data-member="${esc(member.id)}"><td><div class="flex min-w-0 flex-col"><strong>${esc(member.name)}${member.id === input.userId ? ' <span class="muted">(you)</span>' : ""}</strong><span class="muted">${esc(member.email)}</span></div></td><td><div class="flex min-w-0 flex-col items-start gap-1">${roleSelect}${reason}</div></td><td><div class="flex min-w-0 flex-col items-start gap-1">${statusCell}</div></td><td data-label="Last sign-in">${member.lastSignInAt === null ? '<span class="muted">Never</span>' : time(member.lastSignInAt)}</td><td data-label="Runners">${member.runners}</td><td data-label="Open items">${member.openItems}</td><td>${action}</td></tr>`;
+  return settingsTable({
+    label: "Workspace members",
+    columns: COLUMNS,
+    rows: members
+      .filter((member) => matches(member, input.filter))
+      .map((member) => {
+        const own = member.id === input.userId;
+        const lastAdmin =
+          member.role === "admin" && memberStatus(member) === "active" && usableAdmins <= 1;
+        return {
+          attributes: `data-member="${esc(member.id)}"`,
+          cells: [
+            `<strong>${esc(member.name)}</strong>${own ? " (you)" : ""} ${esc(member.email)}`,
+            roleCell(member, own, lastAdmin),
+            statusCell(member),
+            member.lastSignInAt === null ? "Never" : settingsTime(member.lastSignInAt),
+            String(member.runners),
+            String(member.openItems),
+          ],
+        };
+      }),
+    empty: EMPTY[input.filter],
   });
-  return `<div class="member-records"><table tabindex="0" aria-label="Workspace members" class="members-table"><thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col">Runners</th><th scope="col">Open items</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
-function filtersMarkup(shown: MemberFilter): string {
-  return `<div class="row" role="group" aria-label="Show members">${FILTERS.map(([filter, label]) => `<button class="btn" type="button" id="member-filter-${filter}" data-member-filter="${filter}" aria-pressed="${filter === shown}">${label}</button>`).join("")}</div>`;
+function filtersMarkup(members: readonly WorkspaceMemberRow[], shown: MemberFilter): string {
+  return `<div data-design-primitive><div class="ds-tabs" role="group" aria-label="Show members"><div class="ds-markup-slot">${FILTERS.map(
+    ([filter, label]) =>
+      filterTab({
+        label,
+        count: members.filter((member) => matches(member, filter)).length,
+        active: filter === shown,
+        id: `member-filter-${filter}`,
+        ...{ "data-member-filter": filter },
+      }),
+  ).join("")}</div></div></div>`;
 }
 
 export function revokeDialogMarkup(member: WorkspaceMemberRow): string {
   return `<dialog aria-labelledby="member-revoke-heading" data-member-dialog><form method="dialog" class="dialog-body"><h2 id="member-revoke-heading">Revoke access for ${esc(member.name)}?</h2><p>This cuts off ${esc(member.name)} now:</p><ul class="list-disc space-y-1 pl-6"><li>Signed out of Paws now.</li><li>${count(member.runners, "runner")} revoked.</li><li>${count(member.openItems, "open item")} stopped.</li><li>Can't sign in or delegate to Paws again until an admin restores access.</li></ul><div class="dialog-actions"><button class="btn" type="submit" value="cancel">Cancel</button><button class="btn primary" type="submit" value="revoke" data-member-confirm>Revoke access</button></div></form></dialog>`;
 }
 
-export function initializeWorkspaceMembers(
-  root: HTMLElement,
-  session: { userId?: string; role: string; csrfToken: string },
-): void {
-  const section = document.createElement("section");
-  section.dataset.settingsPage = "members";
-  root.append(section);
-  if (session.role !== "admin") return;
-  renderMarkup(
-    section,
-    `<div class="between"><div data-members-filters>${filtersMarkup("all")}</div><button class="btn" type="button" data-members-refresh>Refresh members</button></div><p class="empty:hidden" role="status" data-members-feedback></p><div data-members-table></div><div data-members-dialog></div>`,
-  );
-  const filters = section.querySelector<HTMLElement>("[data-members-filters]")!;
-  const table = section.querySelector<HTMLElement>("[data-members-table]")!;
-  const feedback = section.querySelector<HTMLElement>("[data-members-feedback]")!;
-  const dialogHost = section.querySelector<HTMLElement>("[data-members-dialog]")!;
-  const refresh = section.querySelector<HTMLButtonElement>("[data-members-refresh]")!;
-  let members: WorkspaceMemberRow[] = [];
+export function createMembersSettings() {
+  let root: HTMLElement | null = null;
+  let reader = "";
+  let members: WorkspaceMemberRow[] | null = null;
   let filter: MemberFilter = "all";
+  let message = "";
+  let loading = false;
   let busy = false;
 
-  function render() {
-    renderMarkup(table, membersTableMarkup(members, { userId: session.userId ?? "", filter }));
-    renderMarkup(filters, filtersMarkup(filter));
+  const slot = (name: string) => root?.querySelector<HTMLElement>(`[data-members-${name}]`) ?? null;
+
+  function say(text: string) {
+    message = text;
+    const feedback = slot("feedback");
+    if (feedback) feedback.textContent = text;
   }
 
-  async function load() {
-    refresh.disabled = true;
+  function paintRefresh() {
+    if (!root?.isConnected) return;
+    paintSettingsActions(
+      `<button class="btn" type="button" id="members-refresh" data-members-refresh${loading ? " disabled" : ""}>Refresh members</button>`,
+    );
+    document
+      .querySelector("[data-members-refresh]")
+      ?.addEventListener("click", () => void load("Members refreshed."));
+  }
+
+  function paint() {
+    const [filters, table] = [slot("filters"), slot("table")];
+    if (!filters || !table || !members) return;
+    renderMarkup(filters, filtersMarkup(members, filter));
+    renderMarkup(
+      table,
+      `<div>${membersTableMarkup(members, { userId: workspaceUserId(), filter })}<p class="ds-hint settings-records-note">The workspace must keep an active admin. Revoke is on each row's menu.</p></div>`,
+    );
+  }
+
+  async function load(done = "") {
+    if (loading) return;
+    const asked = reader;
+    loading = true;
+    paintRefresh();
+    if (!members) say("Loading members…");
     try {
       const response = await fetch("/api/workspaces/members", { cache: "no-store" });
       if (!response.ok)
         throw new Error("Members could not be loaded. Refresh members to try again.");
-      members = ((await response.json()) as { members: WorkspaceMemberRow[] }).members;
-      render();
+      const loaded = ((await response.json()) as { members: WorkspaceMemberRow[] }).members;
+      if (asked !== reader) return;
+      members = loaded;
+      paint();
+      say(done);
     } catch (error) {
       journalCaught(error, "workspace-members.load.fetch", null);
-      feedback.textContent =
-        error instanceof Error ? error.message : "Members could not be loaded.";
+      say(error instanceof Error ? error.message : "Members could not be loaded.");
     } finally {
-      refresh.disabled = false;
+      loading = false;
+      paintRefresh();
+      if (asked !== reader) void load();
     }
   }
 
   async function change(body: Record<string, unknown>, done: string) {
     if (busy) return;
     busy = true;
-    feedback.textContent = "Saving…";
+    say("Saving…");
+    let outcome = done;
     try {
       const response = await fetch("/api/workspaces/members", {
         method: "PUT",
-        headers: { "content-type": "application/json", "x-paws-csrf": session.csrfToken },
+        headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
         body: JSON.stringify(body),
       });
       if (!response.ok) {
@@ -157,20 +208,20 @@ export function initializeWorkspaceMembers(
         })) as { error?: string } | null;
         throw new Error(data?.error ?? "The change could not be saved. Try again.");
       }
-      feedback.textContent = done;
     } catch (error) {
       journalCaught(error, "workspace-members.change.fetch", null);
-      feedback.textContent =
-        error instanceof Error ? error.message : "The change could not be saved.";
+      outcome = error instanceof Error ? error.message : "The change could not be saved.";
     } finally {
       busy = false;
-      await load();
     }
+    await load(outcome);
   }
 
   function confirmRevoke(member: WorkspaceMemberRow) {
-    renderMarkup(dialogHost, revokeDialogMarkup(member));
-    const dialog = dialogHost.querySelector<HTMLDialogElement>("dialog")!;
+    const host = slot("dialog");
+    if (!host) return;
+    renderMarkup(host, revokeDialogMarkup(member));
+    const dialog = host.querySelector<HTMLDialogElement>("dialog")!;
     dialog.addEventListener("close", () => {
       if (dialog.returnValue === "revoke")
         void change({ userId: member.id, revoked: true }, `${member.name} can no longer use Paws.`);
@@ -182,36 +233,61 @@ export function initializeWorkspaceMembers(
     dialog.querySelector<HTMLButtonElement>('[value="cancel"]')?.focus();
   }
 
-  section.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-member-filter],[data-member-revoke],[data-member-restore]",
+  function click(event: Event) {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      "[data-member-filter],[data-member-role],[data-member-revoke],[data-member-restore]",
     );
-    if (target === null) return;
-    if (target.dataset.memberFilter) {
-      filter = target.dataset.memberFilter as MemberFilter;
-      render();
+    if (!target || !members) return;
+    const { memberFilter, memberRole, memberRevoke, memberRestore } = target.dataset;
+    if (memberFilter) {
+      filter = memberFilter as MemberFilter;
+      paint();
       return;
     }
     const member = members.find(
-      (entry) => entry.id === (target.dataset.memberRevoke ?? target.dataset.memberRestore),
+      (entry) => entry.id === (memberRole ?? memberRevoke ?? memberRestore),
     );
-    if (member === undefined) return;
-    if (target.dataset.memberRevoke) confirmRevoke(member);
+    if (!member) return;
+    // Closing the menu gives the focus back to its button before a dialog or a repaint needs it.
+    target.closest<HTMLElement>("[popover]")?.hidePopover?.();
+    if (memberRevoke) confirmRevoke(member);
+    else if (memberRole)
+      void change(
+        { userId: member.id, role: target.value },
+        `${member.name} is now ${target.value === "admin" ? "an admin" : "a member"}.`,
+      );
     else
       void change(
         { userId: member.id, revoked: false },
         `${member.name} can sign in again. Their runners stay revoked until they pair them again.`,
       );
-  });
-  section.addEventListener("change", (event) => {
-    const select = event.target as HTMLSelectElement;
-    const member = members.find((entry) => entry.id === select.dataset.memberRole);
-    if (member === undefined || select.value === member.role) return;
-    void change(
-      { userId: member.id, role: select.value },
-      `${member.name} is now ${select.value === "admin" ? "an admin" : "a member"}.`,
-    );
-  });
-  refresh.addEventListener("click", () => void load());
-  loadWhenShown("members", () => void load());
+  }
+
+  return {
+    mount(next: HTMLElement) {
+      const nextReader = workspaceReader();
+      if (nextReader !== reader) {
+        reader = nextReader;
+        members = null;
+        filter = "all";
+        message = "";
+      } else if (next === root) return;
+      if (next !== root) next.addEventListener("click", click);
+      root = next;
+      if (workspaceUserId() === null) {
+        renderMarkup(
+          root,
+          '<p class="settings-empty">Configure workspace sign-in to manage members.</p>',
+        );
+        return;
+      }
+      renderMarkup(
+        root,
+        `<div class="settings-records"><div class="settings-records-bar"><div data-members-filters></div><p class="ds-hint" role="status" data-members-feedback>${esc(message)}</p></div><div data-members-table></div><div data-members-dialog></div></div>`,
+      );
+      paintRefresh();
+      paint();
+      if (!members) void load();
+    },
+  };
 }

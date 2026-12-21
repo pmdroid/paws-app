@@ -4,9 +4,7 @@ import { clearRepositorySettings } from "./repository-settings";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
-import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
@@ -31,6 +29,13 @@ let signedInReader = "";
 
 export function workspaceReader(): string {
   return signedInReader;
+}
+
+/** The signed-in person's id, or null when this Paws has no workspace sign-in. */
+export function workspaceUserId(): string | null {
+  return signedInReader.startsWith("[")
+    ? ((JSON.parse(signedInReader) as (string | null)[])[0] ?? "")
+    : null;
 }
 
 /** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
@@ -98,8 +103,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       root.dataset.loaded = "true";
       renderMarkup(
         root,
-        '<div id="account-settings" data-settings-page="account"></div><p data-settings-page="integrations">Configure workspace sign-in to manage service connections.</p><p data-settings-page="members">Configure workspace sign-in to manage members.</p>' +
-          '<p data-settings-page="audit">Configure workspace sign-in to view workspace changes.</p>',
+        '<div id="account-settings" data-settings-page="account"></div><p data-settings-page="integrations">Configure workspace sign-in to manage service connections.</p>',
       );
       initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
     }
@@ -221,12 +225,10 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     { ...session, workspace: workspaceName, linear },
     () => signOut(session.csrfToken),
   );
-  initializeWorkspaceMembers(root, session);
   if (session.role === "admin") {
     // The Linear connection and its secrets only apply while Linear is connected.
     if (linear) initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, true, linear);
-    initializeWorkspaceAudit(root);
   }
   showWorkspaceSettingsPage(page());
   return true;

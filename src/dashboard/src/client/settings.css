@@ -180,6 +180,73 @@
 .settings-table .settings-cell-end {
   text-align: end;
 }
+.settings-table strong {
+  color: var(--g9);
+  font-weight: 500;
+}
+.settings-records {
+  display: grid;
+  gap: var(--s-3);
+  max-width: 900px;
+}
+.settings-records > * {
+  min-width: 0;
+}
+.settings-records-note {
+  margin-top: var(--s-2);
+}
+.settings-records-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+}
+.settings-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 24px;
+  margin-inline: calc(-1 * var(--s-1));
+  padding-inline: var(--s-1);
+  border-radius: var(--radius-s);
+}
+.settings-menu-button:hover {
+  background: var(--g2);
+}
+.settings-menu-button svg {
+  fill: none;
+  stroke: var(--g7);
+  stroke-width: 1.6;
+}
+.settings-menu {
+  inset: auto;
+  min-width: 160px;
+  margin: var(--s-1) 0 0;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block;
+  padding: var(--s-1);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--g0);
+  color: var(--g9);
+  box-shadow: var(--pop-shadow);
+}
+.settings-menu button {
+  display: block;
+  width: 100%;
+  min-height: var(--control);
+  padding-inline: var(--s-2);
+  border-radius: var(--radius-s);
+  text-align: start;
+}
+.settings-menu button:hover {
+  background: var(--g2);
+}
+:is(.settings-menu, .settings-records) button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .settings-empty {
   color: var(--g7);
   font-size: var(--t-body);
