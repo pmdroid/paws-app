@@ -94,7 +94,7 @@ const SIZE = [
   { key: "vmDiskGb", label: "Disk per VM", unit: "GB", min: 10, max: 500 },
   { key: "reserveVcpus", label: "CPUs kept for the host", unit: "vCPU", min: 0, max: 64 },
   { key: "reserveMemoryGb", label: "Memory kept for the host", unit: "GB", min: 0, max: 256 },
-  { key: "slotCap", label: "Most VMs at once", unit: "blank for no limit", min: 1, max: 64 },
+  { key: "slotCap", label: "Most VMs at once", unit: "optional", min: 1, max: 64 },
 ] as const;
 const HOST_SIZES = [
   "2/4/30",
@@ -254,7 +254,16 @@ export function createIssueVmSettings() {
       const value = limits?.[key];
       if (value === undefined) return [];
       if (!admin())
-        return [settingsRow({ label, hint: key === "perMember" ? hint : undefined }, name(value))];
+        return [
+          settingsRow(
+            {
+              label,
+              hint:
+                key === "perMember" ? "How many issue VMs one member may run at once." : undefined,
+            },
+            name(value),
+          ),
+        ];
       const id = limitId(key);
       const selected = Number(shown(id, String(value)));
       const options = [...new Set([...choices, value, selected])]

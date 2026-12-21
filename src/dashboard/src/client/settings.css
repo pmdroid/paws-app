@@ -203,8 +203,25 @@
   width: 100%;
   max-width: 400px;
 }
-.settings-vms :is(details, summary) {
+.settings-vms .ds-controls details {
+  width: 100%;
   margin: 0;
+}
+.settings-vms .ds-controls p {
+  font-size: var(--t-body);
+}
+.settings-vms .ds-controls :is(.settings-lines, .settings-unit, .ds-hint) {
+  font-size: var(--t-meta);
+}
+.settings-vms .ds-controls .settings-lines p {
+  font-size: var(--t-meta);
+  line-height: 22px;
+}
+.settings-vms summary:not(.btn, .ds-setting) {
+  width: fit-content;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
 }
 .settings-vms a {
   font-weight: 500;

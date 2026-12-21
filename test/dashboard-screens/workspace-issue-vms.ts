@@ -131,8 +131,23 @@ const admin = {
 const path = "/workspace/issue-vms";
 const ready = "#issue-vm-settings .ds-setting";
 
+const memberApi = {
+  ...shared,
+  "/api/auth/session": session("member"),
+  "/api/settings/issue-vm/members": members([{ ...aisha, role: "member" }]),
+  "/api/runners/issue-vms": { vms: own },
+};
+
 export default [
   { name: "workspace-issue-vms", path, now, ready, api: admin },
+  {
+    name: "workspace-issue-vms-in-use",
+    path,
+    now,
+    ready,
+    api: admin,
+    act: (page) => page.locator("#issue-vm-members").scrollIntoViewIfNeeded(),
+  },
   {
     name: "workspace-issue-vms-hosts",
     path,
@@ -153,16 +168,13 @@ export default [
       await page.locator(`#vm-host-${HOST}-slotCap`).scrollIntoViewIfNeeded();
     },
   },
+  { name: "workspace-issue-vms-member", path, now, ready, api: memberApi },
   {
-    name: "workspace-issue-vms-member",
+    name: "workspace-issue-vms-member-sizes",
     path,
     now,
     ready,
-    api: {
-      ...shared,
-      "/api/auth/session": session("member"),
-      "/api/settings/issue-vm/members": members([{ ...aisha, role: "member" }]),
-      "/api/runners/issue-vms": { vms: own },
-    },
+    api: memberApi,
+    act: (page) => page.locator("#issue-vm-settings .ds-setting").last().scrollIntoViewIfNeeded(),
   },
 ] satisfies Screen[];
