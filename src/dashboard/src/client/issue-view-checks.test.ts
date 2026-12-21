@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type { StatusCheck, StatusVerdict } from "../contract";
 import { emptyCloseoutView, checkKey } from "./closeout";
-import { issueViewChecks } from "./issue-view-checks";
+import { agentChecksGroup, issueViewChecks, passCount } from "./issue-view-checks";
 import { render } from "./render";
 
 const generatedAt = "2026-12-20T17:50:00.000Z";
@@ -63,7 +63,7 @@ test("detailed keeps selected live output inline and does not expose raw markup 
   expect(first).toContain("&lt;script&gt;test line&lt;/script&gt;");
   expect(first).not.toContain("<script>");
   expect(first).not.toContain("reviewer output");
-  expect(first).not.toContain("<details");
+  expect(first).toContain('<details class="issue-fold" role="listitem" id="check-2-test"');
   expect(first).toContain("data-follow");
   view.issueCheck = { "ENG-101\n2": "independent-review" };
   const next = issueViewChecks(v, view, null, generatedAt, true);
@@ -83,6 +83,7 @@ test("a completed check can display the authenticated fetched output directly", 
       full: true,
     },
   };
+  view.issueCheck = { "ENG-101\n2": "test" };
   const result = issueViewChecks(
     verdict([check("test", { state: "passed" })]),
     view,
@@ -91,7 +92,67 @@ test("a completed check can display the authenticated fetched output directly", 
     true,
   );
   expect(result).toContain("all tests passed");
-  expect(result).not.toContain("<details");
+  expect(result).toContain("<small>Passed · 12s</small>");
+  view.issueCheck = { "ENG-101\n2": "" };
+  const folded = issueViewChecks(
+    verdict([check("test", { state: "passed" })]),
+    view,
+    null,
+    generatedAt,
+    true,
+  );
+  expect(folded).not.toContain("all tests passed");
+  expect(folded).toContain('data-open="false"');
+});
+
+test("the rail heads the checks with a pass count and the agent's own checks first", () => {
+  const agent = agentChecksGroup(
+    [
+      {
+        id: "Install",
+        state: "passed",
+        startedAt: "2026-12-20T17:34:02.000Z",
+        finishedAt: "2026-12-20T17:34:20.000Z",
+        attempt: 1,
+        detail: "Dependencies installed.",
+      },
+      {
+        id: "Notebook tests",
+        state: "running",
+        startedAt: "2026-12-20T17:49:48.000Z",
+        finishedAt: null,
+        attempt: 1,
+        detail: null,
+      },
+    ],
+    generatedAt,
+    (_key, fallback) => fallback,
+  );
+  expect(agent).toContain("Checks <small data-check-count>1 of 2 passed</small>");
+  expect(agent).toContain("<small>Passed · 18s</small>");
+  expect(agent).toContain("<small>Running · 12s</small>");
+  expect(agent).not.toContain("Dependencies installed.");
+  expect(agent).toContain("17:49 UTC\nStill running.");
+  const accepted = issueViewChecks(
+    { ...verdict([check("test", { state: "passed" })]), decision: "accepted" },
+    emptyCloseoutView(),
+    null,
+    generatedAt,
+    true,
+    { head: null, evidence: [], decisionHref: "", group: "closeout" },
+  );
+  expect(accepted).toContain("Closeout <small><code>7e2cf18</code></small>");
+  const running = issueViewChecks(
+    verdict([check("test")]),
+    emptyCloseoutView(),
+    null,
+    generatedAt,
+    true,
+    { head: null, evidence: [], decisionHref: "", group: "closeout" },
+  );
+  expect(running).toContain('<h2 id="issue-closeout-heading">Verification</h2>');
+  expect(passCount(["failed", "passed", "passed"])).toBe("1 failed, 2 passed");
+  expect(passCount(["passed", "passed", "running"])).toBe("2 of 3 passed");
 });
 
 test("both issue modes retain the real pull request and important decision UI", () => {

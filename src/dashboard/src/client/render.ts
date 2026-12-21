@@ -72,7 +72,7 @@ import {
 } from "./closeout";
 import { renderRuleResults } from "./rules";
 import { ciWaitLine } from "./closeout-activity";
-import { issueViewChecks } from "./issue-view-checks";
+import { issueRailChecks } from "./issue-view-checks";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { resultsSection } from "./results";
@@ -96,7 +96,13 @@ import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
 import { steeringFor, transcriptPreview } from "./issue-transcript";
-import { currentHead, keptDecisions, mergeProgress, mergeProgressSection } from "./issue-progress";
+import {
+  currentHead,
+  issueOutcome,
+  keptDecisions,
+  mergeProgress,
+  outcomeSection,
+} from "./issue-progress";
 import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
@@ -529,13 +535,6 @@ function issuePage(
       ? "Waiting for its sub-issues to merge"
       : (item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline));
     const evidence = run ? runEvidence(snapshot, run.id) : [];
-    const checks = verdict
-      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed, {
-          head: currentHead(item, verdict),
-          evidence,
-          decisionHref,
-        })
-      : "";
     const guidance = asked.find((question) => !isCloseoutQuestion(question));
     const progress = mergeProgress({
       item,
@@ -554,10 +553,32 @@ function issuePage(
         ? `#${LINK_ASK_ANCHORS[guidance.linkAsk.kind]}`
         : "#issue-questions",
     });
-    const progressHtml = mergeProgressSection(
-      progress,
-      keptDecisions(item, verdict ? attemptsOf(verdict).at(-1) : undefined),
-    );
+    const mergeEntry = snapshot.mergeQueue.find((entry) => entry.itemId === item.id);
+    const outcome = issueOutcome({
+      item,
+      verdict,
+      entry: mergeEntry,
+      steps: progress,
+      outcome: snapshot.mergeHistory.findLast(
+        (entry) => entry.itemId === item.id && entry.outcome === "merged",
+      ),
+    });
+    const checks = issueRailChecks({
+      snapshot,
+      item,
+      verdict,
+      view: closeout,
+      engineUrl,
+      detailed,
+      context: {
+        head: currentHead(item, verdict),
+        evidence,
+        decisionHref,
+        decisions: keptDecisions(item, verdict ? attemptsOf(verdict).at(-1) : undefined),
+      },
+      steps: progress,
+      open: (key, fallback) => sectionOpen(closeout, key, fallback),
+    });
     const verified = progress.find((step) => step.kind === "verified" && step.state === "current");
     const settled = item.state === "merged" || item.state === "completed";
     const splitInline = splitQuestion && splitHtml ? splitHtml : "";
@@ -642,7 +663,7 @@ function issuePage(
       headerActions: issueActions(item, linear),
       summary,
       stages: stageStrip(stages),
-      next,
+      next: outcome ? "" : next,
       controls: settled
         ? ""
         : run?.usagePause
@@ -650,13 +671,13 @@ function issuePage(
           : run
             ? executionControls(item, run)
             : "",
-      main: `${asks}${mcpStartRequestSlot(item)}${progressHtml}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
+      main: `${asks}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
-        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
-        ${detailed ? checks + agentChecksSection(snapshot) + ciRunsSection(snapshot.ciRuns) + riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
+        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
+        ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
         ${recent}${transcript}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
-      rail: issueProperties(snapshot, item, run, linear, null, detailed ? "" : checks),
+      rail: issueProperties(snapshot, item, run, linear, null, checks),
     })}`;
   }
   const closeoutHtml = closeoutSection(

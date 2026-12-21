@@ -406,35 +406,259 @@ export function mergeProgress(input: MergeProgressInput): ProgressStep[] {
 
 const GLYPHS: Record<ProgressStepState, Parameters<typeof detailGlyph>[0]> = {
   done: "merged",
-  current: "verifying",
+  current: "running",
   waiting: "queued",
   failed: "needs_human",
 };
 
-export function mergeProgressSection(
-  steps: readonly ProgressStep[],
-  decisions: readonly KeptDecision[],
+const STEP_STATE_LABELS: Record<ProgressStepState, string> = {
+  done: "Done",
+  current: "In progress",
+  waiting: "Waiting",
+  failed: "Needs you",
+};
+
+export type OutcomeKind = "ready" | "queue" | "conflict" | "merged";
+
+/** The result block above the steering form once Closeout has accepted the work. */
+export interface IssueOutcome {
+  kind: OutcomeKind;
+  glyph: Parameters<typeof detailGlyph>[0];
+  /** Plain text. */
+  title: string;
+  /** Markup: escaped text with identifiers in code chips. */
+  summary: string;
+  evidence: string;
+  queue: string;
+}
+
+export interface OutcomeInput {
+  item: Pick<StatusItem, "id" | "title" | "state" | "pr" | "mergeQueue" | "githubQueue">;
+  verdict: StatusVerdict | undefined;
+  entry: StatusMergeEntry | undefined;
+  steps: readonly ProgressStep[];
+  outcome: StatusMergeOutcome | undefined;
+}
+
+const ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
+
+function chip(text: string): string {
+  return `<code>${esc(text)}</code>`;
+}
+
+function outcomeRow(
+  position: string,
+  glyph: Parameters<typeof detailGlyph>[0],
+  body: string,
+  end: string,
 ): string {
-  if (!steps.length && !decisions.length) return "";
+  return `<div class="issue-outcome-row" role="listitem"><small>${esc(position)}</small>${detailGlyph(glyph)}<span class="issue-outcome-row-text">${body}</span><small>${esc(end)}</small></div>`;
+}
+
+/**
+ * The result of the work after Closeout, as the issue page states it: ready to queue, its place
+ * in the merge queue, a conflict the agent is resolving, or the merge. Null before Closeout
+ * accepts the work, and while Paws waits for a person: the question below says what it needs.
+ */
+export function issueOutcome(input: OutcomeInput): IssueOutcome | null {
+  const { item, verdict, entry, steps } = input;
+  if (steps.some((step) => step.kind === "escalation")) return null;
+  const accepted = verdict
+    ? attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted")
+    : undefined;
+  const pr = item.pr ? `PR #${item.pr.number}` : "";
+  const prChip = item.pr ? chip(`#${item.pr.number}`) : "the branch";
+  if (item.state === "merged") {
+    const at = item.pr?.mergedAt ?? input.outcome?.at;
+    const clock = at ? utcClock(at) : "";
+    const sha = short(item.pr?.mergeSha);
+    const verified = short(accepted?.headSha);
+    return {
+      kind: "merged",
+      glyph: "merged",
+      title: `Paws merged ${pr || "the work"} into main${clock ? ` at ${clock} UTC` : ""}`,
+      summary: "",
+      evidence: sha
+        ? `Merge commit ${chip(sha)}${verified ? ` includes the verified changes from ${chip(verified)}` : ""}.`
+        : verified
+          ? `The merge includes the verified changes from ${chip(verified)}.`
+          : "",
+      queue: "",
+    };
+  }
+  const conflict = steps.find((step) => step.kind === "conflict" && step.state === "current");
+  if (conflict) {
+    const files = conflict.files ?? [];
+    return {
+      kind: "conflict",
+      glyph: "needs_human",
+      title: files.length
+        ? `Auto-merge paused for ${files.length === 1 ? "one conflicting file" : `${files.length} conflicting files`}`
+        : "Auto-merge paused for a merge conflict",
+      summary: `The agent is rebasing ${prChip} onto ${chip("main")} and resolving the conflict.`,
+      evidence: "Closeout checks the fix before it goes back to the merge queue.",
+      queue: files.length
+        ? `<div class="issue-outcome-queue" role="list" aria-label="Conflicting files">${files
+            .map((file) => outcomeRow("", "needs_human", chip(file), "Changed on both branches"))
+            .join("")}</div>`
+        : "",
+    };
+  }
+  if (item.state !== "merge_queue" || !accepted) return null;
+  const queue = item.mergeQueue;
+  if (queue) {
+    const position = queue.position;
+    const ordinal = ORDINALS[position - 1];
+    const rows: string[] = [];
+    if (position > 2)
+      rows.push(
+        outcomeRow(
+          position === 3 ? "1" : `1–${position - 2}`,
+          "queued",
+          esc(position === 3 ? "1 earlier pull request" : `${position - 2} earlier pull requests`),
+          "Ahead",
+        ),
+      );
+    if (position > 1)
+      rows.push(
+        outcomeRow(
+          String(position - 1),
+          "merge_queue",
+          queue.ahead ? chip(queue.ahead) : esc("Next pull request"),
+          "Merges first",
+        ),
+      );
+    rows.push(
+      outcomeRow(
+        String(position),
+        "merge_queue",
+        `${item.pr ? `${chip(`#${item.pr.number}`)} ` : ""}<b>${esc(item.pr?.title ?? item.title)}</b>`,
+        "This issue",
+      ),
+    );
+    const summary = queue.rechecking
+      ? `Closeout runs again on ${prChip}. It keeps its place in the queue.`
+      : queue.ahead
+        ? `Paws will merge ${prChip} automatically after ${chip(queue.ahead)} merges.`
+        : esc(entry ? NEXT[entry.waitingFor] : "Paws merges automatically.");
+    return {
+      kind: "queue",
+      glyph: "merge_queue",
+      title: `${ordinal ? `${ordinal} in line` : `Number ${position} in line`} for main`,
+      summary,
+      evidence: item.githubQueue ? esc(item.githubQueue.line) : "",
+      queue: `<div class="issue-outcome-queue" role="list" aria-label="Merge queue">${rows.join("")}</div>`,
+    };
+  }
+  const total = accepted.checks.length;
+  const passed = accepted.checks.filter(
+    (check) => checkProgress(check, false).kind === "passed",
+  ).length;
+  const sha = short(accepted.headSha);
+  const counted = total
+    ? `${passed === total ? `All ${total} ${total === 1 ? "check" : "checks"}` : `${passed} of ${total} checks`} passed${sha ? ` on ${chip(sha)}` : ""}. `
+    : "";
+  return {
+    kind: "ready",
+    glyph: "merged",
+    title: `Closeout passed. Paws is adding ${pr || "the work"} to the merge queue.`,
+    summary: `${counted}${esc(
+      entry
+        ? NEXT[entry.waitingFor]
+        : "Paws will merge automatically when the branch reaches the front and checks pass.",
+    )}`,
+    evidence: "",
+    queue: "",
+  };
+}
+
+export function outcomeSection(outcome: IssueOutcome | null): string {
+  if (!outcome) return "";
+  return `<section id="issue-outcome" class="issue-outcome" data-outcome="${outcome.kind}" aria-labelledby="issue-outcome-title"><h2 id="issue-outcome-title">${detailGlyph(outcome.glyph)}<span>${esc(outcome.title)}</span></h2>${outcome.summary ? `<p class="issue-outcome-summary">${outcome.summary}</p>` : ""}${outcome.evidence ? `<p class="issue-outcome-evidence">${outcome.evidence}</p>` : ""}${outcome.queue}</section>`;
+}
+
+/**
+ * The rail's Merge group: what Paws does with the verified revision, one row per step, and the
+ * merge blocked while Closeout has not accepted the work. `open` keeps the conflict fold open.
+ */
+export function mergeRailSection(
+  steps: readonly ProgressStep[],
+  input: { itemId: string; blocked: boolean; open: (key: string) => boolean },
+): string {
   const rows = steps
+    .filter((step) => step.kind !== "verified")
     .map((step) => {
+      const end =
+        step.kind === "merged"
+          ? (/\bat (\d\d:\d\d UTC)$/.exec(step.detail)?.[1] ?? STEP_STATE_LABELS.done)
+          : step.kind === "ci_repair" && step.state === "failed"
+            ? "Stopped"
+            : STEP_STATE_LABELS[step.state];
       const href = step.pr ? safeHref(step.pr.url) : null;
-      const files = step.files?.length
-        ? `<ul class="issue-progress-files" aria-label="Conflicting files">${step.files.map((file) => `<li><code>${esc(file)}</code></li>`).join("")}</ul>`
+      const link = href
+        ? ` <a class="issue-text-action" href="${esc(href)}" data-pr-link>Pull request #${step.pr!.number}</a>`
         : "";
       const reply = step.reply
-        ? `<a class="issue-text-action" href="${esc(step.reply)}">Reply</a>`
+        ? ` <a class="issue-text-action" href="${esc(step.reply)}">Reply</a>`
         : "";
-      const link = href
-        ? `<a class="issue-text-action" href="${esc(href)}" data-pr-link>Pull request #${step.pr!.number}</a>`
-        : "";
-      return `<li class="issue-line" data-progress-step="${step.kind}" data-progress-state="${step.state}"${step.state === "current" ? ' aria-current="step"' : ""}>${detailGlyph(GLYPHS[step.state])}<div class="min-w-0"><strong>${esc(step.title)}</strong>${step.detail ? `<p class="issue-meta">${esc(step.detail)}</p>` : ""}${files}</div><span class="issue-progress-actions">${reply}${link}</span></li>`;
-    })
-    .join("");
-  const kept = decisions.length
-    ? `<div class="issue-progress-decisions"><h3>Decisions kept for this revision</h3><ul>${decisions
-        .map((decision) => `<li data-kept-decision="${decision.kind}">${esc(decision.text)}</li>`)
-        .join("")}</ul></div>`
-    : "";
-  return `<section id="issue-merge-progress" class="issue-line-section" aria-labelledby="issue-merge-progress-heading"><div class="issue-section-heading"><h2 id="issue-merge-progress-heading">Merge progress</h2></div>${rows ? `<ol class="issue-progress-steps" role="list">${rows}</ol>` : ""}${kept}</section>`;
+      const note =
+        step.kind === "merged"
+          ? link
+            ? `<p class="issue-fold-note">${link.trim()}</p>`
+            : ""
+          : step.detail || reply
+            ? `<p class="issue-fold-note">${esc(step.detail)}${reply}</p>`
+            : "";
+      const attrs = `data-progress-step="${step.kind}" data-progress-state="${step.state}"${step.state === "current" ? ' aria-current="step"' : ""}`;
+      if (step.kind === "conflict" && step.files?.length) {
+        const key = `conflict:${input.itemId}`;
+        const open = input.open(key);
+        return `<details class="issue-fold" ${attrs}${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}">${detailGlyph(GLYPHS[step.state])}<span class="issue-fold-label">${esc(step.title)}</span><small>${step.files.length === 1 ? "1 file" : `${step.files.length} files`}</small></summary>${open ? `<pre aria-label="Conflicting files">${esc(step.files.join("\n"))}</pre>` : ""}</details>${note}`;
+      }
+      return `<div class="issue-fold-row" ${attrs}>${detailGlyph(GLYPHS[step.state])}<span class="issue-fold-label">${esc(step.title)}</span><small>${esc(end)}</small></div>${note}`;
+    });
+  if (input.blocked)
+    rows.push(
+      `<div class="issue-fold-row" data-progress-step="blocked">${detailGlyph("queued")}<span class="issue-fold-label">Merge</span><small>Blocked</small></div>`,
+    );
+  if (!rows.length) return "";
+  return `<section id="issue-merge-progress" class="issue-checks-group" aria-labelledby="issue-merge-progress-heading"><h2 id="issue-merge-progress-heading">Merge</h2>${rows.join("")}</section>`;
+}
+
+/** The rail's Pull request group: its branch and the commit Paws verified or merged. */
+export function pullRequestRailSection(
+  item: Pick<StatusItem, "pr" | "branch" | "state">,
+  verdict: StatusVerdict | undefined,
+): string {
+  const pr = item.pr;
+  if (!pr) return "";
+  const href = safeHref(pr.url);
+  const number = `<code>#${pr.number}</code>`;
+  const accepted = verdict
+    ? attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted")
+    : undefined;
+  const merged = item.state === "merged" && pr.mergeSha;
+  const commit = merged
+    ? (["Merge commit", pr.mergeSha] as const)
+    : accepted?.headSha
+      ? (["Verified commit", accepted.headSha] as const)
+      : pr.head
+        ? (["Head commit", pr.head] as const)
+        : null;
+  const facts: [string, string][] = [];
+  if (item.branch)
+    facts.push([
+      "Source",
+      `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code>`,
+    ]);
+  if (commit) facts.push([commit[0], `<code>${esc(short(commit[1]))}</code>`]);
+  return `<section class="issue-checks-group" aria-labelledby="issue-pr-heading"><h2 id="issue-pr-heading">Pull request ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-pr-link>${number}</a>` : number}</h2>${facts.length ? `<dl class="issue-pr-facts">${facts.map(([term, value]) => `<dt>${esc(term)}</dt><dd>${value}</dd>`).join("")}</dl>` : ""}</section>`;
+}
+
+/** A person's decisions bound to the shown revision, under the rail's Closeout group. */
+export function keptDecisionsList(decisions: readonly KeptDecision[]): string {
+  if (!decisions.length) return "";
+  return `<div class="issue-kept-decisions"><h3>Decisions kept for this revision</h3><ul>${decisions
+    .map((decision) => `<li data-kept-decision="${decision.kind}">${esc(decision.text)}</li>`)
+    .join("")}</ul></div>`;
 }

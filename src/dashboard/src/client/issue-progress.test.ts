@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type {
   ItemState,
@@ -18,9 +19,12 @@ import {
   currentHead,
   failedCheckGuidance,
   keptDecisions,
+  issueOutcome,
   mergeProgress,
-  mergeProgressSection,
+  mergeRailSection,
   orderChecks,
+  outcomeSection,
+  pullRequestRailSection,
   type MergeProgressInput,
 } from "./issue-progress";
 import { issueViewChecks } from "./issue-view-checks";
@@ -96,6 +100,10 @@ function entry(fields: Partial<StatusMergeEntry> = {}): StatusMergeEntry {
     steps: [],
     ...fields,
   };
+}
+
+function rail(steps: ReturnType<typeof mergeProgress>, blocked = false): string {
+  return mergeRailSection(steps, { itemId: "ENG-1", blocked, open: () => true });
 }
 
 function input(
@@ -279,9 +287,9 @@ test("a passed Closeout shows the verified revision and the automatic next step"
   expect(verified!.detail).toBe(
     "On base ccccccc. Paws waits for GitHub CI, then merges automatically.",
   );
-  const html = mergeProgressSection(mergeProgress(input({})), []);
+  const html = rail(mergeProgress(input({})));
   expect(html).not.toContain("<button");
-  expect(html).not.toMatch(/Request changes|>Merge</);
+  expect(html).not.toMatch(/Request changes/);
 });
 
 test("rechecking after main moved keeps the queue place", () => {
@@ -385,7 +393,7 @@ test("an active conflict fix is current, and an escalation offers the existing r
   );
   const escalation = asked.find((step) => step.kind === "escalation")!;
   expect(escalation).toMatchObject({ state: "failed", reply: "#issue-questions" });
-  const html = mergeProgressSection(asked, []);
+  const html = rail(asked);
   expect(html).toContain('<a class="issue-text-action" href="#issue-questions">Reply</a>');
   expect(html).not.toContain("<button");
   expect(html).not.toContain("<form");
@@ -415,7 +423,7 @@ test("a merged item shows its pull request, SHA and time and no live step", () =
     title: "Merged PR #12",
     detail: "Squashed as eeeeeee at 18:05 UTC",
   });
-  const html = mergeProgressSection(steps, []);
+  const html = rail(steps);
   expect(html).toContain('href="https://github.com/acme/app/pull/12" data-pr-link');
   expect(html).not.toContain('aria-current="step"');
 });
@@ -437,9 +445,7 @@ test("the check list distinguishes every state, failed first, with attempts and 
   const html = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true);
   const order = [...html.matchAll(/data-check-progress="([a-z]+)"/g)].map((match) => match[1]);
   expect(order).toEqual(["failed", "inconclusive", "running", "pending", "passed", "skipped"]);
-  expect(html).toContain(
-    "1 failed · 1 inconclusive · 1 running · 1 pending · 1 passed · 1 skipped",
-  );
+  expect(html).toContain("1 failed, 1 inconclusive, 1 passed");
   expect(html).toContain("attempt 2");
   expect(html).toContain("Paws sends the findings to the agent and checks again: round 1 of 3.");
   const stale = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true, {
@@ -466,7 +472,9 @@ test("the selected check shows only its own attempt's evidence", () => {
     publishedAt: "",
     publisher: "",
   });
-  const html = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true, {
+  const view = emptyCloseoutView();
+  view.issueCheck = { "ENG-1\n1": "screens" };
+  const html = issueViewChecks(v, view, null, "2026-12-20T17:50:00.000Z", true, {
     head: HEAD,
     evidence: [
       evidence("screens", 1),
@@ -496,7 +504,7 @@ function page(id: string, change: (item: StatusItem, data: Data) => void): strin
   }).content as string;
 }
 
-test("the issue page puts the verified revision in the next step and keeps PR and tracker links apart", () => {
+test("the issue page states the verified revision in the outcome and keeps PR and tracker links apart", () => {
   const html = page("ENG-101", (item, data) => {
     item.mergePhase = "queued";
     data.issue!.mergeQueue = data.issue!.mergeQueue.map((queued) => ({
@@ -505,9 +513,12 @@ test("the issue page puts the verified revision in the next step and keeps PR an
     }));
     data.issue!.verdicts = [{ ...verdict([attempt(1)]), itemId: item.id }];
   });
-  expect(html).toContain('data-issue-next="waiting"><strong>Closeout verified aaaaaaa.</strong>');
-  const progress = html.slice(html.indexOf('id="issue-merge-progress"'));
-  expect(progress.slice(0, progress.indexOf("</section>"))).not.toContain("linear.app");
+  expect(html).toContain('data-outcome="ready"');
+  expect(html).toContain("Closeout passed. Paws is adding PR #479 to the merge queue.");
+  expect(html).toContain("All 1 check passed on <code>aaaaaaa</code>.");
+  expect(html).toContain('<div data-issue-slot="next"></div>');
+  const outcome = html.slice(html.indexOf('id="issue-outcome"'));
+  expect(outcome.slice(0, outcome.indexOf("</section>"))).not.toContain("linear.app");
   expect(html).not.toMatch(/>Merge now<|>Request changes</);
 });
 
@@ -518,5 +529,115 @@ test("a merged issue renders no live controls", () => {
   });
   expect(html).toContain('<div data-issue-slot="controls"></div>');
   expect(html).not.toContain('id="execution-controls"');
-  expect(html).toContain('data-progress-step="merged"');
+  expect(html).toContain('data-outcome="merged"');
+  expect(html).toContain("Paws merged PR #474 into main");
+  expect(html).toContain("Merge commit <code>aaaaaaa</code>");
+});
+
+const MERGED_AT = "2026-12-20T21:42:00.000Z";
+
+test("each outcome states its result, summary, evidence and queue as the mock does", () => {
+  const steps = (fields: Partial<MergeProgressInput["item"]>, extra = {}) =>
+    mergeProgress(input(fields, extra));
+  const outcome = (
+    fields: Partial<MergeProgressInput["item"]>,
+    extra: Partial<Omit<MergeProgressInput, "item">> = {},
+  ) =>
+    issueOutcome({
+      item: { id: "ENG-1", title: "Edit a passage", ...input(fields).item },
+      verdict: verdict([attempt(1, { checks: [check("lint"), check("test")] })]),
+      entry: extra.entry,
+      steps: steps(fields, extra),
+      outcome: undefined,
+    });
+  expect(outcome({})).toMatchObject({
+    kind: "ready",
+    glyph: "merged",
+    title: "Closeout passed. Paws is adding PR #12 to the merge queue.",
+    summary:
+      "All 2 checks passed on <code>aaaaaaa</code>. Paws will merge automatically when the branch reaches the front and checks pass.",
+  });
+  const queued = outcome({
+    mergeQueue: { repository: "acme/app", position: 2, total: 3, ahead: "ENG-0" },
+  })!;
+  expect(queued).toMatchObject({
+    kind: "queue",
+    glyph: "merge_queue",
+    title: "Second in line for main",
+    summary: "Paws will merge <code>#12</code> automatically after <code>ENG-0</code> merges.",
+  });
+  const doc = new Window().document;
+  doc.body.innerHTML = outcomeSection(queued);
+  expect(doc.querySelector("h2")?.textContent).toBe("Second in line for main");
+  expect(
+    [...doc.querySelectorAll(".issue-outcome-row")].map((row) => row.textContent?.trim()),
+  ).toEqual(["1ENG-0Merges first", "2#12 Edit a passageThis issue"]);
+  const restart = event({
+    kind: "restart",
+    from: "merge_queue",
+    to: "queued",
+    event: "restart",
+    reason: "conflict",
+  });
+  const conflict = outcome({
+    state: "running",
+    timeline: [restart],
+    held: { reason: "overlap", blockers: ["ENG-0"], files: ["notebook.ts"] },
+  });
+  expect(conflict).toMatchObject({
+    kind: "conflict",
+    glyph: "needs_human",
+    title: "Auto-merge paused for one conflicting file",
+    summary:
+      "The agent is rebasing <code>#12</code> onto <code>main</code> and resolving the conflict.",
+  });
+  expect(conflict!.queue).toContain("<code>notebook.ts</code>");
+  const merged = outcome({
+    state: "merged",
+    pr: {
+      number: 12,
+      url: "https://github.com/acme/app/pull/12",
+      mergeSha: NEW_HEAD,
+      mergedAt: MERGED_AT,
+    },
+  })!;
+  expect(merged).toMatchObject({
+    kind: "merged",
+    title: "Paws merged PR #12 into main at 21:42 UTC",
+    evidence:
+      "Merge commit <code>bbbbbbb</code> includes the verified changes from <code>aaaaaaa</code>.",
+  });
+  expect(
+    outcome(
+      { state: "awaiting_input", timeline: [restart, restart, restart] },
+      { question: question(), questionHref: "#issue-questions" },
+    ),
+  ).toBeNull();
+  expect(outcome({ state: "running" })).toBeNull();
+});
+
+test("the rail lists the merge steps, a blocked merge and the pull request's commits", () => {
+  const blocked = rail([], true);
+  expect(blocked).toContain('<h2 id="issue-merge-progress-heading">Merge</h2>');
+  expect(blocked).toContain('<span class="issue-fold-label">Merge</span><small>Blocked</small>');
+  const pr = pullRequestRailSection(
+    {
+      state: "merged",
+      branch: "eng-1/edit",
+      pr: { number: 12, url: "https://github.com/acme/app/pull/12", mergeSha: NEW_HEAD },
+    },
+    verdict([attempt(1)]),
+  );
+  expect(pr).toContain("Pull request <a");
+  expect(pr).toContain("<dt>Source</dt><dd><code>eng-1/edit</code></dd>");
+  expect(pr).toContain("<dt>Merge commit</dt><dd><code>bbbbbbb</code></dd>");
+  const open = pullRequestRailSection(
+    {
+      state: "merge_queue",
+      branch: null,
+      pr: { number: 12, url: "https://github.com/acme/app/pull/12" },
+    },
+    verdict([attempt(1)]),
+  );
+  expect(open).toContain("<dt>Verified commit</dt><dd><code>aaaaaaa</code></dd>");
 });

@@ -1,1 +1,223 @@
 /* Issue page: Closeout and merge: outcome, checks rail, merge queue, conflicts. */
+
+/*
+ * The outcome block above the steering form (mock #outcome, #queue). Values the design system has
+ * no token for: the 28px heading row and the 1px 4px chip padding come from the mock.
+ */
+.issue-layout .issue-outcome {
+  margin: var(--s-5) 0;
+  padding-bottom: var(--s-4);
+  border-bottom: 1px solid var(--g3);
+}
+.issue-layout .issue-outcome h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+  margin: 0 0 var(--s-1);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-layout .issue-outcome h2 svg {
+  width: 16px;
+  height: 16px;
+}
+.issue-layout .issue-outcome p {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-layout .issue-outcome code {
+  padding: 1px 4px;
+  border-radius: var(--radius-s);
+  background: var(--g2);
+  font: var(--t-meta) / 1.65 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.issue-layout .issue-outcome-queue {
+  margin-top: var(--s-3);
+}
+.issue-layout .issue-outcome-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--row);
+  border-bottom: 1px solid var(--g3);
+}
+.issue-layout .issue-outcome-row:first-child {
+  border-top: 1px solid var(--g3);
+}
+.issue-layout .issue-outcome-row small {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+}
+.issue-layout .issue-outcome-row small:empty {
+  display: none;
+}
+.issue-layout .issue-outcome-row small:last-child {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.issue-layout .issue-outcome-row code {
+  padding: 0;
+  background: none;
+}
+.issue-layout .issue-outcome-row-text {
+  min-width: 0;
+}
+.issue-layout .issue-outcome-row b {
+  font-weight: 600;
+}
+
+/* The rail's checks (mock aside: Checks, Closeout or Verification, Merge, Pull request). */
+.issue-layout .issue-checks-group + .issue-checks-group {
+  margin-top: var(--s-5);
+}
+.issue-layout .issue-checks {
+  margin-bottom: var(--s-5);
+}
+.issue-layout .issue-checks h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+  margin: 0 0 var(--s-3);
+  color: var(--g9);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-layout .issue-checks h2 small {
+  margin-left: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.issue-layout .issue-checks h2 a {
+  margin-left: auto;
+  color: inherit;
+}
+.issue-layout .issue-checks :is(code, pre) {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  letter-spacing: 0;
+}
+.issue-layout .issue-fold {
+  border-bottom: 1px solid var(--g3);
+}
+.issue-layout .issue-fold > summary,
+.issue-layout .issue-fold-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--row);
+}
+.issue-layout .issue-fold-row {
+  border-bottom: 1px solid var(--g3);
+}
+.issue-layout .issue-fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.issue-layout .issue-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.issue-layout .issue-fold > summary:hover {
+  background: var(--g2);
+}
+.issue-layout .issue-fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-layout .issue-fold > summary::after {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 3px 4px;
+  border: solid var(--g7);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.issue-layout .issue-fold[open] > summary::after {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+.issue-layout .issue-fold-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.issue-layout :is(.issue-fold > summary, .issue-fold-row) > small {
+  margin-left: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.issue-layout .issue-fold pre {
+  margin: 0 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+  color: var(--g8);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-layout .issue-fold-body {
+  padding-bottom: var(--s-2);
+}
+.issue-layout .issue-fold-body .check-terminal pre {
+  max-height: 320px;
+  overflow: auto;
+}
+.issue-layout .issue-fold-note {
+  margin: var(--s-1) 0 var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-layout .issue-fold-note a {
+  color: var(--accent);
+}
+.issue-layout .issue-ci-jobs {
+  margin: 0 0 var(--s-1);
+  padding: 0;
+  list-style: none;
+}
+.issue-layout .issue-ci-jobs span {
+  display: block;
+}
+.issue-layout .issue-pr-facts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 10px;
+  margin: 0;
+}
+.issue-layout .issue-pr-facts dt {
+  color: var(--g7);
+}
+.issue-layout .issue-pr-facts dd {
+  margin: 0;
+  text-align: right;
+}
+.issue-layout .issue-kept-decisions {
+  margin-top: var(--s-2);
+}
+.issue-layout .issue-kept-decisions h3 {
+  font-size: var(--t-meta);
+  font-weight: 500;
+}
+.issue-layout .issue-kept-decisions li {
+  color: var(--g8);
+  font-size: var(--t-meta);
+}
+
+/* Mock breakpoint 850px: headings wrap; the rail stacks below the main column. */
+@media (max-width: 850px) {
+  .issue-layout :is(.issue-outcome, .issue-checks) h2 {
+    flex-wrap: wrap;
+  }
+  .issue-layout .issue-outcome-row {
+    flex-wrap: wrap;
+  }
+}

@@ -15,10 +15,20 @@ import { routeHref } from "./route";
 
 const NOT_HANDED = "In Linear, not handed to Paws";
 
-export function resultsSection(snapshot: IssueDetailResponse, item: StatusItem): string {
+/**
+ * `pull: false` leaves out the pull request and its queue lines, for the issue page that shows
+ * the outcome block and the rail's Pull request group instead.
+ */
+export function resultsSection(
+  snapshot: IssueDetailResponse,
+  item: StatusItem,
+  options: { pull: boolean } = { pull: true },
+): string {
+  const followUps = followUpsCard(snapshot.followUps);
+  if (!options.pull)
+    return followUps ? `<div class="issue-results" aria-label="Results">${followUps}</div>` : "";
   const steps = mergeSteps(snapshot, item);
   const pull = pullRequestCard(snapshot, item, steps);
-  const followUps = followUpsCard(snapshot.followUps);
   const below = (item.pr ? "" : steps) + mergeQueueNotice(item) + githubQueueNotice(item);
   if (!pull && !followUps && !below) return "";
   return `<div class="issue-results" aria-label="Results">${pull}${followUps}${below}</div>`;
