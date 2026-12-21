@@ -18,7 +18,6 @@ import { Badge } from "./ui/badge";
 import { Card } from "./ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "./ui/table";
 import { cn } from "./ui/utils";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 
 const SETTINGS_SECTION_LAYOUT =
   "grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] [&>*]:min-w-0 [&>p]:col-span-full [&>button]:col-span-full [&>button]:justify-self-start [&_p]:max-w-prose [&_:is(input,textarea,[data-slot=native-select-wrapper])]:max-w-2xl [&_:is(.col,form,fieldset,.settings-label)>:is(button,a.btn)]:self-start";
@@ -223,44 +222,11 @@ export function themedMarkup(html: string): ReactNode {
   return parse(html, options);
 }
 
-function ViewTabs({ node }: { node: Element }) {
-  const panels = node.children.filter(
-    (child): child is Element => child instanceof Element && Boolean(child.attribs["data-tab"]),
-  );
-  return (
-    <Tabs
-      className="@container"
-      defaultValue={node.attribs["data-selected"]}
-      onValueChange={(value) => {
-        document.dispatchEvent(new CustomEvent("paws:epic-view", { detail: value }));
-      }}
-    >
-      <TabsList aria-label={node.attribs["aria-label"] ?? "View"} className="mb-4 max-w-full">
-        {panels.map((panel) => (
-          <TabsTrigger
-            key={panel.attribs["data-tab"]}
-            value={panel.attribs["data-tab"]!}
-            className="min-h-control px-4"
-          >
-            {panel.attribs["data-label"]}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      {panels.map((panel) => (
-        <TabsContent key={panel.attribs["data-tab"]} value={panel.attribs["data-tab"]!}>
-          {domToReact(panel.children as DOMNode[], options)}
-        </TabsContent>
-      ))}
-    </Tabs>
-  );
-}
-
 function replace(node: DOMNode): ReactElement | undefined {
   if (!(node instanceof Element)) return;
   const { name, attribs } = node;
   if ("data-design-primitive" in attribs)
     return <>{domToReact(node.children as DOMNode[], designOptions)}</>;
-  if ("data-view-tabs" in attribs) return <ViewTabs node={node} />;
   const classes = new Set((attribs.class ?? "").split(/\s+/));
   const has = (...names: string[]) => names.some((value) => classes.has(value));
   const props = attributesToProps(attribs);
@@ -370,7 +336,6 @@ function replace(node: DOMNode): ReactElement | undefined {
             size: has("compact") ? "compact" : has("btn") ? (has("sm") ? "xs" : "sm") : "default",
           }),
           has("seg") && "text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-          has("destructive") && "border-current/35 text-state-failed",
         ),
       },
       children(),
@@ -381,19 +346,11 @@ function replace(node: DOMNode): ReactElement | undefined {
       return styled(
         "flex min-h-control min-w-0 flex-col gap-2 rounded-base border border-border bg-secondary-background px-4 py-3 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring hover:bg-background aria-[current=true]:bg-accent",
       );
-    if (has("runner-row"))
-      return styled(
-        "flex min-w-0 flex-col gap-3 rounded-base border border-border bg-secondary-background px-4 py-3 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring sm:flex-row sm:items-center sm:justify-between",
-      );
-    if (has("node"))
-      return styled(
-        "flex flex-col gap-3 rounded-base border border-border bg-secondary-background p-4 transition-colors hover:bg-accent",
-      );
     if (has("seg"))
       return styled(
         "inline-flex min-h-control items-center gap-2 rounded-base px-3 text-sm font-medium text-muted-foreground no-underline transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-foreground",
       );
-    if (has("btn", "nav", "tab") || attribs["aria-current"])
+    if (has("btn") || attribs["aria-current"])
       return styled(
         buttonVariants({
           variant: attribs["aria-current"] || has("primary", "on") ? "default" : "neutral",
@@ -435,7 +392,6 @@ function replace(node: DOMNode): ReactElement | undefined {
         "list-none [&::-webkit-details-marker]:hidden [&::marker]:content-none",
       ),
     );
-  if (has("attempts")) return styled("flex items-center gap-2");
   // Size each duration segment by its share of the bar.
   if (has("time-seg") || has("merged-duration-segment"))
     return createElement(
@@ -443,22 +399,10 @@ function replace(node: DOMNode): ReactElement | undefined {
       { ...props, style: { flexGrow: Number(attribs["data-ms"]) || 0 } },
       children(),
     );
-  if (
-    name === "i" &&
-    node.parent instanceof Element &&
-    (node.parent.attribs.class ?? "").split(/\s+/).includes("attempts")
-  )
-    return styled(
-      has("f")
-        ? "inline-block h-3 w-6 rounded-base border border-border bg-state-failed"
-        : has("p")
-          ? "inline-block h-3 w-6 rounded-base border border-border bg-state-ok"
-          : "inline-block h-3 w-6 rounded-base border border-border bg-accent",
-    );
   if (has("settings-label", "settings-role")) return styled("flex min-w-0 flex-col gap-4");
   if (has("crumbs")) return styled("flex flex-wrap items-center gap-2");
   if (has("sr-only")) return styled("sr-only");
-  if (has("logo", "av"))
+  if (has("av"))
     return styled(
       "inline-block size-6 shrink-0 rounded-full bg-accent text-center text-[11px] font-semibold leading-6 text-foreground",
     );
@@ -479,7 +423,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         {children()}
       </Badge>
     );
-  if (has("tag", "cnt", "n", "kind", "ico", "ph"))
+  if (has("tag", "cnt", "n", "kind", "ico"))
     return (
       <Badge
         {...props}
@@ -499,7 +443,7 @@ function replace(node: DOMNode): ReactElement | undefined {
       ...props,
       className: "h-auto max-w-full rounded-base border border-border",
     });
-  if (has("log", "scroll"))
+  if (has("log"))
     return createElement(
       "div",
       {
@@ -549,14 +493,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[minmax(16rem,2fr)_minmax(0,3fr)] [&>*]:min-w-0",
     );
-  if (has("context-layout"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)] [&>*]:min-w-0",
-    );
-  if (has("context-record"))
-    return styled(
-      "flex min-w-0 flex-col gap-2 rounded-base border border-border bg-secondary-background p-3 aria-[current=true]:border-foreground",
-    );
   if (has("improvement-list-pane"))
     return styled("flex min-w-0 flex-col gap-3 md:max-h-[80vh] md:overflow-y-auto md:p-1");
   if (has("segmented"))
@@ -601,23 +537,12 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "flex min-w-0 flex-col gap-2 rounded-base border border-dashed border-border bg-background p-3 [overflow-wrap:anywhere]",
     );
-  if (has("status-meta")) return styled("flex min-w-0 flex-wrap items-center gap-3");
-  if (has("status-actions"))
-    return styled("grid grid-cols-2 gap-3 self-stretch sm:flex sm:shrink-0 sm:self-auto");
-  if (has("issue-head")) return styled("space-y-3");
-  if (has("issue-filters")) return styled("flex flex-wrap gap-2");
   if (name === "ul" && has("issue-list", "issue-items"))
     return styled(
       "m-0 list-none divide-y-2 divide-border rounded-base border border-border bg-secondary-background p-0 [&>li]:px-4 [&>li]:py-4",
     );
-  if (name === "ul" && has("runner-rows"))
-    return styled("m-0 flex list-none flex-col gap-3 p-0 [&>li]:p-0");
-  if (has("runner-row-name")) return styled("flex min-w-0 flex-col gap-1 [&>b]:text-base");
-  if (has("runner-row-tags"))
-    return styled("flex min-w-0 flex-wrap gap-2 sm:justify-end [&>.tag]:whitespace-normal");
   if (has("runner-head")) return styled("flex min-w-0 items-start justify-between gap-3");
   if (has("runner-title")) return styled("flex min-w-0 flex-col gap-2");
-  if (has("runner-block")) return styled("flex min-w-0 flex-col gap-3 border-t border-border pt-5");
   if (has("runner-block-head"))
     return styled("flex min-h-control min-w-0 flex-wrap items-center justify-between gap-3");
   if (name === "ul" && has("slot-list"))
@@ -709,8 +634,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere] [&>p]:col-span-full",
     );
-  if (has("runner-agent-actions"))
-    return styled("col-span-full flex min-w-0 flex-wrap items-center gap-2 pt-1");
   if (has("runner-skill-name"))
     return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm");
   if (has("run-setup-item"))
@@ -737,33 +660,11 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 [&>.st]:mt-0.5 [&>.st]:justify-self-end [&>.issue-facts]:col-span-full",
     );
-  if (has("finding-facts"))
-    return styled("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm leading-relaxed");
   if (has("finding-text")) return styled("text-base leading-relaxed [overflow-wrap:anywhere]");
-  if (has("issue-facts")) return styled("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1");
-  if (has("page-heading")) return styled("space-y-2");
   if (has("entity-picker")) return styled("flex w-full min-w-0 max-w-lg flex-col gap-2");
   if (has("overview-row"))
     return styled("flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4");
   if (has("overview-copy")) return styled("min-w-0 flex-1 basis-72 space-y-1 break-words");
-  if (has("overview-grid"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]",
-    );
-  if (has("overview-column")) return styled("flex min-w-0 flex-col gap-6");
-  if (has("work-row"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 py-3 [&>.st]:mt-0.5 [&>.st]:justify-self-end [&>.work-facts]:col-span-full",
-    );
-  if (has("work-facts"))
-    return styled(
-      "flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-sm leading-relaxed [overflow-wrap:anywhere]",
-    );
-  if (has("overview-summary")) return styled("text-sm font-semibold leading-relaxed");
-  if (has("split"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)] [&>*]:min-w-0 [&>div:first-child]:space-y-4",
-    );
   if (has("skill-name")) return styled("flex min-w-0 flex-wrap items-baseline gap-x-2");
   if (has("skill-runners")) return styled("mb-3 flex flex-col items-start gap-2");
   if (has("skill-actions")) return styled("flex flex-col items-stretch gap-2 sm:flex-row");
@@ -773,16 +674,6 @@ function replace(node: DOMNode): ReactElement | undefined {
       "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 text-sm [overflow-wrap:anywhere] [&>input]:mt-1",
     );
   if (has("skill-pick-copy")) return styled("flex min-w-0 flex-col gap-1");
-  if (has("checkout-repo-body")) return styled("flex min-w-0 flex-col gap-4");
-  if (name === "ul" && has("checkout-paths"))
-    return styled("m-0 list-none divide-y-2 divide-border border-y-2 border-border p-0");
-  if (has("checkout-path")) return styled("flex min-w-0 flex-col gap-3 py-3");
-  if (has("checkout-path-row"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1fr)_16rem_auto] max-md:[&>[data-slot=native-select-wrapper]]:col-span-full max-md:[&>[data-slot=native-select-wrapper]]:row-start-2",
-    );
-  if (has("checkout-path-name")) return styled("flex min-w-0 flex-wrap items-center gap-2");
-  if (has("checkout-path-text")) return styled("font-mono text-sm [overflow-wrap:anywhere]");
   if (has("checkout-note"))
     return styled(
       cn(
@@ -790,9 +681,6 @@ function replace(node: DOMNode): ReactElement | undefined {
         has("warn") ? "border-current/35 text-state-awaiting" : "bg-background",
       ),
     );
-  if (has("checkout-add")) return styled("flex min-w-0 flex-col gap-2");
-  if (has("checkout-add-row"))
-    return styled("grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]");
   if (has("checkout-error", "review-file-error", "time-limit-error"))
     return styled(
       "rounded-base border border-current/35 px-3 py-2 text-sm leading-relaxed text-state-failed",
@@ -856,10 +744,6 @@ function replace(node: DOMNode): ReactElement | undefined {
       "flex min-w-0 flex-col gap-4 rounded-base border border-border bg-secondary-background p-4 sm:p-6",
     );
   if (has("kv")) return styled("grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 break-words");
-  if (has("board", "dependency-levels"))
-    return styled(
-      "grid min-w-0 grid-cols-1 gap-4 @min-[32rem]:grid-cols-2 @min-[48rem]:grid-cols-3 [&>*]:min-w-0",
-    );
   if (has("settings-controls"))
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-4 sm:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0 [&>button]:justify-self-start",
@@ -900,14 +784,6 @@ function replace(node: DOMNode): ReactElement | undefined {
         ? "flex min-w-0 flex-col gap-2 text-sm font-semibold"
         : "flex flex-wrap items-center gap-2 text-sm font-semibold",
     );
-  if (has("ws")) return styled("hidden space-y-1 text-sm md:block");
-  if (has("primary-navigation", "work-navigation"))
-    return styled("flex flex-wrap items-start gap-3 py-2 md:flex-col");
-  if (has("sp")) return styled("grow");
-  if (has("it") && has("row"))
-    return styled(
-      "grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-3 py-1 [&>:nth-child(2)]:min-w-0",
-    );
   if (has("ln"))
     return styled(
       "grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-3 [&>:nth-child(3)]:min-w-0",
@@ -921,22 +797,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("opt"))
     return styled("grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-1");
   if (has("settings-roles")) return styled("flex min-w-0 flex-col gap-6");
-  if (
-    has(
-      "row",
-      "between",
-      "tabs",
-      "brand",
-      "meta",
-      "dialog-actions",
-      "settings-actions",
-      "agent",
-      "phs",
-      "legend",
-      "artifact",
-      "settings-inherit",
-    )
-  )
+  if (has("row", "between", "dialog-actions", "settings-actions", "settings-inherit"))
     return styled(
       has("between")
         ? "flex min-w-0 flex-wrap items-center justify-between gap-3"
@@ -950,27 +811,25 @@ function replace(node: DOMNode): ReactElement | undefined {
       "settings-profile",
       "settings-project",
       "settings-fields",
-      "settings-add",
       "stream",
       "check-detail",
       "phase",
-      "steps",
       "qb",
     )
   )
     return styled("flex min-w-0 flex-col gap-4");
   if (name === "ul" && has("overview-work"))
     return styled("m-0 list-none divide-y-2 divide-border p-0");
-  if (name === "li" || has("it", "act", "qe")) return styled("py-3");
+  if (name === "li") return styled("py-3");
   if (has("err-bar"))
     return styled(
       "flex flex-wrap items-center gap-2 rounded-base border border-border bg-secondary-background p-3 text-sm leading-relaxed",
     );
-  if (has("empty", "decision", "ctx", "settings-message"))
+  if (has("empty", "ctx", "settings-message"))
     return styled(
       "rounded-base border border-border bg-secondary-background p-4 text-sm leading-relaxed break-words",
     );
-  if (name === "p" || name === "small" || has("dim", "muted", "sub", "k", "clock", "foot", "mono"))
+  if (name === "p" || name === "small" || has("dim", "muted", "sub", "mono"))
     return styled(has("mono") ? "font-mono text-xs" : "text-sm leading-relaxed");
   if (name === "summary")
     return styled("cursor-pointer text-sm font-bold underline-offset-4 hover:underline");
