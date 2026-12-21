@@ -79,23 +79,31 @@ async function answerPermission(
 ): Promise<Permission> {
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
-  if (
-    question?.status !== "open" ||
-    item?.sessionKey == null ||
-    !sessionIds.includes(item.sessionKey)
-  )
+  if (question?.status !== "open" || item === null) return { status: "waiting" };
+  // Work with no Linear session is answered on the Paws session page by any active member.
+  const pawsOnly = pawsOnlySession(item);
+  if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
     return { status: "waiting" };
   const kind = question.kind;
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
-  if (
-    !workspaceMemberUsable(member) ||
-    !member.linearUserId ||
-    !canAnswer({ kind }, { id: member.linearUserId })
-  )
-    return { status: "refused", subject: `${item.linearIdentifier ?? item.id} ${kind}` };
-  return { status: "allowed", linearUserId: member.linearUserId, name: member.name };
+  const answeredBy = member?.linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
+    return { status: "refused", subject: `${item.key} ${kind}` };
+  return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
+
+/**
+ * Whether the item's session lives in Paws alone: it has no Linear issue and no Linear agent
+ * session, so its questions are asked and answered on the Paws session page only.
+ */
+export const pawsOnlySession = (item: {
+  linearIssueId: string | null;
+  sessionKey: string | null;
+}): boolean => item.linearIssueId === null && item.sessionKey === null;
+
+/** Who answered, for a member with no Linear account: their Paws account. */
+export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 
 export async function applyQueuedAnswer(
   store: Db,

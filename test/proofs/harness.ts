@@ -509,6 +509,8 @@ export type Assertion = { name: string; passed: boolean; observed: unknown };
 
 export type ProofContext = {
   store: Db;
+  /** The fixture repository's origin, as a remote URL a repository catalog entry can name. */
+  origin: string;
   linear: FakeTracker;
   github: ReturnType<typeof fixtureGitHub>;
   launches: LaunchInput[];
@@ -852,6 +854,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   };
   const context: ProofContext = {
     store: db,
+    origin: bare,
     linear,
     github,
     launches,

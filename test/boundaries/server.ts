@@ -28,4 +28,5 @@ export default [
   "webhook-body",
   "issue-intake",
   "issue-sources",
+  "work-start",
 ];

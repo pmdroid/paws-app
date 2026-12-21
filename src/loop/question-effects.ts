@@ -50,6 +50,7 @@ import {
   findOpenQuestionSteps,
   getVisualReviewSteps,
   handoffNote,
+  pawsOnlySession,
   type AnswerEffects,
   type StoredQuestion,
 } from "../questions";
@@ -99,10 +100,10 @@ import {
 } from "./nothing-to-publish";
 
 function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
-  if (
-    question.answerEventKey !== null &&
-    (yield* getWorkItemSteps(q, question.itemId))?.sessionId === question.sessionId
-  )
+  if (question.answerEventKey === null) return;
+  const item = yield* getWorkItemSteps(q, question.itemId);
+  // Only a Linear session has turns to consume; work with no source answers in Paws alone.
+  if (item?.sessionId === question.sessionId && !pawsOnlySession(item))
     yield* applyLinearTurnsSteps(q, question.sessionId, [question.answerEventKey], question.itemId);
 }
 

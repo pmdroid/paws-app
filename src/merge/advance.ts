@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { JOB_KIND } from "../core";
+import { closesIssue, JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
   beginMergeCallSteps,
@@ -421,6 +421,7 @@ export async function advanceMerge(
     ...(published.ref ? { ref: published.ref } : {}),
     ...(published.storedCandidate ? { storedCandidate: true } : {}),
     issue: item.key,
+    ...(closesIssue(item) ? {} : { closes: false }),
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),
     owner: repository.owner,

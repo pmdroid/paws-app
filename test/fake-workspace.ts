@@ -103,6 +103,20 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
       .where(and(eq(item.delegationId, delegationId), open(q), present(q))),
   );
   if (items.length === 0) return;
+  // Work started in Paws belongs to its workspace through its start, not a Linear session.
+  const started = yield* q.one(
+    q.orm
+      .select({ itemId: q.t.workStart.itemId })
+      .from(q.t.workStart)
+      .where(
+        inArray(
+          q.t.workStart.itemId,
+          items.map((row) => row.id),
+        ),
+      )
+      .limit(1),
+  );
+  if (started) return;
   if (items.every((row) => row.sessionId === null)) {
     const sessionId = `session-${delegationId}`;
     yield* installSteps(q, { sessionId, organizationId: fallback });

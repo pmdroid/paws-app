@@ -466,6 +466,8 @@ import {
   transientRetryDelayMs,
   RunnerCommandRejectedError,
   UserFacingError,
+  closesIssue,
+  pullRequestTitleFor,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -769,6 +771,7 @@ import {
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
   pawsAnswerNote,
+  pawsOnlySession,
   getVisualReviewSteps,
   parseVisualReviewAnswer,
   markVisualReviewStaleSteps,
@@ -8430,7 +8433,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private rulecheckItemUrl(item: WorkItemRecord): string {
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl;
-    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.linearIdentifier ?? item.id);
+    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.key);
   }
 
   private *restartWithStoredFeedbackSteps(
@@ -9710,7 +9713,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       findings: openFindingsSection(open),
     };
     const evidence = closeoutEvidence(report);
-    const title = draft?.title ?? item.title;
+    const title = pullRequestTitleFor(item, draft?.title ?? item.title);
+    const closes = closesIssue(item);
     const member =
       facts.pull || item.linkedPull
         ? null
@@ -9733,6 +9737,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
       head: candidateHead,
       issue: item.key,
+      closes,
       branchKey: taskBranchKey(item),
       ...linkedBranch(item),
       ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
@@ -9821,6 +9826,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           },
           itemId: item.id,
           issue: item.key,
+          closes,
           head: published.head,
           title,
           ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
@@ -9866,6 +9872,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             title,
             body: publishedPullRequestBody({
               issue: item.key,
+              closes,
               ...(description === undefined ? {} : { description }),
               evidence: shown,
             }),
@@ -9962,7 +9969,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...linkedBranch(item),
       summary,
       commit: {
-        title: `${draft?.title ?? item.title} (#${published.pull.number})`,
+        title: `${pullRequestTitleFor(item, draft?.title ?? item.title)} (#${published.pull.number})`,
         ...(policy
           ? {
               message: commitPolicyMessage(summary, policy),
@@ -14847,6 +14854,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (current === null) return false;
         const { open, item } = current;
         const dedupeKey = `paws-answer:${open.id}`;
+        // Work with no source has no Linear session to prompt: the answer lands in the store.
+        if (pawsOnlySession(item)) {
+          const now = this.now();
+          const outcome = await this.answerInStore(
+            {
+              sessionId: open.sessionId,
+              deliveryId: dedupeKey,
+              body: input.answer,
+              answeredBy: input.answeredBy,
+              now,
+            },
+            questionEffects(this.store, { now, maxAwakeMs: this.options.caps?.maxAwakeMs }),
+          );
+          if (outcome.status !== "answered") return false;
+          await this.reconcileExecution();
+          await this.flush();
+          return true;
+        }
         await this.store.run((q) =>
           deleteCancelledLinearTurnSteps(q, { sessionId: open.sessionId, eventKey: dedupeKey }),
         );

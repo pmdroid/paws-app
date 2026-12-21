@@ -132,9 +132,11 @@ import {
   type CloseoutOutputPointer,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
+  itemVisibleWith,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
+import { sessionTimelineSteps } from "./session";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -370,7 +372,7 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "session"
   > & {
     id: string;
     issue: StatusItem;
@@ -529,10 +531,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
 }
 
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
-  return (
-    options.sessionIds === undefined ||
-    (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey))
-  );
+  return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
 
 async function readEvidenceList(
@@ -610,6 +609,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
+    ...(detail.session === undefined ? {} : { session: detail.session }),
   };
 }
 
@@ -708,6 +708,7 @@ async function readItemDetail(
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
+    session: await store.run((q) => sessionTimelineSteps(q, current.record)),
     untrustedFeedback: (
       await store.run((q) =>
         listUntrustedFeedbackSteps(
@@ -3429,6 +3430,8 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
 export function itemState(state: WorkItemRecord["state"]): ItemState {
   switch (state) {
     case "planning":
+    // Saved but not started. The dashboard has no state of its own for it yet.
+    case "proposed":
       return "planning";
     case "queued":
       return "queued";

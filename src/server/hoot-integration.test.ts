@@ -215,7 +215,7 @@ function fixture(configOverride = config, renew = false) {
       const current = await store.db.run((q) =>
         workspaceMemberSteps(q, principal.workspaceId, principal.userId),
       );
-      return current?.active && current.teamIds.includes(teamId)
+      return current?.active && current.linearUserId !== null && current.teamIds.includes(teamId)
         ? {
             workspaceId: current.workspaceId,
             userId: current.userId,

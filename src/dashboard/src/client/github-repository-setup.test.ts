@@ -39,11 +39,11 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(member = false) {
+async function mount(member = false, linear = true) {
   const root = window.document.createElement("div");
   window.document.body.append(root as never);
   if (member) initializeWorkspaceGitHub(root as unknown as HTMLElement, "t");
-  else initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t");
+  else initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear);
   settingsPageShown("integrations");
   for (
     let i = 0;
@@ -95,6 +95,45 @@ test("a connected workspace shows the Connected badge and the cached selector wi
       mappings: [
         { repository: "acme/api", teamId: "t1" },
         { repository: "acme/web", teamId: "t1" },
+      ],
+    },
+  ]);
+});
+
+test("without Linear each repository is offered to every member, not to Linear teams", async () => {
+  serve("connected", {
+    signedIn: true,
+    cached: true,
+    installationId: "7",
+    repositories: [
+      { repository: "acme/api", private: true },
+      { repository: "acme/web", private: false },
+    ],
+    teams: [{ id: "w1", name: "Paws", key: "" }],
+    mappings: [{ repository: "acme/api", teamId: "w1" }],
+    refreshedAt: Date.now(),
+  });
+  const root = await mount(false, false);
+  expect(root.textContent).not.toContain("Linear");
+  expect(root.querySelector("th:nth-child(2)")?.textContent).toBe("Available to");
+  const boxes = [
+    ...(root as unknown as HTMLElement).querySelectorAll<HTMLInputElement>('input[name="mapping"]'),
+  ];
+  expect(boxes.map((box) => box.parentElement?.textContent)).toEqual([
+    "Every member",
+    "Every member",
+  ]);
+  boxes[1]!.click();
+  root
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(puts).toEqual([
+    {
+      installationId: "7",
+      mappings: [
+        { repository: "acme/api", teamId: "w1" },
+        { repository: "acme/web", teamId: "w1" },
       ],
     },
   ]);

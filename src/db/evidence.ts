@@ -1,3 +1,4 @@
+import { itemVisibleWith } from "./visible-items";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { closeoutEvidenceObject, evidenceObject } from "./schema-pg";
@@ -199,11 +200,7 @@ export function* closeoutTasksOfItemSteps(q: Q, ref: string, sessionIds?: readon
       .where(or(eq(q.t.workItem.id, ref), eq(q.t.workItem.linearIdentifier, ref))),
   );
   const items = rows
-    .filter(
-      (item) =>
-        sessionIds === undefined ||
-        (item.sessionKey !== null && sessionIds.includes(item.sessionKey)),
-    )
+    .filter((item) => sessionIds === undefined || itemVisibleWith(item, sessionIds))
     .map((item) => item.id);
   if (items.length === 0) return [];
   const tasks = yield* q.all(

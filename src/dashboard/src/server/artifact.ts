@@ -7,6 +7,7 @@ import {
   type CloseoutProgressRecord,
   type CloseoutStepRecord,
   type Db,
+  itemVisibleWith,
 } from "../../../db";
 
 export const ARTIFACT_API_PATH = "/api/closeout-artifact";
@@ -49,10 +50,7 @@ export async function readCloseoutArtifact(input: {
     (record) => publicId(record) === input.itemId || record.id === input.itemId,
   );
   if (item === undefined) return { status: 404, body: "Not found" };
-  if (
-    input.sessionIds !== undefined &&
-    (item.sessionKey === null || !input.sessionIds.includes(item.sessionKey))
-  )
+  if (input.sessionIds !== undefined && !itemVisibleWith(item, input.sessionIds))
     return { status: 404, body: "Not found" };
   const rows = (await input.store.run(listCloseoutProgressSteps)).filter((row) => {
     if (row.itemId !== item.id) return false;

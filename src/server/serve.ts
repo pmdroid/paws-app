@@ -169,6 +169,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  itemVisibleWith,
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
@@ -190,6 +191,7 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
+import { handleWorkRequest, WORK_API_PATH } from "../work-start";
 import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
@@ -252,6 +254,12 @@ export type ServerOptions = {
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
   questionAnswers?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  /** `GET /api/session`: one item's Paws session, its activities and questions. */
+  sessionTimeline?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
@@ -480,6 +488,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
+          ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -555,6 +564,7 @@ type Secrets = {
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   questionAnswers?: ServerOptions["questionAnswers"];
+  sessionTimeline?: ServerOptions["sessionTimeline"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
@@ -831,6 +841,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.improvements(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === WORK_API_PATH)
+        return (await handleWorkRequest(request, { store, principal: access.principal }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,
@@ -854,6 +866,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/questions/answer" && secrets.questionAnswers !== undefined) {
     const response = await secrets.questionAnswers(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session" && secrets.sessionTimeline !== undefined) {
+    const response = await secrets.sessionTimeline(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {
@@ -1419,7 +1435,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
                 artifact === null
                   ? null
                   : await store.run((q) => getWorkItemSteps(q, artifact.itemId));
-              if (item?.sessionKey == null || !sessionIds.includes(item.sessionKey)) return null;
+              if (item === null || !itemVisibleWith(item, sessionIds)) return null;
             }
             return secrets.readLinearArtifact!(id, signal);
           },

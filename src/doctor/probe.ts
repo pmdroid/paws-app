@@ -7,6 +7,7 @@ import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
   loadRuntime,
+  signInModeOf,
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
   pawsPaths,
@@ -98,6 +99,11 @@ export type ProbeFacts = {
   pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
+  /**
+   * Linear is connected or meant to be. False only when people sign in with GitHub and no Linear
+   * credential is set, so Doctor leaves out its Linear rows. Missing means connected.
+   */
+  linearConnected?: boolean;
   linear: {
     attempted: boolean;
     reachable: boolean;
@@ -131,8 +137,21 @@ export async function realProbeFacts(
     githubDoctorFact(runtime, repo, env),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
+  const linearClient = await readPawsDb(store, async (db) => {
+    const { client, webhook, error } = await resolveLinearClient(
+      db,
+      pawsPaths(runtime.env.home).secretsDir,
+      env,
+    );
+    return { client, webhook, error };
+  });
   return {
     configError: runtime.configError,
+    linearConnected:
+      signInModeOf(env) !== "github" ||
+      linear.attempted ||
+      runtime.linearClientId !== null ||
+      (linearClient?.client ?? "unset") !== "unset",
     agentProfiles,
     githubDoctor,
     webhooks: runtime.webhooks,
@@ -151,14 +170,7 @@ export async function realProbeFacts(
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
     linear,
-    linearClient: await readPawsDb(store, async (db) => {
-      const { client, webhook, error } = await resolveLinearClient(
-        db,
-        pawsPaths(runtime.env.home).secretsDir,
-        env,
-      );
-      return { client, webhook, error };
-    }),
+    linearClient,
     ...(await vmProviderKeyFacts(runtime.env.home, store)),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };

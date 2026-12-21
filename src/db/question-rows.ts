@@ -357,3 +357,15 @@ export function* recoveryQuestionsSteps(q: Q, runId: string) {
       .orderBy(asc(question.createdAt), asc(question.id)),
   );
 }
+
+/** Every question asked on an item, oldest first: the session page's question history. */
+export function* itemQuestionRowsSteps(q: Q, itemId: string): Steps<QuestionRow[]> {
+  const { question } = q.t;
+  return yield* q.all(
+    q.orm
+      .select(questionColumns(q))
+      .from(question)
+      .where(eq(question.itemId, itemId))
+      .orderBy(asc(question.createdAt), asc(question.id)),
+  );
+}

@@ -48,6 +48,8 @@ export function* itemReadinessSteps(
   if (!item || item.cancelRequested) return "cancelled";
   const workspaceId = yield* workspaceSteps(q, item.delegationId, inputs);
   if (workspaceId === undefined) return "blocked";
+  // Work with no Linear issue has no Linear blockers to wait for.
+  if (item.issueId === null) return null;
   const target = { itemId, workspaceId, inputs };
   try {
     const ready =

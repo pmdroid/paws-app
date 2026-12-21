@@ -56,6 +56,8 @@ const FIX = {
   config: "Fix the setting the detail names, then restart Paws.",
   team: "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
   workspace: LINEAR_WORKSPACE_REQUIRED,
+  standaloneWorkspace:
+    'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
   adapter: "Run bun install in the paws checkout.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
@@ -113,6 +115,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       checks.push(linearClientCheck(facts.linearClient));
     if (facts.configError !== null)
       checks.push(check("config", false, facts.configError, FIX.config));
+    if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
   checks.push(...githubAppChecks(probe, facts.githubDoctor));
   checks.push(
@@ -296,6 +299,13 @@ function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
       FIX.workspace,
     );
   return check("linear-workspace", true, facts.workspace);
+}
+
+/** With no Linear, the workspace exists once its first admin claimed the setup link with GitHub. */
+function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
+  return facts.workspace
+    ? check("workspace", true, facts.workspace)
+    : check("workspace", false, "no admin has signed in with GitHub yet", FIX.standaloneWorkspace);
 }
 
 function teamCheck(facts: ProbeFacts): DoctorCheck {

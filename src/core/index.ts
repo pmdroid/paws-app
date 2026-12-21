@@ -1,6 +1,17 @@
 export type { IssueBrief, WorkBrief } from "./brief";
 export { LINEAR_PROVIDER, linearIssueRef, type IssueRef, type SessionIdentity } from "./identity";
 export {
+  closesIssue,
+  isWorkKeyPrefix,
+  PAWS_KEY_MAX,
+  PAWS_KEY_PREFIX,
+  pawsKey,
+  pawsKeyPrefixCandidates,
+  pullRequestTitleFor,
+  WORK_KEY_FORMAT,
+  workKeyPrefix,
+} from "./paws-key";
+export {
   TASK_MODES,
   isReadOnlyTaskMode,
   isResponseTaskMode,

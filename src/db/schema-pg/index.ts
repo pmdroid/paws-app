@@ -39,3 +39,5 @@ export * from "./connection-reads";
 export * from "./untrusted-feedback";
 export * from "./issue-providers";
 export * from "./issue-sources";
+export * from "./work-start";
+export * from "./session-activity";

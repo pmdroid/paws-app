@@ -93,6 +93,7 @@ export * from "./integration-events";
 export * from "./settings";
 export * from "./linear-context";
 export * from "./linear-sessions";
+export * from "./session-activity";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
@@ -111,7 +112,9 @@ export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
 export * from "./workspace-auth";
+export * from "./workspace-invites";
 export * from "./workspace-scope";
+export * from "./visible-items";
 export * from "./dashboard-aliases";
 export * from "./linear-issue-context";
 export * from "./github-attribution";
@@ -162,6 +165,7 @@ export * from "./improvements";
 export * from "./improvement-follow-through";
 export * from "./retro-activity";
 export * from "./intake";
+export * from "./paws-keys";
 export * from "./item-reconciliation";
 export * from "./item-dependencies";
 export * from "./readiness-inputs";
@@ -185,6 +189,7 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export * from "./work-start";
 export {
   hootItemState,
   hootReviewOnlySteps,
