@@ -286,3 +286,17 @@ describe("MCP connections API", () => {
     expect(await call("ada", { path: "/api/costs" })).toBeNull();
   });
 });
+
+test("start requests list the member's pending starts, and a decision needs a known request", async () => {
+  const response = (await call("ada", { path: "/api/mcp-connections/start-requests" }))!;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ startRequests: [] });
+  const decide = (body: string) =>
+    call("ada", { method: "POST", path: "/api/mcp-connections/start-requests/decide", body });
+  expect((await decide('{"itemId":"missing","decision":"approve"}'))!.status).toBe(404);
+  expect((await decide('{"itemId":"missing","decision":"maybe"}'))!.status).toBe(400);
+  expect((await decide("{}"))!.status).toBe(400);
+  expect((await call("ada", { path: "/api/mcp-connections/start-requests/decide" }))!.status).toBe(
+    405,
+  );
+});
