@@ -13,6 +13,7 @@ export type { WorkFileRefusal } from "./limits";
 export {
   addWorkItemFile,
   checkWorkFileInputs,
+  createFakeWorkFileStorage,
   createFakeWorkItemFileRemoval,
   listWorkItemFiles,
   readWorkItemFile,

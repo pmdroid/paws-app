@@ -27,7 +27,12 @@ import {
   workFileServedType,
 } from "./limits";
 import { WORK_FILES_API_PATH, workFilePath } from "./publisher";
-import { addWorkItemFile, checkWorkFileInputs, type WorkFileStorage } from "./store";
+import {
+  addWorkItemFile,
+  checkWorkFileInputs,
+  removeAddedWorkItemFiles,
+  type WorkFileStorage,
+} from "./store";
 import {
   TOO_MANY_UPLOADS,
   uploadLimits,
@@ -223,6 +228,7 @@ export async function storeWorkFormFiles(
   const checked = await checkWorkFileInputs(store, input.itemId, input.files);
   if (!checked.ok) return checked.refusal.message;
   const at = input.now ?? Date.now();
+  const added: WorkItemFileRecord[] = [];
   for (const [index, file] of checked.files.entries()) {
     const result = await addWorkItemFile(store, storage, {
       itemId: input.itemId,
@@ -233,7 +239,11 @@ export async function storeWorkFormFiles(
       addedBy: input.userId,
       now: at + index,
     });
-    if (!result.ok) return result.refusal.message;
+    if (!result.ok) {
+      await removeAddedWorkItemFiles(store, storage, added);
+      return result.refusal.message;
+    }
+    if (result.created) added.push(result.file);
   }
   return null;
 }
