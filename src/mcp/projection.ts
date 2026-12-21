@@ -5,11 +5,14 @@ import {
   type Evidence,
   type GetWorkChecksResult,
   type GetWorkEventsResult,
+  MAX_QUESTION_OPTIONS,
+  type QuestionSummary,
   type WorkDetail,
   type WorkSummary,
 } from "./contract";
 import type {
   IssueDetail,
+  QuestionFacts,
   StatusCheckFacts,
   StatusEventFacts,
   StatusVerdictFacts,
@@ -25,6 +28,30 @@ const IN_FLIGHT = new Set(["running", "verifying"]);
 
 export function clip(text: string, max: number = RUNTIME_LIMITS.maxTextChars): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+export const REDACTED = "[redacted]";
+const PAWS_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+
+export function redactTokens(text: string): string {
+  return text.replace(PAWS_TOKEN, REDACTED);
+}
+
+export function untrustedText(text: string): string {
+  return clip(redactTokens(text));
+}
+
+export function questionOf(question: QuestionFacts): QuestionSummary {
+  return {
+    id: question.id,
+    work_id: question.itemId,
+    untrusted_title: untrustedText(question.title),
+    untrusted_body: untrustedText(question.body),
+    untrusted_options: question.options.slice(0, MAX_QUESTION_OPTIONS).map(untrustedText),
+    urgency: question.urgency,
+    asked_at: iso(question.askedAt) ?? question.askedAt,
+    url: dashboardIssuePath(question.itemId),
+  };
 }
 
 function iso(value: number | string | undefined | null): string | null {
