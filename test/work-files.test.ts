@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import type { Db } from "../src/db";
+import { applyWorkItemEvent, type Db } from "../src/db";
+import { createFakeRunFileObjects } from "../src/run-files";
 import {
   handleWorkFilesRequest,
   WORK_FILE_DELETE_FORBIDDEN,
@@ -13,10 +14,12 @@ import {
 import {
   addWorkItemFile,
   checkWorkFile,
+  createFakeWorkItemFileRemoval,
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
   listWorkItemFiles,
   readWorkItemFile,
+  removeWorkItemFiles,
   WORK_FILE_INPUT_DIRECTORY,
   WORK_FILE_MAX_BYTES,
   workFileDownloadName,
@@ -712,5 +715,75 @@ describe("agent", () => {
     );
     expect(download!.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(download!.headers.get("content-disposition")).toContain('filename="page.html.txt"');
+  });
+});
+
+describe("removing an item's files", () => {
+  async function withObjects() {
+    const { db, storage } = await setup();
+    const objects = createFakeRunFileObjects();
+    return { db, objects, storage: { root: storage.root, objects: () => objects } };
+  }
+
+  async function startAs(db: Db, storage: WorkFileStorage, token: string, name: string) {
+    const response = await handleWorkRequest(workForm(token, [{ name, bytes: text(name) }]), {
+      store: db,
+      principal: ADA,
+      files: workFormFiles(db, storage),
+    });
+    expect(response!.status).toBe(201);
+    return ((await response!.json()) as { itemId: string }).itemId;
+  }
+
+  test("removes both rows and their bytes, and leaves another item's files", async () => {
+    const { db, objects, storage } = await withObjects();
+    const itemId = await startAs(db, storage, "token-a", "notes.txt");
+    await addWorkItemFile(db, storage, {
+      itemId,
+      direction: "output",
+      source: "agent",
+      filename: "summary.md",
+      bytes: text("# Summary\n"),
+    });
+    const other = await startAs(db, storage, "token-b", "other.txt");
+    const [kept] = await listWorkItemFiles(db, other);
+    const ours = (await listWorkItemFiles(db, itemId)).map((file) => file.id);
+    expect(ours).toHaveLength(2);
+
+    expect(await removeWorkItemFiles(db, storage, itemId)).toBe(2);
+
+    expect(await listWorkItemFiles(db, itemId)).toEqual([]);
+    for (const id of ours) expect(await readWorkItemFile(db, storage, id)).toBeNull();
+    expect([...objects.objects.keys()].filter((key) => key.includes(itemId))).toEqual([]);
+    expect(await rows(db, sql`SELECT id FROM evidence_object`)).toHaveLength(1);
+    const read = await readWorkItemFile(db, storage, kept!.id);
+    expect(new TextDecoder().decode(read!.bytes)).toBe("other.txt");
+  });
+
+  test("an item with no files returns 0", async () => {
+    const { db, storage } = await withObjects();
+    const itemId = await start(db, storage);
+    expect(await removeWorkItemFiles(db, storage, itemId)).toBe(0);
+  });
+
+  test("a cancelled item keeps its files", async () => {
+    const { db, storage } = await withObjects();
+    const itemId = await startAs(db, storage, "token-c", "notes.txt");
+    await applyWorkItemEvent(db, itemId, "cancel");
+    const [file] = await listWorkItemFiles(db, itemId);
+    expect(new TextDecoder().decode((await readWorkItemFile(db, storage, file!.id))!.bytes)).toBe(
+      "notes.txt",
+    );
+  });
+
+  test("the fake records the call and removes the same rows", async () => {
+    const { db, storage } = await withObjects();
+    const itemId = await startAs(db, storage, "token-d", "notes.txt");
+    const other = await startAs(db, storage, "token-e", "other.txt");
+    const fake = createFakeWorkItemFileRemoval(db);
+    expect(await fake.remove(itemId)).toBe(1);
+    expect(fake.calls).toEqual([itemId]);
+    expect(await listWorkItemFiles(db, itemId)).toEqual([]);
+    expect(await listWorkItemFiles(db, other)).toHaveLength(1);
   });
 });

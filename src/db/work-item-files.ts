@@ -102,3 +102,14 @@ export function* deleteWorkItemFileSteps(q: Q, id: string): Steps<void> {
   const { workItemFile } = q.t;
   yield* q.exec(q.orm.delete(workItemFile).where(eq(workItemFile.id, id)));
 }
+
+export function* deleteWorkItemFilesSteps(q: Q, itemId: string): Steps<string[]> {
+  const { workItemFile } = q.t;
+  const removed = yield* q.all(
+    q.orm
+      .delete(workItemFile)
+      .where(eq(workItemFile.itemId, itemId))
+      .returning({ id: workItemFile.id }),
+  );
+  return removed.map((row) => row.id);
+}
