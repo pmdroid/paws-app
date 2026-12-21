@@ -1,5 +1,6 @@
 import { itemIssueVmAttemptRowsSteps, type IssueVmProvider, type Q, type Steps } from "../db";
 import { redactAgentText } from "../runner-protocol";
+import { issueVmName } from "./driver";
 
 const FAILURE_SHOWN = 300;
 
@@ -14,6 +15,8 @@ export type IssueVmAttempt = {
   state: "creating" | "awake" | "asleep" | "unknown" | "deleting" | "deleted" | "failed";
   runner: string | null;
   host: string | null;
+  /** The VM's name at its provider, once the provider created it; null on a VM host. */
+  name: string | null;
   requestedAt: number;
   createdAt: number | null;
   packagesAt: number | null;
@@ -33,6 +36,10 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
     state: row.state,
     runner: row.runnerName,
     host: row.hostName,
+    name:
+      row.provider === "host" || row.providerVmAt === null
+        ? null
+        : issueVmName(row.id, row.provider),
     requestedAt: row.createdAt,
     createdAt: row.providerVmAt,
     packagesAt: row.packagesAt,

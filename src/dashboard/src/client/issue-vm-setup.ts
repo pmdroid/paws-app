@@ -7,6 +7,7 @@ import type {
 } from "../contract";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
+import type { IssueStatus } from "./issue-status";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 
 /** Where one recorded setup step stands: done, happening now, failed, or not reached yet. */
@@ -383,4 +384,389 @@ export function issueVmSetupSection(view: IssueVmSetupView | null, detailed: boo
     ${view.replacement ? `<p class="issue-vm-replacement" data-vm-replacement>${esc(view.replacement)}</p>` : ""}
     ${view.attempts.map((attempt) => attemptBlock(attempt, view.attempts.length)).join("")}
   </section>`;
+}
+
+/* The VM view: what the issue page shows instead of agent work while the VM is set up. */
+
+/** The eight setup steps of an issue VM, in order, as the VM view lists them. */
+const ISSUE_VM_PHASES = [
+  ["capacity", "Wait for capacity"],
+  ["request", "Request VM"],
+  ["create", "Create VM"],
+  ["packages", "Install packages"],
+  ["runner_install", "Install runner"],
+  ["runner_connect", "Connect runner"],
+  ["scheduler", "Wait for scheduler"],
+  ["agent", "Start agent"],
+] as const;
+
+export type IssueVmPhaseId = (typeof ISSUE_VM_PHASES)[number][0];
+
+/** Where one setup step stands. `skipped`: no packages to install; `reused`: a reused VM. */
+export type IssueVmPhaseStatus =
+  | "done"
+  | "in_progress"
+  | "waiting"
+  | "pending"
+  | "failed"
+  | "skipped"
+  | "reused";
+
+const PHASE_STATUS: Record<IssueVmPhaseStatus, string> = {
+  done: "Done",
+  in_progress: "In progress",
+  waiting: "Waiting",
+  pending: "Pending",
+  failed: "Failed",
+  skipped: "Skipped",
+  reused: "Reused",
+};
+
+/** Steps that wait on something else rather than doing work: the mock marks them Waiting. */
+const WAITING_PHASES: readonly number[] = [0, 5, 6];
+
+export interface IssueVmPhaseRow {
+  id: IssueVmPhaseId;
+  name: string;
+  status: IssueVmPhaseStatus;
+  /** How long the step took, or has taken so far; null when Paws holds no time for it. */
+  ms: number | null;
+}
+
+export interface IssueVmPageView {
+  /** The step in progress (or the one that failed), 0 to 7. */
+  index: number;
+  failed: boolean;
+  status: IssueStatus;
+  /** When the item was queued, for the status row. */
+  queuedAt: string | null;
+  heading: string;
+  message: string;
+  replacement: string | null;
+  log: { label: string; lines: string[] } | null;
+  rows: IssueVmPhaseRow[];
+  facts: [string, string][];
+  agent: string;
+}
+
+type PageInput = SetupInput & Pick<StatusItem, "timeline" | "stateTimes">;
+
+/** The current phase of a live VM, by the setup step it belongs to. */
+const PHASE_INDEX: Partial<Record<NonNullable<StatusIssueVm["phase"]>, number>> = {
+  waiting: 0,
+  requested: 1,
+  creating: 2,
+  securing: 2,
+  booting: 2,
+  packages: 3,
+  installing: 4,
+  connecting: 5,
+  waking: 5,
+  online: 6,
+  ready: 7,
+};
+
+const STATUS_TITLES = [
+  "Waiting for an issue VM",
+  "Issue VM requested",
+  "Creating issue VM",
+  "Issue VM created",
+  "Installing the Paws runner",
+  "Waiting for the runner to connect",
+  "Issue VM online",
+  "Issue VM ready",
+];
+
+const FAILED_NOUNS = [
+  "Issue VM",
+  "VM request",
+  "VM creation",
+  "Package install",
+  "Runner install",
+  "Runner connection",
+  "Issue VM",
+  "Agent start",
+];
+
+const CAPACITY = /\b(its owner|the workspace) already has (\d+) of (\d+)/;
+
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/** Whole seconds, as the setup rows show them: `42s`, `1m 05s`. */
+export function setupDuration(value: number): string {
+  const seconds = Math.max(0, Math.round(value / 1000));
+  return seconds >= 60
+    ? `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
+    : `${seconds}s`;
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toISOString().slice(11, 19);
+}
+
+/** Recorded starts of the eight steps; the step in progress starts when its phase began. */
+function phaseStarts(
+  attempt: StatusIssueVmAttempt | undefined,
+  waitStart: string | null,
+): (string | null)[] {
+  if (!attempt) return [waitStart, null, null, null, null, null, null, null];
+  if (attempt.reusedAt !== null)
+    return [waitStart, null, null, null, null, attempt.reusedAt, null, null];
+  return [
+    waitStart,
+    attempt.requestedAt,
+    attempt.createdAt,
+    attempt.packagesAt,
+    attempt.runnerInstallAt,
+    attempt.runnerOnlineAt,
+    null,
+    null,
+  ];
+}
+
+/**
+ * The issue page's VM view: the step Paws is on, what it is doing and how long each of the
+ * eight setup steps took, for the latest VM (or the one Paws is waiting to request).
+ * Null when the item has no VM being set up.
+ */
+export function issueVmPageView(input: PageInput): IssueVmPageView | null {
+  const setup = issueVmSetupView(input);
+  if (!setup?.settingUp) return null;
+  const { attempts, issueVm, generatedAt } = input;
+  const waiting = issueVm?.phase === "waiting";
+  const latest = waiting ? undefined : attempts.at(-1);
+  const failed = latest?.state === "failed";
+  const reused = (latest?.reusedAt ?? null) !== null;
+  const starts = phaseStarts(latest, null);
+  const recorded = starts.findLastIndex((start) => start !== null);
+  const index = waiting
+    ? 0
+    : failed
+      ? Math.max(1, recorded)
+      : ((issueVm?.phase ? PHASE_INDEX[issueVm.phase] : undefined) ?? Math.max(1, recorded));
+  const queued = input.timeline?.findLast((event) => event.to === "queued")?.at ?? null;
+  const previous = attempts.at(waiting ? -1 : -2);
+  const firstQueued = latest
+    ? (input.timeline?.findLast(
+        (event) => event.to === "queued" && Date.parse(event.at) <= Date.parse(latest.requestedAt),
+      )?.at ?? null)
+    : null;
+  starts[0] = waiting
+    ? (issueVm?.since ?? null)
+    : previous && previous !== latest
+      ? (previous.endedAt ?? firstQueued)
+      : firstQueued;
+  if (!failed && issueVm?.since && index > 0) starts[index] = issueVm.since;
+  const end = failed ? latest!.endedAt : generatedAt;
+  const rows: IssueVmPhaseRow[] = ISSUE_VM_PHASES.map(([id, name], i) => {
+    const status: IssueVmPhaseStatus =
+      i < index
+        ? reused && i >= 1 && i <= 4
+          ? "reused"
+          : i === 3 && starts[3] === null
+            ? "skipped"
+            : "done"
+        : i > index
+          ? "pending"
+          : failed
+            ? "failed"
+            : WAITING_PHASES.includes(i)
+              ? "waiting"
+              : "in_progress";
+    const from = i <= index ? starts[i] : null;
+    const to =
+      i === index ? end : (starts.slice(i + 1, index + 1).find((start) => start !== null) ?? null);
+    return {
+      id,
+      name,
+      status,
+      ms: status === "skipped" || status === "reused" ? null : ms(from ?? null, to),
+    };
+  });
+  const provider = latest ? issueVmProviderLabel(latest.provider) : "";
+  const capacity = waiting ? CAPACITY.exec(issueVm?.detail ?? "") : null;
+  const waitLine = (issueVm?.detail ?? "").replace(/^Waiting for an issue VM:\s*/, "").trim();
+  const failure = latest?.failure ?? null;
+  const timedOut = failed && /\btimed out\b|\bwithin \d/i.test(failure ?? "");
+  const headings = [
+    "Waiting for capacity",
+    `Request sent to ${provider}`,
+    "Allocating the server",
+    "Installing repository packages",
+    "Setting up the runner",
+    reused ? "Waking the issue VM" : "Connecting to Paws",
+    "Waiting for the scheduler",
+    "Starting the agent",
+  ];
+  const capacityLine = capacity
+    ? capacity[1] === "the workspace"
+      ? `All ${capacity[3]} workspace VMs are in use.`
+      : `This issue's owner already has ${capacity[2]} of ${capacity[3]} issue VMs.`
+    : "";
+  const messages = [
+    capacity
+      ? `${capacityLine} Paws will request a VM for this issue when a slot opens.`
+      : waitLine
+        ? sentence(waitLine)
+        : "Paws will request a VM for this issue when one is available.",
+    `Paws sent the request to ${provider} and is waiting for confirmation.`,
+    `${provider} is allocating the server. Once it starts, Paws will install the repository packages and connect the runner.`,
+    "The server is running. Paws is installing the repository packages before setting up the runner.",
+    latest?.packagesAt
+      ? "The repository packages are installed. Paws is setting up the runner on this VM."
+      : "The server is running. Paws is setting up the runner on this VM.",
+    reused
+      ? "Paws is waking a VM from an earlier issue. The agent starts once its runner connects."
+      : "The runner is installed. Paws is waiting for its first connection before starting the agent.",
+    `The runner is connected. The scheduler will start the agent automatically.${
+      issueVm?.phase === "online" && issueVm.detail ? ` ${sentence(issueVm.detail)}` : ""
+    }`,
+    "Setup is complete. Paws is starting the agent on this VM. The first turn will appear in the transcript.",
+  ];
+  const replaces = setup.replacement !== null && failed;
+  const message = failed
+    ? [
+        failure ? sentence(failure) : "Paws recorded no failure detail.",
+        replaces ? "Paws will replace the VM automatically." : "",
+        "The agent has not started.",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : messages[index]!;
+  const log =
+    failed && latest
+      ? {
+          label: index === 5 ? "Connection log" : "Setup log",
+          lines: [
+            [latest.requestedAt, "VM requested"],
+            [latest.reusedAt, "Reused a VM from an earlier issue"],
+            [latest.createdAt, "VM created"],
+            [latest.packagesAt, "Package install started"],
+            [latest.runnerInstallAt, "Runner install started"],
+            [latest.runnerOnlineAt, "Runner enrolled, waiting for its first connection"],
+            [latest.endedAt, failure ?? "VM failed"],
+          ]
+            .filter((line): line is [string, string] => line[0] !== null)
+            .map(([at, text]) => `${clock(at)} UTC  ${text}`),
+        }
+      : null;
+  const glyph: ItemState = failed
+    ? "needs_human"
+    : index === 7
+      ? "merged"
+      : WAITING_PHASES.includes(index)
+        ? "queued"
+        : "running";
+  const runner = failed
+    ? index === 5
+      ? timedOut
+        ? "Timed out"
+        : "Failed"
+      : "Not connected"
+    : index >= 6
+      ? "Connected"
+      : index === 5
+        ? "Connecting"
+        : "Not connected";
+  const facts: [string, string][] = [
+    ["Provider", provider || "Not chosen yet"],
+    capacity
+      ? [
+          capacity[1] === "the workspace" ? "Workspace capacity" : "Owner capacity",
+          `${capacity[2]} of ${capacity[3]} in use`,
+        ]
+      : ["Attempt", String(latest?.attempt ?? (previous?.attempt ?? 0) + 1)],
+    ...(latest?.name && index >= 3 ? [["VM name", latest.name] as [string, string]] : []),
+    ["Runner", runner],
+  ];
+  return {
+    index,
+    failed,
+    status: {
+      kind: failed ? "failed" : glyph === "queued" ? "waiting" : "working",
+      glyph,
+      label: failed ? "Issue VM setup failed" : STATUS_TITLES[index]!,
+    },
+    queuedAt: queued ?? input.stateTimes?.since ?? null,
+    heading: failed
+      ? `${FAILED_NOUNS[index]} ${timedOut ? "timed out" : "failed"}`
+      : headings[index]!,
+    message,
+    replacement: failed ? null : setup.replacement,
+    log,
+    rows,
+    facts,
+    agent:
+      index === 7
+        ? "Starting on the connected runner."
+        : "No turns yet. Agent spend begins with the first turn.",
+  };
+}
+
+const ROW_GLYPH: Record<IssueVmPhaseStatus, ItemState> = {
+  done: "merged",
+  in_progress: "running",
+  waiting: "queued",
+  pending: "queued",
+  failed: "needs_human",
+  skipped: "queued",
+  reused: "merged",
+};
+
+function phaseRow(row: IssueVmPhaseRow): string {
+  return `<li class="issue-vm-setup-row" data-vm-phase="${row.id}" data-vm-phase-state="${row.status}">${detailGlyph(ROW_GLYPH[row.status])}<span>${esc(row.name)}</span><small>${PHASE_STATUS[row.status]}</small><span class="issue-vm-setup-time">${row.ms === null || row.status === "pending" ? "" : esc(setupDuration(row.ms))}</span></li>`;
+}
+
+export interface IssueVmPageSlots {
+  status: IssueStatus;
+  current: string;
+  stages: string;
+  next: string;
+  controls: string;
+  main: string;
+  rail: string;
+}
+
+/**
+ * The issue layout's slots for the VM view: status, the Issue VM stage strip, the current
+ * step and, in Detailed, the eight setup steps and the VM's facts in the rail.
+ */
+export function issueVmPageSlots(view: IssueVmPageView, detailed: boolean): IssueVmPageSlots {
+  const later = ["Implementation", "Verification", "Merge"];
+  const stages = `<ol class="issue-stages issue-vm-stages" aria-label="Issue stages"><li data-stage="vm" data-stage-state="current" aria-current="step"><span class="issue-stage-name">${detailGlyph(view.status.glyph)}Issue VM</span></li>${later
+    .map(
+      (name) =>
+        `<li data-stage="${name.toLowerCase()}" data-stage-state="upcoming"><span class="issue-stage-name">${detailGlyph("queued")}${name}</span></li>`,
+    )
+    .join("")}</ol>`;
+  const log = view.log
+    ? `<div class="issue-vm-diagnostic"><details open><summary>${esc(view.log.label)}</summary><pre>${esc(view.log.lines.join("\n"))}</pre></details></div>`
+    : "";
+  const progress = detailed
+    ? `<h2 class="issue-vm-progress-heading" id="issue-vm-progress">Setup progress<small>${view.index} of ${ISSUE_VM_PHASES.length} complete</small></h2><ol class="issue-vm-setup-rows" role="list" aria-labelledby="issue-vm-progress">${view.rows.map(phaseRow).join("")}</ol>`
+    : "";
+  const main = `<section class="issue-vm-page" aria-labelledby="issue-vm-heading" data-issue-vm-page="${ISSUE_VM_PHASES[view.index]![0]}"${view.failed ? " data-vm-failed" : ""}>
+    <h2 id="issue-vm-heading">${esc(view.heading)}</h2>
+    <p class="issue-vm-message">${esc(view.message)}</p>
+    ${view.replacement ? `<p class="issue-vm-message" data-vm-replacement>${esc(view.replacement)}</p>` : ""}
+    ${log}${progress}
+  </section>`;
+  const rail = `<aside class="issue-rail issue-vm-rail" aria-label="Issue VM" data-issue-slot="rail"><h2>Issue VM</h2><dl class="issue-vm-facts">${view.facts
+    .map(
+      ([term, value]) =>
+        `<dt>${esc(term)}</dt><dd>${term === "VM name" ? `<code>${esc(value)}</code>` : esc(value)}</dd>`,
+    )
+    .join("")}</dl><h2>Agent</h2><p class="issue-vm-agent">${esc(view.agent)}</p></aside>`;
+  return {
+    status: view.status,
+    current: view.queuedAt ? `Queued at ${utcClock(view.queuedAt)} UTC` : "",
+    stages,
+    next: "",
+    controls: "",
+    main,
+    rail,
+  };
 }

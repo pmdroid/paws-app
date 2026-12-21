@@ -1,1 +1,216 @@
-/* Issue page: Issue VM setup view. */
+/*
+ * Issue page: Issue VM setup view (issue-vm-setup.ts `issueVmPageSlots`), drawn while the
+ * issue's VM is being set up. Mock values without a token: the 38px stage tab, the 36px
+ * setup row with its 18px / 90px / 56px columns, 6px row and heading gaps, 10px fact rows
+ * and the 2px failure border.
+ */
+
+/* Stage strip: a tab row with hairlines above and below, the current stage underlined. */
+.issue-layout .issue-stages.issue-vm-stages {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: var(--s-4);
+  margin-top: var(--s-4);
+  overflow-x: auto;
+  border: 0;
+  border-block: 1px solid var(--g3);
+  border-radius: 0;
+  color: var(--g7);
+}
+.issue-layout .issue-stages.issue-vm-stages > li {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+.issue-layout .issue-vm-stages .issue-stage-name {
+  gap: var(--s-2);
+  font-weight: 400;
+}
+.issue-layout .issue-stages.issue-vm-stages > [aria-current="step"] {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--g9);
+}
+.issue-layout .issue-stages.issue-vm-stages > [aria-current="step"] .issue-stage-name {
+  font-weight: 600;
+}
+
+/* The current step: heading, message, failure log and setup progress. */
+.issue-vm-page {
+  margin-top: var(--s-5);
+}
+.issue-vm-page h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--control);
+  margin: 0 0 6px;
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-vm-page .issue-vm-message {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-vm-diagnostic {
+  margin-top: var(--s-3);
+  border-left: 2px solid var(--bad);
+  padding-left: var(--s-3);
+}
+.issue-vm-diagnostic summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--row);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.issue-vm-diagnostic summary::-webkit-details-marker {
+  display: none;
+}
+.issue-vm-diagnostic summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 3px var(--s-1);
+  border: solid var(--g7);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.issue-vm-diagnostic details[open] > summary::after {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+.issue-vm-diagnostic summary:hover {
+  background: var(--g2);
+}
+.issue-vm-diagnostic summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-vm-diagnostic pre {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+  color: var(--g8);
+  font: var(--t-meta) / 1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-vm-page .issue-vm-progress-heading {
+  margin-top: var(--s-5);
+}
+.issue-vm-progress-heading small {
+  margin-inline-start: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.issue-vm-setup-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 90px 56px;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 36px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--g3);
+}
+.issue-vm-setup-row small {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  text-align: right;
+}
+.issue-vm-setup-row .issue-vm-setup-time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.issue-vm-setup-row:is(
+  [data-vm-phase-state="pending"],
+  [data-vm-phase-state="skipped"],
+  [data-vm-phase-state="reused"]
+) {
+  color: var(--g7);
+}
+.issue-vm-setup-row:is(
+  [data-vm-phase-state="in_progress"],
+  [data-vm-phase-state="waiting"],
+  [data-vm-phase-state="failed"]
+) {
+  font-weight: 500;
+}
+
+/* Rail: the VM's facts and the agent line. Simple view hides it, as the mock does. */
+.issue-page .issue-vm-rail {
+  padding: var(--s-5) var(--s-4) var(--s-5) var(--s-5);
+}
+.issue-page .issue-vm-rail h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  margin: 0 0 var(--s-3);
+  color: var(--g9);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page .issue-vm-rail h2:not(:first-child) {
+  margin-top: var(--s-5);
+}
+.issue-vm-facts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 10px;
+  column-gap: var(--s-2);
+  margin: 0;
+}
+.issue-vm-facts dt {
+  color: var(--g7);
+}
+.issue-vm-facts dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.issue-vm-facts code {
+  font: var(--t-meta) / 1.65 var(--font-mono);
+}
+.issue-vm-rail .issue-vm-agent {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-layout[data-issue-view="simple"]:has(> .issue-vm-rail) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.issue-layout[data-issue-view="simple"] > .issue-vm-rail {
+  display: none;
+}
+
+@container issue-detail (max-width: 850px) {
+  .issue-layout .issue-vm-stages .issue-stage-name {
+    gap: var(--s-1);
+    font-size: var(--t-meta);
+  }
+}
+@container issue-detail (max-width: 580px) {
+  .issue-layout .issue-stages.issue-vm-stages {
+    gap: var(--s-3);
+  }
+  .issue-layout .issue-vm-stages .issue-stage-name {
+    gap: 3px;
+  }
+  /* Only the current stage keeps its icon on a phone. */
+  .issue-layout .issue-vm-stages > li:not([aria-current]) .issue-stage-name > svg {
+    display: none;
+  }
+  .issue-vm-setup-row {
+    grid-template-columns: 16px minmax(0, 1fr) 72px 48px;
+    gap: var(--s-1);
+  }
+}

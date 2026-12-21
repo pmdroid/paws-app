@@ -1006,6 +1006,8 @@ export type StatusIssueVmAttempt = {
   state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
   runner: string | null;
   host: string | null;
+  /** The VM's name at its provider once it exists; absent or null on a VM host. */
+  name?: string | null;
   requestedAt: string;
   createdAt: string | null;
   packagesAt: string | null;
@@ -1024,6 +1026,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
     runner: nullableText(body, "runner", path),
     host: nullableText(body, "host", path),
+    ...(body.name === undefined ? {} : { name: nullableText(body, "name", path) }),
     requestedAt: dateString(body, "requestedAt", path),
     createdAt: nullableDate(body, "createdAt", path),
     packagesAt: nullableDate(body, "packagesAt", path),

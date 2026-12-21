@@ -70,6 +70,7 @@ describePglite((connect) => {
       reusedAt: null,
       endedAt: NOW + 600_000,
     });
+    expect(attempts[0]!.name).toBe(`paws-iv-${failed.toLowerCase()}`);
     expect(attempts[0]!.failure).toStartWith("runner install failed: token=");
     expect(attempts[0]!.failure).not.toContain("ghs_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(attempts[0]!.failure).not.toContain("stack line");
@@ -79,6 +80,8 @@ describePglite((connect) => {
       reusedAt: NOW + 710_000,
       endedAt: null,
       failure: null,
+      // The provider has not created this VM yet, so it has no name.
+      name: null,
     });
   });
 });
