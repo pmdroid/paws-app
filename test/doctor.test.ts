@@ -522,7 +522,7 @@ test("doctor shows every Linear row with a Linear credential", () => {
     linearClient: { client: "settings", webhook: "settings", error: null },
   };
   const names = doctorChecks(ready).map((item) => item.name);
-  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual(LINEAR_NAMES);
+  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([...LINEAR_NAMES]);
   expect(names.slice(0, 7)).toEqual([
     "git",
     "bun",

@@ -250,7 +250,9 @@ export function* issueSourceValueSteps(
       .from(table)
       .where(and(eq(table.installId, installId), eq(table.area, area), eq(table.key, key))),
   );
-  return row === undefined ? undefined : { value: row.value ?? null };
+  if (row === undefined) return undefined;
+  const boxed = row.value as { v?: unknown } | null;
+  return { value: boxed?.v ?? null };
 }
 
 /** Store a value. A disconnected install stores nothing, so a late write can't outlive it. */
@@ -272,13 +274,15 @@ export function* setIssueSourceValueSteps(
       .for("update"),
   );
   if (live === undefined) return;
+  // Boxed, because a bare JSON string that reads as a number or a word comes back as that.
+  const boxed = { v: value ?? null };
   yield* q.exec(
     q.orm
       .insert(table)
-      .values({ installId, area, key, value, updatedAt: now })
+      .values({ installId, area, key, value: boxed, updatedAt: now })
       .onConflictDoUpdate({
         target: [table.installId, table.area, table.key],
-        set: { value, updatedAt: now },
+        set: { value: boxed, updatedAt: now },
       }),
   );
 }
