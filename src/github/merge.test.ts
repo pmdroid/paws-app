@@ -150,6 +150,34 @@ describe("pull requests", () => {
     });
   });
 
+  test("keeps the new pull request when its review request fails", async () => {
+    const paths: string[] = [];
+    const client: GitHubClient = {
+      async request(req) {
+        if (req.path.endsWith("/access_tokens")) return { status: 201, body: tokenBody("ghs_1") };
+        paths.push(req.path);
+        if (req.path.endsWith("/requested_reviewers")) throw new Error("connection reset");
+        return {
+          status: 201,
+          body: { number: 4, html_url: "https://github.com/pmdroid/paws-demo/pull/4" },
+        };
+      },
+    };
+    const pull = await openPullRequest({
+      issue: "ENG-123",
+      owner: "pmdroid",
+      repo: "paws-demo",
+      evidence: "Closeout: accepted",
+      reviewer: "octocat",
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: PRIVATE_KEY,
+      client,
+    });
+    expect(pull.number).toBe(4);
+    expect(paths.at(-1)).toBe("/repos/pmdroid/paws-demo/pulls/4/requested_reviewers");
+  });
+
   test.each([
     [201, "octocat", undefined],
     [403, "steerer", { login: "steerer", status: 403 }],
