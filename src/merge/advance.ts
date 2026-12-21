@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { closesIssue, JOB_KIND } from "../core";
+import { closesIssue, JOB_KIND, type SubIssueDraft } from "../core";
 import {
   applyWorkItemEventSteps,
   beginMergeCallSteps,
@@ -188,6 +188,8 @@ export type MergeCapabilities = OrderCapabilities & {
   ciRerunLimit?(item: WorkItemRecord): Promise<number | undefined>;
   completed(): unknown;
   announceMerged?(q: Q, item: WorkItemRecord): Steps<void>;
+  /** Keeps the parts left for later of an item with no Linear issue; see `completeMergedItemSteps`. */
+  keepLeftForLater?(q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]): Steps<void>;
 };
 
 async function reviewBeforePublish(
@@ -1081,7 +1083,12 @@ async function completeMerged(
   announce?: MergeCapabilities["announceMerged"],
 ): Promise<void> {
   const completed = await store.transaction((q) =>
-    completeMergedItemSteps(q, { itemId: item.id, now: caps.now(), announce }),
+    completeMergedItemSteps(q, {
+      itemId: item.id,
+      now: caps.now(),
+      announce,
+      keepLeftForLater: caps.keepLeftForLater?.bind(caps),
+    }),
   );
   if (completed) await caps.completed();
 }

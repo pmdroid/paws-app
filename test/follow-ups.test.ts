@@ -1,12 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
+  completeMergedItemSteps,
   getWorkItemSteps,
   itemFiledIssuesSteps,
   listItemBlockerNodesSteps,
   listWorkGroupChildrenSteps,
+  recordConfirmedRemoteMergeSteps,
+  savePullRequestDraftSteps,
   workStartSteps,
   type Db,
 } from "../src/db";
+import { keepLeftForLaterSteps } from "../src/loop";
 import { createFollowUpRoute, saveFollowUpsSteps } from "../src/follow-ups";
 import { dismissWork, saveAndStartWork, saveWork, type StartActor } from "../src/work-start";
 import { issueWorkspaceSession } from "../src/workspace";
@@ -279,4 +284,89 @@ test("a pre-existing finding on native work is kept as a follow-up in Paws, once
   expect(await second!.json()).toMatchObject({ identifier: body.identifier, filed: false });
   const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(items).toHaveLength(2);
+});
+
+async function mergedNativeItem(db: Db, remaining: { title: string; scope: string }[]) {
+  const saved = await saveAndStartWork(db, {
+    actor: ADA,
+    title: "Sort the widgets",
+    brief: "Sort widgets by colour.",
+    repository: "acme/widgets",
+    mode: "code",
+    idempotencyKey: "merging",
+    now: 1_000,
+  });
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const item = saved.item;
+  await db.run((q) =>
+    q.exec(
+      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, item.id)),
+    ),
+  );
+  await db.run((q) =>
+    recordConfirmedRemoteMergeSteps(q, {
+      itemId: item.id,
+      repositoryOwner: "acme",
+      repositoryName: "widgets",
+      pullNumber: 7,
+      pullUrl: null,
+      mergeSha: "sha",
+      confirmedAt: 2_000,
+    }),
+  );
+  await db.run((q) =>
+    savePullRequestDraftSteps(q, item.id, { title: "Sort", body: "Sorted.", remaining }, 2_000),
+  );
+  return item;
+}
+
+const leftForLater = [
+  { title: "Sort the archive", scope: "src/archive.ts still lists widgets unsorted." },
+  { title: "Document the sort", scope: "docs/widgets.md does not mention the colour order." },
+];
+
+test("a merged item with no issue keeps each part left for later as proposed follow-up work, once", async () => {
+  const db = await openStore();
+  const item = await mergedNativeItem(db, leftForLater);
+  const keepLeftForLater = keepLeftForLaterSteps(() => 3_000);
+  const merge = () =>
+    db.transaction((q) =>
+      completeMergedItemSteps(q, { itemId: item.id, now: 3_000, keepLeftForLater }),
+    );
+
+  expect(await merge()).toMatchObject({ state: "merged" });
+  const followUps = async () => {
+    const filed = await db.run((q) => itemFiledIssuesSteps(q, item.id));
+    return Promise.all(
+      filed.map(async (row) => ({
+        row,
+        work: (await db.run((q) => getWorkItemSteps(q, row.sourceRef)))!,
+      })),
+    );
+  };
+  const first = await followUps();
+  expect(first.map(({ row }) => [row.sourceKind, row.title, row.started])).toEqual([
+    ["item", "Sort the archive", false],
+    ["item", "Document the sort", false],
+  ]);
+  expect(first.every(({ work }) => work.state === "proposed")).toBe(true);
+  expect(first[0]!.work.linearIssueId).toBeNull();
+  const start = await db.run((q) => workStartSteps(q, first[0]!.work.id));
+  expect(start).toMatchObject({ repository: "acme/widgets", startedAt: null });
+  // No Linear issue to file them under, so the merge queues no remaining-issues message.
+  const outbox = await db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+  expect(outbox.filter((row) => row.op === "linear.remaining_issues")).toEqual([]);
+
+  // The merge step running again saves nothing twice, also when the item still waits to merge.
+  expect(await merge()).toBeNull();
+  await db.run((q) =>
+    q.exec(
+      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, item.id)),
+    ),
+  );
+  expect(await merge()).toMatchObject({ state: "merged" });
+  const again = await followUps();
+  expect(again.map(({ work }) => work.id)).toEqual(first.map(({ work }) => work.id));
+  const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  expect(items).toHaveLength(3);
 });

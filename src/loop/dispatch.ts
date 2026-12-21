@@ -56,7 +56,7 @@ import {
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
-import { parseRemainingParts, type FiledSubIssue } from "../core";
+import { parseRemainingParts, remainingPartDrafts, type FiledSubIssue } from "../core";
 
 /** What `linear.evidence` rows need to upload a Closeout file: the transfer and the store root. */
 export type EvidenceUploads = { files: LinearFileTransfer } & EvidenceStorage;
@@ -487,12 +487,7 @@ function remainingIssuesRequest(message: OutboxRow, payload: Record<string, unkn
     parentIssueId: issueId,
     repository: readString(payload, "repository"),
     delegate: true,
-    drafts: parseRemainingParts(payload["parts"]).map((part) => ({
-      title: part.title,
-      description: `${part.scope}\n\nContinues ${identifier}, whose pull request merged: ${pullUrl}`,
-      acceptanceCriteria: ["Everything the scope above lists is done"],
-      blockedBy: [],
-    })),
+    drafts: remainingPartDrafts(parseRemainingParts(payload["parts"]), identifier, pullUrl),
   };
 }
 
