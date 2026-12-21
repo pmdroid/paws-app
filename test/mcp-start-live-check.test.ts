@@ -323,3 +323,97 @@ test("an advance start by a revoked member is refused before GitHub is read", as
     ["mcp_advance", "actor"],
   ]);
 });
+
+test("an observer and a member who didn't ask can't approve, and each refusal is audited", async () => {
+  const store = await openStore();
+  const { itemId } = await pendingStart(store);
+  await seed(
+    store,
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "cy", githubId: 3, name: "Cy", email: "cy@example.test" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "workspace",
+        userId: "cy",
+        role: "member",
+        source: "invite",
+        active: 1,
+        checkedAt: 1,
+      }),
+  );
+  const gh = readable();
+  expect(await decide(store, itemId, gh.read, "cy")).toMatchObject({ ok: false, status: 403 });
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "observer" })
+        .where(eq(q.t.workspaceMember.userId, "bo")),
+    ),
+  );
+  expect(await decide(store, itemId, gh.read, "bo")).toMatchObject({ ok: false, status: 403 });
+  expect(gh.calls).toEqual([]);
+  expect(await state(store, itemId)).toBe("proposed");
+  expect(await resolution(store, itemId)).toBeNull();
+  expect((await audits(store)).map((row) => [row.userId, row.action, row.subject.reason])).toEqual([
+    ["cy", "mcp.start.denied", "actor"],
+    ["bo", "mcp.start.denied", "actor"],
+  ]);
+});
+
+test("GitHub saying the App can't read the repository refuses and leaves the request waiting", async () => {
+  const store = await openStore();
+  const { itemId } = await pendingStart(store);
+  const decided = await decide(store, itemId, github(async () => false).read);
+  expect(decided).toMatchObject({ ok: false, status: 409 });
+  expect(await state(store, itemId)).toBe("proposed");
+  expect(await resolution(store, itemId)).toBeNull();
+  expect((await audits(store)).map((row) => [row.action, row.subject.reason])).toEqual([
+    ["mcp.start.denied", "github_unreadable"],
+  ]);
+});
+
+test("an unknown item and one in another workspace get the same 404, with nothing audited", async () => {
+  const store = await openStore();
+  const { itemId } = await pendingStart(store);
+  const gh = readable();
+  const unknown = await decide(store, "01UNKNOWN0000000000000000", gh.read);
+  const elsewhere = await decideMcpStart(store, {
+    workspaceId: "elsewhere",
+    deciderId: "ada",
+    itemId,
+    decision: "approve",
+    readRepository: gh.read,
+    now: 200,
+  });
+  expect(unknown).toMatchObject({ ok: false, status: 404 });
+  expect(elsewhere).toEqual(unknown);
+  expect(gh.calls).toEqual([]);
+  expect(await state(store, itemId)).toBe("proposed");
+  expect(await audits(store)).toEqual([]);
+});
+
+test("a refused start ends the request, starts nothing and can't be approved after", async () => {
+  const store = await openStore();
+  const { itemId } = await pendingStart(store);
+  const gh = readable();
+  expect(
+    await decideMcpStart(store, {
+      workspaceId: "workspace",
+      deciderId: "bo",
+      itemId,
+      decision: "refuse",
+      readRepository: gh.read,
+      now: 200,
+    }),
+  ).toMatchObject({ ok: true, item: { state: "proposed" } });
+  expect(await resolution(store, itemId)).toBe("refused");
+  expect(await decide(store, itemId, gh.read)).toMatchObject({ ok: false, status: 409 });
+  expect(gh.calls).toEqual([]);
+  expect(await state(store, itemId)).toBe("proposed");
+  expect((await audits(store)).map((row) => [row.userId, row.action, row.subject.reason])).toEqual([
+    ["bo", "mcp.start.denied", "declined"],
+  ]);
+});
