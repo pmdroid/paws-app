@@ -1,4 +1,5 @@
 import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
+import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 /**
@@ -183,6 +184,7 @@ import {
   type StatusItemEvent,
   type StatusMergedTimes,
   type StatusStageTimes,
+  type StatusTimeCost,
   type StatusStateTimes,
   type StatusMergeQueue,
   type StatusMergeEntry,
@@ -380,6 +382,7 @@ type ItemDetail = IssueScope &
     | "issueVmAttempts"
     | "untrustedFeedback"
     | "session"
+    | "timeCost"
   > & {
     id: string;
     issue: StatusItem;
@@ -618,6 +621,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
     ...(detail.session === undefined ? {} : { session: detail.session }),
+    ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
   };
 }
 
@@ -686,11 +690,22 @@ async function readItemDetail(
   const env = options.env ?? process.env;
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
-  const { vm, phase } = await store.run((q) =>
-    itemIssueVmStatusSteps(q, current.record.id, (options.now?.() ?? new Date()).getTime()),
-  );
+  const nowMs = (options.now?.() ?? new Date()).getTime();
+  const { vm, phase } = await store.run((q) => itemIssueVmStatusSteps(q, current.record.id, nowMs));
   const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
   const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  let timeCost: StatusTimeCost | undefined;
+  try {
+    timeCost = await readIssueTimeCost(store, {
+      current: current.record,
+      records,
+      visible,
+      facts,
+      now: nowMs,
+    });
+  } catch (error) {
+    journalCaught(error, "provider.timeCost", current.record.id);
+  }
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -704,6 +719,7 @@ async function readItemDetail(
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
+    ...(timeCost === undefined ? {} : { timeCost }),
     ...(phase === null
       ? {}
       : {

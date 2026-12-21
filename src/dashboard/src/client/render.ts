@@ -98,6 +98,7 @@ import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
 import { steeringFor, transcriptPreview } from "./issue-transcript";
 import { currentHead, keptDecisions, mergeProgress, mergeProgressSection } from "./issue-progress";
+import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -595,7 +596,13 @@ function issuePage(
                     : layoutStatus.kind !== "done" && verified
                       ? line(`${verified.title}.`, verified.detail)
                       : line("No action needed.", now.reason);
-    const summary = `${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}<p id="issue-costs" class="tabular-nums" hidden></p>`;
+    const summary = `${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}${
+      issueTimeCost(snapshot.timeCost, {
+        detailed,
+        itemId: item.id,
+        open: sectionOpen(closeout, timeCostToggleKey(item.id), false),
+      }) || '<p id="issue-costs" class="tabular-nums" hidden></p>'
+    }`;
     return `${pageHeading("issues")}${issueLayout({
       view: mode,
       id: item.id,
