@@ -58,7 +58,7 @@ import {
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, parseEngineUrl } from "./format";
+import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
 import {
   attemptsOf,
@@ -100,6 +100,7 @@ import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
+import { sessionSection } from "./session-section";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -145,6 +146,7 @@ export function render(model: RenderModel): Rendered {
                   ? renderQuestions({
                       selected: model.route.id,
                       list: model.questions ?? null,
+                      needsInput: model.needsInput ?? null,
                       detail:
                         model.question?.question.id === model.route.id ? model.question : null,
                       missing: model.route.id !== null && model.missingQuestion === model.route.id,
@@ -527,7 +529,7 @@ function issuePage(
         ${section}${detailed ? agentChecksSection(snapshot) : ""}
         ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}
+        ${recent}${direct}${sessionSection(snapshot.session)}
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
         ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
       </div></article>`;
@@ -586,6 +588,7 @@ function issuePage(
     ${resultsSection(snapshot, item)}
     ${verdict ? "" : verification}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
+    ${sessionSection(snapshot.session)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
@@ -1061,10 +1064,6 @@ function inRun(run: StatusRun, id: string): boolean {
 }
 
 /** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
-export function plainTask(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
-}
-
 const HOOK_EVENTS: Record<string, string> = {
   after_edit: "After a file edit",
   before_shell: "Before a shell command",

@@ -962,6 +962,28 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  /** The item's Paws session: its activity and every question with who answered it. */
+  session?: StatusSessionTimeline;
+}
+
+const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
+
+export interface StatusSessionTimeline {
+  /** The session lives in Paws alone: nothing is posted to Linear. */
+  pawsOnly: boolean;
+  /** Questions also go to the Linear agent session. */
+  mirrorQuestions: boolean;
+  activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
+  questions: {
+    id: string;
+    body: string;
+    status: (typeof SESSION_QUESTION_STATUSES)[number];
+    answer: string | null;
+    answeredByName: string | null;
+    askedAt: string;
+    answeredAt: string | null;
+  }[];
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1177,6 +1199,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...(body.session === undefined
+          ? {}
+          : { session: readSessionTimeline(body.session, `${path}.session`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -1450,6 +1475,50 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
             detail: string(ask, "detail", `${path}.linkAsk`),
           },
   };
+}
+
+/** The waits on work the signed-in person started: their Needs your input list. */
+export const NEEDS_INPUT_API_PATH = "/api/needs-input";
+
+const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout"] as const;
+
+export interface NeedsInputEntry {
+  questionId: string;
+  itemId: string;
+  itemKey: string;
+  title: string;
+  /** A question to answer, spent review rounds to decide, or a blocked Closeout. */
+  wait: (typeof NEEDS_INPUT_WAITS)[number];
+  askedAt: number;
+}
+
+export interface NeedsInputResponse {
+  count: number;
+  items: NeedsInputEntry[];
+}
+
+export function parseNeedsInputResponse(input: unknown) {
+  return parsed(
+    () => {
+      const path = "needsInput";
+      const body = object(input, path);
+      const items = array(body, "items", path).map((entry, index) => {
+        const at = `${path}.items[${index}]`;
+        const item = object(entry, at);
+        return {
+          questionId: text(item, "questionId", at),
+          itemId: text(item, "itemId", at),
+          itemKey: text(item, "itemKey", at),
+          title: string(item, "title", at),
+          wait: oneOf(string(item, "wait", at), NEEDS_INPUT_WAITS, `${at}.wait`),
+          askedAt: count(item, "askedAt", at),
+        };
+      });
+      return { count: count(body, "count", path), items };
+    },
+    "contract.parseNeedsInputResponse",
+    "Invalid Needs your input list",
+  );
 }
 
 export const QUESTIONS_API_PATH = "/api/questions";
@@ -1991,6 +2060,36 @@ function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const identifier = text(body, "identifier", path);
   if (body.title === undefined) return { identifier };
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
+}
+
+function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
+  const body = object(input, path);
+  return {
+    pawsOnly: boolean(body, "pawsOnly", path),
+    mirrorQuestions: boolean(body, "mirrorQuestions", path),
+    activities: array(body, "activities", path).map((entry, index) => {
+      const at = `${path}.activities.${index}`;
+      const activity = object(entry, at);
+      return {
+        kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
+        body: string(activity, "body", at),
+        at: dateString(activity, "at", at),
+      };
+    }),
+    questions: array(body, "questions", path).map((entry, index) => {
+      const at = `${path}.questions.${index}`;
+      const question = object(entry, at);
+      return {
+        id: text(question, "id", at),
+        body: string(question, "body", at),
+        status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
+        answer: nullableText(question, "answer", at),
+        answeredByName: nullableText(question, "answeredByName", at),
+        askedAt: dateString(question, "askedAt", at),
+        answeredAt: nullableDate(question, "answeredAt", at),
+      };
+    }),
+  };
 }
 
 function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFeedback {

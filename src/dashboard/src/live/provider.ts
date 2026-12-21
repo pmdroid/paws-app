@@ -135,6 +135,7 @@ import {
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
+import { sessionTimelineSteps } from "./session";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -370,7 +371,7 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "session"
   > & {
     id: string;
     issue: StatusItem;
@@ -610,6 +611,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
+    ...(detail.session === undefined ? {} : { session: detail.session }),
   };
 }
 
@@ -708,6 +710,7 @@ async function readItemDetail(
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
+    session: await store.run((q) => sessionTimelineSteps(q, current.record)),
     untrustedFeedback: (
       await store.run((q) =>
         listUntrustedFeedbackSteps(

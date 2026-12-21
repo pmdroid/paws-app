@@ -3186,3 +3186,35 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   color: var(--accent);
   text-decoration: underline;
 }
+.needs-input {
+  margin-bottom: var(--s-6);
+  border-top: 1px solid var(--g3);
+}
+.needs-input h2 {
+  margin: var(--s-4) 0 var(--s-1);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.needs-input ul {
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.needs-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 32px;
+  border-bottom: 1px solid var(--g3);
+}
+.needs-input-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.needs-input-row a:not(.lin-id) {
+  color: var(--accent);
+}

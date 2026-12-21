@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
+import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
+import { isActionableWait } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 
@@ -43,9 +45,21 @@ export type WebhookEnvelope = {
   /** Null when the Linear issue has no project. */
   project_id: string | null;
   data: {
-    issue_id: string;
-    issue_key: string;
+    /** The Paws work item, named for every event. */
+    item_id: string;
+    /** The item's readable key: its issue's key, or its id for work with no issue. */
+    item_key: string;
+    /** The item's page in Paws: a dashboard path when queued, a full address when sent. */
+    item_url: string;
+    /** The issue the work came from. Absent for work that has no issue. */
+    issue_id?: string;
+    issue_key?: string;
     url: string;
+    /**
+     * For `question.opened`: where the person answers or decides the wait in Paws. A dashboard
+     * path when queued, a full address when sent.
+     */
+    answer_url?: string;
     question_id?: string;
     pull_number?: number;
     head?: string;
@@ -218,6 +232,35 @@ export const webhookCoversProject = (
   mapped: boolean,
 ) => subscription.projectId === null || (mapped && subscription.projectId === projectId);
 
+function* actionableQuestionSteps(q: Q, itemId: string, questionId: string): Steps<boolean> {
+  const { question } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ kind: question.kind, reason: question.reason })
+      .from(question)
+      .where(and(eq(question.id, questionId), eq(question.itemId, itemId))),
+  );
+  return row !== undefined && isActionableWait(row);
+}
+
+/**
+ * The envelope as it is sent: the item and answer links become full addresses on this Paws
+ * server. Other fields are unchanged, so the event id and its signature cover the same event.
+ */
+export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string): WebhookEnvelope {
+  const base = origin.replace(/\/+$/, "");
+  const full = (link: string) => (link.startsWith("/") ? `${base}${link}` : link);
+  return {
+    ...event,
+    data: {
+      ...event.data,
+      // Events queued before the item fields existed name no item page.
+      ...(event.data.item_url === undefined ? {} : { item_url: full(event.data.item_url) }),
+      ...(event.data.answer_url === undefined ? {} : { answer_url: full(event.data.answer_url) }),
+    },
+  };
+}
+
 export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<void> {
   const item = yield* getWorkItemSteps(q, source.itemId);
   // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
@@ -243,16 +286,32 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   });
   if (!scope) return;
   const { workspaceId } = scope;
-  const issue = { issue_id: issueId, issue_key: issueKey };
+  const issue = {
+    item_id: item.id,
+    item_key: item.key,
+    item_url: dashboardIssuePath(item.id),
+    issue_id: issueId,
+    issue_key: issueKey,
+  };
   const linearUrl = `https://linear.app/issue/${issueKey}`;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {
     case "question.opened":
-    case "question.answered":
+    case "question.answered": {
+      // Only a wait that needs a person announces itself, so every answer had an opening.
+      if (!(yield* actionableQuestionSteps(q, item.id, source.questionId))) return;
       identity = source.questionId;
-      data = { ...issue, question_id: source.questionId, url: linearUrl };
+      data = {
+        ...issue,
+        question_id: source.questionId,
+        url: linearUrl,
+        ...(source.type === "question.opened"
+          ? { answer_url: dashboardPath(`/questions/${encodeURIComponent(source.questionId)}`) }
+          : {}),
+      };
       break;
+    }
     case "pull_request.ready":
       if (!sha.test(source.head) || item.acceptedHead !== source.head || !pull(source)) return;
       identity = source.head;

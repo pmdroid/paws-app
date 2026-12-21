@@ -367,6 +367,8 @@ import {
 } from "./probe-collector";
 import {
   handleLinkAskAnswer,
+  handleSessionTimeline,
+  handleNeedsInput,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
   runQueuedAnswer,
@@ -2500,6 +2502,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           sessionIds,
           submit: async (input) => (orchestrator ? orchestrator.decideLinkAsk(input) : "rejected"),
         }),
+      sessionTimeline: (request, principal, sessionIds) =>
+        handleSessionTimeline(request, { store, principal, sessionIds }),
+      needsInput: (request, principal, sessionIds) =>
+        handleNeedsInput(request, { store, principal, sessionIds }),
       questionAnswers: (request, principal, sessionIds) =>
         handleQuestionAnswer(request, {
           store,
@@ -2677,7 +2683,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     async prepare(created) {
       created.outbox.setTargetHandler(
         "webhook",
-        workspaceWebhookDeliverer({ store, secretsDir: paths.secretsDir }),
+        workspaceWebhookDeliverer({
+          store,
+          secretsDir: paths.secretsDir,
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        }),
       );
       // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(

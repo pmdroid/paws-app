@@ -1191,6 +1191,13 @@
       "when": 1797870887792,
       "tag": "0169_mcp_work_starts",
       "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1797871000000,
+      "tag": "0170_session_activity",
+      "breakpoints": true
     }
   ]
 }
