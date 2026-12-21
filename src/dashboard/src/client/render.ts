@@ -96,6 +96,7 @@ import { journey, journeyStepper, sourcelessItem } from "./journey";
 import { issueStages, issueStatus, stageStrip } from "./issue-status";
 import { issueLayout } from "./issue-layout";
 import { steeringFor, transcriptPreview } from "./issue-transcript";
+import { currentHead, keptDecisions, mergeProgress, mergeProgressSection } from "./issue-progress";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
@@ -482,9 +483,38 @@ function issuePage(
     });
     const titleLink = item.pr && safeHref(item.pr.url);
     const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
+    const evidence = run ? runEvidence(snapshot, run.id) : [];
     const checks = verdict
-      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
+      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed, {
+          head: currentHead(item, verdict),
+          evidence,
+          decisionHref,
+        })
       : "";
+    const guidance = asked.find((question) => !isCloseoutQuestion(question));
+    const progress = mergeProgress({
+      item,
+      verdict,
+      entry: snapshot.mergeQueue.find((entry) => entry.itemId === item.id),
+      ciRounds: snapshot.ciRounds.filter(
+        (round) =>
+          round.itemId === item.id &&
+          (run === undefined || round.runId === null || inRun(run, round.runId)),
+      ),
+      outcome: snapshot.mergeHistory.findLast(
+        (outcome) => outcome.itemId === item.id && outcome.outcome === "merged",
+      ),
+      question: guidance,
+      questionHref: guidance?.linkAsk
+        ? `#${LINK_ASK_ANCHORS[guidance.linkAsk.kind]}`
+        : "#issue-questions",
+    });
+    const progressHtml = mergeProgressSection(
+      progress,
+      keptDecisions(item, verdict ? attemptsOf(verdict).at(-1) : undefined),
+    );
+    const verified = progress.find((step) => step.kind === "verified" && step.state === "current");
+    const settled = item.state === "merged" || item.state === "completed";
     const asks = asked.length
       ? `<section id="issue-questions" aria-label="Decisions needed">${asked
           .map((question) =>
@@ -494,7 +524,6 @@ function issuePage(
           )
           .join("")}</section>`
       : "";
-    const evidence = run ? runEvidence(snapshot, run.id) : [];
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
       ? `<section class="issue-line-section issue-mode-recent" aria-label="Recent activity"><h2>Recent activity</h2>${latest
@@ -550,7 +579,9 @@ function issuePage(
                   ? waitingCiPanel(ciWait, snapshot.generatedAt)
                   : layoutStatus.kind !== "done" && failedCi.length && ciRound
                     ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
-                    : line("No action needed.", now.reason);
+                    : layoutStatus.kind !== "done" && verified
+                      ? line(`${verified.title}.`, verified.detail)
+                      : line("No action needed.", now.reason);
     const summary = `${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}<p id="issue-costs" class="tabular-nums" hidden></p>`;
     return `${pageHeading("issues")}${issueLayout({
       view: mode,
@@ -562,12 +593,14 @@ function issuePage(
       summary,
       stages: stageStrip(stages),
       next,
-      controls: run?.usagePause
-        ? usagePauseSection(item, run, run.usagePause)
-        : run
-          ? executionControls(item, run)
-          : "",
-      main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+      controls: settled
+        ? ""
+        : run?.usagePause
+          ? usagePauseSection(item, run, run.usagePause)
+          : run
+            ? executionControls(item, run)
+            : "",
+      main: `${asks}${mcpStartRequestSlot(item)}${progressHtml}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}

@@ -3226,6 +3226,52 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   border-top: 1px solid var(--g3);
   padding-block: var(--s-2);
 }
+.issue-progress-steps > .issue-line {
+  display: grid;
+  align-items: start;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--s-2);
+  border-top: 1px solid var(--g3);
+  padding-block: var(--s-2);
+}
+.issue-progress-steps > [aria-current="step"] strong {
+  font-weight: 600;
+}
+.issue-progress-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  justify-content: end;
+}
+.issue-progress-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  margin-top: var(--s-1);
+  font-size: var(--t-meta);
+  overflow-wrap: anywhere;
+}
+.issue-progress-decisions {
+  border-top: 1px solid var(--g3);
+  padding-top: var(--s-2);
+}
+.issue-progress-decisions h3 {
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.issue-progress-decisions li {
+  color: var(--g8);
+  font-size: var(--t-meta);
+}
+@container issue-detail (max-width: 559px) {
+  .issue-progress-steps > .issue-line {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .issue-progress-actions {
+    grid-column: 2;
+    justify-content: start;
+  }
+}
 .issue-mode-check-row > button {
   grid-column: 4;
   grid-row: 1;
