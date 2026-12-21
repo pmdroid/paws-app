@@ -25,13 +25,17 @@ const DECISIONS = new Set<LinkAskDecision>(Object.values(LINK_ASK_DECISIONS).fla
 export const LINK_ASK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can decide this.";
 
+/** Who may decide on an item that has no source. */
+export const LINK_ASK_SOURCELESS_ANSWERERS =
+  "Only the person who started this work or a workspace admin can decide this.";
+
 export type LinkAskAnswer = (input: {
   questionId: string;
   decision: LinkAskDecision;
   note: string | null;
   /** The checks a bypass approval bypasses, each with its reason. */
   bypasses?: { checkId: string; reason: string }[];
-  /** Linear user id of the signed-in person. */
+  /** Linear user id of the signed-in person, or their Paws user id when they have no Linear account. */
   answeredBy: string;
   /** The Paws account for the Audit history row. */
   actor: { workspaceId: string; userId: string; name: string };
@@ -123,7 +127,10 @@ export async function handleLinkAskAnswer(
         now: (options.now ?? Date.now)(),
       }),
     );
-    return Response.json({ error: LINK_ASK_ANSWERERS }, { status: 403 });
+    return Response.json(
+      { error: item.issue === null ? LINK_ASK_SOURCELESS_ANSWERERS : LINK_ASK_ANSWERERS },
+      { status: 403 },
+    );
   };
   if (!workspaceMemberUsable(member)) return refuse();
   // Work with no source has no Linear session: a Paws account decides without a Linear user.

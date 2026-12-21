@@ -112,3 +112,65 @@ test("a declined confirmation sends nothing", async () => {
   await settleReactWork(1);
   expect(calls.map((call) => call.url)).toEqual(["/api/mcp-connections"]);
 });
+
+test("shows a write connection's approved repositories and saves a change", async () => {
+  const write = {
+    ...ACTIVE,
+    scopes: ["paws:runtime:read", "paws:work:write"],
+    startRepositories: ["acme/app"],
+    startableRepositories: ["acme/api", "acme/app"],
+  };
+  let chosen: string[] | null = null;
+  const { section, calls } = await shown((url, init) => {
+    if (url.endsWith("/start-repositories")) {
+      chosen = (JSON.parse(String(init!.body)) as { startRepositories: string[] })
+        .startRepositories;
+      return { startRepositories: chosen };
+    }
+    return {
+      connections: [{ ...write, startRepositories: chosen ?? write.startRepositories }, ACTIVE],
+    };
+  });
+  const rows = section.querySelectorAll("[data-connection]");
+  expect(rows[0]!.textContent).toContain("Can add and start work");
+  expect(rows[0]!.textContent).toContain("Starts approved in advance in acme/app.");
+  expect(rows[1]!.querySelector("[data-write]")).toBeNull();
+  const form = rows[0]!.querySelector<HTMLFormElement>("[data-start-form]")!;
+  expect(form.hidden).toBe(true);
+  rows[0]!.querySelector<HTMLButtonElement>("[data-edit-starts]")!.click();
+  expect(form.hidden).toBe(false);
+  for (const input of form.querySelectorAll<HTMLInputElement>('input[name="start-repository"]'))
+    input.checked = input.value === "acme/api";
+  form.dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+  for (
+    let round = 0;
+    round < 100 && !section.textContent?.includes("Approved repositories saved.");
+    round++
+  )
+    await settleReactWork(1);
+  const post = calls.find((call) => call.url === "/api/mcp-connections/start-repositories")!;
+  expect(post.init!.method).toBe("POST");
+  expect((post.init!.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
+  expect(JSON.parse(String(post.init!.body))).toEqual({
+    id: "g1",
+    startRepositories: ["acme/api"],
+  });
+  expect(section.querySelector("[data-start-repositories]")!.textContent).toBe(
+    "Starts approved in advance in acme/api.",
+  );
+});
+
+test("a write connection with no approved repositories says starts wait", async () => {
+  const { section } = await shown(() => ({
+    connections: [
+      {
+        ...ACTIVE,
+        scopes: ["paws:runtime:read", "paws:work:write"],
+        startRepositories: [],
+        startableRepositories: [],
+      },
+    ],
+  }));
+  expect(section.textContent).toContain("Every start waits for your approval.");
+  expect(section.querySelector("[data-edit-starts]")).toBeNull();
+});

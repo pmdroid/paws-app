@@ -8,6 +8,7 @@ export const routes: readonly string[] = `
 /api/workspaces/github-connect
 /api/workspaces/github-integration
 /api/workspaces/github-setup
+/api/workspaces/invites
 /api/workspaces/members
 /api/workspaces/repositories
 /api/workspaces/select

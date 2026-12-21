@@ -25,6 +25,7 @@ import {
   openFixRecordsSteps,
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
+  sourcelessItemDeciderSteps,
   recordLinkAskDecisionSteps,
   reopenAskedFixRecordsSteps,
   saveCheckpointSteps,
@@ -227,7 +228,8 @@ export function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): bool
 
 /**
  * A signed-in person decided on the item page. Checks `canAnswer` against the
- * delegator and the project lead, writes the Audit history row, closes the
+ * delegator and the project lead (or, for an item with no source, the person
+ * who started it and the workspace's admins), writes the Audit history row, closes the
  * ask, posts what was decided, and hands the item on. `stop` is Stop on the
  * Risk card: the item stops and its pull request stays open.
  */
@@ -262,11 +264,17 @@ export async function decideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
     if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    if (
-      !linkAskAnswerAllowed(linkAsk, input.answeredBy) &&
-      !(input.workspaceAdmin === true && pawsOnlySession(item))
-    )
-      return "forbidden";
+    const allowed =
+      linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
+      (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+      (item.issue === null &&
+        input.eventKey === undefined &&
+        (yield* sourcelessItemDeciderSteps(q, {
+          itemId: item.id,
+          workspaceId: input.actor.workspaceId,
+          userId: input.actor.userId,
+        })));
+    if (!allowed) return "forbidden";
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";

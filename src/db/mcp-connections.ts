@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { closeGrantStartRequestsSteps } from "./mcp-start-requests";
 
 export type McpClientRow = {
   workspaceId: string;
@@ -20,6 +21,8 @@ export type McpGrantRow = {
   label: string;
   scopes: string[];
   repositories: string[] | null;
+  /** Repositories where the member approved this client's starts in advance; empty for none. */
+  startRepositories: string[];
   createdAt: number;
   expiresAt: number;
   revokedAt: number | null;
@@ -104,6 +107,7 @@ function grantSelect(q: Q) {
       label: g.label,
       scopes: g.scopes,
       repositories: g.repositories,
+      startRepositories: g.startRepositories,
       createdAt: g.createdAt,
       expiresAt: g.expiresAt,
       revokedAt: g.revokedAt,
@@ -114,9 +118,10 @@ function grantSelect(q: Q) {
     .leftJoin(c, and(eq(c.workspaceId, g.workspaceId), eq(c.clientId, g.clientId)));
 }
 
-type SelectedGrant = Omit<McpGrantRow, "scopes" | "repositories"> & {
+type SelectedGrant = Omit<McpGrantRow, "scopes" | "repositories" | "startRepositories"> & {
   scopes: unknown;
   repositories: unknown;
+  startRepositories: unknown;
 };
 
 function grantRow(row: SelectedGrant): McpGrantRow {
@@ -124,6 +129,7 @@ function grantRow(row: SelectedGrant): McpGrantRow {
     ...row,
     scopes: row.scopes as string[],
     repositories: (row.repositories ?? null) as string[] | null,
+    startRepositories: (row.startRepositories ?? []) as string[],
   };
 }
 
@@ -137,6 +143,7 @@ export function* createMcpGrantSteps(
     label: string;
     scopes: readonly string[];
     repositories: readonly string[] | null;
+    startRepositories?: readonly string[];
     expiresAt: number;
     now: number;
   },
@@ -150,6 +157,9 @@ export function* createMcpGrantSteps(
       label: input.label,
       scopes: [...input.scopes],
       repositories: input.repositories === null ? null : [...input.repositories],
+      ...(input.startRepositories?.length
+        ? { startRepositories: [...input.startRepositories] }
+        : {}),
       createdAt: input.now,
       expiresAt: input.expiresAt,
     }),
@@ -204,6 +214,7 @@ function* revokeGrantByIdSteps(q: Q, grantId: string, now: number, reason: strin
 
 function* revokeGrantTokensSteps(q: Q, grantIds: readonly string[], now: number): Steps<void> {
   if (grantIds.length === 0) return;
+  yield* closeGrantStartRequestsSteps(q, grantIds, now);
   const t = q.t.mcpToken;
   yield* q.exec(
     q.orm
@@ -503,4 +514,31 @@ export function* pruneMcpConnectionsSteps(q: Q, now: number): Steps<void> {
   const { mcpAuthCode, mcpToken } = q.t;
   yield* q.exec(q.orm.delete(mcpAuthCode).where(lt(mcpAuthCode.expiresAt, before)));
   yield* q.exec(q.orm.delete(mcpToken).where(lt(mcpToken.expiresAt, before)));
+}
+
+/**
+ * Set the repositories where the member approves this client's starts in advance. Only the
+ * member's own live grant changes; each name is lower case `owner/name`.
+ */
+export function* setMcpGrantStartRepositoriesSteps(
+  q: Q,
+  input: { workspaceId: string; userId: string; grantId: string; repositories: readonly string[] },
+): Steps<boolean> {
+  const g = q.t.mcpGrant;
+  const names = [...new Set(input.repositories.map((name) => name.toLowerCase()))].sort();
+  const changed = yield* q.all(
+    q.orm
+      .update(g)
+      .set({ startRepositories: names.length === 0 ? null : names })
+      .where(
+        and(
+          eq(g.id, input.grantId),
+          eq(g.workspaceId, input.workspaceId),
+          eq(g.userId, input.userId),
+          isNull(g.revokedAt),
+        ),
+      )
+      .returning({ id: g.id }),
+  );
+  return changed.length === 1;
 }

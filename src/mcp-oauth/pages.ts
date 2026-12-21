@@ -62,6 +62,8 @@ export interface ConsentPageInput {
   clientHost: string;
   redirectHost: string;
   repositories: readonly string[];
+  /** The app asked to add and start work. */
+  write?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;
   error?: string;
@@ -83,9 +85,22 @@ export function consentPage(input: ConsentPageInput): Response {
               `<label><input type="checkbox" name="repository" value="${escapeHtml(name)}"> ${escapeHtml(name)}</label>`,
           )
           .join("");
+  const write = input.write === true;
+  const startRepositories = input.repositories
+    .map(
+      (name) =>
+        `<label><input type="checkbox" name="start_repository" value="${escapeHtml(name)}"> ${escapeHtml(name)}</label>`,
+    )
+    .join("");
+  const writeChoice = write
+    ? `<fieldset><legend>Adding work</legend>
+<label><input type="checkbox" name="write" value="allow"> Let it add work and ask to start work. Starts still wait for your approval unless you approve a repository in advance below.</label>
+${startRepositories === "" ? "" : `<p class="muted">Approve starts in advance in these repositories:</p>${startRepositories}`}
+</fieldset>`
+    : "";
   const body = `
-<h1>Let ${escapeHtml(input.clientName)} read your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. It can't start, stop, answer or change anything.</p>
+<h1>Let ${escapeHtml(input.clientName)} ${write ? "use" : "read"} your Paws work?</h1>
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${write ? "It also asks to add work and to start it. It can't stop, answer or change anything else." : "It can't start, stop, answer or change anything."}</p>
 <p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
@@ -100,7 +115,8 @@ ${hidden}
 <label><input type="radio" name="access" value="selected"> Only the ones I pick</label>
 ${repositories}
 </fieldset>
-<div class="actions"><button type="submit" name="decision" value="allow">Allow reading</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
+${writeChoice}
+<div class="actions"><button type="submit" name="decision" value="allow">${write ? "Allow" : "Allow reading"}</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
   return htmlResponse(page("Connect an app to Paws", body));
 }

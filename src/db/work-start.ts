@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -304,4 +304,62 @@ export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<st
   return [...names.values()].sort((left, right) =>
     left.toLowerCase().localeCompare(right.toLowerCase()),
   );
+}
+
+/**
+ * The start request of the item a caller names by its id or its key, in one workspace. Keys are
+ * matched case-insensitively, as people type them.
+ */
+export function* workStartForItemSteps(
+  q: Q,
+  workspaceId: string,
+  idOrKey: string,
+): Steps<WorkStartRecord | null> {
+  const { workItem, workStart } = q.t;
+  const wanted = idOrKey.trim();
+  if (wanted === "") return null;
+  const row = yield* q.one(
+    q.orm
+      .select({ itemId: workStart.itemId })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(
+        and(
+          eq(workStart.workspaceId, workspaceId),
+          or(
+            eq(workItem.id, wanted),
+            sql`upper(${workItem.pawsKey}) = upper(${wanted})`,
+            sql`upper(${workItem.issueKey}) = upper(${wanted})`,
+          ),
+        ),
+      )
+      .limit(1),
+  );
+  return row ? yield* workStartSteps(q, row.itemId) : null;
+}
+
+/**
+ * The work a workspace took in through the start command that has no Linear session, oldest
+ * first. The dashboard's session-scoped reads do not show it yet, so readers ask for it here.
+ */
+export function* nativeWorkSteps(
+  q: Q,
+  workspaceId: string,
+): Steps<{ item: WorkItemRecord; start: WorkStartRecord }[]> {
+  const { workItem, workStart } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ itemId: workStart.itemId })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(and(eq(workStart.workspaceId, workspaceId), isNull(workItem.sessionKey)))
+      .orderBy(workStart.proposedAt, workStart.itemId),
+  );
+  const found: { item: WorkItemRecord; start: WorkStartRecord }[] = [];
+  for (const { itemId } of rows) {
+    const item = yield* getWorkItemSteps(q, itemId);
+    const start = yield* workStartSteps(q, itemId);
+    if (item !== null && start !== null) found.push({ item, start });
+  }
+  return found;
 }

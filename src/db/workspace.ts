@@ -6,17 +6,19 @@ import type { workspaceSession } from "./schema-pg";
 export type WorkspaceRole = "admin" | "member";
 type WorkspaceRecord = {
   id: string;
-  organizationId: string;
+  // Null for a workspace whose people sign in with GitHub and that has no Linear organization.
+  organizationId: string | null;
   name: string;
 };
 export type WorkspaceMember = {
   workspaceId: string;
   userId: string;
-  linearUserId: string;
+  // Null for a person who signed in with GitHub after an invite and has no Linear account here.
+  linearUserId: string | null;
   name: string;
   email: string;
   role: WorkspaceRole;
-  source: "linear" | "manual";
+  source: "linear" | "manual" | "invite";
   active: boolean;
   revokedAt: number | null;
   revokedBy: string | null;
@@ -24,6 +26,14 @@ export type WorkspaceMember = {
   teamIds: string[];
 };
 export const MEMBERSHIP_BACKSTOP_MS = 6 * 60 * 60_000;
+
+/**
+ * The one team of a workspace with no Linear organization. Every invited member and every
+ * connected repository is in it, so each member works on every connected repository.
+ */
+export function standaloneTeamId(workspaceId: string): string {
+  return workspaceId;
+}
 
 export function membershipFresh(member: WorkspaceMember, now: number): boolean {
   return member.checkedAt <= now && now - member.checkedAt < MEMBERSHIP_BACKSTOP_MS;
@@ -52,6 +62,28 @@ export function* getWorkspaceSteps(q: Q, id: string) {
 
 export function* workspaceForOrganizationSteps(q: Q, organizationId: string) {
   return yield* findWorkspaceSteps(q, "linearOrganizationId", organizationId);
+}
+
+// The one workspace whose people sign in with GitHub. It has no Linear organization.
+export function* standaloneWorkspaceSteps(q: Q) {
+  const { workspace } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        id: workspace.id,
+        organizationId: workspace.linearOrganizationId,
+        name: workspace.name,
+      })
+      .from(workspace)
+      .where(isNull(workspace.linearOrganizationId))
+      .orderBy(asc(workspace.createdAt))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
+export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | null> {
+  return store.run((q) => standaloneWorkspaceSteps(q));
 }
 
 export async function workspaceForOrganization(
@@ -267,7 +299,11 @@ export function* applyLinearUserChangeSteps(q: Q, input: LinearUserChange) {
   return true;
 }
 
-type WorkspaceBootstrapInput = { tokenHash: string; organizationId: string; expiresAt: number };
+type WorkspaceBootstrapInput = {
+  tokenHash: string;
+  organizationId: string | null;
+  expiresAt: number;
+};
 
 export function* createWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapInput) {
   yield* q.exec(q.orm.insert(q.t.workspaceBootstrap).values(input));
@@ -291,7 +327,9 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .where(
         and(
           eq(bootstrap.tokenHash, input.tokenHash),
-          eq(bootstrap.organizationId, input.organizationId),
+          input.organizationId === null
+            ? isNull(bootstrap.organizationId)
+            : eq(bootstrap.organizationId, input.organizationId),
           gt(bootstrap.expiresAt, input.now),
           isNull(bootstrap.consumedAt),
         ),
@@ -299,8 +337,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .returning({ tokenHash: bootstrap.tokenHash }),
   );
   if (claimed.length !== 1) throw new Error("Workspace bootstrap is invalid or expired.");
-  if ((yield* workspaceForOrganizationSteps(q, input.organizationId)) !== null)
-    throw new Error("This workspace already has an admin.");
+  const existing =
+    input.organizationId === null
+      ? yield* standaloneWorkspaceSteps(q)
+      : yield* workspaceForOrganizationSteps(q, input.organizationId);
+  if (existing !== null) throw new Error("This workspace already has an admin.");
   yield* q.exec(
     q.orm.insert(workspace).values({
       id: input.id,
@@ -537,7 +578,7 @@ export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
   const rows = yield* q.all(
     q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
   );
-  return rows.map((row) => row.id);
+  return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
 }
 
 export async function workspaceOrganizationIds(store: Db, limit: number): Promise<string[]> {

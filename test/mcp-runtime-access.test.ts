@@ -37,6 +37,8 @@ describe("runtime read authorization", () => {
         clientId: grant.clientId,
         repositories: ["acme/docs", "acme/platform"],
         sessions: null,
+        write: false,
+        startRepositories: [],
       },
     });
   });
@@ -59,6 +61,20 @@ describe("runtime read authorization", () => {
       { now },
     );
     expect(result.ok && result.scope.repositories).toEqual([]);
+  });
+
+  test("a write grant keeps only the advance-approved starts the member can still see", () => {
+    const result = authorizeRuntimeRead(
+      {
+        ...grant,
+        scopes: [...grant.scopes, "paws:work:write"],
+        startRepositories: ["ACME/platform", "acme/secret"],
+      },
+      member,
+      { now },
+    );
+    expect(result.ok && result.scope.write).toBe(true);
+    expect(result.ok && result.scope.startRepositories).toEqual(["acme/platform"]);
   });
 
   test("an admin role gives no wider read", () => {

@@ -11,10 +11,12 @@ import {
   RUNNER_ONLINE_MS,
   runnerFleetOccupancySteps,
   workspaceSessionIdsSteps,
+  nativeWorkSteps,
   type AgentAccountOverview,
   type Db,
   type Q,
   type Steps,
+  type WorkItemRecord,
 } from "../db";
 import type { RuntimeReadScope } from "./contract";
 import type { CapacityFacts, IssueDetail, RuntimeReader, WorkFacts } from "./reader";
@@ -47,8 +49,27 @@ function pullUrl(binding: RepositoryBinding, number: number): string | null {
 }
 
 /** The dashboard's public id of a work item: its tracker key, else its own id. */
-function publicId(record: { id: string; linearIdentifier: string | null }): string {
-  return record.linearIdentifier?.trim() || record.id;
+function publicId(record: { id: string; key: string }): string {
+  return record.key.trim() || record.id;
+}
+
+/** The dashboard's name for a work item state. */
+function nativeState(state: WorkItemRecord["state"]): WorkFacts["state"] {
+  switch (state) {
+    case "planning":
+    case "proposed":
+      return "planning";
+    case "recovering":
+      return "running";
+    case "paused":
+    case "cancelled":
+      return "stopped";
+    case "failed":
+    case "manual":
+      return "needs_human";
+    default:
+      return state;
+  }
 }
 
 /**
@@ -69,6 +90,28 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     );
     const named = scope.sessions;
     return named === null ? ids : ids.filter((id) => named.includes(id));
+  }
+
+  /**
+   * Work saved with no Linear session, such as work an MCP client added, in this scope's
+   * repositories. Work with no repository yet shows to the member who proposed it.
+   */
+  async function nativeOf(scope: RuntimeReadScope): Promise<WorkFacts[]> {
+    if (scope.sessions !== null) return [];
+    const rows = await store.run((q) => nativeWorkSteps(q, scope.workspaceId));
+    return rows
+      .filter(({ start }) =>
+        start.repository === null
+          ? start.proposedBy === scope.userId
+          : scope.repositories.includes(start.repository.toLowerCase()),
+      )
+      .map(({ item }) => ({
+        id: item.key,
+        title: item.title,
+        state: nativeState(item.state),
+        project: null,
+        blockers: [],
+      }));
   }
 
   function provider(sessionIds: readonly string[]) {
@@ -108,8 +151,9 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     async listWork(scope) {
       const generatedAt = now().toISOString();
       if (scope.repositories.length === 0) return { generatedAt, items: [] };
+      const native = await nativeOf(scope);
       const sessionIds = await sessionsOf(scope);
-      if (sessionIds.length === 0) return { generatedAt, items: [] };
+      if (sessionIds.length === 0) return { generatedAt, items: native };
       const [list, bindings] = await Promise.all([
         provider(sessionIds).issues(),
         bindingsOf(sessionIds),
@@ -121,11 +165,15 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         const url = item.pullNumber === undefined ? null : pullUrl(binding, item.pullNumber);
         items.push(url === null ? item : { ...item, pr: { number: item.pullNumber!, url } });
       }
-      return { generatedAt: list.generatedAt, items };
+      return { generatedAt: list.generatedAt, items: [...items, ...native] };
     },
 
     async getWork(scope, id) {
       if (scope.repositories.length === 0) return null;
+      const own = (await nativeOf(scope)).find(
+        (item) => item.id.toLowerCase() === id.toLowerCase(),
+      );
+      if (own !== undefined) return { issue: own, blocks: [], verdicts: [], followUps: [] };
       const sessionIds = await sessionsOf(scope);
       if (sessionIds.length === 0) return null;
       const detail = await provider(sessionIds).issue(id);

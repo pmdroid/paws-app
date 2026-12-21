@@ -1191,6 +1191,20 @@
       "when": 1797868010101,
       "tag": "0193_mcp_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1797872861622,
+      "tag": "0194_standalone_github_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1797872881107,
+      "tag": "0195_mcp_work_starts",
+      "breakpoints": true
     }
   ]
 }

@@ -26,3 +26,13 @@ export type {
   AttachmentWork,
   RuntimeAttachments,
 } from "./attachments";
+export { fakeWorkWriter } from "./writer";
+export type {
+  AddWorkRequest,
+  FakeWorkWriter,
+  StartWorkRequest,
+  WorkWriter,
+  WriteRefusal,
+} from "./writer";
+export { createLiveWorkWriter, decideMcpStart } from "./live-writer";
+export type { LiveWorkWriterOptions, StartDecision, StartDecisionResult } from "./live-writer";

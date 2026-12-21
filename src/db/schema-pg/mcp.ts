@@ -1,6 +1,7 @@
 import { bigint, check, foreignKey, index, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { jsonb } from "./types";
+import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
 /** An MCP client known to a workspace: a Client ID Metadata Document URL or a registered id. */
@@ -41,6 +42,8 @@ export const mcpGrant = pgTable(
     label: text().notNull(),
     scopes: jsonb().notNull(),
     repositories: jsonb(),
+    /** Repositories, lower case `owner/name`, where the member approved this client's starts in advance. */
+    startRepositories: jsonb("start_repositories"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
     revokedAt: bigint("revoked_at", { mode: "number" }),
@@ -92,5 +95,44 @@ export const mcpToken = pgTable(
     check("mcp_token_kind", sql`kind IN ('access','refresh')`),
     check("mcp_token_rotated", sql`rotated_at IS NULL OR kind = 'refresh'`),
     index("mcp_token_grant").on(table.grantId),
+  ],
+);
+
+/**
+ * A start an MCP client asked for that waits for a person's approval. One row per work item; a
+ * resolved row keeps how the wait ended, and a later request for the same item opens it again.
+ */
+export const mcpStartRequest = pgTable(
+  "mcp_start_request",
+  {
+    itemId: text("item_id")
+      .primaryKey()
+      .references(() => workItem.id),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    grantId: text("grant_id")
+      .notNull()
+      .references(() => mcpGrant.id, { onDelete: "cascade" }),
+    /** The member behind the connection, who owns the work once it starts. */
+    userId: text("user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    idempotencyKey: text("idempotency_key").notNull(),
+    /** The request version the client asked to start. */
+    version: bigint({ mode: "number" }).notNull(),
+    requestedAt: bigint("requested_at", { mode: "number" }).notNull(),
+    resolvedAt: bigint("resolved_at", { mode: "number" }),
+    resolution: text(),
+    resolvedBy: text("resolved_by").references(() => workspaceUser.id),
+  },
+  (table) => [
+    check(
+      "mcp_start_request_resolution",
+      sql`resolution IS NULL OR resolution IN ('approved','refused','dismissed','revoked','changed','started')`,
+    ),
+    check("mcp_start_request_resolved", sql`(resolved_at IS NULL) = (resolution IS NULL)`),
+    index("mcp_start_request_member").on(table.workspaceId, table.userId),
+    index("mcp_start_request_grant").on(table.grantId),
   ],
 );

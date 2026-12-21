@@ -9,6 +9,7 @@ import {
   listWorkspaceAuditSteps,
   listWorkspaceRepositoriesSteps,
   replaceWorkspaceRepositoriesSteps,
+  standaloneTeamId,
   workspaceMemberSteps,
   type WorkspaceRole,
   type WorkspaceSession,
@@ -25,7 +26,8 @@ export async function handleWorkspaceAdministration(
     session: WorkspaceSession;
     origin: string;
     now: number;
-    memberships: LinearMembershipReads;
+    /** Absent when Paws runs without Linear and people sign in with GitHub. */
+    memberships?: LinearMembershipReads;
     interruptItem?: (itemId: string) => Promise<void>;
     onMemberRevoked?: () => Promise<void>;
     verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
@@ -136,16 +138,22 @@ export async function handleWorkspaceAdministration(
             .catch((error) => journalCaught(error, "administration.revoke.interruptItem", itemId));
         return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
       }
-      const verified = await options.memberships.member(
-        workspace.organizationId,
-        member.linearUserId,
-        AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
-      );
-      if (
-        verified.organizationId !== workspace.organizationId ||
-        verified.userId !== member.linearUserId
-      )
-        throw new Error("Linear membership could not be verified.");
+      // A member who joined by invite has no Linear account to check. The admin's choice stands.
+      let verified;
+      if (member.linearUserId !== null) {
+        if (workspace.organizationId === null || options.memberships === undefined)
+          throw new Error("Linear membership could not be verified.");
+        verified = await options.memberships.member(
+          workspace.organizationId,
+          member.linearUserId,
+          AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
+        );
+        if (
+          verified.organizationId !== workspace.organizationId ||
+          verified.userId !== member.linearUserId
+        )
+          throw new Error("Linear membership could not be verified.");
+      }
       await changeWorkspaceRole(options.store, {
         workspaceId: principal.workspaceId,
         actorId: principal.userId,
@@ -163,7 +171,25 @@ export async function handleWorkspaceAdministration(
         throw new Error("Choose repositories and their Linear teams.");
       const repositories: { repository: string; teamId: string }[] = [];
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+      const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceId));
+      if (workspace === null) throw new Error("Workspace no longer exists.");
       for (const entry of body["repositories"]) {
+        if (workspace.organizationId === null) {
+          // Without Linear every invited member works on every connected repository, so each
+          // repository belongs to the workspace's one team.
+          if (
+            !record(entry) ||
+            Object.keys(entry).some((key) => key !== "repository" && key !== "teamId") ||
+            typeof entry["repository"] !== "string" ||
+            !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry["repository"])
+          )
+            throw new Error("Choose a repository.");
+          repositories.push({
+            repository: entry["repository"].toLowerCase(),
+            teamId: standaloneTeamId(workspaceId),
+          });
+          continue;
+        }
         if (
           !record(entry) ||
           Object.keys(entry).length !== 2 ||

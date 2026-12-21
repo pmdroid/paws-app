@@ -113,6 +113,7 @@ export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
 export * from "./workspace-auth";
+export * from "./workspace-invites";
 export * from "./workspace-scope";
 export * from "./dashboard-aliases";
 export * from "./linear-issue-context";
@@ -241,5 +242,6 @@ export * from "./run-bundles";
 export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
-export * from "./item-key";
 export * from "./mcp-connections";
+export * from "./mcp-start-requests";
+export * from "./item-key";

@@ -15,6 +15,10 @@ import {
   ATTACHMENT_TEXT_BYTES,
   GetAttachmentInput,
   GetAttachmentOutput,
+  AddWorkInput,
+  AddWorkOutput,
+  StartWorkInput,
+  StartWorkOutput,
   GetCapacityInput,
   GetCapacityOutput,
   GetWorkChecksInput,
@@ -49,6 +53,7 @@ import {
   waitOf,
 } from "./projection";
 import type { RuntimeReader, WorkFacts } from "./reader";
+import type { WorkWriter } from "./writer";
 
 const SERVER_INFO = { name: "paws", version: "1" } as const;
 const FINISHED = new Set(["merged", "completed", "stopped"]);
@@ -62,8 +67,18 @@ const READ_ONLY = {
   openWorldHint: false,
 } as const;
 
+/** Writes into Paws only: no tracker, GitHub or runner is called, and nothing runs unapproved. */
+const WRITE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
 export interface RuntimeServerOptions {
   reader: RuntimeReader;
+  /** Adds and starts work for scopes with the write scope. Without it the endpoint is read-only. */
+  writer?: WorkWriter;
   now?: () => Date;
   attachments?: RuntimeAttachments;
 }
@@ -153,10 +168,13 @@ export function createRuntimeMcpServer(
   options: RuntimeServerOptions,
 ): McpServer {
   const { reader } = options;
+  const writer = scope.write === true ? options.writer : undefined;
   const clock = options.now ?? (() => new Date());
   const server = new McpServer(SERVER_INFO, {
     instructions:
-      "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work.",
+      writer === undefined
+        ? "Read-only view of the Paws work you can see: what is queued, executing, waiting or finished, why, and with what evidence. Nothing here starts, stops or changes work."
+        : "View of the Paws work you can see, plus add_work to propose new work and start_work to ask to start it. Adding never starts work. A start waits for a person's approval in Paws unless they approved starts in that repository in advance.",
   });
 
   server.registerTool(
@@ -395,6 +413,37 @@ export function createRuntimeMcpServer(
       return ok(output);
     },
   );
+  if (writer !== undefined) {
+    server.registerTool(
+      "add_work",
+      {
+        title: "Add work",
+        description:
+          "Save a proposed work item in Paws without starting it. A person can start, change or dismiss it in the dashboard, or you can ask to start it with start_work. Answers with its key and address.",
+        inputSchema: AddWorkInput,
+        outputSchema: AddWorkOutput,
+        annotations: WRITE,
+      },
+      async (input) => {
+        const result = await writer.addWork(scope, input);
+        if ("refused" in result) return fail("refused", result.message);
+        return ok(result);
+      },
+    );
+
+    server.registerTool(
+      "start_work",
+      {
+        title: "Start work",
+        description:
+          "Ask to start a work item that add_work saved. The answer says whether the start was requested (it waits for a person's approval in Paws), queued, already applied, or refused.",
+        inputSchema: StartWorkInput,
+        outputSchema: StartWorkOutput,
+        annotations: WRITE,
+      },
+      async (input) => ok(await writer.startWork(scope, input)),
+    );
+  }
 
   return server;
 }

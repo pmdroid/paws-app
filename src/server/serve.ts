@@ -25,7 +25,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
 import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
-import { createLiveAttachmentStore, createLiveRuntimeReader } from "../mcp";
+import { createLiveAttachmentStore, createLiveRuntimeReader, createLiveWorkWriter } from "../mcp";
 import {
   createMcpEndpoint,
   handleMcpConnectionsRequest,
@@ -452,6 +452,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
         ...(options.workFiles
           ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }
           : {}),
+        writer: createLiveWorkWriter({ store, origin: () => access.origin }),
         registrationKey: envelopeSubkey(pawsPaths(home).secretsDir, "paws-mcp-client-registration"),
       });
     }
