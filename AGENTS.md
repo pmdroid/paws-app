@@ -26,6 +26,8 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 `bun run verify:proof [--changed <base>] [name…]` runs the end-to-end proof scenarios in `test/proofs/` (all, the named ones, or those whose `covers` globs match files changed since `<base>`). Each runs in a fresh throwaway home with fake Linear, fake GitHub and the scripted ACP agent, and writes `proof-<name>.md` and `proof-<name>.json` to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`). A scenario exports `covers`, `summary`, the agent's steps and `run(proof)`, which scripts the person's actions and asserts on the fakes; `test/proofs/harness.ts` is the shared setup.
 
+`bun run build:dashboard && bun scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…]` takes 1440x900 and 1024x900 pictures, light and dark, of every screen listed in `test/dashboard-screens/`, on fixture data. With `--base` it also compares them with another dashboard build. The `dashboard screenshots` workflow runs it on each pull request that changes the dashboard and comments the pages that look different, before and after. A change to a page updates that page's entry, with invented names only: the pictures are public.
+
 `bun run verify:capacity [--steps 10,50,100] [--viewers 1000] [--out <dir>] [--inject-duplicate]` is the mixed-workload capacity test; CI does not run it. It seeds 1,000 signed-in viewers across 50 teams, 1,000 historical sessions and 10,000 completed jobs, then starts two Paws worker processes with scripted agents and the fake Linear tracker. Each viewer polls the dashboard every 5 s. Each step delegates its active runs, restarts one worker and revokes one viewer, then writes `capacity.json` and `capacity.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if a step fails: dashboard p95 of 1 s or more, any timeout or error, a runnable job older than 30 s, or a duplicate claim. The default is the 10-run step. It uses a PGlite socket server unless `PAWS_TEST_DATABASE_URL` names a PostgreSQL server, which is the setting that gives meaningful numbers. `--inject-duplicate` sends a second start for a running item and must fail.
 
 `bun run verify:github-deliveries [--steps 10,50,100] [--seconds 20] [--out <dir>]` measures signed GitHub webhook deliveries against a disposable store with seeded work items and jobs. Each step sends at the specified rate in deliveries per second. It writes `github-deliveries.json` and `github-deliveries.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if any response is non-200, a request times out, a step reaches a p95 of 1 second, or a database wait prevents counting rows or closing the store. It uses a PGlite socket server by default or the throwaway PostgreSQL database named by `PAWS_TEST_DATABASE_URL`. CI and `bun run check` do not run the load script.
@@ -61,7 +63,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/github`                                             | GitHub App API, repository access, pull requests and Git operations   |
 | `src/host`                                               | Sleep, wake and process supervision                                   |
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
-| `src/improvements`                                       | Improvement inbox: retro proposals, review and delivery               |
 | `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
 | `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
@@ -87,7 +88,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
-| `src/retros`                                             | Reader access to old retro evidence, from each retro's frozen digest  |
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |
@@ -125,7 +125,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/storage-cleanup`                                    | Startup sweep of old temporary files; the runner's legacy cleaner     |
-| `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
+| `src/storage-backfill`                                   | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
