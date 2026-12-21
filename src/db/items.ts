@@ -28,6 +28,7 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
+import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
@@ -361,6 +362,15 @@ export function* applyWorkItemEventSteps(
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "item.cancelled",
       itemId: id,
+      now: record.now ?? Date.now(),
+    });
+  if (next.issue !== null && next.state !== current.state)
+    yield* emitSessionMirrorTransitionSteps(q, {
+      itemId: id,
+      from: current.state,
+      to: next.state,
+      event,
+      version: next.version,
       now: record.now ?? Date.now(),
     });
   const listener = transitionListener;

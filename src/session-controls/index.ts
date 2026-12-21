@@ -1,6 +1,7 @@
 export {
   handleSessionMessage,
   runQueuedSessionMessage,
+  sendSessionMessageAs,
   SESSION_MESSAGE_JOB,
   SESSION_MESSAGE_NOT_RUNNING,
   SESSION_MESSAGE_PATH,

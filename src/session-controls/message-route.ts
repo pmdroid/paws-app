@@ -169,6 +169,26 @@ export async function runQueuedSessionMessage(
   return outcome;
 }
 
+/**
+ * A message that reached Paws another way than the session page, such as through a source plugin's
+ * session mirror. The sender is checked and the message delivered exactly as a queued one is.
+ */
+export async function sendSessionMessageAs(
+  store: Db,
+  message: {
+    itemId: string;
+    message: string;
+    /** Stable for this message, so a replay sends it once. */
+    key: string;
+    workspaceId: string;
+    userId: string;
+    requestedAt: number;
+  },
+  send: SendSessionMessage,
+): Promise<"sent" | "not_running" | "rejected" | "refused"> {
+  return await applyQueuedMessage(store, { ...message, startFresh: false }, send);
+}
+
 async function applyQueuedMessage(
   store: Db,
   message: QueuedMessage,

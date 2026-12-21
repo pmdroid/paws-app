@@ -191,12 +191,16 @@ export type IssueWebhookResult =
       /** The source's delivery id, when it sends one. */
       deliveryId: string | null;
       events: readonly IssueProviderEvent[];
+      /** What people did in mirrored sessions, when the provider mirrors sessions. */
+      sessionEvents?: readonly SessionMirrorInboundEvent[];
     }>;
 
 /** A catch-up read. `cursor` is opaque to core and comes back on the next poll. */
 export type IssuePollResult = Readonly<{
   events: readonly IssueProviderEvent[];
   cursor: string | null;
+  /** What people did in mirrored sessions since `cursor`, when the provider mirrors sessions. */
+  sessionEvents?: readonly SessionMirrorInboundEvent[];
 }>;
 
 /** What the agent is told about the issue. */
@@ -277,11 +281,90 @@ export interface IssueProvider {
   health?(): Promise<readonly IssueProviderHealthRow[]>;
 }
 
+// The session mirror is an optional capability beside the issue provider interface. A provider
+// that has one shows the Paws session in its own system and sends back what people do there. Paws
+// stays the record: the mirror only gets copies, and a mirror that is off or failing loses nothing.
+
+type SessionMirrorEventBase = Readonly<{
+  /** Stable for the same event. Delivery is at least once, so the mirror drops a repeat by it. */
+  eventId: string;
+  /** The Paws session id. The mirror keeps its own mapping from it to the outside session. */
+  sessionId: string;
+  /** The Paws work item. */
+  itemId: string;
+  /** The outside issue behind the work item. */
+  issue: Readonly<{ externalId: string; key: string }>;
+  /** The position among all session events Paws stored: a later event has a higher number. */
+  sequence: number;
+  occurredAtMs: number;
+}>;
+
+export type SessionMirrorPlanStep = Readonly<{
+  content: string;
+  status: "pending" | "inProgress" | "completed" | "canceled";
+}>;
+
+/** One event of a Paws session, as core hands it to the mirror, in the order it happened. */
+export type SessionMirrorEvent = SessionMirrorEventBase &
+  (
+    | Readonly<{ kind: "session_started" }>
+    | Readonly<{ kind: "thought" | "action" | "response" | "error"; body: string }>
+    | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
+    | Readonly<{
+        kind: "question_opened";
+        questionId: string;
+        body: string;
+        /** The answers the question offers, when it offers any. An answer sends back a `value`. */
+        options: readonly Readonly<{ value: string; label: string }>[];
+        /** Whether an answer sent back through the mirror can settle it. */
+        answerable: boolean;
+      }>
+    | Readonly<{ kind: "question_answered"; questionId: string; answer: string }>
+    | Readonly<{ kind: "waiting_on_person"; reason: string }>
+    | Readonly<{ kind: "summary"; body: string }>
+    | Readonly<{
+        kind: "session_ended";
+        outcome: "completed" | "merged" | "cancelled" | "failed";
+      }>
+  );
+
+export type SessionMirrorEventKind = SessionMirrorEvent["kind"];
+
+/**
+ * What a person did in the mirrored session, after the provider verified where it came from. Core
+ * treats each exactly like the same act on the Paws session page: the actor must be an invited
+ * member who may do it. `eventId` is stable for the same act, so a redelivery is the same event.
+ */
+export type SessionMirrorInboundEvent = Readonly<{
+  instance: string;
+  eventId: string;
+  /** The Paws session id the mirror got with the session's events. */
+  sessionId: string;
+  actor: IssueProviderActor;
+  occurredAtMs: number;
+}> &
+  (
+    | Readonly<{ kind: "message"; body: string }>
+    | Readonly<{ kind: "answer"; questionId: string; body: string }>
+    | Readonly<{ kind: "stop" }>
+  );
+
+export interface SessionMirror {
+  /**
+   * Show one session event in the outside system. Core calls it for one session at a time, in
+   * order, away from the work: a throw is retried later and never delays or fails the work item.
+   * How much of the session it shows is the provider's own setting.
+   */
+  deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void>;
+}
+
 /** An installed issue provider. `instance` names it in its webhook address and its events. */
 export type IssueProviderInstance = Readonly<{
   instance: string;
   definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
   provider: IssueProvider;
+  /** Present when the provider mirrors sessions. */
+  sessionMirror?: SessionMirror;
   /** How often core polls for what webhooks missed. */
   pollIntervalMs?: number;
 }>;

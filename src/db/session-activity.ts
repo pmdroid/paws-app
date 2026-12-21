@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { emitSessionMirrorEventSteps } from "./session-mirror";
 import { readSettingSectionsSteps } from "./settings";
 
 export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
@@ -45,6 +46,15 @@ export function* recordSessionActivitySteps(
       })
       .onConflictDoNothing(),
   );
+  // The source plugin's mirror gets the same entry. A replay keeps the event id, so it goes once.
+  if (entry.itemId !== null)
+    yield* emitSessionMirrorEventSteps(q, {
+      itemId: entry.itemId,
+      kind: entry.kind,
+      eventId: `activity:${entry.sourceKey}`,
+      payload: { body: entry.body },
+      now: entry.now,
+    });
 }
 
 /** The most entries one read of a session returns: the newest ones. */

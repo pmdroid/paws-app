@@ -11,6 +11,10 @@ import {
   type IssuePullRequestLink,
   type IssueWebhookRequest,
   type ResolvedIssueActor,
+  type SessionMirror,
+  type SessionMirrorEvent,
+  type SessionMirrorEventKind,
+  type SessionMirrorInboundEvent,
 } from "./api";
 
 /** A synthetic issue provider's definition. Tests and the contract harness use it; Paws ships none. */
@@ -40,7 +44,51 @@ type FakeEventInput = {
   occurredAtMs?: number;
 };
 
+type FakeSessionEventInput = {
+  /** The Paws session id, as the mirror got it. */
+  sessionId: string;
+  actorId: string;
+  occurredAtMs?: number;
+} & (
+  | { kind: "message"; body: string }
+  | { kind: "answer"; questionId: string; body: string }
+  | { kind: "stop" }
+);
+
+/** What the fake mirror shows when its detail setting is `milestones`. */
+const MILESTONES: ReadonlySet<SessionMirrorEventKind> = new Set([
+  "session_started",
+  "response",
+  "error",
+  "question_opened",
+  "question_answered",
+  "waiting_on_person",
+  "summary",
+  "session_ended",
+]);
+
+export type FakeSessionMirror = SessionMirror & {
+  /** The plugin's own setting: show every event, or only the milestones. */
+  detail: "all" | "milestones";
+  /** The plugin's own stored state: Paws session id to the outside session id. */
+  sessions: Map<string, string>;
+  /** What each outside session shows, in the order it arrived, with repeats dropped. */
+  shown: Map<string, SessionMirrorEvent[]>;
+  /** Every call, repeats and failed ones included. */
+  deliveries: SessionMirrorEvent[];
+  /** Errors the next calls throw, first first. */
+  failures: Error[];
+  /** Fail every call until it is false again. */
+  failing: boolean;
+};
+
 export type FakeIssueProvider = IssueProvider & {
+  /** The provider's session mirror. Install it as the instance's `sessionMirror`. */
+  sessionMirror: FakeSessionMirror;
+  /** Every session event the source holds, in order. `poll` reads from here. */
+  sessionLog: SessionMirrorInboundEvent[];
+  /** Record what a person did in the outside session. */
+  recordSessionEvent(input: FakeSessionEventInput): SessionMirrorInboundEvent;
   instance: string;
   secret: string;
   issues: Map<string, IssueProviderBrief>;
@@ -61,7 +109,11 @@ export type FakeIssueProvider = IssueProvider & {
   /** A signed webhook delivery that carries these events. */
   deliver(
     events: readonly IssueProviderEvent[],
-    options?: { deliveryId?: string; at?: number },
+    options?: {
+      deliveryId?: string;
+      at?: number;
+      sessionEvents?: readonly SessionMirrorInboundEvent[];
+    },
   ): {
     request: Request;
     raw: IssueWebhookRequest;
@@ -70,7 +122,8 @@ export type FakeIssueProvider = IssueProvider & {
 
 /**
  * An issue provider that keeps its issues in memory and signs its webhooks with an HMAC of the
- * body. It records every outbound call. The poll cursor is the position in its event log.
+ * body. It records every outbound call. The poll cursor is the position in its event logs. Its
+ * session mirror keeps what each outside session shows in memory.
  */
 export function createFakeIssueProvider(
   options: { instance?: string; secret?: string; now?: () => number } = {},
@@ -89,9 +142,50 @@ export function createFakeIssueProvider(
     return createHmac("sha256", provider.secret).update(body).digest("hex");
   }
 
+  const seen = new Set<string>();
+  const sessionMirror: FakeSessionMirror = {
+    detail: "all",
+    sessions: new Map(),
+    shown: new Map(),
+    deliveries: [],
+    failures: [],
+    failing: false,
+    async deliver(event) {
+      sessionMirror.deliveries.push(event);
+      if (sessionMirror.failing) throw new Error("The fake session mirror is failing.");
+      const error = sessionMirror.failures.shift();
+      if (error) throw error;
+      let outside = sessionMirror.sessions.get(event.sessionId);
+      if (outside === undefined) {
+        outside = `outside-session-${sessionMirror.sessions.size + 1}`;
+        sessionMirror.sessions.set(event.sessionId, outside);
+        sessionMirror.shown.set(outside, []);
+      }
+      // Delivery is at least once: the same event id shows once.
+      if (seen.has(event.eventId)) return;
+      seen.add(event.eventId);
+      if (sessionMirror.detail === "milestones" && !MILESTONES.has(event.kind)) return;
+      sessionMirror.shown.get(outside)?.push(event);
+    },
+  };
+
   const provider: FakeIssueProvider = {
     instance,
     secret,
+    sessionMirror,
+    sessionLog: [],
+    recordSessionEvent(input) {
+      const { actorId, occurredAtMs, ...act } = input;
+      const event: SessionMirrorInboundEvent = {
+        ...act,
+        instance,
+        eventId: `session-evt-${++sequence}`,
+        actor: { id: actorId },
+        occurredAtMs: occurredAtMs ?? now(),
+      };
+      provider.sessionLog.push(event);
+      return event;
+    },
     issues: new Map(),
     blockers: new Map(),
     users: new Map(),
@@ -129,6 +223,13 @@ export function createFakeIssueProvider(
       const body = JSON.stringify({
         sentAt: deliveryOptions.at ?? now(),
         events: events.map(({ instance: _instance, ...event }) => event),
+        ...(deliveryOptions.sessionEvents
+          ? {
+              sessionEvents: deliveryOptions.sessionEvents.map(
+                ({ instance: _instance, ...event }) => event,
+              ),
+            }
+          : {}),
       });
       const deliveryId = deliveryOptions.deliveryId ?? `delivery-${++sequence}`;
       const headers = {
@@ -164,8 +265,16 @@ export function createFakeIssueProvider(
       }
       if (typeof parsed !== "object" || parsed === null)
         return { verified: false, reason: "bad_payload" };
-      const { sentAt, events } = parsed as { sentAt?: unknown; events?: unknown };
-      if (typeof sentAt !== "number" || !Array.isArray(events))
+      const { sentAt, events, sessionEvents } = parsed as {
+        sentAt?: unknown;
+        events?: unknown;
+        sessionEvents?: unknown;
+      };
+      if (
+        typeof sentAt !== "number" ||
+        !Array.isArray(events) ||
+        (sessionEvents !== undefined && !Array.isArray(sessionEvents))
+      )
         return { verified: false, reason: "bad_payload" };
       if (Math.abs(request.receivedAtMs - sentAt) > STALE_MS)
         return { verified: false, reason: "stale" };
@@ -177,13 +286,28 @@ export function createFakeIssueProvider(
           ...event,
           instance,
         })),
+        ...(sessionEvents
+          ? {
+              sessionEvents: (sessionEvents as SessionMirrorInboundEvent[]).map((event) => ({
+                ...event,
+                instance,
+              })),
+            }
+          : {}),
       };
     },
     async poll(cursor) {
       fail("poll");
-      const from = cursor === null ? 0 : Number(cursor);
-      const start = Number.isInteger(from) && from >= 0 ? from : 0;
-      return { events: provider.log.slice(start), cursor: String(provider.log.length) };
+      // The cursor is the position in the event log, then the position in the session log.
+      const [events, sessions] = (cursor ?? "").split(":").map((part) => {
+        const from = part === "" ? 0 : Number(part);
+        return Number.isInteger(from) && from >= 0 ? from : 0;
+      });
+      return {
+        events: provider.log.slice(events),
+        sessionEvents: provider.sessionLog.slice(sessions ?? 0),
+        cursor: `${provider.log.length}:${provider.sessionLog.length}`,
+      };
     },
     async load(externalId) {
       fail("load");

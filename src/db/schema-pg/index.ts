@@ -39,3 +39,4 @@ export * from "./connection-reads";
 export * from "./untrusted-feedback";
 export * from "./issue-providers";
 export * from "./session-activity";
+export * from "./session-mirror";

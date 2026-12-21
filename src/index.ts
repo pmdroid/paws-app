@@ -394,6 +394,7 @@ import {
   mainCommitRepository,
 } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
+import { createSessionMirror, sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
   createHetznerIssueVmRuntime,
@@ -2212,12 +2213,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  // What a source plugin's session mirror sends back is applied as the same act on the session page.
+  const sessionMirror = createSessionMirror({
+    db: store,
+    providers: options?.issueProviders ?? [],
+    works: roleRunsJobs(runtime.role),
+    acts: sessionPageActs({
+      db: store,
+      send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
+      submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
+      stop: () => executionControls?.stopAs ?? null,
+    }),
+  });
   const issueIntake =
     (options?.issueProviders?.length ?? 0) > 0
       ? createIssueIntake({
           db: store,
           providers: options?.issueProviders ?? [],
           authorize: authorizeWorkspaceMemberByEmail(store),
+          sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
           handlers: {
             start:
               options?.issueStart ??
@@ -2542,11 +2556,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   storageUsage.start();
   issueIntake?.start();
+  void sessionMirror
+    .start()
+    .catch((error: unknown) => journalCaught(error, "sessionMirror.start", null));
   void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
     journalCaught(error, "storage-cleanup.sweep", null),
   );
   const startedServer = [
     { name: "issue intake", stop: async () => issueIntake?.stop() },
+    { name: "session mirror", stop: () => sessionMirror.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },

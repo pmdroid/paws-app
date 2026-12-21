@@ -1,4 +1,4 @@
-import { enqueueWorkspaceWebhookSteps } from "../db";
+import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps } from "../db";
 import {
   activeItemQuestionsSteps,
   amendQuestionRowSteps,
@@ -20,6 +20,7 @@ import {
   type WorkItemRecord,
   type LinkAskKind,
 } from "../db";
+import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
 import { addLinkAskUrlSteps, removeLinkAskUrlSteps } from "./link-ask";
 import { elicitationBody } from "./note";
@@ -188,6 +189,14 @@ export function* answerQuestionSteps(
       questionId: answered.id,
       now,
     });
+  if (answered !== null && answered.kind !== "github-auth")
+    yield* emitSessionMirrorEventSteps(q, {
+      itemId: answered.itemId,
+      kind: "question_answered",
+      eventId: `question:${answered.id}:answered`,
+      payload: { questionId: answered.id, answer: input.answer },
+      now,
+    });
   if (answered !== null) yield* promoteNextSteps(q, answered.sessionId, now);
   return answered;
 }
@@ -320,6 +329,19 @@ function* closeoutCandidateMovedSteps(
 
 function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   if (question.kind === "github-auth") return;
+  yield* emitSessionMirrorEventSteps(q, {
+    itemId: question.itemId,
+    kind: "question_opened",
+    eventId: `question:${question.id}:opened`,
+    payload: {
+      questionId: question.id,
+      questionKind: question.kind,
+      body: question.body,
+      options: question.options,
+      answerable: isPawsAnswerKind(question.kind),
+    },
+    now,
+  });
   if (question.kind === "agent" || question.kind === "clarification") {
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.opened",

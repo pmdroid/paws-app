@@ -322,6 +322,27 @@ export function createExecutionControls(input: {
     );
     return applied ? "applied" : await refuse("stale");
   }
+  /**
+   * A Stop that reached Paws another way than the dashboard, such as through a source plugin's
+   * session mirror. The person is checked and the Stop applied exactly as a queued one is.
+   */
+  async function stopAs(
+    itemId: string,
+    principal: Principal,
+  ): Promise<"applied" | "denied" | "stale"> {
+    const item = await store.run((q) => getWorkItemSteps(q, itemId));
+    if (item === null) return "denied";
+    const control: QueuedControl = {
+      action: "stop",
+      workItemId: item.id,
+      version: item.version,
+      currentRunId: item.currentRunId,
+      sessionGeneration: await store.run((q) => sessionGenerationSteps(q, item)),
+      workspaceId: principal.workspaceId,
+      userId: principal.userId,
+    };
+    return await applyQueued(control);
+  }
   /** Job handler: a refused control cancels its job, so the same request later is checked again. */
   async function runQueued(job: Job): Promise<"applied" | "denied" | "stale"> {
     const outcome = await applyQueued(job.payload);
@@ -383,6 +404,7 @@ export function createExecutionControls(input: {
   }
   return {
     stopTask,
+    stopAs,
     applyQueued,
     runQueued,
     async handle(
