@@ -213,8 +213,7 @@ form.settings-stack {
   margin-top: 0;
 }
 .ds-controls input[type="file"] {
-  padding-block: var(--s-1);
-  line-height: 18px;
+  line-height: 26px;
 }
 .ds-controls input[type="file"]::file-selector-button {
   margin-inline-end: var(--s-2);
@@ -232,6 +231,11 @@ form.settings-stack {
 }
 .ds-controls input.settings-narrow {
   max-width: 400px;
+}
+
+/* The setup screen is one narrow column, so its rows stack as they do in a narrow settings page. */
+[data-setup-github] {
+  container: settings / inline-size;
 }
 
 /* The GitHub section is appended beside the others, so the sections space themselves. */
