@@ -298,5 +298,3 @@ export function createRepositorySummaries(options: {
     },
   };
 }
-
-export type RepositorySummaries = ReturnType<typeof createRepositorySummaries>;

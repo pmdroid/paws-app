@@ -42,10 +42,8 @@ export {
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerCommand,
-  type RunnerHook,
   type RunnerRuntime,
   type RunnerInstalledRuntime,
-  type RunnerRepository,
   type RunnerProfile,
   type SignedRunnerCommand,
 } from "./commands";
@@ -97,7 +95,6 @@ export {
   RUNNER_PROBE_DIRECTORY,
   RunnerProbeEntrySchema,
   RunnerProbeResultSchema,
-  type RunnerProbeEntry,
   type RunnerProbeResult,
 } from "./probes";
 export {

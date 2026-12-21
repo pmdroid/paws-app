@@ -69,11 +69,7 @@ export {
   shareRunnerWorkRoot,
 } from "./accounts";
 export { clearInheritedSetgid, sharedDirectoryAllowed } from "./shared";
-export {
-  createRunnerSpoolCleaner,
-  removeRunnerJob,
-  type RunnerSpoolCleaner,
-} from "./spool-cleanup";
+export { createRunnerSpoolCleaner, removeRunnerJob } from "./spool-cleanup";
 export {
   RUNNER_WORK_SWEEP_EVERY_MS,
   createRunnerWorkCleaner,

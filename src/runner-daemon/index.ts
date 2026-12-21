@@ -37,14 +37,6 @@ export { heldCredentialsLeft } from "./credential-store";
 export { createRunnerHostSampler, type RunnerHostSamplerOptions } from "./host";
 export { sampleRunnerFilesystems } from "./host";
 export { createRunnerHostMetricsReporter } from "./node-exporter";
-export type {
-  RunnerHeartbeat,
-  RunnerGrantRequest,
-  RunnerGrant,
-  RunnerEventDelivery,
-  RunnerEventReceipt,
-  RunnerRepositoryCredential,
-  RunnerAnswers,
-} from "./work";
+export type { RunnerGrantRequest, RunnerGrant, RunnerEventDelivery } from "./work";
 
 export type { RunnerDownloadedInputs } from "./inputs";

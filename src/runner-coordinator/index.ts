@@ -485,8 +485,6 @@ async function withSigningKeys(
   });
 }
 
-export type RunnerCoordinator = Awaited<ReturnType<typeof openRunnerCoordinator>>;
-
 /**
  * Retros are gone from Paws, but runners released before that still poll for retro commands.
  * They get an empty list, and a retro they still hold is released and refused, so it ends.
