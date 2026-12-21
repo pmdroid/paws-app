@@ -1,6 +1,13 @@
 import { journalCaught } from "../journal";
 import { esc } from "./format";
+import {
+  paintSettingsActions,
+  settingsStatus,
+  settingsTable,
+  settingsTag,
+} from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 const PATH = "/api/settings/closeout-summary";
 
@@ -24,135 +31,118 @@ const SELECTS_BY: Record<string, string> = {
   nextest: "Crate",
 };
 
-const SKIP_ICON =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>';
+const FILE = ".agents/closeout.yaml";
+const COUNTS = [
+  "No",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+];
 
-const code = (value: string) => `<code>${esc(value)}</code>`;
-const list = (values: string[] | undefined) =>
-  values?.length ? values.map(code).join(" ") : '<span class="sub">None</span>';
-const everything = '<p class="text-sm">Every check runs again.</p>';
+const mono = (value: string) => `<span class="mono">${esc(value)}</span>`;
+const text = (value: string) => `<p>${esc(value)}</p>`;
+const hint = (html: string) => `<p class="ds-hint">${html}</p>`;
 
-function header(entry: CloseoutSummaryEntry): string {
-  const commit = entry.commit;
-  const link = commit
-    ? `<a href="https://github.com/${esc(entry.repository)}/blob/${esc(commit)}/.agents/closeout.yaml" target="_blank" rel="noreferrer">Open closeout.yaml on GitHub</a>`
+/** Built by hand because the hint of a settings row is plain text and this one links to GitHub. */
+function sourceRow(repository: string, commit: string): string {
+  const link = `https://github.com/${esc(repository)}/blob/${esc(commit)}/${FILE}`;
+  return `<div data-design-primitive><div class="ds-setting"><div><span>Source</span><p class="ds-hint">Commit ${esc(commit.slice(0, 7))} · <a href="${link}" target="_blank" rel="noreferrer">open closeout.yaml on GitHub</a>.</p></div><div class="ds-controls"><div class="ds-markup-slot"><p class="mono">${FILE}</p></div></div></div></div>`;
+}
+
+function rerunRows({ rerun, checks }: Exclude<CloseoutSummaryEntry, { error: string }>): string {
+  const label = "Re-run after a failed check";
+  if (!rerun?.conflict && rerun?.ci?.run !== "failed")
+    return settingsRow(
+      { label, hint: "How Closeout re-runs work when a check fails or a conflict is fixed." },
+      text("Every check runs again."),
+    );
+  const failed = rerun.ci?.run === "failed";
+  const since = failed ? checks.filter((check) => check.ci !== undefined && check.since) : [];
+  return `${settingsRow(
+    { label, hint: "How Closeout re-runs work when a check fails on CI." },
+    failed
+      ? `${text("Only the check that failed on CI runs again.")}${since.map((check) => hint(`${esc(check.id)} tests what changed since the failed commit: ${mono(check.since!.join(" "))}`)).join("")}`
+      : text("Every check runs again."),
+  )}${conflictRow(rerun.conflict, checks)}`;
+}
+
+function conflictRow(conflict: Rerun["conflict"], checks: Check[]): string {
+  const run = conflict?.run;
+  const kept = run ? checks.map((check) => check.id).filter((id) => !run.includes(id)) : [];
+  const checksRun = !run
+    ? "Every check runs again."
+    : run.length
+      ? `${run.join(", ")} ${run.length === 1 ? "runs" : "run"} again.`
+      : "No check runs again.";
+  return settingsRow(
+    {
+      label: "Re-run after a conflict fix",
+      hint: "What runs again when a restart only resolved a merge conflict.",
+    },
+    `${text(checksRun)}${kept.length ? hint(`Kept from the accepted commit: ${esc(kept.join(", "))}.`) : ""}${conflict && !conflict.reviews ? hint("Reviews are skipped when the fix is not high risk and only touches files the pull request already changed.") : ""}`,
+  );
+}
+
+function selection({ select }: Check): string {
+  if (!select) return "Always";
+  const parts = [
+    SELECTS_BY[select.runner] ?? "Test file",
+    ...(select.max_selected ? [`max ${select.max_selected}`] : []),
+    ...(select.always?.length ? [`always ${select.always.join(", ")}`] : []),
+  ];
+  const full = select.full_on?.length
+    ? hint(`Full suite when one of these changes: ${esc(select.full_on.join(", "))}`)
     : "";
-  return `<div class="between"><h2>${esc(entry.repository)}</h2>${link}</div>`;
+  return `${esc(parts.join(" · "))}${full}`;
 }
 
-const revision = (commit: string | undefined) =>
-  commit ? `<code>.agents/closeout.yaml</code> at main ${code(commit.slice(0, 7))}` : "";
-const byDefault = (text: string) => `<span class="text-muted-foreground">${text} · default</span>`;
-
-function conflictSummary(rerun: Rerun | null): string {
-  const conflict = rerun?.conflict;
-  if (!conflict) return byDefault("Every check");
-  const run = conflict.run ? conflict.run.map(code).join(" ") : "Every check";
-  return conflict.reviews
-    ? run
-    : `${run} <span class="text-muted-foreground" data-reviews-skipped>· reviews skipped for low-risk fixes to reviewed files</span>`;
+function checksHint(checks: Check[]): string {
+  const count = `${COUNTS[checks.length] ?? checks.length} ${checks.length === 1 ? "check" : "checks"}.`;
+  const selecting = checks.filter((check) => check.select).map((check) => check.id);
+  return selecting.length
+    ? `${count} ${selecting.join(", ")} ${selecting.length === 1 ? "runs" : "run"} a selected subset. CI runs the full suite.`
+    : count;
 }
 
-function ciSummary(rerun: Rerun | null): string {
-  if (!rerun?.ci) return byDefault("Every check");
-  return rerun.ci.run === "failed" ? "The failed job's check" : "Every check";
-}
-
-function selectionSummary(checks: Check[]): string {
-  const selecting = checks.filter((check) => check.select);
-  if (!selecting.length) return byDefault("Full suite");
-  return selecting
-    .map((check) => {
-      const select = check.select!;
-      const max = select.max_selected ? `, up to ${select.max_selected}` : "";
-      return `${code(check.id)} by ${(SELECTS_BY[select.runner] ?? "Test file").toLowerCase()}${max}`;
-    })
-    .join("<br>");
-}
-
-function summary(entry: Exclude<CloseoutSummaryEntry, { error: string }>): string {
-  const item = (term: string, value: string) =>
-    `<div class="min-w-0"><dt class="text-sm text-muted-foreground">${term}</dt><dd class="text-sm">${value}</dd></div>`;
-  return `<dl class="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-4" data-closeout-policy>${item("Revision", revision(entry.commit))}${item("After a conflict fix", conflictSummary(entry.rerun))}${item("After a failed CI check", ciSummary(entry.rerun))}${item("Test selection", selectionSummary(entry.checks))}</dl>`;
-}
-
-function conflictColumn(rerun: Rerun, checks: Check[]): string {
-  const conflict = rerun.conflict;
-  if (!conflict) return everything;
-  const run = conflict.run;
-  const checksPart = run
-    ? `<div class="flex min-w-0 flex-col gap-1">${run.map((id) => `<div>${code(id)} <span class="sub">runs</span></div>`).join("")}${checks
-        .filter((check) => !run.includes(check.id))
-        .map((check) => `<div>${code(check.id)} <span class="sub">kept</span></div>`)
-        .join("")}</div>`
-    : everything;
-  const reviews = conflict.reviews
-    ? ""
-    : `<span class="tag">${SKIP_ICON}Reviews are skipped</span><p class="sub">Only when the fix touches files the reviewed pull request already changed and it wasn't high risk.</p>`;
-  return checksPart + reviews;
-}
-
-function ciColumn(rerun: Rerun, checks: Check[]): string {
-  if (rerun.ci?.run !== "failed") return everything;
-  const rows = checks
-    .filter((check) => check.ci !== undefined)
-    .map(
-      (check) =>
-        `<div>${code(check.id)} <span class="sub">CI</span> ${code(check.ci!)}${check.since ? ` <span class="sub">since</span> ${code(check.since.join(" "))}` : check.select ? ` <span class="sub">select</span> ${code(check.select.runner)}` : ""}</div>`,
-    )
-    .join("");
-  return `<p class="text-sm">Only the check the failed CI job belongs to runs again, for what changed since the failed commit.</p>${rows ? `<div class="flex min-w-0 flex-col gap-1">${rows}</div>` : ""}`;
-}
-
-function rerunSnippet(checks: Check[]): string {
-  const ids = checks.map((check) => check.id).join(", ");
-  return `rerun:\n  conflict:\n    run: [${ids}]\n    reviews: false\n  ci:\n    run: failed`;
-}
-
-function reruns(rerun: Rerun | null, checks: Check[]): string {
-  if (!rerun)
-    return `<h3>Reruns</h3><p class="text-sm" data-reruns-everything>Reruns everything</p><p class="sub">Add this to .agents/closeout.yaml:</p><pre>${esc(rerunSnippet(checks))}</pre>`;
-  const column = (title: string, body: string) =>
-    `<div class="flex min-w-0 flex-col gap-2 rounded-base border border-border p-3"><h4 class="text-sm font-semibold">${title}</h4>${body}</div>`;
-  return `<h3>Reruns</h3><div class="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-3" data-reruns>${column("After a conflict fix", conflictColumn(rerun, checks))}${column("After a failed CI check", ciColumn(rerun, checks))}${column("Every other restart", '<p class="text-sm">The whole plan runs; passed checks are kept while their files don\'t change.</p>')}</div>`;
-}
-
-function language(checks: Check[]): string | null {
-  const test = checks.find((check) => check.id === "test" || check.id.endsWith("/test"));
-  const tool = test?.since?.[0]?.split("/").pop();
-  return tool === "bun" ? "bun" : null;
-}
-
-function selection(checks: Check[]): string {
-  const selecting = checks.filter((check) => check.select);
-  if (!selecting.length) {
-    const lang = language(checks);
-    const snippet =
-      lang === "bun"
-        ? `<p class="sub">Add this under the test check:</p><pre>${esc("select:\n  runner: bun\n  full_on: [bun.lock, package.json]\n  max_selected: 120")}</pre>`
-        : "";
-    return `<h3>Test selection</h3><p class="text-sm" data-no-select>No check narrows its tests</p>${snippet}`;
-  }
-  const rows = selecting
-    .map((check) => {
-      const select = check.select!;
-      return `<tr><td>${code(check.id)}</td><td>${esc(select.runner)}</td><td>${SELECTS_BY[select.runner] ?? "Test file"}</td><td>${list(select.always)}</td><td>${list(select.full_on)}</td><td>${select.max_selected ?? '<span class="sub">None</span>'}</td></tr>`;
-    })
-    .join("");
-  return `<h3>Test selection</h3><div class="min-w-0 overflow-x-auto [overflow-wrap:normal] [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"><table data-select><thead><tr><th>Check</th><th>Runner</th><th>Selects by</th><th>Always runs</th><th>Full suite on</th><th>Max selected</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+function checksRow(checks: Check[]): string {
+  return settingsRow(
+    { label: "Checks", hint: checksHint(checks) },
+    settingsTable({
+      label: "Checks",
+      columns: [{ label: "Check" }, { label: "Selection" }, { label: "CI" }],
+      rows: checks.map((check) => ({
+        cells: [mono(check.id), selection(check), check.ci ? esc(check.ci) : "—"],
+      })),
+      empty: "The policy has no command checks.",
+    }),
+  );
 }
 
 export function renderCloseoutEntry(entry: CloseoutSummaryEntry): string {
+  const heading = settingsSection(entry.repository);
+  const source = entry.commit ? sourceRow(entry.repository, entry.commit) : "";
   if ("error" in entry)
-    return `<section class="card border-state-failed" data-closeout-error="${esc(entry.repository)}">${header(entry)}<p class="sub">${revision(entry.commit)}</p><p class="text-sm text-state-failed" role="status">${esc(entry.error)}</p><p class="text-sm">Paws applies the policy once it has read it.</p></section>`;
-  return `<section class="card" data-closeout-repo="${esc(entry.repository)}">${header(entry)}${summary(entry)}<details id="closeout-rules-${esc(entry.repository)}" data-closeout-details><summary>Checks and rules</summary><div class="mt-3 flex min-w-0 flex-col gap-3">${reruns(entry.rerun, entry.checks)}${selection(entry.checks)}</div></details></section>`;
+    return `<section data-closeout-error="${esc(entry.repository)}">${heading}${source}${settingsRow(
+      { label: "Policy", hint: "Paws applies the policy once it has read it." },
+      `<div role="status">${settingsStatus(entry.commit ? "bad" : "attention", entry.commit ? "The policy can't be used" : "Not read yet")}</div>${text(entry.error)}`,
+    )}</section>`;
+  return `<section data-closeout-repo="${esc(entry.repository)}">${heading}${source}${rerunRows(entry)}${checksRow(entry.checks)}</section>`;
 }
 
 export function createCloseoutSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
   const paint = (html: string) => {
-    if (root?.isConnected) renderMarkup(root, html);
+    if (!root?.isConnected) return;
+    renderMarkup(root, html);
+    paintSettingsActions(settingsTag("From the repository"));
   };
   const load = async () => {
     const target = root;
@@ -172,18 +162,21 @@ export function createCloseoutSettings() {
       paint(
         entries.length
           ? entries.map(renderCloseoutEntry).join("")
-          : '<p class="empty">No repositories are connected yet.</p>',
+          : '<p class="settings-empty">No repositories are connected yet.</p>',
       );
     } catch (error) {
       journalCaught(error, "closeout-settings.load", null);
       if (target !== root) return;
       paint(
-        `<p class="settings-message err" role="alert">${esc(error instanceof Error ? error.message : "Closeout settings are unavailable.")} <button class="btn sm" type="button" data-closeout-retry>Retry</button></p>`,
+        settingsRow(
+          { label: "Closeout policies" },
+          `<p role="alert">${esc(error instanceof Error ? error.message : "Closeout settings are unavailable.")}</p><button class="btn" type="button" data-closeout-retry>Try again</button>`,
+        ),
       );
     }
   };
   const start = () => {
-    paint('<p class="sub">Loading Closeout settings…</p>');
+    paint('<p class="settings-empty" role="status">Loading Closeout settings…</p>');
     void load();
   };
   const click = (event: Event) => {
