@@ -16118,8 +16118,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
    * on, push to nor adopt that pull request. The item's own pull request is the one it stored; an
    * open one that no item of this workspace stored belongs to nobody Paws knows. An item that
    * continues an earlier item's branch, or works on a linked pull request, took that branch on
-   * purpose, so it gets no list. Only a branch that exists while the item has no stored pull
-   * request costs a GitHub read.
+   * purpose, so it gets no list. A branch missing on GitHub gets no list either: GitHub closes the
+   * pull requests of a deleted branch, so an open one that appears after the item pushes the branch
+   * is the item's own, as when GitHub answers "already exists" to a request that opened it. Only a
+   * branch that exists while the item has no stored pull request costs a GitHub read.
    */
   private async ownPulls(
     item: WorkItemRecord,
@@ -16129,7 +16131,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (item.linkedPull || item.continuesBranch) return {};
     const stored = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     if (stored) return { ownPulls: [stored.pullNumber] };
-    if (!moved) return { ownPulls: [] };
+    if (!moved) return {};
     const open = await readOpenPullOnBranch({ ...moved.read, signal });
     if (!open) return { ownPulls: [] };
     return new ForeignPullError(moved.read.branch, open.number, open.url);
