@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   auditWorkspaceAccessSteps,
   listMcpGrantsSteps,
+  pendingMcpStartRequestsSteps,
   mcpGrantSteps,
   revokeMcpGrantSteps,
   setMcpGrantStartRepositoriesSteps,
@@ -9,13 +10,15 @@ import {
   type McpGrantRow,
 } from "../db";
 import { memberRepositoriesSteps } from "../improvements";
-import { WORK_WRITE_SCOPE } from "../mcp";
+import { decideMcpStart, WORK_WRITE_SCOPE } from "../mcp";
 import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
 import type { WorkspacePrincipal } from "../workspace";
 
 export const MCP_CONNECTIONS_API_PATH = "/api/mcp-connections";
 const REVOKE_PATH = "/api/mcp-connections/revoke";
 const START_REPOSITORIES_PATH = "/api/mcp-connections/start-repositories";
+const START_REQUESTS_PATH = "/api/mcp-connections/start-requests";
+const DECIDE_START_PATH = "/api/mcp-connections/start-requests/decide";
 const REVOKE_BODY_LIMIT = 4096;
 const START_BODY_LIMIT = 64 * 1024;
 
@@ -25,6 +28,9 @@ const StartRepositoriesBody = z
     id: z.string().min(1).max(64),
     startRepositories: z.array(z.string().min(1).max(200)).max(500),
   })
+  .strict();
+const DecideStartBody = z
+  .object({ itemId: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
   .strict();
 
 type McpConnectionState = "active" | "expired" | "revoked";
@@ -109,6 +115,21 @@ export async function handleMcpConnectionsRequest(
     });
   }
   if (pathname === START_REPOSITORIES_PATH) return updateStartRepositories(request, options);
+  if (pathname === START_REQUESTS_PATH) {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    const pending = await options.store.run((q) =>
+      pendingMcpStartRequestsSteps(q, workspaceId, userId),
+    );
+    return jsonResponse({
+      startRequests: pending.map((row) => ({
+        itemId: row.itemId,
+        connectionId: row.grantId,
+        version: row.version,
+        requestedAt: iso(row.requestedAt),
+      })),
+    });
+  }
+  if (pathname === DECIDE_START_PATH) return decideStart(request, options);
   if (pathname !== REVOKE_PATH) return error("Not found.", 404);
   if (request.method !== "POST") return methodNotAllowed("POST");
   const body = await readBody(request, REVOKE_BODY_LIMIT, "Choose a connection to revoke.");
@@ -207,6 +228,43 @@ async function updateStartRepositories(
   if (result === "outside")
     return error("Approve starts in advance only in repositories this connection can see.", 400);
   return jsonResponse({ startRepositories: names.sort() });
+}
+
+/** Approve or refuse a start an MCP client asked for: the member who asked, or an admin. */
+async function decideStart(
+  request: Request,
+  options: { store: Db; principal: WorkspacePrincipal; now: () => number },
+): Promise<Response> {
+  if (request.method !== "POST") return methodNotAllowed("POST");
+  const invalid = "Choose a start request and approve or refuse it.";
+  const body = await readBody(request, REVOKE_BODY_LIMIT, invalid);
+  if (body instanceof Response) return body;
+  const parsed = DecideStartBody.safeParse(body.value);
+  if (!parsed.success) return error(invalid, 400);
+  const { workspaceId, userId } = options.principal;
+  const now = options.now();
+  const result = await decideMcpStart(options.store, {
+    workspaceId,
+    deciderId: userId,
+    itemId: parsed.data.itemId,
+    decision: parsed.data.decision,
+    now,
+  });
+  if (!result.ok) return error(result.message, result.status);
+  await options.store.run((q) =>
+    auditWorkspaceAccessSteps(q, {
+      workspaceId,
+      userId,
+      action: parsed.data.decision === "approve" ? "mcp.start.approved" : "mcp.start.refused",
+      subject: parsed.data.itemId,
+      now,
+    }),
+  );
+  return jsonResponse({
+    id: result.item.key,
+    state: result.item.state,
+    resolution: result.request.resolution,
+  });
 }
 
 function methodNotAllowed(allow: string): Response {

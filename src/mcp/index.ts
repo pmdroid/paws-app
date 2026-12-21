@@ -19,3 +19,13 @@ export {
 export type { RuntimeServerOptions } from "./server";
 export { createLiveRuntimeReader } from "./live-reader";
 export type { LiveRuntimeReaderOptions } from "./live-reader";
+export { fakeWorkWriter } from "./writer";
+export type {
+  AddWorkRequest,
+  FakeWorkWriter,
+  StartWorkRequest,
+  WorkWriter,
+  WriteRefusal,
+} from "./writer";
+export { createLiveWorkWriter, decideMcpStart } from "./live-writer";
+export type { LiveWorkWriterOptions, StartDecision, StartDecisionResult } from "./live-writer";

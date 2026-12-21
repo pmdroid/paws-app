@@ -28,6 +28,7 @@ import {
   WORK_WRITE_SCOPE,
   type McpGrant,
   type RuntimeReader,
+  type WorkWriter,
 } from "../mcp";
 import { JsonBodyError, readBoundedJson } from "../webhook-body";
 import { createRateLimiter, requestWorkspaceSession, type RateLimiter } from "../workspace";
@@ -77,6 +78,8 @@ export interface McpEndpointOptions {
   /** The configured https origin, or null when Paws runs without workspace sign-in. */
   origin: () => string | null;
   reader: RuntimeReader;
+  /** Adds and starts work for connections granted the write scope. Without it, no write tools. */
+  writer?: WorkWriter;
   /** Key for signing dynamically registered client ids. */
   registrationKey: Buffer;
   now?: () => number;
@@ -154,7 +157,11 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const now = options.now ?? Date.now;
   const fetchMetadata = options.fetchClientMetadata ?? fetchClientMetadataDocument;
   const callTimeoutMs = options.callTimeoutMs ?? 15_000;
-  const handler = createRuntimeMcpHandler({ reader: options.reader, now: () => new Date(now()) });
+  const handler = createRuntimeMcpHandler({
+    reader: options.reader,
+    ...(options.writer === undefined ? {} : { writer: options.writer }),
+    now: () => new Date(now()),
+  });
   const limits: Limits = {
     authorize: createRateLimiter({ name: "mcp-authorize", limit: 60, windowMs: MINUTE_MS }, now),
     token: createRateLimiter({ name: "mcp-token", limit: 60, windowMs: MINUTE_MS }, now),

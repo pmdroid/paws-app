@@ -379,9 +379,87 @@ export const RUNTIME_ERROR_CODES = [
   "invalid_cursor",
   "too_large",
   "unavailable",
+  "refused",
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 export const RuntimeErrorSchema = z.object({
   code: z.enum(RUNTIME_ERROR_CODES),
   message: Text,
 });
+
+// ---------------------------------------------------------------------------
+// Write tools: add work and ask to start it. They need `WORK_WRITE_SCOPE`.
+
+export const WORK_WRITE_TOOL_NAMES = ["add_work", "start_work"] as const;
+export type WorkWriteToolName = (typeof WORK_WRITE_TOOL_NAMES)[number];
+
+export const WORK_WRITE_LIMITS = {
+  maxTitleChars: 200,
+  maxBriefChars: 20_000,
+  maxAcceptanceChars: 10_000,
+  maxKeyChars: 200,
+  maxLabels: 20,
+  maxLabelChars: 60,
+  maxProjectChars: 120,
+} as const;
+
+export const WORK_MODES = ["code", "answer", "artifact", "plan"] as const;
+
+const Repository = z
+  .string()
+  .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Name the repository as owner/repo.")
+  .max(RUNTIME_LIMITS.maxIdChars);
+const IdempotencyKey = z
+  .string()
+  .min(1)
+  .max(WORK_WRITE_LIMITS.maxKeyChars)
+  .describe("Send the same key when you retry. The same key returns the same result.");
+
+export const AddWorkInput = z.object({
+  title: z.string().min(1).max(WORK_WRITE_LIMITS.maxTitleChars),
+  brief: z.string().min(1).max(WORK_WRITE_LIMITS.maxBriefChars).describe("What the work is about."),
+  acceptanceCriteria: z.string().max(WORK_WRITE_LIMITS.maxAcceptanceChars).optional(),
+  repository: Repository.optional().describe("owner/repo of a connected repository."),
+  mode: z.enum(WORK_MODES).default("code"),
+  project: z.string().max(WORK_WRITE_LIMITS.maxProjectChars).optional(),
+  labels: z
+    .array(z.string().min(1).max(WORK_WRITE_LIMITS.maxLabelChars))
+    .max(WORK_WRITE_LIMITS.maxLabels)
+    .optional(),
+  idempotencyKey: IdempotencyKey,
+});
+
+export const AddWorkOutput = z.object({
+  /** The work item's key, such as `PAWS-12`. Pass it to `start_work` and `get_work`. */
+  id: z.string(),
+  url: z.string().nullable(),
+  state: z.string(),
+  /** False when the idempotency key returned work an earlier call added. */
+  created: z.boolean(),
+  repository: z.string().nullable(),
+  /** Fields this Paws accepted but does not store yet. */
+  notStored: z.array(z.string()),
+});
+export type AddWorkResult = z.infer<typeof AddWorkOutput>;
+
+export const StartWorkInput = z.object({
+  id: z.string().min(1).max(RUNTIME_LIMITS.maxIdChars).describe("The key add_work returned."),
+  idempotencyKey: IdempotencyKey,
+});
+
+export const START_STATUSES = ["requested", "queued", "applied", "refused"] as const;
+export type StartStatus = (typeof START_STATUSES)[number];
+
+export const StartWorkOutput = z.object({
+  id: z.string(),
+  /**
+   * `requested`: the start waits for a person's approval in Paws. `queued`: the work started and
+   * waits for a runner. `applied`: the work had already started. `refused`: nothing changed.
+   */
+  status: z.enum(START_STATUSES),
+  message: Text,
+  /** Where a person approves the start, when it waits for approval. */
+  approvalUrl: z.string().nullable(),
+  state: z.string().nullable(),
+});
+export type StartWorkResult = z.infer<typeof StartWorkOutput>;
