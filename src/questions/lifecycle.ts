@@ -46,6 +46,8 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
+  /** Set by callers that already validated a specific pending question. */
+  expectedQuestionId?: string;
   deliveryId: string;
   body: string;
   answeredBy: string;
@@ -135,7 +137,11 @@ export function* answerSteps(
   if (yield* questionReplyConsumedSteps(q, reply.sessionId, reply.deliveryId))
     return { status: "duplicate" };
   const open = yield* findOpenQuestionSteps(q, reply.sessionId);
-  if (open === null) return { status: "unasked" };
+  if (
+    open === null ||
+    (reply.expectedQuestionId !== undefined && open.id !== reply.expectedQuestionId)
+  )
+    return { status: "unasked" };
   const answered = yield* answerQuestionSteps(q, open.id, {
     answer: selectedOption(open.options, reply.body) ?? reply.body,
     answeredBy: reply.answeredBy,

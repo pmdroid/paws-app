@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, like } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
@@ -294,15 +294,25 @@ export const webhookCoversProject = (
 
 function* actionableQuestionSteps(
   q: Q,
-  itemId: string,
+  item: { id: string; sessionId: string },
   questionId: string,
+  status: "open" | "answered",
 ): Steps<WaitShape | null> {
   const { question } = q.t;
+  // The question must still be the one Paws stored for this item's current session.
   const row = yield* q.one(
     q.orm
       .select({ kind: question.kind, reason: question.reason })
       .from(question)
-      .where(and(eq(question.id, questionId), eq(question.itemId, itemId))),
+      .where(
+        and(
+          eq(question.id, questionId),
+          eq(question.itemId, item.id),
+          eq(question.sessionId, item.sessionId),
+          eq(question.status, status),
+          isNull(question.cancelledAt),
+        ),
+      ),
   );
   return row !== undefined && isActionableWait(row) ? row : null;
 }
@@ -376,7 +386,12 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     case "question.opened":
     case "question.answered": {
       // Only a wait that needs a person announces itself, so every answer had an opening.
-      const wait = yield* actionableQuestionSteps(q, item.id, source.questionId);
+      const wait = yield* actionableQuestionSteps(
+        q,
+        item,
+        source.questionId,
+        source.type === "question.answered" ? "answered" : "open",
+      );
       if (wait === null) return;
       identity = source.questionId;
       data = {

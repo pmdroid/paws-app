@@ -91,6 +91,31 @@ const reply = (body: string, deliveryId = "activity:ans") => ({
 const resumes = async (db: Db) =>
   (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
 
+test("a reply pinned to the previous question never answers its replacement", async () => {
+  const { db, asker } = await parked();
+  const first = await ask(db, asker, "agent", "First question", { now: NOW });
+  const second = await ask(db, asker, "agent", "Next question", { now: NOW + 1 });
+  const firstReply = {
+    ...reply("yes", "activity:first"),
+    expectedQuestionId: first.question.id,
+  };
+
+  expect((await answer(db, firstReply)).status).toBe("answered");
+  expect((await answer(db, firstReply)).status).toBe("duplicate");
+  expect((await answer(db, { ...firstReply, deliveryId: "activity:stale" })).status).toBe(
+    "unasked",
+  );
+  expect((await getQuestion(db, second.question.id))?.status).toBe("open");
+  expect(
+    (
+      await answer(db, {
+        ...reply("second answer", "activity:second"),
+        expectedQuestionId: second.question.id,
+      })
+    ).status,
+  ).toBe("answered");
+});
+
 test("an answered agent question restarts the same run with the handoff", async () => {
   const { db, asker } = await parked();
   const asked = await ask(db, asker, "agent", "Include archived rows?", {

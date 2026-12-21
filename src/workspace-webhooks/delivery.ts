@@ -82,6 +82,7 @@ function* currentSteps(
             and(
               eq(question.id, questionId),
               eq(question.itemId, item.id),
+              eq(question.sessionId, item.sessionId),
               eq(question.status, answered ? "answered" : "open"),
               isNull(question.cancelledAt),
             ),
