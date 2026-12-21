@@ -4,11 +4,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "../core";
-import { putWorkspaceUser, syncWorkspaceMember, workspaceWebhooksSteps } from "../db";
+import {
+  enqueueWorkspaceWebhookSteps,
+  listOutbox,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+  workspaceWebhooksSteps,
+  type WebhookEnvelope,
+} from "../db";
 import { startDashboardFixture } from "../../test/dashboard-fixture";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
 import { openWebhookSecret } from "./admin";
+import { workspaceWebhookDeliverer } from "./delivery";
 import {
   manageWebhookSetup,
   redeemWebhookSetup,
@@ -74,8 +82,8 @@ async function fixture() {
       }),
       { ...options, principal },
     );
-  const mint = async (callbackOrigin?: string) => {
-    const response = await manage("POST", { projectId: PROJECT, events: EVENTS, callbackOrigin });
+  const mint = async (callbackOrigin?: string, projectId: string | null = PROJECT) => {
+    const response = await manage("POST", { projectId, events: EVENTS, callbackOrigin });
     expect(response.status).toBe(201);
     const body = (await response.json()) as { token: string; expiresAt: number };
     expect(body.token).toMatch(/^paws-whs1\./);
@@ -84,7 +92,7 @@ async function fixture() {
   const redeem = async (
     token: string,
     transport: DeliveryTransport,
-    body: { url: string; secret: string; expectedProjectId?: string } = {
+    body: { url: string; secret: string; expectedProjectId?: string | null } = {
       url: URL,
       secret: SECRET,
     },
@@ -98,6 +106,8 @@ async function fixture() {
       { ...options, transport, clientIp: workspaceId },
     ))!;
   return {
+    store,
+    org,
     workspaceId,
     manage,
     mint,
@@ -174,6 +184,10 @@ test("signed callback challenge alone activates the exact scoped generic subscri
       (await f.redeem(token, transport, { url: URL, secret: SECRET, expectedProjectId: "wrong" }))
         .status,
     ).toBe(403);
+    expect(
+      (await f.redeem(token, transport, { url: URL, secret: SECRET, expectedProjectId: null }))
+        .status,
+    ).toBe(403);
     expect(await f.rows()).toEqual([]);
     const first = f.redeem(token, transport, {
       url: URL,
@@ -235,6 +249,144 @@ test("signed callback challenge alone activates the exact scoped generic subscri
     const second = await f.mint();
     expect((await f.redeem(second, transport)).status).toBe(409);
     expect(calls).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an explicit workspace-wide setup delivers selected events across projects without widening old codes", async () => {
+  const f = await fixture();
+  try {
+    const transport = callback(async (headers) => accept(headers));
+    expect((await f.manage("POST", { events: EVENTS })).status).toBe(400);
+    const legacyToken = await f.mint();
+    const legacyResponse = await f.redeem(legacyToken, transport, {
+      url: URL,
+      secret: SECRET,
+      expectedProjectId: PROJECT,
+    });
+    expect(legacyResponse.status).toBe(200);
+    const legacy = (await f.rows()).find((row) => row.projectId === PROJECT);
+    if (!legacy) throw new Error("The project-scoped subscription was not stored.");
+    expect(await legacyResponse.json()).toMatchObject({
+      subscription: { id: legacy.id, projectId: PROJECT },
+    });
+    expect((await f.manage("DELETE")).status).toBe(200);
+    const token = await f.mint(undefined, null);
+    expect(await f.status()).toMatchObject({ state: "issued", projectId: null });
+    expect(
+      (await f.redeem(token, transport, { url: URL, secret: SECRET, expectedProjectId: PROJECT }))
+        .status,
+    ).toBe(403);
+    const redemption = await f.redeem(token, transport, {
+      url: URL,
+      secret: SECRET,
+      expectedProjectId: null,
+    });
+    expect(redemption.status).toBe(200);
+    const workspace = (await f.rows()).find((row) => row.projectId === null);
+    if (!workspace) throw new Error("The workspace-wide subscription was not stored.");
+    const receipt = await redemption.json();
+    expect(receipt).toEqual({
+      workspaceId: f.workspaceId,
+      subscription: {
+        id: workspace.id,
+        url: URL,
+        projectId: null,
+        events: EVENTS,
+        enabled: true,
+        verified: true,
+        revision: 2,
+      },
+    });
+    expect(
+      await (
+        await f.redeem(token, transport, { url: URL, secret: SECRET, expectedProjectId: null })
+      ).json(),
+    ).toEqual(receipt);
+
+    const secondProject = "40000000-0000-0000-0000-000000000002";
+    await f.store.transaction(function* (q) {
+      const { linearSession, workItem, question } = q.t;
+      for (const [index, project] of [PROJECT, secondProject, null].entries()) {
+        const n = index + 1;
+        const issueId = `50000000-0000-0000-0000-00000000000${n}`;
+        const id = `item-${n}`,
+          questionId = `question-${n}`,
+          sessionKey = `session-${n}`;
+        yield* q.exec(
+          q.orm.insert(linearSession).values({
+            sessionId: sessionKey,
+            issueId,
+            organizationId: f.org,
+            teamId: "team",
+            createdAt: 1,
+          }),
+        );
+        yield* q.exec(
+          q.orm.insert(workItem).values({
+            id,
+            delegationId: `delegation-${n}`,
+            sessionKey,
+            title: "Synthetic issue",
+            linearIdentifier: `EX-${n}`,
+            linearIssueId: issueId,
+            linearProjectId: project,
+            state: "awaiting_input",
+            branchName: `paws/ex-${n}`,
+            position: n,
+            createdAt: 1,
+          }),
+        );
+        yield* q.exec(
+          q.orm.insert(question).values({
+            id: questionId,
+            itemId: id,
+            sessionId: sessionKey,
+            body: "Synthetic question",
+            status: "open",
+            createdAt: 1,
+          }),
+        );
+        yield* enqueueWorkspaceWebhookSteps(q, {
+          type: "question.opened",
+          itemId: id,
+          questionId,
+          now: n,
+        });
+      }
+    });
+
+    const sent: { id: string | null; project: string | null }[] = [];
+    const deliver = workspaceWebhookDeliverer({
+      store: f.store,
+      secretsDir: f.secretsDir,
+      transport: {
+        resolve: async () => [{ address: "8.8.8.8", family: 4 }],
+        post: async (_url, init) => {
+          const event = JSON.parse(String(init.body)) as WebhookEnvelope;
+          sent.push({
+            id: new Headers(init.headers).get("paws-webhook-subscription"),
+            project: event.project_id,
+          });
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+    for (const row of await listOutbox(f.store)) {
+      if (row.target === "webhook") {
+        await deliver(row, { signal: AbortSignal.timeout(5000), isCurrent: async () => true });
+      }
+    }
+    expect(sent.filter(({ id }) => id === legacy.id).map(({ project }) => project)).toEqual([
+      PROJECT,
+    ]);
+    expect(sent.filter(({ id }) => id === workspace.id).map(({ project }) => project)).toEqual([
+      PROJECT,
+      secondProject,
+      null,
+    ]);
+    expect(sent).toHaveLength(4);
   } finally {
     await f.close();
   }
