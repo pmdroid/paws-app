@@ -122,8 +122,8 @@ export function* recordAgentUsageSteps(
           q.orm
             .select({
               ownerUserId: workItem.ownerUserId,
-              linearProjectId: workItem.linearProjectId,
-              linearProjectName: workItem.linearProjectName,
+              linearProjectId: workItem.projectId,
+              linearProjectName: workItem.projectName,
             })
             .from(workItem)
             .where(eq(workItem.id, turn.itemId)),

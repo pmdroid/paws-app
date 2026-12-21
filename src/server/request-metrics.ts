@@ -23,6 +23,7 @@ import { routes as overviewRoutes } from "./request-routes/overview";
 import { routes as pagesRoutes } from "./request-routes/pages";
 import { routes as questionsRoutes } from "./request-routes/questions";
 import { routes as reviewFindingsRoutes } from "./request-routes/review-findings";
+import { routes as followUpsRoutes } from "./request-routes/follow-ups";
 import { routes as runnerEnrollmentsRoutes } from "./request-routes/runner-enrollments";
 import { routes as runnersRoutes } from "./request-routes/runners";
 import { routes as runsRoutes } from "./request-routes/runs";
@@ -59,6 +60,7 @@ const ROUTES = [
   ...pagesRoutes,
   ...questionsRoutes,
   ...reviewFindingsRoutes,
+  ...followUpsRoutes,
   ...runnerEnrollmentsRoutes,
   ...runnersRoutes,
   ...runsRoutes,

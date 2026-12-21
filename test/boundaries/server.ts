@@ -26,6 +26,7 @@ export default [
   "alerts",
   "costs",
   "webhook-body",
+  "follow-ups",
   "issue-intake",
   "issue-sources",
   "work-start",

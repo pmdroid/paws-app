@@ -157,14 +157,14 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
     const snapshot = q.t.itemDependencySnapshot;
     const saved = yield* q.one(
       q.orm
-        .select({ generation: snapshot.generation, linearStates: snapshot.linearStates })
+        .select({ generation: snapshot.generation, blockerStates: snapshot.blockerStates })
         .from(snapshot)
         .where(eq(snapshot.itemId, itemId)),
     );
     const savedStates =
-      typeof saved?.linearStates === "string"
-        ? saved.linearStates
-        : JSON.stringify(saved?.linearStates);
+      typeof saved?.blockerStates === "string"
+        ? saved.blockerStates
+        : JSON.stringify(saved?.blockerStates);
     if (
       saved !== undefined &&
       savedStates === JSON.stringify([...fresh.states]) &&
@@ -214,15 +214,15 @@ function* ensureWorkspaceSteps(q: Q, organizationId: string): Steps<void> {
 
 function* readsSteps(q: Q, itemId: string) {
   const item = q.t.workItem;
-  const block = q.t.taskBlock;
+  const block = q.t.workDependency;
   const edges = yield* q.all(
     q.orm
       .select({
-        blockerLinearIssueId: block.blockerLinearIssueId,
-        blockedLinearIssueId: block.blockedLinearIssueId,
+        blockerLinearIssueId: block.blockerRef,
+        blockedLinearIssueId: block.blockedRef,
       })
       .from(block)
-      .innerJoin(item, eq(item.linearIssueId, block.blockedLinearIssueId))
+      .innerJoin(item, eq(item.linearIssueId, block.blockedRef))
       .where(eq(item.id, itemId)),
   );
   const delegationId = q.orm

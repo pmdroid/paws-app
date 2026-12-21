@@ -319,6 +319,28 @@ export function* approveWorkSteps(
 }
 
 /**
+ * Dismiss a proposed item so it never starts. It closes as cancelled with no session; a started
+ * item is stopped from its own page instead.
+ */
+export function* dismissWorkSteps(
+  q: Q,
+  input: { actor: StartActor; itemId: string; now?: number },
+): Steps<StartWorkResult> {
+  const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+  if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
+  if (saved.item.state === "cancelled" && saved.start.startedAt === null)
+    return { ok: true, started: false, ...saved };
+  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+    return refuse("not_proposed", "Only work that has not started can be dismissed.");
+  const actor = yield* actorRefusalSteps(q, input.actor);
+  if (actor) return { ok: false, refusal: actor };
+  const item = yield* applyWorkItemEventSteps(q, input.itemId, "cancel", {
+    now: input.now ?? Date.now(),
+  });
+  return { ok: true, started: false, item, start: saved.start };
+}
+
+/**
  * Two calls with the same key, or two starts of the same item, can race. The loser's write
  * fails; it rolls back and reads what the winner stored.
  */
@@ -357,4 +379,11 @@ export function approveWork(
   input: { actor: StartActor; itemId: string; version: number; now?: number },
 ): Promise<StartWorkResult> {
   return store.transaction((q) => approveWorkSteps(q, input));
+}
+
+export function dismissWork(
+  store: Db,
+  input: { actor: StartActor; itemId: string; now?: number },
+): Promise<StartWorkResult> {
+  return store.transaction((q) => dismissWorkSteps(q, input));
 }

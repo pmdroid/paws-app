@@ -128,6 +128,15 @@ const UNRECORDED = retry(
 
 type Hold = WorkspaceAssignmentHold;
 
+/**
+ * The parts of a snapshot a sign-in hold is written for. Labels are left out: a label change while
+ * the delegator signs in does not end the hold, as before labels were part of the snapshot.
+ */
+function heldSpec(spec: EpicSnapshot) {
+  const { labels: _labels, subIssues, ...rest } = spec;
+  return { ...rest, subIssues: subIssues.map(({ labels: _child, ...child }) => child) };
+}
+
 /** The issue's team and page as Linear reported them when the hold was written. */
 function holdIssue(hold: Pick<Hold, "fingerprint">) {
   const fingerprint = JSON.parse(hold.fingerprint) as {
@@ -312,7 +321,7 @@ export function createWorkspaceAssignments(options: {
       fingerprint: JSON.stringify({
         installation: { ...installation, observedAtMs: undefined },
         issue,
-        spec,
+        spec: heldSpec(spec),
         repositories,
       }),
     };
@@ -584,7 +593,7 @@ export function createWorkspaceAssignments(options: {
     const member = yield* workspaceLinearMemberSteps(q, hold.workspaceId, hold.actorId);
     if (
       !canAct({ id: hold.actorId, member, teamId: holdIssue(hold).teamId }, "delegate").allowed ||
-      JSON.stringify(spec) !== JSON.stringify(expected.spec) ||
+      JSON.stringify(heldSpec(spec)) !== JSON.stringify(expected.spec) ||
       JSON.stringify(yield* listWorkspaceRepositoriesSteps(q, hold.workspaceId)) !==
         JSON.stringify(expected.repositories)
     ) {

@@ -331,7 +331,7 @@ test("an explicit workspace-wide setup delivers selected events across projects 
             title: "Synthetic issue",
             linearIdentifier: `EX-${n}`,
             linearIssueId: issueId,
-            linearProjectId: project,
+            projectId: project,
             state: "awaiting_input",
             branchName: `paws/ex-${n}`,
             position: n,

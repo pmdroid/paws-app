@@ -140,6 +140,7 @@ import {
   type LinearCommand,
   type GitCommitPolicy,
   type Clock,
+  connectionChangeResetsAccess,
   isTransient,
   JOB_KIND,
 } from "./core";
@@ -190,6 +191,7 @@ import {
   missingSnapshotTargetsSteps,
   webhookIntakeItemSteps,
   keepTaskLinearReadSteps,
+  applyLinearIssueLabelsSteps,
   applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
@@ -311,8 +313,11 @@ import {
   createLinearAuth,
   linearNeedsReconnect,
   readStoredToken,
+  linearConnectionChangedEvent,
+  linearIssueClosedEvent,
   parseLinearAdministration,
   parseLinearIssueClosed,
+  parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
   parseLinearUndelegation,
   parsePolledUndelegation,
@@ -1410,6 +1415,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await store.run((q) =>
           applyLinearIssueProjectSteps(q, projectChange.issueId, projectChange.project),
         );
+      const labelsChange = parseLinearIssueLabelsChange(event);
+      if (labelsChange)
+        await store.run((q) =>
+          applyLinearIssueLabelsSteps(q, labelsChange.issueId, labelsChange.labels),
+        );
       const polledUndelegation = parsePolledUndelegation(
         event,
         runtime.linearViewerId,
@@ -1432,7 +1442,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       const closedIssue = parseLinearIssueClosed(event);
       if (closedIssue) {
-        await closeClosedIssueTasks(store, closedIssue, {
+        await closeClosedIssueTasks(store, linearIssueClosedEvent(closedIssue), {
           notify: (command) => {
             if (orchestrator === null) throw new Error("The loop is not attached.");
             orchestrator.bus.emit(command);
@@ -1499,7 +1509,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       ) {
         const administration = parseLinearAdministration(event);
-        if (administration?.kind === "revoked" || administration?.kind === "teams")
+        if (
+          administration &&
+          connectionChangeResetsAccess(linearConnectionChangedEvent(administration))
+        )
           await invalidateAuthorization();
         return false;
       }

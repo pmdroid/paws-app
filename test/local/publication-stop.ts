@@ -796,9 +796,11 @@ export async function probePublicationStop(
         }
       }
       await write((q) =>
-        q.orm.insert(q.t.taskBlock).values({
-          blockerLinearIssueId: `${delegationId}-issue`,
-          blockedLinearIssueId: `${delegationId}-consumer`,
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: `${delegationId}-issue`,
+          blockedKind: "linear",
+          blockedRef: `${delegationId}-consumer`,
         }),
       );
     }

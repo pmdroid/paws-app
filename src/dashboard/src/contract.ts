@@ -670,6 +670,12 @@ export interface StatusFiledIssue {
 /** `POST` `{ itemId, reviewId, location, explanation }`: file a pre-existing finding in Linear. */
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
+/** `POST` `{ itemId, version }`: start a follow-up kept in Paws. */
+export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
+
+/** `POST` `{ itemId }`: dismiss a follow-up kept in Paws before it starts. */
+export const FOLLOW_UP_DISMISS_PATH = "/api/follow-ups/dismiss";
+
 /** One Closeout run of a candidate (head and policy), oldest first in `StatusVerdict.attempts`. */
 export interface StatusCloseoutAttempt {
   number: number;
@@ -1012,6 +1018,10 @@ export interface StatusFollowUp {
   title?: string;
   url?: string | null;
   started?: boolean;
+  /** Follow-up work kept in Paws that nobody has started: what Start and Dismiss send. */
+  proposed?: { itemId: string; version: number };
+  /** Follow-up work kept in Paws that a person dismissed before it started. */
+  dismissed?: boolean;
   state?: ItemState;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
@@ -1978,7 +1988,22 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
+    ...(body.proposed === undefined
+      ? {}
+      : { proposed: readFollowUpProposal(body.proposed, `${path}.proposed`) }),
+    ...(body.dismissed === true ? { dismissed: true } : {}),
   };
+}
+
+function readFollowUpProposal(
+  input: unknown,
+  path: string,
+): NonNullable<StatusFollowUp["proposed"]> {
+  const body = object(input, path);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
+    throw new DashboardContractError(`${path}.version must be an integer >= 0`);
+  return { itemId: text(body, "itemId", path), version };
 }
 
 function readFollowUpPull(input: unknown, path: string): NonNullable<StatusFollowUp["pull"]> {

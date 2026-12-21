@@ -1,6 +1,6 @@
 {
   "id": "535a4872-0751-473c-97a4-8b52f80f52f6",
-  "prevId": "0ed523b3-b22a-403c-9809-ff6bc1c92f68",
+  "prevId": "a1c8521d-4790-4806-bc32-ad119debc597",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7916,8 +7916,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "linear_states": {
-          "name": "linear_states",
+        "blocker_states": {
+          "name": "blocker_states",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
@@ -7929,8 +7929,8 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "linear_identifiers": {
-          "name": "linear_identifiers",
+        "blocker_keys": {
+          "name": "blocker_keys",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
@@ -9393,60 +9393,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.task_block": {
-      "name": "task_block",
-      "schema": "",
-      "columns": {
-        "blocker_linear_issue_id": {
-          "name": "blocker_linear_issue_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "blocked_linear_issue_id": {
-          "name": "blocked_linear_issue_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_block_blocker": {
-          "name": "task_block_blocker",
-          "columns": [
-            {
-              "expression": "blocker_linear_issue_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk": {
-          "name": "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk",
-          "columns": [
-            "blocked_linear_issue_id",
-            "blocker_linear_issue_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "task_block_check_1": {
-          "name": "task_block_check_1",
-          "value": "blocker_linear_issue_id <> blocked_linear_issue_id"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.task_request": {
       "name": "task_request",
       "schema": "",
@@ -9778,18 +9724,6 @@
           "notNull": true,
           "default": 0
         },
-        "linear_project_id": {
-          "name": "linear_project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "linear_project_name": {
-          "name": "linear_project_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "implement_ms": {
           "name": "implement_ms",
           "type": "bigint",
@@ -9817,6 +9751,31 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "parent_item_id": {
+          "name": "parent_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_name": {
+          "name": "project_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "labels": {
+          "name": "labels",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         }
       },
       "indexes": {
@@ -9909,6 +9868,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "work_item_parent": {
+          "name": "work_item_parent",
+          "columns": [
+            {
+              "expression": "parent_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -9918,6 +9892,19 @@
           "tableTo": "workspace_user",
           "columnsFrom": [
             "owner_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "work_item_parent_item_id_work_item_id_fk": {
+          "name": "work_item_parent_item_id_work_item_id_fk",
+          "tableFrom": "work_item",
+          "tableTo": "work_item",
+          "columnsFrom": [
+            "parent_item_id"
           ],
           "columnsTo": [
             "id"
@@ -12966,8 +12953,14 @@
           "primaryKey": false,
           "notNull": true
         },
-        "linear_issue_id": {
-          "name": "linear_issue_id",
+        "source_kind": {
+          "name": "source_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_ref": {
+          "name": "source_ref",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -19304,7 +19297,7 @@
           "name": "parent_issue_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "repository": {
           "name": "repository",
@@ -23023,8 +23016,14 @@
           "primaryKey": false,
           "notNull": true
         },
-        "linear_issue_id": {
-          "name": "linear_issue_id",
+        "source_kind": {
+          "name": "source_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_ref": {
+          "name": "source_ref",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -23057,7 +23056,7 @@
           "name": "run_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "filed_at": {
           "name": "filed_at",
@@ -23083,17 +23082,23 @@
         }
       },
       "compositePrimaryKeys": {
-        "item_filed_issue_item_id_linear_issue_id_pk": {
-          "name": "item_filed_issue_item_id_linear_issue_id_pk",
+        "item_filed_issue_item_id_source_kind_source_ref_pk": {
+          "name": "item_filed_issue_item_id_source_kind_source_ref_pk",
           "columns": [
             "item_id",
-            "linear_issue_id"
+            "source_kind",
+            "source_ref"
           ]
         }
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "item_filed_issue_source_kind": {
+          "name": "item_filed_issue_source_kind",
+          "value": "source_kind ~ '^[a-z][a-z0-9_-]*$'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.linear_project_team": {
@@ -28352,6 +28357,84 @@
         "issue_provider_event_handled": {
           "name": "issue_provider_event_handled",
           "value": "(handled_at IS NULL) = (outcome IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.work_dependency": {
+      "name": "work_dependency",
+      "schema": "",
+      "columns": {
+        "blocker_kind": {
+          "name": "blocker_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blocker_ref": {
+          "name": "blocker_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blocked_kind": {
+          "name": "blocked_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blocked_ref": {
+          "name": "blocked_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "work_dependency_blocker": {
+          "name": "work_dependency_blocker",
+          "columns": [
+            {
+              "expression": "blocker_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "blocker_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "work_dependency_pk": {
+          "name": "work_dependency_pk",
+          "columns": [
+            "blocked_ref",
+            "blocked_kind",
+            "blocker_ref",
+            "blocker_kind"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "work_dependency_not_self": {
+          "name": "work_dependency_not_self",
+          "value": "blocker_kind <> blocked_kind OR blocker_ref <> blocked_ref"
+        },
+        "work_dependency_kind": {
+          "name": "work_dependency_kind",
+          "value": "blocker_kind ~ '^[a-z][a-z0-9_-]*$' AND blocked_kind ~ '^[a-z][a-z0-9_-]*$'"
         }
       },
       "isRLSEnabled": false

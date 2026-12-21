@@ -1210,6 +1210,27 @@
       "idx": 172,
       "version": "7",
       "when": 1797869827959,
+      "tag": "0177_dependencies_by_work_item",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1797869887959,
+      "tag": "0191_follow_ups_in_paws",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1797869947959,
+      "tag": "0192_work_item_project_and_labels",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1797870007959,
       "tag": "0193_session_mirror",
       "breakpoints": true
     }
