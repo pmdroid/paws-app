@@ -93,10 +93,12 @@ export type WorkItemRecord = {
   /** The outside issue behind the item, or `null` for work that has no issue. */
   issue: IssueRef | null;
   /**
-   * The item's readable key: its issue's key, or its id for work that has no issue yet. Branch
-   * names, folders and log lines use it.
+   * The item's readable key: its Paws key for work that has no issue, else its issue's key, else
+   * its id. Branch names, folders, the dashboard address and log lines use it.
    */
   key: string;
+  /** The key Paws gave work that has no issue, such as `PAWS-12`. */
+  pawsKey: string | null;
   /** The Linear issue id, for items that came from Linear. */
   linearIssueId: string | null;
   linearIdentifier: string | null;
@@ -1951,13 +1953,17 @@ export function issueRefOf(row: {
   };
 }
 
-/** The readable key of a work item row: its issue key, its Linear identifier, else its id. */
+/**
+ * The readable key of a work item row: its Paws key, its issue key, its Linear identifier, else
+ * its id. A Paws key comes first so work that started in Paws keeps its key if a source files it.
+ */
 export function itemKeyOf(row: {
   id: string;
+  pawsKey: string | null;
   issueKey: string | null;
   linearIdentifier: string | null;
 }): string {
-  return row.issueKey ?? row.linearIdentifier ?? row.id;
+  return row.pawsKey ?? row.issueKey ?? row.linearIdentifier ?? row.id;
 }
 
 function mapItem({
@@ -1973,6 +1979,7 @@ function mapItem({
     sessionId: row.sessionId,
     issue: issueRefOf(row),
     key: itemKeyOf(row),
+    pawsKey: row.pawsKey,
     linearIssueId: row.linearIssueId,
     linearIdentifier: row.linearIdentifier,
     title: row.title,

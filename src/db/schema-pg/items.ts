@@ -383,6 +383,8 @@ export const workItem = pgTable(
     issueExternalId: text("issue_external_id"),
     issueKey: text("issue_key"),
     issueUrl: text("issue_url"),
+    /** The key Paws gave work that has no issue, such as `PAWS-12`. */
+    pawsKey: text("paws_key"),
     title: text().notNull(),
     state: text().notNull(),
     branchName: text("branch_name").notNull(),
@@ -425,6 +427,9 @@ export const workItem = pgTable(
       .where(
         sql`issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')`,
       ),
+    uniqueIndex("work_item_paws_key")
+      .on(table.pawsKey)
+      .where(sql`paws_key IS NOT NULL`),
     index("work_item_session").on(table.sessionId),
     index("work_item_delegation_position").on(table.delegationId, table.position),
     check(
@@ -436,6 +441,16 @@ export const workItem = pgTable(
       sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
     ),
   ],
+);
+
+/** The last counter value Paws used for each key prefix, so every Paws key is new. */
+export const pawsKeyCounter = pgTable(
+  "paws_key_counter",
+  {
+    prefix: text().primaryKey(),
+    last: bigint({ mode: "number" }).notNull(),
+  },
+  () => [check("paws_key_counter_last", sql`last > 0`)],
 );
 
 export const itemBranchState = pgTable(

@@ -86,6 +86,8 @@ export async function publishCloseoutArtifact(input: {
   pull: PullTarget;
   itemId: string;
   issue: string;
+  /** `false` for work that has no issue to close: the body has no closing line. */
+  closes?: boolean;
   head: string;
   title: string;
   description?: string;
@@ -98,7 +100,12 @@ export async function publishCloseoutArtifact(input: {
 }): Promise<string> {
   const { pull, itemId, issue, head, title, description, report, shown, publishable } = input;
   const bodyOf = (evidence: string) =>
-    publishedPullRequestBody({ issue, ...(description ? { description } : {}), evidence });
+    publishedPullRequestBody({
+      issue,
+      ...(input.closes === false ? { closes: false } : {}),
+      ...(description ? { description } : {}),
+      evidence,
+    });
   const caught = (error: unknown) =>
     journalCaught(
       error,
