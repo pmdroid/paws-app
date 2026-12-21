@@ -236,9 +236,6 @@ export { COST_BILLING, COST_FILTERS, COST_GROUPS, COST_KINDS, type CostQuery } f
 export * from "./runner-packages";
 export * from "./ci-runs";
 export * from "./cost-export";
-export * from "./connections";
-export * from "./task-tool-requester";
-export * from "./tool-grants";
 export * from "./run-bundles";
 export * from "./connection-reads";
 
