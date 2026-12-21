@@ -160,6 +160,23 @@ export function* splitPartOfIssueSteps(q: Q, issueId: string): Steps<boolean> {
   );
 }
 
+/** The split that filed `issueId` as a sub-issue, and the sub-issue's place in it. */
+export function* splitOfPartSteps(
+  q: Q,
+  issueId: string,
+): Steps<{ split: IssueSplit; position: number } | null> {
+  const table = q.t.issueSplitPart;
+  const part = yield* q.one(
+    q.orm
+      .select({ splitId: table.splitId, position: table.position })
+      .from(table)
+      .where(eq(table.issueId, issueId)),
+  );
+  if (part === undefined) return null;
+  const split = yield* getIssueSplitSteps(q, part.splitId);
+  return split === null ? null : { split, position: part.position };
+}
+
 export function* splitPartsSteps(q: Q, splitId: string): Steps<IssueSplitPart[]> {
   const table = q.t.issueSplitPart;
   const rows = yield* q.all(

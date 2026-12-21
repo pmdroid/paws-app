@@ -3685,8 +3685,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-split-draft p {
   white-space: pre-line;
 }
-.issue-split-draft ul,
-.issue-split-children {
+.issue-split-draft ul {
   padding-left: var(--s-4);
   list-style: disc;
 }
@@ -3699,105 +3698,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-split-facts dt {
   color: var(--g7);
   font-size: var(--t-meta);
-}
-.issue-split-children-heading {
-  margin-top: var(--s-4);
-  font-size: var(--t-body);
-  font-weight: 600;
-}
-.issue-split-children {
-  padding-left: 0;
-  list-style: none;
-}
-.issue-split-children > li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-1) var(--s-3);
-  min-height: var(--row);
-  border-bottom: 1px solid var(--g3);
-  overflow-wrap: anywhere;
-}
-.issue-split-progress {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-1) var(--s-3);
-  margin-top: var(--s-2);
-  color: var(--g8);
-}
-.issue-split-progress progress {
-  appearance: none;
-  width: clamp(64px, 20vw, 176px);
-  height: var(--s-1);
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-s);
-  background: var(--g3);
-}
-.issue-split-progress progress::-webkit-progress-bar {
-  background: var(--g3);
-}
-.issue-split-progress progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: var(--radius-s);
-}
-.issue-split-progress progress::-moz-progress-bar {
-  background: var(--accent);
-  border-radius: var(--radius-s);
-}
-.issue-split-questions {
-  margin-top: var(--s-3);
-}
-.issue-split-question {
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--g3);
-  overflow-wrap: anywhere;
-}
-.issue-split-question h4 {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-  font-size: var(--t-body);
-  font-weight: 600;
-}
-.issue-split-question .question-answer {
-  margin-top: var(--s-2);
-}
-.issue-split-children > li[data-child-progress] {
-  display: block;
-  padding: var(--s-2) 0;
-}
-.issue-split-child-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-1) var(--s-3);
-  min-height: var(--s-6);
-}
-.issue-split-child-title {
-  flex: 1 1 12ch;
-}
-.issue-split-stages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-1) var(--s-4);
-  margin-top: var(--s-1);
-  font-size: var(--t-meta);
-}
-.issue-split-stages > li {
-  display: flex;
-  gap: var(--s-1);
-}
-.issue-split-stages .issue-stage-name {
-  color: var(--g8);
-}
-.issue-split-stages .issue-stage-text {
-  color: var(--g7);
-}
-.issue-split-stages > [data-stage-state="current"] .issue-stage-text {
-  color: var(--g9);
-  font-weight: 500;
 }
 .issue-split-decision {
   display: flex;

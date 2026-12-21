@@ -220,6 +220,6 @@ splits:
 
 An invalid value in `splits` invalidates the whole file, like `merge`.
 
-Once a split is filed, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges.
+Once a split is filed, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges. Each sub-issue's own page links back to its parent, shows its description from the split, and names the sub-issues it depends on or that depend on it; when you can't open the parent, it shows only the parent's identifier.
 
 For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

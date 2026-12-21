@@ -1,1 +1,353 @@
 /* Issue page: Split progress: parent and sub-issue pages and replies to a sub-issue. */
+/*
+ * Values from the mockup that no token gives: the split row's 20px top margin and 40px height,
+ * the 112px (60px on phones) merge track, the child card's 14px padding and 5px/8px title gaps,
+ * the 10px stage row margin and side link padding, the 24px stage rule, the 6px stage gap and
+ * the 20px gaps around the reply form.
+ */
+
+.issue-page :is(.issue-family, .issue-family-rail, .issue-family-description) a {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+}
+.issue-page :is(.issue-family, .issue-family-rail, .issue-family-description) a:hover {
+  text-decoration: underline;
+}
+.issue-page :is(.issue-family, .issue-family-rail, .issue-family-description) p {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-page :is(.issue-family, .issue-family-description) h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--control);
+  margin: 0 0 var(--s-3);
+  color: var(--g9);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page :is(.issue-family, .issue-family-rail) [data-issue-glyph] svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The split row in place of the stage strip: Split approved, the merge track, n of N merged. */
+.issue-page .issue-family-branch {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 40px;
+  margin: 20px 0 0;
+  border-block: 1px solid var(--g3);
+}
+.issue-page .issue-family-track {
+  display: flex;
+  gap: var(--s-1);
+  width: 112px;
+  margin-left: auto;
+}
+.issue-page .issue-family-track i {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--radius-s);
+  background: var(--g4);
+}
+.issue-page .issue-family-track i.done {
+  background: var(--ok);
+}
+.issue-page .issue-family-branch b {
+  font-weight: 600;
+}
+
+/* Sub-issue cards. */
+.issue-page .issue-family .issue-family-heading {
+  margin-top: 0;
+}
+.issue-page .issue-family-children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.issue-page .issue-family .issue-family-child {
+  display: block;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--g3);
+  color: inherit;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.issue-page .issue-family a.issue-family-child:hover {
+  background: var(--g1);
+  text-decoration: none;
+}
+.issue-page .issue-family a.issue-family-child:hover .issue-family-child-title {
+  color: var(--accent);
+}
+.issue-page .issue-family-child-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.issue-page .issue-family-child-head code {
+  font: var(--t-meta) / 1.65 var(--font-mono);
+}
+.issue-page .issue-family-light {
+  color: var(--g7);
+}
+.issue-page .issue-family-jump {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.issue-page .issue-family-child-title {
+  display: block;
+  margin: 5px 0 var(--s-2);
+  font-weight: 600;
+}
+.issue-page .issue-family-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+.issue-page .issue-family-stages > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--g8);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-family-stages .issue-stage-name {
+  color: inherit;
+  font-weight: 400;
+}
+.issue-page .issue-family-stages [data-issue-glyph] svg {
+  width: 14px;
+  height: 14px;
+}
+.issue-page .issue-family-stages hr {
+  width: 24px;
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--g4);
+}
+.issue-page .issue-family .issue-family-child p {
+  font-size: var(--t-meta);
+}
+
+/* Parent activity: a timeline of what happened since the split, shown in the Detailed view. */
+.issue-page .issue-family-activity {
+  margin-top: var(--s-5);
+}
+.issue-layout[data-issue-view="simple"] .issue-family-activity {
+  display: none;
+}
+.issue-page .issue-family-activity ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.issue-page .issue-family-event {
+  position: relative;
+  padding: 0 0 var(--s-4) var(--s-6);
+}
+.issue-page .issue-family-event::before {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  left: 9px;
+  border-left: 1px solid var(--g4);
+  content: "";
+}
+.issue-page .issue-family-event:last-child::before {
+  display: none;
+}
+.issue-page .issue-family-event > [data-issue-glyph] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 19px;
+  height: 20px;
+  place-items: center;
+  color: var(--g7);
+}
+.issue-page .issue-family-event b {
+  font-weight: 600;
+}
+.issue-page .issue-family-event time {
+  margin-left: var(--s-1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Replying to a sub-issue's question, and the reply once sent. */
+.issue-page .issue-ask-child {
+  margin: 0 0 20px;
+  padding: 0 0 20px;
+  border-bottom: 1px solid var(--g3);
+}
+.issue-page .issue-family .issue-ask-child h2 {
+  margin-bottom: var(--s-1);
+}
+.issue-page .issue-ask-child label {
+  display: block;
+  margin-top: var(--s-3);
+  font-weight: 600;
+}
+.issue-page .issue-ask-child .opts {
+  margin-top: var(--s-2);
+}
+.issue-page .issue-ask-child-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  margin-top: 6px;
+  padding: var(--s-2);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-m);
+}
+.issue-page .issue-ask-child-box:focus-within {
+  border-color: var(--accent);
+}
+.issue-page .issue-ask-child-box textarea {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s-1);
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-page .issue-ask-child-box textarea::placeholder {
+  color: var(--g7);
+}
+.issue-page .issue-ask-child-box .btn.primary {
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+.issue-page .issue-ask-child-box .btn.primary:hover {
+  background: var(--accent-hover);
+}
+.issue-page .issue-ask-child-box .btn.primary:disabled {
+  background: var(--g2);
+  color: var(--g7);
+}
+.issue-page .issue-ask-child [role="status"]:empty {
+  display: none;
+}
+.issue-page .issue-ask-child blockquote {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--g5);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.issue-page .issue-ask-child .issue-text-action {
+  margin-top: var(--s-2);
+}
+
+/* The rail: split details on the parent, issue details and sibling links on a sub-issue. */
+.issue-page .issue-family-rail h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  margin: 0 0 var(--s-3);
+  color: var(--g9);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page .issue-family-rail h2:not(:first-child) {
+  margin-top: var(--s-5);
+}
+.issue-page .issue-family-rail dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 10px;
+  margin: 0;
+}
+.issue-page .issue-family-rail dt {
+  color: var(--g7);
+}
+.issue-page .issue-family-rail dd {
+  margin: 0;
+  text-align: right;
+}
+.issue-page .issue-family-side {
+  display: block;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--g3);
+}
+.issue-page .issue-family-side p {
+  font-weight: 400;
+}
+.issue-page .issue-family-rail + h2 {
+  margin-top: var(--s-5);
+}
+
+/* A sub-issue's page: the way back to its parent and its description from the split. */
+.issue-page .issue-family-back {
+  order: -1;
+  color: var(--accent);
+  font-size: var(--t-body);
+  font-weight: 500;
+  text-decoration: none;
+}
+.issue-page .issue-family-back:hover {
+  text-decoration: underline;
+}
+.issue-page .issue-family-description {
+  margin-top: var(--s-5);
+}
+.issue-page .issue-family-description h2:not(:first-child) {
+  margin-top: var(--s-5);
+}
+.issue-page .issue-family-description ul {
+  margin: 0;
+  padding-left: var(--s-4);
+  color: var(--g8);
+  line-height: 1.9;
+}
+
+@media (max-width: 580px) {
+  .issue-page .issue-family-stage-rule {
+    display: none;
+  }
+  .issue-page .issue-family-stages {
+    gap: var(--s-2);
+  }
+  .issue-page .issue-family-stages > li {
+    gap: 3px;
+  }
+  .issue-page .issue-family-track {
+    width: 60px;
+  }
+  .issue-page .issue-family-branch {
+    height: auto;
+    padding: 10px 0;
+  }
+}
+@media (max-width: 540px) {
+  .issue-page .issue-ask-child-box {
+    flex-wrap: wrap;
+  }
+  .issue-page .issue-ask-child-box textarea {
+    flex-basis: 100%;
+  }
+  .issue-page .issue-ask-child-box .btn {
+    margin-left: auto;
+  }
+}
