@@ -23,7 +23,6 @@ export default [
   "runtimes",
   "dashboard-links",
   "evidence",
-  "improvements",
   "notebook",
   "credentials",
   "runner-protocol",

@@ -1,11 +1,11 @@
 import {
   mcpGrantSteps,
+  memberRepositoriesSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   type Db,
   type McpGrantRow,
 } from "../db";
-import { memberRepositoriesSteps } from "../improvements";
 import { authorizeRuntimeRead, type McpGrant, type RuntimeAuthorization } from "../mcp";
 
 export function grantFacts(row: McpGrantRow): McpGrant {
