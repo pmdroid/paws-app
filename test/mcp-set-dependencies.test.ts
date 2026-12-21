@@ -61,7 +61,10 @@ async function openStore(): Promise<Db> {
 }
 
 let counter = 0;
-async function add(db: Db, actor = ADA, repository = "acme/widgets"): Promise<string> {
+/** A saved item: its key, which the tool takes, and its id, which the store keeps. */
+type Added = { id: string; key: string };
+
+async function add(db: Db, actor = ADA, repository = "acme/widgets"): Promise<Added> {
   counter += 1;
   const saved = await saveWork(db, {
     actor,
@@ -73,7 +76,7 @@ async function add(db: Db, actor = ADA, repository = "acme/widgets"): Promise<st
     now: counter,
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
-  return saved.item.key;
+  return { id: saved.item.id, key: saved.item.key };
 }
 
 async function connect(db: Db, scopes: readonly string[] = WRITE, userId = "ada") {
@@ -133,22 +136,22 @@ test("A waits for B until B merges, and the tool answers each blocker's key and 
       return jobs.length + outbox.length;
     });
   const before = await sent();
-  const result = await call(a, [b]);
+  const result = await call(a.key, [b.key]);
   expect(await sent()).toBe(before);
   expect(result).toMatchObject({
     isError: false,
-    body: { key: a, blockers: [{ key: b, state: "proposed" }] },
+    body: { key: a.key, blockers: [{ key: b.key, state: "proposed" }] },
   });
-  expect(await blockersOf(db, a)).toEqual([{ kind: "item", ref: b }]);
-  const started = await startWork(db, { actor: ADA, itemId: a });
+  expect(await blockersOf(db, a.id)).toEqual([{ kind: "item", ref: b.id }]);
+  const started = await startWork(db, { actor: ADA, itemId: a.id });
   expect(started.ok).toBe(true);
-  expect(await itemReadiness(db, a, "start")).toBe("blocked");
+  expect(await itemReadiness(db, a.id, "start")).toBe("blocked");
   await db.transaction((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, b))),
+    q.exec(q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, b.id))),
   );
   await seed(db, (q) =>
     q.orm.insert(q.t.remoteMergeFact).values({
-      itemId: b,
+      itemId: b.id,
       repositoryOwner: "acme",
       repositoryName: "widgets",
       pullNumber: 1,
@@ -156,28 +159,28 @@ test("A waits for B until B merges, and the tool answers each blocker's key and 
       confirmedAt: 2,
     }),
   );
-  expect(await itemReadiness(db, a, "start")).toBeNull();
+  expect(await itemReadiness(db, a.id, "start")).toBeNull();
 });
 
 test("two-item, three-item and self cycles are refused and write nothing", async () => {
   const db = await openStore();
   const [a, b, c] = [await add(db), await add(db), await add(db)];
   const call = await connect(db);
-  expect((await call(a, [b])).isError).toBe(false);
-  expect((await call(b, [a])).body.code).toBe("dependency_cycle");
-  expect(await blockersOf(db, b)).toEqual([]);
-  expect((await call(b, [c])).isError).toBe(false);
-  expect((await call(c, [a])).body.code).toBe("dependency_cycle");
-  expect(await blockersOf(db, c)).toEqual([]);
-  expect((await call(a, [a])).body.code).toBe("dependency_cycle");
-  expect(await blockersOf(db, a)).toEqual([{ kind: "item", ref: b }]);
+  expect((await call(a.key, [b.key])).isError).toBe(false);
+  expect((await call(b.key, [a.key])).body.code).toBe("dependency_cycle");
+  expect(await blockersOf(db, b.id)).toEqual([]);
+  expect((await call(b.key, [c.key])).isError).toBe(false);
+  expect((await call(c.key, [a.key])).body.code).toBe("dependency_cycle");
+  expect(await blockersOf(db, c.id)).toEqual([]);
+  expect((await call(a.key, [a.key])).body.code).toBe("dependency_cycle");
+  expect(await blockersOf(db, a.id)).toEqual([{ kind: "item", ref: b.id }]);
 });
 
 test("an unknown key, work out of reach and another member's work get one not_found body", async () => {
   const db = await openStore();
-  const mine = await add(db);
-  const gadgets = await add(db, ADA, "acme/gadgets");
-  const bos = await add(db, BO);
+  const mine = (await add(db)).key;
+  const gadgets = (await add(db, ADA, "acme/gadgets")).key;
+  const bos = (await add(db, BO)).key;
   const call = await connect(db);
   const answers = [
     await call("NOPE-1", []),
@@ -198,28 +201,28 @@ test("work another member added is a blocker; started work belongs to its starte
   const db = await openStore();
   const mine = await add(db);
   const bos = await add(db, BO);
-  expect((await (await connect(db))(mine, [bos])).isError).toBe(false);
-  await startWork(db, { actor: BO, itemId: mine });
-  expect((await (await connect(db))(mine, [])).body.code).toBe("not_found");
+  expect((await (await connect(db))(mine.key, [bos.key])).isError).toBe(false);
+  await startWork(db, { actor: BO, itemId: mine.id });
+  expect((await (await connect(db))(mine.key, [])).body.code).toBe("not_found");
   const asBo = await connect(db, WRITE, "bo");
-  expect((await asBo(mine, [])).body).toEqual({ key: mine, blockers: [] });
-  expect(await blockersOf(db, mine)).toEqual([]);
+  expect((await asBo(mine.key, [])).body).toEqual({ key: mine.key, blockers: [] });
+  expect(await blockersOf(db, mine.id)).toEqual([]);
 });
 
 test("more than 20 blockers, finished work and a read-only connection are refused", async () => {
   const db = await openStore();
   const target = await add(db);
   const many: string[] = [];
-  for (let index = 0; index < 21; index += 1) many.push(await add(db));
+  for (let index = 0; index < 21; index += 1) many.push((await add(db)).key);
   const call = await connect(db);
-  expect((await call(target, many)).body.code).toBe("too_many_dependencies");
-  expect((await call(target, many.slice(0, 20))).isError).toBe(false);
+  expect((await call(target.key, many)).body.code).toBe("too_many_dependencies");
+  expect((await call(target.key, many.slice(0, 20))).isError).toBe(false);
   await db.transaction((q) =>
     q.exec(
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, target)),
+      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, target.id)),
     ),
   );
-  expect((await call(target, [])).body.code).toBe("work_finished");
+  expect((await call(target.key, [])).body.code).toBe("work_finished");
   const readOnly = await connect(db, [RUNTIME_READ_SCOPE]);
   expect(await readOnly.tools()).not.toContain("set_dependencies");
   const audit = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
