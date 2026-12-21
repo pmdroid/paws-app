@@ -265,6 +265,12 @@ export type ServerOptions = {
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
+  /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
+  sessionMessages?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
   /**
    * `POST /api/review-findings/issues`: file a pre-existing review finding in Linear. The
    * server checked the origin and the CSRF token; the handler checks them again with `access`.
@@ -483,6 +489,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
+          ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -560,6 +567,7 @@ type Secrets = {
   linkAsks?: ServerOptions["linkAsks"];
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionTimeline?: ServerOptions["sessionTimeline"];
+  sessionMessages?: ServerOptions["sessionMessages"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
@@ -875,6 +883,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/session" && secrets.sessionTimeline !== undefined) {
     const response = await secrets.sessionTimeline(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {
+    const response = await secrets.sessionMessages(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {

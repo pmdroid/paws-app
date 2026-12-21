@@ -83,4 +83,18 @@ describe("session section", () => {
     expect(html).toContain("data-issue-session");
     expect(html).toContain("This work has no Linear issue");
   });
+
+  test("offers a message box, and Start fresh only on finished work with a Linear session", () => {
+    expect(sessionSection(timeline())).not.toContain("data-session-message");
+    const running = sessionSection(timeline({ messageItemId: "item-<1>", startFresh: false }));
+    expect(running).toContain('data-session-message="item-&lt;1&gt;"');
+    expect(running).toContain(">Send</button>");
+    expect(running).not.toContain("Start fresh");
+    const finished = sessionSection(timeline({ messageItemId: "item-1", startFresh: true }));
+    expect(finished).toContain('value="fresh"');
+    // An empty session still shows the box, so the first message can be sent.
+    expect(
+      sessionSection(timeline({ activities: [], questions: [], messageItemId: "item-1" })),
+    ).toContain("data-session-message");
+  });
 });

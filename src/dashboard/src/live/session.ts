@@ -9,6 +9,9 @@ import {
 import type { StatusSessionTimeline } from "../contract";
 
 const QUESTION_STATUSES = new Set(["queued", "open", "answered"]);
+const TERMINAL = new Set(["completed", "merged", "cancelled"]);
+/** What a person did from the session page: a message, Start fresh, Stop, Pause or Resume. */
+const PERSON_ACTION = "paws-action:";
 const iso = (at: number) => new Date(at).toISOString();
 
 /**
@@ -22,13 +25,17 @@ export function* sessionTimelineSteps(
     id: string;
     sessionKey: string | null;
     linearIssueId: string | null;
+    state: string;
   },
 ): Steps<StatusSessionTimeline> {
   const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
   // Sibling items can share one Linear session, so the page reads only this item's own posts.
+  // History lists the Linear posts of other work; what people did from Paws shows here too.
+  const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
   const activities = pawsOnly
-    ? yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] })
-    : [];
+    ? own
+    : own.filter((entry) => entry.sourceKey.startsWith(PERSON_ACTION));
+  const finished = TERMINAL.has(item.state);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
@@ -45,6 +52,9 @@ export function* sessionTimelineSteps(
   return {
     pawsOnly,
     mirrorQuestions: mirror,
+    // Finished work with no Linear session has no conversation to continue.
+    messageItemId: pawsOnly && finished ? null : item.id,
+    startFresh: finished && !pawsOnly,
     activities: activities.map((entry) => ({
       kind: entry.kind,
       body: entry.body,

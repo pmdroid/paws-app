@@ -66,6 +66,7 @@ import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -145,7 +146,12 @@ document.addEventListener(
   true,
 );
 document.addEventListener("submit", (event) => {
-  if (submitVisualReviewAsk(event, reload) || submitQuestionAnswer(event, reload)) return;
+  if (
+    submitVisualReviewAsk(event, reload) ||
+    submitQuestionAnswer(event, reload) ||
+    submitSessionMessage(event, reload)
+  )
+    return;
   submitLinkAsk(event, reload);
 });
 document.addEventListener("input", (event) => {
@@ -158,6 +164,7 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;

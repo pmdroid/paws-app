@@ -974,6 +974,10 @@ export interface StatusSessionTimeline {
   pawsOnly: boolean;
   /** Questions also go to the Linear agent session. */
   mirrorQuestions: boolean;
+  /** The item a message from the session page goes to; absent when none can be sent. */
+  messageItemId?: string | null;
+  /** The work finished or stopped and has a Linear session, so it can start fresh. */
+  startFresh?: boolean;
   activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
   questions: {
     id: string;
@@ -2023,6 +2027,8 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
   return {
     pawsOnly: boolean(body, "pawsOnly", path),
     mirrorQuestions: boolean(body, "mirrorQuestions", path),
+    messageItemId: optionalText(body, "messageItemId"),
+    startFresh: optionalBoolean(body, "startFresh"),
     activities: array(body, "activities", path).map((entry, index) => {
       const at = `${path}.activities.${index}`;
       const activity = object(entry, at);
