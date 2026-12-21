@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { createMcpGrantSteps, upsertMcpClientSteps, type Db } from "../src/db";
+import {
+  createMcpGrantSteps,
+  mcpGrantSteps,
+  syncWorkspaceMember,
+  upsertMcpClientSteps,
+  type Db,
+} from "../src/db";
+import { RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE } from "../src/mcp";
 import { handleMcpConnectionsRequest } from "../src/mcp-oauth/connections";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -26,6 +33,13 @@ async function seed() {
       q.orm
         .insert(q.t.workspace)
         .values({ id: "ws", linearOrganizationId: "org-ws", name: "ws", createdAt: 0 }),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.workspaceRepository).values([
+        { workspaceId: "ws", repository: "acme/app", teamId: "team-a" },
+        { workspaceId: "ws", repository: "acme/api", teamId: "team-a" },
+        { workspaceId: "ws", repository: "acme/secret", teamId: "team-b" },
+      ]),
     );
     for (const id of ["ada", "bob"])
       yield* q.exec(
@@ -57,8 +71,40 @@ async function seed() {
     yield* grant("ada-active", "ada", NOW + 30 * DAY);
     yield* grant("ada-narrow", "ada", NOW - 1);
     yield* grant("bob-active", "bob", NOW + 30 * DAY);
+    for (const [id, userId] of [
+      ["ada-write", "ada"],
+      ["bob-write", "bob"],
+    ] as const)
+      yield* createMcpGrantSteps(q, {
+        id,
+        workspaceId: "ws",
+        userId,
+        clientId: "https://claude.ai/client.json",
+        label: `${userId} agent`,
+        scopes: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
+        repositories: null,
+        startRepositories: ["acme/app"],
+        expiresAt: NOW + 30 * DAY,
+        now: NOW - DAY / 2,
+      });
   });
+  for (const id of ["ada", "bob"])
+    await syncWorkspaceMember(db, {
+      workspaceId: "ws",
+      userId: id,
+      role: "member",
+      active: true,
+      teamIds: ["team-a"],
+      now: NOW - DAY,
+    });
 }
+
+const setStarts = (userId: string, id: string, startRepositories: unknown) =>
+  call(userId, {
+    method: "POST",
+    path: "/api/mcp-connections/start-repositories",
+    body: JSON.stringify({ id, startRepositories }),
+  });
 
 const call = (
   userId: string,
@@ -107,6 +153,7 @@ describe("MCP connections API", () => {
     expect(connections.map((entry) => [entry.id, entry.state]).sort()).toEqual([
       ["ada-active", "active"],
       ["ada-narrow", "expired"],
+      ["ada-write", "active"],
     ]);
     const active = connections.find((entry) => entry.id === "ada-active")!;
     expect(active).toEqual({
@@ -115,6 +162,8 @@ describe("MCP connections API", () => {
       client: "Claude Code",
       scopes: ["paws:read"],
       repositories: null,
+      startRepositories: [],
+      startableRepositories: [],
       createdAt: new Date(NOW - DAY).toISOString(),
       expiresAt: new Date(NOW + 30 * DAY).toISOString(),
       lastUsedAt: null,
@@ -124,10 +173,18 @@ describe("MCP connections API", () => {
     expect(connections.find((entry) => entry.id === "ada-narrow")!.repositories).toEqual([
       "acme/app",
     ]);
+    expect(connections.find((entry) => entry.id === "ada-write")).toMatchObject({
+      scopes: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
+      startRepositories: ["acme/app"],
+      startableRepositories: ["acme/api", "acme/app"],
+    });
   });
 
   test("an admin sees only their own connections", async () => {
-    expect((await listed("bob", "admin")).map((entry) => entry.id)).toEqual(["bob-active"]);
+    expect((await listed("bob", "admin")).map((entry) => entry.id).sort()).toEqual([
+      "bob-active",
+      "bob-write",
+    ]);
   });
 
   test("revoking an own connection marks it revoked and audits it", async () => {
@@ -146,7 +203,9 @@ describe("MCP connections API", () => {
           .where(eq(q.t.workspaceAccessAudit.userId, "ada")),
       ),
     );
-    expect(audit).toEqual([{ action: "mcp.connection.revoked", subject: "ada-active" }]);
+    expect(audit.filter((entry) => entry.action.startsWith("mcp."))).toEqual([
+      { action: "mcp.connection.revoked", subject: "ada-active" },
+    ]);
     expect((await revoke("ada", "ada-active"))!.status).toBe(404);
   });
 
@@ -154,7 +213,7 @@ describe("MCP connections API", () => {
     expect((await revoke("ada", "bob-active"))!.status).toBe(404);
     expect((await revoke("ada", "bob-active", "admin"))!.status).toBe(404);
     expect((await revoke("ada", "missing"))!.status).toBe(404);
-    expect((await listed("bob")).map((entry) => entry.state)).toEqual(["active"]);
+    expect((await listed("bob")).map((entry) => entry.state)).toEqual(["active", "active"]);
   });
 
   test("a malformed body is refused", async () => {
@@ -170,6 +229,53 @@ describe("MCP connections API", () => {
     expect(
       (await call("ada", { method: "POST", path: "/api/mcp-connections/revoke", body }))!.status,
     ).toBe(413);
+  });
+
+  test("a member changes the advance-approved repositories of their own write connection", async () => {
+    const response = (await setStarts("ada", "ada-write", ["ACME/api", "acme/app", "acme/api"]))!;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ startRepositories: ["acme/api", "acme/app"] });
+    expect((await db.run((q) => mcpGrantSteps(q, "ada-write")))!.startRepositories).toEqual([
+      "acme/api",
+      "acme/app",
+    ]);
+    expect((await setStarts("ada", "ada-write", []))!.status).toBe(200);
+    expect((await db.run((q) => mcpGrantSteps(q, "ada-write")))!.startRepositories).toEqual([]);
+    const audit = await db.run((q) =>
+      q.all(
+        q.orm
+          .select({ action: q.t.workspaceAccessAudit.action })
+          .from(q.t.workspaceAccessAudit)
+          .where(eq(q.t.workspaceAccessAudit.subject, "ada-write")),
+      ),
+    );
+    expect(audit.map((entry) => entry.action)).toEqual([
+      "mcp.connection.start_repositories",
+      "mcp.connection.start_repositories",
+    ]);
+  });
+
+  test("advance-approved repositories are refused outside the member's repositories, for read-only, ended or other members' connections", async () => {
+    expect((await setStarts("ada", "ada-write", ["acme/secret"]))!.status).toBe(400);
+    expect((await setStarts("ada", "ada-active", ["acme/app"]))!.status).toBe(409);
+    expect((await setStarts("ada", "bob-write", ["acme/app"]))!.status).toBe(404);
+    expect((await setStarts("ada", "ada-narrow", ["acme/app"]))!.status).toBe(404);
+    expect((await revoke("ada", "ada-write"))!.status).toBe(200);
+    expect((await setStarts("ada", "ada-write", ["acme/app"]))!.status).toBe(404);
+    for (const body of ["{}", '{"id":"bob-write"}', '{"id":"bob-write","startRepositories":"x"}'])
+      expect(
+        (await call("bob", {
+          method: "POST",
+          path: "/api/mcp-connections/start-repositories",
+          body,
+        }))!.status,
+      ).toBe(400);
+    expect((await call("bob", { path: "/api/mcp-connections/start-repositories" }))!.status).toBe(
+      405,
+    );
+    expect((await db.run((q) => mcpGrantSteps(q, "bob-write")))!.startRepositories).toEqual([
+      "acme/app",
+    ]);
   });
 
   test("wrong methods and paths are refused, and other paths are not handled", async () => {

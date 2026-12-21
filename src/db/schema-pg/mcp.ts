@@ -1,12 +1,4 @@
-import {
-  bigint,
-  check,
-  foreignKey,
-  index,
-  pgTable,
-  primaryKey,
-  text,
-} from "drizzle-orm/pg-core";
+import { bigint, check, foreignKey, index, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { jsonb } from "./types";
 import { workItem } from "./items";
@@ -139,10 +131,7 @@ export const mcpStartRequest = pgTable(
       "mcp_start_request_resolution",
       sql`resolution IS NULL OR resolution IN ('approved','refused','dismissed','revoked','changed','started')`,
     ),
-    check(
-      "mcp_start_request_resolved",
-      sql`(resolved_at IS NULL) = (resolution IS NULL)`,
-    ),
+    check("mcp_start_request_resolved", sql`(resolved_at IS NULL) = (resolution IS NULL)`),
     index("mcp_start_request_member").on(table.workspaceId, table.userId),
     index("mcp_start_request_grant").on(table.grantId),
   ],

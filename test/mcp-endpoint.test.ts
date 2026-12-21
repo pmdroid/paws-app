@@ -24,8 +24,10 @@ import {
   fakeRuntimeReader,
   MCP_PATH,
   repositoryOf,
+  MCP_SCOPES,
   RUNTIME_READ_SCOPE,
   RUNTIME_TOOL_NAMES,
+  WORK_WRITE_SCOPE,
   type FakeRuntimeReader,
 } from "../src/mcp";
 import { createMcpEndpoint, type FetchClientMetadata, type McpEndpoint } from "../src/mcp-oauth";
@@ -43,6 +45,7 @@ const DAY = 24 * 60 * MINUTE;
 const WORKSPACE = "ws";
 const USER = "user-ada";
 const TEAM = "team-a";
+const BOTH_SCOPES = `${RUNTIME_READ_SCOPE} ${WORK_WRITE_SCOPE}`;
 
 type Send = (request: Request) => Promise<Response>;
 
@@ -234,6 +237,7 @@ async function connect(
     clientId?: string;
     redirectUri?: string;
     extra?: [string, string][];
+    scope?: string;
   } = {},
 ): Promise<Tokens & { verifier: string; clientId: string }> {
   const clientId = options.clientId ?? CLIENT_ID;
@@ -242,6 +246,7 @@ async function connect(
   const params = authorizeParams(world, challenge, {
     client_id: clientId,
     redirect_uri: redirectUri,
+    ...(options.scope === undefined ? {} : { scope: options.scope }),
   });
   const allowed = await postAuthorize(world, params, options.extra);
   expect(allowed.status).toBe(302);
@@ -353,7 +358,7 @@ describe("MCP endpoint over direct requests", () => {
         expect(await response.json()).toEqual({
           resource: `${ORIGIN}/mcp`,
           authorization_servers: [ORIGIN],
-          scopes_supported: [RUNTIME_READ_SCOPE],
+          scopes_supported: [...MCP_SCOPES],
           bearer_methods_supported: ["header"],
           resource_name: "Paws",
         });
@@ -371,7 +376,7 @@ describe("MCP endpoint over direct requests", () => {
         token_endpoint: `${ORIGIN}/oauth/token`,
         revocation_endpoint: `${ORIGIN}/oauth/revoke`,
         registration_endpoint: `${ORIGIN}/oauth/register`,
-        scopes_supported: [RUNTIME_READ_SCOPE],
+        scopes_supported: [...MCP_SCOPES],
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -396,7 +401,7 @@ describe("MCP endpoint over direct requests", () => {
       expect(challenge).toStartWith(
         `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
       );
-      expect(challenge).toContain(`scope="${RUNTIME_READ_SCOPE}"`);
+      expect(challenge).toContain(`scope="${BOTH_SCOPES}"`);
       expect(challenge).not.toContain("error=");
 
       const malformed = await rawMcp(world, null, { headers: { authorization: "Bearer nope" } });
@@ -665,7 +670,7 @@ describe("MCP endpoint over direct requests", () => {
       const { challenge } = pkce();
       const scope = await getAuthorize(
         world,
-        authorizeParams(world, challenge, { scope: `${RUNTIME_READ_SCOPE} paws:write` }),
+        authorizeParams(world, challenge, { scope: `${BOTH_SCOPES} paws:write` }),
       );
       expect(location(scope).searchParams.get("error")).toBe("invalid_scope");
       const token = await getAuthorize(
@@ -1152,6 +1157,125 @@ describe("MCP endpoint over direct requests", () => {
     });
   });
 
+  describe("the work write scope", () => {
+    test("a requested and ticked write scope grants both scopes", async () => {
+      const { challenge } = pkce();
+      const consent = await getAuthorize(
+        world,
+        authorizeParams(world, challenge, { scope: BOTH_SCOPES }),
+      );
+      const page = await consent.text();
+      expect(page).toContain('name="write" value="allow">');
+      expect(page).not.toContain('name="write" value="allow" checked');
+      expect(page).toContain(`name="scope" value="${BOTH_SCOPES}"`);
+      expect(page).toContain(`name="start_repository" value="${REPO}"`);
+      const tokens = await connect(world, {
+        scope: BOTH_SCOPES,
+        extra: [
+          ["write", "allow"],
+          ["start_repository", REPO.toUpperCase()],
+        ],
+      });
+      expect(tokens.scope).toBe(BOTH_SCOPES);
+      expect(await onlyGrant(world)).toMatchObject({
+        scopes: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
+        startRepositories: [REPO],
+      });
+      const client = await sdkClient(world, tokens.access_token);
+      try {
+        await client.callTool({ name: "get_capacity", arguments: {} });
+      } finally {
+        await client.close();
+      }
+      expect(world.reader.calls.at(-1)?.scope).toMatchObject({
+        write: true,
+        startRepositories: [REPO],
+      });
+
+      world.clock.now += 61 * MINUTE;
+      const refreshed = await postForm(world, "/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: CLIENT_ID,
+      });
+      expect(((await refreshed.json()) as Tokens).scope).toBe(BOTH_SCOPES);
+    });
+
+    test("a requested write scope that isn't ticked grants read only", async () => {
+      const tokens = await connect(world, {
+        scope: BOTH_SCOPES,
+        extra: [["start_repository", REPO]],
+      });
+      expect(tokens.scope).toBe(RUNTIME_READ_SCOPE);
+      expect(await onlyGrant(world)).toMatchObject({
+        scopes: [RUNTIME_READ_SCOPE],
+        startRepositories: [],
+      });
+    });
+
+    test("a ticked write box without the requested scope grants read only", async () => {
+      const { challenge } = pkce();
+      expect(
+        await (await getAuthorize(world, authorizeParams(world, challenge))).text(),
+      ).not.toContain('name="write"');
+      const tokens = await connect(world, { extra: [["write", "allow"]] });
+      expect(tokens.scope).toBe(RUNTIME_READ_SCOPE);
+      expect((await onlyGrant(world)).scopes).toEqual([RUNTIME_READ_SCOPE]);
+    });
+
+    test("an empty scope means read only and an unknown one is refused", async () => {
+      const tokens = await connect(world, { scope: "" });
+      expect(tokens.scope).toBe(RUNTIME_READ_SCOPE);
+      const { challenge } = pkce();
+      const refused = await getAuthorize(
+        world,
+        authorizeParams(world, challenge, { scope: `${WORK_WRITE_SCOPE} paws:admin` }),
+      );
+      expect(location(refused).searchParams.get("error")).toBe("invalid_scope");
+    });
+
+    test("starts approved in advance outside what the app can see show the consent page again", async () => {
+      for (const extra of [
+        [
+          ["write", "allow"],
+          ["start_repository", "acme/unknown"],
+        ],
+        [
+          ["write", "allow"],
+          ["access", "selected"],
+          ["repository", REPO],
+          ["start_repository", OTHER_REPO],
+        ],
+      ] as [string, string][][]) {
+        const { challenge } = pkce();
+        const response = await postAuthorize(
+          world,
+          authorizeParams(world, challenge, { scope: BOTH_SCOPES }),
+          extra,
+        );
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain(
+          "Approve starts in advance only in repositories this app can see.",
+        );
+      }
+      expect(
+        await world.db.run((q) => listMcpGrantsSteps(q, WORKSPACE, USER, world.clock.now)),
+      ).toEqual([]);
+    });
+
+    test("registration offers both scopes", async () => {
+      const response = await world.send(
+        new Request(`${ORIGIN}/oauth/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client_name: "Codex", redirect_uris: [REDIRECT] }),
+        }),
+      );
+      expect(response.status).toBe(201);
+      expect(((await response.json()) as { scope: string }).scope).toBe(BOTH_SCOPES);
+    });
+  });
+
   describe("origin and size checks", () => {
     test("a browser Origin that is not the Paws origin gets 403 before any tool runs", async () => {
       const tokens = await connect(world);
@@ -1346,7 +1470,8 @@ describe("MCP endpoint over HTTP", () => {
 
     const consent = await getAuthorize(world, authorizationUrl.searchParams);
     expect(consent.status).toBe(200);
-    expect(await consent.text()).toContain("Let Claude Code read your Paws work?");
+    expect(authorizationUrl.searchParams.get("scope")).toBe(BOTH_SCOPES);
+    expect(await consent.text()).toContain("Let Claude Code use your Paws work?");
     const allowed = await postAuthorize(world, authorizationUrl.searchParams);
     expect(allowed.status).toBe(302);
     const callback = location(allowed);
@@ -1366,6 +1491,7 @@ describe("MCP endpoint over HTTP", () => {
       await client.close();
     }
     expect(world.metadataCalls).toContain(CLIENT_ID);
+    expect((await onlyGrant(world)).scopes).toEqual([RUNTIME_READ_SCOPE]);
   });
 
   test("the SDK client with a bearer header lists the tools and calls one", async () => {
