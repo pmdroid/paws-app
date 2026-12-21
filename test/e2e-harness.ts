@@ -362,6 +362,28 @@ export function githubClient(
           },
         };
       }
+      const listing = /\/pulls\?(.*)$/.exec(req.path);
+      const listedHead = listing ? new URLSearchParams(listing[1]).get("head") : null;
+      if (req.method === "GET" && listedHead) {
+        // GitHub answers a head filter with the open pull requests from that branch, or [].
+        const ref = listedHead.slice(listedHead.indexOf(":") + 1);
+        return {
+          status: 200,
+          body: github.opened.flatMap((pull, index) =>
+            pull.head === ref && !mergeShas.has(index + 1)
+              ? [
+                  {
+                    number: index + 1,
+                    state: "open",
+                    html_url: `https://github.com/${fullName}/pull/${index + 1}`,
+                    head: { ref, repo: { full_name: pull.repository } },
+                    base: { ref: pull.base, repo: { full_name: pull.repository } },
+                  },
+                ]
+              : [],
+          ),
+        };
+      }
       const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(req.path)?.[1];
       if (req.method === "GET" && branch) {
         const sha = await exec("git", [
