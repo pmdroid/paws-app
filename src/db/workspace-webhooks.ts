@@ -5,7 +5,7 @@ import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
-import { workspaceMemberUsableWhere } from "./workspace";
+import { ownerWorkspaceSteps } from "./item-workspace";
 import { MAX_WORK_ITEM_PROJECT_LENGTH } from "../core";
 import type { Q, Steps } from "./db";
 
@@ -257,32 +257,6 @@ export function* webhookItemScopeSteps(
       .limit(1),
   );
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
-}
-
-/**
- * The workspace of work with no issue: the one its start record names, for work saved through the
- * start command. Older work with no start record falls back to the one workspace its owner may
- * use, or null when there is none or more than one.
- */
-function* ownerWorkspaceSteps(q: Q, itemId: string): Steps<string | null> {
-  const { workItem, workspaceMember, workStart } = q.t;
-  const started = yield* q.one(
-    q.orm
-      .select({ workspaceId: workStart.workspaceId })
-      .from(workStart)
-      .where(eq(workStart.itemId, itemId)),
-  );
-  if (started) return started.workspaceId;
-  const rows = yield* q.all(
-    q.orm
-      .select({ workspaceId: workspaceMember.workspaceId })
-      .from(workItem)
-      .innerJoin(workspaceMember, eq(workspaceMember.userId, workItem.ownerUserId))
-      .where(and(eq(workItem.id, itemId), workspaceMemberUsableWhere(workspaceMember)))
-      .orderBy(asc(workspaceMember.workspaceId))
-      .limit(2),
-  );
-  return rows.length === 1 ? rows[0]!.workspaceId : null;
 }
 
 /** True when a subscription's project choice covers an event from this project. */

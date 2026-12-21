@@ -5,6 +5,7 @@ import {
   workspaceMember,
   workspaceMemberNamesSteps,
   workspaceMemberUsable,
+  workspaceReachesItemSteps,
   type Db,
   type Q,
   type SessionActivityKind,
@@ -83,8 +84,8 @@ export async function handleSessionTimeline(
   if (!workspaceMemberUsable(member)) return Response.json({ error: NOT_FOUND }, { status: 404 });
   const item = await getWorkItem(store, itemId);
   if (item === null) return Response.json({ error: NOT_FOUND }, { status: 404 });
-  const pawsOnly = pawsOnlySession(item);
-  if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
+  const viewer = { workspaceId: principal.workspaceId, sessionIds };
+  if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return Response.json({ error: NOT_FOUND }, { status: 404 });
   const timeline = await store.run((q) => sessionTimelineSteps(q, principal.workspaceId, item));
   return Response.json(timeline, { headers: { "cache-control": "no-store" } });

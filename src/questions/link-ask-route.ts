@@ -6,6 +6,7 @@ import {
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   workspaceMemberSteps,
+  workspaceReachesItemSteps,
   type LinkAskDecision,
   type Db,
 } from "../db";
@@ -90,7 +91,9 @@ export async function handleLinkAskAnswer(
     !ask ||
     ask.closedAt !== null ||
     item === null ||
-    (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
+    !(await store.run((q) =>
+      workspaceReachesItemSteps(q, item, { workspaceId: principal.workspaceId, sessionIds }),
+    ))
   )
     return Response.json(
       { error: "This decision is no longer waiting. Refresh the issue." },

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, notInArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notExists, notInArray, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { itemKeySql } from "./item-key";
 import { ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
@@ -33,8 +33,20 @@ export function* needsInputSteps(
   if (!workspaceMemberUsable(yield* workspaceMemberSteps(q, input.workspaceId, input.userId)))
     return [];
   const { question, workItem } = q.t;
-  // Work with no source has no Linear session to check: every member can see it.
-  const pawsOnly = and(isNull(workItem.linearIssueId), isNull(workItem.sessionKey));
+  const { mcpStartRequest, workStart } = q.t;
+  // Work with no source has no Linear session to check: every member of its workspace can see it.
+  const pawsOnly = and(
+    isNull(workItem.linearIssueId),
+    isNull(workItem.sessionKey),
+    notExists(
+      q.orm
+        .select({ itemId: workStart.itemId })
+        .from(workStart)
+        .where(
+          and(eq(workStart.itemId, workItem.id), ne(workStart.workspaceId, input.workspaceId)),
+        ),
+    ),
+  );
   const visible =
     input.sessionIds.length === 0
       ? pawsOnly
@@ -70,7 +82,6 @@ export function* needsInputSteps(
       .orderBy(asc(question.createdAt), asc(question.id))
       .limit(LIMIT),
   );
-  const { mcpStartRequest, workStart } = q.t;
   const starts = yield* q.all(
     q.orm
       .select({
