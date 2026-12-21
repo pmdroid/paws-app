@@ -11,7 +11,12 @@ import {
   textStart,
   type RuntimeAttachments,
 } from "./attachments";
+import type { AttachmentWriter } from "./file-writer";
 import {
+  AddAttachmentInput,
+  AddAttachmentOutput,
+  DeleteAttachmentInput,
+  DeleteAttachmentOutput,
   ATTACHMENT_TEXT_BYTES,
   GetAttachmentInput,
   GetAttachmentOutput,
@@ -81,6 +86,11 @@ export interface RuntimeServerOptions {
   writer?: WorkWriter;
   now?: () => Date;
   attachments?: RuntimeAttachments;
+  attachmentWriter?: AttachmentWriter;
+  takeWrite?: (
+    grantId: string,
+  ) => { allowed: true } | { allowed: false; retryAfterSeconds: number };
+  maxRequestBodyBytes?: number;
 }
 
 type ToolResult = {
@@ -445,6 +455,64 @@ export function createRuntimeMcpServer(
     );
   }
 
+  const files =
+    scope.write === true
+      ? (options.attachmentWriter ?? options.attachments?.store.writer)
+      : undefined;
+  const takeWrite = options.takeWrite;
+  if (files !== undefined && takeWrite !== undefined) {
+    const limited = () => {
+      const taken = takeWrite(scope.grantId);
+      return taken.allowed
+        ? null
+        : fail("rate_limited", `Too many writes. Try again in ${taken.retryAfterSeconds} seconds.`);
+    };
+    server.registerTool(
+      "add_attachment",
+      {
+        title: "Add attachment",
+        description:
+          "Attach a file of at most 1 MiB, such as a spec or a log, to work you added or started, sent as standard base64. Paws decides its type. A file on proposed work is stored at once; on started work it waits for a person's approval in Paws unless you approved this repository in advance. This does not start or wake the agent: the file reaches it with its next turn. Attach larger files on the work item page.",
+        inputSchema: AddAttachmentInput,
+        outputSchema: AddAttachmentOutput,
+        annotations: WRITE,
+      },
+      async (input) => {
+        const limit = limited();
+        if (limit !== null) return limit;
+        const result = await files.add(
+          scope,
+          {
+            workId: input.work_id,
+            name: input.name,
+            contentBase64: input.content_base64,
+            idempotencyKey: input.idempotencyKey,
+          },
+          options.attachments?.origin() ?? null,
+        );
+        return "error" in result ? fail(result.error, result.message) : ok(result);
+      },
+    );
+
+    server.registerTool(
+      "delete_attachment",
+      {
+        title: "Delete attachment",
+        description:
+          "Delete a file this connection added with add_attachment. On started work the delete waits for a person's approval in Paws unless you approved this repository in advance.",
+        inputSchema: DeleteAttachmentInput,
+        outputSchema: DeleteAttachmentOutput,
+        annotations: { ...WRITE, destructiveHint: true },
+      },
+      async (input) => {
+        const limit = limited();
+        if (limit !== null) return limit;
+        const result = await files.remove(scope, input);
+        return "error" in result ? fail(result.error, result.message) : ok(result);
+      },
+    );
+  }
+
   return server;
 }
 
@@ -480,6 +548,6 @@ export function createRuntimeMcpHandler(options: RuntimeServerOptions): McpHttpH
       if (scope === null) return new McpServer(SERVER_INFO);
       return createRuntimeMcpServer(scope, options);
     },
-    { legacy: "stateless", maxRequestBodySize: 64 * 1024 },
+    { legacy: "stateless", maxRequestBodySize: options.maxRequestBodyBytes ?? 64 * 1024 },
   );
 }

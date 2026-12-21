@@ -407,6 +407,7 @@ import {
 import {
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
+  type McpConnectionLive,
   type WorkFileStorage,
 } from "../work-files";
 import {
@@ -1175,6 +1176,7 @@ export type OrchestratorOptions = {
    * publishes is kept for download on the work item page.
    */
   workFiles?: WorkFileStorage | null;
+  mcpConnectionLive?: McpConnectionLive;
   /** The HTTPS dashboard origin (`PAWS_PUBLIC_URL`). Without it Paws cannot ask with a link. */
   publicUrl?: string | null;
   catchUp?: () => Promise<void>;
@@ -15215,7 +15217,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private withWorkFileInputs(item: WorkItemRecord, next: InputLoader | undefined) {
     const storage = this.options.workFiles;
     if (!storage || !pawsOnlyItem(item)) return next;
-    const files = createWorkFileInputLoader({ store: this.store, storage, itemId: item.id });
+    const mcpLive = this.options.mcpConnectionLive;
+    const files = createWorkFileInputLoader({
+      store: this.store,
+      storage,
+      itemId: item.id,
+      ...(mcpLive === undefined ? {} : { mcpLive }),
+    });
     return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {
       const attached = await files(input);
       if (!next) return attached;

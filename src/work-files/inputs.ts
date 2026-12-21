@@ -6,7 +6,7 @@ import { excludeInputs, LINEAR_INPUT_DIRECTORY, type AgentInputFile } from "../a
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import { mib } from "./limits";
-import { agentWorkFiles } from "./agent-files";
+import { agentWorkFiles, type McpConnectionLive } from "./agent-files";
 import { readWorkItemFile, type WorkFileStorage } from "./store";
 
 /**
@@ -27,10 +27,13 @@ export function createWorkFileInputLoader(options: {
   store: Db;
   storage: WorkFileStorage;
   itemId: string;
+  mcpLive?: McpConnectionLive;
 }) {
   return async (request: Request): Promise<{ prompt: string; inputFiles: AgentInputFile[] }> => {
     request.signal.throwIfAborted();
-    const stored = await agentWorkFiles(options.store, options.itemId);
+    const stored = await agentWorkFiles(options.store, options.itemId, {
+      ...(options.mcpLive === undefined ? {} : { mcpLive: options.mcpLive }),
+    });
     if (stored.length === 0) return { prompt: request.prompt, inputFiles: [] };
     const local = await localWorkspace(request.workspace);
     const root = local ?? request.workspace;

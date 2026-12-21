@@ -1,1 +1,1 @@
-export default ["core", "db", "improvements", "mcp", "webhook-body", "workspace"];
+export default ["core", "db", "improvements", "mcp", "webhook-body", "work-files", "workspace"];

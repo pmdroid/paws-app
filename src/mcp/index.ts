@@ -36,3 +36,13 @@ export type {
 } from "./writer";
 export { createLiveWorkWriter, decideMcpStart } from "./live-writer";
 export type { LiveWorkWriterOptions, StartDecision, StartDecisionResult } from "./live-writer";
+export {
+  createLiveAttachmentWriter,
+  decideMcpFileWrite,
+  decodeCanonicalBase64,
+  FILE_NOT_BASE64,
+  FILE_NOT_FOUND,
+  FILE_TOO_LARGE,
+  FILE_WORK_NOT_FOUND,
+} from "./file-writer";
+export type { AttachmentWriter, FileWriteDecision, FileWriteRefusal } from "./file-writer";

@@ -133,7 +133,14 @@ test("the work shows to the MCP reader with no Linear app", async () => {
   const reader = createLiveRuntimeReader({ store, linearClientId: () => null });
   const listed = await reader.listWork(scope("bo"));
   expect(listed.items).toEqual([
-    { id: added.id, title: work.title, state: "planning", project: null, blockers: [] },
+    {
+      workItemId: expect.any(String),
+      id: added.id,
+      title: work.title,
+      state: "planning",
+      project: null,
+      blockers: [],
+    },
   ]);
   expect(await reader.listWork(scope("bo", { repositories: ["acme/other"] }))).toMatchObject({
     items: [],

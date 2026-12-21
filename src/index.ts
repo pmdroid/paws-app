@@ -1,4 +1,5 @@
 import { openHetznerUiProfile } from "./issue-vm";
+import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
@@ -3178,6 +3179,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
         workFiles,
+        mcpConnectionLive: mcpConnectionLive(store),
         evidence: runtime.publicUrl
           ? {
               publicUrl: runtime.publicUrl,

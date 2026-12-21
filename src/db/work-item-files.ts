@@ -4,7 +4,7 @@ import type { Q, Steps } from "./db";
 export const WORK_ITEM_FILE_DIRECTIONS = ["input", "output"] as const;
 export type WorkItemFileDirection = (typeof WORK_ITEM_FILE_DIRECTIONS)[number];
 
-export const WORK_ITEM_FILE_SOURCES = ["person", "agent", "source"] as const;
+export const WORK_ITEM_FILE_SOURCES = ["person", "agent", "source", "mcp"] as const;
 export type WorkItemFileSource = (typeof WORK_ITEM_FILE_SOURCES)[number];
 
 export type WorkItemFileRecord = {
@@ -17,6 +17,7 @@ export type WorkItemFileRecord = {
   sizeBytes: number;
   sha256: string;
   addedBy: string | null;
+  grantId: string | null;
   runId: string | null;
   createdAt: number;
 };
@@ -31,6 +32,7 @@ function recordOf(row: {
   sizeBytes: number;
   sha256: string;
   addedBy: string | null;
+  grantId: string | null;
   runId: string | null;
   createdAt: number;
 }): WorkItemFileRecord {

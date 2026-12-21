@@ -18,6 +18,13 @@ export const MCP_CONNECTIONS_ROUTES: RouteEntry[] = [
   api("POST", "/api/mcp-connections/start-requests/decide", "canonical", "src/mcp-oauth", {
     sample: "/api/mcp-connections/start-requests/decide",
   }),
+  api("GET", "/api/mcp-connections/file-requests", "canonical", "src/mcp-oauth", {
+    sample: "/api/mcp-connections/file-requests",
+    member: 200,
+  }),
+  api("POST", "/api/mcp-connections/file-requests/decide", "canonical", "src/mcp-oauth", {
+    sample: "/api/mcp-connections/file-requests/decide",
+  }),
 ];
 
 const MCP_PUBLIC = "the MCP endpoint and its OAuth sign-in; tools need a bearer token";

@@ -1,4 +1,13 @@
-import { bigint, check, foreignKey, index, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  foreignKey,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { jsonb } from "./types";
 import { workItem } from "./items";
@@ -134,5 +143,41 @@ export const mcpStartRequest = pgTable(
     check("mcp_start_request_resolved", sql`(resolved_at IS NULL) = (resolution IS NULL)`),
     index("mcp_start_request_member").on(table.workspaceId, table.userId),
     index("mcp_start_request_grant").on(table.grantId),
+  ],
+);
+
+export const mcpFileWrite = pgTable(
+  "mcp_file_write",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    grantId: text("grant_id")
+      .notNull()
+      .references(() => mcpGrant.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    action: text().notNull(),
+    status: text().notNull(),
+    fileId: text("file_id"),
+    filename: text(),
+    mediaType: text("media_type"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    contentBase64: text("content_base64"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    resolvedAt: bigint("resolved_at", { mode: "number" }),
+    resolvedBy: text("resolved_by").references(() => workspaceUser.id),
+  },
+  (table) => [
+    uniqueIndex("mcp_file_write_key").on(table.grantId, table.idempotencyKey),
+    index("mcp_file_write_item").on(table.itemId, table.status),
+    check("mcp_file_write_action", sql`action IN ('add','delete')`),
+    check("mcp_file_write_status", sql`status IN ('requested','applied','refused')`),
   ],
 );

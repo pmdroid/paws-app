@@ -16,6 +16,7 @@ import {
   type WorkFileStorage,
 } from "../work-files";
 import type { Attachment, RuntimeReadScope } from "./contract";
+import { createLiveAttachmentWriter, type AttachmentWriter } from "./file-writer";
 
 export type AttachmentFile = WorkItemFileRecord;
 export type AttachmentWork = { publicId: string; owner: string | null };
@@ -26,6 +27,7 @@ export interface AttachmentStore {
   work(itemId: string, workspaceId: string): Promise<AttachmentWork | null>;
   readStart(id: string, maxBytes: number): Promise<Uint8Array | null>;
   denied(scope: RuntimeReadScope, at: number): Promise<void>;
+  writer?: AttachmentWriter;
 }
 
 export interface RuntimeAttachments {
@@ -42,6 +44,7 @@ export function createLiveAttachmentStore(options: {
 }): AttachmentStore {
   const { store, storage } = options;
   return {
+    writer: createLiveAttachmentWriter({ store, storage }),
     files: (itemId) => listWorkItemFiles(store, itemId),
     async file(id) {
       if (!ULID_PATTERN.test(id)) return null;

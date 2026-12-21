@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   auditWorkspaceAccessSteps,
   listMcpGrantsSteps,
+  pendingMcpFileWritesSteps,
   pendingMcpStartRequestsSteps,
   mcpGrantSteps,
   revokeMcpGrantSteps,
@@ -10,15 +11,19 @@ import {
   type McpGrantRow,
 } from "../db";
 import { memberRepositoriesSteps } from "../improvements";
-import { decideMcpStart, WORK_WRITE_SCOPE } from "../mcp";
+import { decideMcpFileWrite, decideMcpStart, WORK_WRITE_SCOPE } from "../mcp";
+import type { WorkFileStorage } from "../work-files";
 import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
 import type { WorkspacePrincipal } from "../workspace";
+import { authorizeMcpGrant } from "./grant-check";
 
 export const MCP_CONNECTIONS_API_PATH = "/api/mcp-connections";
 const REVOKE_PATH = "/api/mcp-connections/revoke";
 const START_REPOSITORIES_PATH = "/api/mcp-connections/start-repositories";
 const START_REQUESTS_PATH = "/api/mcp-connections/start-requests";
 const DECIDE_START_PATH = "/api/mcp-connections/start-requests/decide";
+const FILE_REQUESTS_PATH = "/api/mcp-connections/file-requests";
+const DECIDE_FILE_PATH = "/api/mcp-connections/file-requests/decide";
 const REVOKE_BODY_LIMIT = 4096;
 const START_BODY_LIMIT = 64 * 1024;
 
@@ -28,6 +33,9 @@ const StartRepositoriesBody = z
     id: z.string().min(1).max(64),
     startRepositories: z.array(z.string().min(1).max(200)).max(500),
   })
+  .strict();
+const DecideFileBody = z
+  .object({ id: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
   .strict();
 const DecideStartBody = z
   .object({ itemId: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
@@ -94,7 +102,12 @@ const error = (message: string, status: number) => jsonResponse({ error: message
  */
 export async function handleMcpConnectionsRequest(
   request: Request,
-  options: { store: Db; principal: WorkspacePrincipal; now: () => number },
+  options: {
+    store: Db;
+    principal: WorkspacePrincipal;
+    now: () => number;
+    workFiles?: WorkFileStorage;
+  },
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== MCP_CONNECTIONS_API_PATH && !pathname.startsWith(`${MCP_CONNECTIONS_API_PATH}/`))
@@ -130,6 +143,26 @@ export async function handleMcpConnectionsRequest(
     });
   }
   if (pathname === DECIDE_START_PATH) return decideStart(request, options);
+  if (pathname === FILE_REQUESTS_PATH) {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    const pending = await options.store.run((q) =>
+      pendingMcpFileWritesSteps(q, workspaceId, userId),
+    );
+    return jsonResponse({
+      fileRequests: pending.map((row) => ({
+        id: row.id,
+        itemId: row.itemId,
+        connectionId: row.grantId,
+        action: row.action,
+        fileId: row.fileId,
+        untrustedName: row.filename,
+        mediaType: row.mediaType,
+        sizeBytes: row.sizeBytes,
+        requestedAt: iso(row.createdAt),
+      })),
+    });
+  }
+  if (pathname === DECIDE_FILE_PATH) return decideFile(request, options);
   if (pathname !== REVOKE_PATH) return error("Not found.", 404);
   if (request.method !== "POST") return methodNotAllowed("POST");
   const body = await readBody(request, REVOKE_BODY_LIMIT, "Choose a connection to revoke.");
@@ -265,6 +298,35 @@ async function decideStart(
     state: result.item.state,
     resolution: result.request.resolution,
   });
+}
+
+async function decideFile(
+  request: Request,
+  options: {
+    store: Db;
+    principal: WorkspacePrincipal;
+    now: () => number;
+    workFiles?: WorkFileStorage;
+  },
+): Promise<Response> {
+  if (request.method !== "POST") return methodNotAllowed("POST");
+  const invalid = "Choose a file request and approve or refuse it.";
+  const body = await readBody(request, REVOKE_BODY_LIMIT, invalid);
+  if (body instanceof Response) return body;
+  const parsed = DecideFileBody.safeParse(body.value);
+  if (!parsed.success) return error(invalid, 400);
+  if (options.workFiles === undefined) return error("Paws has no place to keep files.", 503);
+  const now = options.now();
+  const result = await decideMcpFileWrite(options.store, options.workFiles, {
+    workspaceId: options.principal.workspaceId,
+    deciderId: options.principal.userId,
+    requestId: parsed.data.id,
+    decision: parsed.data.decision,
+    authorize: (grantId) => authorizeMcpGrant(options.store, grantId, now),
+    now,
+  });
+  if (!result.ok) return error(result.message, result.status);
+  return jsonResponse({ id: result.request.id, status: result.request.status });
 }
 
 function methodNotAllowed(allow: string): Response {

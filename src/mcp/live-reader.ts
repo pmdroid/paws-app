@@ -106,6 +106,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
           : scope.repositories.includes(start.repository.toLowerCase()),
       )
       .map(({ item }) => ({
+        workItemId: item.id,
         id: item.key,
         title: item.title,
         state: nativeState(item.state),

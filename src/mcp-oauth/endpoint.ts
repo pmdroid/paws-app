@@ -12,26 +12,23 @@ import {
   rotateMcpRefreshSteps,
   touchMcpGrantSteps,
   upsertMcpClientSteps,
-  workspaceMemberSteps,
-  workspaceMemberUsable,
   type Db,
   type McpGrantRow,
 } from "../db";
 import { memberRepositoriesSteps } from "../improvements";
 import {
-  authorizeRuntimeRead,
   createRuntimeMcpHandler,
+  MCP_ATTACHMENT_LIMITS,
   MCP_PATH,
   MCP_SCOPES,
   RUNTIME_READ_SCOPE,
   runtimeAuthInfo,
   type AttachmentStore,
   WORK_WRITE_SCOPE,
-  type McpGrant,
   type RuntimeReader,
   type WorkWriter,
 } from "../mcp";
-import { JsonBodyError, readBoundedJson } from "../webhook-body";
+import { createBodyReader, JsonBodyError, readBoundedJson } from "../webhook-body";
 import { createRateLimiter, requestWorkspaceSession, type RateLimiter } from "../workspace";
 import {
   acceptableRedirect,
@@ -41,6 +38,7 @@ import {
   type FetchClientMetadata,
   type McpClientInfo,
 } from "./clients";
+import { authorizeMcpGrant } from "./grant-check";
 import { consentPage, messagePage, signInPage } from "./pages";
 import {
   newPawsToken,
@@ -98,7 +96,20 @@ export interface McpEndpoint {
   close(): Promise<void>;
 }
 
-type Limits = Record<"authorize" | "token" | "register" | "unauthenticated" | "grant", RateLimiter>;
+type Limits = Record<
+  "authorize" | "token" | "register" | "unauthenticated" | "grant" | "write",
+  RateLimiter
+>;
+
+const readMcpBody = createBodyReader({
+  slots: 8,
+  maxBufferedBytes: 8 * MCP_ATTACHMENT_LIMITS.maxBodyBytes,
+});
+
+function declaredOver(request: Request, limit: number): boolean {
+  const length = request.headers.get("content-length");
+  return length !== null && (!/^\d+$/.test(length) || Number(length) > limit);
+}
 
 const noStore = { "cache-control": "no-store" };
 
@@ -135,21 +146,6 @@ async function readForm(request: Request): Promise<URLSearchParams | null> {
   return new URLSearchParams(text);
 }
 
-function grantFacts(row: McpGrantRow): McpGrant {
-  return {
-    id: row.id,
-    workspaceId: row.workspaceId,
-    userId: row.userId,
-    clientId: row.clientId,
-    scopes: row.scopes,
-    repositories: row.repositories,
-    sessions: null,
-    startRepositories: row.startRepositories,
-    expiresAt: new Date(row.expiresAt).toISOString(),
-    revokedAt: row.revokedAt === null ? null : new Date(row.revokedAt).toISOString(),
-  };
-}
-
 /**
  * The MCP endpoint and the OAuth 2.1 authorization server that issues its tokens. A member
  * signs in to Paws as usual, consents to one client, and the client gets a short access token
@@ -161,7 +157,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const now = options.now ?? Date.now;
   const fetchMetadata = options.fetchClientMetadata ?? fetchClientMetadataDocument;
   const callTimeoutMs = options.callTimeoutMs ?? 15_000;
-  const handler = createRuntimeMcpHandler({
+  const handlerOptions = {
     reader: options.reader,
     ...(options.writer === undefined ? {} : { writer: options.writer }),
     now: () => new Date(now()),
@@ -170,6 +166,12 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       : {
           attachments: { store: options.files, origin: options.origin, secretsIn: pawsTokensIn },
         }),
+    takeWrite: (grantId: string) => limits.write.take(grantId),
+  };
+  const handler = createRuntimeMcpHandler(handlerOptions);
+  const writeHandler = createRuntimeMcpHandler({
+    ...handlerOptions,
+    maxRequestBodyBytes: MCP_ATTACHMENT_LIMITS.maxBodyBytes,
   });
   const limits: Limits = {
     authorize: createRateLimiter({ name: "mcp-authorize", limit: 60, windowMs: MINUTE_MS }, now),
@@ -180,6 +182,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       now,
     ),
     grant: createRateLimiter({ name: "mcp-grant", limit: 120, windowMs: MINUTE_MS }, now),
+    write: createRateLimiter({ name: "mcp-write", limit: 30, windowMs: MINUTE_MS }, now),
   };
 
   function resourceOf(origin: string): string {
@@ -650,8 +653,9 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const sentOrigin = request.headers.get("origin");
     if (sentOrigin !== null && sentOrigin !== origin)
       return json({ error: "forbidden", error_description: "Origin not allowed." }, 403);
-    if (Number(request.headers.get("content-length") ?? "0") > MCP_BODY_LIMIT)
-      return json({ error: "too_large", error_description: "The request is too large." }, 413);
+    const tooLarge = () =>
+      json({ error: "too_large", error_description: "The request is too large." }, 413);
+    if (declaredOver(request, MCP_ATTACHMENT_LIMITS.maxBodyBytes)) return tooLarge();
     const header = request.headers.get("authorization") ?? "";
     const match = /^Bearer ([A-Za-z0-9_-]{43}|paws(?:at|rt)_[A-Za-z0-9_-]{49})$/.exec(header);
     const unauthenticated = (description: string, error?: string) => {
@@ -674,28 +678,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       found.expiresAt <= at
     )
       return unauthenticated("The token is unknown, expired or revoked.", "invalid_token");
-    const facts = await store.run(function* (q) {
-      const grant = yield* mcpGrantSteps(q, found.grantId);
-      if (grant === null) return null;
-      const member = yield* workspaceMemberSteps(q, grant.workspaceId, grant.userId);
-      const usable = workspaceMemberUsable(member);
-      const repositories = usable
-        ? yield* memberRepositoriesSteps(q, grant.workspaceId, grant.userId)
-        : [];
-      return {
-        grant,
-        member: member === null ? null : { workspaceId: grant.workspaceId, userId: grant.userId },
-        usable,
-        repositories,
-      };
-    });
-    const decision = authorizeRuntimeRead(
-      facts === null ? null : grantFacts(facts.grant),
-      facts?.member == null
-        ? null
-        : { ...facts.member, usable: facts.usable, repositories: facts.repositories },
-      { now: new Date(at) },
-    );
+    const decision = await authorizeMcpGrant(store, found.grantId, at);
     if (!decision.ok) {
       if (decision.reason === "insufficient_scope")
         return challenge(
@@ -709,8 +692,24 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const grantLimit = limits.grant.take(decision.scope.grantId);
     if (!grantLimit.allowed) return tooMany(grantLimit.retryAfterSeconds);
     await store.run((q) => touchMcpGrantSteps(q, decision.scope.grantId, at));
+    const write = decision.scope.write === true;
+    const bodyLimit = write ? MCP_ATTACHMENT_LIMITS.maxBodyBytes : MCP_BODY_LIMIT;
+    if (declaredOver(request, bodyLimit)) return tooLarge();
+    let bounded = request;
+    if (request.body !== null) {
+      const body = await readMcpBody(request, bodyLimit, callTimeoutMs);
+      if (body instanceof Response)
+        return body.status === 413
+          ? tooLarge()
+          : json({ error: "unreadable", error_description: "The request could not be read." }, 400);
+      bounded = new Request(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: new Uint8Array(body),
+      });
+    }
     const timeout = AbortSignal.timeout(callTimeoutMs);
-    const call = handler.fetch(request, {
+    const call = (write ? writeHandler : handler).fetch(bounded, {
       authInfo: runtimeAuthInfo(decision.scope, new Date(found.expiresAt)),
     });
     const expired = new Promise<Response>((resolve) => {
@@ -742,6 +741,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     },
     close: async () => {
       await handler.close();
+      await writeHandler.close();
     },
   };
 }

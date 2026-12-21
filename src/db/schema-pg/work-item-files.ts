@@ -23,6 +23,7 @@ export const workItemFile = pgTable(
     sha256: text().notNull(),
     /** The Paws account that added it, for a person. */
     addedBy: text("added_by"),
+    grantId: text("grant_id"),
     /** The run that produced it, for an output. */
     runId: text("run_id"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -36,6 +37,7 @@ export const workItemFile = pgTable(
     ),
     index("work_item_file_item").on(table.itemId, table.createdAt),
     check("work_item_file_direction", sql`direction IN ('input', 'output')`),
-    check("work_item_file_source", sql`source IN ('person', 'agent', 'source')`),
+    check("work_item_file_source", sql`source IN ('person', 'agent', 'source', 'mcp')`),
+    check("work_item_file_mcp_grant", sql`(source = 'mcp') = (grant_id IS NOT NULL)`),
   ],
 );
