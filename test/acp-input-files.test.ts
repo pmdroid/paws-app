@@ -41,3 +41,27 @@ test("input files reject paths outside the workspace and unbounded prompt bodies
     ]),
   ).toThrow("content limits");
 });
+
+test("work item files are named in the prompt and read from disk, other inputs stay embedded", () => {
+  const capabilities = { image: true, embeddedContext: true };
+  const prompt = (path: string, mimeType: string) =>
+    buildAgentPrompt(
+      "Read",
+      "/workspace",
+      [{ path: `/workspace/${path}`, mimeType, bytes }],
+      capabilities,
+    );
+  expect(prompt(".paws-linear-inputs/files/screen.png", "image/png")).toEqual([
+    { type: "text", text: "Read" },
+    { type: "text", text: "Input file: ./.paws-linear-inputs/files/screen.png (image/png)" },
+  ]);
+  expect(prompt(".paws-linear-inputs/files/brief.pdf", "application/pdf")).toHaveLength(2);
+  expect(prompt(".paws-visual-review/turn/mark.png", "image/png")[2]).toMatchObject({
+    type: "image",
+    mimeType: "image/png",
+  });
+  expect(prompt(".paws-linear-inputs/0123abcd/brief.pdf", "application/pdf")[2]).toMatchObject({
+    type: "resource",
+    resource: { mimeType: "application/pdf", blob: "AQID" },
+  });
+});
