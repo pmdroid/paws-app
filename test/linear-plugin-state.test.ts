@@ -20,7 +20,7 @@ import { tempHome } from "./helpers";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 import journal from "../src/db/drizzle-pg/meta/_journal.json";
 
-const COPY_TAG = "0175_linear_state_in_plugin_storage";
+const COPY_TAG = "0172_linear_state_in_plugin_storage";
 
 const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
