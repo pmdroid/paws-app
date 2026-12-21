@@ -6,7 +6,7 @@ import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
 
 /** One open wait on work the person started, as their Needs your input list shows it. */
 export type NeedsInputEntry = {
-  questionId: string;
+  questionId: string | null;
   itemId: string;
   /** The item's readable key: its issue's key, or its id for work with no issue. */
   itemKey: string;
@@ -17,6 +17,7 @@ export type NeedsInputEntry = {
 };
 
 const ENDED = ["cancelled", "merged", "failed", "completed"];
+export const START_WAIT_KIND = "start";
 const LIMIT = 200;
 
 /**
@@ -69,5 +70,41 @@ export function* needsInputSteps(
       .orderBy(asc(question.createdAt), asc(question.id))
       .limit(LIMIT),
   );
-  return rows;
+  const { mcpStartRequest, workStart } = q.t;
+  const starts = yield* q.all(
+    q.orm
+      .select({
+        itemId: workItem.id,
+        itemKey: itemKeySql(workItem),
+        title: workItem.title,
+        askedAt: mcpStartRequest.requestedAt,
+      })
+      .from(mcpStartRequest)
+      .innerJoin(workItem, eq(workItem.id, mcpStartRequest.itemId))
+      .innerJoin(workStart, eq(workStart.itemId, mcpStartRequest.itemId))
+      .where(
+        and(
+          eq(mcpStartRequest.workspaceId, input.workspaceId),
+          eq(mcpStartRequest.userId, input.userId),
+          isNull(mcpStartRequest.resolution),
+          eq(workStart.version, mcpStartRequest.version),
+          eq(workItem.state, "proposed"),
+          eq(workItem.cancelRequested, 0),
+          visible,
+        ),
+      )
+      .orderBy(asc(mcpStartRequest.requestedAt), asc(mcpStartRequest.itemId))
+      .limit(LIMIT),
+  );
+  return [
+    ...rows,
+    ...starts.map((start) => ({
+      ...start,
+      questionId: null,
+      kind: START_WAIT_KIND,
+      reason: null,
+    })),
+  ]
+    .sort((a, b) => a.askedAt - b.askedAt)
+    .slice(0, LIMIT);
 }

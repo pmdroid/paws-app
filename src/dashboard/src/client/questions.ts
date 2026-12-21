@@ -63,6 +63,7 @@ const WAIT_LABELS: Record<NeedsInputEntry["wait"], string> = {
   question: "Answer question",
   rounds: "Decide on review rounds",
   closeout: "Help Closeout",
+  start: "Approve start",
 };
 
 /** The reader's own waits, first on the page, so the work they started is answered first. */
@@ -70,8 +71,9 @@ export function needsInputSection(list: NeedsInputResponse | null, now: string):
   if (list === null || list.items.length === 0) return "";
   const rows = list.items
     .map((entry) => {
-      const href = routeHref({ view: "questions", id: entry.questionId });
       const item = routeHref({ view: "issues", id: entry.itemId });
+      const href =
+        entry.questionId === null ? item : routeHref({ view: "questions", id: entry.questionId });
       return `<li class="needs-input-row"><a class="lin-id" href="${item}">${esc(entry.itemKey)}</a><span class="needs-input-title">${esc(entry.title)}</span><a href="${href}">${WAIT_LABELS[entry.wait]}</a><span class="mono dim">${esc(ago(new Date(entry.askedAt).toISOString(), now))}</span></li>`;
     })
     .join("");

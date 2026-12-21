@@ -4,6 +4,7 @@ import {
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   mcpStartRequestSteps,
+  needsInputSteps,
   pendingMcpStartRequestsSteps,
   revokeMcpGrantSteps,
   type Db,
@@ -236,4 +237,80 @@ test("revoking the connection ends its pending start", async () => {
   expect((await store.run((q) => mcpStartRequestSteps(q, request!.itemId)))?.resolution).toBe(
     "revoked",
   );
+});
+
+const needsInput = (store: Db, userId: string) =>
+  store.run((q) => needsInputSteps(q, { workspaceId: "workspace", userId, sessionIds: [] }));
+
+async function outboundCount(store: Db) {
+  const rows = await store.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+  return rows.length;
+}
+
+test("a start that waits shows once in the asker's Needs your input list until it is decided", async () => {
+  const store = await openStore();
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
+  const added = await writer.addWork(scope("bo"), work);
+  if ("refused" in added) throw new Error("refused");
+  expect(await needsInput(store, "bo")).toEqual([]);
+  const outboxBefore = await outboundCount(store);
+  await writer.startWork(scope("bo"), { id: added.id, idempotencyKey: "s1" });
+  await writer.startWork(scope("bo"), { id: added.id, idempotencyKey: "s1" });
+  const listed = await needsInput(store, "bo");
+  expect(listed).toEqual([
+    {
+      questionId: null,
+      itemId: expect.any(String),
+      itemKey: added.id,
+      title: work.title,
+      kind: "start",
+      reason: null,
+      askedAt: 100,
+    },
+  ]);
+  expect(await needsInput(store, "ada")).toEqual([]);
+  expect(await outboundCount(store)).toBe(outboxBefore);
+  await decideMcpStart(store, {
+    workspaceId: "workspace",
+    deciderId: "ada",
+    itemId: listed[0]!.itemId,
+    decision: "approve",
+  });
+  expect(await needsInput(store, "bo")).toEqual([]);
+});
+
+test("refusing, revoking or approving in advance leaves no start in the list", async () => {
+  const store = await openStore();
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN });
+  const refused = await writer.addWork(scope("bo"), work);
+  const revoked = await writer.addWork(scope("bo"), { ...work, idempotencyKey: "client-key-2" });
+  if ("refused" in refused || "refused" in revoked) throw new Error("refused");
+  await writer.startWork(scope("bo"), { id: refused.id, idempotencyKey: "s1" });
+  const [first] = await needsInput(store, "bo");
+  await decideMcpStart(store, {
+    workspaceId: "workspace",
+    deciderId: "bo",
+    itemId: first!.itemId,
+    decision: "refuse",
+  });
+  expect(await needsInput(store, "bo")).toEqual([]);
+
+  await writer.startWork(scope("bo"), { id: revoked.id, idempotencyKey: "s2" });
+  expect(await needsInput(store, "bo")).toHaveLength(1);
+  await store.transaction((q) =>
+    revokeMcpGrantSteps(q, {
+      workspaceId: "workspace",
+      userId: "bo",
+      grantId: "grant-bo",
+      now: 200,
+      reason: "member",
+    }),
+  );
+  expect(await needsInput(store, "bo")).toEqual([]);
+
+  const advance = scope("ada", { startRepositories: ["acme/widgets"] });
+  const early = await writer.addWork(advance, work);
+  if ("refused" in early) throw new Error("refused");
+  await writer.startWork(advance, { id: early.id, idempotencyKey: "s3" });
+  expect(await needsInput(store, "ada")).toEqual([]);
 });

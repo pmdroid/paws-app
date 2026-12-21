@@ -1,4 +1,4 @@
-import { needsInputSteps, type Db } from "../db";
+import { START_WAIT_KIND, needsInputSteps, type Db } from "../db";
 
 /**
  * `GET /api/needs-input`: the waits on work the signed-in person started, with their count.
@@ -8,12 +8,15 @@ import { needsInputSteps, type Db } from "../db";
 export const NEEDS_INPUT_PATH = "/api/needs-input";
 
 export type NeedsInputItem = {
-  questionId: string;
+  questionId: string | null;
   itemId: string;
   itemKey: string;
   title: string;
-  /** `question` for a question to answer, `rounds` for spent review rounds to decide. */
-  wait: "question" | "rounds" | "closeout";
+  /**
+   * `question` for a question to answer, `rounds` for spent review rounds to decide, `start` for
+   * work asked to start through MCP that waits for approval on its page.
+   */
+  wait: "question" | "rounds" | "closeout" | "start";
   askedAt: number;
 };
 
@@ -27,7 +30,13 @@ export type NeedsInputOptions = {
 };
 
 const waitOf = (kind: string): NeedsInputItem["wait"] =>
-  kind === "link" ? "rounds" : kind === "closeout-help" ? "closeout" : "question";
+  kind === "link"
+    ? "rounds"
+    : kind === "closeout-help"
+      ? "closeout"
+      : kind === START_WAIT_KIND
+        ? "start"
+        : "question";
 
 export async function handleNeedsInput(
   request: Request,
