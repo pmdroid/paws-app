@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { and, desc, eq, gt, isNull, max } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
+import { migrationTags, PG_MIGRATIONS_FOLDER } from "./migrate";
 import { ulid } from "../core";
 
 export const INSTANCE_HEARTBEAT_MS = 10_000;
@@ -26,6 +27,7 @@ export type Instance = {
   heartbeatAt: number;
   version: string | null;
   pid: number | null;
+  migrationCount: number | null;
 };
 
 function columns(q: Q) {
@@ -38,6 +40,7 @@ function columns(q: Q) {
     heartbeatAt: instance.heartbeatAt,
     version: instance.version,
     pid: instance.pid,
+    migrationCount: instance.migrationCount,
   };
 }
 
@@ -53,6 +56,7 @@ export function* registerInstanceSteps(
     heartbeatAt: input.now,
     version: input.version,
     pid: input.pid ?? null,
+    migrationCount: migrationTags(PG_MIGRATIONS_FOLDER).length,
   };
   yield* q.exec(q.orm.insert(q.t.instance).values(row));
   return row;
@@ -165,4 +169,15 @@ function processRuns(pid: number): boolean {
 export function* jobInstanceElsewhereSteps(q: Q, selfId: string | undefined, now: number) {
   const live = yield* liveInstancesSteps(q, now);
   return live.some((entry) => entry.id !== selfId && roleRunsJobs(entry.role));
+}
+
+export function* newerMigrationsElsewhereSteps(q: Q, selfId: string, now: number) {
+  const live = yield* liveInstancesSteps(q, now);
+  const own = live.find((entry) => entry.id === selfId)?.migrationCount ?? null;
+  if (own === null) return null;
+  const counts = live
+    .filter((entry) => roleRunsJobs(entry.role))
+    .map((entry) => entry.migrationCount ?? own);
+  const newer = Math.max(own, ...counts);
+  return newer > own ? { own, newer } : null;
 }

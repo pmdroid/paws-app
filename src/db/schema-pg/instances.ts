@@ -1,4 +1,4 @@
-import { bigint, check, index, pgTable, text } from "drizzle-orm/pg-core";
+import { bigint, check, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const instance = pgTable(
@@ -12,6 +12,7 @@ export const instance = pgTable(
     version: text(),
     pid: bigint({ mode: "number" }),
     stoppedAt: bigint("stopped_at", { mode: "number" }),
+    migrationCount: integer("migration_count"),
   },
   (table) => [
     index("instance_heartbeat").on(table.heartbeatAt),
