@@ -971,9 +971,7 @@ async function updateOnGitHub(
   });
   signal.throwIfAborted();
   if (!("refused" in updated)) return updated;
-  journal(
-    `item ${item.linearIdentifier} rebases without GitHub's update-branch: ${updated.refused}`,
-  );
+  journal(`item ${item.key} rebases without GitHub's update-branch: ${updated.refused}`);
   const moved = updated.moved;
   if (moved)
     await store.run((q) =>
@@ -1035,7 +1033,7 @@ async function rebaseOnRunner(
     if (!("refused" in adopted)) return adopted;
     reason = `refused ${asked.head.slice(0, 7)}: ${adopted.refused}`;
   }
-  journal(`item ${item.linearIdentifier} rebases on the control plane: runner rebase ${reason}`);
+  journal(`item ${item.key} rebases on the control plane: runner rebase ${reason}`);
   return rebaseOntoMain(asked.outcome === "rebased" ? { ...lane, expectedHead: asked.head } : lane);
 }
 
@@ -1067,7 +1065,7 @@ async function mergedOutsideLane(
   await store.run((q) => leaveMergeQueueSteps(q, item.id));
   await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
   journal(
-    `item ${item.linearIdentifier} merged outside the merge lane: #${merge.pullNumber} at ${merge.mergeSha ?? "unknown commit"}`,
+    `item ${item.key} merged outside the merge lane: #${merge.pullNumber} at ${merge.mergeSha ?? "unknown commit"}`,
   );
   if (await caps.stopped()) {
     await completeMerged(store, item, caps);
@@ -1118,7 +1116,7 @@ async function reverifyAfterRestart(
     });
   });
   if (job.inserted) emitJobReady(store);
-  journal(`item ${item.linearIdentifier} re-verifies: its merge call may have been in flight`);
+  journal(`item ${item.key} re-verifies: its merge call may have been in flight`);
 }
 
 /**
@@ -1135,7 +1133,7 @@ async function dependencyWait(
   const blockers = read ? read.blockers : await store.run((q) => caps.dependencyHold(q, item.id));
   if (blockers === null) return null;
   const what = blockers.length ? blockers.join(", ") : "a blocking issue";
-  const message = `${item.linearIdentifier}: waiting for ${what}`;
+  const message = `${item.key}: waiting for ${what}`;
   await store.run((q) =>
     caps.voice.status(q, item, message, `${item.id}:merge-dependencies:${what}`),
   );

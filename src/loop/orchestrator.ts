@@ -3197,7 +3197,7 @@ export class Orchestrator {
     const body =
       unchangingErrorQuestion(error, item.key) ??
       (count >= MERGE_FAILURE_ASK_AFTER
-        ? `${item.linearIdentifier} can't merge: the merge attempt failed ${count} times in a row with the same error: ${message} Waiting won't change this. Fix it and choose ${RETRY_MERGE}, or reply with guidance to send the task back to its agent.`
+        ? `${item.key} can't merge: the merge attempt failed ${count} times in a row with the same error: ${message} Waiting won't change this. Fix it and choose ${RETRY_MERGE}, or reply with guidance to send the task back to its agent.`
         : null);
     if (
       body === null ||
@@ -3302,7 +3302,7 @@ export class Orchestrator {
     )
       return false;
     this.options.journal?.(
-      `item ${item.linearIdentifier} ${found}: the pull request conflicts with main and the rebase budget is spent. Asked for guidance.`,
+      `item ${item.key} ${found}: the pull request conflicts with main and the rebase budget is spent. Asked for guidance.`,
     );
     await this.flush();
     return true;
@@ -4004,7 +4004,7 @@ export class Orchestrator {
     // A runner may have become usable while placement decided to hold. Check once now, so the
     // hold does not wait for a later write.
     if (hold.ownerUserId !== null) yield* enqueueRunnerSetupCheckSteps(q, hold.ownerUserId, now);
-    this.options.journal?.(`item ${current.linearIdentifier} held: runner setup (${need.reason})`);
+    this.options.journal?.(`item ${current.key} held: runner setup (${need.reason})`);
     if (hold.notifiedAt !== null) return;
     const sessionId = this.activitySession(current);
     if (sessionId !== null)
@@ -4068,9 +4068,7 @@ export class Orchestrator {
       if ((yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel) return false;
     }
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
-    this.options.journal?.(
-      `item ${current.linearIdentifier} resumed: runner setup (${runnerName ?? agent})`,
-    );
+    this.options.journal?.(`item ${current.key} resumed: runner setup (${runnerName ?? agent})`);
     const sessionId = this.activitySession(current);
     if (sessionId !== null && runnerName !== undefined)
       yield* enqueueOutboxOnceSteps(q, {
@@ -4082,7 +4080,7 @@ export class Orchestrator {
           sessionId,
           itemId: current.id,
           kind: "thought",
-          body: `Starting ${current.linearIdentifier ?? "this issue"} on ${runnerName}.`,
+          body: `Starting ${current.key} on ${runnerName}.`,
         },
         now,
       });
@@ -4100,7 +4098,7 @@ export class Orchestrator {
       this.askRunnerRepositorySteps(q, item.id, refused, runnersUrl, now),
     );
     if (!asked) return false;
-    this.options.journal?.(`item ${item.linearIdentifier} asked: ${refused.message}`);
+    this.options.journal?.(`item ${item.key} asked: ${refused.message}`);
     void this.flush().catch((caught) => {
       journalCaught(
         caught,
@@ -4209,7 +4207,7 @@ export class Orchestrator {
       return body;
     });
     if (!asked) return false;
-    this.options.journal?.(`item ${item.linearIdentifier} asked: ${asked}`);
+    this.options.journal?.(`item ${item.key} asked: ${asked}`);
     await this.flush();
     return true;
   }
@@ -5543,7 +5541,7 @@ export class Orchestrator {
       const working = await this.post(
         item,
         "action",
-        `Working on ${item.linearIdentifier}.`,
+        `Working on ${item.key}.`,
         `${run.id}:working`,
         { ephemeral: true },
       );
@@ -5564,11 +5562,11 @@ export class Orchestrator {
                 : "Closeout findings";
         const counter = returned.reason === "conflict" ? "" : ` (${round} of ${limit})`;
         await sessionProgress?.restart(returned.reason, round, returned.version, limit);
-        await sessionProgress?.restartWait(`${item.linearIdentifier}: fixing ${label}${counter}`);
+        await sessionProgress?.restartWait(`${item.key}: fixing ${label}${counter}`);
         live.progress =
           returned.reason === "conflict"
-            ? `Resolving merge conflicts for ${item.linearIdentifier}.`
-            : `Fixing ${label} for ${item.linearIdentifier}, fix attempt ${round} of ${limit}.`;
+            ? `Resolving merge conflicts for ${item.key}.`
+            : `Fixing ${label} for ${item.key}, fix attempt ${round} of ${limit}.`;
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
       if (working !== undefined) await startPost(this.sessionActivityState(), working);
@@ -5661,7 +5659,7 @@ export class Orchestrator {
         prompt,
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
         this.mirrorsOff() ? main : null,
-        (line) => (this.options.journal ?? journal)(`item ${item.linearIdentifier}: ${line}`),
+        (line) => (this.options.journal ?? journal)(`item ${item.key}: ${line}`),
       );
       const launched = this.launchAgent({
         role: "implementer",
@@ -6111,7 +6109,7 @@ export class Orchestrator {
     if (!check?.signedIn) return false;
     this.authRetries.set(item.id, [...recent, at]);
     this.options.journal?.(
-      `item ${item.linearIdentifier} retrying auth error: runner ${check.runner} agent ${agent} signed in`,
+      `item ${item.key} retrying auth error: runner ${check.runner} agent ${agent} signed in`,
     );
     return true;
   }
@@ -7018,7 +7016,7 @@ export class Orchestrator {
       if (!checks) {
         if (decide && !loggedRunnerFallback) {
           (this.options.journal ?? journal)(
-            `${item.linearIdentifier}: no recorded Closeout results at ${commit}, running checks again`,
+            `${item.key}: no recorded Closeout results at ${commit}, running checks again`,
           );
           loggedRunnerFallback = true;
         }
@@ -7361,9 +7359,7 @@ export class Orchestrator {
       await assertCurrent();
       const lane = this.testLane(item, input, skipped, deps.signal);
       await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, lane.need);
-      input.report(
-        `Running the Closeout checks for ${item.linearIdentifier} on its runner at ${short}.`,
-      );
+      input.report(`Running the Closeout checks for ${item.key} on its runner at ${short}.`);
       const draft = await this.savedDraft(item.id);
       const checksRunId = `checks-command-${itemPathId(item)}-${short}-1${probe}`;
       try {
@@ -7598,7 +7594,7 @@ export class Orchestrator {
             holder: async (holder) => {
               const run = await this.store.run((q) => getRunSteps(q, holder));
               const owner = run && (await this.store.run((q) => getWorkItemSteps(q, run.itemId)));
-              return owner?.linearIdentifier ?? holder;
+              return owner?.key ?? holder;
             },
             waiting: async (reason) => {
               const now = this.now();
@@ -7714,7 +7710,7 @@ export class Orchestrator {
     });
     if (outcome === "move")
       throw new Error(
-        `The team asked to move ${item.linearIdentifier} off runner ${runnerName}, so Closeout stopped waiting. No check failed. Paws cannot move a task to another runner yet; reply once a runner is available to run Closeout again.`,
+        `The team asked to move ${item.key} off runner ${runnerName}, so Closeout stopped waiting. No check failed. Paws cannot move a task to another runner yet; reply once a runner is available to run Closeout again.`,
       );
   }
 
@@ -7727,7 +7723,7 @@ export class Orchestrator {
     const sessionId = this.activitySession(item);
     if (sessionId === null) return { answer: () => null, cancel() {} };
     const minutes = Math.round((this.options.runnerWait?.askAfterMs ?? 30 * 60_000) / 60_000);
-    const body = `Runner ${runnerName} has been unavailable for ${minutes} minutes, so Closeout for ${item.linearIdentifier} has not started. Move the task to another runner, or keep waiting?`;
+    const body = `Runner ${runnerName} has been unavailable for ${minutes} minutes, so Closeout for ${item.key} has not started. Move the task to another runner, or keep waiting?`;
     await this.assertJobCurrent(item.id);
     const now = this.now();
     const { question } = await this.store.transaction(function* (q) {
@@ -7766,7 +7762,7 @@ export class Orchestrator {
       await this.fail(item, "run_error", error.message, error);
       return;
     }
-    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.linearIdentifier}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
+    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
@@ -7910,7 +7906,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return "asked";
     }
-    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
+    const body = `${item.key} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
     return (await this.askUnchangingError(item, body))
       ? "asked"
       : (codes[0] as PlacementRefusalCode);
@@ -7999,7 +7995,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const runId = item?.currentRunId;
     if (!item || !sessionId || !runId) return false;
     const choices = conflict.alternatives.length ? conflict.alternatives : ["Retry"];
-    const body = `${item.linearIdentifier} was implemented with ${conflict.implementation}, and its reviewer is set to the same model. The reviewer must be a different model, so no runner can review it. ${conflict.alternatives.length ? "Pick another reviewer model for this item, or stop." : "No runner offers another model: change the reviewer in Settings and choose Retry, or stop."}`;
+    const body = `${item.key} was implemented with ${conflict.implementation}, and its reviewer is set to the same model. The reviewer must be a different model, so no runner can review it. ${conflict.alternatives.length ? "Pick another reviewer model for this item, or stop." : "No runner offers another model: change the reviewer in Settings and choose Retry, or stop."}`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -8241,9 +8237,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...(this.options.ciRecheckWait ?? {}),
         onWait: (message) => {
           this.statusLines.note(item.id, { phase: "recheck", head, message });
-          this.options.journal?.(
-            `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
-          );
+          this.options.journal?.(`item ${item.key} re-check at ${short} waits for CI: ${message}`);
         },
       }),
     ).finally(() => this.statusLines.end(item.id, "recheck"));
@@ -8273,7 +8267,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (sent?.armed) emitJobReady(this.store);
     if (sent)
       this.options.journal?.(
-        `item ${item.linearIdentifier} ${found}: the pull request conflicts with main. Sent back to the agent to rebase.`,
+        `item ${item.key} ${found}: the pull request conflicts with main. Sent back to the agent to rebase.`,
       );
     return sent !== null;
   }
@@ -8374,7 +8368,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (restarted === null) return null;
     this.options.journal?.(
-      `item ${current.linearIdentifier} re-check at ${head.slice(0, 7)}: ${ciFixRoundLine(checks, rounds + 1, limit)}`,
+      `item ${current.key} re-check at ${head.slice(0, 7)}: ${ciFixRoundLine(checks, rounds + 1, limit)}`,
     );
     return { armed: restarted.armed };
   }
@@ -8621,7 +8615,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (armed) emitJobReady(this.store);
       if (armed && narrowed)
         this.options.journal?.(
-          `item ${current.linearIdentifier} narrowing back at ${narrowed.head.slice(0, 7)}: ${narrowed.line}`,
+          `item ${current.key} narrowing back at ${narrowed.head.slice(0, 7)}: ${narrowed.line}`,
         );
     };
     if (fixing && stop === null && escalate.length === 0) return restartWithFindings();
@@ -10107,7 +10101,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const carried = ciCarried(ci, { head, commands: policy.commands, fromTurn, changed });
     if (!carried) return undefined;
     this.options.journal?.(
-      `item ${item.linearIdentifier} CI fix at ${head.slice(0, 7)}: Closeout runs ${ci.since.join(", ") || "no check"} since ${ci.head.slice(0, 7)} and keeps ${carried.map((entry) => entry.id).join(", ") || "no check"}`,
+      `item ${item.key} CI fix at ${head.slice(0, 7)}: Closeout runs ${ci.since.join(", ") || "no check"} since ${ci.head.slice(0, 7)} and keeps ${carried.map((entry) => entry.id).join(", ") || "no check"}`,
     );
     return {
       ...(carried.length > 0 ? { carried } : {}),
@@ -10141,7 +10135,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (carried)
       this.options.journal?.(
-        `item ${item.linearIdentifier} conflict fix at ${head.slice(0, 7)}: Closeout runs only ${conflict.run.join(", ")}`,
+        `item ${item.key} conflict fix at ${head.slice(0, 7)}: Closeout runs only ${conflict.run.join(", ")}`,
       );
     return carried;
   }
@@ -10190,7 +10184,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (closeoutTest.value === "runner") {
       if (worktree !== undefined && !this.notedRunnerTests.has(item.id)) {
         this.notedRunnerTests.add(item.id);
-        const prefix = `item ${item.linearIdentifier}`;
+        const prefix = `item ${item.key}`;
         const log = this.options.journal ?? journal;
         if (file.error) log(`${prefix} ${file.error}`);
         log(`${prefix} test runs on the runner for ${repository.owner}/${repository.repo}`);
@@ -10219,9 +10213,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
       const test = await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers });
       if (!test.broad) {
-        this.options.journal?.(
-          `item ${item.linearIdentifier} paws-ci skipped: selection ${test.selection}`,
-        );
+        this.options.journal?.(`item ${item.key} paws-ci skipped: selection ${test.selection}`);
         return false;
       }
       broad = true;
@@ -10252,7 +10244,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return true;
     } catch (error) {
       this.options.journal?.(
-        `item ${item.linearIdentifier} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
+        `item ${item.key} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -10276,7 +10268,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const later = async () => {
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (!deferred && current?.checkpoint?.localTestHead === head) return null;
-      this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
+      this.options.journal?.(`item ${item.key} waits for CI to run test at ${short}`);
       const job = this.leasedJobs.get(item.id);
       const clock = this.options.clock ?? systemClock;
       const mark = async () => {
@@ -10318,7 +10310,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...(this.options.ciRecheckWait ?? {}),
       });
       this.options.journal?.(
-        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "ci" ? `read ${test.ci.run}` : `${test.kind === "local" ? "runs locally, " : ""}${test.reason}`}`,
+        `item ${item.key} test at ${short} from CI: ${test.kind === "ci" ? `read ${test.ci.run}` : `${test.kind === "local" ? "runs locally, " : ""}${test.reason}`}`,
       );
       if (!this.options.remoteExecution)
         await clearCiWait(this.store, item.id, clock.mono(), clock.now());
@@ -10345,7 +10337,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...this.gitHubCredentials(ci.github),
     })
       .then(({ cancelled, refused }) => {
-        const prefix = `item ${item.linearIdentifier} paws-ci at ${short}`;
+        const prefix = `item ${item.key} paws-ci at ${short}`;
         if (refused) this.options.journal?.(`${prefix} not pushed: ${refused}`);
         else if (cancelled.length > 0)
           this.options.journal?.(`${prefix} cancelled superseded runs ${cancelled.join(", ")}`);
@@ -10360,7 +10352,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           this.options.journal,
         );
         this.options.journal?.(
-          `item ${item.linearIdentifier} paws-ci at ${short} not pushed: older runs could not be checked`,
+          `item ${item.key} paws-ci at ${short} not pushed: older runs could not be checked`,
         );
         return false;
       });
@@ -11372,9 +11364,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (await this.admission.canDispatchDelegation(item.delegationId)) return;
     const signal = this.live.get(`operation:${item.id}`)?.controller.signal;
     if (signal && this.options.publicationReady) {
-      this.options.journal?.(
-        `item ${item.linearIdentifier}: a merge attempt reconciles pending Linear changes`,
-      );
+      this.options.journal?.(`item ${item.key}: a merge attempt reconciles pending Linear changes`);
       await this.options.publicationReady(
         item.id,
         "merge",
@@ -11564,7 +11554,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               payload: {
                 sessionId: changes.sessionId,
                 kind: "error",
-                body: `${item.linearIdentifier} was cancelled. Its dependents remain held until their dependencies change in Linear: ${dependents.map((dependent) => dependent.identifier).join(", ")}.`,
+                body: `${item.key} was cancelled. Its dependents remain held until their dependencies change in Linear: ${dependents.map((dependent) => dependent.identifier).join(", ")}.`,
               },
               now: this.now(),
             });
@@ -11590,7 +11580,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             payload: {
               sessionId: changes.sessionId,
               kind: "thought",
-              body: `${item.linearIdentifier} changed in Linear. The updated criteria are saved; ownership remains manual and automation will not resume.`,
+              body: `${item.key} changed in Linear. The updated criteria are saved; ownership remains manual and automation will not resume.`,
             },
             now: this.now(),
           });
@@ -11623,7 +11613,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           payload: {
             sessionId: changes.sessionId,
             kind: "thought",
-            body: `${item.linearIdentifier} changed in Linear. Its previous verification is invalidated and the updated criteria will be checked before publication.`,
+            body: `${item.key} changed in Linear. Its previous verification is invalidated and the updated criteria will be checked before publication.`,
           },
           now: this.now(),
         });
@@ -12280,7 +12270,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const sessionId = this.activitySession(item);
       if (sessionId === null) continue;
-      const name = item.linearIdentifier ?? "this issue";
+      const name = item.key;
       await this.store.transaction((q) =>
         enqueueOutboxOnceSteps(q, {
           target: OUTBOX_ACTIVITY.target,
@@ -12797,7 +12787,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!(await this.jobCurrent(item.id))) return;
     const current = (await this.store.run((q) => getWorkItemSteps(q, item.id))) ?? item;
     console.error(
-      `${current.linearIdentifier} failed (${reason}): ${text}`,
+      `${current.key} failed (${reason}): ${text}`,
       ...(cause === undefined ? [] : [cause]),
     );
     for (const line of attributionRejectionLines(text, current.id, current.currentRunId))
@@ -14218,7 +14208,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (item?.state !== "verifying" || !(await context.isCurrent())) return;
     const reason = note ?? reviewerFault?.message ?? "the job ended without a Closeout result";
     this.options.journal?.(
-      `job ${job.id} ${job.queue} left item ${item.id} (${item.linearIdentifier ?? "-"}) in verifying: ${reason}`,
+      `job ${job.id} ${job.queue} left item ${item.id} (${item.key}) in verifying: ${reason}`,
     );
     const failedReview = reviewerFault && (await this.failedReviewer(item, reviewerFault.since));
     if (failedReview && reviewerFault) {
@@ -14307,7 +14297,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       item,
       ...(await reviewerFaultHolds(this.store, key)).filter((entry) => entry.id !== item.id),
     ];
-    const names = held.map((entry) => entry.linearIdentifier ?? entry.id).join(", ");
+    const names = held.map((entry) => entry.key).join(", ");
     return {
       key,
       alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Settings › Agents to retry sooner.`,
@@ -16289,7 +16279,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     error: NothingToPublishError,
     signal?: AbortSignal,
   ): Promise<MergeStep> {
-    this.options.journal?.(`item ${item.linearIdentifier}: ${error.message} (${error.reason})`);
+    this.options.journal?.(`item ${item.key}: ${error.message} (${error.reason})`);
     const help = {
       itemId: item.id,
       body:
@@ -16371,7 +16361,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private withheldText(item: WorkItemRecord): string {
-    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work used a retired Connections tool. Ask the agent to start over from main without that read.`;
+    return `Paws didn't write ${item.key}'s pull request text: this work used a retired Connections tool. Ask the agent to start over from main without that read.`;
   }
 
   private async askWithheldDuringTurn(

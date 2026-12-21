@@ -332,11 +332,7 @@ export async function decideLinkAsk(
       workspaceId: input.actor.workspaceId,
       userId: input.actor.userId,
       action: `decision.${linkAsk.kind}.${input.decision}`,
-      subject: [
-        item.linearIdentifier ?? item.id,
-        shortCommit(linkAsk.headCommit),
-        ...(note ? [note] : []),
-      ].join(" · "),
+      subject: [item.key, shortCommit(linkAsk.headCommit), ...(note ? [note] : [])].join(" · "),
       now,
     });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
@@ -485,11 +481,9 @@ function* stopRiskAskSteps(
     workspaceId: input.actor.workspaceId,
     userId: input.actor.userId,
     action: "decision.risk.stop",
-    subject: [
-      item.linearIdentifier ?? item.id,
-      shortCommit(linkAsk.headCommit),
-      ...(input.note ? [input.note] : []),
-    ].join(" · "),
+    subject: [item.key, shortCommit(linkAsk.headCommit), ...(input.note ? [input.note] : [])].join(
+      " · ",
+    ),
     now,
   });
   yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
@@ -762,7 +756,7 @@ export async function keepGoingUnderLimit(
     if (!(yield* answerQuestionSteps(q, questionId, { ...answer, eventKey }))) return null;
     const decided = { decision: "continue" as const, note: null, decidedBy: "paws", now };
     yield* recordLinkAskDecisionSteps(q, questionId, decided);
-    const label = item.linearIdentifier ?? item.id;
+    const label = item.key;
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId: (yield* itemWorkspaceIdsSteps(q, [item.id])).get(item.id) ?? null,
       ...{ userId: null, action: "decision.spend.continue", now },
