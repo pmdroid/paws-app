@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { mountIssueViewPreference, readIssueViewMode } from "./issue-view-preference";
+import {
+  mountIssueViewPreference,
+  readIssueViewMode,
+  writeIssueViewMode,
+} from "./issue-view-preference";
 import { render } from "./render";
 import { parseRoute } from "./route";
 import { searchSettings, setSettingsAdmin } from "./settings-pages";
@@ -80,4 +84,12 @@ test("invalid or unavailable local storage does not block the issue page", () =>
   expect(window.document.querySelector("#issue-view-mode-feedback")?.textContent).toContain(
     "could not save",
   );
+});
+
+test("the issue page's view toggle saves the choice so a reload keeps it", () => {
+  expect(writeIssueViewMode("detailed")).toBe(true);
+  expect(readIssueViewMode()).toBe("detailed");
+  expect(window.localStorage.getItem("paws.issueViewMode")).toBe("detailed");
+  writeIssueViewMode("simple");
+  expect(readIssueViewMode()).toBe("simple");
 });

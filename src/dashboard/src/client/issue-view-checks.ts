@@ -97,7 +97,7 @@ export function issueViewChecks(
       ? `<div class="closeout-timeline" aria-label="Check attempts">${attemptsOf(verdict)
           .map(
             (entry) =>
-              `<button class="closeout-chip" type="button" data-action="closeout-attempt" data-item="${esc(verdict.itemId)}" data-attempt="${entry.number}" aria-pressed="${entry.number === attempt.number}">Attempt ${entry.number}</button>`,
+              `<button class="closeout-chip" type="button" id="issue-attempt-${esc(verdict.itemId)}-${entry.number}" data-action="closeout-attempt" data-item="${esc(verdict.itemId)}" data-attempt="${entry.number}" aria-pressed="${entry.number === attempt.number}">Attempt ${entry.number}</button>`,
           )
           .join("")}</div>`
       : "";
