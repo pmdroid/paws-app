@@ -8,7 +8,6 @@ import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
-import { mountIssueViewPreference } from "./issue-view-preference";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
@@ -55,7 +54,6 @@ export function createSettingsMounts(paint: () => void) {
   return {
     mount(engine: string) {
       dropStaleSaveBar();
-      mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
       mountRepositorySettings(engine);
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");

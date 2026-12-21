@@ -37,6 +37,7 @@ async function shown(body: unknown) {
     await settleReactWork(1);
   return {
     status: status.textContent,
+    hint: root.querySelector(".ds-setting .ds-hint")!.textContent,
     form: root.querySelector<HTMLFormElement>("form")!,
     connect: root.querySelector<HTMLButtonElement>('button[type="submit"]')!,
     consent: root.querySelector<HTMLInputElement>('input[name="consent"]')!,
@@ -47,7 +48,8 @@ async function shown(body: unknown) {
 
 test("unavailable linking shows the prerequisite and Refresh attribution, not the consent form", async () => {
   const view = await shown({ configured: false, identity: null });
-  expect(view.status).toContain("configure the GitHub App");
+  expect(view.status).toBe("The Paws operator has not configured the GitHub App on this server.");
+  expect(view.hint).toContain("Default: off until the Paws operator configures the GitHub App.");
   expect(view.form.hidden).toBe(true);
   expect(view.refresh.hidden).toBe(false);
   expect(view.revoke.hidden).toBe(true);
@@ -56,6 +58,7 @@ test("unavailable linking shows the prerequisite and Refresh attribution, not th
 test("available linking requires explicit consent before Link GitHub identity", async () => {
   const view = await shown({ configured: true, identity: null });
   expect(view.status).toBe("Not linked.");
+  expect(view.hint).toBe("Link GitHub to credit you on commits and pull requests.");
   expect(view.form.hidden).toBe(false);
   expect(view.refresh.hidden).toBe(true);
   expect(view.consent.required).toBe(true);

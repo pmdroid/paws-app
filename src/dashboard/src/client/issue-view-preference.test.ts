@@ -1,20 +1,25 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
-  mountIssueViewPreference,
+  initializeIssueViewPreference,
   readIssueViewMode,
   writeIssueViewMode,
 } from "./issue-view-preference";
-import { render } from "./render";
-import { parseRoute } from "./route";
+import { unmountReactRoots } from "./react-roots";
+import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { searchSettings, setSettingsAdmin } from "./settings-pages";
 
 const ENGINE = "http://localhost:4317";
+const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+const globals = globalThis as Record<string, unknown>;
+const saved = GLOBALS.map((name) => globals[name]);
 const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 let window: Window;
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/dashboard/settings` });
+  for (const name of GLOBALS)
+    globals[name] = name === "window" ? window : (window as unknown as typeof globals)[name];
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: window.localStorage,
@@ -22,22 +27,20 @@ beforeEach(() => {
   setSettingsAdmin(false);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await unmountReactRoots();
+  clearSettingsLoads();
+  GLOBALS.forEach((name, index) => (globals[name] = saved[index]));
   if (storage) Object.defineProperty(globalThis, "localStorage", storage);
   else Reflect.deleteProperty(globalThis, "localStorage");
   setSettingsAdmin(true);
 });
 
 function openPersonalSettings(): HTMLSelectElement {
-  const route = parseRoute("/settings");
-  window.document.body.innerHTML = render({
-    route,
-    phase: "ready",
-    engineUrl: ENGINE,
-    error: null,
-  }).content as string;
+  window.document.body.innerHTML = "<main></main>";
+  initializeIssueViewPreference(window.document.querySelector("main") as unknown as HTMLElement);
+  settingsPageShown("account");
   const select = window.document.querySelector("#issue-view-mode") as unknown as HTMLSelectElement;
-  mountIssueViewPreference(select);
   return select;
 }
 
@@ -92,4 +95,12 @@ test("the issue page's view toggle saves the choice so a reload keeps it", () =>
   expect(window.localStorage.getItem("paws.issueViewMode")).toBe("detailed");
   writeIssueViewMode("simple");
   expect(readIssueViewMode()).toBe("simple");
+});
+
+test("coming back to Your account shows a choice made on the issue page", () => {
+  const select = openPersonalSettings();
+  settingsPageShown(null);
+  writeIssueViewMode("detailed");
+  settingsPageShown("account");
+  expect(select.value).toBe("detailed");
 });

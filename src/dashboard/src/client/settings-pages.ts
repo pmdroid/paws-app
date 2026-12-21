@@ -1,11 +1,10 @@
-import { renderIssueViewPreference } from "./issue-view-preference";
 import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Manage your sign-in, display preferences and public GitHub credit.",
+    description: "Your sign-in and public GitHub credit.",
 
     sections: [
       "Issue detail view",
@@ -335,7 +334,7 @@ const mountPoint = (id: string, className = "") =>
 
 /** What each page mounts under its header. The account and access pages also use `#workspace-access`. */
 const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
-  account: () => renderIssueViewPreference(),
+  account: () => "",
   overview: () => mountPoint("settings-overview"),
   agents: () => mountPoint("agent-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),

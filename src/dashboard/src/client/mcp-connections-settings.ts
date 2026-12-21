@@ -1,7 +1,9 @@
 import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { loadWhenShown } from "./settings-loads";
+import { settingsFacts, settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
 const PATH = "/api/mcp-connections";
 const WRITE_SCOPE = "paws:work:write";
@@ -43,56 +45,75 @@ function day(iso: string | null): string {
 function startForm(startable: readonly string[], advance: readonly string[]): string {
   const chosen = new Set(advance);
   const choices = startable
-    .map(
-      (name) =>
-        `<label class="ds-choice"><input type="checkbox" name="start-repository" value="${esc(name)}"${chosen.has(name) ? " checked" : ""}><span class="ds-choice-mark ds-choice-checkbox" aria-hidden="true"></span><span class="min-w-0">${esc(name)}</span></label>`,
+    .map((name) =>
+      settingsChoice({
+        kind: "checkbox",
+        name: "start-repository",
+        value: name,
+        defaultChecked: chosen.has(name),
+        label: name,
+      }),
     )
     .join("");
-  return `<form data-start-form hidden><fieldset><legend class="ds-hint">Approve starts in advance in</legend><div data-design-primitive>${choices}</div></fieldset><button class="btn primary" type="submit">Save</button> <button class="btn" type="button" data-cancel>Cancel</button></form>`;
+  return `<form data-start-form hidden><fieldset><legend class="ds-hint">Approve starts in advance in</legend>${choices}</fieldset><div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
 }
 
 function connectionRow(connection: Connection): string {
-  const client = connection.client ?? "Unknown client";
-  const repositories =
-    connection.repositories === null
-      ? "All repositories you can see"
-      : connection.repositories.join(", ");
+  const active = connection.state === "active";
   const write = connection.scopes.includes(WRITE_SCOPE);
   const advance = connection.startRepositories ?? [];
   const startable = connection.startableRepositories ?? [];
-  const starts = write
-    ? `<span data-write>Can add and start work</span>
-      <span class="ds-hint" data-start-repositories>${advance.length === 0 ? "Every start waits for your approval." : `Starts approved in advance in ${esc(advance.join(", "))}.`}</span>
-      ${connection.state === "active" && startable.length > 0 ? `<button class="btn" type="button" data-edit-starts>Change approved repositories</button>${startForm(startable, advance)}` : ""}`
+  const canEditStarts = write && active && startable.length > 0;
+  const facts: [string, string][] = [
+    [
+      "Repositories",
+      connection.repositories === null
+        ? "All repositories you can see"
+        : esc(connection.repositories.join(", ")),
+    ],
+    ["Access", write ? "<span data-write>Can add and start work</span>" : "Can read Paws"],
+  ];
+  if (write)
+    facts.push([
+      "Starts",
+      `<span data-start-repositories>${advance.length === 0 ? "Every start waits for your approval." : `Starts approved in advance in ${esc(advance.join(", "))}.`}</span>`,
+    ]);
+  facts.push(
+    ["Last used", esc(day(connection.lastUsedAt))],
+    ["Created", esc(day(connection.createdAt))],
+    connection.state === "revoked"
+      ? ["Revoked", esc(day(connection.revokedAt))]
+      : [active ? "Expires" : "Expired", esc(day(connection.expiresAt))],
+  );
+  const actions = active
+    ? `<div class="row">${canEditStarts ? '<button class="btn" type="button" data-edit-starts>Change approved repositories</button>' : ""}<button class="btn" type="button" data-revoke>Revoke</button></div>`
     : "";
-  return `<div class="ds-setting" data-connection="${esc(connection.id)}">
-    <div><span>${esc(connection.label)}</span><span class="ds-hint">${esc(client)}</span></div>
-    <div class="ds-controls">
-      <span>${STATE_LABEL[connection.state]}</span>
-      <span class="ds-hint">${esc(repositories)}</span>
-      ${starts}
-      <span class="ds-hint">Created ${esc(day(connection.createdAt))}. ${connection.state === "revoked" ? `Revoked ${esc(day(connection.revokedAt))}` : `${connection.state === "expired" ? "Expired" : "Expires"} ${esc(day(connection.expiresAt))}`}. Last used ${esc(day(connection.lastUsedAt))}.</span>
-      ${connection.state === "active" ? '<button class="btn" type="button" data-revoke>Revoke</button>' : ""}
-    </div>
-  </div>`;
+  return `<div data-connection="${esc(connection.id)}">${settingsRow(
+    { label: connection.label, hint: connection.client ?? "Unknown client" },
+    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}<div class="settings-account-facts">${settingsFacts(facts)}</div>${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
+  )}</div>`;
 }
 
-function emptyText(origin: string): string {
+function connectRow(origin: string, empty: boolean): string {
   const endpoint = `${origin}/mcp`;
-  return `<p class="ds-hint">No connections yet. Add <code>${esc(endpoint)}</code> as an MCP server in your client, then sign in when it asks. In Claude Code, run <code>claude mcp add --transport http paws ${esc(endpoint)}</code>.</p>`;
+  return settingsRow(
+    {
+      label: "Connect a client",
+      hint: "MCP clients you sign in to Paws. They can read Paws; one you let add work can also ask to start it.",
+    },
+    `${empty ? '<p class="ds-hint">No connections yet.</p>' : ""}<p class="ds-hint">Add <code>${esc(endpoint)}</code> as an MCP server in your client, then sign in when it asks. In Claude Code, run <code>claude mcp add --transport http paws ${esc(endpoint)}</code>.</p>`,
+  );
 }
 
 export function initializeMcpConnections(root: HTMLElement, csrfToken: string): void {
   const section = document.createElement("section");
   section.id = "mcp-connections";
-  section.dataset.settingsPage = "account";
-  section.setAttribute("aria-labelledby", "mcp-connections-title");
   root.append(section);
 
   const paint = (content: string, status = "") =>
     renderMarkup(
       section,
-      `<div class="ds-settings-section"><h2 id="mcp-connections-title" class="text-[length:var(--t-head)]!">MCP connections</h2><p class="ds-hint">MCP clients you signed in to Paws. They can read Paws; one you let add work can also ask to start it.</p>${content}<p class="empty:hidden" role="status">${esc(status)}</p></div>`,
+      `<div>${settingsSection("MCP connections")}${content}<p class="ds-hint empty:hidden" role="status">${esc(status)}</p></div>`,
     );
 
   async function request(
@@ -117,9 +138,8 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
 
   function show(connections: Connection[], status = "") {
     paint(
-      connections.length === 0
-        ? emptyText(window.location.origin)
-        : connections.map(connectionRow).join(""),
+      connectRow(window.location.origin, connections.length === 0) +
+        connections.map(connectionRow).join(""),
       status,
     );
     const feedback = section.querySelector<HTMLElement>('[role="status"]')!;

@@ -91,6 +91,16 @@
   overflow-wrap: anywhere;
 }
 
+.settings-account-facts {
+  width: 100%;
+}
+.settings-account-facts .settings-facts {
+  gap: var(--s-1);
+}
+.settings-account-facts .settings-facts > div {
+  grid-template-columns: 116px minmax(0, 1fr);
+}
+
 .settings-number {
   display: flex;
   align-items: center;
