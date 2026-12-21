@@ -97,6 +97,8 @@ export async function pushBranch(
 export async function openPullRequest(
   input: {
     issue: string;
+    /** `false` for work that has no issue to close: the body has no closing line. */
+    closes?: boolean;
     branchKey?: string;
     owner: string;
     repo: string;
@@ -256,12 +258,15 @@ function withOpenedBy(evidence: string, line: string | null): string {
 
 export function publishedPullRequestBody(input: {
   issue: string;
+  /** `false` for work that has no issue to close: the body has no closing line. */
+  closes?: boolean;
   description?: string;
   evidence: string;
 }): string {
   return pullRequestBody(
     input.issue,
     input.description ? `${input.description.trim()}\n\n${input.evidence}` : input.evidence,
+    input.closes !== false,
   );
 }
 
@@ -413,6 +418,8 @@ export async function publishAccepted(
     head?: string;
     expected: string | null;
     issue: string;
+    /** `false` for work that has no issue to close: the body has no closing line. */
+    closes?: boolean;
     branchKey?: string;
     branch?: string;
     linkedPull?: number;
@@ -474,6 +481,7 @@ async function commentOnLinkedPull(
     branch?: string;
     head: string;
     issue: string;
+    closes?: boolean;
     description?: string;
     evidence: string;
     client: GitHubClient;

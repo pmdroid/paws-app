@@ -86,7 +86,7 @@ export function linkAskAvailable(publicUrl: string | null | undefined): publicUr
 
 /** `https://paws.example/dashboard/issues/PAS-633#closeout` */
 export function linkAskUrl(publicUrl: string, item: WorkItemRecord, kind: LinkAskKind): string {
-  const issue = dashboardIssuePath(item.linearIdentifier ?? item.id);
+  const issue = dashboardIssuePath(item.key);
   return `${publicUrl.replace(/\/+$/, "")}${issue}#${LINK_ASK_ANCHORS[kind]}`;
 }
 
