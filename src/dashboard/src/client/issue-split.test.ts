@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
-import { selectSplitDraft, splitCard, splitDecisionWord } from "./issue-split";
+import { openSplitFeedback, selectSplitDraft, splitCard, splitDecisionWord } from "./issue-split";
 import { render } from "./render";
 
 const draft = (title: string, waitsFor: number[] = []): StatusSplitDraft => ({
@@ -59,27 +59,48 @@ test("one pending draft shows every section, previews nothing, and explains appr
   });
   const words = text(html);
   expect(words).toContain("Review the proposed split");
-  expect(words).toContain("Previewing the drafts creates nothing.");
-  for (const label of [
-    "Problem",
-    "Evidence",
-    "Changes",
-    "Hard cases",
-    "Acceptance criteria",
-    "Leave alone",
-    "Changed-line budget",
-    "Dependencies",
-  ])
-    expect(words).toContain(label);
-  expect(words).toContain("Under 400 changed lines");
+  expect(words).toContain("The agent proposes splitting ENG-102 into one sub-issue.");
+  expect(words).not.toContain("Previewing");
+  expect(html).toContain("<small>Draft 1 of 1\u3000Up to 400 changed lines</small>");
+  expect(html).toContain("<h3>Move the reader</h3><p>Move the reader is too big.</p>");
+  expect(html).toContain("<p>src/cache.ts has 900 changed lines.</p>");
+  for (const label of ["Proposed change", "Hard cases", "Acceptance criteria", "Out of scope"])
+    expect(html).toContain(`<h4>${label}</h4>`);
+  expect(html).toContain(
+    "<h4>Proposed change</h4><p>decided: Move the reader into its own file.</p><p>Update src/cache.ts.</p>",
+  );
+  expect(html).not.toContain("<h4>Problem</h4>");
+  expect(html).not.toContain("Leave alone");
   expect(words).toContain(
-    "Approve files 1 sub-issue in Linear under ENG-102, each blocking it, and delegates each to Paws. ENG-102 stops its own work, waits for them, and is complete when every one of them merges.",
+    "Approving creates the sub-issue in Linear and assigns it to an agent. ENG-102 waits for it to merge.",
   );
   expect(html).not.toContain('data-action="split-draft"');
   expect(html).toContain('data-question-answer="q-split" data-split-feedback=""');
   expect(html).toContain('name="option" value="Split into 1 sub-issue">Approve split</button>');
   expect(html).toContain('name="option" value="Keep as one issue">Keep as one issue</button>');
-  expect(html).toContain(">Send feedback</button>");
+  expect(html).toMatch(/data-action="split-feedback"[^>]*data-open="true">Suggest edits<\/button>/);
+  expect(html).toContain('<div class="issue-split-feedback" hidden>');
+  expect(html).toContain('aria-label="Proposal feedback"');
+  expect(html).toContain('placeholder="What should the agent change in these drafts?"');
+  expect(html).toContain('data-split-send="" disabled="">Send feedback</button>');
+  expect(html).toMatch(/data-open="false">Cancel<\/button>/);
+});
+
+test("Suggest edits opens the feedback panel in place of the buttons, and Cancel closes it", () => {
+  const input = {
+    split: split({ id: "split-edit" }),
+    identifier: "ENG-102",
+    question: question(1, { id: "q-edit" }),
+    linear: true,
+  };
+  openSplitFeedback("q-edit", true);
+  const open = splitCard(input);
+  expect(open).toContain('<div class="row wrap issue-split-choices" hidden>');
+  expect(open).toContain('<div class="issue-split-feedback">');
+  openSplitFeedback("q-edit", false);
+  const closed = splitCard(input);
+  expect(closed).toContain('<div class="row wrap issue-split-choices">');
+  expect(closed).toContain('<div class="issue-split-feedback" hidden>');
 });
 
 test("drafts that touch the same files chain, and selecting one shows it in full", () => {
@@ -93,33 +114,72 @@ test("drafts that touch the same files chain, and selecting one shows it in full
     question: question(2),
     linear: true,
   });
-  expect(text(first)).toContain("They change the same files, so each waits for the one before it.");
+  expect(text(first)).toContain(
+    "The agent proposes splitting ENG-102 into two sub-issues. Both changes touch the same files, so the second waits for the first to merge.",
+  );
   expect(first).toContain('data-split-id="split-chain" data-index="0" aria-pressed="true"');
   expect(first).toContain('data-split-id="split-chain" data-index="1" aria-pressed="false"');
-  expect(text(first)).toContain("Move the reader is too big.");
-  selectSplitDraft("split-chain", 1);
-  const second = text(
-    splitCard({ split: chained, identifier: "ENG-102", question: question(2), linear: true }),
+  expect(first).toContain(
+    '<code class="mono">01</code><span class="issue-split-list-title">Move the reader</span><small>First</small>',
   );
-  expect(second).toContain("Move the writer is too big.");
-  expect(second).toContain("Waits for 1. Move the reader to merge");
+  expect(first).toContain(
+    '<code class="mono">02</code><span class="issue-split-list-title">Move the writer</span><small>After 01</small>',
+  );
+  expect(first).toContain(
+    "<small>Draft 1 of 2\u3000Runs first\u3000Up to 400 changed lines</small>",
+  );
+  expect(text(first)).toContain("Move the reader is too big.");
+  expect(text(first)).toContain(
+    "Approving creates both sub-issues in Linear and assigns them to agents. ENG-102 waits for both to merge.",
+  );
+  selectSplitDraft("split-chain", 1);
+  const second = splitCard({
+    split: chained,
+    identifier: "ENG-102",
+    question: question(2),
+    linear: true,
+  });
+  expect(text(second)).toContain("Move the writer is too big.");
+  expect(second).toContain(
+    "<small>Draft 2 of 2\u3000Depends on the first issue\u3000Up to 400 changed lines</small>",
+  );
   selectSplitDraft("split-chain", 9);
   expect(
     text(splitCard({ split: chained, identifier: "ENG-102", question: question(2), linear: true })),
   ).toContain("Move the reader is too big.");
 });
 
-test("independent drafts run in parallel", () => {
-  const words = text(
-    splitCard({
-      split: split({ drafts: [draft("Move the reader"), draft("Move the writer")] }),
-      identifier: "ENG-102",
-      question: question(2),
-      linear: true,
+test("longer chains and multiple dependencies name every earlier draft", () => {
+  selectSplitDraft("split-three", 2);
+  const html = splitCard({
+    split: split({
+      id: "split-three",
+      drafts: [draft("Move the reader"), draft("Move the writer", [0]), draft("Move both", [0, 1])],
     }),
+    identifier: "ENG-102",
+    question: question(3),
+    linear: true,
+  });
+  expect(text(html)).toContain(
+    "into three sub-issues. The changes touch the same files, so each waits for the one before it to merge.",
   );
-  expect(words).toContain("They can run in parallel.");
-  expect(words).toContain("None; starts in parallel");
+  expect(html).toContain("<small>After 01, 02</small>");
+  expect(html).toContain("Depends on the first and second issues");
+  expect(text(html)).toContain(
+    "Approving creates all three sub-issues in Linear and assigns them to agents. ENG-102 waits for all of them to merge.",
+  );
+});
+
+test("independent drafts run in parallel", () => {
+  const html = splitCard({
+    split: split({ drafts: [draft("Move the reader"), draft("Move the writer")] }),
+    identifier: "ENG-102",
+    question: question(2),
+    linear: true,
+  });
+  expect(text(html)).toContain("Both changes can run in parallel.");
+  expect(html).toContain("<small>Parallel</small>");
+  expect(html).toContain("Runs in parallel");
 });
 
 test("a draft shows only the sections the stored proposal holds", () => {
@@ -135,8 +195,8 @@ test("a draft shows only the sections the stored proposal holds", () => {
       linear: true,
     }),
   );
-  expect(html).not.toContain("Problem");
-  expect(html).not.toContain("Changed-line budget");
+  expect(html).not.toContain("Proposed change");
+  expect(html).not.toContain("changed lines");
   expect(html).toContain("Other notes Notes");
   expect(html).toContain("Acceptance criteria It works.");
 });
@@ -176,22 +236,31 @@ test("a stale proposal is read-only", () => {
   expect(html).toContain('data-split-status="asked-stale"');
 });
 
-test("rejected and edited proposals collapse to their outcome", () => {
+test("a rejected proposal keeps its drafts read-only, and sent feedback collapses", () => {
   const rejected = splitCard({
-    split: split({ status: "rejected" }),
+    split: split({
+      status: "rejected",
+      drafts: [draft("Move the reader"), draft("Move the writer", [0])],
+    }),
     identifier: "ENG-102",
     linear: true,
   });
-  expect(text(rejected)).toContain("Kept as one issue");
-  expect(text(rejected)).toContain("went back to the work as one pull request");
-  expect(rejected).not.toContain("issue-split-draft");
+  expect(text(rejected)).toContain("Keeping ENG-102 as one issue");
+  expect(text(rejected)).toContain(
+    "No sub-issues were created. The agent is continuing the work in the original issue.",
+  );
+  expect(rejected).toContain('class="issue-split-list"');
+  expect(rejected).toContain("issue-split-draft");
+  expect(rejected).not.toContain("data-question-answer");
+  expect(rejected).not.toContain("Approve split");
   const edited = splitCard({
     split: split({ status: "edited" }),
     identifier: "ENG-102",
     linear: true,
   });
-  expect(text(edited)).toContain("Revised split requested");
-  expect(text(edited)).toContain("can propose a revised split");
+  expect(text(edited)).toContain("Feedback sent");
+  expect(text(edited)).toContain("The agent is revising the proposal. No sub-issues were created.");
+  expect(edited).not.toContain("issue-split-draft");
   expect(edited).not.toContain("data-question-answer");
 });
 
@@ -261,7 +330,10 @@ test("automatic approval, partial filing and filed children", () => {
     'href="https://linear.app/acme/issue/ENG-202" target="_blank" rel="noopener noreferrer"><span class="lin-id">ENG-202',
   );
   expect(text(filed)).toContain("Merged");
-  expect(text(filed)).toContain("Filed as ENG-201");
+  expect(filed).toContain('<code class="mono">ENG-201</code>');
+  expect(filed).toContain(
+    "<small>ENG-201\u3000Runs in parallel\u3000Up to 400 changed lines</small>",
+  );
 
   const closed = text(
     splitCard({
@@ -323,6 +395,6 @@ test("the issue page shows a decided split with no open question", () => {
     issueViewMode: "simple",
   }).content as string;
   expect(html).toContain('id="issue-split"');
-  expect(html).toContain("Kept as one issue");
+  expect(html).toContain("Keeping ENG-102 as one issue");
   expect(html).not.toContain("data-question-answer");
 });

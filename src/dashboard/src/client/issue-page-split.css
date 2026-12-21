@@ -1,1 +1,164 @@
-/* Issue page: Split proposal review. */
+/*
+ * Issue page: Split proposal review. Follows the mock's #decision, #draftList, #draft and
+ * #feedback rules. Every colour is a design-system token; the only mock values without a token
+ * are the 36px list row, 6px row padding, 18px code column, the 2px and 10px heading margins and
+ * the 0.55 disabled opacity.
+ */
+.issue-split {
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--g3);
+  overflow-wrap: anywhere;
+}
+.issue-split > h2 {
+  min-height: var(--control);
+  margin-bottom: var(--s-1);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-split .issue-split-lede,
+.issue-split-decision > p {
+  margin-top: var(--s-1);
+  color: var(--g8);
+}
+
+/* Draft list: full-width rows, the pressed row tinted with the accent bar. */
+.issue-split-list {
+  margin: var(--s-3) 0 var(--s-4);
+  border-top: 1px solid var(--g3);
+}
+.issue-split-list > button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px var(--s-2);
+  border: 0;
+  border-bottom: 1px solid var(--g3);
+  border-radius: 0;
+  background: var(--g0);
+  color: var(--g9);
+  font: 500 var(--t-body) / 20px var(--font-sans);
+  letter-spacing: -0.006em;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.issue-split-list > button:hover {
+  background: var(--g1);
+}
+.issue-split-list > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.issue-split-list > button[aria-pressed="true"] {
+  background: var(--accent-bg);
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--accent-fg);
+}
+.issue-split-list code {
+  min-width: 18px;
+  font-size: var(--t-meta);
+}
+.issue-split-list .issue-split-list-title {
+  min-width: 0;
+}
+.issue-split-list small {
+  margin-left: auto;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* The selected draft in full. */
+.issue-split-draft {
+  padding-bottom: var(--s-3);
+  margin-bottom: var(--s-3);
+  border-bottom: 1px solid var(--g3);
+}
+.issue-split-draft > small {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-split-draft h3 {
+  margin: var(--s-1) 0;
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-split-draft h4 {
+  margin: 10px 0 2px;
+  color: var(--g9);
+  font-size: var(--t-body);
+  font-weight: 600;
+}
+.issue-split-draft p {
+  margin: 2px 0;
+  color: var(--g8);
+  white-space: pre-line;
+}
+.issue-split-draft ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--g8);
+  list-style: disc;
+}
+
+/* Approve split, Keep as one issue, Suggest edits; the feedback panel replaces them. */
+.issue-split-decision .issue-split-choices,
+.issue-split-feedback .row {
+  margin-top: var(--s-3);
+}
+.issue-split-decision [hidden] {
+  display: none;
+}
+.issue-split-link {
+  height: var(--control);
+  padding: 0 var(--s-1);
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 500 var(--t-body) var(--font-sans);
+  cursor: pointer;
+}
+.issue-split-link:hover {
+  background: var(--g2);
+  border-radius: var(--radius-s);
+}
+.issue-split-link:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-split-feedback textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--s-2);
+  padding: var(--s-2);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-s);
+  background: var(--g0);
+  color: var(--g9);
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-split-feedback textarea::placeholder {
+  color: var(--g7);
+}
+.issue-split-feedback textarea:focus {
+  outline: 1px solid var(--accent);
+}
+.issue-split-decision button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.issue-split-decision [role="status"]:empty {
+  display: none;
+}
+
+@media (max-width: 580px) {
+  .issue-split-list small {
+    display: none;
+  }
+}

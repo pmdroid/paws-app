@@ -1,6 +1,6 @@
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { esc, safeHref } from "./format";
-import { childLink, splitChildren } from "./issue-split-progress";
+import { childProgress, splitChildren } from "./issue-split-progress";
 import {
   questionAnswerDraft,
   questionAnswerLocked,
@@ -36,21 +36,71 @@ export interface SplitCardInput {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+const NUMBER_WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+];
+const ORDINALS = [
+  "first",
+  "second",
+  "third",
+  "fourth",
+  "fifth",
+  "sixth",
+  "seventh",
+  "eighth",
+  "ninth",
+  "tenth",
+];
+
+/** "two sub-issues": the count in words up to ten, as the mock writes it. */
+const counted = (count: number, word: string) =>
+  `${NUMBER_WORDS[count] ?? count} ${word}${count === 1 ? "" : "s"}`;
+
+/** "01": a draft's position as the list shows it. */
+const code = (position: number) => String(position + 1).padStart(2, "0");
+
+const ordinal = (position: number) => ORDINALS[position] ?? `issue ${position + 1}`;
+
+const joinAnd = (parts: readonly string[]) =>
+  parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
+/** Feedback panels opened with Suggest edits or closed with Cancel, by question id. */
+const feedbackOpen = new Map<string, boolean>();
+
+export function openSplitFeedback(questionId: string, open: boolean): void {
+  feedbackOpen.set(questionId, open);
+}
+
+/** Whether the feedback panel shows: as the person last left it, else when a draft is kept. */
+function feedbackShown(questionId: string): boolean {
+  return feedbackOpen.get(questionId) ?? questionAnswerDraft(questionId).trim() !== "";
+}
+
 /**
  * The split card on the parent issue: the proposal's drafts with one selected in full, what
  * happened to the decision, the filed children, and the decision form while the split
  * question is open. Answers go through the existing question answer path.
  */
 export function splitCard(input: SplitCardInput): string {
-  const { split } = input;
+  const { split, identifier } = input;
   const count = split.drafts.length;
   const pending = split.status === "asked" && !split.stale && input.question !== undefined;
   const heading = pending
     ? "Review the proposed split"
     : split.status === "rejected"
-      ? "Kept as one issue"
+      ? `Keeping ${identifier} as one issue`
       : split.status === "edited"
-        ? "Revised split requested"
+        ? "Feedback sent"
         : split.status === "asked"
           ? "Proposed split"
           : split.closedAt !== null
@@ -58,10 +108,10 @@ export function splitCard(input: SplitCardInput): string {
             : split.filedAt !== null
               ? `Split into ${plural(count, "sub-issue")}`
               : `Filing ${plural(count, "sub-issue")}`;
-  const compact = split.status === "rejected" || split.status === "edited";
-  const body = compact
-    ? ""
-    : `${draftChips(split)}${draftDetail(split, selectedSplitDraft(split))}${splitChildren(split, input.identifier, input.linear)}`;
+  const body =
+    split.status === "edited"
+      ? ""
+      : `${draftList(split)}${draftDetail(split, selectedSplitDraft(split))}${splitChildren(split, identifier, input.linear)}`;
   const form = pending ? decisionForm(input) : "";
   return `<section id="${SPLIT_ANCHOR}" class="issue-line-section issue-split" aria-labelledby="${SPLIT_ANCHOR}-heading" data-split="${esc(split.id)}" data-split-status="${split.status}${split.stale ? "-stale" : ""}"><h2 id="${SPLIT_ANCHOR}-heading">${esc(heading)}</h2><p class="issue-split-lede">${esc(lede(input))}</p>${body}${form}</section>`;
 }
@@ -74,12 +124,12 @@ function lede(input: SplitCardInput): string {
   switch (split.status) {
     case "asked":
       if (split.stale || input.question === undefined)
-        return `The agent proposed ${plural(count, "sub-issue")}, but ${identifier} no longer waits for this decision, so it cannot be decided here. Nothing was filed.`;
-      return `The agent proposes splitting ${identifier} into ${plural(count, "sub-issue")}.${revision} Previewing the drafts creates nothing.${order}`;
+        return `The agent proposed ${counted(count, "sub-issue")}, but ${identifier} no longer waits for this decision, so it cannot be decided here. No sub-issues were created.`;
+      return `The agent proposes splitting ${identifier} into ${counted(count, "sub-issue")}.${order}${revision}`;
     case "rejected":
-      return `The split of ${identifier} into ${plural(count, "sub-issue")} was declined. The agent went back to the work as one pull request. Nothing was filed.`;
+      return "No sub-issues were created. The agent is continuing the work in the original issue.";
     case "edited":
-      return `Feedback on the ${plural(count, "proposed sub-issue")} went to the agent. It can propose a revised split or go on with the work as one issue. Nothing was filed.`;
+      return "The agent is revising the proposal. No sub-issues were created.";
     case "approved":
     case "auto": {
       const by =
@@ -100,52 +150,108 @@ function lede(input: SplitCardInput): string {
 
 /** How the drafts run relative to each other, from their stored order. */
 function orderLine(split: StatusSplit): string {
-  if (split.drafts.length < 2) return "";
-  return split.drafts.some((draft) => draft.waitsFor.length > 0)
-    ? " They change the same files, so each waits for the one before it."
-    : " They can run in parallel.";
+  const count = split.drafts.length;
+  if (count < 2) return "";
+  if (!split.drafts.some((draft) => draft.waitsFor.length > 0))
+    return count === 2 ? " Both changes can run in parallel." : " The changes can run in parallel.";
+  const chain = split.drafts.every((draft, index) =>
+    index === 0 ? draft.waitsFor.length === 0 : draft.waitsFor.includes(index - 1),
+  );
+  if (count === 2)
+    return " Both changes touch the same files, so the second waits for the first to merge.";
+  return chain
+    ? " The changes touch the same files, so each waits for the one before it to merge."
+    : " Some changes touch the same files, so they wait for the ones before them to merge.";
 }
 
-function draftChips(split: StatusSplit): string {
+/** Whether a later draft waits for the draft at `position`. */
+const runsFirst = (split: StatusSplit, position: number) =>
+  split.drafts.some((draft) => draft.waitsFor.includes(position));
+
+const waitsOf = (split: StatusSplit, draft: StatusSplitDraft) =>
+  draft.waitsFor.filter((position) => split.drafts[position] !== undefined);
+
+/** The short state a filed sub-issue shows in the list. */
+const CHILD_STATES: Partial<Record<string, string>> = {
+  merged: "Merged",
+  completed: "Merged",
+  question: "Needs input",
+  blocked: "Waiting",
+  waiting: "Waiting",
+  failed: "Failed",
+  stopped: "Stopped",
+  not_filed: "Not filed",
+  unseen: "Filed",
+};
+
+function listNote(split: StatusSplit, position: number): string {
+  const draft = split.drafts[position]!;
+  if (split.status === "approved" || split.status === "auto") {
+    const kind = childProgress(split, position).kind;
+    return CHILD_STATES[kind] ?? "In progress";
+  }
+  const waits = waitsOf(split, draft);
+  if (waits.length) return `After ${waits.map(code).join(", ")}`;
+  return runsFirst(split, position) ? "First" : "Parallel";
+}
+
+function draftList(split: StatusSplit): string {
   if (split.drafts.length < 2) return "";
   const current = selectedSplitDraft(split);
-  return `<div class="closeout-chips issue-split-drafts" role="group" aria-label="Proposed sub-issues">${split.drafts
-    .map(
-      (draft, index) =>
-        `<button type="button" class="closeout-chip" data-action="split-draft" data-split-id="${esc(split.id)}" data-index="${index}" aria-pressed="${index === current}" aria-controls="${SPLIT_ANCHOR}-draft"><span class="mono">${index + 1}</span><span class="issue-split-chip-title">${esc(draft.title)}</span></button>`,
-    )
+  return `<div class="issue-split-list" role="group" aria-label="Proposed sub-issues">${split.drafts
+    .map((draft, index) => {
+      const child = split.children.find((entry) => entry.position === index);
+      return `<button type="button" data-action="split-draft" data-split-id="${esc(split.id)}" data-index="${index}" aria-pressed="${index === current}" aria-controls="${SPLIT_ANCHOR}-draft"><code class="mono">${esc(child ? child.identifier : code(index))}</code><span class="issue-split-list-title">${esc(draft.title)}</span><small>${esc(listNote(split, index))}</small></button>`;
+    })
     .join("")}</div>`;
+}
+
+/** "Draft 1 of 2", the order and the size budget, joined by ideographic spaces as in the mock. */
+function draftHeader(split: StatusSplit, draft: StatusSplitDraft, index: number): string {
+  const count = split.drafts.length;
+  const child = split.children.find((entry) => entry.position === index);
+  const waits = waitsOf(split, draft);
+  const order = waits.length
+    ? `Depends on the ${joinAnd(waits.map(ordinal))} ${waits.length === 1 ? "issue" : "issues"}`
+    : count < 2
+      ? ""
+      : runsFirst(split, index)
+        ? "Runs first"
+        : "Runs in parallel";
+  return [
+    child ? child.identifier : `Draft ${index + 1} of ${count}`,
+    order,
+    draft.sizeBudget === undefined ? "" : `Up to ${draft.sizeBudget} changed lines`,
+  ]
+    .filter(Boolean)
+    .join("\u3000");
 }
 
 function draftDetail(split: StatusSplit, index: number): string {
   const draft = split.drafts[index];
   if (draft === undefined) return "";
-  const child = split.children.find((entry) => entry.position === index);
-  const facts: [string, string][] = [];
-  if (draft.sizeBudget !== undefined)
-    facts.push(["Changed-line budget", `Under ${draft.sizeBudget} changed lines`]);
-  facts.push(["Dependencies", dependencies(split, draft)]);
-  if (child) facts.push(["Filed as", childLink(child)]);
+  const para = (value: string | undefined) => (value === undefined ? "" : `<p>${esc(value)}</p>`);
   const text = (label: string, value: string | undefined) =>
-    value === undefined ? "" : `<h4>${label}</h4><p>${esc(value)}</p>`;
-  const list = (label: string, values: readonly string[] | undefined) =>
+    value === undefined ? "" : `<h4>${label}</h4>${para(value)}`;
+  const steps = (label: string, values: readonly string[] | undefined) =>
     values === undefined || values.length === 0
       ? ""
+      : `<h4>${label}</h4>${values.map((value) => para(value)).join("")}`;
+  const list = (label: string, values: readonly string[]) =>
+    values.length === 0
+      ? ""
       : `<h4>${label}</h4><ul>${values.map((value) => `<li>${esc(value)}</li>`).join("")}</ul>`;
-  return `<article id="${SPLIT_ANCHOR}-draft" class="issue-split-draft" aria-label="Sub-issue ${index + 1}"><h3><span class="mono">${index + 1}.</span> ${esc(draft.title)}</h3><dl class="issue-split-facts">${facts
-    .map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
-    .join(
-      "",
-    )}</dl>${text("Problem", draft.problem)}${text("Evidence", draft.evidence)}${list("Changes", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Leave alone", draft.leaveAlone)}${text("Other notes", draft.other)}</article>`;
+  return `<div id="${SPLIT_ANCHOR}-draft" class="issue-split-draft" aria-live="polite" aria-label="Sub-issue ${index + 1}"><small>${esc(draftHeader(split, draft, index))}</small><h3>${esc(draft.title)}</h3>${para(draft.problem)}${para(draft.evidence)}${steps("Proposed change", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Out of scope", draft.leaveAlone)}${text("Other notes", draft.other)}</div>`;
 }
 
-function dependencies(split: StatusSplit, draft: StatusSplitDraft): string {
-  const waits = draft.waitsFor.flatMap((position) => {
-    const before = split.drafts[position];
-    return before ? [`${position + 1}. ${before.title}`] : [];
-  });
-  if (waits.length) return esc(`Waits for ${waits.join(", ")} to merge`);
-  return split.drafts.length > 1 ? "None; starts in parallel" : "None";
+/** "Approving creates both sub-issues in Linear and assigns them to agents. ENG-1 waits for both to merge." */
+function approveLine(count: number, identifier: string, linear: boolean): string {
+  const where = linear ? " in Linear" : "";
+  if (count === 1)
+    return `Approving creates the sub-issue${where} and assigns it to an agent. ${identifier} waits for it to merge.`;
+  if (count === 2)
+    return `Approving creates both sub-issues${where} and assigns them to agents. ${identifier} waits for both to merge.`;
+  return `Approving creates all ${counted(count, "sub-issue")}${where} and assigns them to agents. ${identifier} waits for all of them to merge.`;
 }
 
 function decisionForm(input: SplitCardInput): string {
@@ -164,20 +270,17 @@ function decisionForm(input: SplitCardInput): string {
       })
       .join("")}`;
   const id = question.id;
-  const disabled = questionAnswerLocked(id) ? ' disabled=""' : "";
+  const locked = questionAnswerLocked(id);
+  const disabled = locked ? ' disabled=""' : "";
   const approve = question.options.find((option) => /^split into /i.test(option));
   const keep = question.options.find((option) => option === KEEP_OPTION);
   const canApprove = approve !== undefined && linear;
-  const where = linear ? ` in Linear under ${identifier}, each blocking it,` : "";
-  const explain = [
-    canApprove
-      ? `<b>Approve</b> files ${plural(count, "sub-issue")}${where} and delegates each to Paws. ${identifier} stops its own work, waits for them, and is complete when every one of them merges.`
-      : "No connected issue source can file sub-issues for this issue, so the split cannot be approved here.",
-    keep ? `<b>Keep as one issue</b> sends the agent back to the work as one pull request.` : "",
-    "<b>Send feedback</b> passes your note to the agent, which can propose a revised split.",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const explain = canApprove
+    ? approveLine(count, identifier, linear)
+    : "No connected issue source can file sub-issues for this issue, so the split cannot be approved here.";
+  const open = feedbackShown(id);
+  const draft = questionAnswerDraft(id);
+  const sendDisabled = locked || draft.trim() === "" ? ' disabled=""' : "";
   const buttons = [
     canApprove
       ? `<button class="btn primary" type="submit" name="option" value="${esc(approve)}"${disabled}>Approve split</button>`
@@ -185,8 +288,9 @@ function decisionForm(input: SplitCardInput): string {
     keep
       ? `<button class="btn" type="submit" name="option" value="${esc(keep)}"${disabled}>Keep as one issue</button>`
       : "",
+    `<button class="issue-split-link" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="true"${disabled}>Suggest edits</button>`,
   ].join("");
-  return `<form class="question-answer issue-split-decision" data-question-answer="${esc(id)}" data-split-feedback=""><p class="muted">${explain}</p>${buttons ? `<div class="row wrap">${buttons}</div>` : ""}<label class="field"><span>Feedback for a revised split</span><textarea name="answer" rows="3" maxlength="10000"${disabled}>${esc(questionAnswerDraft(id))}</textarea></label><div class="row wrap"><button class="btn" type="submit"${disabled}>Send feedback</button></div><p class="muted" role="status">${esc(questionAnswerMessage(id))}</p></form>`;
+  return `<form class="question-answer issue-split-decision" data-question-answer="${esc(id)}" data-split-feedback=""><p>${esc(explain)}</p><div class="row wrap issue-split-choices"${open ? " hidden" : ""}>${buttons}</div><div class="issue-split-feedback"${open ? "" : " hidden"}><textarea name="answer" rows="2" maxlength="10000" aria-label="Proposal feedback" placeholder="What should the agent change in these drafts?"${disabled}>${esc(draft)}</textarea><div class="row wrap"><button class="btn" type="submit" data-split-send=""${sendDisabled}>Send feedback</button><button class="btn" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="false"${disabled}>Cancel</button></div></div><p class="muted" role="status">${esc(questionAnswerMessage(id))}</p></form>`;
 }
 
 /**
