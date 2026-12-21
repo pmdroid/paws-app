@@ -16,6 +16,8 @@ import {
   WORK_FILE_INPUT_LIMITS,
   WORK_FILE_MAX_BYTES,
   WORK_FILE_TYPES_TEXT,
+  workFileDownloadName,
+  workFileServedType,
 } from "./limits";
 import { WORK_FILES_API_PATH, workFilePath } from "./publisher";
 import { addWorkItemFile, checkWorkFileInputs, type WorkFileStorage } from "./store";
@@ -253,9 +255,12 @@ async function download(
     status: 200,
     headers: {
       ...PRIVATE,
-      "content-type": file.mediaType,
+      "content-type": workFileServedType(file.mediaType),
       "content-length": String(file.sizeBytes),
-      "content-disposition": disposition(file.filename, INLINE_WORK_FILE_TYPES.has(file.mediaType)),
+      "content-disposition": disposition(
+        workFileDownloadName(file.filename, file.mediaType),
+        INLINE_WORK_FILE_TYPES.has(file.mediaType),
+      ),
       "content-security-policy": "sandbox; default-src 'none'",
       "cross-origin-resource-policy": "same-origin",
     },

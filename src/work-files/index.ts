@@ -5,7 +5,9 @@ export {
   WORK_FILE_MAX_BYTES,
   WORK_FILE_OUTPUT_LIMIT,
   WORK_FILE_TYPES_TEXT,
+  workFileDownloadName,
   workFileName,
+  workFileServedType,
   workFileType,
 } from "./limits";
 export type { WorkFileRefusal } from "./limits";
