@@ -205,6 +205,12 @@ form.settings-stack {
 .settings-table .settings-buttons {
   column-gap: var(--s-4);
 }
+.settings-checks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
 .settings-fill {
   width: 100%;
 }

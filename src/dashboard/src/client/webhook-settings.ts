@@ -1,6 +1,9 @@
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { settingsButtons } from "./settings-forms";
+import { paintSettingsActions, settingsStatus, settingsTable } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 import {
   blankSetupDraft,
   setupOrigin,
@@ -31,7 +34,8 @@ type View = {
   setup?: WebhookSetupInvite | null;
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
-type Feedback = { text: string; failed?: boolean };
+/** `id` names the subscription the message is about. */
+type Feedback = { text: string; failed?: boolean; id?: string };
 
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
   ["question.opened", "Blocking question opened"],
@@ -44,13 +48,13 @@ const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
   ["webhook.test", "Endpoint test"],
 ]);
 const ALL_PROJECTS = "All projects";
-const STATUS_LABELS: ReadonlyMap<string, string> = new Map([
-  ["delivered", "Delivered"],
-  ["pending", "Pending"],
-  ["queued", "Queued"],
-  ["retrying", "Pending retry"],
-  ["failed", "Failed"],
-  ["skipped", "Skipped"],
+const DELIVERY: ReadonlyMap<string, Parameters<typeof settingsStatus>> = new Map([
+  ["delivered", ["ok", "Delivered"]],
+  ["pending", ["off", "Pending"]],
+  ["queued", ["off", "Queued"]],
+  ["retrying", ["attention", "Pending retry"]],
+  ["failed", ["bad", "Failed"]],
+  ["skipped", ["off", "Skipped"]],
 ]);
 const LABELS: Record<Action, string> = {
   test: "Send test",
@@ -73,12 +77,19 @@ const FAILURE: Record<Action, string> = {
   rotate: "Couldn’t rotate the signing secret.",
   remove: "Couldn’t remove this webhook.",
 };
+const DAY_AND_TIME = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 const eventLabel = (type: string) => EVENT_LABELS.get(type) ?? type;
 const disabled = (off: boolean) => (off ? " disabled" : "");
 const timestamp = (value: Delivery["attemptedAt"]) => {
   if (value === null) return "Not yet attempted";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "Not recorded" : parsed.toLocaleString();
+  return Number.isNaN(parsed.getTime()) ? "Not recorded" : DAY_AND_TIME.format(parsed);
 };
 
 async function request<T>(
@@ -112,6 +123,7 @@ async function request<T>(
 
 export function createWebhookSettings() {
   let root: HTMLElement | null = null;
+  let header: HTMLElement | null = null;
   let engine: string | null = null;
   let controller = new AbortController();
   let view: View | null = null;
@@ -123,24 +135,31 @@ export function createWebhookSettings() {
   let setupMessage: Feedback | null = null;
   let busy = false;
 
-  const receiptRows = (deliveries: Delivery[]) =>
-    deliveries.length
-      ? `<ul class="flex flex-col gap-2" aria-label="Recent deliveries">${deliveries
-          .map(
-            (delivery) =>
-              `<li><span>${esc(eventLabel(delivery.type))}</span><span class="ds-hint">${esc(STATUS_LABELS.get(delivery.status) ?? delivery.status)} · ${esc(timestamp(delivery.attemptedAt))}</span></li>`,
-          )
-          .join("")}</ul>`
-      : '<p class="ds-hint">No deliveries yet.</p>';
+  const deliveriesTable = (deliveries: Delivery[]) =>
+    settingsTable({
+      label: "Recent deliveries",
+      columns: [{ label: "Event" }, { label: "Delivery" }, { label: "Last attempt" }],
+      rows: deliveries.map((delivery) => ({
+        cells: [
+          esc(eventLabel(delivery.type)),
+          settingsStatus(...(DELIVERY.get(delivery.status) ?? ["off", delivery.status])),
+          esc(timestamp(delivery.attemptedAt)),
+        ],
+      })),
+      empty: "No deliveries yet.",
+    });
 
   const notice = (value: Feedback | null) =>
     value
-      ? `<p class="settings-message${value.failed ? " err" : ""}" role="${value.failed ? "alert" : "status"}">${esc(value.text)}</p>`
+      ? `<div role="${value.failed ? "alert" : "status"}">${settingsStatus(value.failed ? "bad" : "ok", value.text)}</div>`
       : "";
   const activeSetup = () => view?.setup != null;
 
   const actionButton = (action: Action, id: string, unavailable = false) =>
     `<button class="btn" type="button" data-webhook-action="${action}" data-webhook-id="${esc(id)}"${disabled(busy || secret !== null || setupReveal !== null || unavailable)}>${LABELS[action]}</button>`;
+
+  const confirmationGroup = (action: "remove" | "rotate") =>
+    `<div class="settings-stack" role="group" aria-label="Confirm ${LABELS[action].toLowerCase()}"><p>${action === "remove" ? "Remove this subscription and stop sending its events?" : "Replace this key and pause deliveries until the new key is tested?"}</p>${settingsButtons(`<button class="btn primary" type="button" data-webhook-confirm${disabled(busy)}>${LABELS[action]}</button><button class="btn" type="button" data-webhook-cancel${disabled(busy)}>Cancel</button>`)}</div>`;
 
   const renderSubscriptions = ({ subscriptions, projects }: View) =>
     subscriptions
@@ -150,32 +169,61 @@ export function createWebhookSettings() {
             ? ALL_PROJECTS
             : (projects.find((project) => project.id === sub.projectId)?.name ??
               "Unavailable project");
-        const state = sub.enabled ? "Enabled" : sub.verified ? "Disabled" : "Unverified";
-        const confirm = confirmation?.id === sub.id ? confirmation.action : null;
-        return `<section class="ds-setting" aria-label="Webhook for ${esc(name)}">
-      <div><h3 class="font-medium">${esc(name)}</h3><p class="ds-hint break-all">${esc(sub.url)}</p><p class="ds-hint">${state}</p></div>
-      <div class="col">
-        <p>${sub.events.map((event) => esc(eventLabel(event))).join(", ")}</p>
-        <div class="row flex-wrap">
-          ${actionButton("test", sub.id)}
-          ${sub.enabled ? actionButton("disable", sub.id) : actionButton("enable", sub.id, !sub.verified)}
-          ${actionButton("rotate", sub.id)}
-          ${actionButton("remove", sub.id)}
-        </div>
-        ${confirm ? `<div class="col" role="group" aria-label="Confirm ${LABELS[confirm].toLowerCase()}"><p class="sub">${confirm === "remove" ? "Remove this subscription and stop sending its events?" : "Replace this key and pause deliveries until the new key is tested?"}</p><div class="row"><button class="btn primary" type="button" data-webhook-confirm${disabled(busy)}>Confirm</button><button class="btn" type="button" data-webhook-cancel${disabled(busy)}>Cancel</button></div></div>` : ""}
-        ${receiptRows(sub.deliveries ?? [])}
-      </div>
-    </section>`;
+        const state = sub.enabled
+          ? settingsStatus("ok", "Enabled")
+          : sub.verified
+            ? settingsStatus("off", "Disabled")
+            : `${settingsStatus("attention", "Unverified")}<p class="ds-hint">Send a test before you enable it.</p>`;
+        const buttons = settingsButtons(
+          actionButton("test", sub.id) +
+            (sub.enabled
+              ? actionButton("disable", sub.id)
+              : actionButton("enable", sub.id, !sub.verified)) +
+            actionButton("rotate", sub.id) +
+            actionButton("remove", sub.id),
+        );
+        return `<section aria-label="Webhook for ${esc(name)}">${settingsRow(
+          { label: name, hint: sub.events.map(eventLabel).join(", ") },
+          `${state}<code class="break-all">${esc(sub.url)}</code>${confirmation?.id === sub.id ? confirmationGroup(confirmation.action) : buttons}${message?.id === sub.id ? notice(message) : ""}${deliveriesTable(sub.deliveries ?? [])}`,
+        )}</section>`;
       })
       .join("");
 
+  const subscriptionsMarkup = () => {
+    const secretRow = secret
+      ? settingsRow(
+          {
+            label: "Signing secret",
+            controlId: "webhook-secret",
+            hint: "Copy it now. Paws won’t show it again.",
+          },
+          `<input id="webhook-secret" type="text" autocomplete="off" spellcheck="false" readonly aria-describedby="webhook-secret-hint" value="${esc(secret)}">${settingsButtons('<button class="btn" type="button" data-webhook-dismiss>Done</button>')}`,
+        )
+      : "";
+    if (!view)
+      return `${secretRow}${settingsRow(
+        { label: "Webhooks" },
+        message
+          ? `${notice(message)}${settingsButtons(`<button type="button" class="btn" data-webhook-refresh${disabled(!engine || busy)}>Try again</button>`)}`
+          : '<p class="ds-hint" role="status">Loading webhooks…</p>',
+      )}`;
+    const about = message?.id;
+    const general =
+      message && !view.subscriptions.some((sub) => sub.id === about)
+        ? settingsRow({ label: "Last change" }, notice(message))
+        : "";
+    return `${secretRow}${general}${renderSubscriptions(view) || '<p class="settings-empty">No subscriptions configured.</p>'}`;
+  };
+
   const paint = () => {
     if (!root) return;
-    const note = notice(message);
+    paintSettingsActions(
+      `<button class="btn compact" type="button" data-webhook-refresh${disabled(!engine || busy || setupReveal !== null)}>Refresh deliveries</button>`,
+    );
     const setup =
-      view?.setup !== undefined || setupReveal
+      view || setupReveal
         ? webhookSetupMarkup({
-            invite: view?.setup ?? null,
+            invite: view ? view.setup : null,
             projects: view?.projects ?? [],
             eventTypes: view?.eventTypes ?? [],
             eventLabel,
@@ -185,40 +233,14 @@ export function createWebhookSettings() {
             blocked: busy || secret !== null || setupReveal !== null,
             note: notice(setupMessage),
           })
-        : view
-          ? '<section aria-label="Connect Hoot" class="col"><h2 class="ds-settings-section">Connect Hoot</h2><p class="sub">Update Paws to create a Hoot setup token.</p></section>'
-          : "";
-    const setReveal = () => {
-      if (!setupReveal) return;
-      const field = root?.querySelector<HTMLInputElement>("#webhook-setup-token");
-      if (field) field.value = setupReveal.token;
-    };
-    const secretSection = secret
-      ? `<section class="ds-setting"><div><label for="webhook-secret">Signing secret</label><p class="ds-hint">Copy it now. Paws won’t show it again.</p></div><div class="ds-controls"><input id="webhook-secret" type="text" autocomplete="off" readonly value="${esc(secret)}"><button class="btn" type="button" data-webhook-dismiss>Done</button></div></section>`
-      : "";
-    if (!view) {
-      renderMarkup(
-        root,
-        `${secretSection}${setup}${
-          note
-            ? `${note}<button type="button" class="btn" data-webhook-refresh${disabled(!engine || busy)}>Try again</button>`
-            : '<p class="sub" role="status">Loading webhooks…</p>'
-        }`,
-      );
-      setReveal();
-      return;
-    }
+        : "";
     renderMarkup(
       root,
-      `
-      ${note}
-      ${secretSection}
-      ${setup}
-      <div class="row flex-wrap"><h2 class="ds-settings-section grow">Subscriptions</h2><button class="btn" type="button" data-webhook-refresh${disabled(busy)}>Refresh deliveries</button></div>
-      ${renderSubscriptions(view) || '<p class="sub">No subscriptions configured.</p>'}
-    `,
+      `<div>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
     );
-    setReveal();
+    // The token is set on the field and never written into the markup.
+    const field = root.querySelector<HTMLInputElement>("#webhook-setup-token");
+    if (setupReveal && field) field.value = setupReveal.token;
   };
 
   const refresh = async (target: string, signal: AbortSignal) => {
@@ -267,7 +289,7 @@ export function createWebhookSettings() {
     if (signal.aborted) return;
     const ok = result.ok && result.value?.ok !== false && result.value?.delivered !== false;
     if (ok && action === "rotate" && result.value?.secret) secret = result.value.secret;
-    message = ok ? { text: SUCCESS[action] } : { text: FAILURE[action], failed: true };
+    message = ok ? { text: SUCCESS[action], id } : { text: FAILURE[action], failed: true, id };
     await refresh(target, signal);
     if (signal.aborted) return;
     busy = false;
@@ -434,6 +456,9 @@ export function createWebhookSettings() {
         root?.removeEventListener(name, handler);
         next?.addEventListener(name, handler);
       }
+      header?.removeEventListener("click", click);
+      header = next && document.querySelector<HTMLElement>("#settings-head-actions");
+      header?.addEventListener("click", click);
       const secretField = root?.querySelector<HTMLInputElement>("#webhook-secret");
       if (secretField) {
         secretField.value = "";
