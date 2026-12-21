@@ -142,7 +142,20 @@ html.dark {
 }
 
 @theme {
-  --spacing-control: 2.25rem;
+  --spacing-control: 1.75rem;
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-lg: 15px;
+  --text-lg--line-height: 22px;
+  --text-xl: 15px;
+  --text-xl--line-height: 22px;
+  --text-2xl: 20px;
+  --text-2xl--line-height: 28px;
+  --leading-relaxed: 20px;
 }
 
 @theme inline {

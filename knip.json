@@ -8,6 +8,7 @@
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/boundaries/*.ts",
+    "test/dashboard-screens/*.ts",
     "test/local/*.ts",
     "test/proofs/*.ts",
     ".agents/probes/*.ts",
