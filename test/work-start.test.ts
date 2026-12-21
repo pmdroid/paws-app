@@ -43,16 +43,17 @@ async function openStore(): Promise<Db> {
         { id: "cy", linearUserId: "linear-cy", name: "Cy", email: "cy@example.test" },
       ]),
     (q) =>
-      q.orm.insert(q.t.workspaceMember).values([
-        member("ada", "admin"),
-        member("bo", "member"),
-        { ...member("cy", "member"), revokedAt: 5 },
-      ]),
+      q.orm
+        .insert(q.t.workspaceMember)
+        .values([
+          member("ada", "admin"),
+          member("bo", "member"),
+          { ...member("cy", "member"), revokedAt: 5 },
+        ]),
     (q) =>
-      q.orm.insert(q.t.repositoryCatalog).values([
-        catalog("acme", "widgets"),
-        catalog("acme", "gadgets"),
-      ]),
+      q.orm
+        .insert(q.t.repositoryCatalog)
+        .values([catalog("acme", "widgets"), catalog("acme", "gadgets")]),
   );
   return db;
 }
@@ -247,7 +248,10 @@ test("a member starts work on any connected repository, and one that is not conn
 
 test("the command refuses people who may not act", async () => {
   const db = await openStore();
-  const revoked = await saveWork(db, request({ actor: { workspaceId: "workspace", userId: "cy" } }));
+  const revoked = await saveWork(
+    db,
+    request({ actor: { workspaceId: "workspace", userId: "cy" } }),
+  );
   expect(!revoked.ok && revoked.refusal.reason).toBe("actor");
   const stranger = await saveWork(
     db,
