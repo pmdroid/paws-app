@@ -1,3 +1,4 @@
+import type { SubIssueDraft } from "./plan";
 import { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./sub-issue-format";
 
 export type RemainingPart = { title: string; scope: string };
@@ -52,4 +53,21 @@ export function withLeftForLater(body: string, remaining: readonly RemainingPart
   if (remaining.length === 0) return body;
   const parts = remaining.map((part) => `### ${part.title}\n\n${part.scope}`);
   return `${body.trim()}\n\n## Left for later\n\n${parts.join("\n\n")}`;
+}
+
+/**
+ * The work each part a merged pull request left for later becomes: its scope, a line naming the
+ * merged work it continues, and one acceptance line. The parts never block each other.
+ */
+export function remainingPartDrafts(
+  parts: readonly RemainingPart[],
+  identifier: string,
+  pullUrl: string,
+): SubIssueDraft[] {
+  return parts.map((part) => ({
+    title: part.title,
+    description: `${part.scope}\n\nContinues ${identifier}, whose pull request merged: ${pullUrl}`,
+    acceptanceCriteria: ["Everything the scope above lists is done"],
+    blockedBy: [],
+  }));
 }

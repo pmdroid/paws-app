@@ -43,6 +43,7 @@ import {
   TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   TIME_LIMIT_VERIFYING_REASON,
   UNACCEPTED_TIME_LIMIT_OPTIONS,
+  remainingPartDrafts,
   type AwakeBreakdown,
   type AwakeCategory,
   type StageLimits,
@@ -63,6 +64,7 @@ import {
   type WorkBrief,
   type IssueRef,
   type RunnerCapacityWait,
+  type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
@@ -1448,6 +1450,11 @@ type CompleteMergedInput = {
   itemId: string;
   now: number;
   announce?: (q: Q, item: WorkItemRecord) => Steps<void>;
+  /**
+   * Keeps the parts the pull request left for later when the item has no Linear issue to file
+   * them under, in the merge's transaction. It must save nothing twice for the same item.
+   */
+  keepLeftForLater?: (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]) => Steps<void>;
 };
 
 export function* completeMergedItemSteps(
@@ -1480,6 +1487,21 @@ export function* completeMergedItemSteps(
     now: input.now,
   });
   const remaining = (yield* getPullRequestDraftSteps(q, current.id))?.remaining;
+  const pullUrl =
+    fact.pullUrl ??
+    `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`;
+  if (remaining?.length && current.linearIssueId === null) {
+    if (input.keepLeftForLater)
+      yield* input.keepLeftForLater(
+        q,
+        current,
+        remainingPartDrafts(remaining, current.key, pullUrl),
+      );
+    else
+      journal(
+        `item ${current.key} merged with ${remaining.length} parts left for later and nowhere to keep them`,
+      );
+  }
   if (remaining?.length && current.linearIssueId !== null)
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
@@ -1491,9 +1513,7 @@ export function* completeMergedItemSteps(
         issueId: current.linearIssueId,
         identifier: current.linearIdentifier,
         repository: `${fact.repositoryOwner}/${fact.repositoryName}`,
-        pullUrl:
-          fact.pullUrl ??
-          `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`,
+        pullUrl,
         parts: remaining,
       },
       now: input.now,

@@ -1076,6 +1076,7 @@ import { startFreshBudgetSteps } from "./time-budget";
 import { toolchainPullContext } from "./toolchain-pull";
 import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
 import { questionEffects } from "./question-effects";
+import { keepLeftForLaterSteps } from "./left-for-later";
 import {
   CONTINUE_FROM_TIP,
   SAVED_WORK_REASON,
@@ -9383,6 +9384,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ciRerunLimit: async (item) => (await this.repositoryLimits(item.id))?.ci_reruns,
         completed: () => this.dispatch(),
         announceMerged: (q, current) => this.announceMergedSteps(q, current),
+        keepLeftForLater: keepLeftForLaterSteps(() => this.now()),
       },
     );
     const step = await trackReadinessReads(markRead, advance);
@@ -10413,6 +10415,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         itemId: item.id,
         now: this.now(),
         announce: (inner, current) => this.announceMergedSteps(inner, current),
+        keepLeftForLater: keepLeftForLaterSteps(() => this.now()),
       }),
     );
     if (!merged) return;
