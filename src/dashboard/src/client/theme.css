@@ -3443,3 +3443,53 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     margin-inline-start: 0;
   }
 }
+.issue-vm-setup :is(.issue-vm-lede, .issue-vm-replacement) {
+  margin-block: var(--s-2);
+  color: var(--g8);
+}
+.issue-vm-attempt {
+  margin-block-start: var(--s-3);
+}
+.issue-vm-attempt-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.issue-vm-attempt-meta,
+.issue-vm-step :is(.issue-vm-step-at, .issue-vm-step-time) {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.issue-vm-step {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  gap: var(--s-2);
+  border-top: 1px solid var(--g3);
+  padding-block: var(--s-2);
+}
+.issue-vm-step :is(.issue-vm-step-at, .issue-vm-step-time) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.issue-vm-step[data-vm-step-state="upcoming"] .issue-vm-step-label {
+  color: var(--g7);
+}
+.issue-vm-step-detail {
+  grid-column: 2 / -1;
+  color: var(--bad-text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .issue-vm-step {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  .issue-vm-step .issue-vm-step-at {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}

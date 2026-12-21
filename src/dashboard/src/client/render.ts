@@ -60,6 +60,7 @@ import {
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
+import { issueVmSetupSection, issueVmSetupView } from "./issue-vm-setup";
 import {
   attemptsOf,
   checkFailed,
@@ -396,6 +397,13 @@ function issuePage(
   const earlier = snapshot.earlierSessions;
   const run = itemRun(snapshot, item, earlier);
   const verdict = attemptVerdict(snapshot, item, run);
+  const vmSetup = issueVmSetupView({
+    state: item.state,
+    issueVm: snapshot.issueVm,
+    attempts: snapshot.issueVmAttempts ?? [],
+    run,
+    generatedAt: snapshot.generatedAt,
+  });
   const engine = engineUrl === null ? null : parseEngineUrl(engineUrl);
   const transcriptPath =
     run === undefined ? null : dashboardPath(`/runs/${encodeURIComponent(run.id)}/transcript`);
@@ -480,7 +488,12 @@ function issuePage(
       visualReview: Boolean(item.visualReviews?.length),
       ci: Boolean(ciWait),
       merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
-    });
+    }).map((stage) =>
+      // No agent work shows before the issue VM's runner is online and the agent starts.
+      vmSetup?.settingUp && stage.id === "implementation" && stage.state === "current"
+        ? { ...stage, glyph: "queued" as const, text: "Setting up VM" }
+        : stage,
+    );
     const titleLink = item.pr && safeHref(item.pr.url);
     const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
     const evidence = run ? runEvidence(snapshot, run.id) : [];
@@ -600,7 +613,7 @@ function issuePage(
           : run
             ? executionControls(item, run)
             : "",
-      main: `${asks}${mcpStartRequestSlot(item)}${progressHtml}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+      main: `${asks}${mcpStartRequestSlot(item)}${progressHtml}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
@@ -646,6 +659,7 @@ function issuePage(
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
+    ${issueVmSetupSection(vmSetup, false)}
     ${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
     ${

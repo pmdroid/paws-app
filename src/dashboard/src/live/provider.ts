@@ -1,4 +1,4 @@
-import { itemIssueVmStatusSteps } from "../../../issue-vm";
+import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 /**
@@ -373,7 +373,13 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "session"
+    | "followUps"
+    | "filedFrom"
+    | "ciRuns"
+    | "issueVm"
+    | "issueVmAttempts"
+    | "untrustedFeedback"
+    | "session"
   > & {
     id: string;
     issue: StatusItem;
@@ -594,6 +600,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     issue: detail.issue,
     costItemId: detail.costItemId,
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
+    ...(detail.issueVmAttempts?.length ? { issueVmAttempts: detail.issueVmAttempts } : {}),
     earlierSessions: detail.items.filter((item) => item !== detail.issue),
     blocks: detail.blocks,
     risk: detail.risk,
@@ -682,6 +689,8 @@ async function readItemDetail(
   const { vm, phase } = await store.run((q) =>
     itemIssueVmStatusSteps(q, current.record.id, (options.now?.() ?? new Date()).getTime()),
   );
+  const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
+  const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -705,6 +714,16 @@ async function readItemDetail(
             since: new Date(phase.since).toISOString(),
           },
         }),
+    issueVmAttempts: attempts.map((attempt) => ({
+      ...attempt,
+      requestedAt: new Date(attempt.requestedAt).toISOString(),
+      createdAt: at(attempt.createdAt),
+      packagesAt: at(attempt.packagesAt),
+      runnerInstallAt: at(attempt.runnerInstallAt),
+      runnerOnlineAt: at(attempt.runnerOnlineAt),
+      reusedAt: at(attempt.reusedAt),
+      endedAt: at(attempt.endedAt),
+    })),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
