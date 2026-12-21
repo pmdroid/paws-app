@@ -46,7 +46,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). With `PAWS_SIGN_IN=github` in the env file it leaves Linear out and prints the GitHub sign-in callback URL, `<PAWS_PUBLIC_URL>/auth/github/callback`, to add to the GitHub App ([sign in with GitHub](workspace-access.md#sign-in-with-github-without-linear)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
 
 A workspace admin rotates the saved Linear webhook signing secret through the Settings API: `POST /api/settings/linear-client/webhook-secret` with `{"webhookSecret": "…"}`. The next delivery is checked against the new secret, without a restart. While `LINEAR_WEBHOOK_SECRET` is set, the rotation is refused. When the saved secret can't be read, Linear deliveries get 401.
 
