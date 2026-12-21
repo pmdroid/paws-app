@@ -12,6 +12,21 @@ export {
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
   type VmSettingsDescription,
+  type IssueLifecycleEvent,
+  type IssuePollResult,
+  type IssueProvider,
+  type IssueProviderActor,
+  type IssueProviderBrief,
+  type IssueProviderConnection,
+  type IssueProviderEvent,
+  type IssueProviderHealthRow,
+  type IssueProviderInstance,
+  type IssueProviderStatus,
+  type IssuePullRequestLink,
+  type IssueRequestOptions,
+  type IssueWebhookRequest,
+  type IssueWebhookResult,
+  type ResolvedIssueActor,
 } from "./api";
 
 const metadata = z.object({
@@ -84,3 +99,16 @@ export {
   hetznerVmProfileSettings,
   hetznerVmPlacementSettings,
 } from "./builtins/hetzner";
+
+export {
+  createFakeIssueProvider,
+  fakeIssueProviderDefinition,
+  FAKE_DELIVERY_HEADER,
+  FAKE_SIGNATURE_HEADER,
+  type FakeIssueProvider,
+} from "./fake-issue-provider";
+export {
+  runIssueProviderContract,
+  type IssueProviderContractCheck,
+  type IssueProviderContractFixture,
+} from "./issue-provider-contract";

@@ -37,3 +37,4 @@ export * from "./tool-grants";
 export * from "./run-bundles";
 export * from "./connection-reads";
 export * from "./untrusted-feedback";
+export * from "./issue-providers";

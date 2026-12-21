@@ -1,0 +1,392 @@
+import type { IssueRef } from "../core";
+import {
+  activeWorkspaceMemberByEmailSteps,
+  claimNextIssueProviderEventSteps,
+  commitIssueProviderEventsSteps,
+  issueProviderCursorSteps,
+  newerIssueProviderEventHandledSteps,
+  retryIssueProviderEventSteps,
+  setIssueProviderCursorSteps,
+  settleIssueProviderEventSteps,
+  type Db,
+  type IssueProviderEventOutcome,
+  type IssueProviderEventRecord,
+} from "../db";
+import { journal, journalCaught } from "../journal";
+import type {
+  IssueProvider,
+  IssueProviderBrief,
+  IssueProviderEvent,
+  IssueProviderInstance,
+  ResolvedIssueActor,
+} from "../plugins";
+import { createBodyReader } from "../webhook-body";
+
+/** The webhook address of each provider instance is this prefix and the instance name. */
+export const ISSUE_WEBHOOK_PREFIX = "/webhooks/issues/";
+
+/** Poll for what webhooks missed this often unless the instance says otherwise. */
+export const DEFAULT_ISSUE_POLL_MS = 5 * 60_000;
+
+/** A failing event is tried this many times before core stops. */
+export const MAX_EVENT_ATTEMPTS = 5;
+
+const CLAIM_LEASE_MS = 2 * 60_000;
+const RETRY_BASE_MS = 30_000;
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
+const INSTANCE_NAME = /^[a-z][a-z0-9-]*$/;
+
+const readBody = createBodyReader({ slots: 16 });
+
+/** The workspace member who asked for the work. They own it. */
+export type IssueWorkOwner = { workspaceId: string; userId: string };
+
+/** A verified start that an authorised member asked for. */
+export type IssueStartRequest = {
+  instance: string;
+  /** Stable for this start request: the same key must return the same work. */
+  eventKey: string;
+  issue: IssueRef;
+  brief: IssueProviderBrief;
+  /** External ids of the issues that block this one, when the provider reads them. */
+  blockedBy: readonly string[];
+  owner: IssueWorkOwner;
+  actor: ResolvedIssueActor;
+};
+
+export type IssueStartOutcome =
+  | { kind: "started"; session?: { url: string; title: string } }
+  | { kind: "refused"; reason: string };
+
+/** What core does with provider events once they are verified, de-duplicated and authorised. */
+export type IssueIntakeHandlers = {
+  start(request: IssueStartRequest): Promise<IssueStartOutcome>;
+  changed?(input: { instance: string; issue: IssueRef; occurredAtMs: number }): Promise<void>;
+  closed?(input: {
+    instance: string;
+    issue: IssueRef;
+    outcome: "completed" | "cancelled";
+    closedAtMs: number;
+  }): Promise<void>;
+};
+
+/** Maps a person the provider knows to a workspace member, or null when they may not act. */
+export type IssueActorAuthorizer = (
+  actor: ResolvedIssueActor,
+  event: Pick<IssueProviderEvent, "instance" | "event">,
+) => Promise<IssueWorkOwner | null>;
+
+/**
+ * Invited people only: the actor's email must belong to an active, unrevoked workspace member.
+ * A source that doesn't share the email can't start work.
+ */
+export function authorizeWorkspaceMemberByEmail(db: Db): IssueActorAuthorizer {
+  return async (actor) => {
+    if (actor.email === null || actor.email.trim().length === 0) return null;
+    const member = await db.run((q) => activeWorkspaceMemberByEmailSteps(q, actor.email!.trim()));
+    return member === null ? null : { workspaceId: member.workspaceId, userId: member.userId };
+  };
+}
+
+export type IssueIntakeOptions = {
+  db: Db;
+  providers: readonly IssueProviderInstance[];
+  handlers: IssueIntakeHandlers;
+  authorize: IssueActorAuthorizer;
+  now?: () => number;
+  /** Names this process's claims. */
+  owner?: string;
+};
+
+export type IssueIntake = ReturnType<typeof createIssueIntake>;
+
+/**
+ * The one intake path for issue providers. Each instance gets a webhook address and a catch-up
+ * poll; both store verified events, and one worker hands them to core in order per issue.
+ * De-duplication, replay handling, authorisation and ownership live here, not in providers.
+ */
+export function createIssueIntake(options: IssueIntakeOptions) {
+  const now = options.now ?? Date.now;
+  const owner = options.owner ?? `issue-intake:${crypto.randomUUID()}`;
+  const instances = new Map<string, IssueProviderInstance>();
+  for (const entry of options.providers) {
+    if (!INSTANCE_NAME.test(entry.instance))
+      throw new Error(`Issue provider instance "${entry.instance}" has an invalid name.`);
+    if (entry.definition.kind !== "issue-provider")
+      throw new Error(`Plugin "${entry.definition.name}" is not an issue provider.`);
+    if (instances.has(entry.instance))
+      throw new Error(`Duplicate issue provider instance "${entry.instance}".`);
+    instances.set(entry.instance, entry);
+  }
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  let draining: Promise<void> | null = null;
+  let again = false;
+  let stopped = false;
+
+  async function commit(
+    instance: string,
+    events: readonly IssueProviderEvent[],
+    source: "webhook" | "poll",
+    deliveryId: string | null,
+  ): Promise<number> {
+    // A provider can only speak for its own instance; anything else is dropped here.
+    const own = events.filter((event) => event.instance === instance && validEvent(event));
+    if (own.length < events.length)
+      journal(
+        `issue intake dropped ${events.length - own.length} malformed event(s) from ${instance}`,
+      );
+    const added = await options.db.transaction((q) =>
+      commitIssueProviderEventsSteps(
+        q,
+        own.map((event) => ({
+          instance,
+          eventId: event.eventId,
+          externalId: event.externalId,
+          key: event.key,
+          event: event.event,
+          actorId: event.actor?.id ?? null,
+          closeOutcome: event.event === "issue_closed" ? (event.outcome ?? "completed") : null,
+          occurredAtMs: event.occurredAtMs,
+        })),
+        { source, deliveryId, now: now() },
+      ),
+    );
+    return added.length;
+  }
+
+  async function handleWebhook(instance: string, request: Request): Promise<Response> {
+    const entry = instances.get(instance);
+    if (entry === undefined) return new Response("not found", { status: 404 });
+    const connection = await entry.provider.connection();
+    if (!connection.connected)
+      return Response.json(
+        { ok: false, reason: "not_connected", detail: connection.reason },
+        { status: 503 },
+      );
+    const bytes = await readBody(request, MAX_WEBHOOK_BYTES);
+    if (bytes instanceof Response) return bytes;
+    const headers: Record<string, string> = {};
+    request.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value;
+    });
+    let result;
+    try {
+      result = await entry.provider.webhook({
+        headers,
+        body: new Uint8Array(bytes),
+        receivedAtMs: now(),
+      });
+    } catch (error) {
+      journalCaught(error, "issueIntake.webhook", null);
+      return Response.json({ ok: false, reason: "provider_error" }, { status: 500 });
+    }
+    if (!result.verified)
+      return Response.json(
+        { ok: false, reason: result.reason },
+        { status: result.reason === "bad_payload" ? 400 : 401 },
+      );
+    const added = await commit(instance, result.events, "webhook", result.deliveryId);
+    if (added > 0) void wake();
+    return Response.json({ ok: true, events: result.events.length, added });
+  }
+
+  async function pollOnce(instance: string): Promise<number> {
+    const entry = instances.get(instance);
+    if (entry === undefined) throw new Error(`Unknown issue provider instance "${instance}".`);
+    if (!(await entry.provider.connection()).connected) return 0;
+    const stored = await options.db.run((q) => issueProviderCursorSteps(q, instance));
+    const result = await entry.provider.poll(stored?.cursor ?? null);
+    const added = await commit(instance, result.events, "poll", null);
+    // The cursor moves only after the events it covers are stored.
+    await options.db.transaction((q) =>
+      setIssueProviderCursorSteps(q, instance, result.cursor, now()),
+    );
+    if (added > 0) void wake();
+    return added;
+  }
+
+  function schedulePoll(entry: IssueProviderInstance, delayMs: number) {
+    if (stopped) return;
+    const timer = setTimeout(() => {
+      void pollOnce(entry.instance)
+        .catch((error: unknown) => journalCaught(error, "issueIntake.poll", null))
+        .finally(() => schedulePoll(entry, entry.pollIntervalMs ?? DEFAULT_ISSUE_POLL_MS));
+    }, delayMs);
+    timer.unref?.();
+    timers.set(entry.instance, timer);
+  }
+
+  async function dispatch(
+    entry: IssueProviderInstance,
+    record: IssueProviderEventRecord,
+  ): Promise<{ outcome: IssueProviderEventOutcome; reason?: string }> {
+    const provider = entry.provider;
+    const issue: IssueRef = {
+      provider: entry.definition.name,
+      externalId: record.externalId,
+      key: record.key ?? record.externalId,
+    };
+    if (record.event === "issue_changed") {
+      await options.handlers.changed?.({
+        instance: entry.instance,
+        issue,
+        occurredAtMs: record.occurredAtMs,
+      });
+      return { outcome: "handled" };
+    }
+    if (record.event === "issue_closed") {
+      await options.handlers.closed?.({
+        instance: entry.instance,
+        issue,
+        outcome: record.closeOutcome ?? "completed",
+        closedAtMs: record.occurredAtMs,
+      });
+      return { outcome: "handled" };
+    }
+    const connection = await provider.connection();
+    if (!connection.connected) return { outcome: "refused", reason: "not connected" };
+    if (record.actorId === null) return { outcome: "refused", reason: "the source named no actor" };
+    const actor = await provider.resolveActor({ id: record.actorId });
+    if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
+    const ownerOfWork = await options.authorize(actor, {
+      instance: entry.instance,
+      event: record.event,
+    });
+    if (ownerOfWork === null)
+      return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
+    const brief = await provider.load(record.externalId);
+    if (brief === null) return { outcome: "refused", reason: "the issue can't be read" };
+    const blockedBy = (await provider.dependencies?.(record.externalId)) ?? [];
+    const started = await options.handlers.start({
+      instance: entry.instance,
+      eventKey: record.dedupeKey,
+      issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
+      brief,
+      blockedBy,
+      owner: ownerOfWork,
+      actor,
+    });
+    if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
+    // The work has started, so a failed link or status update is noted rather than retried:
+    // retrying the event would ask for the same start again.
+    try {
+      if (started.session) await provider.postSessionLink(record.externalId, started.session);
+      await provider.setStatus(record.externalId, "started");
+    } catch (error) {
+      journalCaught(error, "issueIntake.startedUpdate", null);
+    }
+    return { outcome: "handled" };
+  }
+
+  async function handleOne(record: IssueProviderEventRecord): Promise<void> {
+    const settle = (outcome: IssueProviderEventOutcome, error?: string) =>
+      options.db.transaction((q) =>
+        settleIssueProviderEventSteps(q, record.dedupeKey, {
+          owner,
+          outcome,
+          now: now(),
+          ...(error === undefined ? {} : { error }),
+        }),
+      );
+    const entry = instances.get(record.instance);
+    if (entry === undefined) {
+      await settle("refused", "no provider is installed under this instance");
+      return;
+    }
+    if (await options.db.run((q) => newerIssueProviderEventHandledSteps(q, record))) {
+      journal(`issue intake skipped stale ${record.event} ${record.dedupeKey}`);
+      await settle("stale");
+      return;
+    }
+    try {
+      const { outcome, reason } = await dispatch(entry, record);
+      if (reason !== undefined)
+        journal(`issue intake ${outcome} ${record.event} ${record.dedupeKey}: ${reason}`);
+      await settle(outcome, reason);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      journalCaught(error, "issueIntake.dispatch", null);
+      const result = await options.db.transaction((q) =>
+        retryIssueProviderEventSteps(q, record.dedupeKey, {
+          owner,
+          error: message,
+          nextAttemptAt: now() + RETRY_BASE_MS * 2 ** record.attempts,
+          maxAttempts: MAX_EVENT_ATTEMPTS,
+          now: now(),
+        }),
+      );
+      if (result === "failed")
+        journal(`issue intake stopped trying ${record.event} ${record.dedupeKey}: ${message}`);
+    }
+  }
+
+  /** Hand every claimable stored event to core, one at a time. */
+  async function drain(): Promise<void> {
+    for (;;) {
+      const record = await options.db.transaction((q) =>
+        claimNextIssueProviderEventSteps(q, { owner, now: now(), leaseMs: CLAIM_LEASE_MS }),
+      );
+      if (record === null) return;
+      await handleOne(record);
+    }
+  }
+
+  function wake(): Promise<void> {
+    if (draining) {
+      again = true;
+      return draining;
+    }
+    draining = (async () => {
+      for (;;) {
+        again = false;
+        await drain().catch((error: unknown) => journalCaught(error, "issueIntake.drain", null));
+        // Another delivery may have arrived while this pass ran.
+        if (!again || stopped) break;
+      }
+    })().finally(() => {
+      draining = null;
+    });
+    return draining;
+  }
+
+  return {
+    /** The instance names that have a webhook address. */
+    instances: () => [...instances.keys()],
+    provider(instance: string): IssueProvider | undefined {
+      return instances.get(instance)?.provider;
+    },
+    /** For `POST /webhooks/issues/<instance>`. Fails closed: an unverified body gets 401. */
+    handleWebhook,
+    pollOnce,
+    drain: wake,
+    start() {
+      stopped = false;
+      for (const entry of instances.values()) schedulePoll(entry, 0);
+      void wake();
+    },
+    async stop() {
+      stopped = true;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      await draining;
+    },
+  };
+}
+
+/** The instance a webhook path names, or null when it isn't an issue webhook path. */
+export function issueWebhookInstance(path: string): string | null {
+  if (!path.startsWith(ISSUE_WEBHOOK_PREFIX)) return null;
+  const instance = path.slice(ISSUE_WEBHOOK_PREFIX.length);
+  return INSTANCE_NAME.test(instance) ? instance : null;
+}
+
+function validEvent(event: IssueProviderEvent): boolean {
+  return (
+    typeof event.eventId === "string" &&
+    event.eventId.length > 0 &&
+    typeof event.externalId === "string" &&
+    event.externalId.length > 0 &&
+    ["start_requested", "issue_changed", "issue_closed"].includes(event.event) &&
+    Number.isFinite(event.occurredAtMs)
+  );
+}

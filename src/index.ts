@@ -242,7 +242,12 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
-import type { PluginInstallation } from "./plugins";
+import type { IssueProviderInstance, PluginInstallation } from "./plugins";
+import {
+  authorizeWorkspaceMemberByEmail,
+  createIssueIntake,
+  type IssueIntakeHandlers,
+} from "./issue-intake";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -589,6 +594,10 @@ export type PawsProcess = {
 export type StartOptions = {
   /** Trusted registrations supplied by the host, never by repository config. */
   pluginInstallations?: readonly PluginInstallation[];
+  /** Trusted issue provider instances supplied by the host. None are built in yet. */
+  issueProviders?: readonly IssueProviderInstance[];
+  /** Starts work for an authorised start request. Without it, starts are refused. */
+  issueStart?: IssueIntakeHandlers["start"];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -2197,9 +2206,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  const issueIntake =
+    (options?.issueProviders?.length ?? 0) > 0
+      ? createIssueIntake({
+          db: store,
+          providers: options?.issueProviders ?? [],
+          authorize: authorizeWorkspaceMemberByEmail(store),
+          handlers: {
+            start:
+              options?.issueStart ??
+              (async () => ({
+                kind: "refused" as const,
+                reason: "Paws can't start work from this issue provider yet.",
+              })),
+          },
+        })
+      : null;
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
+      ...(issueIntake ? { issueIntake } : {}),
       healthOnly: !components.web,
       ...(issueVmDebugScope && linear.hootIssues
         ? {
@@ -2499,10 +2525,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
 
   storageUsage.start();
+  issueIntake?.start();
   void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
     journalCaught(error, "storage-cleanup.sweep", null),
   );
   const startedServer = [
+    { name: "issue intake", stop: async () => issueIntake?.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },

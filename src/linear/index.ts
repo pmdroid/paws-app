@@ -181,6 +181,8 @@ export {
   parseAgentEvent,
 } from "./webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
+export { createLinearIssueProvider, LINEAR_ISSUE_PROVIDER } from "./issue-provider";
+export type { LinearIssueProviderOptions } from "./issue-provider";
 export { createSessionStarter } from "./start-session";
 export { createLinearProjectScopeReads, projectOverviewText } from "./project-scope";
 export type {

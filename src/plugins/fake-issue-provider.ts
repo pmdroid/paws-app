@@ -1,0 +1,242 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type IssueLifecycleEvent,
+  type IssueProvider,
+  type IssueProviderActor,
+  type IssueProviderBrief,
+  type IssueProviderEvent,
+  type IssueProviderStatus,
+  type IssuePullRequestLink,
+  type IssueWebhookRequest,
+  type ResolvedIssueActor,
+} from "./api";
+
+/** A synthetic issue provider's definition. Tests and the contract harness use it; Paws ships none. */
+export const fakeIssueProviderDefinition = definePlugin({
+  kind: "issue-provider",
+  name: "fake-issues",
+  apiVersion: PLUGIN_API_VERSION,
+  implementationVersion: "1",
+  needs: [],
+  configSchema: {
+    type: "object",
+    properties: { webhookSecret: { type: "string", minLength: 1 } },
+    required: ["webhookSecret"],
+    additionalProperties: false,
+  },
+});
+
+export const FAKE_SIGNATURE_HEADER = "x-fake-signature";
+export const FAKE_DELIVERY_HEADER = "x-fake-delivery";
+const STALE_MS = 60_000;
+
+type FakeEventInput = {
+  externalId: string;
+  event: IssueLifecycleEvent;
+  actorId?: string | null;
+  outcome?: "completed" | "cancelled";
+  occurredAtMs?: number;
+};
+
+export type FakeIssueProvider = IssueProvider & {
+  instance: string;
+  secret: string;
+  issues: Map<string, IssueProviderBrief>;
+  blockers: Map<string, string[]>;
+  users: Map<string, ResolvedIssueActor>;
+  statuses: { externalId: string; status: IssueProviderStatus }[];
+  sessionLinks: { externalId: string; url: string; title: string }[];
+  pullLinks: { externalId: string; pull: IssuePullRequestLink }[];
+  /** Every event the source holds, in order. `poll` reads from here. */
+  log: IssueProviderEvent[];
+  connected: { connected: true } | { connected: false; reason: string };
+  /** Errors the next calls of each method throw, first first. */
+  failures: Map<keyof IssueProvider, Error[]>;
+  /** Add an issue the source holds. */
+  addIssue(issue: { externalId: string; key: string; title: string; description?: string }): void;
+  /** Record an event in the source, as a person acting there would. */
+  record(input: FakeEventInput): IssueProviderEvent;
+  /** A signed webhook delivery that carries these events. */
+  deliver(
+    events: readonly IssueProviderEvent[],
+    options?: { deliveryId?: string; at?: number },
+  ): {
+    request: Request;
+    raw: IssueWebhookRequest;
+  };
+};
+
+/**
+ * An issue provider that keeps its issues in memory and signs its webhooks with an HMAC of the
+ * body. It records every outbound call. The poll cursor is the position in its event log.
+ */
+export function createFakeIssueProvider(
+  options: { instance?: string; secret?: string; now?: () => number } = {},
+): FakeIssueProvider {
+  const now = options.now ?? Date.now;
+  const instance = options.instance ?? "fake";
+  const secret = options.secret ?? "fake-secret";
+  let sequence = 0;
+
+  function fail(method: keyof IssueProvider) {
+    const error = provider.failures.get(method)?.shift();
+    if (error) throw error;
+  }
+
+  function sign(body: string): string {
+    return createHmac("sha256", provider.secret).update(body).digest("hex");
+  }
+
+  const provider: FakeIssueProvider = {
+    instance,
+    secret,
+    issues: new Map(),
+    blockers: new Map(),
+    users: new Map(),
+    statuses: [],
+    sessionLinks: [],
+    pullLinks: [],
+    log: [],
+    connected: { connected: true },
+    failures: new Map(),
+    addIssue(issue) {
+      provider.issues.set(issue.externalId, {
+        externalId: issue.externalId,
+        key: issue.key,
+        title: issue.title,
+        description: issue.description ?? null,
+        url: `https://issues.example.test/${issue.key}`,
+      });
+    },
+    record(input) {
+      const issue = provider.issues.get(input.externalId);
+      const event: IssueProviderEvent = {
+        instance,
+        eventId: `evt-${++sequence}`,
+        externalId: input.externalId,
+        key: issue?.key ?? null,
+        event: input.event,
+        actor: input.actorId ? { id: input.actorId } : null,
+        occurredAtMs: input.occurredAtMs ?? now(),
+        ...(input.outcome ? { outcome: input.outcome } : {}),
+      };
+      provider.log.push(event);
+      return event;
+    },
+    deliver(events, deliveryOptions = {}) {
+      const body = JSON.stringify({
+        sentAt: deliveryOptions.at ?? now(),
+        events: events.map(({ instance: _instance, ...event }) => event),
+      });
+      const deliveryId = deliveryOptions.deliveryId ?? `delivery-${++sequence}`;
+      const headers = {
+        "content-type": "application/json",
+        [FAKE_SIGNATURE_HEADER]: sign(body),
+        [FAKE_DELIVERY_HEADER]: deliveryId,
+      };
+      return {
+        request: new Request(`http://paws.test/webhooks/issues/${instance}`, {
+          method: "POST",
+          headers,
+          body,
+        }),
+        raw: { headers, body: new TextEncoder().encode(body), receivedAtMs: now() },
+      };
+    },
+    async webhook(request) {
+      fail("webhook");
+      const signature = request.headers[FAKE_SIGNATURE_HEADER];
+      if (!signature) return { verified: false, reason: "missing_signature" };
+      if (!provider.secret) return { verified: false, reason: "missing_secret" };
+      const expected = Buffer.from(
+        createHmac("sha256", provider.secret).update(request.body).digest("hex"),
+      );
+      const given = Buffer.from(signature);
+      if (expected.length !== given.length || !timingSafeEqual(expected, given))
+        return { verified: false, reason: "bad_signature" };
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(new TextDecoder().decode(request.body));
+      } catch {
+        return { verified: false, reason: "bad_payload" };
+      }
+      if (typeof parsed !== "object" || parsed === null)
+        return { verified: false, reason: "bad_payload" };
+      const { sentAt, events } = parsed as { sentAt?: unknown; events?: unknown };
+      if (typeof sentAt !== "number" || !Array.isArray(events))
+        return { verified: false, reason: "bad_payload" };
+      if (Math.abs(request.receivedAtMs - sentAt) > STALE_MS)
+        return { verified: false, reason: "stale" };
+      return {
+        verified: true,
+        deliveryId: request.headers[FAKE_DELIVERY_HEADER] ?? null,
+        // Normalised only now, after the signature and the time window held.
+        events: (events as Omit<IssueProviderEvent, "instance">[]).map((event) => ({
+          ...event,
+          instance,
+        })),
+      };
+    },
+    async poll(cursor) {
+      fail("poll");
+      const from = cursor === null ? 0 : Number(cursor);
+      const start = Number.isInteger(from) && from >= 0 ? from : 0;
+      return { events: provider.log.slice(start), cursor: String(provider.log.length) };
+    },
+    async load(externalId) {
+      fail("load");
+      return provider.issues.get(externalId) ?? null;
+    },
+    async dependencies(externalId) {
+      fail("dependencies");
+      return provider.blockers.get(externalId) ?? [];
+    },
+    async resolveActor(actor: IssueProviderActor) {
+      fail("resolveActor");
+      return provider.users.get(actor.id) ?? null;
+    },
+    async setStatus(externalId, status) {
+      fail("setStatus");
+      if (!provider.issues.has(externalId)) throw new Error(`No issue ${externalId}`);
+      provider.statuses.push({ externalId, status });
+    },
+    async postSessionLink(externalId, link) {
+      fail("postSessionLink");
+      if (!provider.issues.has(externalId)) throw new Error(`No issue ${externalId}`);
+      // The same address on the same issue replaces the earlier link.
+      const existing = provider.sessionLinks.findIndex(
+        (entry) => entry.externalId === externalId && entry.url === link.url,
+      );
+      if (existing >= 0) provider.sessionLinks.splice(existing, 1);
+      provider.sessionLinks.push({ externalId, ...link });
+    },
+    async linkPullRequest(externalId, pull) {
+      fail("linkPullRequest");
+      if (!provider.issues.has(externalId)) throw new Error(`No issue ${externalId}`);
+      const existing = provider.pullLinks.findIndex(
+        (entry) => entry.externalId === externalId && entry.pull.url === pull.url,
+      );
+      if (existing >= 0) provider.pullLinks.splice(existing, 1);
+      provider.pullLinks.push({ externalId, pull });
+    },
+    closingKeyword(issue) {
+      return `Closes ${issue.key}`;
+    },
+    async connection() {
+      return provider.connected;
+    },
+    async health() {
+      return [
+        {
+          id: "fake-issues.connection",
+          label: "Fake issues connection",
+          ok: provider.connected.connected,
+          ...(provider.connected.connected ? {} : { detail: provider.connected.reason }),
+        },
+      ];
+    },
+  };
+  return provider;
+}

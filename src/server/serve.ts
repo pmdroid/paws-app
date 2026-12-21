@@ -1,3 +1,4 @@
+import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
 import {
@@ -273,6 +274,8 @@ export type ServerOptions = {
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
+  /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
@@ -436,6 +439,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhook,
           githubWebhookSecret,
           linearWebhook,
+          ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
@@ -547,6 +551,7 @@ type Secrets = {
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
@@ -1427,6 +1432,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       }
       if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
       return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
+    }
+    const issueInstance = issueWebhookInstance(path);
+    if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
+      try {
+        return await secrets.issueIntake.handleWebhook(issueInstance, request);
+      } catch (error) {
+        journalCaught(error, "serve.route.issueWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {

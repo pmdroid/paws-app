@@ -138,3 +138,150 @@ export type VmSettingsDescription = Readonly<{
     choices?: readonly Readonly<{ value: string; label: string }>[];
   }>[];
 }>;
+
+// Issue providers bring work in from an outside issue system. They verify and normalise what the
+// source sends; core keeps de-duplication, replay handling, authorisation and who owns the work.
+// Conversations (questions, answers, messages) and provider extras such as plan sub-issues are not
+// part of this contract.
+
+/** What happened to an outside issue, after the provider verified where it came from. */
+export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";
+
+/** Who acted in the source, by the source's own user id. Core decides what they may do. */
+export type IssueProviderActor = Readonly<{ id: string }>;
+
+/**
+ * One verified source event. `instance` names the provider installation it came through,
+ * `externalId` is the source's immutable issue id and `eventId` is stable for the same event, so a
+ * redelivery or a poll that sees it again is the same event. `actor` is null when the source does
+ * not say who acted; core refuses a start without one.
+ */
+export type IssueProviderEvent = Readonly<{
+  instance: string;
+  eventId: string;
+  externalId: string;
+  /** The readable key, such as `PAS-123`, when the source sent it. */
+  key: string | null;
+  event: IssueLifecycleEvent;
+  actor: IssueProviderActor | null;
+  /** When the source says the event happened. Core drops an event older than one it handled. */
+  occurredAtMs: number;
+  /** For `issue_closed`: whether the issue was done or cancelled. */
+  outcome?: "completed" | "cancelled";
+}>;
+
+/** A raw webhook delivery, as the host read it. Providers check the signature themselves. */
+export type IssueWebhookRequest = Readonly<{
+  headers: Readonly<Record<string, string>>;
+  body: Uint8Array;
+  receivedAtMs: number;
+}>;
+
+/**
+ * What the provider made of a webhook. Events exist only on a verified delivery: an unverified one
+ * names why and carries nothing.
+ */
+export type IssueWebhookResult =
+  | Readonly<{
+      verified: false;
+      reason: "missing_signature" | "bad_signature" | "stale" | "missing_secret" | "bad_payload";
+    }>
+  | Readonly<{
+      verified: true;
+      /** The source's delivery id, when it sends one. */
+      deliveryId: string | null;
+      events: readonly IssueProviderEvent[];
+    }>;
+
+/** A catch-up read. `cursor` is opaque to core and comes back on the next poll. */
+export type IssuePollResult = Readonly<{
+  events: readonly IssueProviderEvent[];
+  cursor: string | null;
+}>;
+
+/** What the agent is told about the issue. */
+export type IssueProviderBrief = Readonly<{
+  externalId: string;
+  key: string;
+  title: string;
+  description: string | null;
+  acceptanceCriteria?: string | null;
+  url?: string | null;
+}>;
+
+/** A person the source knows, as far as Paws needs to match them to a workspace member. */
+export type ResolvedIssueActor = Readonly<{
+  id: string;
+  name: string | null;
+  email: string | null;
+}>;
+
+export type IssueProviderStatus = "started" | "in_review" | "done" | "cancelled";
+
+export type IssuePullRequestLink = Readonly<{
+  repository: string;
+  number: number;
+  url: string;
+  state: "open" | "closed" | "merged";
+}>;
+
+/** Whether the provider can take intake now. A disconnected provider takes none. */
+export type IssueProviderConnection =
+  | Readonly<{ connected: true }>
+  | Readonly<{ connected: false; reason: string }>;
+
+/** One row for Doctor. */
+export type IssueProviderHealthRow = Readonly<{
+  id: string;
+  label: string;
+  ok: boolean;
+  detail?: string;
+}>;
+
+export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
+
+export interface IssueProvider {
+  /** Verify a delivery, then normalise it. Never returns events for an unverified body. */
+  webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
+  /** Read what changed since `cursor`, null on the first poll. */
+  poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
+  /** The issue as a brief, or null when it no longer exists or can't be read. */
+  load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
+  /** The external ids of the issues that block this one. */
+  dependencies?(externalId: string, options?: IssueRequestOptions): Promise<readonly string[]>;
+  /** Who the actor is, or null when the source doesn't know them. */
+  resolveActor(
+    actor: IssueProviderActor,
+    options?: IssueRequestOptions,
+  ): Promise<ResolvedIssueActor | null>;
+  setStatus(
+    externalId: string,
+    status: IssueProviderStatus,
+    options?: IssueRequestOptions,
+  ): Promise<void>;
+  /** Leave a link to the Paws session on the issue when work starts. */
+  postSessionLink(
+    externalId: string,
+    link: Readonly<{ url: string; title: string }>,
+    options?: IssueRequestOptions,
+  ): Promise<void>;
+  /** Link the issue and a pull request when it opens or changes state. */
+  linkPullRequest(
+    externalId: string,
+    pull: IssuePullRequestLink,
+    options?: IssueRequestOptions,
+  ): Promise<void>;
+  /** The line a pull request body needs to close the issue, such as `Fixes PAS-123`. */
+  closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
+  connection(): Promise<IssueProviderConnection>;
+  health?(): Promise<readonly IssueProviderHealthRow[]>;
+}
+
+/** An installed issue provider. `instance` names it in its webhook address and its events. */
+export type IssueProviderInstance = Readonly<{
+  instance: string;
+  definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
+  provider: IssueProvider;
+  /** How often core polls for what webhooks missed. */
+  pollIntervalMs?: number;
+}>;
