@@ -157,14 +157,6 @@ const POLL_LAG_MS = 2 * 60_000;
 const MAX_POLL_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
 const MAX_POLL_PAGES = 10;
 
-/**
- * The catch-up position, as an ISO time. Text that is all digits comes back from the host's store
- * as a number, which reads as no position at all.
- */
-function pollCursor(ms: number): string {
-  return new Date(ms).toISOString();
-}
-
 /** The JQL that picks the issues an install takes work from. */
 export function jiraFilter(settings: Pick<JiraSettings, "startLabel" | "projects">): string {
   const label = `labels = ${quote(settings.startLabel)}`;
@@ -528,13 +520,13 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         async poll(cursor, requestOptions) {
           const current = settings();
           const now = context.now();
-          const parsed = cursor === null ? NaN : Date.parse(cursor);
+          const parsed = cursor === null ? NaN : Number(cursor);
           const since = Math.max(
             Number.isFinite(parsed) ? parsed : now - FIRST_POLL_LOOKBACK_MS,
             now - MAX_POLL_LOOKBACK_MS,
           );
           const until = now - POLL_LAG_MS;
-          if (until <= since) return { events: [], cursor: pollCursor(since) };
+          if (until <= since) return { events: [], cursor: String(since) };
           // Relative minutes, so the search doesn't depend on the account's time zone.
           const minutes = Math.ceil((now - since) / 60_000) + 1;
           const jql = `${jiraFilter(current)} AND updated >= "-${minutes}m" ORDER BY updated ASC`;
@@ -579,10 +571,10 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
               }
             }
             pageToken = text(body?.nextPageToken);
-            if (pageToken === null) return { events, cursor: pollCursor(until) };
+            if (pageToken === null) return { events, cursor: String(until) };
           }
           // More pages than one poll reads: start from the same place next time.
-          return { events, cursor: pollCursor(since) };
+          return { events, cursor: String(since) };
         },
 
         async load(externalId, requestOptions) {
@@ -636,8 +628,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           const comments = `/rest/api/3/issue/${encodeURIComponent(externalId)}/comment`;
           const body = adfParagraph("Paws is working on this: ", link);
           const key = `comment:${externalId}:${createHash("sha256").update(link.url).digest("hex").slice(0, 32)}`;
-          // Kept as an object: the host's store reads a bare string of digits back as a number.
-          const saved = idText(object(await context.state.get(key))?.id);
+          const saved = text(await context.state.get(key));
           if (saved !== null) {
             const updated = await jira.request(`${comments}/${encodeURIComponent(saved)}`, {
               method: "PUT",
@@ -648,7 +639,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           }
           const created = object(await jira.request(comments, { method: "POST", body: { body } }));
           const id = idText(created?.id);
-          if (id !== null) await context.state.set(key, { id });
+          if (id !== null) await context.state.set(key, id);
         },
 
         async linkPullRequest(externalId, pull) {
