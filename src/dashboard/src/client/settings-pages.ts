@@ -112,7 +112,7 @@ export const WORKSPACE_PAGES = [
   {
     id: "limits",
     name: "Queue and limits",
-    description: "How much work runs at once, and how long it may wait and run.",
+    description: "How much work runs at once, and how long it may take.",
 
     sections: [
       "Queue",

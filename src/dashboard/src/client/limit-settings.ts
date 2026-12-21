@@ -109,7 +109,7 @@ function queueRows({ draft }: LimitView): string {
   return (
     limitRow(
       "Start timeout",
-      "Hold an issue this long before it counts as not started. Paws then fails it, and delegating it again retries.",
+      "Hold an issue this long before it counts as not started and fails.",
       {
         id: "queue-start-timeout",
         name: "queue-start-timeout",
@@ -122,27 +122,23 @@ function queueRows({ draft }: LimitView): string {
         hint: `Default ${START_TIMEOUT_DEFAULT} hours`,
       },
     ) +
-    limitRow(
-      "Running at once per person or project",
-      "Caps parallel work for one owner. Free runners take turns between the people and projects with queued work.",
-      {
-        id: "queue-owner-cap",
-        name: "queue-owner-cap",
-        value: draft.ownerCap,
-        unit: "issues",
-        min: 1,
-        max: OWNER_CAP_MAX,
-        step: 1,
-        hint: "Default no limit (empty)",
-      },
-    )
+    limitRow("Running at once per person or project", "Caps parallel work for one owner.", {
+      id: "queue-owner-cap",
+      name: "queue-owner-cap",
+      value: draft.ownerCap,
+      unit: "issues",
+      min: 1,
+      max: OWNER_CAP_MAX,
+      step: 1,
+      hint: "Default no limit (empty)",
+    })
   );
 }
 
 function timeRows({ draft, stored }: LimitView): string {
   return limitRow(
     "Implementation",
-    "Stop the implementation stage after this much active work and ask a person whether to continue.",
+    "Stop the implementation stage after this long and ask a person whether to continue.",
     {
       id: "time-default-implementation",
       name: "time-default-implementation",
@@ -179,7 +175,7 @@ function section(view: LimitView, part: Part): string {
 }
 
 export function renderLimitSettings(view: LimitView): string {
-  return `<form id="limits-settings-form" novalidate>${PARTS.map((part) => section(view, part)).join("")}</form>`;
+  return `<form id="limits-settings-form" class="settings-limits" novalidate>${PARTS.map((part) => section(view, part)).join("")}</form>`;
 }
 
 export function limitSaveBar(view: LimitView): SaveBarState | null {

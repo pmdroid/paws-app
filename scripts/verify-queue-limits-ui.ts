@@ -92,7 +92,7 @@ try {
 
       await page.goto(`${base}/limits`);
       await expect(
-        page.getByText("How much work runs at once, and how long it may wait and run."),
+        page.getByText("How much work runs at once, and how long it may take."),
       ).toBeVisible();
       await expect(page.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Time limits" })).toBeVisible();

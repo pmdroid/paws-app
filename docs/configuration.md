@@ -115,7 +115,7 @@ Paws merges after verification, required CI, reviews and branch protection permi
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
 - **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
-- **Running at once per person or project**: 1 to 1000; empty (default) means no limit.
+- **Running at once per person or project**: 1 to 1000; empty (default) means no limit. Free runners take turns between the people and projects with queued work.
 
 #### Time limits
 
