@@ -6,7 +6,9 @@ import {
   workspaceMemberNamesSteps,
   workspaceMemberUsable,
   type Db,
+  type Q,
   type SessionActivityKind,
+  type Steps,
 } from "../db";
 import { isPawsAnswerKind, pawsOnlySession } from "./answer-route";
 import { itemQuestionsSteps, type QuestionKind } from "./store";
@@ -84,17 +86,24 @@ export async function handleSessionTimeline(
   const pawsOnly = pawsOnlySession(item);
   if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
     return Response.json({ error: NOT_FOUND }, { status: 404 });
-  const timeline = await readSessionTimeline(store, principal.workspaceId, item, pawsOnly);
+  const timeline = await store.run((q) => sessionTimelineSteps(q, principal.workspaceId, item));
   return Response.json(timeline, { headers: { "cache-control": "no-store" } });
 }
 
-async function readSessionTimeline(
-  store: Db,
-  workspaceId: string,
-  item: { id: string; sessionId: string; sessionKey: string | null; key: string },
-  pawsOnly: boolean,
-): Promise<SessionTimeline> {
-  return store.run(function* (q) {
+/** One item's Paws session. Answerers are named from `workspaceId`'s members. */
+function sessionTimelineSteps(
+  q: Q,
+  workspaceId: string | null,
+  item: {
+    id: string;
+    sessionId: string;
+    sessionKey: string | null;
+    linearIssueId: string | null;
+    key: string;
+  },
+): Steps<SessionTimeline> {
+  const pawsOnly = pawsOnlySession(item);
+  return (function* () {
     const sessions = [...new Set([item.sessionId, item.sessionKey ?? item.sessionId])];
     const activities = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: sessions });
     const questions = yield* itemQuestionsSteps(q, item.id);
@@ -135,5 +144,5 @@ async function readSessionTimeline(
       })),
       openQuestionId: open?.id ?? null,
     };
-  });
+  })();
 }
