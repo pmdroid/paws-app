@@ -428,6 +428,22 @@ export function* readItemDelegationSteps(q: Q, itemId: string): Steps<ItemDelega
   );
 }
 
+/**
+ * Whether an item came from Linear: it has a Linear issue or a Linear session. Null when there is
+ * no such item.
+ */
+export function* itemFromLinearSteps(q: Q, itemId: string): Steps<boolean | null> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ issueId: workItem.linearIssueId, sessionKey: workItem.sessionKey })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
+  );
+  if (!row) return null;
+  return row.issueId !== null || row.sessionKey !== null;
+}
+
 export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<string | undefined> {
   const { linearSession, workItem, workspace } = q.t;
   const row = yield* q.one(

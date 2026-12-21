@@ -36,7 +36,7 @@ export {
   relationsPollIntervalMs,
 } from "./relations-poll";
 export type { IntakeReads, ItemChanges } from "./reconciliation";
-export { createPublicationReadiness } from "./publication";
+export { createPublicationGate, createPublicationReadiness } from "./publication";
 export type { PublicationCandidate, PublicationPhase } from "./publication";
 export { readExternalBlockerEvidence } from "./blocker-policy";
 export type { BlockerEvidence, MergeEvidence } from "./blocker-policy";
