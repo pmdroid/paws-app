@@ -673,6 +673,7 @@ import {
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
   readBranchTip,
+  readOpenPullOnBranch,
   readCommit,
   readBranchWork,
   type BranchArrival,
@@ -680,6 +681,7 @@ import {
   NothingToPublishError,
   PullRequestWithheldError,
   ClosedPullAtHeadError,
+  ForeignPullError,
   MergedPullAtHeadError,
   UPSTREAM_MAIN_REF,
   pushOutageCause,
@@ -5627,6 +5629,10 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
+        if (error instanceof ForeignPullError) {
+          await this.fail(item, FOREIGN_PULL_REASON, error.message);
+          return;
+        }
         if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.key)) throw error;
         if (
           repositoryRefusedIn(error) ||
@@ -5890,7 +5896,13 @@ export class Orchestrator {
               );
           },
         });
-        const lease = await this.lease(finished, head, controller.signal);
+        const moved = await this.branchRead(finished, controller.signal);
+        const own = await this.ownPulls(finished, moved, controller.signal);
+        if (own instanceof ForeignPullError) {
+          await this.fail(finished, FOREIGN_PULL_REASON, own.message);
+          return;
+        }
+        const lease = await this.lease(finished, head, controller.signal, moved);
         if (!lease) return;
         const pushed = await pushBranch({
           worktree: at.repo,
@@ -9721,7 +9733,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
             return null;
           });
-    const lease = await this.lease(item, candidateHead, live.controller.signal);
+    const moved = await this.branchRead(item, live.controller.signal);
+    const own = await this.ownPulls(item, moved, live.controller.signal);
+    if (own instanceof ForeignPullError)
+      return { kind: "failed", reason: FOREIGN_PULL_REASON, message: own.message };
+    const lease = await this.lease(item, candidateHead, live.controller.signal, moved);
     if (!lease) return { kind: "returned" };
     if (
       !storedCandidate &&
@@ -9747,6 +9763,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       reviewer: facts.reviewer,
       ...(member ? { member } : {}),
       ...(facts.pull ? { storedPull: facts.pull.pullNumber } : {}),
+      ...own,
       client: github.client,
       gitExec: github.gitExec,
       remoteUrl: repository.remoteUrl,
@@ -9755,10 +9772,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }).catch((error: unknown) =>
       error instanceof NothingToPublishError ||
       error instanceof PullRequestWithheldError ||
-      error instanceof MergedPullAtHeadError
+      error instanceof MergedPullAtHeadError ||
+      error instanceof ForeignPullError
         ? error
         : this.branchMoved(item, error),
     );
+    if (published instanceof ForeignPullError)
+      return { kind: "failed", reason: FOREIGN_PULL_REASON, message: published.message };
     if (published instanceof MergedPullAtHeadError) {
       const { pullNumber, url: pullUrl, mergeSha } = published;
       const merge = { itemId: item.id, pullNumber, pullUrl, mergeSha, confirmedAt: this.now() };
@@ -16092,6 +16112,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return tip === null ? null : { read, tip };
   }
 
+  /**
+   * The pull requests on the item's branch that are its own, or ForeignPullError when an open one
+   * there is not. A reused key gives a new item an older item's branch, and Paws must neither build
+   * on, push to nor adopt that pull request. The item's own pull request is the one it stored; an
+   * open one that no item of this workspace stored belongs to nobody Paws knows. An item that
+   * continues an earlier item's branch, or works on a linked pull request, took that branch on
+   * purpose, so it gets no list. Only a branch that exists while the item has no stored pull
+   * request costs a GitHub read.
+   */
+  private async ownPulls(
+    item: WorkItemRecord,
+    moved: Awaited<ReturnType<Orchestrator["branchRead"]>>,
+    signal: AbortSignal,
+  ): Promise<{ ownPulls?: number[] } | ForeignPullError> {
+    if (item.linkedPull || item.continuesBranch) return {};
+    const stored = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+    if (stored) return { ownPulls: [stored.pullNumber] };
+    if (!moved) return { ownPulls: [] };
+    const open = await readOpenPullOnBranch({ ...moved.read, signal });
+    if (!open) return { ownPulls: [] };
+    return new ForeignPullError(moved.read.branch, open.number, open.url);
+  }
+
   private async descends(
     item: WorkItemRecord,
     read: Omit<Parameters<typeof branchContains>[0], "sha">,
@@ -16120,6 +16163,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       journalCaught(caught, "orchestrator.adoptBranchArrivals", item.id, "keeping the candidate");
       return null;
     });
+    const own = await this.ownPulls(item, moved, signal);
+    if (own instanceof ForeignPullError) throw own;
     const published = await this.store.run((q) => getPublishedHeadSteps(q, item.id));
     if (!moved || moved.tip === start || moved.tip === published) return "";
     const { read, tip } = moved;
@@ -16210,8 +16255,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     head: string | null,
     signal: AbortSignal,
+    read?: Awaited<ReturnType<Orchestrator["branchRead"]>>,
   ): Promise<{ expected: string | null } | null> {
-    const moved = head === null ? null : await this.branchRead(item, signal);
+    const moved =
+      head === null ? null : read !== undefined ? read : await this.branchRead(item, signal);
     if (!moved || head === null) return { expected: null };
     const known = [
       head,
@@ -16872,6 +16919,8 @@ const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const TEST_CHECK = "test";
+/** The failure reason when the item's branch holds another item's open pull request. */
+const FOREIGN_PULL_REASON = "foreign_pull";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
