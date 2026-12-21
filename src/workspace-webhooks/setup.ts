@@ -64,7 +64,7 @@ type Binding = {
 type Grant = {
   tokenHash: string;
   issuer: string;
-  projectId: string;
+  projectId: string | null;
   events: WebhookEventType[];
   origin: string | null;
   expiresAt: number;
@@ -109,7 +109,8 @@ function* issuerAllowed(q: Q, workspaceId: string, userId: string) {
   return workspaceMemberUsable(member) && member.role === "admin";
 }
 
-function* projectAllowed(q: Q, workspaceId: string, projectId: string) {
+function* projectAllowed(q: Q, workspaceId: string, projectId: string | null) {
+  if (projectId === null) return true;
   return (yield* webhookProjectOptionsSteps(q, workspaceId)).some(
     (project) => project.id === projectId,
   );
@@ -142,7 +143,7 @@ function mintInput(raw: unknown) {
   )
     return null;
   if (
-    typeof input.projectId !== "string" ||
+    (input.projectId !== null && typeof input.projectId !== "string") ||
     !Array.isArray(input.events) ||
     !input.events.length ||
     input.events.length > WEBHOOK_EVENT_TYPES.length ||
@@ -183,7 +184,7 @@ export async function manageWebhookSetup(
       : null;
   if (request.method === "POST" && (!input || !ULID_PATTERN.test(workspaceId)))
     return refuse(
-      "Choose an approved project and events; an optional callback pin must be a public HTTPS origin.",
+      "Select events and specify a project or all projects; an optional callback pin must be a public HTTPS origin.",
       400,
     );
   return store.transaction(function* (q) {
@@ -197,7 +198,7 @@ export async function manageWebhookSetup(
         workspaceId,
         userId,
         action: "webhook.setup_revoked",
-        subject: grant?.projectId ?? "setup",
+        subject: grant === null ? "setup" : (grant.projectId ?? "all_projects"),
         now: now(),
       });
       return jsonResponse({ revoked: true });
@@ -219,7 +220,7 @@ export async function manageWebhookSetup(
       workspaceId,
       userId,
       action: "webhook.setup_created",
-      subject: input.projectId,
+      subject: input.projectId ?? "all_projects",
       now: now(),
     });
     return jsonResponse({ token, expiresAt }, 201);
@@ -231,7 +232,9 @@ function redeemInput(raw: unknown) {
   if (
     !input ||
     Object.keys(input).some((name) => !["url", "secret", "expectedProjectId"].includes(name)) ||
-    (input.expectedProjectId !== undefined && typeof input.expectedProjectId !== "string") ||
+    (input.expectedProjectId !== undefined &&
+      input.expectedProjectId !== null &&
+      typeof input.expectedProjectId !== "string") ||
     typeof input.url !== "string" ||
     typeof input.secret !== "string" ||
     !secretPattern.test(input.secret)
@@ -294,7 +297,7 @@ export async function redeemWebhookSetup(
     )
       return invalid();
     if (input.expectedProjectId !== undefined && grant.projectId !== input.expectedProjectId)
-      return refuse("Setup code does not match the expected project.", 403);
+      return refuse("Setup code does not match the expected project scope.", 403);
     if (grant.origin && grant.origin !== input.origin)
       return refuse("Callback does not match the approved HTTPS origin.", 403);
     let binding = grant.binding;

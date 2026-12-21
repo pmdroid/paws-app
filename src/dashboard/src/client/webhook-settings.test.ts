@@ -8,7 +8,6 @@ import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 const ENGINE = "https://paws.example.test";
 const EVENT = "question.opened";
 const ROOT = "/api/settings/webhooks";
-const SECRET = "test-only-creation-secret";
 const SETUP_TOKEN = "test-only-setup-token";
 const EXPIRY = Date.UTC(2026, 11, 20, 23, 30);
 let window: Window;
@@ -73,18 +72,6 @@ beforeEach(() => {
       if (failAfterSetup) failedRead = true;
       return Response.json({ token: SETUP_TOKEN, expiresAt: EXPIRY }, { status: 201 });
     }
-    if (path === ROOT) {
-      subscription = {
-        id: "sub",
-        url: "https://consumer.example.test/events",
-        projectId: (body as { projectId: string | null }).projectId,
-        events: [EVENT],
-        enabled: false,
-        verified: false,
-        deliveries: [],
-      };
-      return Response.json({ secret: SECRET, subscription }, { status: 201 });
-    }
     if (!subscription) return Response.json({}, { status: 404 });
     if (path.endsWith("/test")) {
       if (failedTest) return Response.json({ error: "private detail" }, { status: 422 });
@@ -128,34 +115,46 @@ const change = (selector: string, value: string) => {
   input.value = value;
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 };
-const create = async (project: string | null = "p") => {
+const useExisting = async (projectId: string | null = "p") => {
+  subscription = {
+    id: "sub",
+    url: "https://consumer.example.test/events",
+    projectId,
+    events: [EVENT],
+    enabled: false,
+    verified: false,
+    deliveries: [],
+  };
   settings.mount(root, ENGINE);
-  await settleReactWork();
-  change("#webhook-url", "https://consumer.example.test/events");
-  if (project !== null) change("#webhook-project", project);
-  const checkbox = root.querySelector<HTMLInputElement>('input[name="events"]')!;
-  checkbox.checked = true;
-  checkbox.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-  root
-    .querySelector("form")!
-    .dispatchEvent(
-      new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-    );
   await settleReactWork();
 };
 
-test("admins can create, test, enable, disable, rotate and remove a project webhook", async () => {
-  await create();
-  expect(calls[1]).toEqual({
-    path: ROOT,
-    method: "POST",
-    csrf: "fixture-csrf",
-    body: { url: "https://consumer.example.test/events", projectId: "p", events: [EVENT] },
-  });
-  expect(root.querySelector<HTMLInputElement>("#webhook-secret")?.value).toBe(SECRET);
-  expect(root.querySelector<HTMLButtonElement>(action("test"))?.disabled).toBe(true);
-  await press("[data-webhook-dismiss]");
-  expect(root.innerHTML).not.toContain(SECRET);
+test("Hoot is the only create flow, even with no mapped Linear projects", async () => {
+  setupView = null;
+  projects = [];
+  await useExisting(null);
+  expect(root.querySelectorAll("form")).toHaveLength(1);
+  expect(root.querySelector("#webhook-setup-form")).not.toBeNull();
+  expect(root.querySelector("#webhook-form, #webhook-url, #webhook-setup-project")).toBeNull();
+  expect(root.textContent).toContain("Connect Hoot");
+  expect(root.querySelector('section[aria-label="Webhook for All projects"] h3')?.textContent).toBe(
+    "All projects",
+  );
+  expect(root.textContent).toContain("Subscriptions");
+  chooseSetupEvent();
+  await submitSetup();
+  expect(calls.filter(({ method }) => method === "POST")).toEqual([
+    {
+      path: `${ROOT}/setup`,
+      method: "POST",
+      csrf: "fixture-csrf",
+      body: { projectId: null, events: [EVENT] },
+    },
+  ]);
+});
+
+test("admins can still test, enable, disable, rotate, and remove an existing webhook", async () => {
+  await useExisting();
   expect(root.querySelector<HTMLButtonElement>(action("enable"))?.disabled).toBe(true);
   failedTest = true;
   await press(action("test"));
@@ -184,27 +183,12 @@ test("admins can create, test, enable, disable, rotate and remove a project webh
   expect(root.textContent).toContain("No subscriptions configured.");
 });
 
-test("a webhook left on All projects is created with no project, even before Paws knows one", async () => {
-  projects = [];
-  await create(null);
-  expect(root.querySelector<HTMLSelectElement>("#webhook-project")?.required).toBe(false);
-  expect(calls[1]?.body).toEqual({
-    url: "https://consumer.example.test/events",
-    projectId: null,
-    events: [EVENT],
-  });
-  await press("[data-webhook-dismiss]");
-  expect(root.querySelector('section[aria-label="Webhook for All projects"] h3')?.textContent).toBe(
-    "All projects",
-  );
-});
-
-test("a refresh failure after creation doesn’t lose the one-time secret, and leaving clears it", async () => {
-  settings.mount(root, ENGINE);
-  await settleReactWork();
+test("a refresh failure after rotation doesn’t lose the one-time secret, and leaving clears it", async () => {
+  await useExisting();
+  await press(action("rotate"));
   failedRead = true;
-  await create();
-  expect(root.querySelector<HTMLInputElement>("#webhook-secret")?.value).toBe(SECRET);
+  await press("[data-webhook-confirm]");
+  expect(root.querySelector<HTMLInputElement>("#webhook-secret")?.value).toBe("new-test-secret");
   settings.mount(null, ENGINE);
   expect(root.querySelector<HTMLInputElement>("#webhook-secret")?.value).toBe("");
   failedRead = false;
@@ -234,7 +218,7 @@ function chooseSetupEvent() {
   event.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 }
 
-test("an admin can mint, copy, dismiss and revoke a project-scoped setup token", async () => {
+test("an admin can mint, copy, dismiss and revoke a workspace-wide Hoot setup token", async () => {
   setupView = null;
   let copied = "";
   Object.defineProperty(window.navigator, "clipboard", {
@@ -247,10 +231,9 @@ test("an admin can mint, copy, dismiss and revoke a project-scoped setup token",
   settings.mount(root, ENGINE);
   await settleReactWork();
   const form = root.querySelector<HTMLFormElement>("#webhook-setup-form")!;
-  expect(form.querySelector<HTMLSelectElement>("select")?.required).toBe(true);
+  expect(form.textContent).toContain("All projects");
   await submitSetup();
-  expect(root.querySelector('[role="alert"]')?.textContent).toContain("Choose one project");
-  change("#webhook-setup-project", "p");
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("Choose at least one event");
   chooseSetupEvent();
   change("#webhook-setup-origin", "https://hoot.example.test/events?danger=1");
   await submitSetup();
@@ -261,7 +244,7 @@ test("an admin can mint, copy, dismiss and revoke a project-scoped setup token",
     path: `${ROOT}/setup`,
     method: "POST",
     csrf: "fixture-csrf",
-    body: { projectId: "p", events: [EVENT], callbackOrigin: "https://hoot.example.test" },
+    body: { projectId: null, events: [EVENT], callbackOrigin: "https://hoot.example.test" },
   });
   expect(root.querySelector<HTMLInputElement>("#webhook-setup-token")?.value).toBe(SETUP_TOKEN);
   expect(root.innerHTML).not.toContain(SETUP_TOKEN);
@@ -290,12 +273,11 @@ test("a failed refresh keeps the new token only in the immediate view", async ()
   failAfterSetup = true;
   settings.mount(root, ENGINE);
   await settleReactWork();
-  change("#webhook-setup-project", "p");
   chooseSetupEvent();
   await submitSetup();
   expect(root.querySelector<HTMLInputElement>("#webhook-setup-token")?.value).toBe(SETUP_TOKEN);
   expect(calls.find(({ method }) => method === "POST")?.body).toEqual({
-    projectId: "p",
+    projectId: null,
     events: [EVENT],
   });
   const token = root.querySelector<HTMLInputElement>("#webhook-setup-token")!;
@@ -319,5 +301,6 @@ test("completed setup points to subscriptions without a token or unsupported rev
   expect(
     root.querySelector("#webhook-setup-form, #webhook-setup-token, [data-webhook-setup-revoke]"),
   ).toBeNull();
-  expect(root.querySelector("#webhook-form")).not.toBeNull();
+  expect(root.querySelector("#webhook-form")).toBeNull();
+  expect(root.textContent).toContain("Subscriptions");
 });

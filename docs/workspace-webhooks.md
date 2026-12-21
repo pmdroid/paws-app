@@ -1,17 +1,16 @@
 # Workspace webhooks
 
-Use **Workspace → Webhooks** to send work events to an external service. A workspace
-administrator chooses the event types and, optionally, one Linear project. A subscription left on
-**All projects** receives events from every issue in the workspace, including issues that have no
-Linear project. The project list comes from Paws's local workspace/project/team mapping; a project
-that Paws has not seen may not appear yet.
+In **Workspace → Webhooks**, use **Connect Hoot** to send selected work events from all projects in
+the workspace, including issues without a Linear project. See [One-time receiver setup](#one-time-receiver-setup).
+Existing subscriptions keep their scope, event selections, and delivery history under
+**Subscriptions**.
 
-Create a subscription, copy its signing secret (shown once), and configure your receiver. Then
-test it and enable it. The endpoint must be a public HTTPS hostname on port 443, with no credentials,
-query, or fragment. Paws rejects redirects and destinations with private or special-purpose DNS
-answers. Keep the signing secret on your server, not in the URL. Rotation issues a new secret and
-disables the subscription until you test and enable it again. To change the endpoint, project, or event
-selection, create a replacement subscription and remove the old one.
+The authenticated admin API still supports custom subscriptions scoped to all projects or one
+Linear project. A project that Paws has not mapped may not be available for custom setup. Receiver
+callbacks must be public HTTPS hostnames on port 443, with no credentials, query, or fragment.
+Paws rejects redirects and private or special-purpose DNS answers. Keep signing secrets on the
+receiver, not in the URL. Rotation issues a new secret and disables the subscription until the
+receiver is verified again.
 
 ## Receiver protocol
 
@@ -62,8 +61,8 @@ there is no automatic historical replay.
 
 ## One-time receiver setup
 
-A workspace admin can create a setup code for one Linear project and a selected event set. Optionally pin the receiver's public HTTPS origin. The code expires after ten minutes. It cannot read issues, start work, or manage other subscriptions. Treat it like a password until it expires; don't put it in a URL, chat, or log.
+In **Webhooks → Connect Hoot**, a workspace admin can create a setup code for selected events from all projects, including issues without a project. Hoot can filter by project after receipt. The setup API also continues to accept an explicit Linear project UUID for project-scoped receivers; send `projectId: null` for workspace-wide scope. Optionally pin the receiver's public HTTPS origin. The code expires after ten minutes. It cannot read issues, start work, or manage other subscriptions. Treat it like a password until it expires; don't put it in a URL, chat, or log.
 
-The receiving service generates a random 32-byte signing secret, encodes it as 64 lowercase hex characters, and securely stages it locally before redeeming the code. It submits `{"url":"https://receiver.example/path","secret":"…" }` to `POST /api/webhook-setup/v1/redeem` using `Authorization: Bearer <setup-code>` and `Content-Type: application/json`. If the receiver already knows the intended Linear project UUID, send `expectedProjectId` in the same body; it must match the code's project and cannot change the grant. The callback then receives the ordinary signed `webhook.test` event and must authenticate it, return 2xx, and echo `Paws-Webhook-Challenge`.
+The receiving service generates a random 32-byte signing secret, encodes it as 64 lowercase hex characters, and securely stages it locally before redeeming the code. It submits `{"url":"https://receiver.example/path","secret":"…" }` to `POST /api/webhook-setup/v1/redeem` using `Authorization: Bearer <setup-code>` and `Content-Type: application/json`. The receiver can assert the code's scope with `expectedProjectId`: send a Linear project UUID for that exact project, or explicit `null` for all projects. Omit it if no scope assertion is needed. An assertion cannot change the grant. The callback then receives the ordinary signed `webhook.test` event and must authenticate it, return 2xx, and echo `Paws-Webhook-Challenge`.
 
-Paws keeps the subscription disabled until that test passes. The response includes the authoritative workspace and subscription identifiers, project, events and revision, but never the signing key. A receiver waiting for that response should temporarily decline ordinary events with a retryable 503, not drop or act on them. If the response is lost or a test temporarily fails, replay the same request with the same URL and key before expiry; it cannot create another subscription or bind the code to a different callback. Revoke a pending code to discard its untouched draft. Revoking a code does not disconnect an enabled subscription; manage that separately under **Webhooks**.
+Paws keeps the subscription disabled until that test passes. The response includes the authoritative workspace and subscription identifiers, `subscription.projectId` (a UUID or `null` for all projects), events and revision, but never the signing key. A receiver waiting for that response should temporarily decline ordinary events with a retryable 503, not drop or act on them. If the response is lost or a test temporarily fails, replay the same request with the same URL and key before expiry; it cannot create another subscription or bind the code to a different callback. Revoke a pending code to discard its untouched draft. Revoking a code does not disconnect an enabled subscription; manage that separately under **Webhooks**.

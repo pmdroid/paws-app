@@ -31,7 +31,6 @@ type View = {
   setup?: WebhookSetupInvite | null;
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
-type Draft = { url: string; projectId: string; events: string[] };
 type Feedback = { text: string; failed?: boolean };
 
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
@@ -75,7 +74,6 @@ const FAILURE: Record<Action, string> = {
   remove: "Couldn’t remove this webhook.",
 };
 const eventLabel = (type: string) => EVENT_LABELS.get(type) ?? type;
-const blankDraft = (): Draft => ({ url: "", projectId: "", events: [] });
 const disabled = (off: boolean) => (off ? " disabled" : "");
 const timestamp = (value: Delivery["attemptedAt"]) => {
   if (value === null) return "Not yet attempted";
@@ -117,7 +115,6 @@ export function createWebhookSettings() {
   let engine: string | null = null;
   let controller = new AbortController();
   let view: View | null = null;
-  let draft = blankDraft();
   let secret: string | null = null;
   let confirmation: { id: string; action: "remove" | "rotate" } | null = null;
   let message: Feedback | null = null;
@@ -188,7 +185,9 @@ export function createWebhookSettings() {
             blocked: busy || secret !== null || setupReveal !== null,
             note: notice(setupMessage),
           })
-        : "";
+        : view
+          ? '<section aria-label="Connect Hoot" class="col"><h2 class="ds-settings-section">Connect Hoot</h2><p class="sub">Update Paws to create a Hoot setup token.</p></section>'
+          : "";
     const setReveal = () => {
       if (!setupReveal) return;
       const field = root?.querySelector<HTMLInputElement>("#webhook-setup-token");
@@ -209,26 +208,12 @@ export function createWebhookSettings() {
       setReveal();
       return;
     }
-    const canCreate = view.eventTypes.length > 0;
     renderMarkup(
       root,
       `
       ${note}
       ${secretSection}
       ${setup}
-      <h2 class="ds-settings-section">Add a subscription</h2>
-      ${
-        canCreate
-          ? `<form id="webhook-form">
-        <fieldset${disabled(busy || secret !== null || setupReveal !== null)}>
-          <div class="ds-setting"><div><label for="webhook-url">Endpoint URL</label><p class="ds-hint">Use a public HTTPS endpoint you control. Leave out credentials and query parameters.</p></div><div class="ds-controls"><input id="webhook-url" name="url" type="url" autocomplete="off" required placeholder="https://example.com/paws/events" value="${esc(draft.url)}"></div></div>
-          <div class="ds-setting"><div><label for="webhook-project">Project</label><p class="ds-hint">Send events from every issue in the workspace, or only from one project.</p></div><div class="ds-controls"><select id="webhook-project" name="projectId"><option value="">${ALL_PROJECTS}</option>${view.projects.map((project) => `<option value="${esc(project.id)}"${project.id === draft.projectId ? " selected" : ""}>${esc(project.name)}</option>`).join("")}</select></div></div>
-          <div class="ds-setting"><div><span id="webhook-event-label">Events</span><p class="ds-hint">Only selected events will be sent. Deliveries include issue and event identifiers.</p></div><div class="ds-controls" role="group" aria-labelledby="webhook-event-label">${view.eventTypes.map((event) => `<label class="ds-choice"><input name="events" type="checkbox" value="${esc(event)}"${draft.events.includes(event) ? " checked" : ""}><span class="ds-choice-mark ds-choice-checkbox" aria-hidden="true"></span><span>${esc(eventLabel(event))}</span></label>`).join("")}</div></div>
-          <div class="ds-setting"><div><span>Activation</span><p class="ds-hint">Subscriptions start disabled. Configure the signing secret and send a test. Return a 2xx response and echo the Paws-Webhook-Challenge header to verify the endpoint.</p></div><div class="ds-controls"><button class="btn primary" type="submit">Add subscription</button></div></div>
-        </fieldset>
-      </form>`
-          : '<p class="sub">No webhook events are available.</p>'
-      }
       <div class="row flex-wrap"><h2 class="ds-settings-section grow">Subscriptions</h2><button class="btn" type="button" data-webhook-refresh${disabled(busy)}>Refresh deliveries</button></div>
       ${renderSubscriptions(view) || '<p class="sub">No subscriptions configured.</p>'}
     `,
@@ -263,7 +248,7 @@ export function createWebhookSettings() {
     paint();
   };
 
-  const mutate = async (action: Action | "create", id?: string) => {
+  const mutate = async (action: Action, id: string) => {
     if (!engine || !view || busy || secret || setupReveal) return;
     const target = engine;
     const { signal } = controller;
@@ -271,36 +256,18 @@ export function createWebhookSettings() {
     busy = true;
     message = null;
     paint();
-    const scope = id ? `/${encodeURIComponent(id)}` : "";
-    const path = id && action !== "remove" ? `${scope}/${action}` : scope;
+    const scope = `/${encodeURIComponent(id)}`;
+    const path = action === "remove" ? scope : `${scope}/${action}`;
     const result = await request<{ secret?: string; ok?: boolean; delivered?: boolean }>(
       target,
       signal,
       path,
       action === "remove" ? "DELETE" : "POST",
-      action === "create" ? { ...draft, projectId: draft.projectId || null } : undefined,
     );
     if (signal.aborted) return;
     const ok = result.ok && result.value?.ok !== false && result.value?.delivered !== false;
-    if (ok) {
-      if (action === "create") draft = blankDraft();
-      if ((action === "create" || action === "rotate") && result.value?.secret)
-        secret = result.value.secret;
-      message = {
-        text:
-          action === "create"
-            ? "Subscription added. It won’t send work events until you test and enable it."
-            : SUCCESS[action],
-      };
-    } else {
-      message = {
-        text:
-          action === "create"
-            ? "Couldn’t add the subscription. Check the HTTPS URL, project, and event selection."
-            : FAILURE[action],
-        failed: true,
-      };
-    }
+    if (ok && action === "rotate" && result.value?.secret) secret = result.value.secret;
+    message = ok ? { text: SUCCESS[action] } : { text: FAILURE[action], failed: true };
     await refresh(target, signal);
     if (signal.aborted) return;
     busy = false;
@@ -336,7 +303,7 @@ export function createWebhookSettings() {
           action === "issue"
             ? result.status === 409
               ? "Another setup token is active. Revoke it before creating a new one."
-              : "Couldn’t create a setup token. Check the project, event selection, and callback origin."
+              : "Couldn’t create a setup token. Check the event selection and callback origin."
             : "Couldn’t revoke this setup token. An already registered webhook must be managed under Subscriptions.",
         failed: true,
       };
@@ -382,57 +349,32 @@ export function createWebhookSettings() {
 
   const handleInput = (event: Event) => {
     const field = event.target as HTMLInputElement | HTMLSelectElement;
-    if (field.form?.id === "webhook-setup-form") {
-      if (field.name === "projectId") setupDraft.projectId = field.value;
-      if (field.name === "callbackOrigin") setupDraft.callbackOrigin = field.value;
-      if (field.name === "events" && "checked" in field)
-        setupDraft.events = field.checked
-          ? [...new Set([...setupDraft.events, field.value])]
-          : setupDraft.events.filter((type) => type !== field.value);
-      return;
-    }
-    if (field.form?.id !== "webhook-form") return;
-    if (field.name === "url") draft.url = field.value;
-    if (field.name === "projectId") draft.projectId = field.value;
-    if (field.name === "events" && "checked" in field) {
-      draft.events = field.checked
-        ? [...new Set([...draft.events, field.value])]
-        : draft.events.filter((type) => type !== field.value);
-    }
+    if (field.form?.id !== "webhook-setup-form") return;
+    if (field.name === "callbackOrigin") setupDraft.callbackOrigin = field.value;
+    if (field.name === "events" && "checked" in field)
+      setupDraft.events = field.checked
+        ? [...new Set([...setupDraft.events, field.value])]
+        : setupDraft.events.filter((type) => type !== field.value);
   };
 
   const submit = (event: Event) => {
-    const form = (event.target as HTMLElement).id;
-    if (form === "webhook-setup-form") {
-      event.preventDefault();
-      if (busy || secret || setupReveal || activeSetup()) return;
-      const { projectId, events } = setupDraft;
-      const callbackOrigin = setupOrigin(setupDraft.callbackOrigin);
-      if (!projectId || !events.length || callbackOrigin === undefined) {
-        setupMessage = {
-          text: "Choose one project and at least one event. If set, enter a public HTTPS origin without a path or query.",
-          failed: true,
-        };
-        return paint();
-      }
-      void mutateSetup("issue", {
-        projectId,
-        events,
-        ...(callbackOrigin ? { callbackOrigin } : {}),
-      });
-      return;
-    }
-    if (form !== "webhook-form") return;
+    if ((event.target as HTMLElement).id !== "webhook-setup-form") return;
     event.preventDefault();
-    if (busy || secret || setupReveal) return;
-    if (!/^https:\/\//i.test(draft.url) || !draft.events.length) {
-      message = {
-        text: "Enter an HTTPS endpoint and select at least one event.",
+    if (busy || secret || setupReveal || activeSetup()) return;
+    const { events } = setupDraft;
+    const callbackOrigin = setupOrigin(setupDraft.callbackOrigin);
+    if (!events.length || callbackOrigin === undefined) {
+      setupMessage = {
+        text: "Choose at least one event. If set, enter a public HTTPS origin without a path or query.",
         failed: true,
       };
       return paint();
     }
-    void mutate("create");
+    void mutateSetup("issue", {
+      projectId: null,
+      events,
+      ...(callbackOrigin ? { callbackOrigin } : {}),
+    });
   };
 
   const click = (event: Event) => {
@@ -505,7 +447,6 @@ export function createWebhookSettings() {
       engine = nextEngine;
       view = null;
       secret = null;
-      draft = blankDraft();
       setupDraft = blankSetupDraft();
       setupMessage = null;
       busy = false;
