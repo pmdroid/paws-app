@@ -33,7 +33,11 @@ async function setup(configured: { on: boolean }) {
   const root = mkdtempSync(join(tmpdir(), "paws-work-file-objects-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const s3 = createFakeRunFileObjects();
-  const storage: WorkFileStorage = { root, objects: () => (configured.on ? s3 : null) };
+  const storage: WorkFileStorage = {
+    root,
+    objects: () => (configured.on ? s3 : null),
+    secrets: async () => false,
+  };
   return { db, s3, storage };
 }
 
