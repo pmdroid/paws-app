@@ -133,6 +133,7 @@ function grantFacts(row: McpGrantRow): McpGrant {
     scopes: row.scopes,
     repositories: row.repositories,
     sessions: null,
+    startRepositories: row.startRepositories,
     expiresAt: new Date(row.expiresAt).toISOString(),
     revokedAt: row.revokedAt === null ? null : new Date(row.revokedAt).toISOString(),
   };

@@ -1184,6 +1184,13 @@
       "when": 1797868010101,
       "tag": "0168_mcp_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1797870887792,
+      "tag": "0169_mcp_work_starts",
+      "breakpoints": true
     }
   ]
 }

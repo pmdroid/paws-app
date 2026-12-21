@@ -16,6 +16,12 @@ export const MCP_PATH = "/mcp";
 /** Scope a connection grant needs for every tool in this file. */
 export const RUNTIME_READ_SCOPE = "paws:runtime:read";
 
+/** Scope a connection grant needs to add and start work. It always comes with the read scope. */
+export const WORK_WRITE_SCOPE = "paws:work:write";
+
+/** Every scope the endpoint grants. */
+export const MCP_SCOPES = [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE] as const;
+
 /** Protocol revisions the endpoint serves. Legacy revisions are served statelessly. */
 export const MCP_PROTOCOL_VERSIONS = {
   current: "2026-07-28",
@@ -62,6 +68,10 @@ export interface RuntimeReadScope {
   repositories: readonly string[];
   /** Optional narrowing to named sessions (work groups) the grant was made for. */
   sessions: readonly string[] | null;
+  /** Whether the grant lets the client add and start work. The start command still checks the member. */
+  write?: boolean;
+  /** Repositories in `repositories` where the member approved this client's starts in advance. */
+  startRepositories?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------

@@ -127,6 +127,7 @@ describePglite((open) => {
       label: "Connection G1",
       scopes: ["paws:read"],
       repositories: null,
+      startRepositories: [],
       createdAt: NOW,
       expiresAt: NOW + 90 * DAY,
       revokedAt: null,

@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import { nativeWorkItemKeySteps } from "./paws-keys";
 import type { workStart as workStartTable } from "./schema-pg";
 
 /** The start request stored beside a work item that came in through the start command. */
@@ -96,6 +97,7 @@ export function* insertProposedWorkSteps(
   input: ProposedWorkInsert,
 ): Steps<{ item: WorkItemRecord; start: WorkStartRecord }> {
   const { workItem, workStart } = q.t;
+  const native = input.issue ? null : yield* nativeWorkItemKeySteps(q);
   yield* q.exec(
     q.orm.insert(workItem).values({
       id: input.itemId,
@@ -111,7 +113,8 @@ export function* insertProposedWorkSteps(
         : {}),
       title: input.title,
       state: "proposed",
-      branchName: `paws/${(input.issue?.key ?? input.itemId).toLowerCase()}`,
+      ...(native ? { pawsKey: native.pawsKey } : {}),
+      branchName: native?.branchName ?? `paws/${input.issue!.key.toLowerCase()}`,
       position: 0,
       version: 0,
       createdAt: input.now,

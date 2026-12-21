@@ -1,4 +1,4 @@
-import { RUNTIME_READ_SCOPE, type RuntimeReadScope } from "./contract";
+import { RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE, type RuntimeReadScope } from "./contract";
 
 /**
  * One consented MCP connection: a member let one client read their runtime view. A grant
@@ -13,6 +13,8 @@ export interface McpGrant {
   /** `owner/name`, lower case. Null: every repository the member can see. */
   repositories: readonly string[] | null;
   sessions: readonly string[] | null;
+  /** Repositories where the member approved this client's starts in advance. */
+  startRepositories?: readonly string[];
   expiresAt: string;
   revokedAt: string | null;
 }
@@ -78,6 +80,14 @@ export function authorizeRuntimeRead(
       clientId: grant.clientId,
       repositories: [...new Set(repositories)].sort(),
       sessions: grant.sessions === null ? null : [...grant.sessions],
+      write: grant.scopes.includes(WORK_WRITE_SCOPE),
+      startRepositories: [
+        ...new Set(
+          (grant.startRepositories ?? [])
+            .map((name) => name.toLowerCase())
+            .filter((name) => repositories.includes(name)),
+        ),
+      ].sort(),
     },
   };
 }
