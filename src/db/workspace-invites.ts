@@ -5,6 +5,7 @@ import {
   consumeWorkspaceBootstrapSteps,
   standaloneTeamId,
   workspaceMemberSteps,
+  workspaceMemberUsable,
   type WorkspaceRole,
 } from "./workspace";
 import { requireWorkspaceAdminSteps } from "./workspace-auth";
@@ -269,4 +270,39 @@ export function* claimStandaloneWorkspaceSteps(q: Q, input: StandaloneClaim) {
 
 export async function claimStandaloneWorkspace(store: Db, input: StandaloneClaim) {
   return store.transaction((q) => claimStandaloneWorkspaceSteps(q, input));
+}
+
+/**
+ * Who may decide on a work item that has no source: the person who started it,
+ * and an admin of the workspace that person belongs to. Anyone else may not.
+ * An item with no recorded starter can be decided by an admin of the
+ * workspace that has no Linear organization.
+ */
+export function* sourcelessItemDeciderSteps(
+  q: Q,
+  input: { itemId: string; workspaceId: string; userId: string },
+): Steps<boolean> {
+  const { workItem, workspace } = q.t;
+  const member = yield* workspaceMemberSteps(q, input.workspaceId, input.userId);
+  if (!workspaceMemberUsable(member)) return false;
+  const row = yield* q.one(
+    q.orm
+      .select({ owner: workItem.ownerUserId })
+      .from(workItem)
+      .where(eq(workItem.id, input.itemId)),
+  );
+  if (row === undefined) return false;
+  if (row.owner === input.userId) return true;
+  if (member.role !== "admin") return false;
+  if (row.owner !== null) {
+    const owner = yield* workspaceMemberSteps(q, input.workspaceId, row.owner);
+    return owner !== null;
+  }
+  const standalone = yield* q.one(
+    q.orm
+      .select({ id: workspace.id })
+      .from(workspace)
+      .where(and(eq(workspace.id, input.workspaceId), isNull(workspace.linearOrganizationId))),
+  );
+  return standalone !== undefined;
 }
