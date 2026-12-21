@@ -30,21 +30,16 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - name: Capture the pages before this pull request
-        continue-on-error: true
-        env:
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+      - name: Build the base branch's dashboard
         run: |
           git worktree add ../base HEAD^1
           ln -s "$PWD/node_modules" ../base/node_modules
           (cd ../base && bun run build:dashboard)
-          mv ../base/src/dashboard/dist src/dashboard/dist
-          bun scripts/dashboard-screenshots.ts shots/before --lenient
       - run: bun run build:dashboard
-      - name: Capture the pages after this pull request
+      - name: Take the pictures
         env:
           PLAYWRIGHT_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
-        run: bun scripts/dashboard-screenshots.ts shots/after
+        run: bun scripts/dashboard-screenshots.ts shots --base ../base/src/dashboard/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -69,19 +64,20 @@ jobs:
     steps:
       - name: Download the pictures
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name dashboard-screenshots --dir shots
-      - name: Keep the pictures that changed
+      - name: Keep the pictures that changed, and one of every page
         run: |
-          mkdir -p changed shots/before shots/after
-          for picture in shots/after/*.png; do
-            name=$(basename "$picture")
-            [[ "$name" =~ ^[a-z0-9-]+-(light|dark)\.png$ ]] || continue
-            [ "$(file --brief --mime-type "$picture")" = image/png ] || continue
-            cmp --silent "$picture" "shots/before/$name" && continue
-            cp "$picture" "changed/$name"
-            if [ -f "shots/before/$name" ] && [ "$(file --brief --mime-type "shots/before/$name")" = image/png ]; then
-              cp "shots/before/$name" "changed/before-$name"
-            fi
-          done
+          mkdir changed all
+          keep() {
+            for picture in "$1"/*.png; do
+              name=$(basename "$picture")
+              [[ "$name" =~ ^[a-z0-9-]+-[0-9]+-(light|dark)\.png$ ]] || continue
+              [ "$(file --brief --mime-type "$picture")" = image/png ] || continue
+              cp "$picture" "$2/$name"
+            done
+          }
+          keep shots/changed changed
+          keep shots all
+          find all -name "*.png" ! -name "*-1440-light.png" -delete
           ls changed
       - name: Store them on the dashboard-screenshots branch
         run: |
@@ -98,10 +94,11 @@ jobs:
             fi
             rm -rf "pr-$PR"
             mkdir "pr-$PR"
+            cp -r ../all "pr-$PR/all"
             cp ../changed/*.png "pr-$PR/" 2>/dev/null || true
             git add --all
             git diff --cached --quiet && break
-            git commit --quiet --message "Pictures of #$PR at $HEAD_SHA"
+            git commit --quiet --message "[skip ci] Pictures of #$PR at $HEAD_SHA"
             git push --quiet origin dashboard-screenshots && break
             [ "$attempt" = 8 ] && exit 1
             sleep $((RANDOM % 10 + attempt))
@@ -111,16 +108,16 @@ jobs:
         run: |
           marker="<!-- dashboard-screenshots -->"
           base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$STORED/pr-$PR"
-          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          every="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$STORED/pr-$PR/all"
           {
             echo "$marker"
             echo "### Dashboard screenshots"
             echo
-            echo "Fixture data, at ${HEAD_SHA:0:8}. Only pages that look different from the base branch are shown. [All pictures]($run)"
+            echo "Fixture data, at ${HEAD_SHA:0:8}. Only pages that look different from the base branch are shown. [Every page]($every)"
             screens=$(cd changed && ls | grep -v '^before-' | sed -E 's/-[0-9]+-(light|dark)\.png$//' | sort -u || true)
             [ -z "$screens" ] && printf '\nNo page looks different.\n'
             for screen in $screens; do
-              printf '\n<details><summary><b>%s</b></summary>\n\n' "$screen"
+              printf '\n<details open><summary><b>%s</b></summary>\n\n' "$screen"
               for picture in $(cd changed && ls | grep -E "^$screen-[0-9]+-(light|dark)\.png$" | sort -t- -k1,1 -r); do
                 before="no picture"
                 [ -f "changed/before-$picture" ] && before="[before]($base/before-$picture)"
