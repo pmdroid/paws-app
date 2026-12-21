@@ -95,7 +95,10 @@ async function setup(): Promise<{ db: Db; storage: WorkFileStorage }> {
           member("root", "admin"),
         ]),
   );
-  return { db, storage: { root: await directory(), objects: () => null } };
+  return {
+    db,
+    storage: { root: await directory(), objects: () => null, secrets: async () => false },
+  };
 }
 
 const work = (token: string) => ({
@@ -122,7 +125,7 @@ async function start(db: Db, storage: WorkFileStorage, files: FormFile[] = []): 
   const response = await handleWorkRequest(workForm(`token-${files.length}`, files), {
     store: db,
     principal: ADA,
-    files: workFormFiles(db, storage),
+    files: workFormFiles(db, storage, createUploadLimits()),
   });
   expect(response!.status).toBe(201);
   return ((await response!.json()) as { itemId: string }).itemId;
@@ -724,7 +727,11 @@ describe("removing an item's files", () => {
   async function withObjects() {
     const { db, storage } = await setup();
     const objects = createFakeRunFileObjects();
-    return { db, objects, storage: { root: storage.root, objects: () => objects } };
+    return {
+      db,
+      objects,
+      storage: { root: storage.root, objects: () => objects, secrets: async () => false },
+    };
   }
 
   async function startAs(db: Db, storage: WorkFileStorage, token: string, name: string) {

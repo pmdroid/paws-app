@@ -4,6 +4,7 @@ import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
+import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
@@ -527,6 +528,7 @@ import {
 } from "./runner-coordinator";
 import { createRunnerSessionMoves } from "./runner-control";
 import { memberVmRunnerControl } from "./member-vm-control";
+import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
 import {
@@ -1749,7 +1751,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     root: join(paths.home, "closeout", "evidence"),
     objects: evidenceObjects,
   };
-  const workFiles = { root: join(paths.home, "work-files"), objects: evidenceObjects };
+  const workFiles = {
+    root: join(paths.home, "work-files"),
+    objects: evidenceObjects,
+    secrets: (text: string) => revokeTokensInText(store, text, Date.now()),
+  };
+  void moveWorkItemFilesToObjects(store, workFiles).catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.moveWorkItemFilesToObjects", null),
+  );
   useEvidenceRecordObjects(closeoutRecordObjects(store, closeoutEvidence));
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),

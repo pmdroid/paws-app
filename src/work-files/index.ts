@@ -14,6 +14,7 @@ export type { WorkFileRefusal } from "./limits";
 export {
   addWorkItemFile,
   checkWorkFileInputs,
+  createFakeWorkFileStorage,
   createFakeWorkItemFileRemoval,
   listWorkItemFiles,
   readWorkItemFile,
@@ -31,6 +32,12 @@ export { agentWorkFiles } from "./agent-files";
 export type { McpConnectionLive, MayAddWorkFiles } from "./agent-files";
 export { createWorkFileInputLoader, WORK_FILE_INPUT_DIRECTORY } from "./inputs";
 export { createWorkFileArtifactPublisher, WORK_FILES_API_PATH, workFilePath } from "./publisher";
+export {
+  moveWorkItemFilesToObjects,
+  sweepWorkItemFileObjects,
+  uploadLocalWorkItemFiles,
+  WORK_FILE_ORPHAN_AGE_MS,
+} from "./objects";
 export { createUploadLimits } from "./upload-limits";
 export type { UploadLimits } from "./upload-limits";
 export {

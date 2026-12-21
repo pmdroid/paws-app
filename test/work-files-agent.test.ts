@@ -56,7 +56,7 @@ async function setup(): Promise<{ db: Db; storage: WorkFileStorage }> {
         .insert(q.t.workspaceMember)
         .values([member("ada", "member"), member("bea", "member"), member("root", "admin")]),
   );
-  return { db, storage: { root, objects: () => null } };
+  return { db, storage: { root, objects: () => null, secrets: async () => false } };
 }
 
 async function started(db: Db): Promise<string> {

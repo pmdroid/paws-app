@@ -20,6 +20,7 @@ import {
 import { journalCaught } from "../journal";
 import {
   checkWorkFile,
+  isWorkFileText,
   mib,
   WORK_FILE_INPUT_LIMITS,
   WORK_FILE_OUTPUT_LIMIT,
@@ -27,7 +28,20 @@ import {
 } from "./limits";
 
 /** Where the bytes of work item files live: the evidence object store, under its own folder. */
-export type WorkFileStorage = EvidenceStorage;
+export type WorkFileStorage = EvidenceStorage & {
+  secrets?: ((text: string) => Promise<boolean>) | undefined;
+};
+
+const SECRET_REFUSAL: WorkFileRefusal = {
+  reason: "secret",
+  message:
+    "This file contains a Paws token. The agent's access was ended. Remove the token and upload again.",
+};
+const SECRET_CHECK_REFUSAL: WorkFileRefusal = {
+  reason: "secret_check",
+  message: "The file could not be checked. Try again.",
+};
+const textDecoder = new TextDecoder("utf-8");
 
 export type AddWorkFileInput = {
   itemId: string;
@@ -103,6 +117,8 @@ export async function addWorkItemFile(
 ): Promise<AddWorkFileResult> {
   const checked = checkWorkFile(input.filename, input.bytes);
   if (!checked.ok) return checked;
+  const secret = await secretRefusal(storage, checked.mediaType, input.bytes, input.itemId);
+  if (secret !== null) return { ok: false, refusal: secret };
   if (input.direction === "output") {
     const outputs = await store.run((q) => workItemFilesSteps(q, input.itemId, "output"));
     const sha256 = digest(input.bytes);
@@ -146,6 +162,42 @@ export async function addWorkItemFile(
   }
 }
 
+async function secretRefusal(
+  storage: WorkFileStorage,
+  mediaType: string,
+  bytes: Uint8Array,
+  itemId: string,
+): Promise<WorkFileRefusal | null> {
+  if (!isWorkFileText(mediaType)) return null;
+  if (!storage.secrets) return SECRET_CHECK_REFUSAL;
+  let found: boolean;
+  try {
+    found = await storage.secrets(textDecoder.decode(bytes));
+  } catch (error) {
+    journalCaught(checkFailure(error), "work-files.secrets", itemId);
+    return SECRET_CHECK_REFUSAL;
+  }
+  return found === false ? null : SECRET_REFUSAL;
+}
+
+function checkFailure(error: unknown): Error {
+  const name = error instanceof Error ? error.name : typeof error;
+  const code =
+    error !== null && typeof error === "object" && "code" in error ? ` ${String(error.code)}` : "";
+  return new Error(`The Paws token check failed: ${name}${code}`);
+}
+
+export async function removeAddedWorkItemFiles(
+  store: Db,
+  storage: WorkFileStorage,
+  files: readonly WorkItemFileRecord[],
+): Promise<void> {
+  for (const file of files) {
+    await store.run((q) => deleteWorkItemFileSteps(q, file.id));
+    await removeBytes(store, storage, file.id, file.itemId);
+  }
+}
+
 async function removeBytes(store: Db, storage: WorkFileStorage, id: string, itemId: string) {
   await removeEvidenceFile(store, storage, id).catch((error: unknown) =>
     journalCaught(error, "work-files.removeBytes", itemId),
@@ -182,6 +234,22 @@ export function createFakeWorkItemFileRemoval(store: Db) {
       calls.push(itemId);
       const removed = await store.run((q) => deleteWorkItemFilesSteps(q, itemId));
       return removed.length;
+    },
+  };
+}
+
+export function createFakeWorkFileStorage(
+  options: EvidenceStorage & { secrets?: (text: string) => Promise<boolean> },
+): WorkFileStorage & { scanned: string[] } {
+  const scanned: string[] = [];
+  const secrets = options.secrets ?? (async () => false);
+  return {
+    root: options.root,
+    objects: options.objects,
+    scanned,
+    async secrets(text: string) {
+      scanned.push(text);
+      return secrets(text);
     },
   };
 }
