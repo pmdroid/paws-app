@@ -4,6 +4,16 @@ Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client
 
 A connection sees only the work you can see, narrowed to the repositories you picked when you connected it. An admin's connection sees no more than the admin's own view.
 
+## Scopes
+
+| Scope               | Allows                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `paws:runtime:read` | The read tools below. Every connection has it.                                                  |
+| `paws:work:write`   | Adding work, asking to start it, setting its dependencies and attaching files.                  |
+| `paws:work:control` | Asking to pause, resume and stop work you started, where this Paws runs the execution controls. |
+
+A connection gets `paws:work:write` or `paws:work:control` only when the client asks for it and you tick its box on the consent page. A connection made before a scope existed keeps the scopes it has: connect it again to allow more.
+
 ## Read tools
 
 Every connection can use these read-only tools:

@@ -357,6 +357,27 @@ function* advanceGateSteps(
   );
 }
 
+/**
+ * One workspace access audit record for one `add_work` call, accepted or refused, in the call's
+ * transaction when it saved something. It holds the connection, the tool, the work item and a
+ * fixed code: no token, brief or other text from the call.
+ */
+function* auditAddWorkSteps(
+  q: Q,
+  scope: RuntimeReadScope,
+  itemId: string | null,
+  error: string | null,
+  now: number,
+): Steps<void> {
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId: scope.workspaceId,
+    userId: scope.userId,
+    action: error === null ? "mcp.write.accepted" : "mcp.write.refused",
+    subject: JSON.stringify({ connection: scope.grantId, tool: "add_work", item: itemId, error }),
+    now,
+  });
+}
+
 /** Two calls racing for the same item: the loser rolls back and reads what the winner stored. */
 async function retried<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
   try {
@@ -398,10 +419,20 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
 
     async addWork(scope, input: AddWorkRequest): Promise<AddWorkResult | WriteRefusal> {
       const invalid = invalidAdd(input);
-      if (invalid !== null) return invalid;
+      if (invalid !== null) {
+        await store.run((q) => auditAddWorkSteps(q, scope, null, invalid.code ?? "refused", now()));
+        return invalid;
+      }
       const origin = options.origin();
       const digest = addWorkDigest(input);
-      const added = await retried(store, (q) => addSteps(q, scope, input, digest, now()));
+      const added = await retried(store, function* (q) {
+        const at = now();
+        const result = yield* addSteps(q, scope, input, digest, at);
+        if ("refused" in result)
+          yield* auditAddWorkSteps(q, scope, null, result.code ?? "refused", at);
+        else yield* auditAddWorkSteps(q, scope, result.item.id, null, at);
+        return result;
+      });
       if ("refused" in added) return added;
       return {
         id: added.item.key,

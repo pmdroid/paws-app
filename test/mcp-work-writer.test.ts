@@ -159,6 +159,44 @@ test("an observer and a repository outside the grant are refused", async () => {
   });
 });
 
+test("each add_work call leaves one audit record with ids and a fixed code only", async () => {
+  const store = await openStore();
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
+  const added = await writer.addWork(scope("bo"), work);
+  if ("refused" in added) throw new Error("refused");
+  await writer.addWork(scope("bo"), { ...work, repository: "acme/secret", idempotencyKey: "k2" });
+  await writer.addWork(scope("bo"), { ...work, idempotencyKey: "has space" });
+  const rows = await store.run((q) =>
+    q.all(
+      q.orm
+        .select({
+          action: q.t.workspaceAccessAudit.action,
+          subject: q.t.workspaceAccessAudit.subject,
+        })
+        .from(q.t.workspaceAccessAudit),
+    ),
+  );
+  const writes = rows
+    .filter((row) => row.action.startsWith("mcp.write."))
+    .map((row) => ({ action: row.action, subject: JSON.parse(row.subject ?? "null") }));
+  const itemId = (await store.run((q) => q.all(q.orm.select().from(q.t.workItem))))[0]!.id;
+  expect(writes).toEqual([
+    {
+      action: "mcp.write.accepted",
+      subject: { connection: "grant-bo", tool: "add_work", item: itemId, error: null },
+    },
+    {
+      action: "mcp.write.refused",
+      subject: { connection: "grant-bo", tool: "add_work", item: null, error: "not_found" },
+    },
+    {
+      action: "mcp.write.refused",
+      subject: { connection: "grant-bo", tool: "add_work", item: null, error: "invalid_input" },
+    },
+  ]);
+  expect(JSON.stringify(rows)).not.toContain(work.brief);
+});
+
 test("start_work asks a person once, and approving starts it with the asker as owner", async () => {
   const store = await openStore();
   const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
