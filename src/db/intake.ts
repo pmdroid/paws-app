@@ -439,7 +439,18 @@ export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<s
       .where(eq(workItem.delegationId, delegationId))
       .limit(1),
   );
-  return row?.id;
+  if (row) return row.id;
+  // Work started in Paws has no Linear session; its start names its workspace.
+  const { workStart } = q.t;
+  const started = yield* q.one(
+    q.orm
+      .select({ id: workStart.workspaceId })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(and(eq(workItem.delegationId, delegationId), isNull(workItem.sessionKey)))
+      .limit(1),
+  );
+  return started?.id;
 }
 
 export type PublicationIdentity = {

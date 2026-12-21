@@ -33,12 +33,16 @@ export function* readinessInputsSteps(q: Q, itemIds: readonly string[]) {
     q.orm
       .select({
         id: t.workItem.delegationId,
-        workspaceId: sql<string | null>`MIN((SELECT w.id FROM workspace w
+        // Work started in Paws has no Linear session; its start names its workspace.
+        workspaceId: sql<string | null>`COALESCE(MIN((SELECT w.id FROM workspace w
           JOIN linear_session s ON s.organization_id=w.linear_organization_id
-          WHERE s.session_id=${t.workItem.sessionKey}))`,
+          WHERE s.session_id=${t.workItem.sessionKey})),
+          MIN((SELECT ws.workspace_id FROM work_start ws
+          WHERE ws.item_id=${t.workItem.id} AND ${t.workItem.sessionKey} IS NULL)))`,
         reconciling: sql<boolean>`BOOL_OR(EXISTS(SELECT 1 FROM item_reconciliation_request r WHERE r.item_id=${t.workItem.id})
           OR EXISTS(SELECT 1 FROM item_reconciliation_effect e WHERE e.item_id=${t.workItem.id}))`,
         withoutSnapshot: sql<boolean>`BOOL_OR(${t.workItem.state} NOT IN ('completed','merged','cancelled')
+          AND ${t.workItem.linearIssueId} IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${t.workItem.id} AND p.present=0)
           AND NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${t.workItem.id}))`,
       })

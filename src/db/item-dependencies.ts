@@ -253,6 +253,8 @@ export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: strin
         and(
           eq(workItem.delegationId, delegationId),
           notInArray(workItem.state, ["completed", "merged", "cancelled"]),
+          // Only work from Linear reads its blockers into a snapshot.
+          isNotNull(workItem.linearIssueId),
           sql`NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)`,
           sql`NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})`,
         ),
