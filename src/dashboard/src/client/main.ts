@@ -25,7 +25,7 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
-import { readIssueViewMode } from "./issue-view-preference";
+import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
@@ -68,9 +68,15 @@ import { createNeedsInput } from "./needs-input";
 import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
-import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
+import {
+  dismissClosedQuestionClick,
+  rememberLinkAskDraft,
+  stopFromLinkAsk,
+  submitLinkAsk,
+} from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
 import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
+import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -782,7 +788,10 @@ function paint(): void {
       model.route.view === "issues" && model.route.id === null,
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
-  if (executionRoot) executionControls.mount(executionRoot, currentEngine(), source());
+  if (executionRoot) {
+    executionControls.mount(executionRoot, currentEngine(), source());
+    restoreControlFocus(executionRoot);
+  } else heldControlFocus = null;
   const startRequestRoot = document.querySelector<HTMLElement>("#mcp-start-request");
   if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
@@ -906,7 +915,11 @@ type HeldFocus =
   | { kind: "log"; key: string }
   | { kind: "href"; href: string }
   | { kind: "tab"; text: string }
-  | { kind: "picker"; label: string };
+  | { kind: "picker"; label: string }
+  | { kind: "control"; control: string }
+  | { kind: "id"; id: string };
+
+let heldControlFocus: string | null = null;
 
 function captureFocus(root: Element): HeldFocus | null {
   const active = document.activeElement;
@@ -920,8 +933,10 @@ function captureFocus(root: Element): HeldFocus | null {
     return { kind: "picker", label: active.getAttribute("aria-label") ?? "" };
   const log = active.closest("[data-log]")?.getAttribute("data-log");
   if (log) return { kind: "log", key: log };
+  if (active.closest("#execution-controls"))
+    return { kind: "control", control: active.getAttribute("data-control") ?? "summary" };
   const holder = active.closest("[data-action][data-item][data-check]");
-  if (!(holder instanceof HTMLElement)) return null;
+  if (!(holder instanceof HTMLElement)) return active.id ? { kind: "id", id: active.id } : null;
   const action = holder.getAttribute("data-action");
   const item = holder.getAttribute("data-item");
   const check = holder.getAttribute("data-check");
@@ -937,9 +952,21 @@ function captureFocus(root: Element): HeldFocus | null {
 }
 
 function restoreFocus(root: Element, held: HeldFocus | null): void {
+  heldControlFocus = held?.kind === "control" ? held.control : null;
   const target = held === null ? null : findHeld(root, held);
   if (!(target instanceof HTMLElement)) return;
   target.focus({ preventScroll: true });
+}
+
+function restoreControlFocus(root: HTMLElement): void {
+  const control = heldControlFocus;
+  heldControlFocus = null;
+  if (control === null) return;
+  const target =
+    control === "summary"
+      ? root.querySelector("summary")
+      : root.querySelector(`[data-control="${CSS.escape(control)}"]`);
+  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
 }
 
 function findHeld(root: Element, held: HeldFocus): Element | null {
@@ -954,6 +981,8 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
         (node) => node.getAttribute("aria-label") === held.label,
       ) ?? null
     );
+  if (held.kind === "control") return null;
+  if (held.kind === "id") return root.querySelector(`#${CSS.escape(held.id)}`);
   if (held.kind === "log") {
     for (const node of root.querySelectorAll("[data-log]")) {
       if (node.getAttribute("data-log") === held.key) return node;
@@ -986,15 +1015,26 @@ function onClick(event: MouseEvent): void {
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
+  if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
     if (issue && (mode === "simple" || mode === "detailed")) {
+      writeIssueViewMode(mode);
       temporaryIssueView = { issue, mode };
       if (mode === "simple" && parseCheckHash(location.hash))
         history.replaceState(history.state, "", location.pathname + location.search);
+      paint();
+    }
+    return;
+  }
+  if (action === "split-draft") {
+    const button = target.closest<HTMLElement>("[data-split-id]");
+    const splitId = button?.dataset["splitId"];
+    if (splitId) {
+      selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
     }
     return;

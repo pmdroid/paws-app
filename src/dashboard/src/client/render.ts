@@ -49,7 +49,6 @@ import {
   esc,
   linkButtons,
   safeHref,
-  linkList,
   queueHeading,
   capLine,
   heldLine,
@@ -60,6 +59,7 @@ import {
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
+import { issueVmSetupSection, issueVmSetupView } from "./issue-vm-setup";
 import {
   attemptsOf,
   checkFailed,
@@ -93,15 +93,23 @@ import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { phaseCellHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper, sourcelessItem } from "./journey";
+import { issueStages, issueStatus, stageStrip } from "./issue-status";
+import { issueLayout } from "./issue-layout";
+import { steeringFor, transcriptPreview } from "./issue-transcript";
+import { currentHead, keptDecisions, mergeProgress, mergeProgressSection } from "./issue-progress";
+import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
-import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
+import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
+import { issueQuestions, uniqueQuestions } from "./issue-questions";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
 import { sessionSection } from "./session-section";
+import { SPLIT_ANCHOR, splitCard } from "./issue-split";
+import { splitWait, type SplitWait } from "./issue-split-progress";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -384,8 +392,12 @@ function issuePage(
     item.state === "running" && !item.currentPhase
       ? snapshot.agentChecks?.find((check) => check.state === "running")
       : undefined;
-  const status =
-    item.mergePhase === "ci"
+  const waitingSplit = splitWait(snapshot.split);
+  const splitParked =
+    waitingSplit !== null && (item.state === "completed" || item.state === "merged");
+  const status = splitParked
+    ? `${detailGlyph("queued")}<span>Waiting for sub-issues</span>`
+    : item.mergePhase === "ci"
       ? waitingCiStatus()
       : activeCheck
         ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
@@ -393,6 +405,13 @@ function issuePage(
   const earlier = snapshot.earlierSessions;
   const run = itemRun(snapshot, item, earlier);
   const verdict = attemptVerdict(snapshot, item, run);
+  const vmSetup = issueVmSetupView({
+    state: item.state,
+    issueVm: snapshot.issueVm,
+    attempts: snapshot.issueVmAttempts ?? [],
+    run,
+    generatedAt: snapshot.generatedAt,
+  });
   const engine = engineUrl === null ? null : parseEngineUrl(engineUrl);
   const transcriptPath =
     run === undefined ? null : dashboardPath(`/runs/${encodeURIComponent(run.id)}/transcript`);
@@ -419,24 +438,44 @@ function issuePage(
   const failedCi =
     ciRound?.next === "agent" ? ciRound.checks.filter((check) => check.state === "failed") : [];
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
-  const asked = snapshot.questions.filter(
-    (question) =>
-      question.itemId === item.id &&
-      (run === undefined || question.runId === null || inRun(run, question.runId)) &&
-      !item.visualReviews?.some((review) => review.questionId === question.id),
+  const itemQuestions = snapshot.questions.filter((question) => question.itemId === item.id);
+  const asked = uniqueQuestions(
+    itemQuestions.filter(
+      (question) =>
+        (run === undefined || question.runId === null || inRun(run, question.runId)) &&
+        !item.visualReviews?.some((review) => review.questionId === question.id),
+    ),
   );
   const linear = issueLinearUrl(item);
   const delegated = item.stateTimes?.since;
+  const split = snapshot.split;
+  const splitQuestion =
+    split?.questionId == null
+      ? undefined
+      : asked.find((question) => question.id === split.questionId);
+  const splitHtml = split
+    ? splitCard({
+        split,
+        identifier: item.id,
+        ...(split.status === "asked" && !split.stale && splitQuestion
+          ? { question: splitQuestion }
+          : {}),
+        linear: linear !== null,
+      })
+    : "";
+  const looseSplit = splitQuestion ? "" : splitHtml;
   const openQuestion = asked[0];
   const waitingReview =
     item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
   const action = openQuestion?.linkAsk
     ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
-    : openQuestion
-      ? "#issue-questions"
-      : waitingReview
-        ? "#issue-visual-review"
-        : "#issue-closeout";
+    : openQuestion && openQuestion === splitQuestion
+      ? `#${SPLIT_ANCHOR}`
+      : openQuestion
+        ? "#issue-questions"
+        : waitingReview
+          ? "#issue-visual-review"
+          : "#issue-closeout";
   const closeoutBlocked =
     verdict &&
     (verdict.decision === "blocked" || verdict.decision === "exhausted") &&
@@ -463,33 +502,70 @@ function issuePage(
         : "";
   if (mode) {
     const detailed = mode === "detailed";
-    const section = verdict
-      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
-      : "";
+    const layoutStatus: ReturnType<typeof issueStatus> = splitParked
+      ? { kind: "waiting", glyph: "queued", label: "Waiting for sub-issues" }
+      : issueStatus({
+          item,
+          run,
+          journey: now,
+          needsPerson: asked.length > 0 || waitingReview,
+          verdict: verdict?.decision,
+        });
+    const stages = issueStages({
+      journey: now,
+      status: layoutStatus,
+      closeout: Boolean(verdict),
+      visualReview: Boolean(item.visualReviews?.length),
+      ci: Boolean(ciWait),
+      merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
+    }).map((stage) =>
+      // No agent work shows before the issue VM's runner is online and the agent starts.
+      vmSetup?.settingUp && stage.id === "implementation" && stage.state === "current"
+        ? { ...stage, glyph: "queued" as const, text: "Setting up VM" }
+        : stage,
+    );
     const titleLink = item.pr && safeHref(item.pr.url);
-    const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
-    const needsPerson = asked.length > 0 || waitingReview;
-    const notice = needsPerson
-      ? ""
-      : closeoutBlocked
-        ? blocking
-        : ciWait
-          ? waitingCiPanel(ciWait, snapshot.generatedAt)
-          : failedCi.length && ciRound
-            ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
-            : current === now.reason || !now.reason
-              ? ""
-              : `<p class="issue-meta issue-mode-next">${esc(now.reason)}</p>`;
-    const asks = asked.length
-      ? `<section id="issue-questions" aria-label="Decisions needed">${asked
-          .map((question) =>
-            question.linkAsk
-              ? linkAskCard(question, sourcelessItem(item))
-              : `<section class="issue-line-section"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></section>`,
-          )
-          .join("")}</section>`
-      : "";
+    const current = splitParked
+      ? "Waiting for its sub-issues to merge"
+      : (item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline));
     const evidence = run ? runEvidence(snapshot, run.id) : [];
+    const checks = verdict
+      ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed, {
+          head: currentHead(item, verdict),
+          evidence,
+          decisionHref,
+        })
+      : "";
+    const guidance = asked.find((question) => !isCloseoutQuestion(question));
+    const progress = mergeProgress({
+      item,
+      verdict,
+      entry: snapshot.mergeQueue.find((entry) => entry.itemId === item.id),
+      ciRounds: snapshot.ciRounds.filter(
+        (round) =>
+          round.itemId === item.id &&
+          (run === undefined || round.runId === null || inRun(run, round.runId)),
+      ),
+      outcome: snapshot.mergeHistory.findLast(
+        (outcome) => outcome.itemId === item.id && outcome.outcome === "merged",
+      ),
+      question: guidance,
+      questionHref: guidance?.linkAsk
+        ? `#${LINK_ASK_ANCHORS[guidance.linkAsk.kind]}`
+        : "#issue-questions",
+    });
+    const progressHtml = mergeProgressSection(
+      progress,
+      keptDecisions(item, verdict ? attemptsOf(verdict).at(-1) : undefined),
+    );
+    const verified = progress.find((step) => step.kind === "verified" && step.state === "current");
+    const settled = item.state === "merged" || item.state === "completed";
+    const splitInline = splitQuestion && splitHtml ? splitHtml : "";
+    const asks = `${issueQuestions(
+      item.id,
+      asked.filter((question) => !(splitInline && question === splitQuestion)),
+      { linear: linear !== null, sourceless: sourcelessItem(item), open: itemQuestions },
+    )}${splitInline}${looseSplit}`;
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
       ? `<section class="issue-line-section issue-mode-recent" aria-label="Recent activity"><h2>Recent activity</h2>${latest
@@ -497,43 +573,91 @@ function issuePage(
           .join("")}</section>`
       : "";
     const direct =
-      detailed && (evidence.length || transcriptHref)
+      detailed && evidence.length
         ? `<div class="row wrap issue-mode-links">${evidence
             .map(
               (entry) =>
                 `<a href="${esc(evidencePageHref(entry.id))}">${esc(entry.displayName)}</a>`,
             )
-            .join(
-              "",
-            )}${transcriptHref ? `<a href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>` : ""}</div>`
+            .join("")}</div>`
         : "";
-    return `${pageHeading("issues")}<article class="issue-page issue-page-focused" data-issue-view="${mode}">
-      <div class="issue-document issue-mode-document">
-        <header class="issue-heading"><div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${issueActions(item, linear)}</div>
-        <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
-        <div class="row wrap issue-mode-status">${detailGlyph(item.state)}<strong>${esc(current)}</strong>${titleLink ? `<a href="${esc(titleLink)}" target="_blank" rel="noopener noreferrer">PR #${item.pr!.number}</a>` : ""}
-        <button type="button" class="closeout-chip" data-action="issue-mode" data-mode="${detailed ? "simple" : "detailed"}">${detailed ? "Simple view" : "Detailed view"}</button></div></header>
-        <nav aria-label="Issue stages" class="issue-mode-stages row wrap">
-          ${(["Implementation", "Verification", "Merge"] as const)
-            .map((name, index) => {
-              const active = ["queued", "implementing", "fixing"].includes(now.step)
-                ? 0
-                : ["checking", "review"].includes(now.step)
-                  ? 1
-                  : 2;
-              return `<span${active === index ? ' aria-current="step"' : ""}>${index < active ? "✓ " : ""}${name}</span>`;
-            })
-            .join("")}</nav>
-        ${notice}${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+    const transcript = detailed
+      ? transcriptPreview({
+          run,
+          steering: steeringFor(item.state, run?.state, Boolean(linear)),
+          disconnected: layoutStatus.kind === "unavailable",
+          transcriptHref,
+          open: (key) => sectionOpen(closeout, key, false),
+          plain: plainTask,
+        })
+      : "";
+    const restart = linear ? "Restart it from its Linear session." : "Start it again to continue.";
+    const line = (lead: string, text: string) =>
+      `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
+    const lastSignal = item.currentPhase?.lastSignalAt;
+    const next =
+      splitParked && waitingSplit
+        ? splitWaitNext(waitingSplit)
+        : layoutStatus.kind === "decision"
+          ? blocking || line("Paws is waiting for your decision.", "It is below.")
+          : layoutStatus.kind === "failed"
+            ? `<aside class="issue-blocking" data-issue-next="failed">${detailGlyph("needs_human")}<div><strong>Work failed</strong><p>${esc(
+                verdict?.decision === "rejected"
+                  ? plainTask(verdict.summary) || "Closeout rejected the work."
+                  : `Execution stopped with an error and has nothing to ask. ${restart}`,
+              )}</p></div></aside>`
+            : layoutStatus.kind === "paused"
+              ? line(
+                  "Paused.",
+                  run?.usagePause
+                    ? now.reason
+                    : "The branch, worktree and agent conversation are kept. Resume to continue.",
+                )
+              : layoutStatus.kind === "stopped"
+                ? line("Stopped.", `Execution stopped and the branch is kept. ${restart}`)
+                : layoutStatus.kind === "unavailable"
+                  ? `<p class="issue-next" data-issue-next="unavailable"><strong>Status unavailable.</strong> ${esc(
+                      `No current activity reported${lastSignal ? `; last signal ${ago(lastSignal, snapshot.generatedAt)}` : ""}.`,
+                    )} <a class="issue-text-action" href="${esc(routeHref({ view: "runners", id: null }))}">Check runners</a></p>`
+                  : layoutStatus.kind !== "done" && ciWait
+                    ? waitingCiPanel(ciWait, snapshot.generatedAt)
+                    : layoutStatus.kind !== "done" && failedCi.length && ciRound
+                      ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
+                      : layoutStatus.kind !== "done" && verified
+                        ? line(`${verified.title}.`, verified.detail)
+                        : line("No action needed.", now.reason);
+    const summary = `${originLine(item, snapshot.generatedAt)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}${
+      issueTimeCost(snapshot.timeCost, {
+        detailed,
+        itemId: item.id,
+        open: sectionOpen(closeout, timeCostToggleKey(item.id), false),
+      }) || '<p id="issue-costs" class="tabular-nums" hidden></p>'
+    }`;
+    return `${pageHeading("issues")}${issueLayout({
+      view: mode,
+      id: item.id,
+      title: item.title,
+      status: layoutStatus,
+      current,
+      headerActions: issueActions(item, linear),
+      summary,
+      stages: stageStrip(stages),
+      next,
+      controls: settled
+        ? ""
+        : run?.usagePause
+          ? usagePauseSection(item, run, run.usagePause)
+          : run
+            ? executionControls(item, run)
+            : "",
+      main: `${asks}${mcpStartRequestSlot(item)}${progressHtml}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
-        ${section}${detailed ? agentChecksSection(snapshot) : ""}
-        ${detailed ? ciRunsSection(snapshot.ciRuns) : ""}
-        ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item) : ""}
-        ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
-      </div></article>`;
+        ${detailed ? checks + agentChecksSection(snapshot) + ciRunsSection(snapshot.ciRuns) + riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
+        ${recent}${transcript}${direct}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
+      rail: issueProperties(snapshot, item, run, linear, null, detailed ? "" : checks),
+    })}`;
   }
   const closeoutHtml = closeoutSection(
     snapshot,
@@ -572,19 +696,14 @@ function issuePage(
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
+    ${issueVmSetupSection(vmSetup, false)}
     ${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
-    ${
-      asked.length
-        ? `<div id="issue-questions">${asked
-            .map((question) =>
-              question.linkAsk
-                ? linkAskCard(question, sourcelessItem(item))
-                : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
-            )
-            .join("")}</div>`
-        : ""
-    }
+    ${issueQuestions(
+      item.id,
+      asked.filter((question) => !(splitQuestion && splitHtml && question === splitQuestion)),
+      { linear: linear !== null, sourceless: sourcelessItem(item), open: itemQuestions },
+    )}${splitQuestion && splitHtml ? splitHtml : ""}${looseSplit}
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}
@@ -707,6 +826,14 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
 }
 
+/** The next line while a split parent waits for its sub-issues: a child question first. */
+function splitWaitNext(wait: SplitWait): string {
+  const merged = `${wait.merged} of ${wait.total} sub-issues merged.`;
+  if (wait.questions > 0)
+    return `<aside class="issue-blocking" data-issue-next="split-question">${detailGlyph("needs_human")}<div><strong>${wait.questions === 1 ? "A sub-issue needs your answer" : `Sub-issues need ${wait.questions} answers`}</strong><p>${esc(`${merged} Answer below; each reply goes to its own sub-issue.`)}</p><a href="#${SPLIT_ANCHOR}">Review request</a></div></aside>`;
+  return `<p class="issue-next" data-issue-next="split-waiting"><strong>No action needed.</strong> ${esc(`${merged} The parent is complete when every one merges.`)}</p>`;
+}
+
 function waitingCiStatus(): string {
   return `<span class="ds-status issue-ci-status"><span aria-hidden="true">${detailGlyph("verifying")}</span>Waiting for CI</span>`;
 }
@@ -717,7 +844,10 @@ function issueProperties(
   run: StatusRun | undefined,
   linear: string | null,
   time: string | null,
+  /** Set on the issue layout: checks to lead the rail; drops what the header already shows. */
+  layoutChecks?: string,
 ): string {
+  const layout = layoutChecks !== undefined;
   const github = item.pr && safeHref(item.pr.url);
   const external = (url: string, label: string) =>
     `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
@@ -725,23 +855,28 @@ function issueProperties(
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
   if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
   const links: [string, string][] = [];
-  if (linear) links.push(["Linear", external(linear, item.id)]);
-  if (github && item.pr) links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
+  if (linear && !layout) links.push(["Linear", external(linear, item.id)]);
+  if (github && item.pr && !layout)
+    links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
   if (item.session)
     links.push([
       "Session",
       external(item.session.url, "Linear session") +
         (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
     ]);
-  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
-    <h2>Properties</h2>${factList([
-      [
-        "Status",
-        item.mergePhase === "ci"
-          ? waitingCiStatus()
-          : detailGlyph(item.state, true) +
-            (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
-      ],
+  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties"${layout ? ' data-issue-slot="rail"' : ""}>
+    ${layoutChecks ?? ""}<h2>Properties</h2>${factList([
+      ...(layout
+        ? []
+        : [
+            [
+              "Status",
+              item.mergePhase === "ci"
+                ? waitingCiStatus()
+                : detailGlyph(item.state, true) +
+                  (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+            ] as const,
+          ]),
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
       [
@@ -769,7 +904,7 @@ function issueProperties(
     ])}
     ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
     ${timeInState(item.stateTimes)}
-    <h2>Links</h2>${factList(links)}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
+    ${layout && !links.length ? "" : `<h2>Links</h2>${factList(links)}`}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
     </aside>`;
 }
 
@@ -1075,7 +1210,6 @@ function inRun(run: StatusRun, id: string): boolean {
   return run.id === id || (run.attempts?.includes(id) ?? false);
 }
 
-/** `PAS-367-01M5…` is Paws's internal path id. People only see `PAS-367`. */
 const HOOK_EVENTS: Record<string, string> = {
   after_edit: "After a file edit",
   before_shell: "Before a shell command",

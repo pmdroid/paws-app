@@ -1,4 +1,5 @@
-import { itemIssueVmStatusSteps } from "../../../issue-vm";
+import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
+import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 /**
@@ -132,6 +133,7 @@ import {
   type CloseoutStepRecord,
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
+  type LinkAsk,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
   itemVisibleWith,
@@ -139,6 +141,7 @@ import {
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
+import { splitFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -184,6 +187,7 @@ import {
   type StatusItemEvent,
   type StatusMergedTimes,
   type StatusStageTimes,
+  type StatusTimeCost,
   type StatusStateTimes,
   type StatusMergeQueue,
   type StatusMergeEntry,
@@ -194,6 +198,8 @@ import {
   type StatusPullRequest,
   type StatusQuestion,
   type StatusSpendAsk,
+  type LinkAskDecisionName,
+  type StatusSplit,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -375,7 +381,15 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback" | "session"
+    | "followUps"
+    | "filedFrom"
+    | "ciRuns"
+    | "issueVm"
+    | "issueVmAttempts"
+    | "untrustedFeedback"
+    | "session"
+    | "timeCost"
+    | "split"
   > & {
     id: string;
     issue: StatusItem;
@@ -451,9 +465,20 @@ async function readQuestionList(
 }
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
-  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  const { spentUsd, budgetUsd, stepUsd, runs, diff, turns } = spend;
   const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
+  return {
+    ...{ spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split },
+    ...(turns ? { turns: { count: turns.count, limit: turns.limit, step: turns.step } } : {}),
+    ...(spend.underBudget ? { underBudget: true } : {}),
+  };
+}
+
+/** The decisions the link ask route takes for this ask, Split only where the ask offers it. */
+function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
+  const split =
+    ask.kind === "rounds" ? !!ask.rounds?.split : ask.kind === "spend" ? !!ask.spend?.split : true;
+  return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {
@@ -596,6 +621,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     issue: detail.issue,
     costItemId: detail.costItemId,
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
+    ...(detail.issueVmAttempts?.length ? { issueVmAttempts: detail.issueVmAttempts } : {}),
     earlierSessions: detail.items.filter((item) => item !== detail.issue),
     blocks: detail.blocks,
     risk: detail.risk,
@@ -613,6 +639,8 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
     ...(detail.session === undefined ? {} : { session: detail.session }),
+    ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
+    ...(detail.split === undefined ? {} : { split: detail.split }),
   };
 }
 
@@ -681,9 +709,22 @@ async function readItemDetail(
   const env = options.env ?? process.env;
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
-  const { vm, phase } = await store.run((q) =>
-    itemIssueVmStatusSteps(q, current.record.id, (options.now?.() ?? new Date()).getTime()),
-  );
+  const nowMs = (options.now?.() ?? new Date()).getTime();
+  const { vm, phase } = await store.run((q) => itemIssueVmStatusSteps(q, current.record.id, nowMs));
+  const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
+  const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  let timeCost: StatusTimeCost | undefined;
+  try {
+    timeCost = await readIssueTimeCost(store, {
+      current: current.record,
+      records,
+      visible,
+      facts,
+      now: nowMs,
+    });
+  } catch (error) {
+    journalCaught(error, "provider.timeCost", current.record.id);
+  }
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -697,6 +738,7 @@ async function readItemDetail(
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
+    ...(timeCost === undefined ? {} : { timeCost }),
     ...(phase === null
       ? {}
       : {
@@ -707,6 +749,16 @@ async function readItemDetail(
             since: new Date(phase.since).toISOString(),
           },
         }),
+    issueVmAttempts: attempts.map((attempt) => ({
+      ...attempt,
+      requestedAt: new Date(attempt.requestedAt).toISOString(),
+      createdAt: at(attempt.createdAt),
+      packagesAt: at(attempt.packagesAt),
+      runnerInstallAt: at(attempt.runnerInstallAt),
+      runnerOnlineAt: at(attempt.runnerOnlineAt),
+      reusedAt: at(attempt.reusedAt),
+      endedAt: at(attempt.endedAt),
+    })),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
@@ -736,6 +788,7 @@ async function readItemDetail(
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -2500,9 +2553,14 @@ export async function questionsFor(
                       open: linkAsk.rounds.open,
                       bugClass: linkAsk.rounds.bugClass,
                       limit: linkAsk.rounds.limit,
+                      ...(linkAsk.rounds.split ? { split: true } : {}),
+                      ...(linkAsk.rounds.split && linkAsk.rounds.recommendSplit
+                        ? { recommendSplit: linkAsk.rounds.recommendSplit }
+                        : {}),
                     },
                   }),
               ...(linkAsk.spend === null ? {} : { spend: spendAsk(linkAsk.spend) }),
+              decisions: linkAskDecisions(linkAsk),
             },
           }
         : {}),
@@ -2539,6 +2597,26 @@ export async function questionsFor(
   return questions;
 }
 
+async function splitProps(
+  store: Db,
+  options: LiveStatusOptions,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ split?: StatusSplit }> {
+  // A child's questions come from the viewer's own question list, so the parent page shows no
+  // question the viewer could not open on the child's page or the questions page.
+  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+    const wanted = new Set(itemIds);
+    const byItem = new Map<string, StatusQuestion[]>();
+    for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
+      if (wanted.has(question.itemId))
+        byItem.set(question.itemId, [...(byItem.get(question.itemId) ?? []), question]);
+    return byItem;
+  });
+  return split === undefined ? {} : { split };
+}
+
 const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "agent",
   "clarification",
@@ -2548,6 +2626,7 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "closeout-help",
   "ci-help",
   "plan-approval",
+  "split",
   "push-outage",
   "policy-outage",
 ]);

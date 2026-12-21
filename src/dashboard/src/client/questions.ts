@@ -5,6 +5,7 @@ import type {
   QuestionCard,
   QuestionDetailResponse,
   QuestionListResponse,
+  StatusQuestion,
 } from "../contract";
 import { ago, avatar, esc, linkList } from "./format";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
@@ -86,9 +87,9 @@ function pending(error: string | null): string {
   return '<div class="empty" role="status">Loading questions…</div>';
 }
 
-function questionCard(question: QuestionCard, generatedAt: string, highlight: boolean): string {
-  const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
-  const options = question.options
+/** The question's choices: buttons that send the option when it is answerable here, else a list. */
+export function questionOptions(question: StatusQuestion, disabled: string): string {
+  return question.options
     .map((option, index) => {
       const selected = index === question.recommendedOption ? " sel" : "";
       const rec =
@@ -100,6 +101,11 @@ function questionCard(question: QuestionCard, generatedAt: string, highlight: bo
         : `<div class="opt static${selected}"><span class="mono dim">${index + 1}</span>${esc(option)}${rec}</div>`;
     })
     .join("");
+}
+
+function questionCard(question: QuestionCard, generatedAt: string, highlight: boolean): string {
+  const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
+  const options = questionOptions(question, disabled);
   const claimed = question.claimedBy
     ? `${avatar(question.claimedBy, true)}<span>${esc(question.claimedBy)} claimed</span>`
     : "<span>unclaimed</span>";
@@ -127,7 +133,12 @@ function questionCard(question: QuestionCard, generatedAt: string, highlight: bo
     </div></article>`;
 }
 
-function questionAnswerForm(question: QuestionCard, options: string, disabled: string): string {
+/** Choices and a free-text answer, posted through the authorized answer route. */
+export function questionAnswerForm(
+  question: StatusQuestion,
+  options: string,
+  disabled: string,
+): string {
   const id = esc(question.id);
   return `<form class="question-answer" data-question-answer="${id}">${options ? `<div class="opts">${options}</div>` : ""}<label class="field"><span>Or write an answer</span><textarea name="answer" rows="3" maxlength="10000"${disabled}>${esc(questionAnswerDraft(question.id))}</textarea></label><div class="row wrap"><button class="btn primary" type="submit"${disabled}>Answer</button></div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
 }
