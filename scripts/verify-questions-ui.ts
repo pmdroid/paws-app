@@ -60,9 +60,17 @@ try {
     await page.emulateMedia({ colorScheme: "light" });
 
     const list = await visit(page, "/questions");
-    await expect(page.locator("#q-Q-41")).toBeVisible();
-    await expect(page.locator("#q-Q-40")).toBeVisible();
-    await expect(page.locator('#q-Q-41 a[href="/dashboard/issues/ENG-103"]')).toBeVisible();
+    const row = (id: string) => page.locator(`[data-question-row="${id}"]`);
+    const wide = width === 1440;
+    await expect(row("Q-41")).toBeVisible();
+    await expect(row("Q-40")).toBeVisible();
+    await expect(row("Q-41").locator('a[href="/dashboard/issues/ENG-103"]')).toBeVisible();
+    await expect(row("Q-40")).toHaveAttribute("data-selected", "true");
+    await expect(page.locator("#q-Q-40")).toBeVisible({ visible: wide });
+    await page.keyboard.press("j");
+    await expect(row("Q-41")).toHaveAttribute("data-selected", "true");
+    await expect(page.locator("#q-Q-41")).toBeVisible({ visible: wide });
+    await page.keyboard.press("k");
     expect(list).toEqual(["/api/questions"]);
     requests.length = 0;
     await page.waitForTimeout(5_500);
@@ -70,12 +78,16 @@ try {
     await page.screenshot({ path: join(directory, `questions-${width}.png`), fullPage: true });
 
     const selected = await visit(page, "/questions/Q-41");
-    await expect(page.locator("#q-Q-41")).toHaveClass(/\bhl\b/);
+    await expect(page.locator("#q-Q-41")).toBeVisible();
     await expect(page.locator("#q-Q-40")).toHaveCount(0);
-    expect(selected).toEqual(["/api/questions/Q-41"]);
+    await expect(row("Q-40")).toBeVisible({ visible: wide });
+    await expect(
+      page.locator("#q-Q-41").getByRole("link", { name: "Answer in Linear" }),
+    ).toHaveAttribute("href", "https://linear.app/acme/issue/ENG-103");
+    expect(selected).toEqual(["/api/questions/Q-41", "/api/questions"]);
     requests.length = 0;
     await page.waitForTimeout(5_500);
-    expect(new Set(requests)).toEqual(new Set(["/api/questions/Q-41"]));
+    expect(new Set(requests)).toEqual(new Set(["/api/questions/Q-41", "/api/questions"]));
     await page.screenshot({ path: join(directory, `question-${width}.png`), fullPage: true });
 
     let release = () => {};

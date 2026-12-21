@@ -192,15 +192,24 @@ export function createPageLoader(options: PageLoaderOptions) {
       }
       if (resource === "question" && route.view === "questions" && route.id !== null) {
         const id = route.id;
-        const read = await resources.read(questionPath(id), reader, parseQuestion);
+        const [read, list] = await Promise.all([
+          resources.read(questionPath(id), reader, parseQuestion),
+          resources.read(QUESTIONS_API_PATH, reader, parseQuestions).catch((caught) => {
+            journalCaught(caught, "pageLoader.load.questionList", null);
+            return null;
+          }),
+        ]);
+        const questions = list?.kind === "loaded" ? list.body : null;
         if (read.kind === "response" && read.response.status === 404)
           return apply(() => {
+            data.questions = questions;
             data.question = null;
             data.missingQuestion = id;
           });
         if (read.kind === "response") return await refused(read.response);
         if (read.body.question.id !== id) throw new Error("The engine returned another question");
         return apply(() => {
+          data.questions = questions;
           data.question = read.body;
           data.missingQuestion = null;
         });

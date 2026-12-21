@@ -85,21 +85,16 @@ test("every dashboard view renders without authored inline styles", () => {
   }
 });
 
-test("question options separate the number, label, and recommendation", () => {
+test("questions keep their rows, glyphs, rail and keys after markup rendering", () => {
   const html = markup(ready("questions").content);
-  const options = classNames(html, "opt");
-  expect(options.length).toBeGreaterThan(0);
-  for (const value of options) {
-    expect(value).toContain("grid-cols-[auto_minmax(0,1fr)_auto]");
-    expect(value).toContain("gap-x-3");
-    expect(value).not.toContain("py-3");
-  }
-  expect(classNames(html, "opts")[0]).toContain("gap-1");
-  expect(classNames(html, "claim")[0]).toContain("items-center");
-  const head = classNames(html, "qh")[0] ?? "";
-  expect(head).toContain("items-center");
-  expect(head).toContain("grid-cols-[minmax(0,1fr)_auto]");
-  expect(head).toContain("[&amp;&gt;.title]:col-span-full");
+  expect(classNames(html, "questions-row")).toHaveLength(3);
+  expect(classNames(html, "ds-glyph-awaiting")).toHaveLength(1);
+  expect(classNames(html, "ds-glyph-human")).toHaveLength(1);
+  expect(html).toContain('data-selected="true"');
+  expect(classNames(html, "questions-option").length).toBeGreaterThan(0);
+  expect(classNames(html, "ds-keyboard-footer")).toHaveLength(1);
+  expect(html).not.toContain('data-slot="card"');
+  expect(html).not.toContain('data-slot="badge"');
 });
 
 test("overview keeps shared groups, glyphs and selected rows after markup rendering", () => {

@@ -1568,7 +1568,12 @@ async function verifyDashboard() {
       ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
-      ["question", "/dashboard/questions/q-PAS-1", "Questions", ["/api/questions/q-PAS-1"]],
+      [
+        "question",
+        "/dashboard/questions/q-PAS-1",
+        "Questions",
+        ["/api/questions/q-PAS-1", "/api/questions"],
+      ],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
       ["evidence", "/dashboard/evidence", "Evidence", ["/api/evidence"]],
       [

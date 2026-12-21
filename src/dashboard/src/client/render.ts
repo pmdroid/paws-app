@@ -153,6 +153,7 @@ export function render(model: RenderModel): Rendered {
                 : model.route.view === "questions"
                   ? renderQuestions({
                       selected: model.route.id,
+                      cursor: model.questionCursor ?? null,
                       list: model.questions ?? null,
                       needsInput: model.needsInput ?? null,
                       detail:
