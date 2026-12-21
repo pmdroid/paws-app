@@ -1,5 +1,5 @@
 {
-  "id": "f3d9d16d-a985-4d63-82ca-89a360064f65",
+  "id": "dee5c05f-f0e8-400b-8860-2d92f5a06e19",
   "prevId": "8a75cc65-4dbf-4dcd-91c9-f8302d54fd74",
   "version": "7",
   "dialect": "postgresql",
@@ -1555,6 +1555,12 @@
         "stopped_at": {
           "name": "stopped_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "migration_count": {
+          "name": "migration_count",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         }
@@ -9156,24 +9162,17 @@
           "notNull": true,
           "default": 0
         },
-        "project_id": {
-          "name": "project_id",
+        "linear_project_id": {
+          "name": "linear_project_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "project_name": {
-          "name": "project_name",
+        "linear_project_name": {
+          "name": "linear_project_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "labels": {
-          "name": "labels",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "implement_ms": {
           "name": "implement_ms",
