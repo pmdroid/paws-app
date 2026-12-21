@@ -66,6 +66,7 @@ import { createNewWork } from "./new-work";
 import { createImprovementCount } from "./improvement-count";
 import { createNeedsInput } from "./needs-input";
 import { createExecutionControls } from "./execution-controls";
+import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
@@ -106,6 +107,7 @@ const improvementsPage = lazyPage(async () =>
   (await import("./improvements-page")).createImprovements({ count: improvementCount }),
 );
 const executionControls = createExecutionControls(reload);
+const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
@@ -781,6 +783,8 @@ function paint(): void {
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) executionControls.mount(executionRoot, currentEngine(), source());
+  const startRequestRoot = document.querySelector<HTMLElement>("#mcp-start-request");
+  if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
   if (deadRoot) deadDeliveryRetry.mount(deadRoot, currentEngine(), source());
   const blockerRoot = document.querySelector<HTMLElement>("#blocker-check");
