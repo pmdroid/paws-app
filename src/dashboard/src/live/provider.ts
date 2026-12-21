@@ -748,7 +748,7 @@ async function readItemDetail(
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
-    ...(await splitProps(store, records[issueIndex]!, visible, facts)),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -2523,11 +2523,21 @@ export async function questionsFor(
 
 async function splitProps(
   store: Db,
+  options: LiveStatusOptions,
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<{ split?: StatusSplit }> {
-  const split = await splitFor(store, record, visible, facts);
+  // A child's questions come from the viewer's own question list, so the parent page shows no
+  // question the viewer could not open on the child's page or the questions page.
+  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+    const wanted = new Set(itemIds);
+    const byItem = new Map<string, StatusQuestion[]>();
+    for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
+      if (wanted.has(question.itemId))
+        byItem.set(question.itemId, [...(byItem.get(question.itemId) ?? []), question]);
+    return byItem;
+  });
   return split === undefined ? {} : { split };
 }
 

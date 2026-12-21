@@ -2,9 +2,13 @@ import type { StatusQuestion } from "../contract";
 import { esc, linkList, plainTask } from "./format";
 import { linkAskCard, linkAskDraft, linkAskSent, setLinkAskDraft } from "./link-ask";
 import {
+  forgetQuestionAnswerSent,
   questionAnswerDraft,
   questionAnswerLocked,
+  rememberQuestionTarget,
+  sentReplies,
   setQuestionAnswerDraft,
+  type SentReply,
 } from "./question-answer";
 import { questionAnswerForm, questionOptions } from "./questions";
 
@@ -43,8 +47,9 @@ export function uniqueQuestions(questions: readonly StatusQuestion[]): StatusQue
 /**
  * Notes questions that left since the last paint. One that left with a typed reply this page did
  * not send was answered elsewhere, such as in Linear, or went stale: keep the reply on the page.
+ * `itemId` keys what this page showed: an item's own page uses the item's id.
  */
-function track(
+export function trackQuestions(
   itemId: string,
   questions: readonly StatusQuestion[],
   open: readonly StatusQuestion[],
@@ -73,8 +78,9 @@ function track(
   }
 }
 
-/** Forgets a kept reply once the person dismissed its note. */
+/** Forgets a kept reply, or a sent one, once the person dismissed its note. */
 export function dismissClosedQuestion(itemId: string, questionId: string): void {
+  forgetQuestionAnswerSent(questionId);
   const left = (closed.get(itemId) ?? []).filter((entry) => entry.id !== questionId);
   if (left.length) closed.set(itemId, left);
   else closed.delete(itemId);
@@ -87,6 +93,16 @@ function closedNotice(itemId: string, entry: Closed, linear: boolean): string {
   return `<section class="issue-line-section issue-question-closed" data-closed-question="${esc(entry.id)}" role="status"><h2>${esc(entry.title)}</h2><p>This question closed before your reply was sent. ${where} Your reply was not sent:</p><blockquote class="issue-question-draft">${esc(entry.draft)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(entry.id)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
 }
 
+/** The typed replies kept under `itemId` from questions that closed before they were sent. */
+export function closedQuestionNotices(itemId: string, linear: boolean): string {
+  return (closed.get(itemId) ?? []).map((entry) => closedNotice(itemId, entry, linear)).join("");
+}
+
+/** A reply this tab sent that its question has since taken, shown until dismissed. */
+export function sentReplyNotice(itemId: string, reply: SentReply, lead: string): string {
+  return `<section class="issue-line-section issue-question-replied" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}" role="status"><h2>${esc(plainTask(reply.title))}</h2><p>${esc(lead)}</p><blockquote class="issue-question-draft">${esc(reply.answer)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
+}
+
 /** A question asked in words: its prompt, the agent's context, its choices and a free-text answer. */
 function questionSection(
   question: StatusQuestion,
@@ -95,6 +111,7 @@ function questionSection(
   linear: boolean,
 ): string {
   const id = esc(question.id);
+  if (question.answerable) rememberQuestionTarget(question);
   const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
   const options = questionOptions(question, disabled);
   const counter =
@@ -123,7 +140,8 @@ export function issueQuestions(
   options: IssueQuestionsOptions,
 ): string {
   const asked = uniqueQuestions(questions);
-  track(itemId, asked, options.open ?? asked);
+  const open = options.open ?? asked;
+  trackQuestions(itemId, asked, open);
   const plain = asked.filter((question) => !question.linkAsk);
   const cards = asked
     .map((question) =>
@@ -132,9 +150,10 @@ export function issueQuestions(
         : questionSection(question, plain.indexOf(question), plain.length, options.linear),
     )
     .join("");
-  const notices = (closed.get(itemId) ?? [])
-    .map((entry) => closedNotice(itemId, entry, options.linear))
-    .join("");
+  const openIds = new Set(open.map((question) => question.id));
+  const notices = `${closedQuestionNotices(itemId, options.linear)}${sentReplies(itemId, openIds)
+    .map((reply) => sentReplyNotice(itemId, reply, "Your reply was sent:"))
+    .join("")}`;
   return cards || notices
     ? `<section id="issue-questions" aria-label="Decisions needed">${notices}${cards}</section>`
     : "";

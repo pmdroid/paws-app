@@ -103,6 +103,7 @@ import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
 import { SPLIT_ANCHOR, splitCard } from "./issue-split";
+import { splitWait, type SplitWait } from "./issue-split-progress";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -384,8 +385,12 @@ function issuePage(
     item.state === "running" && !item.currentPhase
       ? snapshot.agentChecks?.find((check) => check.state === "running")
       : undefined;
-  const status =
-    item.mergePhase === "ci"
+  const waitingSplit = splitWait(snapshot.split);
+  const splitParked =
+    waitingSplit !== null && (item.state === "completed" || item.state === "merged");
+  const status = splitParked
+    ? `${detailGlyph("queued")}<span>Waiting for sub-issues</span>`
+    : item.mergePhase === "ci"
       ? waitingCiStatus()
       : activeCheck
         ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
@@ -483,13 +488,15 @@ function issuePage(
         : "";
   if (mode) {
     const detailed = mode === "detailed";
-    const layoutStatus = issueStatus({
-      item,
-      run,
-      journey: now,
-      needsPerson: asked.length > 0 || waitingReview,
-      verdict: verdict?.decision,
-    });
+    const layoutStatus: ReturnType<typeof issueStatus> = splitParked
+      ? { kind: "waiting", glyph: "queued", label: "Waiting for sub-issues" }
+      : issueStatus({
+          item,
+          run,
+          journey: now,
+          needsPerson: asked.length > 0 || waitingReview,
+          verdict: verdict?.decision,
+        });
     const stages = issueStages({
       journey: now,
       status: layoutStatus,
@@ -499,7 +506,9 @@ function issuePage(
       merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
     });
     const titleLink = item.pr && safeHref(item.pr.url);
-    const current = item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline);
+    const current = splitParked
+      ? "Waiting for its sub-issues to merge"
+      : (item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline));
     const checks = verdict
       ? issueViewChecks(verdict, closeout, engineUrl, snapshot.generatedAt, detailed)
       : "";
@@ -532,32 +541,34 @@ function issuePage(
       `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
     const lastSignal = item.currentPhase?.lastSignalAt;
     const next =
-      layoutStatus.kind === "decision"
-        ? blocking || line("Paws is waiting for your decision.", "It is below.")
-        : layoutStatus.kind === "failed"
-          ? `<aside class="issue-blocking" data-issue-next="failed">${detailGlyph("needs_human")}<div><strong>Work failed</strong><p>${esc(
-              verdict?.decision === "rejected"
-                ? plainTask(verdict.summary) || "Closeout rejected the work."
-                : `Execution stopped with an error and has nothing to ask. ${restart}`,
-            )}</p></div></aside>`
-          : layoutStatus.kind === "paused"
-            ? line(
-                "Paused.",
-                run?.usagePause
-                  ? now.reason
-                  : "The branch, worktree and agent conversation are kept. Resume to continue.",
-              )
-            : layoutStatus.kind === "stopped"
-              ? line("Stopped.", `Execution stopped and the branch is kept. ${restart}`)
-              : layoutStatus.kind === "unavailable"
-                ? `<p class="issue-next" data-issue-next="unavailable"><strong>Status unavailable.</strong> ${esc(
-                    `No current activity reported${lastSignal ? `; last signal ${ago(lastSignal, snapshot.generatedAt)}` : ""}.`,
-                  )} <a class="issue-text-action" href="${esc(routeHref({ view: "runners", id: null }))}">Check runners</a></p>`
-                : layoutStatus.kind !== "done" && ciWait
-                  ? waitingCiPanel(ciWait, snapshot.generatedAt)
-                  : layoutStatus.kind !== "done" && failedCi.length && ciRound
-                    ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
-                    : line("No action needed.", now.reason);
+      splitParked && waitingSplit
+        ? splitWaitNext(waitingSplit)
+        : layoutStatus.kind === "decision"
+          ? blocking || line("Paws is waiting for your decision.", "It is below.")
+          : layoutStatus.kind === "failed"
+            ? `<aside class="issue-blocking" data-issue-next="failed">${detailGlyph("needs_human")}<div><strong>Work failed</strong><p>${esc(
+                verdict?.decision === "rejected"
+                  ? plainTask(verdict.summary) || "Closeout rejected the work."
+                  : `Execution stopped with an error and has nothing to ask. ${restart}`,
+              )}</p></div></aside>`
+            : layoutStatus.kind === "paused"
+              ? line(
+                  "Paused.",
+                  run?.usagePause
+                    ? now.reason
+                    : "The branch, worktree and agent conversation are kept. Resume to continue.",
+                )
+              : layoutStatus.kind === "stopped"
+                ? line("Stopped.", `Execution stopped and the branch is kept. ${restart}`)
+                : layoutStatus.kind === "unavailable"
+                  ? `<p class="issue-next" data-issue-next="unavailable"><strong>Status unavailable.</strong> ${esc(
+                      `No current activity reported${lastSignal ? `; last signal ${ago(lastSignal, snapshot.generatedAt)}` : ""}.`,
+                    )} <a class="issue-text-action" href="${esc(routeHref({ view: "runners", id: null }))}">Check runners</a></p>`
+                  : layoutStatus.kind !== "done" && ciWait
+                    ? waitingCiPanel(ciWait, snapshot.generatedAt)
+                    : layoutStatus.kind !== "done" && failedCi.length && ciRound
+                      ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt)
+                      : line("No action needed.", now.reason);
     const summary = `${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${time ? `<span data-item-now>${esc(time)}</span>` : ""}<p id="issue-costs" class="tabular-nums" hidden></p>`;
     return `${pageHeading("issues")}${issueLayout({
       view: mode,
@@ -735,6 +746,14 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
     (question) => question.itemId === item.id && question.linkAsk?.kind === "risk",
   );
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
+}
+
+/** The next line while a split parent waits for its sub-issues: a child question first. */
+function splitWaitNext(wait: SplitWait): string {
+  const merged = `${wait.merged} of ${wait.total} sub-issues merged.`;
+  if (wait.questions > 0)
+    return `<aside class="issue-blocking" data-issue-next="split-question">${detailGlyph("needs_human")}<div><strong>${wait.questions === 1 ? "A sub-issue needs your answer" : `Sub-issues need ${wait.questions} answers`}</strong><p>${esc(`${merged} Answer below; each reply goes to its own sub-issue.`)}</p><a href="#${SPLIT_ANCHOR}">Review request</a></div></aside>`;
+  return `<p class="issue-next" data-issue-next="split-waiting"><strong>No action needed.</strong> ${esc(`${merged} The parent is complete when every one merges.`)}</p>`;
 }
 
 function waitingCiStatus(): string {

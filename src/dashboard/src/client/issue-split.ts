@@ -1,11 +1,11 @@
-import type { StatusQuestion, StatusSplit, StatusSplitChild, StatusSplitDraft } from "../contract";
-import { esc, itemLabel, safeHref } from "./format";
+import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
+import { esc, safeHref } from "./format";
+import { childLink, splitChildren } from "./issue-split-progress";
 import {
   questionAnswerDraft,
   questionAnswerLocked,
   questionAnswerMessage,
 } from "./question-answer";
-import { routeHref } from "./route";
 
 /** The issue page's anchor for the split card. */
 export const SPLIT_ANCHOR = "issue-split";
@@ -61,7 +61,7 @@ export function splitCard(input: SplitCardInput): string {
   const compact = split.status === "rejected" || split.status === "edited";
   const body = compact
     ? ""
-    : `${draftChips(split)}${draftDetail(split, selectedSplitDraft(split))}${childrenList(split)}`;
+    : `${draftChips(split)}${draftDetail(split, selectedSplitDraft(split))}${splitChildren(split, input.identifier, input.linear)}`;
   const form = pending ? decisionForm(input) : "";
   return `<section id="${SPLIT_ANCHOR}" class="issue-line-section issue-split" aria-labelledby="${SPLIT_ANCHOR}-heading" data-split="${esc(split.id)}" data-split-status="${split.status}${split.stale ? "-stale" : ""}"><h2 id="${SPLIT_ANCHOR}-heading">${esc(heading)}</h2><p class="issue-split-lede">${esc(lede(input))}</p>${body}${form}</section>`;
 }
@@ -146,41 +146,6 @@ function dependencies(split: StatusSplit, draft: StatusSplitDraft): string {
   });
   if (waits.length) return esc(`Waits for ${waits.join(", ")} to merge`);
   return split.drafts.length > 1 ? "None; starts in parallel" : "None";
-}
-
-function childHref(child: StatusSplitChild): { href: string; external: boolean } | null {
-  if (child.path) {
-    const id = decodeURIComponent(child.path.split("/").pop() ?? "");
-    if (id) return { href: routeHref({ view: "issues", id }), external: false };
-  }
-  const url = child.url ? safeHref(child.url) : null;
-  return url ? { href: url, external: true } : null;
-}
-
-function childLink(child: StatusSplitChild): string {
-  const label = `<span class="lin-id">${esc(child.identifier)}</span>`;
-  const target = childHref(child);
-  if (!target) return label;
-  const external = target.external ? ' target="_blank" rel="noopener noreferrer"' : "";
-  return `<a href="${esc(target.href)}"${external}>${label}</a>`;
-}
-
-function childrenList(split: StatusSplit): string {
-  if (split.children.length === 0) return "";
-  const rows = split.drafts.map((draft, index) => {
-    const child = split.children.find((entry) => entry.position === index);
-    const state = child
-      ? child.merged
-        ? "Merged"
-        : child.state
-          ? itemLabel(child.state)
-          : "Filed"
-      : split.filedAt === null
-        ? "Not filed yet"
-        : "Not filed";
-    return `<li data-split-child="${index}">${child ? childLink(child) : `<span class="mono">${index + 1}</span>`}<span class="min-w-0">${esc(draft.title)}</span><span class="issue-meta">${esc(state)}</span></li>`;
-  });
-  return `<h3 class="issue-split-children-heading">Sub-issues</h3><ul class="issue-split-children" role="list">${rows.join("")}</ul>`;
 }
 
 function decisionForm(input: SplitCardInput): string {

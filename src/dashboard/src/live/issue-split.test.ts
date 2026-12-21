@@ -94,8 +94,16 @@ async function proposed(): Promise<Db> {
   return db;
 }
 
-async function detail(db: Db, id: string): Promise<IssueDetailResponse> {
-  const provider = createLiveStatusProvider(db, { now: () => new Date(NOW + 10), env: {} });
+async function detail(
+  db: Db,
+  id: string,
+  sessionIds?: readonly string[],
+): Promise<IssueDetailResponse> {
+  const provider = createLiveStatusProvider(db, {
+    now: () => new Date(NOW + 10),
+    env: {},
+    ...(sessionIds === undefined ? {} : { sessionIds }),
+  });
   const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(await provider.issue(id))));
   if (!parsed.ok) throw new Error(parsed.error);
   return parsed.response;
@@ -176,12 +184,63 @@ describe("the split proposal on the parent issue", () => {
         merged: false,
         path: "/dashboard/issues/ENG-2",
         state: "queued",
+        questions: [],
       },
     ]);
     const html = page(issue);
     expect(html).toContain("Only 1 of 2 sub-issues were filed.");
     expect(html).toContain('data-split-child="0"');
     expect(html).not.toContain("issue-split-decision");
+  });
+
+  test("a child's open question reaches the parent only when the viewer can see the child", async () => {
+    const db = await proposed();
+    await db.run(function* (q) {
+      yield* decideIssueSplitSteps(q, "split-1", "approved", "ann");
+      yield* recordSplitFiledSteps(
+        q,
+        "split-1",
+        [{ id: "lin-item-ENG-2", identifier: "ENG-2", url: null }],
+        NOW + 3,
+      );
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "awaiting_input" })
+          .where(eq(q.t.workItem.id, "ENG-2")),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.question).values({
+          id: "q-child",
+          itemId: "ENG-2",
+          sessionId: "s2",
+          kind: "clarification",
+          body: "Which reader stays?",
+          options: ["The old one", "The new one"],
+          status: "open",
+          reason: "clarification",
+          createdAt: NOW + 4,
+        }),
+      );
+    });
+    const issue = await detail(db, "ENG-1");
+    const [filedChild] = issue.split!.children;
+    expect(filedChild).toMatchObject({ identifier: "ENG-2", state: "awaiting_input" });
+    expect(filedChild!.questions!.map((entry) => [entry.id, entry.itemId])).toEqual([
+      ["q-child", "ENG-2"],
+    ]);
+    // The parent's own questions are unchanged: the child's question is not one of them.
+    expect(issue.questions.map((entry) => entry.id)).not.toContain("q-child");
+    const html = page(issue);
+    expect(html).toContain('data-split-question="q-child" data-split-question-child="ENG-2"');
+    expect(html).toContain('data-question-answer="q-child"');
+
+    // A viewer of the parent's session alone cannot see the child, so nothing of it shows.
+    const hidden = await detail(db, "ENG-1", ["s1"]);
+    expect(hidden.split!.children).toEqual([
+      { position: 0, identifier: "ENG-2", url: null, merged: false },
+    ]);
+    expect(page(hidden)).not.toContain("q-child");
   });
 
   test("an item without a split has no split", async () => {

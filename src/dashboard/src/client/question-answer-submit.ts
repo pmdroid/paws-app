@@ -4,6 +4,7 @@ import { splitDecisionWord } from "./issue-split";
 import {
   questionAnswerLocked,
   setQuestionAnswerDraft,
+  setQuestionAnswerSent,
   setQuestionAnswerStatus,
 } from "./question-answer";
 
@@ -69,6 +70,7 @@ export function submitQuestionAnswer(event: SubmitEvent, reload: () => Promise<v
             : "The answer was not sent. Refresh and try again.",
         );
       setQuestionAnswerDraft(questionId, null);
+      setQuestionAnswerSent(questionId, answer);
       show("Answered", true);
     } catch (error) {
       journalCaught(error, "question-answer.submit.fetch", null);

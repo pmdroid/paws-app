@@ -9,18 +9,27 @@ import {
   type WorkItemRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
-import type { StatusSplit, StatusSplitDraft } from "../contract";
+import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { itemState, latestByLinearIssue, publicId } from "./provider";
 
 /**
+ * The open questions of the given items, by public item id, as the viewer's own question list
+ * shows them: an item or question the viewer cannot see is never in it.
+ */
+export type ChildQuestions = (
+  itemIds: readonly string[],
+) => Promise<ReadonlyMap<string, StatusQuestion[]>>;
+
+/**
  * The latest split stored for `record`, as the issue page shows it. Reads only: the decision
- * stays with the split question and its answer path.
+ * stays with the split question and its answer path, and a child's answers with its own.
  */
 export async function splitFor(
   store: Db,
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  childQuestions?: ChildQuestions,
 ): Promise<StatusSplit | undefined> {
   const read = await store.run(function* (q) {
     const splits = yield* itemIssueSplitsSteps(q, record.id);
@@ -40,6 +49,14 @@ export async function splitFor(
   if (read === null) return undefined;
   const { split, revision, open, parts } = read;
   const items = latestByLinearIssue(visible, facts);
+  const children = parts.flatMap((part) => {
+    const child = items.get(part.id);
+    return child === undefined ? [] : [publicId(child)];
+  });
+  const questions =
+    childQuestions === undefined || children.length === 0
+      ? new Map<string, StatusQuestion[]>()
+      : await childQuestions(children);
   return {
     id: split.id,
     status: split.status,
@@ -61,7 +78,11 @@ export async function splitFor(
         merged: part.mergedAt !== null,
         ...(child === undefined
           ? {}
-          : { path: dashboardIssuePath(publicId(child)), state: itemState(child.state) }),
+          : {
+              path: dashboardIssuePath(publicId(child)),
+              state: itemState(child.state),
+              questions: questions.get(publicId(child)) ?? [],
+            }),
       };
     }),
   };

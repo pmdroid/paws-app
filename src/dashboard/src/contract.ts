@@ -1038,6 +1038,11 @@ export interface StatusSplitChild {
   /** Present when the viewer can open the child's own item. */
   path?: string;
   state?: ItemState;
+  /**
+   * The child's open questions, as `/api/questions` lists them to this viewer. Present only with
+   * `path`; answers go through the question answer route like any other question.
+   */
+  questions?: StatusQuestion[];
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -2119,6 +2124,13 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
     ...(body.state === undefined
       ? {}
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.questions === undefined
+      ? {}
+      : {
+          questions: array(body, "questions", path).map((entry, index) =>
+            readQuestion(entry, index),
+          ),
+        }),
   };
 }
 
