@@ -88,11 +88,14 @@ const REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
 const refuse = (reason: StartRefusal["reason"], message: string) =>
   ({ ok: false, refusal: { reason, message } }) as const;
 
-/** The actor's membership, checked with the rule Paws uses for a delegation. */
-function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
+/** The actor's membership, read now and checked with the rule Paws uses for a delegation. */
+export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
   const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
   if (member === null)
     return { reason: "actor", message: "Only members of this Paws workspace can start work." };
+  // The stored role can be `observer`, which may look at work but not start or change it.
+  if (!(["admin", "member"] as string[]).includes(member.role))
+    return { reason: "actor", message: "Observers can look at work but not start or change it." };
   const eligibility = canAct({ id: member.linearUserId, member }, "delegate");
   return eligibility.allowed ? null : { reason: "actor", message: eligibility.reason };
 }
@@ -322,7 +325,7 @@ export function* approveWorkSteps(
  * Two calls with the same key, or two starts of the same item, can race. The loser's write
  * fails; it rolls back and reads what the winner stored.
  */
-async function settled<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
+export async function settled<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
   try {
     return await store.transaction(steps);
   } catch (error) {

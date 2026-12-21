@@ -33,6 +33,12 @@ import {
   MCP_CONNECTIONS_API_PATH,
   type McpEndpoint,
 } from "../mcp-oauth";
+import {
+  handleWorkStartRequest,
+  WORK_DISMISS_PATH,
+  WORK_START_PATH,
+  type ReadRepositoryAccess,
+} from "../work-start";
 import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
@@ -244,6 +250,8 @@ export type ServerOptions = {
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
+  /** The live GitHub read a dashboard Start of proposed work makes before anything is written. */
+  readRepositoryAccess?: ReadRepositoryAccess;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -496,6 +504,9 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.improvements ? { improvements: options.improvements } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
+          ...(options.readRepositoryAccess
+            ? { readRepositoryAccess: options.readRepositoryAccess }
+            : {}),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
@@ -572,6 +583,7 @@ type Secrets = {
   costExportStorage?: ServerOptions["costExportStorage"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
+  readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   questionAnswers?: ServerOptions["questionAnswers"];
@@ -800,6 +812,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         return Response.json(setup, { headers: setupHeaders });
       }
+      if (path === WORK_START_PATH || path === WORK_DISMISS_PATH)
+        return (await handleWorkStartRequest(request, {
+          store,
+          principal: access.principal,
+          ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
+        }))!;
       if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
         const response = await handleMcpConnectionsRequest(request, {
           store,

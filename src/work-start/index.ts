@@ -20,3 +20,12 @@ export type {
   StartWorkInput,
   StartWorkResult,
 } from "./start";
+export { dismissProposedWork, GITHUB_UNCONFIRMED, startProposedWork } from "./approval";
+export type {
+  DecisionRefusal,
+  ProposedWorkDecision,
+  ProposedWorkDecisionInput,
+  ReadRepositoryAccess,
+} from "./approval";
+export { handleWorkStartRequest, WORK_DISMISS_PATH, WORK_START_PATH } from "./http";
+export type { WorkStartHttpOptions } from "./http";

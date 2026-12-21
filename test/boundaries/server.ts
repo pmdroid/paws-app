@@ -28,4 +28,5 @@ export default [
   "webhook-body",
   "mcp",
   "mcp-oauth",
+  "work-start",
 ];

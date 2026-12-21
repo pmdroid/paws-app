@@ -33,6 +33,7 @@ import { RUNNER_ENROLLMENTS_ROUTES } from "./dashboard-routes/runner-enrollments
 import { AUTH_ROUTES } from "./dashboard-routes/auth";
 import { WORKSPACES_ROUTES } from "./dashboard-routes/workspaces";
 import { MCP_CONNECTIONS_ROUTES, MCP_ENDPOINT_ROUTES } from "./dashboard-routes/mcp-connections";
+import { WORK_ROUTES } from "./dashboard-routes/work";
 import type { RouteEntry } from "./dashboard-routes/entry";
 
 export type { RouteEntry } from "./dashboard-routes/entry";
@@ -72,6 +73,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...WORKSPACES_ROUTES,
   ...MCP_CONNECTIONS_ROUTES,
   ...MCP_ENDPOINT_ROUTES,
+  ...WORK_ROUTES,
 ];
 
 const ROUTE_ROOTS = "api|webhooks|auth|onboard|setup|oauth|health|dashboard|status|evidence";

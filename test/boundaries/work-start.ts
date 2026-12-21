@@ -1,1 +1,1 @@
-export default ["core", "db", "workspace"];
+export default ["core", "db", "journal", "workspace"];
