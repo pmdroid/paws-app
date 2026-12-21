@@ -12,9 +12,6 @@ import type {
 
 export const IMPROVEMENTS_API_PATH = "/api/improvements";
 export const IMPROVEMENT_ATTENTION_PATH = "/api/improvements/attention";
-export const RETRO_HISTORY_API_PATH = "/api/retros/history";
-export const RETRO_RUNS_API_PATH = "/api/retros/runs";
-export const RETRO_SCHEDULE_API_PATH = "/api/retros/schedule";
 
 export const IMPROVEMENT_LIFECYCLES = ["needs_review", "pending", "linked", "rejected"] as const;
 export type ImprovementLifecycle = (typeof IMPROVEMENT_LIFECYCLES)[number];
@@ -223,191 +220,6 @@ export type ImprovementOutcome = {
   item?: ImprovementItem | FollowThrough;
 };
 
-type RetroGenerationState = "queued" | "waiting_for_runner" | "generating" | "failed" | "ready";
-
-type RetroGenerationView = {
-  state: RetroGenerationState;
-  diagnostic: string | null;
-  detail: string | null;
-  attempt: number;
-  attemptsUsed: number;
-  maxAttempts: number;
-  retry: { at: number } | null;
-  waitMs: number;
-  activeMs: number;
-  error: string | null;
-};
-
-type RetroCounts = {
-  sessions: number;
-  events: number;
-  context: number;
-  byKind: Record<string, number>;
-  byWorkItem: { identifier: string; events: number }[];
-};
-
-type RetroReport = {
-  version: number;
-  retroId: string;
-  digestSha256: string;
-  generation: "model" | "empty_input";
-  windows: { repository: string; start: number; end: number }[];
-  numbers: { key: string; label: string; value: number }[];
-  items: {
-    itemId: string;
-    repository: string;
-    area: string;
-    title: string;
-    explanation: string;
-    hypothesis: string;
-    expectedBenefit: string;
-    evidenceIds: string[];
-    action: { step: string; change: string };
-    verification: string;
-    existingIssues: string[];
-    counts: RetroCounts;
-    priorWork: {
-      improvementId: string;
-      issueIdentifier: string | null;
-      implementationState: string;
-      verificationState: string;
-      relation: string;
-    }[];
-  }[];
-  workedWell: {
-    repository: string;
-    observation: string;
-    evidenceIds: string[];
-    counts: RetroCounts;
-  }[];
-  notes: string[];
-};
-
-type RetroScheduleStatus = {
-  saved: boolean;
-  settingsRevision: number;
-  schedule: Record<string, unknown>;
-  state: "waiting" | "generating" | "failed" | "empty" | "ready";
-  reason: string | null;
-  nextRun: { at: number; due: boolean } | null;
-  retry: { at: number } | null;
-  blocked: { reason: string; since: number | null } | null;
-  lastSuccess: {
-    retroId: string;
-    cutoff: number;
-    windowStart: number;
-    publishedAt: number | null;
-    empty: boolean;
-  } | null;
-  current: {
-    retroId: string;
-    origin: "scheduled" | "manual";
-    state: string;
-    windowStart: number;
-    windowEnd: number;
-    error: string | null;
-    generation: RetroGenerationView | null;
-  } | null;
-};
-
-export type RetroHistoryEntry = {
-  id: string;
-  windowStart: number;
-  windowEnd: number;
-  origin: "scheduled" | "manual";
-  createdAt: number;
-  publishedAt: number | null;
-  fullAccess: boolean;
-  repositories: string[];
-  generation: Partial<RetroGenerationView> & { state: RetroGenerationView["state"] | null };
-  items: {
-    visible: number;
-    toReview: number;
-    links: {
-      itemId: string;
-      improvementId: string;
-      reviewState: string | null;
-      issue: { identifier: string | null; url: string | null } | null;
-    }[];
-  };
-  /** The rest is null without access to every repository and session the retro includes. */
-  settingsRevision: number | null;
-  /** The agent, model and effort frozen on the retro; a null effort is the agent's default. */
-  profile: { agent: string | null; model: string | null; effort: string | null } | null;
-  digest: { sessions: number; counted: number; context: number } | null;
-  patterns: number | null;
-  evidence: "complete" | "incomplete" | "expired" | null;
-  artifacts: Record<RetroArtifact, "stored" | "unavailable" | "none"> | null;
-};
-
-export type RetroArtifact = "digest" | "report" | "prompt";
-
-/** An item's follow-through now. It is separate from what the frozen report claimed. */
-export type RetroCurrentOutcome = {
-  improvementId: string;
-  attention: string;
-  issue: {
-    identifier: string | null;
-    url: string | null;
-    confirmedAt: number;
-    syncedAt: number | null;
-    fresh: boolean;
-  } | null;
-  implementation: { state: string; at: number | null };
-  verification: { state: string; at: number | null };
-};
-
-export type RetroHistory = {
-  retros: RetroHistoryEntry[];
-  total: number;
-  nextCursor: string | null;
-};
-
-type ReportItem = RetroReport["items"][number] & {
-  improvement: { improvementId: string; version: number | null; reviewState: string | null } | null;
-};
-
-export type RetroReportView = Omit<RetroReport, "items" | "numbers" | "digestSha256"> & {
-  items: ReportItem[];
-  numbers?: RetroReport["numbers"];
-  filtered: boolean;
-};
-
-export type RetroReportResponse = {
-  retro: RetroHistoryEntry;
-  report: RetroReportView | null;
-  coverageGaps: { kind: string; repository: string | null; detail: string | null }[] | null;
-  /** How much of the digest the bounded prompt gave the agent. Full access only; null if unknown. */
-  promptCoverage: {
-    maxChars: number | null;
-    sessionsIncluded: number;
-    sessionsOmitted: number;
-    countedIncluded: number;
-    countedOmitted: number;
-    contextIncluded: number;
-    contextOmitted: number;
-  } | null;
-  /** Keyed by report item id; null when the item's improvement is not in the reader's inbox. */
-  current: Record<string, RetroCurrentOutcome | null>;
-};
-
-export type RetroItemEvidence = {
-  retroId: string;
-  itemId: string;
-  improvementId: string;
-  evidence: {
-    evidenceId: string;
-    repository: string;
-    sourceKind: string;
-    sourceRef: string;
-    occurredAt: number;
-    excerpt: string;
-    identifier: string | null;
-  }[];
-};
-
-export type RetroSchedule = RetroScheduleStatus & { canEdit: boolean; canRun: boolean };
-
 export function improvementQuery(filter: ImprovementFilter, cursor?: string | null): string {
   const params = new URLSearchParams();
   if (filter.source) params.set("source", filter.source);
@@ -434,12 +246,6 @@ export function parseImprovementQuery(search: string | URLSearchParams): Improve
 
 export const improvementPath = (id: string, action = "") =>
   `${IMPROVEMENTS_API_PATH}/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
-
-export const retroReportPath = (retroId: string, file?: RetroArtifact) =>
-  `/api/retros/reports/${encodeURIComponent(retroId)}${file ? `/${file}` : ""}`;
-
-export const retroEvidencePath = (retroId: string, itemId: string) =>
-  `${retroReportPath(retroId)}/items/${encodeURIComponent(itemId)}/evidence`;
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -510,38 +316,6 @@ export const parseAttention = (body: unknown) =>
       typeof b.counts.total === "number" &&
       Array.isArray(b.items) &&
       Array.isArray(b.activity),
-  );
-
-export const parseRetroHistory = (body: unknown) =>
-  shaped<RetroHistory>(
-    body,
-    "retro history",
-    (b) => Array.isArray(b.retros) && typeof b.total === "number",
-  );
-
-export const parseRetroReport = (body: unknown) =>
-  shaped<RetroReportResponse>(
-    body,
-    "retro report",
-    (b) =>
-      record(b.retro) &&
-      typeof b.retro.id === "string" &&
-      record(b.current) &&
-      (b.report === null || (record(b.report) && Array.isArray(b.report.items))),
-  );
-
-export const parseRetroItemEvidence = (body: unknown) =>
-  shaped<RetroItemEvidence>(
-    body,
-    "retro item evidence",
-    (b) => typeof b.itemId === "string" && Array.isArray(b.evidence),
-  );
-
-export const parseRetroSchedule = (body: unknown) =>
-  shaped<RetroSchedule>(
-    body,
-    "retro schedule",
-    (b) => typeof b.canRun === "boolean" && typeof b.state === "string",
   );
 
 export function parseOutcome(body: unknown): ImprovementOutcome | null {

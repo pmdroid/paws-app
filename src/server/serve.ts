@@ -226,11 +226,6 @@ export type ServerOptions = {
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
-  retros?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   improvements?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -457,7 +452,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.agentAccounts ? { agentAccounts: options.agentAccounts } : {}),
           runnerModels: options.runnerModels,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
-          ...(options.retros ? { retros: options.retros } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
@@ -534,7 +528,6 @@ type Secrets = {
   agentAccounts?: ServerOptions["agentAccounts"];
   runnerModels?: ServerOptions["runnerModels"];
   runnerControl?: ServerOptions["runnerControl"];
-  retros?: ServerOptions["retros"];
   storageUsage?: ServerOptions["storageUsage"];
   telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
@@ -814,10 +807,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
-        if (response !== null) return response;
-      }
-      if (path.startsWith("/api/retros/") && secrets.retros !== undefined) {
-        const response = await secrets.retros(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
       if (

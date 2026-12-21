@@ -4,9 +4,6 @@ import {
   DEFAULT_IMPROVEMENT_FILTER,
   IMPROVEMENT_ATTENTION_PATH,
   IMPROVEMENTS_API_PATH,
-  RETRO_HISTORY_API_PATH,
-  RETRO_RUNS_API_PATH,
-  RETRO_SCHEDULE_API_PATH,
   improvementPath,
   improvementQuery,
   parseAttention,
@@ -15,25 +12,16 @@ import {
   parseImprovementList,
   parseImprovementQuery,
   parseOutcome,
-  parseRetroHistory,
-  parseRetroItemEvidence,
-  parseRetroReport,
-  parseRetroSchedule,
-  retroEvidencePath,
-  retroReportPath,
   type ImprovementItem,
-  type RetroArtifact,
   type ImprovementList,
-  type RetroHistory,
   type ImprovementOutcome,
 } from "../improvements";
 import { FINDING_GROUPS_API_PATH, type FindingGroupsResponse } from "../finding-groups";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { renderImprovements, type ImprovementsView } from "./improvements";
-import { createRetroSettings } from "./retro-settings";
 import { livePoll, PAGE_POLL_MS } from "./poll";
-import { routeHref, type ImprovementTab, type Route } from "./route";
+import type { Route } from "./route";
 import { renderMarkup } from "./theme";
 
 export type ImprovementRoute = Extract<Route, { view: "improvements" }>;
@@ -44,43 +32,15 @@ export type ImprovementsOptions = {
   csrf?: () => string;
   now?: () => number;
   paint?: (root: HTMLElement, html: string) => void;
-  retroSettings?: ReturnType<typeof createRetroSettings>;
   location?: () => { pathname: string; search: string };
   replaceSearch?: (search: string) => void;
   counted?: (total: number) => void;
   count?: ReturnType<typeof createImprovementCount>;
-  go?: (route: ImprovementRoute) => void;
-  /** Hands a downloaded file to the browser; tests record it instead. */
-  save?: (blob: Blob, fileName: string) => void;
-};
-
-function saveFile(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-/** The report item the address selects, or null. */
-function selectedItem(search: string): string | null {
-  const item = new URLSearchParams(search).get("item");
-  return item && /^[A-Za-z0-9_.-]{1,100}$/.test(item) ? item : null;
-}
-
-/** The selected item's evidence heading, or the notice that the report has no such item. */
-const RETRO_ITEM_FOCUS = "#retro-item-evidence, [data-retro-item-missing]";
-
-const DOWNLOAD_REFUSED: Record<number, string> = {
-  403: "Paws refused the download: it needs access to every repository and session this retro includes, and you no longer have that. Nothing from the file was sent.",
-  404: "Paws no longer has this file. It is not rebuilt from current sessions.",
 };
 
 type Answer = { status: number; body: unknown };
 
 const QUIET_ATTENTION = new Set(["rejected", "verified", "closed"]);
-const SETTLED_GENERATION = new Set(["ready", "failed"]);
 const PAGE_SIZE = 100;
 
 const MESSAGES: Record<string, string> = {
@@ -95,7 +55,6 @@ const MESSAGES: Record<string, string> = {
   criterion: "Verification criterion saved.",
   verification: "Verification recorded.",
   recovery: "Recovery recorded.",
-  "run-retro": "Retro requested. It waits for a free runner slot, then generates.",
 };
 
 const CONFLICT: Record<string, string> = {
@@ -107,7 +66,6 @@ const CONFLICT: Record<string, string> = {
 
 function emptyView(local: boolean, now: number): ImprovementsView {
   return {
-    tab: "review",
     id: null,
     filter: DEFAULT_IMPROVEMENT_FILTER,
     list: null,
@@ -117,16 +75,7 @@ function emptyView(local: boolean, now: number): ImprovementsView {
     follow: null,
     detailState: "idle",
     detailError: null,
-    schedule: null,
     daily: null,
-    report: null,
-    reportState: "loading",
-    history: null,
-    historyError: null,
-    item: null,
-    itemEvidence: null,
-    itemEvidenceState: "idle",
-    download: { file: null, error: null },
     expanded: false,
     choice: null,
     drafts: {},
@@ -165,11 +114,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   const csrf = options.csrf ?? (() => readCsrfToken(document));
   const now = options.now ?? Date.now;
   const draw = options.paint ?? renderMarkup;
-  const retroSettings =
-    options.retroSettings ?? createRetroSettings({ fetch: fetchImpl, csrf, paint: draw });
   const where = options.location ?? (() => location);
-  const save = options.save ?? saveFile;
-  const go = options.go ?? ((route: ImprovementRoute) => location.assign(routeHref(route)));
   const replaceSearch =
     options.replaceSearch ??
     ((search: string) => {
@@ -190,7 +135,6 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   let dailyLoaded = false;
   const count = options.count ?? createImprovementCount(options.counted, fetchImpl);
   let busyToken = 0;
-  let carried = "";
   let visit = 0;
   const request = async (path: string, init?: RequestInit): Promise<Answer> => {
     const response = await fetchImpl(new URL(path, engine), {
@@ -221,9 +165,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       else if (key === "detail") {
         view.detailError = "Paws did not answer. Retry in a moment.";
         if (!view.detail) view.detailState = "error";
-      } else if (key === "report") view.reportState = "error";
-      else if (key === "history") view.historyError = "Paws did not answer. Retry in a moment.";
-      else if (key === "evidence") view.itemEvidenceState = "error";
+      }
     }
     if (current()) paint();
   };
@@ -302,7 +244,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   const loadDetail = () =>
     guarded("detail", async (current) => {
       const id = view.id;
-      if (id === null || view.tab !== "review") return;
+      if (id === null) return;
       const [detail, follow] = await Promise.all([
         request(improvementPath(id)),
         request(improvementPath(id, "follow-through")),
@@ -340,14 +282,6 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       }
     });
 
-  const loadSchedule = () =>
-    guarded("schedule", async (current) => {
-      const answer = await request(RETRO_SCHEDULE_API_PATH);
-      if (!current() || answer.status !== 200) return;
-      const parsed = parseRetroSchedule(answer.body);
-      if (parsed.ok) view.schedule = parsed.value;
-    });
-
   const loadDaily = () =>
     guarded("daily", async (current) => {
       const answer = await request(FINDING_GROUPS_API_PATH);
@@ -355,117 +289,6 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       const body = answer.body as FindingGroupsResponse | null;
       if (body && typeof body.enabled === "boolean")
         view.daily = { enabled: body.enabled, lastRun: body.lastRun };
-    });
-
-  const loadReport = () =>
-    guarded("report", async (current) => {
-      const id = view.id;
-      if (id === null || view.tab !== "report") return;
-      const answer = await request(retroReportPath(id));
-      if (!current() || view.id !== id) return;
-      if (answer.status === 404 || answer.status === 403) {
-        view.reportState = "missing";
-        view.report = null;
-        return;
-      }
-      const parsed = answer.status === 200 ? parseRetroReport(answer.body) : null;
-      if (!parsed?.ok) {
-        view.error = parsed ? parsed.error : errorOf(answer, "The retro did not load.");
-        view.reportState = view.report ? "ready" : "error";
-        return;
-      }
-      view.report = parsed.value;
-      view.reportState = "ready";
-    });
-
-  const loadEvidence = () =>
-    guarded("evidence", async (current) => {
-      const id = view.id;
-      const item = view.item;
-      if (id === null || item === null || view.tab !== "report") return;
-      const answer = await request(retroEvidencePath(id, item));
-      if (!current() || view.id !== id || view.item !== item) return;
-      if (answer.status === 404 || answer.status === 403) {
-        view.itemEvidence = null;
-        view.itemEvidenceState = "missing";
-        return;
-      }
-      const parsed = answer.status === 200 ? parseRetroItemEvidence(answer.body) : null;
-      if (!parsed?.ok) {
-        view.itemEvidenceState = "error";
-        return;
-      }
-      view.itemEvidence = parsed.value;
-      view.itemEvidenceState = "ready";
-    });
-
-  const download = async (file: RetroArtifact) => {
-    const id = view.id;
-    if (id === null || view.tab !== "report" || view.download.file !== null) return;
-    const mounted = root;
-    const started = visit;
-    const here = () => root === mounted && visit === started && view.id === id;
-    view.download = { file, error: null };
-    paint();
-    let error: string | null = null;
-    try {
-      const response = await fetchImpl(new URL(retroReportPath(id, file), engine), {
-        cache: "no-store",
-      });
-      if (response.status === 200) {
-        const name =
-          /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ??
-          `retro-${id}-${file}`;
-        const blob = await response.blob();
-        if (here()) save(blob, name);
-      } else
-        error =
-          DOWNLOAD_REFUSED[response.status] ??
-          `The download did not finish (${response.status}). Retry in a moment.`;
-    } catch (caught) {
-      journalCaught(caught, "improvements.download", null);
-      error = "Paws did not answer. Retry in a moment.";
-    }
-    if (!here()) return;
-    view.download = { file: null, error };
-    paint();
-    if (error !== null) await loadReport();
-  };
-
-  const loadHistory = (append = false) =>
-    guarded("history", async (current) => {
-      const page = async (cursor: string | null | undefined) => {
-        const answer = await request(
-          `${RETRO_HISTORY_API_PATH}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
-        );
-        if (!current()) return null;
-        const parsed = answer.status === 200 ? parseRetroHistory(answer.body) : null;
-        if (!parsed?.ok) {
-          view.historyError = parsed
-            ? parsed.error
-            : errorOf(answer, "Retro history did not load.");
-          return null;
-        }
-        return parsed.value;
-      };
-      const kept = append ? (view.history?.retros ?? []) : [];
-      const loaded = append ? 0 : (view.history?.retros.length ?? 0);
-      const retros: RetroHistory["retros"] = [];
-      let last: RetroHistory | null = null;
-      do {
-        const next: RetroHistory | null = await page(
-          last ? last.nextCursor : append ? view.history?.nextCursor : null,
-        );
-        if (!next) return;
-        last = next;
-        retros.push(...next.retros);
-      } while (last.nextCursor && retros.length < loaded);
-      const seen = new Set(kept.map((retro) => retro.id));
-      view.historyError = null;
-      view.history = {
-        ...last,
-        retros: [...kept, ...retros.filter((retro) => !seen.has(retro.id))],
-      };
     });
 
   const detailNeedsPolling = () => {
@@ -486,46 +309,25 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   const tick = () => {
     if (!root || !root.isConnected || view.busy !== null) return;
     view.now = now();
-    if (view.tab === "review") {
-      void loadList();
-      void loadAttention();
-      void loadSchedule();
-      if (detailNeedsPolling()) void loadDetail();
-    } else if (view.tab === "report") {
-      const state = view.report?.retro.generation.state;
-      if (
-        view.report === null ||
-        view.report.report === null ||
-        !SETTLED_GENERATION.has(state ?? "")
-      )
-        if (view.reportState !== "missing") void loadReport();
-    } else if (view.tab === "history") {
-      if (view.history?.retros.some((r) => !SETTLED_GENERATION.has(r.generation.state ?? "")))
-        void loadHistory();
-    }
+    void loadList();
+    void loadAttention();
+    if (detailNeedsPolling()) void loadDetail();
   };
 
-  const loadTab = () => {
-    if (view.tab === "review") {
-      void loadList();
-      void loadAttention();
-      void loadSchedule();
-      if (!dailyLoaded) {
-        dailyLoaded = true;
-        void loadDaily();
-      }
-      if (view.id !== null) void loadDetail();
-    } else if (view.tab === "report") {
-      void loadReport();
-      if (view.item !== null) void loadEvidence();
-    } else if (view.tab === "history") void loadHistory();
-    else void loadSchedule();
+  const load = () => {
+    void loadList();
+    void loadAttention();
+    if (!dailyLoaded) {
+      dailyLoaded = true;
+      void loadDaily();
+    }
+    if (view.id !== null) void loadDetail();
   };
 
   const reload = () => {
     epoch++;
     view.error = null;
-    loadTab();
+    load();
   };
 
   const focusKey = (element: Element | null): string | null => {
@@ -559,10 +361,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
     const panes = [...root.querySelectorAll<HTMLElement>("[data-scroll-key]")].map(
       (pane) => [pane.dataset.scrollKey, pane.scrollTop] as const,
     );
-    if (html !== shown) {
-      draw(root, html);
-      retroSettings.attach(root, engine, reader);
-    }
+    if (html !== shown) draw(root, html);
     shown = html;
     for (const [key, top] of panes) {
       const pane = root.querySelector<HTMLElement>(`[data-scroll-key="${key}"]`);
@@ -619,19 +418,14 @@ export function createImprovements(options: ImprovementsOptions = {}) {
     if (view.busy !== null || !view.local) return;
     const mounted = root;
     const owner = view;
-    const scope = { tab: view.tab, id: view.id, visit };
+    const scope = { id: view.id, visit };
     const here = () =>
-      root === mounted &&
-      view === owner &&
-      view.tab === scope.tab &&
-      view.id === scope.id &&
-      visit === scope.visit;
+      root === mounted && view === owner && view.id === scope.id && visit === scope.visit;
     const release = claimBusy(key);
     view.error = null;
     view.message = "";
     epoch++;
     paint();
-    let retroId: string | null = null;
     try {
       const answer = await request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
       if (!here()) return;
@@ -647,8 +441,6 @@ export function createImprovements(options: ImprovementsOptions = {}) {
         view.choice = null;
         view.confirmClosed = null;
         view.drafts = {};
-        const returned = (answer.body as { retroId?: unknown } | null)?.retroId;
-        if (key === "run-retro" && typeof returned === "string") retroId = returned;
       } else if (outcome?.reason === "issue_closed") {
         const issue = (answer.body as { issue?: { identifier?: string } } | null)?.issue;
         view.confirmClosed = issue?.identifier ?? view.drafts["issue"] ?? "This issue";
@@ -674,17 +466,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       if (root === mounted && view === owner) paint();
     }
     if (!here()) return;
-    if (retroId !== null && view.tab === "report" && retroId !== view.id) {
-      carried = view.message;
-      go({ view: "improvements", tab: "report", id: retroId });
-      return;
-    }
-    if (view.tab === "review") {
-      await Promise.all([loadDetail(), loadList(), loadAttention()]);
-      if (key === "run-retro" && here()) await loadSchedule();
-    } else if (view.tab === "report") await loadReport();
-    else if (view.tab === "history") await loadHistory();
-    else await loadSchedule();
+    await Promise.all([loadDetail(), loadList(), loadAttention()]);
   };
 
   const field = (form: HTMLFormElement, name: string) => {
@@ -772,10 +554,6 @@ export function createImprovements(options: ImprovementsOptions = {}) {
         release();
         if (owner === view) paint();
       });
-    } else if (action === "more-history") void loadHistory(true);
-    else if (action === "download") {
-      const file = button.dataset.file;
-      if (file === "digest" || file === "report" || file === "prompt") void download(file);
     } else if (action === "evidence") {
       view.expanded = !view.expanded;
       paint();
@@ -784,8 +562,7 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       view.drafts = { ...view.drafts, issue: button.dataset.issue ?? "" };
       focusAfterPaint = '[data-improvement-draft="issue"]';
       paint();
-    } else if (action === "run-retro") void mutate("run-retro", RETRO_RUNS_API_PATH, {});
-    else if (action === "reopen") void decide({ kind: "reopen" });
+    } else if (action === "reopen") void decide({ kind: "reopen" });
     else if (action === "link-closed") {
       const form = root?.querySelector<HTMLFormElement>('[data-improvement-form="link"]') ?? null;
       if (view.detail && form) void accept(linkIntent(form, true), form);
@@ -922,45 +699,27 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   };
 
   const navigate = (route: ImprovementRoute) => {
-    const tab: ImprovementTab = route.tab ?? "review";
-    const previous = { tab: view.tab, id: view.id };
+    const previous = view.id;
     const filter = parseImprovementQuery(where().search);
     const filterChanged = improvementQuery(filter) !== improvementQuery(view.filter);
-    const item = tab === "report" ? selectedItem(where().search) : null;
-    const itemChanged = item !== view.item;
-    if (previous.tab === tab && previous.id === route.id && !filterChanged && !itemChanged)
-      return false;
-    // Evidence belongs to one report and one item: a new report drops it even if the item id repeats.
-    if (itemChanged || previous.id !== route.id || previous.tab !== tab) {
-      view.item = item;
-      view.itemEvidence = null;
-      view.itemEvidenceState = item === null ? "idle" : "loading";
-      if (itemChanged) focusAfterPaint = item === null ? "#retro-report-heading" : RETRO_ITEM_FOCUS;
-    }
-    view.download = { file: null, error: null };
+    if (previous === route.id && !filterChanged) return false;
     epoch++;
     visit++;
-    view.tab = tab;
     view.id = route.id;
     view.error = null;
-    view.message = carried;
-    carried = "";
-    if (tab === "review" || filterChanged) view.filter = filter;
-    if (previous.id !== route.id || previous.tab !== tab) {
+    view.message = "";
+    view.filter = filter;
+    if (previous !== route.id) {
       view.expanded = false;
       view.choice = null;
       view.drafts = {};
       view.confirmClosed = null;
-      if (tab === "review" && route.id !== null) {
+      if (route.id !== null) {
         if (view.detail?.item.id !== route.id) view.detailState = "loading";
         view.detailError = null;
         focusAfterPaint = "#improvement-heading";
-      } else if (tab === "review" && previous.tab === "review" && previous.id !== null)
-        focusAfterPaint = `[data-improvement-row="${CSS.escape(previous.id)}"]`;
-      if (tab === "report") {
-        if (view.report?.retro.id !== route.id) view.report = null;
-        view.reportState = "loading";
-      }
+      } else if (previous !== null)
+        focusAfterPaint = `[data-improvement-row="${CSS.escape(previous)}"]`;
     }
     return true;
   };
@@ -975,35 +734,26 @@ export function createImprovements(options: ImprovementsOptions = {}) {
         epoch++;
         visit++;
         dailyLoaded = false;
-        carried = "";
         shown = "";
         const page = (globalThis as { location?: { origin: string } }).location;
         const origin = new URL(nextEngine).origin;
         view = emptyView(origin === (page?.origin ?? origin), now());
         view.filter = parseImprovementQuery(where().search);
-        view.tab = route.tab ?? "review";
         view.id = route.id;
-        if (view.tab === "report") {
-          view.item = selectedItem(where().search);
-          if (view.item !== null) {
-            view.itemEvidenceState = "loading";
-            focusAfterPaint = RETRO_ITEM_FOCUS;
-          }
-        }
-        if (view.id !== null && view.tab === "review") {
+        if (view.id !== null) {
           view.detailState = "loading";
           focusAfterPaint = "#improvement-heading";
         }
         stopPolling?.();
         stopPolling = poll(tick, PAGE_POLL_MS);
         paint();
-        loadTab();
+        load();
         return;
       }
       if (stopPolling === null) stopPolling = poll(tick, PAGE_POLL_MS);
       if (navigate(route)) {
         paint();
-        loadTab();
+        load();
       }
     },
     leave() {
