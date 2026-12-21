@@ -859,3 +859,20 @@ test("a Google AI plan account shows its allowance instead of usage bars", () =>
   expect(window.document.querySelector("progress")).toBeNull();
   expect(card("A1").querySelector(".acct-title")?.textContent).not.toContain("Updated");
 });
+
+test("a longer status widens the status column on every row", () => {
+  const page = (row: CentralAccount) => {
+    window.document.body.innerHTML = renderAgentAccountSettings({
+      canManage: true,
+      accounts: [account("A1", "Work"), row],
+      runners: {},
+      busy: null,
+      error: null,
+      confirm: null,
+    });
+    return window.document.querySelector(".acct-page")!.classList.contains("acct-status-wide");
+  };
+  const codex = { ...account("A2", "Team"), agent: "codex" as const };
+  expect(page(codex)).toBe(false);
+  expect(page({ ...codex, health: "expiring" })).toBe(true);
+});

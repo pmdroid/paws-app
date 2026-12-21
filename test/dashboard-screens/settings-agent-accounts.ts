@@ -1,5 +1,101 @@
+import type { Page } from "@playwright/test";
 import { statusApi, type Screen } from "./screen";
 
+const now = "2026-10-07T20:15:00.000Z";
+const at = (time: string) => Date.parse(time);
+const minutesAgo = (minutes: number) => at(now) - minutes * 60_000;
+
+const account = (
+  id: string,
+  agent: "claude" | "codex" | "grok" | "opencode",
+  label: string,
+  change: Record<string, unknown> = {},
+) => ({
+  id,
+  agent,
+  label,
+  extraUsage: false,
+  signingIn: false,
+  credential: { refreshedAt: minutesAgo(40), runner: "R1" },
+  usage: null,
+  ...change,
+});
+
+const claude = account("A1", "claude", "Aisha · Max", {
+  usage: {
+    observedAt: minutesAgo(2),
+    limits: [
+      { window: "5-hour", usedPercent: 62, resetsAt: at("2026-10-07T22:35:00.000Z") },
+      { window: "Weekly", usedPercent: 41, resetsAt: at("2026-10-09T20:35:00.000Z") },
+    ],
+  },
+});
+const codex = account("A2", "codex", "Aisha · Pro", {
+  usage: {
+    observedAt: minutesAgo(1),
+    limits: [{ window: "5-hour", usedPercent: 12, resetsAt: at("2026-10-07T23:05:00.000Z") }],
+  },
+});
+
+const states = [
+  {
+    ...claude,
+    health: "expiring",
+    credential: {
+      refreshedAt: minutesAgo(40),
+      runner: null,
+      expiresAt: at("2026-10-12T09:00:00.000Z"),
+    },
+  },
+  account("A3", "claude", "Old laptop", { credential: null }),
+  account("A4", "codex", "Team", {
+    usage: {
+      observedAt: minutesAgo(3),
+      limits: [{ window: "Weekly", usedPercent: 100, resetsAt: at("2026-10-09T20:35:00.000Z") }],
+    },
+  }),
+  account("A5", "grok", "Build keys", { auth: "api_key" }),
+  account("A6", "opencode", "Shared", { credential: null }),
+];
+const api = (accounts: object[], canManage = true) => ({
+  ...statusApi(),
+  "/api/runners/agent-accounts": {
+    canManage,
+    admin: canManage,
+    googleNotice: { text: "Google may keep prompts.", url: "https://ai.google.dev/terms" },
+    accounts,
+  },
+});
+
+const manage = (label: string) => async (page: Page) => {
+  await page.getByRole("button", { name: `Manage ${label}` }).click();
+  await page.locator(".acct-panel").waitFor();
+};
+
+const screen = {
+  path: "/settings/agent-accounts",
+  now,
+  ready: "[data-account-id]",
+  api: api([claude, codex]),
+};
+
 export default [
-  { name: "settings-agent-accounts", path: "/settings/agent-accounts", api: statusApi() },
+  { ...screen, name: "settings-agent-accounts" },
+  { ...screen, name: "settings-agent-accounts-manage", act: manage("Aisha · Max") },
+  {
+    ...screen,
+    name: "settings-agent-accounts-add",
+    act: (page) => page.locator("#agent-account-add > summary").click(),
+  },
+  { ...screen, name: "settings-agent-accounts-states", api: api(states), widths: [1440, 390] },
+  {
+    ...screen,
+    name: "settings-agent-accounts-remove",
+    act: async (page) => {
+      await manage("Aisha · Pro")(page);
+      await page.locator('.acct-panel [data-account-action="remove"]').click();
+      await page.locator('.acct-panel [role="alert"]').waitFor();
+    },
+  },
+  { ...screen, name: "settings-agent-accounts-member", api: api([claude, codex], false) },
 ] satisfies Screen[];

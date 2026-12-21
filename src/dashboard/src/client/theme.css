@@ -2422,7 +2422,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--s-4);
-  padding: var(--s-5) var(--s-6) var(--s-3);
+  padding: var(--s-5) var(--s-6) 0;
 }
 .acct-heading {
   font-size: var(--t-title);
@@ -2433,6 +2433,8 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .acct-lede {
   margin-top: var(--s-1);
   color: var(--g8);
+  font-size: var(--t-body);
+  line-height: 20px;
 }
 .acct-add {
   position: relative;
@@ -2446,38 +2448,48 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   z-index: 2;
   right: 0;
   top: calc(100% + var(--s-2));
+  gap: var(--s-3);
   width: min(320px, calc(100vw - 2 * var(--s-6)));
-  grid-template-columns: minmax(0, 1fr);
   padding: var(--s-4);
   background: var(--g0);
   border-radius: var(--radius-m);
   box-shadow: var(--pop-shadow);
 }
+.acct-add-form .field {
+  gap: var(--s-1);
+  width: 100%;
+  font-size: var(--t-body);
+  font-weight: 500;
+}
 .acct-group .ds-settings-section {
-  margin: 0;
-  padding-inline: var(--s-6);
-  padding-bottom: var(--s-1);
-  border-bottom: 1px solid var(--g3);
+  margin: var(--s-3) 0 0;
+  padding: var(--s-3) var(--s-6) var(--s-1);
 }
 .acct-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.acct-item:last-child .acct-row {
-  border-bottom: 0;
+.acct-item {
+  border-top: 1px solid var(--g3);
 }
 .acct-row.ds-row {
   height: auto;
-  min-height: var(--row);
   grid-template-areas: "name usage status action";
-  grid-template-columns: 200px minmax(0, 1fr) 120px 72px;
+  grid-template-columns: 200px minmax(0, 1fr) 88px 72px;
   align-items: start;
   gap: var(--s-4);
-  padding: var(--s-3) var(--s-6) var(--s-5);
+  padding: var(--s-3) var(--s-6);
+  border-bottom: 0;
+}
+.acct-status-wide .acct-row.ds-row {
+  grid-template-columns: 200px minmax(0, 1fr) 112px 72px;
 }
 .acct-title {
   grid-area: name;
+  padding-top: 2px;
+  font-size: var(--t-body);
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 .acct-title strong {
@@ -2485,8 +2497,10 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 .acct-row > .ds-status {
   grid-area: status;
-  white-space: nowrap;
+  gap: 6px;
   min-height: var(--control);
+  padding-bottom: 2px;
+  white-space: nowrap;
 }
 .acct-manage {
   grid-area: action;
@@ -2494,27 +2508,30 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   width: max-content;
 }
 .acct-detail {
+  display: grid;
   grid-area: usage;
+  gap: var(--s-1);
+  min-width: 0;
 }
-.acct-detail,
 .acct-usage {
   display: grid;
+  gap: 6px;
   min-width: 0;
-  gap: var(--s-1);
 }
 .meter-row {
   display: grid;
-  grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) 36px minmax(112px, max-content);
+  grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) 36px auto;
   gap: var(--s-2);
   align-items: center;
-  font-size: var(--t-meta);
   color: var(--g7);
-}
-.meter-name {
-  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  line-height: 20px;
 }
 .meter-reset {
   white-space: nowrap;
+}
+.meter-reset:empty {
+  display: none;
 }
 .meter-value {
   text-align: right;
@@ -2529,7 +2546,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   height: var(--s-1);
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-s);
+  border-radius: 2px;
   background: var(--g3);
 }
 .meter-row .meter::-webkit-progress-bar {
@@ -2537,51 +2554,78 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 .meter-row .meter::-webkit-progress-value {
   background: var(--accent);
-  border-radius: var(--radius-s);
+  border-radius: 2px;
 }
 .meter-row .meter::-moz-progress-bar {
   background: var(--accent);
-  border-radius: var(--radius-s);
+  border-radius: 2px;
 }
-.acct-panel,
-.acct-item > [data-account-error],
-.acct-page > :is(.empty, [role]) {
-  margin-inline: var(--s-6);
+.acct-message {
+  margin-top: var(--s-3);
+  padding: var(--s-3) var(--s-6);
+  border-top: 1px solid var(--g3);
+  color: var(--g8);
+  font-size: var(--t-body);
+  line-height: 20px;
+}
+.acct-item > .acct-message {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.acct-error {
+  color: var(--bad-text);
 }
 .acct-panel {
-  padding-bottom: var(--s-4);
+  gap: 0;
+  padding: 0 var(--s-6) var(--s-3);
 }
-@media (max-width: 1100px) {
-  .acct-row.ds-row {
-    grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr) 120px 72px;
-    gap: var(--s-2);
-  }
-  .meter-row {
-    grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) 36px;
-  }
-  .meter-reset:not(:empty) {
-    grid-column: 2 / -1;
-  }
-  .meter-reset:empty {
-    display: none;
-  }
+.acct-buttons,
+.acct-form {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
 }
-@media (max-width: 800px) {
+.acct-form > input {
+  flex: 1 1 200px;
+}
+.acct-form > .ds-hint {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+.acct-panel [data-google-link] {
+  min-height: var(--control);
+  padding-block: 0;
+  font-size: var(--t-body);
+}
+.acct-panel .ds-hint a {
+  color: var(--accent-fg);
+}
+@media (max-width: 960px) {
   .acct-row.ds-row {
     grid-template-areas:
       "name status action"
       "usage usage usage";
-    grid-template-columns: minmax(0, 1fr) 120px 72px;
+    grid-template-columns: minmax(0, 1fr) 88px 72px;
   }
-  .acct-detail:empty {
-    display: none;
+  .acct-status-wide .acct-row.ds-row {
+    grid-template-columns: minmax(0, 1fr) 112px 72px;
   }
   .acct-row:has(.acct-detail:empty) {
     grid-template-areas: "name status action";
   }
+  .acct-detail:empty {
+    display: none;
+  }
+}
+@media (max-width: 767px) {
   .acct-header,
   .acct-group .ds-settings-section,
-  .acct-row.ds-row {
+  .acct-row.ds-row,
+  .acct-message,
+  .acct-panel {
     padding-inline: var(--s-4);
   }
 }

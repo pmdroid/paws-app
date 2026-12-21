@@ -5,7 +5,13 @@ import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { gridRow, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
+import {
+  gridRow,
+  settingsChoice,
+  settingsRow,
+  settingsSection,
+  statusGlyph,
+} from "./ui/design-markup";
 
 const AGENTS = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" } as const;
 type Agent = keyof typeof AGENTS;
@@ -71,21 +77,20 @@ function limitReached(account: CentralAccount) {
   return (account.usage?.limits ?? []).filter((limit) => limit.usedPercent >= 100);
 }
 
+function accountState(account: CentralAccount) {
+  if (account.enabled === false) return ["stopped", "Disabled"] as const;
+  if (account.signingIn) return ["running", "Signing in"] as const;
+  if (!account.credential) return ["awaiting_input", "Signed out"] as const;
+  if (account.health === "expiring") return ["awaiting_input", "Token expiring"] as const;
+  if (limitReached(account).length || account.allowance?.reached)
+    return account.extraUsage
+      ? (["awaiting_input", "On extra usage"] as const)
+      : (["needs_human", "Limit reached"] as const);
+  return ["merged", "Signed in"] as const;
+}
+
 function accountBadge(account: CentralAccount): string {
-  const [state, label] =
-    account.enabled === false
-      ? (["stopped", "Disabled"] as const)
-      : account.signingIn
-        ? (["running", "Signing in"] as const)
-        : !account.credential
-          ? (["awaiting_input", "Signed out"] as const)
-          : account.health === "expiring"
-            ? (["awaiting_input", "Token expiring"] as const)
-            : limitReached(account).length || account.allowance?.reached
-              ? account.extraUsage
-                ? (["awaiting_input", "On extra usage"] as const)
-                : (["needs_human", "Limit reached"] as const)
-              : (["merged", "Signed in"] as const);
+  const [state, label] = accountState(account);
   return statusGlyph({ state, label });
 }
 
@@ -115,7 +120,7 @@ function accountUsage(account: CentralAccount): string {
       : resets
         ? `Monthly allowance reached, resets ${new Date(resets).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
         : "Monthly allowance reached";
-    return `<p class="ds-hint" data-account-usage>${account.email ? `${esc(account.email)} · ` : ""}Google AI plan</p><p class="sub" data-account-allowance>${esc(line)}</p>`;
+    return `<p class="ds-hint" data-account-usage>${account.email ? `${esc(account.email)} · ` : ""}Google AI plan</p><p class="ds-hint" data-account-allowance>${esc(line)}</p>`;
   }
   if (!usage) return account.credential ? '<p class="ds-hint">Usage not reported yet</p>' : "";
   const soon = (time: number) => when(time, time - Date.now() > DAY / 2);
@@ -149,15 +154,43 @@ function usageUpdated(account: CentralAccount): string {
   return `<span class="ds-hint"${checked}>${esc(freshness)}</span>`;
 }
 
-function tokenForm(account: CentralAccount, busy: string): string {
-  const fields = `<form class="acct-token-form" data-account-token="${esc(account.id)}"><label class="field"><span>Setup token</span><input type="password" name="token" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat01-…"></label><button class="btn primary" type="submit"${busy}>Save token</button></form><p class="sub">Run <code>claude setup-token</code> on your own machine and paste the token. No runner needed.</p>`;
-  return account.credential
-    ? `<details class="acct-token"><summary>Replace setup token</summary>${fields}</details>`
-    : `<div class="acct-token">${fields}</div>`;
+/** One field with its button beside it. `first` takes the focus when the row opens. */
+function secretForm(
+  field: { id: string; name: string; placeholder: string; save: string; first: boolean },
+  attribute: string,
+  busy: string,
+): string {
+  return `<form class="acct-form${field.first ? " acct-first" : ""}" ${attribute}><input id="${field.id}" type="password" name="${field.name}" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${field.placeholder}"><button class="btn compact primary" type="submit"${busy}>${field.save}</button></form>`;
 }
 
-function apiKeyForm(account: CentralAccount, busy: string): string {
-  return `<div class="acct-token"><form class="acct-token-form" data-account-api-key="${esc(account.id)}"><label class="field"><span>API key</span><input type="password" name="key" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${KEY_PROVIDERS[account.agent]} API key"></label><button class="btn primary" type="submit"${busy}>Save key</button></form></div>`;
+function tokenRow(account: CentralAccount, busy: string): string {
+  const id = `account-token-${account.id}`;
+  return settingsRow(
+    {
+      label: account.credential ? "Replace setup token" : "Setup token",
+      controlId: id,
+      hint: "No runner needed.",
+    },
+    `${secretForm({ id: esc(id), name: "token", placeholder: "sk-ant-oat01-…", save: "Save token", first: !account.credential }, `data-account-token="${esc(account.id)}"`, busy)}<p class="ds-hint">Run <code>claude setup-token</code> on your own machine and paste the token.</p>`,
+  );
+}
+
+function apiKeyRow(account: CentralAccount, busy: string): string {
+  const id = `account-key-${account.id}`;
+  return settingsRow(
+    { label: "API key", controlId: id },
+    secretForm(
+      {
+        id: esc(id),
+        name: "key",
+        placeholder: `${KEY_PROVIDERS[account.agent]} API key`,
+        save: "Save key",
+        first: true,
+      },
+      `data-account-api-key="${esc(account.id)}"`,
+      busy,
+    ),
+  );
 }
 
 function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
@@ -165,52 +198,61 @@ function nextAction(account: CentralAccount, view: AccountsView, busy: string): 
   if (view.apiKey === account.id) return "";
   if (account.agent === "claude")
     return (!account.credential || account.health === "expiring") && view.open !== account.id
-      ? `<button class="btn primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
+      ? `<button class="btn compact primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
       : "";
   if (account.credential) return "";
   const google =
     account.agent === "opencode" && view.google?.id !== account.id
-      ? `<button class="btn" type="button" data-account-action="google"${busy}>Sign in with Google AI plan</button>`
+      ? `<button class="btn compact" type="button" data-account-action="google"${busy}>Sign in with Google AI plan</button>`
       : "";
-  return `<div class="row"><button class="btn primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>${google}</div>`;
+  return `<div class="acct-buttons"><button class="btn compact primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>${google}</div>`;
 }
 
-function googleForm(account: CentralAccount, view: AccountsView, busy: string): string {
+function googleRow(account: CentralAccount, view: AccountsView, busy: string): string {
   const notice = view.googleNotice
-    ? `<p class="sub" data-google-notice>${esc(view.googleNotice.text)} <a href="${esc(view.googleNotice.url)}" target="_blank" rel="noopener noreferrer">${esc(view.googleNotice.url)}</a></p>`
+    ? `<p class="ds-hint" data-google-notice>${esc(view.googleNotice.text)} <a href="${esc(view.googleNotice.url)}" target="_blank" rel="noopener noreferrer">${esc(view.googleNotice.url)}</a></p>`
     : "";
-  const cancel = `<button class="btn" type="button" data-account-action="google-cancel">Cancel</button>`;
+  const cancel = `<button class="btn compact" type="button" data-account-action="google-cancel">Cancel</button>`;
+  const row = (controls: string, controlId?: string) =>
+    `<div data-google-sign-in>${settingsRow({ label: "Google AI plan", controlId }, notice + controls)}</div>`;
   if (!account.googleTermsAccepted) {
     const accept = view.admin
-      ? `<button class="btn primary" type="button" data-account-action="google-accept"${busy}>I accept for this account</button>`
+      ? `<button class="btn compact primary" type="button" data-account-action="google-accept"${busy}>I accept for this account</button>`
+      : "";
+    const wait = view.admin
+      ? ""
       : `<p class="ds-hint" data-google-admin>An admin must accept Google's terms first.</p>`;
-    return `<div class="acct-token" data-google-sign-in>${notice}<div class="row">${accept}${cancel}</div></div>`;
+    return row(`${wait}<div class="acct-buttons">${accept}${cancel}</div>`);
   }
   const url = view.google?.url;
   const link = url
-    ? `<div class="row"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-google-link>Open Google sign-in</a></div>`
+    ? `<a class="btn compact primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-google-link>Open Google sign-in</a>`
     : "";
-  const fieldId = `google-address-${esc(account.id)}`;
-  return `<div class="acct-token" data-google-sign-in>${notice}${link}<form class="acct-token-form" data-google-address><label class="field" for="${fieldId}"><span>Paste the address your browser shows after signing in (it starts with http://127.0.0.1:8085).</span><input id="${fieldId}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8085/oauth2callback?…"></label><div class="row"><button class="btn primary" type="submit"${busy}>Finish sign-in</button>${cancel}</div></form></div>`;
+  const fieldId = `google-address-${account.id}`;
+  return row(
+    `${link}<form class="acct-form" data-google-address><p class="ds-hint" id="${esc(fieldId)}-hint">Paste the address your browser shows after signing in (it starts with http://127.0.0.1:8085).</p><input id="${esc(fieldId)}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="${esc(fieldId)}-hint" placeholder="http://127.0.0.1:8085/oauth2callback?…"><button class="btn compact primary" type="submit"${busy}>Finish sign-in</button>${cancel}</form>`,
+    fieldId,
+  );
 }
 
 function confirmation(account: CentralAccount, view: AccountsView, busy: string): string {
-  const label = esc(account.label);
-  const [question, action, yes, no] =
+  const [label, hint, action, yes, no] =
     view.confirm === account.id
       ? [
-          `Sign ${label} out on every runner? Runs using it stop at their next request.`,
+          `Sign ${account.label} out on every runner?`,
+          "Runs using it stop at their next request.",
           "sign-out-confirm",
           "Sign out everywhere",
           "Keep signed in",
         ]
       : [
-          `Remove ${label}? Paws stops using it and forgets its sign-in. Runs using it stop at their next request.`,
+          `Remove ${account.label}?`,
+          "Paws stops using it and forgets its sign-in. Runs using it stop at their next request.",
           "remove-confirm",
           "Remove account",
           "Keep account",
         ];
-  return `<div class="acct-confirm" role="alert"><p>${question}</p><div class="row"><button class="btn danger" type="button" data-account-action="${action}"${busy}>${yes}</button><button class="btn" type="button" data-account-action="keep">${no}</button></div></div>`;
+  return `<div role="alert">${settingsRow({ label, hint }, `<div class="acct-buttons"><button class="btn compact danger" type="button" data-account-action="${action}"${busy}>${yes}</button><button class="btn compact" type="button" data-account-action="keep">${no}</button></div>`)}</div>`;
 }
 
 function accountPanel(
@@ -221,30 +263,53 @@ function accountPanel(
 ): string {
   if (view.confirm === account.id || view.removing === account.id)
     return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
-  const status = account.credential ? accountStatus(account, view.runners) : "";
-  const signIn =
-    account.agent === "claude" || !account.credential
-      ? ""
-      : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
-  const signOut = account.credential
-    ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
+  const button = (action: string, text: string, kind = "", disabled = busy) =>
+    `<button class="btn compact${kind}" type="button" data-account-action="${action}"${disabled}>${text}</button>`;
+  const buttons = (...html: string[]) => `<div class="acct-buttons">${html.join("")}</div>`;
+  const status = account.credential
+    ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account, view.runners))}</p>`
     : "";
-  const toggle = `<button class="btn" type="button" data-account-action="${account.enabled === false ? "enable" : "disable"}"${busy}>${account.enabled === false ? "Enable" : "Disable"}</button>`;
-  const remove = `<button class="btn danger" type="button" data-account-action="remove"${busy}>Remove</button>`;
   const keyOpen = view.apiKey === account.id;
-  const useKey = `<button class="btn" type="button" data-account-action="${keyOpen ? "api-key-cancel" : "api-key"}"${keyOpen ? "" : busy}>${keyOpen ? "Cancel" : "Use an API key"}</button>`;
-  const actions = `<div class="acct-actions">${signIn}${useKey}${signOut}${toggle}${remove}<label class="acct-extra"><input type="checkbox" data-account-action="extra-usage"${account.extraUsage ? " checked" : ""}${busy}><span>Keep running on extra usage</span></label></div>`;
-  const token = keyOpen
-    ? apiKeyForm(account, busy)
+  const signIn = settingsRow(
+    { label: "Sign-in" },
+    `${buttons(
+      account.agent === "claude" || !account.credential ? "" : button("sign-in", "Sign in again"),
+      keyOpen ? button("api-key-cancel", "Cancel", "", "") : button("api-key", "Use an API key"),
+      account.credential ? button("sign-out", "Sign out") : "",
+    )}${status}`,
+  );
+  const secret = keyOpen
+    ? apiKeyRow(account, busy)
     : view.google?.id === account.id
-      ? googleForm(account, view, busy)
+      ? googleRow(account, view, busy)
       : account.agent === "claude"
-        ? tokenForm(account, busy)
+        ? tokenRow(account, busy)
         : "";
-  const nameId = `account-name-${esc(account.id)}`;
+  const nameId = `account-name-${account.id}`;
   const nameDraft = view.rowError?.id === account.id ? view.rowError.renameDraft : undefined;
-  const rename = `<form class="acct-token-form" data-account-rename><input id="${nameId}" name="label" required maxlength="80" autocomplete="off" value="${esc(nameDraft ?? account.label)}"${busy ? " readonly" : ""}><button class="btn" type="submit"${busy}>Save name</button></form>`;
-  return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${settingsRow({ label: "Account name", controlId: nameId }, rename)}${token}${actions}${move ? settingsRow({ label: "Run order" }, move) : ""}</div>`;
+  const rename = `<form class="acct-form" data-account-rename><input id="${esc(nameId)}" name="label" required maxlength="80" autocomplete="off" value="${esc(nameDraft ?? account.label)}"${busy ? " readonly" : ""}><button class="btn compact" type="submit"${busy}>Save name</button></form>`;
+  const extra = settingsChoice({
+    kind: "checkbox",
+    label: "Keep running on extra usage",
+    defaultChecked: account.extraUsage,
+    disabled: Boolean(busy),
+    ...{ "data-account-action": "extra-usage" },
+  });
+  const off = account.enabled === false;
+  return `<div class="acct-panel">${[
+    settingsRow({ label: "Account name", controlId: nameId }, rename),
+    signIn,
+    secret,
+    settingsRow({ label: "Extra usage" }, extra),
+    move && settingsRow({ label: "Run order" }, buttons(move)),
+    settingsRow(
+      { label: "Account" },
+      buttons(
+        button(off ? "enable" : "disable", off ? "Enable" : "Disable"),
+        button("remove", "Remove", " danger"),
+      ),
+    ),
+  ].join("")}</div>`;
 }
 
 function accountRow(account: CentralAccount, index: number, count: number, view: AccountsView) {
@@ -257,18 +322,18 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
   const role = count < 2 ? "" : index === 0 ? "Used first" : "Duplicate: remove it";
   const roleLine = role ? `<p class="ds-hint" data-account-role>${esc(role)}</p>` : "";
   const status = view.canManage ? "" : accountStatus(account, view.runners);
-  const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
+  const statusLine = status ? `<p class="ds-hint" data-account-status>${esc(status)}</p>` : "";
   const error =
     view.rowError?.id === account.id
-      ? `<p class="settings-message err" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
+      ? `<p class="acct-message acct-error" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
   const expiry =
     account.health === "expiring" && account.credential?.expiresAt
-      ? `<p class="sub">Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}</p>`
+      ? `<p class="ds-hint">Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}</p>`
       : "";
   const detail =
     account.enabled === false
-      ? '<p class="sub">Runs skip this account</p>'
+      ? '<p class="ds-hint">Runs skip this account</p>'
       : `${expiry}${nextAction(account, view, busy)}${accountUsage(account)}`;
   const open = view.canManage && view.open === account.id;
   const manage = view.canManage
@@ -280,7 +345,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : "";
   const move =
     view.canManage && count > 1
-      ? `<button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
+      ? `<button class="btn compact" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn compact" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
       : "";
   const row = gridRow(
     {
@@ -295,14 +360,14 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
   );
   const panel =
     open || [view.confirm, view.removing, view.apiKey, view.google?.id].includes(account.id);
-  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
+  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move) : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
   const message = view.error
-    ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
+    ? `<p class="acct-message acct-error" role="alert">${esc(view.error)}</p>`
     : view.busy
-      ? `<p class="settings-message" role="status">${esc(view.busy)}</p>`
+      ? `<p class="acct-message" role="status">${esc(view.busy)}</p>`
       : "";
   if (!view.accounts)
     return `<section class="acct-page">${agentAccountsHeader()}${message}</section>`;
@@ -319,9 +384,10 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     .map(([id, name]) => `<option value="${id}">${name}</option>`);
   const add =
     view.canManage && options.length
-      ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
+      ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form ds-controls"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="acct-buttons"><button class="btn compact primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn compact" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
       : "";
-  return `<section class="acct-page">${agentAccountsHeader(add)}${message}${groups || '<p class="empty">No agent accounts yet.</p>'}</section>`;
+  const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader(add)}${message}${groups || '<p class="acct-message">No agent accounts yet.</p>'}</section>`;
 }
 
 export function createAgentAccountSettings(): {
@@ -488,7 +554,7 @@ export function createAgentAccountSettings(): {
         (entry) => entry.dataset.accountId === id,
       );
       (
-        row?.querySelector<HTMLElement>("div.acct-token input") ??
+        row?.querySelector<HTMLElement>(".acct-first input") ??
         row?.querySelector<HTMLElement>(
           `[data-account-action="${action === "open" ? "close" : "open"}"]`,
         )
