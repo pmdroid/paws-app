@@ -3810,3 +3810,5 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     max-width: 20ch;
   }
 }
+
+@import "./issue-page.css";
