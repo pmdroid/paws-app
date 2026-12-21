@@ -27,6 +27,7 @@ import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
 import { LINK_ASK_REPLY, shortCommit } from "../questions";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
+import { questionSession } from "./item-reads";
 
 /** Why Settings › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
@@ -227,7 +228,7 @@ export async function askRiskApproval(
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
-  if (!riskGateOn(input.publicUrl) || item.sessionKey === null) return "unavailable";
+  if (!riskGateOn(input.publicUrl) || questionSession(item) === null) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));

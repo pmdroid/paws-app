@@ -6,6 +6,7 @@ import {
   enqueueCommandJob,
   getWorkItem,
   linearSessionClientIdSteps,
+  sourcelessItemDeciderSteps,
   workspaceMember,
   workspaceSessionIdsSteps,
   type Db,
@@ -80,7 +81,7 @@ async function answerPermission(
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
   if (question?.status !== "open" || item === null) return { status: "waiting" };
-  // Work with no Linear session is answered on the Paws session page by any active member.
+  // Work with no Linear session is answered on the Paws session page.
   const pawsOnly = pawsOnlySession(item);
   if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
     return { status: "waiting" };
@@ -88,8 +89,22 @@ async function answerPermission(
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   const answeredBy = member?.linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const refused = { status: "refused", subject: `${item.key} ${kind}` } as const;
   if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
-    return { status: "refused", subject: `${item.key} ${kind}` };
+    return refused;
+  // Work with no issue is decided by the person who started it and the workspace's admins.
+  if (
+    pawsOnly &&
+    item.issue === null &&
+    !(await store.run((q) =>
+      sourcelessItemDeciderSteps(q, {
+        itemId: item.id,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      }),
+    ))
+  )
+    return refused;
   return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
 

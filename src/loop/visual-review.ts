@@ -1,5 +1,6 @@
 import { askSteps, restartSteps } from "./operations";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
+import { questionSession } from "./item-reads";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
@@ -47,6 +48,7 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
+  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   removeLinkAskUrlSteps,
@@ -253,7 +255,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
   const current = yield* getWorkItemSteps(q, item.id);
   if (!reviewable(current)) return false;
   if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return false;
-  if (!linkAskAvailable(input.publicUrl) || current.sessionKey !== sessionId) {
+  if (!linkAskAvailable(input.publicUrl) || questionSession(current) !== sessionId) {
     yield* postNoteSteps(
       q,
       sessionId,
@@ -315,6 +317,8 @@ export async function remindVisualReview(
     return false;
   const item = await store.run((q) => getWorkItemSteps(q, question.itemId));
   if (item === null || item.state !== "awaiting_input" || item.cancelRequested) return false;
+  // Work with no Linear session shows the review on its Paws session page; Linear gets no reminder.
+  if (pawsOnlySession(item)) return false;
   await store.transaction((q) =>
     enqueueOutboxOnceSteps(q, {
       target: "linear",
