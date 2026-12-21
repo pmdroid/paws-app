@@ -18,16 +18,16 @@ type NotebookToolKind = Exclude<NotebookScopeKind, "channel">;
 
 const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
   repository:
-    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit.",
+    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000-character total limit.",
   project:
-    "`project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
+    "`project`: decisions and requirements shared by this Linear project's issues; 12,000-character total limit.",
   user: "`user`: your notebook for this person, which only they can read; 4,000-character total limit.",
 };
 
 export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   notebook: `${KIND_DESCRIPTIONS.repository} ${KIND_DESCRIPTIONS.project}`,
   operations:
-    "Omit to read the current notebook. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
+    "Omit to read the whole current notebook, including entries the brief leaves out. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
   action:
     "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:

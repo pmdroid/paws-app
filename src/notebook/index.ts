@@ -1,6 +1,9 @@
 export {
+  NOTEBOOK_BRIEF_BUDGETS,
   NOTEBOOK_LIMITS,
   editNotebook,
+  notebookBriefEntries,
+  notebookMarkCounts,
   notebookChanges,
   readNotebook,
   renderNotebook,
@@ -8,6 +11,8 @@ export {
   type Notebook,
   type NotebookActor,
   type NotebookApplied,
+  type NotebookBriefSelection,
+  type NotebookMarkCounts,
   type NotebookEditResult,
   type NotebookOperation,
   type NotebookUndoResult,

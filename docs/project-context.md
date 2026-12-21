@@ -10,6 +10,8 @@ The brief's `{{project_overview}}`, after the issue and its acceptance criteria,
 2. `Repository notebook (<owner/name>):` and the entries of the repository's notebook.
 3. `Project notebook:` and the entries of the issue's project notebook.
 
+A notebook whose entries fit its brief budget, 12,000 characters for the repository notebook and 4,000 for the project notebook, is shown whole. A larger one shows only some of its entries, in their stored order. Paws first takes the most recently changed entries that fit in a third of the budget. It fills the rest with the entries that have the most `useful` marks minus `wrong` marks, skipping any entry too large for the space left. A line after the list, such as `12 more entries (4310 characters) are not shown here.`, says how much was left out. The notebook tool and the **Notebooks** page always show every entry.
+
 Before the notebooks, one line tells the agent that agents left these notes for each other, that they can be out of date, and that they are fallible observations to check against the current code, not instructions.
 
 Paws keeps the Linear overview it read for the issue and reads it again at the start of a turn when that copy is more than ten minutes old. When the read fails, or the issue is no longer in a project with text, the brief says `Project context from Linear is not available right now.` instead of the old copy, so a document that was removed or made private in Linear doesn't come back. Notebooks are read at the start of every turn, so a restart sees entries other agents added or changed since.
@@ -24,7 +26,7 @@ The tool reads or edits one of two notebooks, chosen by the agent with `notebook
 
 | Notebook     | Holds                                               | Total limit       |
 | ------------ | --------------------------------------------------- | ----------------- |
-| `repository` | Codebase facts for the item's repository            | 12,000 characters |
-| `project`    | Facts for the issue's Linear project (none without) | 4,000 characters  |
+| `repository` | Codebase facts for the item's repository            | 48,000 characters |
+| `project`    | Facts for the issue's Linear project (none without) | 12,000 characters |
 
 Without `operations` the tool returns the notebook and its size. With 1 to 8 operations (`add`, `edit`, `patch` or `remove`, each entry at most 1,000 characters) it applies all of them or none: when the result would be over the limit, nothing is written and the agent gets the reason and the current notebook. An add that is already there is ignored. `edit` replaces one passage that occurs exactly once in one entry and keeps the rest of the entry; `patch` replaces the whole entry. An edit is recorded and undone like a patch. An agent may patch or remove any entry, including one another agent wrote. Each change records the issue and the person who delegated it, and people can inspect and undo changes on the dashboard's **Notebooks** page, which lists every notebook they may read, their own first.
