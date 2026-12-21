@@ -101,12 +101,13 @@ test("save stores a proposed item with its key and brief, and no session or queu
   expect(saved.created).toBe(true);
   const { item, start } = saved;
   expect(item.state).toBe("proposed");
-  expect(item.key).toBe(item.id);
+  expect(item.key).toMatch(/^PAWS-\d+$/);
+  expect(item.pawsKey).toBe(item.key);
   expect(item.issue).toBeNull();
   expect(item.linearIssueId).toBeNull();
   expect(await db.run((q) => itemOwnerUserIdSteps(q, item.id))).toBeNull();
   expect(item.sessionId).toBe(item.id);
-  expect(item.branchName).toBe(`paws/${item.id.toLowerCase()}`);
+  expect(item.branchName).toBe(`paws/${item.key.toLowerCase()}`);
   expect(item.brief?.issue).toEqual({
     source: null,
     issueId: item.id,

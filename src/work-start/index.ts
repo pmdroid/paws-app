@@ -20,3 +20,5 @@ export type {
   StartWorkInput,
   StartWorkResult,
 } from "./start";
+export { handleWorkRequest, WORK_API_PATH } from "./http";
+export type { StartedWork, WorkFormOptions, WorkRequestOptions } from "./http";

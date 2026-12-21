@@ -187,6 +187,7 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
+import { handleWorkRequest, WORK_API_PATH } from "../work-start";
 import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
@@ -824,6 +825,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.improvements(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === WORK_API_PATH)
+        return (await handleWorkRequest(request, { store, principal: access.principal }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,

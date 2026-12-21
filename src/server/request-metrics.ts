@@ -32,6 +32,7 @@ import { routes as setupRoutes } from "./request-routes/setup";
 import { routes as statusRoutes } from "./request-routes/status";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
+import { routes as workRoutes } from "./request-routes/work";
 import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
 const ROUTES = [
@@ -67,6 +68,7 @@ const ROUTES = [
   ...statusRoutes,
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
+  ...workRoutes,
   ...workspacesRoutes,
 ].map((pattern) => ({ pattern, parts: pattern.split("/") }));
 

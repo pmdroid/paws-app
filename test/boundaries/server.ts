@@ -26,4 +26,5 @@ export default [
   "alerts",
   "costs",
   "webhook-body",
+  "work-start",
 ];

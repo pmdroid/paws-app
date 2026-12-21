@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import { nativeWorkItemKeySteps } from "./paws-keys";
 import type { workStart as workStartTable } from "./schema-pg";
 
 /** The start request stored beside a work item that came in through the start command. */
@@ -96,6 +97,7 @@ export function* insertProposedWorkSteps(
   input: ProposedWorkInsert,
 ): Steps<{ item: WorkItemRecord; start: WorkStartRecord }> {
   const { workItem, workStart } = q.t;
+  const native = input.issue ? null : yield* nativeWorkItemKeySteps(q);
   yield* q.exec(
     q.orm.insert(workItem).values({
       id: input.itemId,
@@ -111,7 +113,8 @@ export function* insertProposedWorkSteps(
         : {}),
       title: input.title,
       state: "proposed",
-      branchName: `paws/${(input.issue?.key ?? input.itemId).toLowerCase()}`,
+      ...(native ? { pawsKey: native.pawsKey } : {}),
+      branchName: native?.branchName ?? `paws/${(input.issue?.key ?? input.itemId).toLowerCase()}`,
       position: 0,
       version: 0,
       createdAt: input.now,
@@ -271,4 +274,34 @@ export function* connectedRepositorySteps(
   const [owner, repo] = mapped.repository.split("/");
   if (!owner || !repo) return null;
   return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
+}
+
+/**
+ * Every repository the workspace has connected, as `owner/repo`: the GitHub App's catalog and the
+ * repositories a team of the workspace maps. The same set {@link connectedRepositorySteps} accepts.
+ */
+export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<string[]> {
+  const { repositoryCatalog, workspaceRepository } = q.t;
+  const cataloged = yield* q.all(
+    q.orm
+      .select({ owner: repositoryCatalog.owner, repo: repositoryCatalog.repo })
+      .from(repositoryCatalog),
+  );
+  const mapped = yield* q.all(
+    q.orm
+      .select({ repository: workspaceRepository.repository })
+      .from(workspaceRepository)
+      .where(eq(workspaceRepository.workspaceId, workspaceId)),
+  );
+  const names = new Map<string, string>();
+  for (const { owner, repo } of cataloged)
+    names.set(`${owner}/${repo}`.toLowerCase(), `${owner}/${repo}`);
+  for (const { repository } of mapped) {
+    const [owner, repo] = repository.split("/");
+    if (owner && repo && !names.has(repository.toLowerCase()))
+      names.set(repository.toLowerCase(), repository);
+  }
+  return [...names.values()].sort((left, right) =>
+    left.toLowerCase().localeCompare(right.toLowerCase()),
+  );
 }

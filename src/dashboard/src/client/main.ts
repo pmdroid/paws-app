@@ -59,6 +59,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
+import { createNewWork } from "./new-work";
 import { createImprovementCount } from "./improvement-count";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
@@ -83,6 +84,9 @@ const router = shell.router;
 const issueCosts = createIssueCosts();
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+const newWork = createNewWork(async (key) => {
+  await router.navigate(routePath({ view: "issues", id: key }));
+});
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const improvementCount = createImprovementCount((total) =>
   shell.setCounts({ improvements: total }),
@@ -695,6 +699,14 @@ function paint(): void {
   if (sessionRoot)
     sessionStart.mount(
       sessionRoot,
+      currentEngine(),
+      source(),
+      model.route.view === "issues" && model.route.id === null,
+    );
+  const newWorkRoot = document.querySelector<HTMLElement>("#new-work");
+  if (newWorkRoot)
+    newWork.mount(
+      newWorkRoot,
       currentEngine(),
       source(),
       model.route.view === "issues" && model.route.id === null,
