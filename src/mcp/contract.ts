@@ -74,6 +74,11 @@ export interface RuntimeReadScope {
   write?: boolean;
   /** Repositories in `repositories` where the member approved this client's starts in advance. */
   startRepositories?: readonly string[];
+  /**
+   * The repositories the member limited the connection to at consent, lower case. Null or absent:
+   * no limit. `add_work` checks this list, not the member's own access.
+   */
+  grantRepositories?: readonly string[] | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -422,6 +427,9 @@ export const RUNTIME_ERROR_CODES = [
   "unavailable",
   "refused",
   "rate_limited",
+  "invalid_input",
+  "idempotency_conflict",
+  "work_cap_reached",
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 export const RuntimeErrorSchema = z.object({
@@ -437,13 +445,19 @@ export type WorkWriteToolName = (typeof WORK_WRITE_TOOL_NAMES)[number];
 
 export const WORK_WRITE_LIMITS = {
   maxTitleChars: 200,
-  maxBriefChars: 20_000,
-  maxAcceptanceChars: 10_000,
+  maxBriefChars: 16_384,
+  maxAcceptanceChars: 16_384,
   maxKeyChars: 200,
+  maxAddWorkKeyChars: 64,
   maxLabels: 20,
   maxLabelChars: 60,
   maxProjectChars: 120,
+  /** Unfinished work items one member may have added through MCP, across their connections. */
+  maxUnfinishedPerMember: 20,
 } as const;
+
+/** The characters an `add_work` idempotency key may use. */
+export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
 export const WORK_MODES = ["code", "answer", "artifact", "plan"] as const;
 
@@ -456,6 +470,14 @@ const IdempotencyKey = z
   .min(1)
   .max(WORK_WRITE_LIMITS.maxKeyChars)
   .describe("Send the same key when you retry. The same key returns the same result.");
+const AddWorkKey = z
+  .string()
+  .min(1)
+  .max(WORK_WRITE_LIMITS.maxAddWorkKeyChars)
+  .regex(IDEMPOTENCY_KEY_PATTERN, "Use letters, digits and . _ : - in the key.")
+  .describe(
+    "Send the same key when you retry the same request: it returns the saved item. The same key with a changed request is refused.",
+  );
 
 export const AddWorkInput = z.object({
   title: z.string().min(1).max(WORK_WRITE_LIMITS.maxTitleChars),
@@ -468,7 +490,7 @@ export const AddWorkInput = z.object({
     .array(z.string().min(1).max(WORK_WRITE_LIMITS.maxLabelChars))
     .max(WORK_WRITE_LIMITS.maxLabels)
     .optional(),
-  idempotencyKey: IdempotencyKey,
+  idempotencyKey: AddWorkKey,
 });
 
 export const AddWorkOutput = z.object({
@@ -478,6 +500,8 @@ export const AddWorkOutput = z.object({
   state: z.string(),
   /** False when the idempotency key returned work an earlier call added. */
   created: z.boolean(),
+  /** True when the same request came again under the same key: nothing was saved or started. */
+  replayed: z.boolean(),
   repository: z.string().nullable(),
   /** Fields this Paws accepted but does not store yet. */
   notStored: z.array(z.string()),

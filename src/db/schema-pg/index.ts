@@ -45,3 +45,4 @@ export * from "./session-mirror";
 export * from "./linear-plugin-path";
 export * from "./work-item-files";
 export * from "./mcp";
+export * from "./work-mcp-origin";

@@ -31,6 +31,7 @@ const writer = fakeWorkWriter({
           url: "https://paws.example.test/dashboard/issues/PAWS-7",
           state: "proposed",
           created: true,
+          replayed: false,
           repository: input.repository ?? null,
           notStored: input.labels === undefined ? [] : ["labels"],
         },

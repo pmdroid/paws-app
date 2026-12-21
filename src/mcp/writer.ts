@@ -1,4 +1,9 @@
-import type { AddWorkResult, RuntimeReadScope, StartWorkResult } from "./contract";
+import type {
+  AddWorkResult,
+  RuntimeErrorCode,
+  RuntimeReadScope,
+  StartWorkResult,
+} from "./contract";
 
 export type AddWorkRequest = {
   title: string;
@@ -13,8 +18,12 @@ export type AddWorkRequest = {
 
 export type StartWorkRequest = { id: string; idempotencyKey: string };
 
-/** A write the start command refused, written for the person behind the client. */
-export type WriteRefusal = { refused: true; message: string };
+/**
+ * A write the start command refused, written for the person behind the client. `code` is the
+ * tool error code; absent means `refused`. The message is a fixed string: it never repeats the
+ * title, brief or any other text the client sent.
+ */
+export type WriteRefusal = { refused: true; code?: RuntimeErrorCode; message: string };
 
 /**
  * Write access the MCP tools use. Every call takes the scope the request was authorized for;

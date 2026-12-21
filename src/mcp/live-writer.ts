@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   connectedRepositorySteps,
   getWorkItemSteps,
+  insertMcpWorkOriginSteps,
+  mcpWorkOriginSteps,
   mcpStartRequestSteps,
   openMcpStartRequestSteps,
   resolveMcpStartRequestSteps,
@@ -14,9 +17,17 @@ import {
   type Steps,
   type WorkItemRecord,
   type WorkStartRecord,
+  unfinishedMcpWorkCountSteps,
+  workStartForKeySteps,
 } from "../db";
 import { actorRefusalSteps, approveWorkSteps, saveWorkSteps, startWorkSteps } from "../work-start";
-import type { AddWorkResult, RuntimeReadScope, StartWorkResult } from "./contract";
+import {
+  IDEMPOTENCY_KEY_PATTERN,
+  WORK_WRITE_LIMITS,
+  type AddWorkResult,
+  type RuntimeReadScope,
+  type StartWorkResult,
+} from "./contract";
 import {
   auditStartSteps,
   checkGitHubRead,
@@ -36,6 +47,122 @@ export interface LiveWorkWriterOptions {
 }
 
 const NOT_FOUND = "No work item with that id is visible to this connection.";
+
+/** The fixed answers `add_work` refuses with. None repeats text the client sent. */
+const ADD_REFUSALS = {
+  title: `The title must be 1 to ${WORK_WRITE_LIMITS.maxTitleChars} characters.`,
+  brief: `The brief must be 1 to ${WORK_WRITE_LIMITS.maxBriefChars} characters.`,
+  acceptance: `The acceptance criteria must be at most ${WORK_WRITE_LIMITS.maxAcceptanceChars} characters.`,
+  key: `The idempotency key must be 1 to ${WORK_WRITE_LIMITS.maxAddWorkKeyChars} characters of letters, digits and . _ : -.`,
+  project: `The project must be at most ${WORK_WRITE_LIMITS.maxProjectChars} characters.`,
+  labels: `Send at most ${WORK_WRITE_LIMITS.maxLabels} labels of 1 to ${WORK_WRITE_LIMITS.maxLabelChars} characters.`,
+  repository: "No connected repository with that name is visible to this connection.",
+  conflict: "This idempotency key was already used for a different request. Use a new key.",
+  cap: `You have ${WORK_WRITE_LIMITS.maxUnfinishedPerMember} unfinished work items added through MCP. Finish or dismiss one first.`,
+} as const;
+
+function refusal(code: WriteRefusal["code"], message: string): WriteRefusal {
+  return { refused: true, code, message };
+}
+
+/** Input the contract bounds, checked again here so nothing over a limit is ever written. */
+function invalidAdd(input: AddWorkRequest): WriteRefusal | null {
+  const L = WORK_WRITE_LIMITS;
+  const invalid = (message: string) => refusal("invalid_input", message);
+  if (input.title.length < 1 || input.title.length > L.maxTitleChars)
+    return invalid(ADD_REFUSALS.title);
+  if (input.brief.length < 1 || input.brief.length > L.maxBriefChars)
+    return invalid(ADD_REFUSALS.brief);
+  if ((input.acceptanceCriteria?.length ?? 0) > L.maxAcceptanceChars)
+    return invalid(ADD_REFUSALS.acceptance);
+  const key = input.idempotencyKey;
+  if (key.length < 1 || key.length > L.maxAddWorkKeyChars || !IDEMPOTENCY_KEY_PATTERN.test(key))
+    return invalid(ADD_REFUSALS.key);
+  if ((input.project?.length ?? 0) > L.maxProjectChars) return invalid(ADD_REFUSALS.project);
+  const labels = input.labels ?? [];
+  if (labels.length > L.maxLabels || labels.some((l) => l.length < 1 || l.length > L.maxLabelChars))
+    return invalid(ADD_REFUSALS.labels);
+  return null;
+}
+
+/**
+ * A digest of what one `add_work` call asks for, in a fixed field order. A retry under the same
+ * key is compared with the first call's digest, never with the item as a person changed it.
+ */
+function addWorkDigest(input: AddWorkRequest): string {
+  const fields = [
+    input.repository?.toLowerCase() ?? null,
+    input.title,
+    input.brief,
+    input.acceptanceCriteria ?? null,
+    input.mode,
+    input.project ?? null,
+    input.labels ?? null,
+  ];
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+type Added = { item: WorkItemRecord; start: WorkStartRecord; replayed: boolean };
+
+/**
+ * One `add_work` call in one transaction: lock and count the member's unfinished MCP work, answer
+ * a replay from the stored item, resolve the repository among the workspace's connected ones and
+ * the connection's consent list, then save the item and its origin.
+ */
+function* addSteps(
+  q: Q,
+  scope: RuntimeReadScope,
+  input: AddWorkRequest,
+  digest: string,
+  now: number,
+): Steps<Added | WriteRefusal> {
+  const unfinished = yield* unfinishedMcpWorkCountSteps(q, scope.workspaceId, scope.userId);
+  const key = connectionKey(scope, input.idempotencyKey);
+  const existing = yield* workStartForKeySteps(q, scope.workspaceId, key);
+  if (existing !== null) {
+    const origin = yield* mcpWorkOriginSteps(q, existing.itemId);
+    if (origin !== null && origin.requestDigest !== digest)
+      return refusal("idempotency_conflict", ADD_REFUSALS.conflict);
+    const item = yield* getWorkItemSteps(q, existing.itemId);
+    if (item !== null) return { item, start: existing, replayed: true };
+  }
+  let repository: string | null = null;
+  if (input.repository !== undefined) {
+    const name = input.repository.toLowerCase();
+    const limited = scope.grantRepositories ?? null;
+    if (limited !== null && !limited.includes(name))
+      return refusal("not_found", ADD_REFUSALS.repository);
+    const binding = yield* connectedRepositorySteps(q, scope.workspaceId, name);
+    if (binding === null) return refusal("not_found", ADD_REFUSALS.repository);
+    repository = `${binding.owner}/${binding.repo}`;
+  }
+  if (unfinished >= WORK_WRITE_LIMITS.maxUnfinishedPerMember)
+    return refusal("work_cap_reached", ADD_REFUSALS.cap);
+  const saved = yield* saveWorkSteps(q, {
+    actor: { workspaceId: scope.workspaceId, userId: scope.userId },
+    title: input.title,
+    brief: input.brief,
+    acceptanceCriteria: input.acceptanceCriteria ?? null,
+    repository,
+    mode: input.mode,
+    idempotencyKey: key,
+    needsApproval: true,
+    now,
+  });
+  if (!saved.ok)
+    return saved.refusal.reason === "repository"
+      ? refusal("not_found", ADD_REFUSALS.repository)
+      : refusal("refused", saved.refusal.message);
+  if (!saved.created) return { item: saved.item, start: saved.start, replayed: true };
+  yield* insertMcpWorkOriginSteps(q, {
+    itemId: saved.item.id,
+    workspaceId: scope.workspaceId,
+    grantId: scope.grantId,
+    requestDigest: digest,
+    createdAt: now,
+  });
+  return { item: saved.item, start: saved.start, replayed: false };
+}
 
 /** A client's key, kept apart from every other connection's keys. */
 function connectionKey(scope: RuntimeReadScope, key: string): string {
@@ -234,32 +361,19 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
   const readRepository = options.readRepository ?? unconfirmedRepositoryAccess;
   return {
     async addWork(scope, input: AddWorkRequest): Promise<AddWorkResult | WriteRefusal> {
-      if (input.repository !== undefined && !visible(scope, input.repository))
-        return {
-          refused: true,
-          message: `${input.repository} is not a repository this connection can use.`,
-        };
+      const invalid = invalidAdd(input);
+      if (invalid !== null) return invalid;
       const origin = options.origin();
-      const saved = await retried(store, (q) =>
-        saveWorkSteps(q, {
-          actor: { workspaceId: scope.workspaceId, userId: scope.userId },
-          title: input.title,
-          brief: input.brief,
-          acceptanceCriteria: input.acceptanceCriteria ?? null,
-          repository: input.repository ?? null,
-          mode: input.mode,
-          idempotencyKey: connectionKey(scope, input.idempotencyKey),
-          needsApproval: true,
-          now: now(),
-        }),
-      );
-      if (!saved.ok) return { refused: true, message: saved.refusal.message };
+      const digest = addWorkDigest(input);
+      const added = await retried(store, (q) => addSteps(q, scope, input, digest, now()));
+      if ("refused" in added) return added;
       return {
-        id: saved.item.key,
-        url: itemUrl(origin, saved.item),
-        state: saved.item.state,
-        created: saved.created,
-        repository: saved.start.repository,
+        id: added.item.key,
+        url: itemUrl(origin, added.item),
+        state: added.item.state,
+        created: !added.replayed,
+        replayed: added.replayed,
+        repository: added.start.repository,
         notStored: [
           ...(input.project === undefined ? [] : ["project"]),
           ...(input.labels === undefined ? [] : ["labels"]),

@@ -250,6 +250,7 @@ export * from "./mcp-start-requests";
 export * from "./mcp-file-writes";
 export * from "./waits";
 export * from "./needs-input";
+export * from "./work-mcp-origin";
 export * from "./item-key";
 export * from "./issue-provider-events";
 export * from "./issue-sources";
