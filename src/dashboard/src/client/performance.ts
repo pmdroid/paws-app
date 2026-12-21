@@ -295,7 +295,7 @@ function repositoryRow(repositories: Repository[]): string {
       label: "By repository",
       hint: "Total, Closeout and Waiting are medians per issue. Waiting is time spent on a person. Pick a repository to see only its times.",
     },
-    settingsTable({
+    wideTable({
       label: "By repository",
       columns: [
         { label: "Repository" },
@@ -518,13 +518,17 @@ function mergeTime(merged: StageItem[], ms: number): string {
   );
 }
 
+/** A table that moves under its row label when the page is too narrow to show every column beside it. */
+const wideTable = (table: Parameters<typeof settingsTable>[0]) =>
+  `<div class="settings-perf-wide">${settingsTable(table)}</div>`;
+
 function slowestChecks(checks: Check[]): string {
   return settingsRow(
     {
       label: "Slowest Closeout checks",
       hint: "Waited is time spent waiting for a runner slot or an agent's usage limit.",
     },
-    settingsTable({
+    wideTable({
       label: "Slowest Closeout checks",
       columns: [
         { label: "Check" },
@@ -569,7 +573,7 @@ function queueTable(data: Data, stepMs: number): string {
     });
   });
   if (rows.length === 0) return "";
-  return settingsTable({
+  return wideTable({
     label: "Queues",
     columns: [
       { label: "Queue" },

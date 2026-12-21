@@ -203,7 +203,7 @@ export default [
   { name: "workspace-performance", path, ready, api: full },
   {
     ...{ name: "workspace-performance-checks", path, ready, api: full },
-    act: show('[aria-label="Slowest issues"]'),
+    act: show("[data-perf-reading]"),
   },
   {
     ...{ name: "workspace-performance-event-loop", path, ready, api: full },

@@ -237,6 +237,9 @@
 .settings-perf .settings-table .ds-status {
   vertical-align: middle;
 }
+.settings-perf-wide {
+  width: 100%;
+}
 .settings-perf-issues {
   width: 100%;
   max-width: 520px;
@@ -273,6 +276,12 @@
   }
   .settings-page > #banner:not(:empty) {
     padding-inline: var(--s-4);
+  }
+}
+@container settings (width < 1000px) {
+  .settings-perf .ds-setting:has(.settings-perf-wide) {
+    grid-template-columns: 1fr;
+    gap: var(--s-2);
   }
 }
 @container settings (width < 704px) {
