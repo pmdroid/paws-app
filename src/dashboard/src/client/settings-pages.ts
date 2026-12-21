@@ -203,7 +203,7 @@ export const WORKSPACE_PAGES = [
     name: "Audit history",
     description: "Changes to workspace access and settings.",
 
-    sections: [],
+    sections: ["Change", "Person", "Time", "Details"],
   },
   {
     id: "experimental",

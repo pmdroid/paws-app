@@ -188,12 +188,19 @@
   display: grid;
   gap: var(--s-3);
   max-width: 900px;
+  margin-top: var(--s-2);
 }
 .settings-records > * {
   min-width: 0;
 }
-.settings-records-note {
-  margin-top: var(--s-2);
+.settings-records .settings-records-note {
+  margin-top: var(--s-3);
+}
+[data-members-table] .settings-table :is(td:first-child, td .ds-hint) {
+  white-space: normal;
+}
+.settings-records .ds-status {
+  vertical-align: middle;
 }
 .settings-records-bar {
   display: flex;

@@ -50,7 +50,7 @@ export function createAuditSettings() {
       ?.addEventListener("click", () => void load(false));
     renderMarkup(
       root,
-      `<div class="settings-records"><p class="ds-hint empty:hidden" role="status">${esc(message)}</p>${entries ? `<div data-audit-table>${auditTableMarkup(entries)}</div>` : ""}${nextBefore === null ? "" : `<div><button class="btn" type="button" id="audit-older" data-audit="older"${loading ? " disabled" : ""}>Load older changes</button></div>`}</div>`,
+      `<div class="settings-records">${entries ? `<div data-audit-table>${auditTableMarkup(entries)}</div>` : ""}${nextBefore === null ? "" : `<div><button class="btn" type="button" id="audit-older" data-audit="older"${loading ? " disabled" : ""}>Load older changes</button></div>`}<p class="ds-hint" role="status">${esc(message)}</p></div>`,
     );
     root.querySelector('[data-audit="older"]')?.addEventListener("click", () => void load(true));
   }

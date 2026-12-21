@@ -125,7 +125,7 @@ function filtersMarkup(members: readonly WorkspaceMemberRow[], shown: MemberFilt
 }
 
 export function revokeDialogMarkup(member: WorkspaceMemberRow): string {
-  return `<dialog aria-labelledby="member-revoke-heading" data-member-dialog><form method="dialog" class="dialog-body"><h2 id="member-revoke-heading">Revoke access for ${esc(member.name)}?</h2><p>This cuts off ${esc(member.name)} now:</p><ul class="list-disc space-y-1 pl-6"><li>Signed out of Paws now.</li><li>${count(member.runners, "runner")} revoked.</li><li>${count(member.openItems, "open item")} stopped.</li><li>Can't sign in or delegate to Paws again until an admin restores access.</li></ul><div class="dialog-actions"><button class="btn" type="submit" value="cancel">Cancel</button><button class="btn primary" type="submit" value="revoke" data-member-confirm>Revoke access</button></div></form></dialog>`;
+  return `<dialog aria-labelledby="member-revoke-heading" data-member-dialog><form method="dialog" class="dialog-body"><h2 id="member-revoke-heading">Revoke access for ${esc(member.name)}?</h2><p>This cuts off ${esc(member.name)} now:</p><div data-design-primitive><ul class="list-disc space-y-1 pl-6"><li>Signed out of Paws now.</li><li>${count(member.runners, "runner")} revoked.</li><li>${count(member.openItems, "open item")} stopped.</li><li>Can't sign in or delegate to Paws again until an admin restores access.</li></ul></div><div class="dialog-actions"><button class="btn" type="submit" value="cancel">Cancel</button><button class="btn primary" type="submit" value="revoke" data-member-confirm>Revoke access</button></div></form></dialog>`;
 }
 
 export function createMembersSettings() {
