@@ -3245,7 +3245,7 @@ div:has(> #content .costs-page) {
   flex: none;
 }
 .costs-page .costs-settings {
-  padding: var(--s-4) var(--s-6) var(--s-5);
+  padding: var(--s-4) var(--s-5) var(--s-5);
 }
 .costs-message {
   display: flex;
@@ -3420,7 +3420,10 @@ div:has(> #content .costs-page) {
   color: var(--g7);
 }
 .costs-table thead th:nth-child(2) {
-  width: 264px;
+  width: 256px;
+}
+.costs-table thead th:nth-child(4) {
+  width: 80px;
 }
 .costs-table thead th:nth-child(5) {
   width: 112px;
@@ -3429,10 +3432,10 @@ div:has(> #content .costs-page) {
   width: 64px;
 }
 .costs-table thead th:nth-child(7) {
-  width: 104px;
+  width: 96px;
 }
 .costs-table thead th:last-child {
-  width: 224px;
+  width: 192px;
 }
 .costs-table :is(th, td):first-child {
   width: auto;
@@ -3455,6 +3458,8 @@ div:has(> #content .costs-page) {
   margin-left: var(--s-1);
 }
 .costs-issue {
+  display: inline-block;
+  min-width: 52px;
   margin-right: var(--s-3);
   color: var(--g7);
   font: 400 var(--t-meta)/1 var(--font-mono);
@@ -3469,6 +3474,9 @@ div:has(> #content .costs-page) {
   flex-flow: row-reverse wrap;
   align-items: baseline;
   gap: 0 var(--s-2);
+}
+.costs-table .costs-amount > :first-child {
+  min-width: 56px;
 }
 .costs-table .costs-note-end {
   position: absolute;
@@ -3505,28 +3513,38 @@ div:has(> #content .costs-page) {
 }
 @media (max-width: 1100px) {
   .costs-table thead th:nth-child(2) {
-    width: 160px;
+    width: 256px;
   }
-  .costs-table thead th:is(:nth-child(3), :nth-child(4)) {
+  .costs-table thead th:nth-child(3) {
     width: 84px;
+  }
+  .costs-table thead th:nth-child(4) {
+    width: 76px;
   }
   .costs-table thead th:nth-child(5) {
     width: 100px;
   }
   .costs-table thead th:nth-child(6) {
-    width: 56px;
-  }
-  .costs-table thead th:nth-child(7) {
-    width: 92px;
+    width: 52px;
   }
   .costs-table thead th:last-child {
-    width: 104px;
+    width: 96px;
   }
   .costs-bar {
     display: none;
   }
   .costs-total {
     justify-content: flex-end;
+  }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .costs-table :is(th, td):nth-child(7) {
+    display: none;
+  }
+}
+@media (max-width: 767px) {
+  .costs-table {
+    min-width: 880px;
   }
 }
 @media (max-width: 900px) {

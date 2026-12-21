@@ -189,7 +189,12 @@ function CostTable({
               <th scope="row">
                 <div className="costs-name" title={label ?? undefined}>
                   {costRowName(group, key, label)}
-                  {scope === "project" && <span className="costs-note">Project total</span>}
+                  {scope === "project" && (
+                    <>
+                      {" "}
+                      <span className="costs-note">Project total</span>
+                    </>
+                  )}
                 </div>
               </th>
               <TableCell>

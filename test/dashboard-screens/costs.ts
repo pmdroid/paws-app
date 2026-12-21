@@ -1,6 +1,21 @@
 import type { Page } from "@playwright/test";
-import type { CostRow, CostTotals } from "../../src/dashboard/src/client/costs";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+
+interface CostTotals {
+  agent: {
+    costs: { currency: string; micros: number; estimatedMicros: number; includedMicros: number }[];
+    totalTokens: number;
+    turns: number;
+    unreported: number;
+  };
+  runner: { micros: number };
+  vm: { micros: number };
+}
+interface CostRow extends CostTotals {
+  key: string | null;
+  label?: string;
+  scope?: "project";
+}
 
 const USD = 1_000_000;
 const DAYS = 30;
