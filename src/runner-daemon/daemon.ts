@@ -5,7 +5,7 @@ import { chmodSync, writeSync } from "node:fs";
 import { z } from "zod";
 import { openDatabase, sqliteDb, type Q } from "../runner-journal";
 import type { Changes } from "bun:sqlite";
-import { and, desc, eq, gt, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { readPackageStatus, writePackageRequests } from "./packages";
 import { createCommandStore } from "./commands-ddl";
@@ -21,7 +21,6 @@ import {
   commandReceipt,
   pendingCommand,
   pendingRetroCommand,
-  retroAttempt,
 } from "./commands-schema";
 import { describeRunnerCertificate } from "../runner-identity";
 import {
@@ -61,13 +60,8 @@ import {
   RunnerStorageCleanupResultSchema,
   RunnerStorageReportSchema,
   RunnerRepositoryCommandResultSchema,
-  RunnerRetroCommandSchema,
-  RunnerRetroInputRequestSchema,
-  RunnerRetroTranscriptRequestSchema,
-  RunnerRetroResultSchema,
   SignedRunnerCommandSchema,
   verifyRunnerCommand,
-  verifyRunnerRetroCommand,
   type RunnerCommand,
   type RunnerArtifactChunk,
   type RunnerCommandRejection,
@@ -82,11 +76,6 @@ import {
   type RunnerFilesystem,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
-  type RunnerRetroCommand,
-  type RunnerRetroCommandRejection,
-  type RunnerRetroInputRequest,
-  type RunnerRetroTranscriptRequest,
-  type RunnerRetroResult,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
   type RunnerInstalledSkill,
@@ -281,8 +270,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .get();
   const claimCommand = (id: string, expiresAt: number) =>
     changes(q.insert(commandReceipt).values({ id, expiresAt }).onConflictDoNothing()) === 1;
-  const markRetroDelivered = (id: string) =>
-    q.update(pendingRetroCommand).set({ delivered: 1 }).where(eq(pendingRetroCommand.id, id)).run();
 
   let prunedAt = Number.NEGATIVE_INFINITY;
   async function pruneRetired(): Promise<number> {
@@ -302,14 +289,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           .where(and(eq(pendingCommand.acknowledged, 2), inArray(pendingCommand.id, expired)))
           .returning({ id: pendingCommand.id }),
       );
-      const retros = yield* tx.all(
-        q
-          .delete(pendingRetroCommand)
-          .where(
-            and(eq(pendingRetroCommand.delivered, 1), inArray(pendingRetroCommand.id, expired)),
-          )
-          .returning({ id: pendingRetroCommand.id }),
-      );
+      // An upgraded runner can still hold retro commands. Their foreign key blocks the receipts.
+      yield* tx.exec(q.delete(pendingRetroCommand).where(inArray(pendingRetroCommand.id, expired)));
       const receipts = yield* tx.all(
         q
           .delete(commandReceipt)
@@ -320,15 +301,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                 commandReceipt.id,
                 q.select({ id: pendingCommand.id }).from(pendingCommand),
               ),
-              notInArray(
-                commandReceipt.id,
-                q.select({ id: pendingRetroCommand.id }).from(pendingRetroCommand),
-              ),
             ),
           )
           .returning({ id: commandReceipt.id }),
       );
-      return commands.length + retros.length + receipts.length;
+      return commands.length + receipts.length;
     });
   }
   function ensureOpen() {
@@ -489,11 +466,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const openHeld = (bindingId: string, sealed: string) =>
     credentialFiles(openForRunner(localKey(options.root), sealed, heldContext(bindingId)));
   const credentialFailures = new Map<string, number>();
-  function* receiveCredential(
-    tx: Q,
-    command: RunnerCommand | RunnerRetroCommand,
-    credential: RunnerAgentCredential,
-  ) {
+  function* receiveCredential(tx: Q, command: RunnerCommand, credential: RunnerAgentCredential) {
     const named = runnerCommandAccount(command);
     const files = options.agentCredentials;
     if (!named || !files || !credential.sealed) return;
@@ -738,13 +711,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!files) return;
     const running = new Set(live.map(({ runId, generation }) => `${runId}:${generation}`));
     const waiting = (id: string) => {
-      const retro = q
-        .select({ delivered: pendingRetroCommand.delivered, expiresAt: commandReceipt.expiresAt })
-        .from(pendingRetroCommand)
-        .innerJoin(commandReceipt, eq(commandReceipt.id, pendingRetroCommand.id))
-        .where(eq(pendingRetroCommand.id, id))
-        .get();
-      if (retro) return retro.delivered === 0 && retro.expiresAt > now();
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
@@ -923,99 +889,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     }
     return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
   }
-  function pendingRetroCommands(): RunnerRetroCommand[] {
-    paired();
-    return q
-      .select({ payload: pendingRetroCommand.payload })
-      .from(pendingRetroCommand)
-      .innerJoin(commandReceipt, eq(commandReceipt.id, pendingRetroCommand.id))
-      .where(gt(commandReceipt.expiresAt, now()))
-      .orderBy(sql`${pendingRetroCommand}.rowid`)
-      .all()
-      .map((row) => RunnerRetroCommandSchema.parse(JSON.parse(row.payload)));
-  }
-  function retroCommand(id: string): RunnerRetroCommand {
-    paired();
-    identifier.parse(id);
-    const row = q
-      .select({ payload: pendingRetroCommand.payload })
-      .from(pendingRetroCommand)
-      .where(eq(pendingRetroCommand.id, id))
-      .get();
-    if (!row) throw new Error("Runner retro command is unknown.");
-    return RunnerRetroCommandSchema.parse(JSON.parse(row.payload));
-  }
-  async function retroTerminal(id: string, action: "result" | "released", body: unknown) {
-    try {
-      const response = await authenticated(retroPath(id, action), "POST", body);
-      markRetroDelivered(id);
-      return response;
-    } catch (error) {
-      if (error instanceof RunnerRequestError && error.status >= 400 && error.status < 500)
-        markRetroDelivered(id);
-      throw error;
-    }
-  }
-  async function pollRetroCommands() {
-    const identity = paired();
-    trustedSigningKeys(identity, pins);
-    await pruneRetired();
-    const response = z
-      .strictObject({ commands: z.array(z.unknown()).max(16) })
-      .parse(await authenticated("/v1/retro-commands", "GET"));
-    ensureOpen();
-    unchangedIdentity(identity);
-    const trustedKeys = trustedSigningKeys(paired(), pins);
-    const accountBindings = new Set(heldBindings().map((binding) => binding.bindingId));
-    const rejected: RunnerRetroCommandRejection[] = [];
-    for (const envelope of response.commands) {
-      const credential = SignedRunnerCommandSchema.safeParse(envelope).data?.credential;
-      const result = await store
-        .transaction(function* (tx) {
-          const verified = verifyRunnerRetroCommand(envelope, {
-            trustedKeys,
-            runnerId: identity.runnerId,
-            workspaceId: identity.workspaceId,
-            now: now(),
-            accountBindings,
-            latestAttempt: (retroId) =>
-              q
-                .select({ attempt: retroAttempt.attempt })
-                .from(retroAttempt)
-                .where(eq(retroAttempt.retroId, retroId))
-                .get()?.attempt,
-            claimCommand,
-          });
-          if (verified.ok && credential) yield* receiveCredential(tx, verified.command, credential);
-          if (verified.ok) {
-            yield* tx.exec(
-              q
-                .insert(pendingRetroCommand)
-                .values({ id: verified.command.id, payload: JSON.stringify(verified.command) }),
-            );
-            yield* tx.exec(
-              q
-                .insert(retroAttempt)
-                .values({ retroId: verified.command.retroId, attempt: verified.command.attempt })
-                .onConflictDoUpdate({
-                  target: retroAttempt.retroId,
-                  set: { attempt: sql`MAX(${retroAttempt.attempt}, excluded.attempt)` },
-                }),
-            );
-          }
-          return verified;
-        })
-        .catch((error: unknown): ReturnType<typeof verifyRunnerRetroCommand> => {
-          if (!(error instanceof CredentialUnavailable)) throw error;
-          return { ok: false, reason: "account_unavailable" };
-        });
-      if (!result.ok && result.reason !== "replayed" && result.reason !== "stale_attempt")
-        rejected.push(result.reason);
-    }
-    return { commands: pendingRetroCommands(), rejected };
-  }
-  const retroPath = (id: string, action: string) =>
-    `/v1/retro-commands/${encodeURIComponent(id)}/${action}`;
   function forgetCredentials() {
     installedAccess.clear();
     for (const row of q.select().from(agentCredential).all()) {
@@ -1030,7 +903,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     await store.transaction(function* (tx) {
       yield* tx.exec(q.delete(pendingCommand));
       yield* tx.exec(q.delete(pendingRetroCommand));
-      yield* tx.exec(q.delete(retroAttempt));
       yield* tx.exec(q.delete(commandReceipt));
     });
   }
@@ -1720,45 +1592,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     pollCommands: () =>
       pollCommands("/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1"),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
-    pollRetroCommands,
-    pendingRetroCommands,
-    async acknowledgeRetroCommand(id: string) {
-      const command = retroCommand(id);
-      const started = now();
-      const receipt = z
-        .strictObject({ expiresAt: z.number().int().nonnegative() })
-        .parse(await authenticated(retroPath(command.id, "ack"), "POST", {}));
-      if (receipt.expiresAt !== command.expiresAt)
-        throw new Error("Runner retro acknowledgement differs from the admitted command.");
-      q.update(commandReceipt)
-        .set({ expiresAt: started + command.executionLimit.activeMinutes * 60_000 })
-        .where(eq(commandReceipt.id, id))
-        .run();
-      return receipt;
-    },
-    async retroInput(
-      request: RunnerRetroInputRequest | RunnerRetroTranscriptRequest,
-    ): Promise<unknown> {
-      const body =
-        request.kind === "transcript"
-          ? RunnerRetroTranscriptRequestSchema.parse(request)
-          : RunnerRetroInputRequestSchema.parse(request);
-      retroCommand(body.commandId);
-      return authenticated(retroPath(body.commandId, "input"), "POST", body);
-    },
-    async postRetroResult(result: RunnerRetroResult) {
-      const body = RunnerRetroResultSchema.parse(result);
-      retroCommand(body.commandId);
-      return z
-        .strictObject({ duplicate: z.boolean() })
-        .parse(await retroTerminal(body.commandId, "result", body));
-    },
-    async releaseRetroCommand(id: string) {
-      const command = retroCommand(id);
-      return z
-        .strictObject({ ok: z.literal(true) })
-        .parse(await retroTerminal(command.id, "released", { reason: "teardown" }));
-    },
     async helperLease(id: string) {
       helperCommand(id, true);
       const result = z

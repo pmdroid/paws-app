@@ -150,7 +150,6 @@ const SLEEPING_TESTS = new Set([
   "runner-repository-commands.test.ts",
   "runner-repository-rebase.test.ts",
   "runner-response-task-restart.test.ts",
-  "runner-retro-worker.test.ts",
   "runner-runtime-added-repositories.test.ts",
   "runner-runtime-artifact-drop.test.ts",
   "runner-runtime-failure.test.ts",

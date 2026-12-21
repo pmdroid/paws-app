@@ -936,9 +936,7 @@ test("an issue VM runner gets account work only while it keeps sign-ins in memor
 test("an account command on an issue VM runner that keeps sign-ins on disk is refused", async () => {
   const { db, bindings } = await fixture();
   const unsupported = () =>
-    db.run((q) =>
-      runnerAccountUnsupportedSteps(q, "R1", bindings.a1, "claude", { reported: true }),
-    );
+    db.run((q) => runnerAccountUnsupportedSteps(q, "R1", bindings.a1, "claude"));
   const report = (protocol: number) =>
     recordRunnerAccountCapability(
       db,
