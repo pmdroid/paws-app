@@ -43,8 +43,8 @@ afterEach(async () => {
 });
 
 async function mounted() {
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.appendChild(root as never);
+  window.document.body.innerHTML = `${renderSettingsPage("item-limits")}<div id="page-chrome"></div>`;
+  const root = window.document.querySelector("#item-limit-settings") as unknown as HTMLElement;
   createItemLimitSettings().mount(root, "http://127.0.0.1:8787");
   await settle();
   return root;
@@ -52,72 +52,106 @@ async function mounted() {
 
 const input = (root: HTMLElement, name: string) =>
   root.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+const text = (selector: string) => window.document.querySelector(selector)?.textContent ?? null;
 
 function setValue(root: HTMLElement, name: string, value: string) {
   const field = input(root, name);
   field.value = value;
-  field.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+  field.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
 }
 
-async function submit(root: HTMLElement) {
+async function send(root: HTMLElement, type: "submit" | "reset" = "submit") {
   root
-    .querySelector("#item-limit-form")!
-    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+    .querySelector("#item-limits-settings-form")!
+    .dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }) as never);
   await settle();
 }
 
-test("the page shows the saved values, No limit for an empty field and what each limit does", async () => {
-  expect(renderSettingsPage("item-limits")).toContain('id="item-limit-settings"');
+test("the page shows the saved values, units, defaults and what each limit does", async () => {
   const root = await mounted();
   expect(requests.map((request) => request.url)).toEqual([
     "http://127.0.0.1:8787/api/settings/item-limits",
   ]);
   expect(input(root, "turns").value).toBe("20");
   expect(input(root, "spendUsd").value).toBe("");
-  expect(input(root, "spendUsd").getAttribute("placeholder")).toBe("No limit");
-  expect(root.querySelector("#item-limit-turns-current")!.textContent).toBe("Now: 20 turns");
-  expect(root.querySelector("#item-limit-spend-current")!.textContent).toBe("Now: No limit");
-  for (const text of [
+  expect([...root.querySelectorAll(".settings-unit")].map((unit) => unit.textContent)).toEqual([
+    "turns",
+    "USD",
+  ]);
+  expect(text("#item-limit-spend-default")).toBe("Default no limit (empty or 0)");
+  expect(input(root, "turns").getAttribute("aria-describedby")).toBe(
+    "item-limit-turns-hint item-limit-turns-default",
+  );
+  for (const copy of [
     "Agent turns per issue",
-    "Agent spend per issue, USD",
+    "Agent spend per issue",
     "Paws asks before starting another agent turn",
-    "Leave it empty or enter 0 for no limit.",
     "While a limit is on, a value in a repository's .agents/paws.yaml wins for that repository",
   ])
-    expect(root.textContent).toContain(text);
+    expect(root.textContent).toContain(copy);
+  expect(text("#settings-head-actions")).toBe("");
 });
 
 test("saving calls the PUT route with both values and shows the saved state", async () => {
   const root = await mounted();
   setValue(root, "spendUsd", "0");
-  await submit(root);
+  await send(root);
   const put = requests.at(-1)!;
   expect(put.url).toBe("http://127.0.0.1:8787/api/settings/item-limits");
   expect(put.init.method).toBe("PUT");
   expect((put.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("token-1");
   expect(JSON.parse(String(put.init.body))).toEqual({ turns: 20, spendUsd: 0 });
-  expect(root.querySelector('[role="status"]')!.textContent).toBe("Saved");
+  expect(text('#item-limits-feedback [role="status"]')).toBe("Item limits saved.");
 });
 
-test("out-of-range input shows the route's message and keeps the saved values", async () => {
+test("out-of-range input shows the route's message and keeps the typed value", async () => {
   const root = await mounted();
   setValue(root, "turns", "5000");
-  await submit(root);
+  await send(root);
   expect(requests.map((request) => request.init.method ?? "GET")).toEqual(["GET", "PUT"]);
-  expect(root.querySelector('[role="alert"]')!.textContent).toBe(
+  expect(text('#item-limits-feedback [role="alert"]')).toBe(
     "Item limit turns must be at most 1000",
   );
   expect(input(root, "turns").value).toBe("5000");
 });
 
+test("a part of a number is marked under its field and saves nothing, and Discard undoes it", async () => {
+  const root = await mounted();
+  setValue(root, "spendUsd", "2.5");
+  await send(root);
+  expect(requests).toHaveLength(1);
+  expect(text("#item-limit-spend-error")).toBe(
+    "Enter a whole number, or leave it empty for no limit.",
+  );
+  expect(input(root, "spendUsd").getAttribute("aria-invalid")).toBe("true");
+  expect(text("#item-limits-feedback")).toBe("Not saved. Fix the marked field.");
+  await send(root, "reset");
+  expect(input(root, "spendUsd").value).toBe("");
+  expect(input(root, "spendUsd").hasAttribute("aria-invalid")).toBe(false);
+  expect(text("#item-limits-feedback")).toBe("");
+});
+
+test("a failed read offers Retry and shows no save bar", async () => {
+  const working = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("<html></html>", { status: 502 })) as never;
+  const root = await mounted();
+  expect(root.querySelector('[role="alert"]')!.textContent).toBe("Couldn't load item limits.Retry");
+  expect(text("#item-limits-save")).toBeNull();
+  globalThis.fetch = working;
+  root.querySelector<HTMLButtonElement>("[data-item-limits-reload]")!.click();
+  await settle();
+  expect(input(root, "turns").value).toBe("20");
+  expect(text("#item-limits-save")).toBe("Save");
+});
+
 test("a member sees the values but can't edit or save them", async () => {
   setSettingsAdmin(false);
-  expect(renderSettingsPage("item-limits")).toContain('id="item-limit-settings"');
   const root = await mounted();
   expect(input(root, "turns").value).toBe("20");
   expect(input(root, "turns").disabled).toBe(true);
-  expect(root.querySelector('button[type="submit"]')).toBeNull();
+  expect(text("#item-limits-save")).toBeNull();
+  expect(text("#settings-head-actions")).toBe("View only");
   expect(root.textContent).toContain("Only workspace admins can change item limits.");
-  await submit(root);
+  await send(root);
   expect(requests).toHaveLength(1);
 });

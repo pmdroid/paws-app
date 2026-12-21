@@ -103,6 +103,11 @@
   color: var(--g7);
   font-size: var(--t-meta);
 }
+.settings-field-error {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
 
 .settings-usage {
   display: grid;

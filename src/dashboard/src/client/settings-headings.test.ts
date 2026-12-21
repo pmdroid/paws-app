@@ -12,7 +12,6 @@ import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
-import { createQueueSettings } from "./queue-settings";
 import { unmountReactRoots } from "./react-roots";
 import { mountRepositorySettings } from "./repository-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
@@ -25,7 +24,7 @@ import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
 import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
-import { createTimeLimitSettings } from "./time-limit-settings";
+import { createLimitSettings } from "./limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
@@ -64,6 +63,12 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
+  "/api/settings/time-limits": {
+    configured: true,
+    default: { implementationMinutes: 240 },
+    unset: { implementationMinutes: 180 },
+  },
+  "/api/settings/item-limits": { saved: { turns: 20 } },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
@@ -90,7 +95,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "merge-settings": () => createMergeSettings(() => {}),
   "hook-settings": createHookSettings,
   "agent-account-settings": createAgentAccountSettings,
-  "queue-settings": () => createQueueSettings(),
+  "limit-settings": () => createLimitSettings(),
   "experimental-settings": createExperimentalSettings,
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
@@ -103,7 +108,6 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "runner-vm-keys": createRunnerVmKeys,
   "issue-sources": createIssueSources,
   "doctor-checks": createDoctorChecks,
-  "time-limit-settings": createTimeLimitSettings,
   "item-limit-settings": createItemLimitSettings,
   "brief-settings": createBriefSettings,
   "settings-overview": createSettingsOverview,

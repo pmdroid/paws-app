@@ -84,7 +84,7 @@ try {
       await page.goto(`${base}/agents`);
       await expect(page.getByRole("heading", { name: "Global defaults" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Queue", exact: true })).toHaveCount(0);
-      await expect(page.locator("#time-limit-settings, #queue-settings")).toHaveCount(0);
+      await expect(page.locator("#limit-settings")).toHaveCount(0);
       await page.screenshot({
         path: join(directory, `agents-${width}-${scheme}.png`),
         fullPage: true,
@@ -92,18 +92,16 @@ try {
 
       await page.goto(`${base}/limits`);
       await expect(
-        page.getByText("How long work may wait and run, and how much runs at once."),
+        page.getByText("How much work runs at once, and how long it may wait and run."),
       ).toBeVisible();
       await expect(page.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Time limits" })).toBeVisible();
       await expect(page.locator("#queue-start-timeout")).toHaveValue("24");
       await page.locator("#queue-start-timeout").fill("6");
       await page.locator("#queue-owner-cap").fill("2");
-      await page.getByRole("button", { name: "Save queue settings" }).click();
-      await expect(page.locator("#queue-settings").getByText("Saved")).toBeVisible();
       await page.locator("#time-default-implementation").fill("240");
-      await page.getByRole("button", { name: "Save time limits" }).click();
-      await expect(page.locator("#time-limit-settings").getByText("Saved")).toBeVisible();
+      await page.locator("#limits-save").click();
+      await expect(page.locator("#limits-feedback")).toHaveText("Queue and limits saved.");
       const config = readConfigText(configPath);
       expect(config).toContain("start_timeout_hours = 6");
       expect(config).toContain("max_running_per_owner = 2");

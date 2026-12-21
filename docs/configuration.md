@@ -114,12 +114,12 @@ Paws merges after verification, required CI, reviews and branch protection permi
 
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
-- **Fail an item that has not started after, in hours**: 1 to 720, default 24. Delegating the item again retries.
-- **Most items one person or project runs at once**: 1 to 1000; empty (default) means no cap.
+- **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
+- **Running at once per person or project**: 1 to 1000; empty (default) means no limit.
 
 #### Time limits
 
-**Implementation** (the first turn, a follow-up and an answer to a question) takes **Minutes**, 1 to 10080, or **Not counted**. It defaults to `PAWS_MAX_AWAKE_MS`, 3 hours when that is unset. The limit is fixed when an item is delegated and when a person asks for more time. Fix rounds (CI, review comments, Closeout findings and merge conflicts) and Closeout are not time limited.
+**Implementation** (the first turn, a follow-up and an answer to a question) takes minutes, 1 to 10080, or **No time limit**. It defaults to `PAWS_MAX_AWAKE_MS`, 3 hours when that is unset. The limit is fixed when an item is delegated and when a person asks for more time. Fix rounds (CI, review comments, Closeout findings and merge conflicts) and Closeout are not time limited.
 
 Time limits count active work only. Queued items, runner capacity waits, questions, pauses, usage limits, retry backoff, Closeout waiting on CI or a runner, and the merge queue count zero.
 
