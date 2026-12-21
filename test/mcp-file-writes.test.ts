@@ -51,7 +51,7 @@ const MARKDOWN = "# Spec\n\nCount from one.\n";
 let db: Db;
 let closeDb: () => Promise<void>;
 let root: string;
-const storage = () => ({ root, objects: () => null });
+const storage = () => ({ root, objects: () => null, secrets: async () => false });
 const tokens: Record<string, string> = {};
 
 function token(): string {
