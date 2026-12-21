@@ -89,7 +89,7 @@ const refuse = (reason: StartRefusal["reason"], message: string) =>
   ({ ok: false, refusal: { reason, message } }) as const;
 
 /** The actor's membership, checked with the rule Paws uses for a delegation. */
-function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
+export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
   const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
   if (member === null)
     return { reason: "actor", message: "Only members of this Paws workspace can start work." };

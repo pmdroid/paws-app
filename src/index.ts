@@ -1101,6 +1101,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home, envSource);
   const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const repositoryReadCheck = createGitHubInstallationCheck({
+    home: runtime.env.home,
+    env: envSource,
+    resolve: resolveApp,
+  });
   /** The GitHub App's OAuth client, for GitHub sign-in and commit attribution. */
   const githubAppClient = () => {
     try {
@@ -2663,6 +2668,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
+      readRepositoryAccess: (repository, signal) => repositoryReadCheck(repository, "read", signal),
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
       ...(workspace ? { workspaceAccess: workspace.access } : {}),

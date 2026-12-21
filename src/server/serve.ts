@@ -27,7 +27,12 @@ import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
 import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
-import { createLiveAttachmentStore, createLiveRuntimeReader, createLiveWorkWriter } from "../mcp";
+import {
+  createLiveAttachmentStore,
+  createLiveRuntimeReader,
+  createLiveWorkWriter,
+  type ReadRepositoryAccess,
+} from "../mcp";
 import {
   createMcpEndpoint,
   handleMcpConnectionsRequest,
@@ -262,6 +267,8 @@ export type ServerOptions = {
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
+  /** Reads live whether the GitHub App can still read a repository, before an MCP start. */
+  readRepositoryAccess?: ReadRepositoryAccess;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -474,7 +481,11 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
         ...(options.workFiles
           ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }
           : {}),
-        writer: createLiveWorkWriter({ store, origin: () => access.origin }),
+        writer: createLiveWorkWriter({
+          store,
+          origin: () => access.origin,
+          ...(options.readRepositoryAccess ? { readRepository: options.readRepositoryAccess } : {}),
+        }),
         registrationKey: envelopeSubkey(pawsPaths(home).secretsDir, "paws-mcp-client-registration"),
       });
     }
@@ -545,6 +556,9 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.improvements ? { improvements: options.improvements } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
+          ...(options.readRepositoryAccess
+            ? { readRepositoryAccess: options.readRepositoryAccess }
+            : {}),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
@@ -626,6 +640,7 @@ type Secrets = {
   costExportStorage?: ServerOptions["costExportStorage"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
+  readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
@@ -875,6 +890,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           now: Date.now,
+          ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
         });
         if (response !== null) return response;
       }

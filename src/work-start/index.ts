@@ -1,6 +1,7 @@
 export { startWorkFromIssue } from "./from-issue";
 export type { IssueStart, IssueStartResult } from "./from-issue";
 export {
+  actorRefusalSteps,
   approveWork,
   approveWorkSteps,
   dismissWork,

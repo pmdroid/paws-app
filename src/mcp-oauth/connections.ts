@@ -11,7 +11,13 @@ import {
   type McpGrantRow,
 } from "../db";
 import { memberRepositoriesSteps } from "../improvements";
-import { decideMcpFileWrite, decideMcpStart, WORK_WRITE_SCOPE } from "../mcp";
+import {
+  decideMcpFileWrite,
+  decideMcpStart,
+  unconfirmedRepositoryAccess,
+  WORK_WRITE_SCOPE,
+  type ReadRepositoryAccess,
+} from "../mcp";
 import type { WorkFileStorage } from "../work-files";
 import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
 import type { WorkspacePrincipal } from "../workspace";
@@ -100,14 +106,18 @@ const error = (message: string, status: number) => jsonResponse({ error: message
  * The signed-in member's own MCP connections. The caller has already checked the
  * cookie session, and Origin and CSRF for unsafe methods. Admins see only their own.
  */
+export type McpConnectionsOptions = {
+  store: Db;
+  principal: WorkspacePrincipal;
+  now: () => number;
+  /** Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
+  readRepository?: ReadRepositoryAccess;
+  workFiles?: WorkFileStorage;
+};
+
 export async function handleMcpConnectionsRequest(
   request: Request,
-  options: {
-    store: Db;
-    principal: WorkspacePrincipal;
-    now: () => number;
-    workFiles?: WorkFileStorage;
-  },
+  options: McpConnectionsOptions,
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== MCP_CONNECTIONS_API_PATH && !pathname.startsWith(`${MCP_CONNECTIONS_API_PATH}/`))
@@ -264,10 +274,7 @@ async function updateStartRepositories(
 }
 
 /** Approve or refuse a start an MCP client asked for: the member who asked, or an admin. */
-async function decideStart(
-  request: Request,
-  options: { store: Db; principal: WorkspacePrincipal; now: () => number },
-): Promise<Response> {
+async function decideStart(request: Request, options: McpConnectionsOptions): Promise<Response> {
   if (request.method !== "POST") return methodNotAllowed("POST");
   const invalid = "Choose a start request and approve or refuse it.";
   const body = await readBody(request, REVOKE_BODY_LIMIT, invalid);
@@ -281,18 +288,10 @@ async function decideStart(
     deciderId: userId,
     itemId: parsed.data.itemId,
     decision: parsed.data.decision,
+    readRepository: options.readRepository ?? unconfirmedRepositoryAccess,
     now,
   });
   if (!result.ok) return error(result.message, result.status);
-  await options.store.run((q) =>
-    auditWorkspaceAccessSteps(q, {
-      workspaceId,
-      userId,
-      action: parsed.data.decision === "approve" ? "mcp.start.approved" : "mcp.start.refused",
-      subject: parsed.data.itemId,
-      now,
-    }),
-  );
   return jsonResponse({
     id: result.item.key,
     state: result.item.state,
