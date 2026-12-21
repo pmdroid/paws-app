@@ -16,6 +16,14 @@ import {
 import { manageWorkspaceWebhooks } from "./admin";
 import { workspaceWebhookDeliverer } from "./delivery";
 
+const ORIGIN = "https://paws.example.com";
+/** The item fields every event carries, as sent: the page link is a full address. */
+const itemFields = (entry: { id: string; key: string }) => ({
+  item_id: entry.id,
+  item_key: entry.key,
+  item_url: `${ORIGIN}/dashboard/issues/${entry.id}`,
+});
+
 test("admin challenge enables only scoped, minimal delivery and rotation fences existing jobs", async () => {
   const { db, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "paws-webhooks-"));
@@ -179,7 +187,7 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
     await queue();
     const rows = await listOutbox(db);
     expect(rows).toHaveLength(2);
-    const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, transport });
+    const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, origin: ORIGIN, transport });
     const context = { signal: new AbortController().signal, isCurrent: async () => true };
     for (const row of rows) await deliver(row, context);
     expect(received.map((entry) => entry.body).join()).not.toContain("Private");
@@ -341,7 +349,7 @@ async function fixture() {
     expect((await call("POST", `/${result.subscription.id}/enable`)).status).toBe(200);
     return result.subscription;
   };
-  const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, transport });
+  const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, origin: ORIGIN, transport });
   /** Delivers every queued webhook row once and returns the parsed events by subscription. */
   const flush = async () => {
     received.length = 0;
@@ -376,6 +384,8 @@ async function fixture() {
     call,
     subscribe,
     flush,
+    deliver: (row: Parameters<typeof deliver>[0]) => deliver(row, context),
+    received,
     close: async () => {
       await close();
       rmSync(secretsDir, { recursive: true, force: true });
@@ -429,7 +439,8 @@ test("a subscription with no project covers the whole workspace and a project on
           (entry) => entry.subscription === id && entry.event.data.issue_key === mapped.key,
         )!.event,
     );
-    // An issue with a project keeps today's exact payload, whichever subscription receives it.
+    // An issue with a project keeps today's payload and names the item, whichever subscription
+    // receives it.
     expect(toScoped).toEqual({
       version: 1,
       id: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -438,10 +449,12 @@ test("a subscription with no project covers the whole workspace and a project on
       workspace_id: f.workspaceId,
       project_id: PROJECT,
       data: {
+        ...itemFields(mapped),
         issue_id: mapped.issue,
         issue_key: mapped.key,
         question_id: mapped.question,
         url: `https://linear.app/issue/${mapped.key}`,
+        answer_url: `${ORIGIN}/dashboard/questions/${mapped.question}`,
       },
     });
     expect(toWide).toEqual(toScoped);
@@ -543,6 +556,7 @@ test("the added events fire once at their point with only their listed data and 
     expect(sent.every((entry) => entry.subscription === all.id)).toBe(true);
     expect(data("item.failed").map((entry) => entry.event.data)).toEqual([
       {
+        ...itemFields(failing),
         issue_id: failing.issue,
         issue_key: failing.key,
         reason: "run_failed",
@@ -550,10 +564,16 @@ test("the added events fire once at their point with only their listed data and 
       },
     ]);
     expect(data("item.cancelled").map((entry) => entry.event.data)).toEqual([
-      { issue_id: cancelling.issue, issue_key: cancelling.key, url: linear(cancelling.key) },
+      {
+        ...itemFields(cancelling),
+        issue_id: cancelling.issue,
+        issue_key: cancelling.key,
+        url: linear(cancelling.key),
+      },
     ]);
     expect(data("pull_request.merged").map((entry) => entry.event.data)).toEqual([
       {
+        ...itemFields(merging),
         issue_id: merging.issue,
         issue_key: merging.key,
         pull_number: 7,
@@ -563,6 +583,7 @@ test("the added events fire once at their point with only their listed data and 
     ]);
     expect(data("pull_request.opened").map((entry) => entry.event.data)).toEqual([
       {
+        ...itemFields(publishing),
         issue_id: publishing.issue,
         issue_key: publishing.key,
         pull_number: 9,
@@ -571,6 +592,7 @@ test("the added events fire once at their point with only their listed data and 
     ]);
     expect(data("question.answered").map((entry) => entry.event.data)).toEqual([
       {
+        ...itemFields(answering),
         issue_id: answering.issue,
         issue_key: answering.key,
         question_id: answering.question,
@@ -609,6 +631,101 @@ test("the added events fire once at their point with only their listed data and 
     const stale = await f.flush();
     expect(stale.events).toEqual([]);
     expect(stale.dropped).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+/** Points the fixture item's question at another wait. */
+const waitAs = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  questionId: string,
+  kind: string,
+  reason: string,
+) =>
+  f.db.run((q) =>
+    q.exec(q.orm.update(q.t.question).set({ kind, reason }).where(eq(q.t.question.id, questionId))),
+  );
+
+test("a blocked Closeout and spent review rounds announce one waiting event that names the item", async () => {
+  const f = await fixture();
+  try {
+    const all = await f.subscribe({
+      projectId: null,
+      events: ["question.opened", "question.answered"],
+    });
+    const help = await f.item({});
+    const rounds = await f.item({});
+    const bypass = await f.item({});
+    const runner = await f.item({});
+    await waitAs(f, help.question, "closeout-help", "closeout-help");
+    await waitAs(f, rounds.question, "link", "link:rounds");
+    await waitAs(f, bypass.question, "link", "link:bypass");
+    await waitAs(f, runner.question, "runner-wait", "runner-wait");
+    // The same wait queued twice, as a retried step does, is one event.
+    for (let attempt = 0; attempt < 2; attempt++)
+      await f.db.transaction(function* (q) {
+        for (const entry of [help, rounds, bypass, runner])
+          yield* enqueueWorkspaceWebhookSteps(q, {
+            type: "question.opened",
+            itemId: entry.id,
+            questionId: entry.question,
+            now: 3,
+          });
+      });
+    const rows = (await listOutbox(f.db)).filter((row) => row.target === "webhook");
+    expect(rows).toHaveLength(2);
+    // A delivery retried after a lost response sends the same event id, so it shows once.
+    await f.deliver(rows[0]!);
+    await f.deliver(rows[0]!);
+    const ids = f.received.map((entry) => (JSON.parse(entry.body) as { id: string }).id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+    const { events, dropped } = await f.flush();
+    expect(dropped).toEqual([]);
+    expect(events.every((entry) => entry.subscription === all.id)).toBe(true);
+    const sent = Object.fromEntries(
+      events.map((entry) => [entry.event.data.item_id as string, entry.event]),
+    );
+    expect(Object.keys(sent).sort()).toEqual([help.id, rounds.id].sort());
+    // The payload names the work item and links to the place to answer it.
+    expect({ type: sent[help.id]!.type, data: sent[help.id]!.data }).toMatchSnapshot();
+    expect(sent[rounds.id]!.data).toMatchObject({
+      ...itemFields(rounds),
+      question_id: rounds.question,
+      answer_url: `${ORIGIN}/dashboard/questions/${rounds.question}`,
+    });
+
+    // Answered before delivery: the queued opening is dropped, and the answer is its clear.
+    const later = await f.item({});
+    await waitAs(f, later.question, "closeout-help", "closeout-help");
+    await f.db.transaction((q) =>
+      enqueueWorkspaceWebhookSteps(q, {
+        type: "question.opened",
+        itemId: later.id,
+        questionId: later.question,
+        now: 4,
+      }),
+    );
+    await f.db.transaction(function* (q) {
+      yield* q.exec(
+        q.orm
+          .update(q.t.question)
+          .set({ status: "answered", answeredAt: 5 })
+          .where(eq(q.t.question.id, later.question)),
+      );
+      yield* enqueueWorkspaceWebhookSteps(q, {
+        type: "question.answered",
+        itemId: later.id,
+        questionId: later.question,
+        now: 5,
+      });
+    });
+    const after = await f.flush();
+    expect(after.events.map((entry) => entry.event.type)).toEqual(["question.answered"]);
+    expect(after.events[0]!.event.data).toMatchObject(itemFields(later));
+    expect(after.events[0]!.event.data.answer_url).toBeUndefined();
+    expect(after.dropped).toHaveLength(1);
   } finally {
     await f.close();
   }

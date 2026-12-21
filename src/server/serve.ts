@@ -286,6 +286,8 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
   sessionMessages?: (
+  /** `GET /api/needs-input`: the waits on work the signed-in person started. */
+  needsInput?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
@@ -550,6 +552,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
+          ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -629,6 +632,7 @@ type Secrets = {
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionTimeline?: ServerOptions["sessionTimeline"];
   sessionMessages?: ServerOptions["sessionMessages"];
+  needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
@@ -975,6 +979,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {
     const response = await secrets.sessionMessages(request, principal, sessionIds);
+  if (path === "/api/needs-input" && secrets.needsInput !== undefined) {
+    const response = await secrets.needsInput(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {

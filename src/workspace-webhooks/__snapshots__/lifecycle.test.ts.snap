@@ -1,0 +1,17 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a blocked Closeout and spent review rounds announce one waiting event that names the item 1`] = `
+{
+  "data": {
+    "answer_url": "https://paws.example.com/dashboard/questions/q1",
+    "issue_id": "22222222-2222-4222-8222-000000000001",
+    "issue_key": "EX-1",
+    "item_id": "i1",
+    "item_key": "EX-1",
+    "item_url": "https://paws.example.com/dashboard/issues/i1",
+    "question_id": "q1",
+    "url": "https://linear.app/issue/EX-1",
+  },
+  "type": "question.opened",
+}
+`;

@@ -248,6 +248,8 @@ export * from "./workspace-webhooks";
 export * from "./mcp-connections";
 export * from "./mcp-start-requests";
 export * from "./mcp-file-writes";
+export * from "./waits";
+export * from "./needs-input";
 export * from "./item-key";
 export * from "./issue-provider-events";
 export * from "./issue-sources";

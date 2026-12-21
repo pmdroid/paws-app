@@ -1,4 +1,8 @@
-import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps } from "../db";
+import {
+  emitSessionMirrorEventSteps,
+  enqueueWorkspaceWebhookSteps,
+  isActionableWait,
+} from "../db";
 import {
   activeItemQuestionsSteps,
   amendQuestionRowSteps,
@@ -181,8 +185,8 @@ export function* answerQuestionSteps(
   if (!updated) return null;
   yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
-  // The same kinds that announce question.opened, so every answered event had an opened one.
-  if (answered !== null && (answered.kind === "agent" || answered.kind === "clarification"))
+  // The same waits that announce question.opened, so every answered event had an opened one.
+  if (answered !== null && isActionableWait(answered))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.answered",
       itemId: answered.itemId,
@@ -342,7 +346,7 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     },
     now,
   });
-  if (question.kind === "agent" || question.kind === "clarification") {
+  if (isActionableWait(question)) {
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.opened",
       itemId: question.itemId,

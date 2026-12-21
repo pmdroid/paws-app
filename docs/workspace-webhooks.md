@@ -39,12 +39,14 @@ bodies are ignored. A test contains no project or issue details.
 Every event contains `version`, `id`, `type`, `occurred_at` (UTC ISO timestamp), `workspace_id`,
 `project_id`, and `data`. `project_id` is the Linear project of the issue, or `null` when the issue
 has no project; only a subscription for all projects receives those. Every `data` object has
-`issue_id` (Linear UUID) and `issue_key`.
+`item_id` and `item_key` (the Paws work item and its key), `item_url` (the item's page in the Paws
+dashboard), `issue_id` (Linear UUID) and `issue_key`. Events queued before Paws added the item fields
+are sent without them.
 
 | Type                  | Other fields in `data`                                       | Meaning                                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `question.opened`     | `question_id`, `url` (Linear)                                | An agent or clarification question opened. Paws checks the question is still current before sending.                                                                          |
-| `question.answered`   | `question_id`, `url` (Linear)                                | A question announced by `question.opened` was answered. The answer itself is not sent.                                                                                        |
+| `question.opened`     | `question_id`, `answer_url` (Paws), `url` (Linear)           | The work waits on a person: an agent or clarification question, Closeout asking for help, or spent review rounds. Paws checks the wait is still current before sending.       |
+| `question.answered`   | `question_id`, `url` (Linear)                                | A wait announced by `question.opened` was answered. The answer itself is not sent.                                                                                            |
 | `pull_request.opened` | `pull_number`, `url` (GitHub)                                | Paws recorded the pull request for the issue. Sent once per pull request, not each time Paws publishes to it again.                                                           |
 | `pull_request.ready`  | `pull_number`, `head` (Git SHA), `url` (GitHub)              | The accepted head passed the checks required by the active merge path. This records readiness at a point in time, not a request to merge or a guarantee the PR is still open. |
 | `pull_request.merged` | `pull_number`, `merge_sha` when known, `url` (GitHub)        | GitHub confirmed the merge and Paws finished the work.                                                                                                                        |
