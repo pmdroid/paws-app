@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { applyWorkItemEvent, type Db } from "../src/db";
 import { createFakeRunFileObjects } from "../src/run-files";
 import {
+  createUploadLimits,
   handleWorkFilesRequest,
   WORK_FILE_DELETE_FORBIDDEN,
   workFormFiles,
@@ -30,6 +31,7 @@ import { handleWorkRequest, WORK_API_PATH } from "../src/work-start";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { rows, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -785,5 +787,164 @@ describe("removing an item's files", () => {
     expect(fake.calls).toEqual([itemId]);
     expect(await listWorkItemFiles(db, itemId)).toEqual([]);
     expect(await listWorkItemFiles(db, other)).toHaveLength(1);
+  });
+});
+
+/** An upload whose body reports when it is first read, and holds its last bytes until finished. */
+async function heldUpload(itemId: string, files: { name: string; bytes: Uint8Array }[]) {
+  const form = new FormData();
+  for (const file of files) form.append("file", new File([file.bytes], file.name), file.name);
+  const encoded = new Request(filesUrl(itemId), { method: "POST", body: form });
+  const type = encoded.headers.get("content-type")!;
+  const bytes = new Uint8Array(await encoded.arrayBuffer());
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  const state = { read: false, sent: 0 };
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        state.read = true;
+        if (state.sent === 0) {
+          state.sent = 1;
+          controller.enqueue(bytes.slice(0, 8));
+          return;
+        }
+        await finished;
+        controller.enqueue(bytes.slice(8));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request(filesUrl(itemId), {
+    method: "POST",
+    body,
+    headers: { "content-type": type },
+  });
+  return { request, state, finish };
+}
+
+describe("upload limits", () => {
+  const note = (index: number) => [{ name: `n${index}.txt`, bytes: text(`note ${index}`) }];
+
+  function clock() {
+    let at = 1_000_000;
+    return { now: () => at, advance: (ms: number) => (at += ms) };
+  }
+
+  test("the 121st file in an hour is refused unread, other members still upload, and the hour passes", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const time = clock();
+    const uploads = createUploadLimits({ now: time.now });
+    for (let index = 0; index < 120; index++) uploads.rate.take("workspace:ada");
+    const held = await heldUpload(itemId, note(1));
+    const refused = await handleWorkFilesRequest(held.request, {
+      store: db,
+      storage,
+      principal: ADA,
+      uploads,
+    });
+    expect(refused!.status).toBe(429);
+    expect(Number(refused!.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await refused!.json()).toEqual({ error: "Too many uploads. Try again later." });
+    expect(held.state.read).toBe(false);
+    const other = await handleWorkFilesRequest(upload(itemId, note(2)), {
+      store: db,
+      storage,
+      principal: ROOT,
+      uploads,
+    });
+    expect(other!.status).toBe(201);
+    time.advance(60 * 60_000 + 1);
+    const later = await handleWorkFilesRequest(upload(itemId, note(3)), {
+      store: db,
+      storage,
+      principal: ADA,
+      uploads,
+    });
+    expect(later!.status).toBe(201);
+  });
+
+  test("a New work form whose files don't fit the hour saves no work", async () => {
+    const { db, storage } = await setup();
+    const uploads = createUploadLimits({ now: clock().now });
+    for (let index = 0; index < 118; index++) uploads.rate.take("workspace:ada");
+    const files = Array.from({ length: 5 }, (_, index) => note(index)[0]!);
+    const response = await handleWorkRequest(workForm("token-5", files), {
+      store: db,
+      principal: ADA,
+      files: workFormFiles(db, storage, uploads),
+    });
+    expect(response!.status).toBe(429);
+    expect(response!.headers.get("retry-after")).not.toBeNull();
+    expect(await response!.json()).toEqual({ error: "Too many uploads. Try again later." });
+    expect(await rows(db, sql`SELECT id FROM work_item`)).toEqual([]);
+  });
+
+  test("a fifth upload while four are read is refused, and the next after one finishes is taken", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const uploads = createUploadLimits({ now: clock().now });
+    const options = { store: db, storage, principal: ADA, uploads };
+    const held = await Promise.all([1, 2, 3, 4].map((index) => heldUpload(itemId, note(index))));
+    const answers = held.map((one) => handleWorkFilesRequest(one.request, options));
+    await waitFor(() => held.every((one) => one.state.read), { what: "four uploads read" });
+    const fifth = await heldUpload(itemId, note(5));
+    const busy = await handleWorkFilesRequest(fifth.request, options);
+    expect(busy!.status).toBe(429);
+    expect(busy!.headers.get("retry-after")).toBe("5");
+    expect(await busy!.json()).toEqual({
+      error: "Too many uploads at once. Try again in a few seconds.",
+    });
+    expect(fifth.state.read).toBe(false);
+    held[0]!.finish();
+    expect((await answers[0])!.status).toBe(201);
+    const next = await handleWorkFilesRequest(upload(itemId, note(6)), options);
+    expect(next!.status).toBe(201);
+    for (const one of held) one.finish();
+    expect((await Promise.all(answers)).map((answer) => answer!.status)).toEqual([
+      201, 201, 201, 201,
+    ]);
+  });
+
+  test("an upload refused for its type gives back its slot", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const uploads = createUploadLimits({ now: clock().now, slots: 1 });
+    const options = { store: db, storage, principal: ADA, uploads };
+    const page = [{ name: "page.html", bytes: text("<p>hi</p>") }];
+    expect((await handleWorkFilesRequest(upload(itemId, page), options))!.status).toBe(400);
+    expect((await handleWorkFilesRequest(upload(itemId, note(1)), options))!.status).toBe(201);
+  });
+
+  test("files sent together keep the order they were attached in", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const files = Array.from({ length: 6 }, (_, index) => note(index)[0]!);
+    const response = await handleWorkFilesRequest(upload(itemId, files), {
+      store: db,
+      storage,
+      principal: ADA,
+      now: () => 5_000,
+    });
+    expect(response!.status).toBe(201);
+    const stored = await listWorkItemFiles(db, itemId, "input");
+    expect(stored.map((file) => file.filename)).toEqual(files.map((file) => file.name));
+  });
+
+  test("a request refused for access answers as before and counts nothing", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const uploads = createUploadLimits({ now: clock().now });
+    for (let index = 0; index < 119; index++) uploads.rate.take("workspace:bea");
+    const response = await handleWorkFilesRequest(upload(itemId, note(1)), {
+      store: db,
+      storage,
+      principal: BEA,
+      uploads,
+    });
+    expect(response!.status).toBe(403);
+    expect(uploads.rate.check("workspace:bea")).toEqual({ allowed: true });
   });
 });

@@ -15,6 +15,11 @@ import { saveAndStartWork, saveWork, startWork, type StartRefusal } from "./star
  * `GET /api/work`: whether the signed-in person may start work, and the repositories and modes
  * the New work form offers. `POST /api/work`: save and start one work item from the form, sent as
  * JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`.
+ * A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and
+ * `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120
+ * in an hour, and with `retry-after: 5` and
+ * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
+ * read. Neither saves or starts work.
  */
 export const WORK_API_PATH = "/api/work";
 
@@ -37,17 +42,29 @@ const OBSERVER = "Observers can follow work in Paws but can't start it.";
 
 type Form = Awaited<ReturnType<Request["formData"]>>;
 
+type Member = { workspaceId: string; userId: string };
+
 /**
- * Where the New work form's files go. `check` reads the form's `file` fields before the work is
- * saved; `keep` stores them on the saved item, before it starts. Both answer why not, if not.
+ * Where the New work form's files go. `admit` takes an upload slot before the form is read;
+ * `check` counts and reads the form's `file` fields before the work is saved; `keep` stores them
+ * on the saved item, before it starts. Each answers why not, if not; `retryAfterSeconds` marks a
+ * refusal for the upload rate or the slots.
  */
 export type WorkFormFiles = {
-  check(form: Form): Promise<
+  admit(
+    request: Request,
+    member: Member,
+    maxBytes: number,
+  ): { ok: true; release(): void } | { ok: false; error: string; retryAfterSeconds: number };
+  check(
+    form: Form,
+    member: Member,
+  ): Promise<
     | {
         ok: true;
         keep(itemId: string, userId: string, now?: number): Promise<string | null>;
       }
-    | { ok: false; error: string }
+    | { ok: false; error: string; retryAfterSeconds?: number }
   >;
 };
 
@@ -101,6 +118,30 @@ async function startWithFiles(
   options: WorkRequestOptions,
   principal: WorkspacePrincipal,
 ): Promise<Response> {
+  const admitted = options.files?.admit(request, principal, MAX_FORM);
+  if (admitted && !admitted.ok) return tooManyUploads(admitted.error, admitted.retryAfterSeconds);
+  try {
+    return await startFromForm(request, options, principal);
+  } finally {
+    admitted?.release();
+  }
+}
+
+function tooManyUploads(error: string, retryAfterSeconds: number): Response {
+  return Response.json(
+    { error },
+    {
+      status: 429,
+      headers: { "cache-control": "no-store", "retry-after": String(retryAfterSeconds) },
+    },
+  );
+}
+
+async function startFromForm(
+  request: Request,
+  options: WorkRequestOptions,
+  principal: WorkspacePrincipal,
+): Promise<Response> {
   const body = await readForm(request, MAX_FORM, 60_000);
   if (body instanceof Response)
     return jsonResponse(
@@ -132,8 +173,11 @@ async function startWithFiles(
   if (typeof input === "string") return jsonResponse({ error: input }, 400);
   if (!options.files && form.getAll("file").length > 0)
     return jsonResponse({ error: "This Paws has no place to keep files." }, 503);
-  const files = options.files ? await options.files.check(form) : null;
-  if (files && !files.ok) return jsonResponse({ error: files.error }, 400);
+  const files = options.files ? await options.files.check(form, principal) : null;
+  if (files && !files.ok)
+    return files.retryAfterSeconds === undefined
+      ? jsonResponse({ error: files.error }, 400)
+      : tooManyUploads(files.error, files.retryAfterSeconds);
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
   const saved = await saveWork(options.store, {
