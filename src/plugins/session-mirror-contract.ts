@@ -5,7 +5,7 @@ import type {
   SessionMirrorEvent,
   SessionMirrorInboundEvent,
 } from "./api";
-import type { IssueProviderContractCheck } from "./issue-provider-contract";
+import { contractChecks, type IssueProviderContractCheck } from "./issue-provider-contract";
 
 /**
  * What a provider author supplies to run the session mirror contract with no Paws server: the
@@ -109,19 +109,7 @@ export async function runSessionMirrorContract(
   fixture: SessionMirrorContractFixture,
 ): Promise<IssueProviderContractCheck[]> {
   const { mirror, provider, instance } = fixture;
-  const checks: IssueProviderContractCheck[] = [];
-  async function check(name: string, body: () => Promise<string | null | void>) {
-    try {
-      const problem = await body();
-      checks.push(problem ? { name, ok: false, detail: problem } : { name, ok: true });
-    } catch (error) {
-      checks.push({
-        name,
-        ok: false,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
+  const { checks, check } = contractChecks();
   const first = sessionMirrorContractEvents({
     sessionId: "contract-session-1",
     itemId: "contract-item-1",
