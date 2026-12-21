@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { excludeInputs, LINEAR_INPUT_DIRECTORY, type AgentInputFile } from "../acp";
+import {
+  excludeInputs,
+  LINEAR_INPUT_DIRECTORY,
+  WORK_FILE_INPUT_DIRECTORY,
+  type AgentInputFile,
+} from "../acp";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import { mib } from "./limits";
@@ -14,7 +19,7 @@ import { readWorkItemFile, type WorkFileStorage } from "./store";
  * Paws' attachment folder, so checkpoints, the commit check and every runner already keep it out
  * of Git.
  */
-export const WORK_FILE_INPUT_DIRECTORY = `${LINEAR_INPUT_DIRECTORY}/files`;
+export { WORK_FILE_INPUT_DIRECTORY };
 
 type Request = { workspace: string; prompt: string; signal: AbortSignal };
 
