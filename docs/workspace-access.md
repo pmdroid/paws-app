@@ -39,6 +39,8 @@ You cannot revoke yourself or remove the last active administrator. Restoring a 
 
 Paws can also run with no Linear installation. With `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
 
+Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
+
 ## Admission
 
 There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.
