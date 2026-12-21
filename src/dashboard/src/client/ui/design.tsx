@@ -300,8 +300,11 @@ export function SaveBar(props: ComponentProps<"div">) {
 
 export function KeyboardFooter({
   shortcuts,
+  note,
 }: {
   shortcuts: readonly (readonly [string, string])[];
+  /** A line at the footer's end, such as the time zone a page's times are in. */
+  note?: string;
 }) {
   return (
     <footer className="ds-keyboard-footer" aria-label="Keyboard shortcuts">
@@ -311,6 +314,7 @@ export function KeyboardFooter({
           {label}
         </span>
       ))}
+      {note && <span className="ds-keyboard-note">{note}</span>}
     </footer>
   );
 }

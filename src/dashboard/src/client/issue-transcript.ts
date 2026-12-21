@@ -1,6 +1,7 @@
 import type { ActivityKind, ItemState, RunState, StatusActivity, StatusRun } from "../contract";
 import { sectionToggle } from "./closeout";
 import { clock24, esc } from "./format";
+import { transcriptHeading } from "./issue-layout";
 
 /** The most agent updates the issue page shows; the full transcript keeps the rest. */
 export const TIMELINE_LIMIT = 20;
@@ -54,6 +55,8 @@ export interface TranscriptPreviewInput {
   open: (key: string) => boolean;
   /** Text as people read it (internal path ids shortened). */
   plain: (text: string) => string;
+  /** The issue page's full transcript mode: every update the resource serves, not the latest few. */
+  full?: boolean;
 }
 
 const DIFF_LINE = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
@@ -169,17 +172,14 @@ function steeringHtml(steering: Steering): string {
  */
 export function transcriptPreview(input: TranscriptPreviewInput): string {
   const { run } = input;
-  const link = input.transcriptHref
-    ? `<a href="${esc(input.transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>`
-    : "";
   const activity = run?.activity ?? [];
-  const start = Math.max(0, activity.length - TIMELINE_LIMIT);
+  const start = input.full ? 0 : Math.max(0, activity.length - TIMELINE_LIMIT);
   const entries = activity
     .slice(start)
     .map((entry, index) => ({ entry, key: `transcript:${run!.id}:${start + index}` }))
     .reverse();
   const count =
-    activity.length > TIMELINE_LIMIT
+    activity.length > TIMELINE_LIMIT && !input.full
       ? `<p class="issue-transcript-meta">Latest ${TIMELINE_LIMIT} of ${activity.length} updates, newest first.</p>`
       : activity.length
         ? `<p class="issue-transcript-meta">Newest first.</p>`
@@ -192,5 +192,5 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
         .map(({ entry, key }) => entryHtml(entry, key, input))
         .join("")}</ol>`
     : `<p class="issue-transcript-empty">${run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-section-heading"><h2 id="issue-transcript-heading">Agent transcript</h2>${link}</div>${steeringHtml(input.steering)}${disconnected}${count}${list}</section>`;
+  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${steeringHtml(input.steering)}${disconnected}${count}${list}</section>`;
 }

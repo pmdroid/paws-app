@@ -1,1 +1,324 @@
 /* Issue page: Page shell: header, status row, stage strip, content and rail grid, footer, Simple and full transcript modes. */
+
+/*
+ * Values from the issue page mockup that no token gives: 1.55 line height, 1136px page width,
+ * 300px rail, 40px column gap, 38px stage items, 820px full transcript width, 2px stage
+ * underline, 1.35 title line height and the 850px, 540px and 450px breakpoints. The breakpoints
+ * are container widths of the issue page, which sits beside the sidebar on wide screens.
+ */
+
+.issue-page.issue-layout {
+  display: block;
+  width: 100%;
+  max-width: 1136px;
+  min-height: 0;
+  margin-inline: auto;
+  padding: 0 var(--s-6);
+  color: var(--g9);
+  font-size: var(--t-body);
+  line-height: 1.55;
+  letter-spacing: -0.006em;
+}
+.issue-layout :is(h1, h2, b, strong) {
+  font-weight: 600;
+}
+.issue-layout h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--control);
+  margin: 0 0 var(--s-3);
+  font-size: var(--t-head);
+  letter-spacing: -0.01em;
+}
+.issue-layout p {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-layout :is(code, pre) {
+  font: var(--t-meta) / 1.65 var(--font-mono);
+  letter-spacing: 0;
+}
+.issue-layout code {
+  overflow-wrap: anywhere;
+}
+.issue-layout :is(small, time) {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.issue-layout svg {
+  flex: none;
+}
+.issue-layout :is(.issue-intro, .issue-steps, .issue-rail) .ds-glyph {
+  width: 16px;
+  height: 16px;
+  /* 1.4 in the glyph's 14-unit box draws the mockup's 1.6px line at 16px. */
+  stroke-width: 1.4;
+}
+
+/* Intro: code, title, status row with its start time and the item's actions. */
+.issue-layout .issue-intro {
+  padding-top: var(--s-5);
+}
+.issue-layout .issue-code {
+  display: block;
+  color: var(--g7);
+}
+.issue-layout .issue-title {
+  margin: 2px 0 var(--s-3);
+  font-size: var(--t-title);
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.issue-layout .issue-status-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+}
+.issue-layout .issue-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.issue-layout .issue-intro-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-inline-start: auto;
+}
+.issue-layout .issue-intro-actions:empty,
+.issue-layout [data-issue-slot="controls"]:empty {
+  display: none;
+}
+.issue-layout .issue-intro-actions .issue-actions {
+  margin: 0;
+}
+.issue-layout .issue-intro-actions :is(.btn, button, summary) {
+  height: var(--control);
+  border-radius: var(--radius-s);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+
+/* The summary slot carries the work's origin line and the time and cost meter. */
+.issue-layout .issue-summary {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-layout .issue-summary:empty {
+  display: none;
+}
+.issue-layout .issue-summary .issue-origin {
+  margin-top: var(--s-2);
+}
+
+/* Stage strip: hairlines above and below, 38px items, the current one underlined in the accent. */
+.issue-layout .issue-stages {
+  display: flex;
+  gap: var(--s-5);
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  border-block: 1px solid var(--g3);
+  color: var(--g7);
+  list-style: none;
+}
+.issue-layout .issue-summary:not(:empty) + .issue-steps .issue-stages {
+  margin-top: 0;
+}
+.issue-layout .issue-stages > li {
+  display: flex;
+  align-items: center;
+  height: 38px;
+}
+.issue-layout .issue-stage-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 100%;
+}
+.issue-layout .issue-stages > [aria-current="step"] .issue-stage-name {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--g9);
+  font-weight: 600;
+}
+
+/* Simple view's short heading and line. */
+.issue-layout .issue-simple {
+  padding-top: var(--s-5);
+}
+.issue-layout .issue-simple h2 {
+  margin-bottom: 0;
+}
+.issue-layout .issue-simple .issue-next {
+  margin-top: var(--s-1);
+}
+
+/* Main column and rail. */
+.issue-layout .issue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 40px;
+}
+.issue-layout .issue-document {
+  display: block;
+  width: auto;
+  max-width: none;
+  padding: var(--s-5) 0 0;
+}
+.issue-layout [data-issue-slot="next"]:empty {
+  display: none;
+}
+.issue-layout .issue-rail {
+  padding: var(--s-5) 0 0 var(--s-5);
+  border: 0;
+  border-inline-start: 1px solid var(--g3);
+  background: none;
+}
+.issue-layout .issue-rail h2 {
+  color: var(--g9);
+  font-size: var(--t-head);
+}
+.issue-layout .issue-rail h2:not(:first-child) {
+  margin-top: var(--s-5);
+}
+.issue-layout .issue-rail h2 small {
+  margin-inline-start: auto;
+}
+.issue-layout .issue-run-details {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 10px;
+  margin: 0;
+}
+.issue-layout .issue-run-details dt {
+  color: var(--g7);
+}
+.issue-layout .issue-run-details dd {
+  margin: 0;
+  text-align: right;
+}
+.issue-layout .issue-diffstat {
+  margin: 0;
+  font: var(--t-meta) / 1.65 var(--font-mono);
+}
+.issue-layout .issue-diffstat [data-diff="add"] {
+  color: var(--ok);
+}
+.issue-layout .issue-diffstat [data-diff="del"] {
+  color: var(--bad);
+}
+
+/* Agent transcript heading row and its Full transcript button. */
+.issue-layout .issue-transcript-title {
+  display: flex;
+}
+.issue-layout .issue-transcript-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--control);
+  margin-inline-start: auto;
+  padding: 0 var(--s-1);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--accent);
+  font: 500 var(--t-body) var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.issue-layout .issue-transcript-more:hover {
+  background: var(--g2);
+}
+.issue-layout .issue-transcript-more:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* Simple keeps the main column and leaves out the rail, transcript and keyboard footer. */
+.issue-layout[data-issue-view="simple"] .issue-grid {
+  display: block;
+}
+.issue-layout[data-issue-view="simple"] :is(.issue-rail, .issue-transcript) {
+  display: none;
+}
+body:has(.issue-layout[data-issue-view="simple"]:not([data-issue-full]))
+  .issue-page-footer
+  .ds-keyboard-footer {
+  display: none;
+}
+
+/* Full transcript: the intro, stage strip and rail step aside; the column is 820px. */
+.issue-layout[data-issue-full] :is(.issue-intro, .issue-steps, .issue-rail) {
+  display: none;
+}
+.issue-layout[data-issue-full] .issue-grid {
+  display: block;
+  max-width: 820px;
+  margin: auto;
+}
+
+/* Top bar crumb and footer note. */
+.ds-issue-crumbs {
+  color: var(--g7);
+}
+.ds-issue-crumbs .ds-crumb-sep {
+  margin-inline: var(--s-1);
+  color: var(--g5);
+}
+.ds-issue-crumbs code {
+  font: var(--t-meta) / 1 var(--font-mono);
+}
+.ds-issue-crumbs a:hover {
+  color: var(--g9);
+}
+.ds-keyboard-note {
+  margin-inline-start: auto;
+}
+
+@container issue-detail (max-width: 850px) {
+  .issue-page.issue-layout {
+    padding-inline: var(--s-4);
+  }
+  .issue-layout .issue-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .issue-layout .issue-rail {
+    padding: var(--s-5) 0 0;
+    border: 0;
+  }
+  .issue-layout :is(.issue-status-row, h2) {
+    flex-wrap: wrap;
+  }
+  .issue-layout .issue-intro-actions {
+    width: 100%;
+    margin-top: var(--s-1);
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+  .issue-layout .issue-stages {
+    gap: var(--s-4);
+  }
+  .issue-layout .issue-stage-name {
+    gap: var(--s-1);
+    font-size: var(--t-meta);
+  }
+}
+@media (max-width: 850px) {
+  .issue-page-footer .ds-keyboard-footer {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 540px) {
+  .ds-issue-crumbs {
+    gap: var(--s-1);
+  }
+  .ds-issue-crumbs :is(.ds-crumb, .ds-crumb-sep) {
+    display: none;
+  }
+  #issue-view-toggle {
+    padding-inline: 5px;
+  }
+}

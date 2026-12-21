@@ -39,6 +39,8 @@ export interface RenderModel {
   engineUrl: string | null;
   closeout?: CloseoutView;
   issueViewMode?: "simple" | "detailed";
+  /** The issue page shows its full transcript mode: no intro, stage strip or rail. */
+  issueFullTranscript?: boolean;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type { ItemState, StatusItem } from "../contract";
-import { ISSUE_SLOTS } from "./issue-layout";
+import { ISSUE_SLOTS, viewToggle } from "./issue-layout";
 import { render } from "./render";
 
 type Data = ReturnType<typeof pageData>;
@@ -10,6 +10,7 @@ function page(
   id: string,
   mode: "simple" | "detailed",
   change: (item: StatusItem, data: Data) => void = () => {},
+  full = false,
 ): string {
   const data = pageData(fullStatusFixture(), { view: "issues", id });
   change(data.issue!.issue, data);
@@ -19,6 +20,7 @@ function page(
     engineUrl: null,
     ...data,
     issueViewMode: mode,
+    issueFullTranscript: full,
   }).content as string;
 }
 
@@ -31,15 +33,92 @@ test("the layout always renders every named slot, in both views", () => {
     const html = page("ENG-102", mode);
     for (const slot of ISSUE_SLOTS) expect(html).toContain(`data-issue-slot="${slot}"`);
     expect(html).toContain('aria-label="Issue properties" data-issue-slot="rail"');
-    expect(html).toContain(
-      `id="issue-view-${mode}" class="closeout-chip" data-action="issue-mode" data-mode="${mode}" aria-pressed="true"`,
-    );
+    expect(html).toContain(`data-issue-view="${mode}"`);
   }
+});
+
+test("the header's one view button swaps Simple and Detailed and leaves full transcript", () => {
+  expect(viewToggle("detailed")).toEqual({
+    label: "Simple view",
+    action: "issue-mode",
+    value: "simple",
+  });
+  expect(viewToggle("simple")).toEqual({
+    label: "Detailed view",
+    action: "issue-mode",
+    value: "detailed",
+  });
+  expect(viewToggle("detailed", true)).toEqual({
+    label: "Back to issue",
+    action: "issue-full",
+    value: "false",
+  });
+});
+
+test("the intro reads code, title, then status with its start time and the item's actions", () => {
+  const html = page("ENG-102", "detailed");
+  const intro = html.slice(
+    html.indexOf('<section class="issue-intro">'),
+    html.indexOf("</section>"),
+  );
+  expect(intro).toContain('<code class="issue-code">ENG-102</code>');
+  expect(intro.indexOf("issue-code")).toBeLessThan(intro.indexOf("issue-title"));
+  expect(intro).toContain("<span>Agent working</span>");
+  expect(intro).toContain('<small class="issue-started">Started at 21:40 UTC</small>');
+  expect(intro).toContain('<div data-issue-slot="controls"><div id="execution-controls"');
+  expect(intro).not.toContain("since delegated");
+  const strip = html.slice(html.indexOf('data-issue-slot="stages"'));
+  expect(strip.indexOf("Verification")).toBeGreaterThan(-1);
+  expect(html.indexOf('data-issue-slot="stages"')).toBeLessThan(
+    html.indexOf('data-issue-slot="simple"'),
+  );
+});
+
+test("Simple shows its short heading and line; Detailed and full transcript hide them", () => {
+  const simple = page("ENG-102", "simple");
+  expect(simple).toContain(
+    '<section data-issue-slot="simple" class="issue-simple"><h2>Implementing</h2><p class="issue-next" data-issue-next="working"><strong>No action needed.</strong>',
+  );
+  expect(page("ENG-102", "detailed")).toContain(
+    '<section data-issue-slot="simple" class="issue-simple" hidden></section>',
+  );
+  expect(page("ENG-102", "simple", () => {}, true)).toContain(
+    '<section data-issue-slot="simple" class="issue-simple" hidden></section>',
+  );
+});
+
+test("the rail's Run details name the runner, attempt, elapsed time and source", () => {
+  const rail = (html: string) => html.slice(html.indexOf('data-issue-slot="rail"'));
+  const linked = rail(
+    page("ENG-102", "detailed", (item, data) => {
+      for (const run of data.issue!.runs) if (run.itemId === item.id) run.runner = "hetzner-02";
+      item.pr = {
+        number: 842,
+        url: "https://github.com/acme/app/pull/842",
+        size: { files: 2, additions: 60, deletions: 1 },
+      };
+    }),
+  );
+  expect(linked).toContain(
+    '<h2>Run details</h2><dl class="issue-run-details"><dt>Runner</dt><dd><code>hetzner-02</code></dd>',
+  );
+  expect(linked).toContain("<dt>Elapsed</dt><dd>35m 00s</dd><dt>Source</dt><dd>Linear</dd>");
+  expect(linked).toContain('Files changed <small class="issue-rail-count">2 files</small>');
+  expect(linked).toContain('<span data-diff="add">+60</span> <span data-diff="del">\u22121</span>');
+  const standalone = rail(
+    page("ENG-102", "detailed", (item, data) => {
+      item.links = [];
+      item.session = undefined;
+      for (const run of data.issue!.runs) run.links = [];
+    }),
+  );
+  expect(standalone).toContain("<dt>Source</dt><dd>Paws</dd>");
+  expect(standalone).not.toContain("Linear");
 });
 
 test("working, paused, stopped, unavailable and completed each read differently", () => {
   const states: [string, (item: StatusItem, data: Data) => void, string, string][] = [
-    ["working", () => {}, "Working", "execution-controls"],
+    ["working", () => {}, "Agent working", "execution-controls"],
     [
       "paused",
       (item, data) => {
@@ -91,14 +170,17 @@ test("a needed decision and a failure are distinct from waiting", () => {
   expect(answeredStop).not.toContain("Closeout needs a decision");
 });
 
-test("Simple keeps checks in the rail and Detailed moves live check evidence into the page", () => {
+test("the checks lead the rail, and Detailed adds live evidence to the page", () => {
   const simple = page("ENG-101", "simple");
   const detailed = page("ENG-101", "detailed");
   const rail = (html: string) => html.slice(html.indexOf('data-issue-slot="rail"'));
   const main = (html: string) =>
     html.slice(html.indexOf('data-issue-slot="main"'), html.indexOf('data-issue-slot="rail"'));
-  expect(rail(simple)).toContain("Properties");
-  expect(rail(detailed)).toContain("Properties");
+  expect(rail(detailed).indexOf('id="issue-closeout"')).toBeLessThan(
+    rail(detailed).indexOf("Run details"),
+  );
+  expect(main(detailed)).not.toContain('id="issue-closeout"');
+  expect(rail(simple)).toContain("Run details");
   expect(main(simple)).not.toContain("Recent activity");
   expect(main(detailed)).toContain("Recent activity");
 });
@@ -131,11 +213,19 @@ function transcriptOf(html: string): string {
 test("Detailed shows the bounded agent transcript and Simple leaves it out", () => {
   expect(transcriptOf(page("ENG-102", "simple"))).toBe("");
   const detailed = transcriptOf(page("ENG-102", "detailed"));
-  expect(detailed).toContain("Agent transcript");
-  expect(detailed).toContain('href="/dashboard/runs/r-102/transcript"');
+  expect(detailed).toContain("<span>Agent transcript</span>");
+  expect(detailed).toContain('data-action="issue-full" data-full="true">Full transcript <svg');
   expect(detailed).toContain("edit packages/audit/format/csv.ts");
-  expect(detailed.match(/Open full transcript/g)?.length).toBe(1);
-  expect(page("ENG-102", "detailed").match(/Open full transcript/g)?.length).toBe(1);
+  expect(page("ENG-102", "detailed")).not.toContain("Open full transcript");
+});
+
+test("full transcript hides the intro, strip and rail and links the run's transcript page", () => {
+  const html = page("ENG-102", "detailed", () => {}, true);
+  expect(html).toContain('data-issue-view="detailed" data-issue-full="true"');
+  const transcript = transcriptOf(html);
+  expect(transcript).toContain("<span>Full agent transcript</span>");
+  expect(transcript).not.toContain('data-full="true"');
+  expect(transcript.match(/href="\/dashboard\/runs\/r-102\/transcript"/g)?.length).toBe(1);
 });
 
 test("the transcript is read-only on a live run, ended on a terminal one, and warns when disconnected", () => {
