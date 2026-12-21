@@ -181,7 +181,28 @@ export {
   parseAgentEvent,
 } from "./webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
-export { createLinearIssueProvider, LINEAR_ISSUE_PROVIDER } from "./issue-provider";
+export {
+  createLinearIssueProvider,
+  createLinearIssueProviderInstance,
+  LINEAR_ISSUE_PROVIDER,
+  linearIssueProviderDefinition,
+} from "./issue-provider";
+export {
+  answeredInPawsNote,
+  createLinearSessionMirror,
+  createMemoryLinearMirrorState,
+  DEFAULT_LINEAR_MIRROR_SETTINGS,
+  LINEAR_MIRROR_DETAILS,
+  linearMirrorSettings,
+} from "./session-mirror";
+export type {
+  LinearActivityDetail,
+  LinearMirrorDetail,
+  LinearMirrorSettings,
+  LinearMirrorState,
+  LinearSessionMirror,
+  LinearSessionMirrorOptions,
+} from "./session-mirror";
 export type { LinearIssueProviderOptions } from "./issue-provider";
 export { createSessionStarter } from "./start-session";
 export { createLinearProjectScopeReads, projectOverviewText } from "./project-scope";

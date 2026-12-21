@@ -310,7 +310,16 @@ export type SessionMirrorPlanStep = Readonly<{
 export type SessionMirrorEvent = SessionMirrorEventBase &
   (
     | Readonly<{ kind: "session_started" }>
-    | Readonly<{ kind: "thought" | "action" | "response" | "error"; body: string }>
+    | Readonly<{
+        kind: "thought" | "action" | "response" | "error";
+        body: string;
+        /**
+         * Set when the entry records an act a person did in this mirror's outside session, such
+         * as the timeline line for a message sent from there. The mirror may leave it out, since
+         * the outside session already shows the act.
+         */
+        origin?: Readonly<{ instance: string; eventId: string }>;
+      }>
     | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
     | Readonly<{
         kind: "question_opened";
@@ -321,7 +330,13 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         /** Whether an answer sent back through the mirror can settle it. */
         answerable: boolean;
       }>
-    | Readonly<{ kind: "question_answered"; questionId: string; answer: string }>
+    | Readonly<{
+        kind: "question_answered";
+        questionId: string;
+        answer: string;
+        /** The workspace member who answered, when Paws knows their name. */
+        answeredByName?: string | null;
+      }>
     | Readonly<{ kind: "waiting_on_person"; reason: string }>
     | Readonly<{ kind: "summary"; body: string }>
     | Readonly<{

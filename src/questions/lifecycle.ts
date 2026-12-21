@@ -194,7 +194,7 @@ export function* answerQuestionSteps(
       itemId: answered.itemId,
       kind: "question_answered",
       eventId: `question:${answered.id}:answered`,
-      payload: { questionId: answered.id, answer: input.answer },
+      payload: { questionId: answered.id, answer: input.answer, answeredBy: input.answeredBy },
       now,
     });
   if (answered !== null) yield* promoteNextSteps(q, answered.sessionId, now);
