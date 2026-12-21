@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, notInArray, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { itemKeySql } from "./item-key";
-import { ACTIONABLE_WAIT_KINDS, ROUNDS_WAIT_REASON } from "./waits";
+import { ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
 import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
 
 /** One open wait on work the person started, as their Needs your input list shows it. */
@@ -58,7 +58,7 @@ export function* needsInputSteps(
           isNull(question.cancelledAt),
           or(
             inArray(question.kind, [...ACTIONABLE_WAIT_KINDS]),
-            and(eq(question.kind, "link"), eq(question.reason, ROUNDS_WAIT_REASON)),
+            and(eq(question.kind, "link"), inArray(question.reason, [...ACTIONABLE_LINK_REASONS])),
           ),
           or(isNull(question.runId), eq(question.runId, workItem.currentRunId)),
           eq(workItem.ownerUserId, input.userId),
