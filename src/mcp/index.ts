@@ -28,4 +28,6 @@ export type {
   WriteRefusal,
 } from "./writer";
 export { createLiveWorkWriter, decideMcpStart } from "./live-writer";
+export { GITHUB_UNCONFIRMED, unconfirmedRepositoryAccess } from "./start-check";
+export type { ReadRepositoryAccess } from "./start-check";
 export type { LiveWorkWriterOptions, StartDecision, StartDecisionResult } from "./live-writer";

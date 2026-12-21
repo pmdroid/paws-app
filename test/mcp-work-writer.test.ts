@@ -23,6 +23,7 @@ afterEach(async () => {
 });
 
 const ORIGIN = "https://paws.example.test";
+const readable = async () => true;
 
 function scope(userId: string, extra: Partial<RuntimeReadScope> = {}): RuntimeReadScope {
   return {
@@ -170,6 +171,7 @@ test("start_work asks a person once, and approving starts it with the asker as o
       deciderId: "ob",
       itemId,
       decision: "approve",
+      readRepository: readable,
     }),
   ).toMatchObject({ ok: false, status: 403 });
   const decided = await decideMcpStart(store, {
@@ -177,6 +179,7 @@ test("start_work asks a person once, and approving starts it with the asker as o
     deciderId: "ada",
     itemId,
     decision: "approve",
+    readRepository: readable,
   });
   expect(decided).toMatchObject({ ok: true, item: { state: "queued" } });
   const owner = await store.run((q) => itemOwnerUserIdSteps(q, itemId));
@@ -199,6 +202,7 @@ test("a refused start starts nothing", async () => {
     deciderId: "bo",
     itemId: request!.itemId,
     decision: "refuse",
+    readRepository: readable,
   });
   expect(decided).toMatchObject({ ok: true, item: { state: "proposed" } });
   expect((await store.run((q) => getWorkItemSteps(q, request!.itemId)))?.state).toBe("proposed");
@@ -206,7 +210,7 @@ test("a refused start starts nothing", async () => {
 
 test("a repository approved in advance starts at once and opens no request", async () => {
   const store = await openStore();
-  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN });
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, readRepository: readable });
   const advance = scope("bo", { startRepositories: ["acme/widgets"] });
   const added = await writer.addWork(advance, work);
   if ("refused" in added) throw new Error("refused");

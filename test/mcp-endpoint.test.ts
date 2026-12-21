@@ -12,7 +12,10 @@ import {
 } from "@modelcontextprotocol/client";
 import {
   createMcpGrantSteps,
+  getWorkItemSteps,
   insertMcpTokenSteps,
+  mcpStartRequestSteps,
+  pendingMcpStartRequestsSteps,
   listMcpGrantsSteps,
   putWorkspaceUser,
   revokeMcpGrantSteps,
@@ -21,6 +24,7 @@ import {
   type Db,
 } from "../src/db";
 import {
+  createLiveWorkWriter,
   fakeRuntimeReader,
   MCP_PATH,
   repositoryOf,
@@ -31,7 +35,12 @@ import {
   type FakeRuntimeReader,
 } from "../src/mcp";
 import { createMcpEndpoint, type FetchClientMetadata, type McpEndpoint } from "../src/mcp-oauth";
-import { issueWorkspaceSession, workspaceSessionCookie } from "../src/workspace";
+import { startServer } from "../src/server";
+import {
+  createWorkspaceAccess,
+  issueWorkspaceSession,
+  workspaceSessionCookie,
+} from "../src/workspace";
 import { ALL_ITEMS, CHECK_DETAILS, NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
 
@@ -1273,6 +1282,89 @@ describe("MCP endpoint over direct requests", () => {
       );
       expect(response.status).toBe(201);
       expect(((await response.json()) as { scope: string }).scope).toBe(BOTH_SCOPES);
+    });
+
+    test("an MCP access token without a session cookie can't decide a start request", async () => {
+      const tokens = await connect(world, {
+        scope: BOTH_SCOPES,
+        extra: [["write", "allow"]],
+      });
+      await expectServed(world, tokens.access_token);
+      const grant = await onlyGrant(world);
+      const scope = {
+        workspaceId: WORKSPACE,
+        userId: USER,
+        grantId: grant.id,
+        clientId: CLIENT_ID,
+        repositories: [REPO],
+        sessions: null,
+        write: true,
+        startRepositories: [],
+      };
+      const writer = createLiveWorkWriter({ store: world.db, origin: () => ORIGIN });
+      const added = await writer.addWork(scope, {
+        title: "Fix the count",
+        brief: "It is off by one.",
+        repository: REPO,
+        mode: "code",
+        idempotencyKey: "k1",
+      });
+      if ("refused" in added) throw new Error(added.message);
+      await writer.startWork(scope, { id: added.id, idempotencyKey: "s1" });
+      const [pending] = await world.db.run((q) => pendingMcpStartRequestsSteps(q, WORKSPACE, USER));
+      expect(pending).toBeDefined();
+
+      const reservation = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => new Response(),
+      });
+      const port = reservation.port!;
+      await reservation.stop(true);
+      const origin = `http://127.0.0.1:${port}`;
+      const server = startServer({
+        port,
+        hostname: "127.0.0.1",
+        db: world.db,
+        webhooks: false,
+        readRepositoryAccess: async () => true,
+        workspaceAccess: createWorkspaceAccess({
+          store: world.db,
+          publicUrl: origin,
+          clientId: "fixture",
+          installedOrganization: { id: "org-ws", name: "Acme" },
+          memberships: {
+            installation: async () => ({ id: "org-ws", name: "Acme" }),
+            member: async (organizationId, userId) => ({
+              organizationId,
+              userId,
+              active: true,
+              guest: false,
+              admin: false,
+              teamIds: [TEAM],
+            }),
+          },
+        }),
+      });
+      try {
+        const response = await fetch(`${origin}/api/mcp-connections/start-requests/decide`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokens.access_token}`,
+            origin,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ itemId: pending!.itemId, decision: "approve" }),
+        });
+        expect(response.status).toBe(401);
+      } finally {
+        await server.stop(true);
+      }
+      const after = await world.db.run((q) => mcpStartRequestSteps(q, pending!.itemId));
+      expect(after?.resolution).toBeNull();
+      expect((await world.db.run((q) => getWorkItemSteps(q, pending!.itemId)))?.state).toBe(
+        "proposed",
+      );
     });
   });
 
