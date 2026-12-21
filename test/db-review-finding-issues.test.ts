@@ -8,8 +8,6 @@ import {
 } from "../src/db";
 import { describePglite, withoutForeignKeys } from "./pglite-fixtures";
 
-const finding = { repository: "o/r", location: "src/a.ts:3", text: "a bug" };
-
 function issue(key: string, identifier = "PAS-1"): ReviewFindingIssue {
   return {
     key,

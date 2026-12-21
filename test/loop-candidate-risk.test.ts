@@ -48,9 +48,11 @@ describe("classifyPathsRisk", () => {
     const base = commit();
     write("docs/readme.md", "b\n");
     const head = commit();
-    expect(
-      await classify({ git, base, head, settingsGlobs: ["src/auth/**"] }),
-    ).toEqual({ tier: "normal", paths: [], matches: [] });
+    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
+      tier: "normal",
+      paths: [],
+      matches: [],
+    });
   });
 
   test("settings globs and the base commit's file both add high-risk paths", async () => {
@@ -61,9 +63,7 @@ describe("classifyPathsRisk", () => {
     write("infra/main.tf", "b\n");
     write("src/loop/brief.ts", "c\n");
     const head = commit();
-    expect(
-      await classify({ git, base, head, settingsGlobs: ["src/auth/**"] }),
-    ).toEqual({
+    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
       tier: "high",
       paths: ["infra/main.tf", "src/auth/session.ts"],
       matches: [
@@ -107,9 +107,9 @@ describe("classifyPathsRisk", () => {
     const base = commit();
     write("src/auth/session.ts", "a\n");
     const head = commit();
-    expect(
-      (await classify({ git, base, head, settingsGlobs: ["src/**/*.ts"] })).matches,
-    ).toEqual([{ path: "src/auth/session.ts", lists: ["settings", "file"] }]);
+    expect((await classify({ git, base, head, settingsGlobs: ["src/**/*.ts"] })).matches).toEqual([
+      { path: "src/auth/session.ts", lists: ["settings", "file"] },
+    ]);
   });
 
   test("moving a file out of a high-risk directory is high", async () => {
@@ -119,9 +119,9 @@ describe("classifyPathsRisk", () => {
     mkdirSync(join(dir, "src/other"), { recursive: true });
     renameSync(join(dir, "src/auth/session.ts"), join(dir, "src/other/session.ts"));
     const head = commit();
-    expect(
-      (await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).paths,
-    ).toEqual(["src/auth/session.ts"]);
+    expect((await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).paths).toEqual([
+      "src/auth/session.ts",
+    ]);
   });
 
   test("the repository file is read at a commit, and a commit without one has none", async () => {
