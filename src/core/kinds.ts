@@ -18,7 +18,6 @@ export const JOB_KIND = {
   ciHistory: "github.ci_history",
   linearComments: "linear.comments",
   catchup: "linear.catchup",
-  visualReviewReminder: "linear.visual_review_reminder",
   /** The one reminder of an open link ask, 24 hours after it was asked. */
   linkAskReminder: "linear.link_ask_reminder",
   /** Written when a redelivered elicitation dies too; the loop re-asks through ask(). */
