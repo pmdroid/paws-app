@@ -4,6 +4,8 @@ import {
   jobInstanceElsewhereSteps,
   lastInstanceHeartbeatSteps,
   liveInstancesSteps,
+  migrationTags,
+  PG_MIGRATIONS_FOLDER,
   registerInstanceSteps,
   stopInstanceSteps,
 } from "../src/db";
@@ -41,5 +43,18 @@ describePglite((connect) => {
     expect((await db.run((q) => liveInstancesSteps(q, 4_000))).map((row) => row.id)).toEqual([
       web.id,
     ]);
+  });
+
+  test("an instance registers with the number of migrations it knows", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await db.run((q) =>
+      registerInstanceSteps(q, { role: "all", host: "a", version: null, now: 1_000 }),
+    );
+    const rows = await db.run((q) =>
+      q.all(q.orm.select({ count: q.t.instance.migrationCount }).from(q.t.instance)),
+    );
+    expect(rows).toEqual([{ count: migrationTags(PG_MIGRATIONS_FOLDER).length }]);
   });
 });
