@@ -125,6 +125,7 @@ import {
   readMergeSettings,
   readQueueSettings,
   MERGE_OVERRIDES_IGNORED,
+  signInModeOf,
   useSettingsStore,
   SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
@@ -666,9 +667,8 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
  * `github`, which runs Paws without a Linear installation and admits only invited people.
  */
 function readSignIn(envSource: EnvSource, publicDashboard: boolean): "linear" | "github" {
-  const value = envSource.PAWS_SIGN_IN?.trim() || "linear";
-  if (value !== "linear" && value !== "github")
-    throw new Error('PAWS_SIGN_IN must be "linear" or "github".');
+  const value = signInModeOf(envSource);
+  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear" or "github".');
   if (value === "github" && !publicDashboard)
     throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
   return value;

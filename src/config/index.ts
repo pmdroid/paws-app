@@ -60,6 +60,7 @@ export {
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
+  signInModeOf,
   startupSettings,
 } from "./runtime";
 export type { PawsRole, RuntimeConfig } from "./runtime";

@@ -561,6 +561,70 @@ test("doctor notes when deploy lag can't be checked", () => {
   expect(doctorChecks(probe(true)).some((check) => check.name === "deploy-lag")).toBe(false);
 });
 
+test("doctor leaves out Linear rows when people sign in with GitHub and Linear is not connected", () => {
+  const ready = probe(true);
+  const standalone = {
+    ...ready,
+    env: { ...ready.env, PAWS_SIGN_IN: "github" },
+    facts: {
+      ...ready.facts,
+      linearConnected: false,
+      webhooks: true,
+      publicUrl: "https://paws.example",
+      githubDelivery: { event: "push", receivedAt: 1000 },
+      linear: { ...ready.facts.linear, attempted: false, reachable: false },
+    },
+  } satisfies DoctorProbe;
+  const checks = doctorChecks(standalone);
+  expect(checks.filter((check) => check.name.startsWith("linear"))).toEqual([]);
+  expect(checks.find((check) => check.name === "workspace")).toEqual({
+    name: "workspace",
+    ok: true,
+    detail: "Paws Demo",
+  });
+  expect(checks.filter((check) => !check.ok)).toEqual([]);
+  expect(checks.map((check) => check.name)).toContain("public-url");
+  const unclaimed = doctorChecks({
+    ...standalone,
+    facts: { ...standalone.facts, workspace: null },
+  }).find((check) => check.name === "workspace");
+  expect(unclaimed?.ok).toBe(false);
+  expect(unclaimed?.detail).toBe("no admin has signed in with GitHub yet");
+});
+
+test("doctor keeps its Linear rows while Linear is connected", () => {
+  const names = doctorChecks({
+    ...probe(true),
+    facts: { ...probe(true).facts, linearConnected: true },
+  }).map((check) => check.name);
+  expect(names).toEqual(NAMES);
+});
+
+test("the real probe treats Linear as not connected only in GitHub sign-in with no Linear credential", async () => {
+  const home = mkdtempSync(join(tmpdir(), "paws-doctor-standalone-"));
+  const { db, close } = await tempStore();
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  try {
+    const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
+    const git = createFakeGitReader();
+    const github = await realProbe({ ...env, PAWS_SIGN_IN: "github" }, db, git);
+    expect(github.facts.linearConnected).toBe(false);
+    // A Linear OAuth client in the environment counts as Linear being connected, with no Linear call.
+    const client = await realProbe(
+      { ...env, PAWS_SIGN_IN: "github", LINEAR_CLIENT_ID: "id", LINEAR_CLIENT_SECRET: "secret" },
+      db,
+      git,
+    );
+    expect(client.facts.linearConnected).toBe(true);
+    const linear = await realProbe(env, db, git);
+    expect(linear.facts.linearConnected).toBe(true);
+  } finally {
+    settings.release();
+    await close();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);
+
 function probe(
   ok: boolean,
   env: Record<string, string> = {},
