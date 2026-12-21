@@ -582,9 +582,9 @@ describe("a connected source", () => {
     clock += 1000;
     const later = remote.record({ externalId: "iss-1", event: "issue_changed" });
     expect(await second.intake.pollOnce("fake-source")).toBe(1);
-    expect(again.polls).toEqual([{ instance: "fake-source", cursor: "1" }]);
+    expect(again.polls).toEqual([{ instance: "fake-source", cursor: "1:0" }]);
     expect(await second.intake.pollOnce("fake-source")).toBe(0);
-    expect(again.polls.at(-1)).toEqual({ instance: "fake-source", cursor: "2" });
+    expect(again.polls.at(-1)).toEqual({ instance: "fake-source", cursor: "2:0" });
 
     const response = await second.intake.handleWebhook(
       "fake-source",

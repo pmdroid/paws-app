@@ -244,7 +244,7 @@ describe("the issue provider contract", () => {
       await second.host.start();
       expect(second.intake.instances()).toEqual(["fake-source"]);
       await second.intake.pollOnce("fake-source");
-      expect(restarted.polls).toEqual([{ instance: "fake-source", cursor: "1" }]);
+      expect(restarted.polls).toEqual([{ instance: "fake-source", cursor: "1:0" }]);
       // The stored secret still verifies, and the health row is back.
       const again = await second.intake.handleWebhook(
         "fake-source",
