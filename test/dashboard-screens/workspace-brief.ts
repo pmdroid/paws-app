@@ -5,6 +5,7 @@ import { statusApi, type Screen } from "./screen";
 const path = "/workspace/brief";
 const commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const agents = ["claude", "codex", "grok"];
+const hookAgents = ["claude", "codex"];
 const settled = { installing: [], outOfDate: [], failed: [] };
 const pin = { sizeBytes: 4096, removedAt: null };
 
@@ -58,7 +59,7 @@ const api = {
     ],
   },
   "/api/settings/hooks": {
-    agents,
+    agents: hookAgents,
     limit: 20,
     limitBytes: 50 * 1024 * 1024,
     skills: [{ name: "review-guide", agents: ["claude", "codex"] }],
@@ -76,7 +77,7 @@ const api = {
         matcher: null,
         command: "bun run fmt",
         timeoutSeconds: 60,
-        agents,
+        agents: hookAgents,
         skill: null,
       },
       {
@@ -92,12 +93,12 @@ const api = {
   },
 };
 
-const scrollTo = (page: Page, selector: string, block: "start" | "end") =>
-  page.locator(selector).evaluate((node, at) => {
+const scrollToEnd = (page: Page, selector: string) =>
+  page.locator(selector).evaluate((node) => {
     const element = node as unknown as { scrollIntoView(options: { block: string }): void };
-    element.scrollIntoView({ block: at });
-  }, block);
-const bottom = (page: Page) => scrollTo(page, "#hook-settings", "end");
+    element.scrollIntoView({ block: "end" });
+  });
+const bottom = (page: Page) => scrollToEnd(page, "#hook-settings");
 
 export default [
   { name: "workspace-brief", path, api, ready: "#hook-add" },
@@ -135,7 +136,7 @@ export default [
     act: async (page) => {
       await page.locator("#skill-roots > summary").click();
       await page.locator("#skill-add > summary").click();
-      await scrollTo(page, "#skill-add", "start");
+      await scrollToEnd(page, "#skill-roots");
     },
   },
   {
