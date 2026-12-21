@@ -1158,8 +1158,11 @@ export const NO_LINEAR_SESSION = "This work has no Linear agent session.";
  */
 function* pawsOnlyLinearRowSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
-  const itemId = (row.payload as { itemId?: unknown } | undefined)?.itemId;
-  if (typeof itemId !== "string") return false;
+  const named = (row.payload as { itemId?: unknown } | undefined)?.itemId;
+  // A Stop, Pause or take-over response names no item: with no Linear session its ordering key
+  // falls back to the item's id.
+  const itemId = typeof named === "string" ? named : row.orderingKey;
+  if (typeof itemId !== "string" || itemId === "") return false;
   const { workItem } = q.t;
   const item = yield* q.one(
     q.orm

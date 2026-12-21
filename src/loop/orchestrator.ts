@@ -1515,6 +1515,63 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * A message written on the Paws session page. On work with a Linear agent session it travels
+   * the path a prompt in that session takes: it reaches a running agent, answers an open
+   * question, or starts the conversation helper or a follow-up turn on idle work. Paws already
+   * checked who sent it, so the Linear actor check is not run again. Work with no Linear session
+   * takes a message only while its agent runs.
+   */
+  async sendFromPaws(input: {
+    itemId: string;
+    body: string;
+    key: string;
+    /** The sender's Linear user id, or `paws:<user>` on work with no Linear session. */
+    actorId: string;
+    startFresh?: boolean;
+    requestedAt?: number;
+  }): Promise<"sent" | "not_running" | "rejected"> {
+    if (this.shuttingDown) return "rejected";
+    const body = input.body.trim();
+    const item = await this.store.run((q) => getWorkItemSteps(q, input.itemId));
+    if (item === null || body === "") return "rejected";
+    if (pawsOnlySession(item)) {
+      if (input.startFresh) return "rejected";
+      return (await this.followUpRunningAgent(item.id, body)) ? "sent" : "not_running";
+    }
+    const sessionId = item.sessionKey;
+    if (sessionId === null) return "rejected";
+    const at = input.requestedAt ?? this.now();
+    const admitted = await this.track(
+      this.receiveLinearEvent(
+        {
+          dedupeKey: `${PAWS_MESSAGE_KEY}${input.key}`,
+          deliveryId: null,
+          source: "webhook",
+          action: "prompted",
+          sessionId,
+          issueId:
+            (await this.store.run((q) => getLinearSessionSteps(q, sessionId)))?.issueId ??
+            item.linearIssueId,
+          activityId: null,
+          actorId: input.actorId,
+          activityCreatedAtMs: at,
+          body,
+          signal: null,
+          updatedAtMs: at,
+          payload: JSON.stringify({
+            pawsMessage: input.key,
+            ...(input.startFresh ? { startFresh: true } : {}),
+          }),
+        },
+        true,
+        undefined,
+        true,
+      ),
+    );
+    return admitted === false ? "rejected" : "sent";
+  }
+
   requestExecution(): void {
     if (this.shuttingDown) return;
     if (this.executionPass !== null) {
@@ -1543,10 +1600,14 @@ export class Orchestrator {
     event: AcceptedLinearEvent,
     awaitAdmission: boolean,
     enriched?: true,
+    /** Sent from the Paws session page, where Paws already checked the sender. */
+    fromPaws?: true,
   ): Promise<void | boolean> {
-    const comment = linearCommentOf(event);
+    const comment = fromPaws ? null : linearCommentOf(event);
     if (comment !== null) return this.receiveLinearComment(comment);
-    const decision = await this.options.authorizeLinearEvent?.(event, enriched === true);
+    const decision = fromPaws
+      ? undefined
+      : await this.options.authorizeLinearEvent?.(event, enriched === true);
     if (!this.admitLinearEvent(event, decision)) return false;
     if (event.signal === "stop") {
       const receiptKey = JSON.stringify(
@@ -1647,7 +1708,7 @@ export class Orchestrator {
       })
       .then(async () => {
         const current =
-          (await this.options.recheckLinearEvent?.(event)) === false
+          !fromPaws && (await this.options.recheckLinearEvent?.(event)) === false
             ? LINEAR_ACCESS_CHANGED
             : decision;
         if (!this.admitLinearEvent(event, current, true)) {
@@ -13623,9 +13684,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (!turns.length) return;
       }
       const keys = turns.map((turn) => turn.eventKey);
+      // Start fresh from the Paws session page: a new branch, without the earlier conversation.
+      const startFresh = turns.some((turn) => asksPawsFreshStart(turn.payload));
       const result = await this.intakeLinearTask(session.issueId, sessionId, `turn:${keys[0]}`, {
         followupBodies: turns.map((turn) => turn.body),
-        conversation,
+        ...(startFresh ? { startFresh: true } : { conversation }),
       }).catch(async (error: unknown) => {
         if (!(error instanceof LinearIntakeRefusedError) || !error.response) throw error;
         await this.enqueueSessionProgress(
@@ -16890,6 +16953,24 @@ const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
 const PROMPT_REFUSED_KEY = "prompt-refused:";
+
+/** The event key of a message sent from the Paws session page. */
+const PAWS_MESSAGE_KEY = "paws-message:";
+
+/** A turn sent with Start fresh on the Paws session page. */
+function asksPawsFreshStart(payload: string): boolean {
+  try {
+    const value: unknown = JSON.parse(payload);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      (value as Record<string, unknown>)["startFresh"] === true &&
+      typeof (value as Record<string, unknown>)["pawsMessage"] === "string"
+    );
+  } catch {
+    return false;
+  }
+}
 const PROMPT_REFUSED =
   "Paws couldn't deliver this message: the session was stopped. Send it again or resume the item.";
 const FIRST_ACTIVITY_HOLD_MS = 5_000;
