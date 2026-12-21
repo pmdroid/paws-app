@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
-import type {
-  IssueProvider,
-  IssueProviderConnection,
-  IssueProviderEvent,
-  IssueProviderStatus,
-  IssueWebhookResult,
-  ResolvedIssueActor,
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type IssueProvider,
+  type IssueProviderConnection,
+  type IssueProviderEvent,
+  type IssueProviderInstance,
+  type IssueProviderStatus,
+  type IssueWebhookResult,
+  type ResolvedIssueActor,
+  type SessionMirrorInboundEvent,
 } from "../plugins";
 import type { TrackerAdapter } from "./adapter";
 import { parseLinearIssueClosed } from "./administration";
@@ -13,10 +17,28 @@ import type { IntakePollSource } from "./catchup";
 import { sessionCreatedKey } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
 import { isRecord, readString } from "./read";
+import type { LinearSessionMirror } from "./session-mirror";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 
 /** The provider name Linear's issue provider uses on events and issue references. */
 export const LINEAR_ISSUE_PROVIDER = "linear";
+
+/** The Linear plugin's definition. Its settings are the session mirror's switch and detail. */
+export const linearIssueProviderDefinition = definePlugin({
+  kind: "issue-provider",
+  name: LINEAR_ISSUE_PROVIDER,
+  apiVersion: PLUGIN_API_VERSION,
+  implementationVersion: "1",
+  needs: [],
+  configSchema: {
+    type: "object",
+    properties: {
+      session_mirror: { type: "boolean" },
+      session_detail: { enum: ["quiet", "standard", "detailed"] },
+    },
+    additionalProperties: false,
+  },
+});
 
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 
@@ -29,6 +51,11 @@ export type LinearIssueProviderOptions = {
   /** Who a Linear user is, from the workspace's member list or Linear itself. */
   users?: (linearUserId: string) => Promise<ResolvedIssueActor | null>;
   connection: () => Promise<IssueProviderConnection>;
+  /**
+   * The plugin's session mirror. With it, a delegation's Linear agent session shows the Paws
+   * session, and prompts, answers and stops given there come back as session events.
+   */
+  mirror?: LinearSessionMirror;
   now?: () => number;
 };
 
@@ -90,9 +117,16 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       const payload = JSON.parse(raw) as Record<string, unknown>;
       const type = readString(payload, "type");
       const events: IssueProviderEvent[] = [];
+      const sessionEvents: SessionMirrorInboundEvent[] = [];
       if (type === "AgentSessionEvent" && accepted.action === "created") {
         const session = isRecord(payload["agentSession"]) ? payload["agentSession"] : null;
         const issue = session && isRecord(session["issue"]) ? session["issue"] : null;
+        if (session && accepted.sessionId && accepted.issueId && options.mirror)
+          await options.mirror.delegated({
+            linearSessionId: accepted.sessionId,
+            issueId: accepted.issueId,
+            createdAtMs: timeOf(readString(session, "createdAt")),
+          });
         if (session && accepted.sessionId && accepted.issueId)
           events.push(
             startEvent({
@@ -132,8 +166,16 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             occurredAtMs: timeOf(readString(data, "updatedAt")) ?? request.receivedAtMs,
           });
       }
-      // Prompts, comments and other deliveries are conversation: verified, but not intake.
-      return { verified: true, deliveryId, events };
+      // Prompts and stops in a mirrored session go to its Paws session; comments and other
+      // deliveries are verified, but not intake.
+      if (type === "AgentSessionEvent" && accepted.action === "prompted" && options.mirror)
+        sessionEvents.push(...(await options.mirror.fromWebhook(accepted)));
+      return {
+        verified: true,
+        deliveryId,
+        events,
+        ...(options.mirror ? { sessionEvents } : {}),
+      };
     },
 
     async poll(cursor) {
@@ -182,8 +224,15 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             occurredAtMs: issue.updatedAtMs,
           });
       }
+      if (options.mirror)
+        for (const activity of sighting.activities) latest = Math.max(latest, activity.updatedAtMs);
+      const sessionEvents = options.mirror ? await options.mirror.fromPoll(sighting) : null;
       // While Linear still has another page, the time cursor stays where it was.
-      return { events, cursor: sighting.caughtUp ? String(latest) : (cursor ?? String(sinceMs)) };
+      return {
+        events,
+        cursor: sighting.caughtUp ? String(latest) : (cursor ?? String(sinceMs)),
+        ...(sessionEvents === null ? {} : { sessionEvents }),
+      };
     },
 
     async load(externalId) {
@@ -234,6 +283,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         `${pull.repository} #${pull.number}`,
         pull.url,
       );
+      // The mirrored agent session links the pull request too, as it did before the plugin.
+      await options.mirror?.addLink(externalId, {
+        label: `${pull.repository} #${pull.number}`,
+        url: pull.url,
+      });
     },
 
     closingKeyword(issue) {
@@ -272,6 +326,23 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       evidence: true,
     });
   }
+}
+
+/**
+ * The Linear plugin as an installed issue provider: the provider and, when given, its session
+ * mirror. Nothing installs it yet; Linear work still runs through the Linear module.
+ */
+export function createLinearIssueProviderInstance(
+  options: LinearIssueProviderOptions & { pollIntervalMs?: number },
+): IssueProviderInstance {
+  const instance = options.instance ?? LINEAR_ISSUE_PROVIDER;
+  return {
+    instance,
+    definition: linearIssueProviderDefinition,
+    provider: createLinearIssueProvider({ ...options, instance }),
+    ...(options.mirror ? { sessionMirror: options.mirror } : {}),
+    ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
+  };
 }
 
 /**

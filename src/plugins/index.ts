@@ -26,6 +26,7 @@ export {
   type IssueRequestOptions,
   type IssueWebhookRequest,
   type IssueWebhookResult,
+  type JsonValue,
   type ResolvedIssueActor,
   type SessionMirror,
   type SessionMirrorEvent,

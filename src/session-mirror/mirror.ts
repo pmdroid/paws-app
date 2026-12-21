@@ -6,6 +6,7 @@ import {
   issueStartInstanceSteps,
   mirroredSessionItemSteps,
   onSessionMirrorEvent,
+  questionAnswererNameSteps,
   retrySessionMirrorEventSteps,
   retrySessionMirrorInboundSteps,
   settleSessionMirrorEventSteps,
@@ -84,7 +85,42 @@ export type SessionMirrorOptions = {
 
 export type SessionMirrorService = ReturnType<typeof createSessionMirror>;
 
-function eventOf(record: SessionMirrorEventRecord): SessionMirrorEvent {
+/** The marker between the item and the mirror's dedupe key in the key of an act from a mirror. */
+const MIRROR_ACT_MARKER = ":mirror:";
+
+/**
+ * The key of a message a mirror sent in. The session page records the message under it, so the
+ * timeline line it adds names the instance and event it came from.
+ */
+function mirrorActKey(input: {
+  itemId: string;
+  userId: string;
+  instance: string;
+  eventId: string;
+}): string {
+  return `${input.itemId}:${input.userId}${MIRROR_ACT_MARKER}${input.instance}:${input.eventId}`;
+}
+
+/** The instance and event a session entry's event id says it came from, among the given ones. */
+function mirrorActOrigin(
+  eventId: string,
+  instances: readonly string[],
+): { instance: string; eventId: string } | null {
+  if (!eventId.startsWith("activity:")) return null;
+  const at = eventId.indexOf(MIRROR_ACT_MARKER);
+  if (at === -1) return null;
+  const rest = eventId.slice(at + MIRROR_ACT_MARKER.length);
+  // The longest name first, so one instance name that starts another can't claim its events.
+  for (const instance of [...instances].sort((a, b) => b.length - a.length))
+    if (rest.startsWith(`${instance}:`) && rest.length > instance.length + 1)
+      return { instance, eventId: rest.slice(instance.length + 1) };
+  return null;
+}
+
+function eventOf(
+  record: SessionMirrorEventRecord,
+  context: { instances: readonly string[]; answeredByName?: string | null } = { instances: [] },
+): SessionMirrorEvent {
   const payload = record.payload;
   const text = (key: string): string => {
     const value = payload[key];
@@ -104,7 +140,10 @@ function eventOf(record: SessionMirrorEventRecord): SessionMirrorEvent {
     case "thought":
     case "action":
     case "response":
-    case "error":
+    case "error": {
+      const origin = mirrorActOrigin(record.eventId, context.instances);
+      return { ...base, kind: record.kind, body: text("body"), ...(origin ? { origin } : {}) };
+    }
     case "summary":
       return { ...base, kind: record.kind, body: text("body") };
     case "plan":
@@ -131,7 +170,13 @@ function eventOf(record: SessionMirrorEventRecord): SessionMirrorEvent {
       };
     }
     case "question_answered":
-      return { ...base, kind: record.kind, questionId: text("questionId"), answer: text("answer") };
+      return {
+        ...base,
+        kind: record.kind,
+        questionId: text("questionId"),
+        answer: text("answer"),
+        ...(context.answeredByName === undefined ? {} : { answeredByName: context.answeredByName }),
+      };
     case "waiting_on_person":
       return { ...base, kind: record.kind, reason: text("reason") };
     case "session_ended":
@@ -237,8 +282,15 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
     try {
+      const answeredBy = record.payload["answeredBy"];
+      const event = eventOf(record, {
+        instances: [...instances.keys()],
+        ...(record.kind === "question_answered" && typeof answeredBy === "string"
+          ? { answeredByName: await db.run((q) => questionAnswererNameSteps(q, answeredBy)) }
+          : {}),
+      });
       await Promise.race([
-        entry.sessionMirror.deliver(eventOf(record), { signal: abort.signal }),
+        entry.sessionMirror.deliver(event, { signal: abort.signal }),
         new Promise<never>((_, reject) => {
           timeout = setTimeout(() => {
             abort.abort();
@@ -317,7 +369,12 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     return await options.acts.message({
       ...act,
       body,
-      key: `${itemId}:${person.userId}:mirror:${record.dedupeKey}`,
+      key: mirrorActKey({
+        itemId,
+        userId: person.userId,
+        instance: record.instance,
+        eventId: record.eventId,
+      }),
     });
   }
 
