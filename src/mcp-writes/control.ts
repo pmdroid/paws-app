@@ -11,6 +11,7 @@ import {
   listMcpWriteRequestsSteps,
   listWorkItemRepositoriesSteps,
   mcpGrantSteps,
+  memberRepositoriesSteps,
   mcpWorkItemIdsSteps,
   mcpWriteRequestForKeySteps,
   mcpWriteRequestSteps,
@@ -29,7 +30,6 @@ import {
   type Steps,
 } from "../db";
 import type { ControlOutcome, ExecutionControlCore } from "../execution-controls";
-import { memberRepositoriesSteps } from "../improvements";
 import {
   WORK_CONTROL_EFFECTS,
   WORK_CONTROL_SCOPE,

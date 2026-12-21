@@ -3,7 +3,6 @@ export default [
   "scheduler",
   "finding-groups",
   "github",
-  "improvements",
   "journal",
   "core",
   "config",

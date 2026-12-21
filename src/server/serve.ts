@@ -264,11 +264,6 @@ export type ServerOptions = {
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
-  improvements?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   executionControls?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -580,7 +575,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           costExportStorage: options.costExportStorage,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
-          ...(options.improvements ? { improvements: options.improvements } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
             ? { readRepositoryAccess: options.readRepositoryAccess }
@@ -665,7 +659,6 @@ type Secrets = {
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
-  improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
@@ -967,13 +960,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
-        if (response !== null) return response;
-      }
-      if (
-        (path === "/api/improvements" || path.startsWith("/api/improvements/")) &&
-        secrets.improvements !== undefined
-      ) {
-        const response = await secrets.improvements(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
       if (path === WORK_API_PATH)
