@@ -10,7 +10,11 @@ import {
   setLinkAskStatus,
   spendLimits,
 } from "./link-ask";
-import { setQuestionAnswerDraft, setQuestionAnswerStatus } from "./question-answer";
+import {
+  setQuestionAnswerDraft,
+  setQuestionAnswerStatus,
+  setQuestionChoice,
+} from "./question-answer";
 import { render, type RenderModel } from "./render";
 
 const ISSUE = { view: "issues", id: "ENG-103" } as const;
@@ -54,6 +58,15 @@ function spendAsk(id: string, spend: StatusSpendAsk, extra: Partial<StatusLinkAs
 
 const SPEND = { spentUsd: 61.5, budgetUsd: 60, stepUsd: 60, runs: 2, split: true } as const;
 
+/** The rail's Issue limits rows as "!limit:label:value", "!" when the limit was reached. */
+function limits(html: string): string[] {
+  return [
+    ...html.matchAll(
+      /<div class="issue-limit" data-limit="([a-z]+)"( data-reached="")?>(?:<span data-issue-glyph="awaiting_input"><\/span>)?<span>([^<]+)<\/span><span class="issue-limit-value">([^<]+)<\/span>/g,
+    ),
+  ].map(([, limit, reached, label, value]) => `${reached ? "!" : ""}${limit}:${label}:${value}`);
+}
+
 function buttons(html: string): string[] {
   return [
     ...html.matchAll(
@@ -66,12 +79,13 @@ test("spend only: Keep going raises only the spend budget, and the turn limit is
   const html = page(spendAsk("Q-S1", { ...SPEND }));
   expect(spendLimits({ ...SPEND })).toBe("spend");
   expect(html).toContain('data-limits="spend"');
-  expect(html).toContain('<h2 id="link-ask-Q-S1">Agent spend budget</h2>');
-  expect(html).toContain(
-    '<span class="tabular-nums">$61.50</span> of a <span class="tabular-nums">$60</span> budget across 2 runs · limit reached',
-  );
+  expect(html).toContain('<h2 id="link-ask-Q-S1">The agent used its $60 budget</h2>');
+  expect(html).toContain('id="link-ask-kind-Q-S1">Agent spend budget</span>');
+  expect(limits(html)).toEqual(["!spend:Agent spend:$61.50 of $60"]);
   expect(html).not.toContain('data-limit="turns"');
-  expect(html).toContain("<b>Keep going</b> raises the spend budget by $60 to $120.");
+  expect(html).toContain(
+    "Paws paused before the next turn. Adding $60 raises the limit to $120 for this issue.",
+  );
   expect(html).not.toContain("turn limit");
   expect(buttons(html)).toEqual([
     "*continue:Keep going (+$60)",
@@ -89,13 +103,10 @@ test("turn limit only: Keep going adds turns and leaves the spend budget alone",
   };
   const html = page(spendAsk("Q-S2", spend));
   expect(spendLimits(spend)).toBe("turns");
-  expect(html).toContain('<h2 id="link-ask-Q-S2">Agent turn limit</h2>');
+  expect(html).toContain('<h2 id="link-ask-Q-S2">All 40 agent turns used</h2>');
+  expect(limits(html)).toEqual(["!turns:Agent turns:40 of 40", "spend:Agent spend:$12.25 of $60"]);
   expect(html).toContain(
-    '<span class="tabular-nums">40</span> of <span class="tabular-nums">40</span> turns · limit reached',
-  );
-  expect(html).toContain("budget across 2 runs · under budget");
-  expect(html).toContain(
-    "<b>Keep going</b> raises the turn limit by 10 turns to 50. The spend budget stays $60.",
+    "Paws paused before starting another turn. Adding 10 turns raises the limit to 50 and keeps the $60 spend cap.",
   );
   expect(html).not.toContain("$60 to $120");
   expect(keepGoingLabel(spend)).toBe("Keep going (+10 turns)");
@@ -107,10 +118,12 @@ test("both limits: Keep going raises the spend budget and the turn limit", () =>
   const html = page(spendAsk("Q-S3", spend));
   expect(spendLimits(spend)).toBe("both");
   expect(html).toContain("Agent turn limit and spend budget");
+  expect(html).toContain('<h2 id="link-ask-Q-S3">Both limits have been reached</h2>');
   expect(html).toContain(
-    "<b>Keep going</b> raises the spend budget by $60 to $120 and the turn limit by 1 turn to 41.",
+    "Paws needs permission to start another turn. Continuing raises the limits for this issue to 41 turns and $120.",
   );
-  expect(buttons(html)[0]).toBe("*continue:Keep going (+$60, +1 turn)");
+  expect(limits(html)).toEqual(["!turns:Agent turns:41 of 40", "!spend:Agent spend:$61.50 of $60"]);
+  expect(buttons(html)[0]).toBe("*continue:Keep going (+1 turn, +$60)");
 });
 
 test("a spend ask without a split option shows no Split, and only the decisions the server takes", () => {
@@ -119,7 +132,7 @@ test("a spend ask without a split option shows no Split, and only the decisions 
   expect(noSplit).not.toContain("Split the issue");
   const listed = page(spendAsk("Q-S5", { ...SPEND }, { decisions: ["continue"] }));
   expect(buttons(listed)).toEqual(["*continue:Keep going (+$60)"]);
-  expect(listed).not.toContain("<b>Stop</b>");
+  expect(listed).not.toContain("Stop ends the work");
 });
 
 function roundsAsk(id: string, rounds: Partial<NonNullable<StatusLinkAsk["rounds"]>>, extra = {}) {
@@ -151,15 +164,24 @@ function roundsAsk(id: string, rounds: Partial<NonNullable<StatusLinkAsk["rounds
 
 test("exhausted review rounds show rounds used, the grant, and the recurring finding", () => {
   const html = page(roundsAsk("Q-R1", {}));
+  expect(html).toContain('<h2 id="link-ask-Q-R1">2 review rounds failed</h2>');
+  expect(limits(html)).toEqual(["!rounds:Review rounds:2 of 4"]);
+  expect(html).toContain("The class of bug that keeps coming back is “unchecked null”.");
   expect(html).toContain(
-    '<span class="tabular-nums">2</span> failed · <span class="tabular-nums">4</span> allowed per grant · limit reached',
+    '<summary>Open findings<small class="end">1 recurring</small></summary><pre class="review-open">1. P1 src/auth/session.ts:42: unchecked null</pre>',
   );
-  expect(html).toContain("<dt>Recurring finding</dt><dd>unchecked null</dd>");
   expect(buttons(html)).toEqual([
-    "*rethink:Rethink the approach",
-    "continue:Keep going",
+    "*continue:Allow 4 more rounds",
+    "rethink:Rethink the approach",
     "stop:Stop",
   ]);
+  const spent = page(
+    roundsAsk("Q-R5", {
+      rounds: [1, 2, 3, 4].map((round) => ({ head: `${round}`.repeat(10), findings: 2 })),
+    }),
+  );
+  expect(spent).toContain('<h2 id="link-ask-Q-R5">All 4 review rounds used</h2>');
+  expect(limits(spent)).toEqual(["!rounds:Review rounds:4 of 4"]);
   expect(html).not.toContain('value="split"');
 });
 
@@ -170,14 +192,14 @@ test("a recommended split leads the rounds choices and says why; Split asks for 
   expect(buttons(html)).toEqual([
     "*split:Split the issue",
     "rethink:Rethink the approach",
-    "continue:Keep going",
+    "continue:Allow 4 more rounds",
     "stop:Stop",
   ]);
-  expect(html).toContain("<b>Split the issue</b> asks the agent for a split proposal");
+  expect(html).toContain("Split the issue asks the agent for a split proposal");
   const offered = page(roundsAsk("Q-R3", { split: true }));
   expect(buttons(offered)).toEqual([
-    "*rethink:Rethink the approach",
-    "continue:Keep going",
+    "*continue:Allow 4 more rounds",
+    "rethink:Rethink the approach",
     "split:Split the issue",
     "stop:Stop",
   ]);
@@ -185,8 +207,8 @@ test("a recommended split leads the rounds choices and says why; Split asks for 
 
 test("rounds show only the decisions the server lists", () => {
   const html = page(roundsAsk("Q-R4", { split: true }, { decisions: ["rethink", "continue"] }));
-  expect(buttons(html)).toEqual(["*rethink:Rethink the approach", "continue:Keep going"]);
-  expect(html).not.toContain("<b>Stop</b>");
+  expect(buttons(html)).toEqual(["*continue:Allow 4 more rounds", "rethink:Rethink the approach"]);
+  expect(html).not.toContain("Stop ends the work");
 });
 
 test("an agent question before the first commit has its choices, free text and no commit", () => {
@@ -203,10 +225,16 @@ test("an agent question before the first commit has its choices, free text and n
   for (const mode of [undefined, "simple"] as const) {
     const html = page(snapshot, mode);
     expect(html).toContain('data-question-answer="Q-A1"');
-    expect(html).toContain('name="option" value="CSV"');
-    expect(html).toContain('name="option" value="JSON"');
-    expect(html).toContain("agent recommends");
-    expect(html).toContain('<textarea name="answer"');
+    expect(html).toContain(
+      '<h2 class="issue-ask-prompt" id="question-title-Q-A1">Which export format should the download use?</h2>',
+    );
+    expect(html).toContain(
+      '<label><input type="radio" name="option-Q-A1" value="CSV">CSV<small class="issue-ask-rec">Recommended</small></label>',
+    );
+    expect(html).toContain('<input type="radio" name="option-Q-A1" value="JSON">');
+    expect(html).toContain(
+      'placeholder="Add context for the agent (optional)…"></textarea><button class="btn primary" type="submit" disabled="">Reply and resume</button>',
+    );
     expect(html).toContain("The issue names CSV and JSON.");
     expect(html).not.toContain("Commit <span");
     expect(html).toContain("Answering here also posts your answer in Linear.");
@@ -226,14 +254,55 @@ test("a standalone question with no Linear conversation offers no Linear answer"
   expect(card).not.toContain("Linear");
 });
 
-test("several pending questions each get their own prompt and form", () => {
-  const snapshot = withQuestion({ id: "Q-M1", answerable: true });
-  snapshot.questions.push({ ...snapshot.questions[0]!, id: "Q-M2", title: "Which bucket?" });
+test("several pending questions share one form with a numbered fieldset each", () => {
+  const snapshot = withQuestion({
+    id: "Q-M1",
+    answerable: true,
+    title: "Should a match be case-sensitive?",
+    options: ["Match case exactly", "Ignore case"],
+  });
+  snapshot.questions.push({
+    ...snapshot.questions[0]!,
+    id: "Q-M2",
+    title: "Which bucket?",
+    options: [],
+  });
   const html = page(snapshot, "simple");
-  expect(html).toContain("Question 1 of 2");
-  expect(html).toContain("Question 2 of 2");
-  expect(html).toContain('data-question-answer="Q-M1"');
-  expect(html).toContain('data-question-answer="Q-M2"');
+  expect(html).toContain('data-question-group="Q-M1 Q-M2"');
+  expect(html).toContain(
+    '<h2 class="issue-ask-prompt" id="question-title-Q-M1">The agent has 2 questions</h2><p class="issue-ask-reason">Answer both questions to resume.</p>',
+  );
+  expect(html).toContain(
+    '<fieldset id="question-Q-M1" data-question="Q-M1"><legend>1. Should a match be case-sensitive?</legend>',
+  );
+  expect(html).toContain("<legend>2. Which bucket?</legend>");
+  // A question without choices in a group gets its own answer field.
+  expect(html).toContain('<textarea name="answer-Q-M2" data-question-draft="Q-M2"');
+  expect(html).not.toContain('data-question-answer="Q-M1"');
+  expect(html.match(/Reply and resume/g)).toHaveLength(1);
+  expect(html).toContain('type="submit" disabled="">Reply and resume</button>');
+  // Send is enabled once every question has an answer.
+  setQuestionChoice("Q-M1", "Ignore case");
+  setQuestionAnswerDraft("Q-M2", "uploads");
+  const ready = page(snapshot, "simple");
+  expect(ready).toContain('value="Ignore case" checked=""');
+  expect(ready).toContain('<button class="btn primary" type="submit">Reply and resume</button>');
+  setQuestionChoice("Q-M1", null);
+  setQuestionAnswerDraft("Q-M2", null);
+});
+
+test("one question without choices asks for a typed answer", () => {
+  const snapshot = withQuestion({
+    id: "Q-F1",
+    answerable: true,
+    title: "Should a match be case-sensitive?",
+    body: "The agent is waiting for your answer.",
+  });
+  const html = page(snapshot, "detailed");
+  expect(html).toContain('data-question-answer="Q-F1"');
+  expect(html).toContain('<p class="issue-ask-reason">The agent is waiting for your answer.</p>');
+  expect(html).not.toContain("<fieldset");
+  expect(html).toContain('aria-label="Your answer" placeholder="Type your answer…"');
 });
 
 test("a question listed twice is one decision", () => {
@@ -357,4 +426,17 @@ test("the detail response carries a question asked before the first commit, and 
     turns: { count: 40, limit: 40, step: 10 },
   });
   expect(third!.linkAsk!.rounds).toMatchObject({ split: true, recommendSplit: "Two modules." });
+});
+
+test("the issue layout puts Issue limits first in the rail, and the decision has no limits list", () => {
+  const spend = { ...SPEND, turns: { count: 20, limit: 20, step: 5 } };
+  for (const mode of ["simple", "detailed"] as const) {
+    const html = page(spendAsk("Q-RL1", spend), mode);
+    const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
+    expect(rail.indexOf('<h2 id="issue-limits-heading">Issue limits</h2>')).toBeGreaterThan(-1);
+    expect(rail.indexOf("Issue limits")).toBeLessThan(rail.indexOf("<h2>Properties</h2>"));
+    const card = html.slice(html.indexOf('id="spend-budget"'), html.indexOf("</section>"));
+    expect(card).not.toContain("issue-limit");
+    expect(html.match(/class="issue-limits"/g)).toHaveLength(1);
+  }
 });

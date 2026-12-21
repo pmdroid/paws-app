@@ -1,1 +1,295 @@
 /* Issue page: Questions, budget and review-limit decisions, failed checks. */
+/*
+ * Values follow the reference mock (#decision, #usage, #steer fieldsets, #failure). Mock values
+ * with no design token: the decision block's 20px bottom padding and margin, the 6px legend gap,
+ * the 10px button padding, the 1.65 code line height and the 2px failure rule.
+ */
+
+/* Decision block: a limit or question decision, no box, a hairline under it. */
+.issue-page .issue-decision {
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--g3);
+  padding: 0 0 20px;
+}
+.issue-page .issue-decision > h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--control);
+  margin: 0 0 var(--s-1);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page .issue-decision p {
+  margin: var(--s-1) 0 0;
+  color: var(--g8);
+}
+.issue-page .issue-decision ol {
+  margin: var(--s-1) 0 0;
+  padding-left: 20px;
+  list-style: decimal;
+}
+.issue-page .issue-decision li {
+  margin: var(--s-1) 0;
+}
+.issue-page .issue-decision .link-ask-form {
+  display: block;
+}
+.issue-page .issue-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+.issue-page .issue-decision-actions .btn {
+  height: var(--control);
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.issue-page .issue-decision-actions .btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.issue-page .issue-decision-who {
+  display: block;
+  margin-top: var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-decision .link-ask-form [role="status"]:empty {
+  display: none;
+}
+
+/* Folds inside a decision: open findings, round history, the optional note, a failed check. */
+.issue-page :is(.issue-decision-fold, .issue-decision-note, .issue-failure) {
+  margin-top: var(--s-2);
+}
+.issue-page :is(.issue-decision-fold, .issue-decision-note, .issue-failure) > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--row);
+  border-bottom: 1px solid var(--g3);
+  cursor: pointer;
+  list-style: none;
+}
+.issue-page
+  :is(.issue-decision-fold, .issue-decision-note, .issue-failure)
+  > summary::-webkit-details-marker {
+  display: none;
+}
+.issue-page :is(.issue-decision-fold, .issue-decision-note, .issue-failure) > summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 3px 4px;
+  border: solid var(--g7);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.issue-page :is(.issue-decision-fold, .issue-decision-note, .issue-failure)[open] > summary::after {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+.issue-page :is(.issue-decision-fold, .issue-decision-note, .issue-failure) > summary:hover {
+  background: var(--g2);
+}
+.issue-page
+  :is(.issue-decision-fold, .issue-decision-note, .issue-failure)
+  > summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-page :is(.issue-decision-fold, .issue-failure) small.end,
+.issue-page :is(.issue-decision-fold, .issue-failure) .end {
+  margin-left: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.issue-page :is(.issue-decision-fold, .issue-failure) pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+  color: var(--g8);
+  font: var(--t-meta) / 1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-page .issue-decision-note textarea {
+  width: 100%;
+  margin-top: var(--s-2);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-s);
+  padding: var(--s-2);
+  background: var(--g0);
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-page .issue-decision-note textarea:focus {
+  outline: 1px solid var(--accent);
+}
+
+/* A failed check's log: open, with a red rule on the left. */
+.issue-page .issue-failure {
+  margin: var(--s-3) 0;
+}
+.issue-page .issue-failure > summary {
+  font-weight: 500;
+}
+.issue-page .issue-failure pre {
+  /* Bounded so a long log does not push the decision off the page. */
+  max-height: calc(12 * var(--control));
+  overflow: auto;
+  border-left: 2px solid var(--bad);
+}
+
+/* The rail's Issue limits: one 32px row a limit, the input glyph on a limit that was reached. */
+.issue-page .issue-limits {
+  margin-bottom: 20px;
+}
+.issue-page .issue-limits > h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  margin: 0 0 var(--s-3);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page .issue-limit {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--row);
+  border-bottom: 1px solid var(--g3);
+  font-size: var(--t-body);
+}
+.issue-page .issue-limit-value {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Questions: the steer form with a fieldset of radios per question and one reply box. */
+.issue-page .issue-ask {
+  display: block;
+  margin: 0 0 20px;
+}
+.issue-page .issue-ask-prompt {
+  margin: 0;
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.issue-page .issue-ask-reason {
+  margin: var(--s-1) 0 var(--s-2);
+  color: var(--g8);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.issue-page .issue-ask fieldset {
+  min-width: 0;
+  margin: var(--s-3) 0;
+  border: none;
+  padding: 0;
+}
+.issue-page .issue-ask legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 500;
+}
+.issue-page .issue-ask fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control);
+  margin-right: var(--s-4);
+  font-weight: 400;
+  cursor: pointer;
+}
+.issue-page .issue-ask input[type="radio"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.issue-page .issue-ask-rec {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-ask fieldset textarea {
+  width: 100%;
+  margin-top: var(--s-1);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-s);
+  padding: var(--s-2);
+  background: var(--g0);
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-page .issue-ask fieldset textarea:focus {
+  outline: 1px solid var(--accent);
+}
+.issue-page .issue-ask-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-m);
+  padding: var(--s-2);
+  background: var(--g0);
+}
+.issue-page .issue-ask-box:focus-within {
+  border-color: var(--accent);
+}
+.issue-page .issue-ask-box textarea {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  padding: var(--s-1);
+  background: transparent;
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-page .issue-ask-box textarea::placeholder {
+  color: var(--g7);
+}
+.issue-page .issue-ask-box .btn.primary {
+  height: var(--control);
+  border: none;
+  padding: 0 10px;
+}
+.issue-page .issue-ask-box .btn.primary:disabled {
+  background: var(--g2);
+  color: var(--g7);
+  cursor: default;
+}
+.issue-page :is(.issue-ask-status, .issue-ask-note) {
+  display: block;
+  margin-top: var(--s-1);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-ask-links {
+  margin-top: var(--s-2);
+  font-size: var(--t-meta);
+}
+
+@media (max-width: 540px) {
+  .issue-page .issue-ask-box {
+    flex-wrap: wrap;
+  }
+  .issue-page .issue-ask-box textarea {
+    flex-basis: 100%;
+  }
+  .issue-page .issue-ask-box .btn.primary {
+    margin-left: auto;
+  }
+}

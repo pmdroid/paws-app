@@ -11,6 +11,18 @@ export function setQuestionAnswerDraft(questionId: string, answer: string | null
   else drafts.set(questionId, answer);
 }
 
+const choices = new Map<string, string>();
+
+/** The choice a person picked for a question on the issue page, kept across repaints. */
+export function questionChoice(questionId: string): string {
+  return choices.get(questionId) ?? "";
+}
+
+export function setQuestionChoice(questionId: string, choice: string | null): void {
+  if (choice === null) choices.delete(questionId);
+  else choices.set(questionId, choice);
+}
+
 export function questionAnswerMessage(questionId: string): string {
   return messages.get(questionId) ?? "";
 }
