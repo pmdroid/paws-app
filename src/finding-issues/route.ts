@@ -14,6 +14,7 @@ import {
   type ReviewFindingIssue,
   type WorkItemRecord,
   type WorkspaceSession,
+  itemVisibleWith,
 } from "../db";
 import { journalCaught } from "../journal";
 import type { FiledFindingIssue, FindingIssueRequest } from "../linear";
@@ -205,10 +206,7 @@ function reply(issue: ReviewFindingIssue, filed: boolean) {
 function* visibleItemSteps(q: Q, id: string, sessionIds: readonly string[]) {
   const items: WorkItemRecord[] = yield* listWorkItemsSteps(q);
   const matches = items.filter(
-    (item) =>
-      (item.linearIdentifier === id || item.id === id) &&
-      item.sessionKey !== null &&
-      sessionIds.includes(item.sessionKey),
+    (item) => (item.linearIdentifier === id || item.id === id) && itemVisibleWith(item, sessionIds),
   );
   return matches.at(-1) ?? null;
 }

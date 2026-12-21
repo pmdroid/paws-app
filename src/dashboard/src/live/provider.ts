@@ -132,6 +132,7 @@ import {
   type CloseoutOutputPointer,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
+  itemVisibleWith,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
@@ -530,10 +531,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
 }
 
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
-  return (
-    options.sessionIds === undefined ||
-    (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey))
-  );
+  return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
 
 async function readEvidenceList(

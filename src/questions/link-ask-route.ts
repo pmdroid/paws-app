@@ -135,7 +135,8 @@ export async function handleLinkAskAnswer(
   if (!workspaceMemberUsable(member)) return refuse();
   // Work with no source has no Linear session: a Paws account decides without a Linear user.
   const answeredBy =
-    member.linearUserId ?? (pawsOnly || item.issue === null ? pawsAnswererId(principal.userId) : null);
+    member.linearUserId ??
+    (pawsOnly || item.issue === null ? pawsAnswererId(principal.userId) : null);
   if (!answeredBy) return refuse();
   const result = await options.submit({
     questionId: ask.questionId,

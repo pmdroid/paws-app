@@ -166,6 +166,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  itemVisibleWith,
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
@@ -1373,7 +1374,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
                 artifact === null
                   ? null
                   : await store.run((q) => getWorkItemSteps(q, artifact.itemId));
-              if (item?.sessionKey == null || !sessionIds.includes(item.sessionKey)) return null;
+              if (item === null || !itemVisibleWith(item, sessionIds)) return null;
             }
             return secrets.readLinearArtifact!(id, signal);
           },

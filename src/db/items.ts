@@ -1,3 +1,4 @@
+import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
@@ -199,7 +200,7 @@ export function* listWorkItemsByStatesSteps(
       .where(
         and(
           inArray(workItem.state, [...states]),
-          sessionKeys === undefined ? undefined : inArray(workItem.sessionKey, [...sessionKeys]),
+          sessionKeys === undefined ? undefined : itemVisibleSql(workItem, sessionKeys),
         ),
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),

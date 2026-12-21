@@ -1,8 +1,21 @@
-import { and, asc, eq, exists, inArray, isNotNull, not, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { Q, Steps, Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { teamRepositoryAllowedSql } from "./repository-catalog";
 import { linearSessionAllowedSql } from "./linear-access";
+import { nativeItemVisibilityKey } from "./visible-items";
 
 export function sessionRepositoryAllowed(repository: SQL): SQL {
   const parts = teamRepositoryAllowedSql("workspace.id", "linear_session.team_id", "\0").split(
@@ -70,7 +83,33 @@ export function* workspaceSessionIdsSteps(
   userId: string,
   clientId: string,
 ): Steps<string[]> {
-  return yield* workspaceSessionCandidatesSteps(q, workspaceId, userId, clientId, true);
+  const sessions = yield* workspaceSessionCandidatesSteps(q, workspaceId, userId, clientId, true);
+  const native = yield* workspaceNativeItemKeysSteps(q, workspaceId, userId);
+  return [...sessions, ...native];
+}
+
+/**
+ * Work with no source that a usable member of the workspace may see. Every member works on every
+ * connected repository, so they see all of the workspace's work that started in Paws.
+ */
+export function* workspaceNativeItemKeysSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+): Steps<string[]> {
+  const { workStart: ws, workItem: i, workspaceMember: m } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ itemId: ws.itemId })
+      .from(ws)
+      .innerJoin(i, eq(i.id, ws.itemId))
+      .innerJoin(m, and(eq(m.workspaceId, ws.workspaceId), eq(m.userId, userId)))
+      .where(
+        and(eq(ws.workspaceId, workspaceId), isNull(i.sessionKey), workspaceMemberUsableWhere(m)),
+      )
+      .orderBy(asc(ws.itemId)),
+  );
+  return rows.map((row) => nativeItemVisibilityKey(row.itemId));
 }
 
 export function workspaceSessionIds(

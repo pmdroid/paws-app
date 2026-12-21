@@ -114,6 +114,7 @@ export * from "./workspace";
 export * from "./workspace-auth";
 export * from "./workspace-invites";
 export * from "./workspace-scope";
+export * from "./visible-items";
 export * from "./dashboard-aliases";
 export * from "./linear-issue-context";
 export * from "./github-attribution";

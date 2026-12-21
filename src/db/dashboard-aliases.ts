@@ -1,3 +1,4 @@
+import { itemVisibleSql } from "./visible-items";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
@@ -11,8 +12,7 @@ export function* resolveDashboardAliasSteps(
 ) {
   const { run, workItem } = q.t;
   const publicId = sql<string>`CASE WHEN coalesce(trim(${workItem.linearIdentifier}), '') = '' THEN ${workItem.id} ELSE trim(${workItem.linearIdentifier}) END`;
-  const visible =
-    sessionIds === undefined ? undefined : inArray(workItem.sessionKey, [...sessionIds]);
+  const visible = sessionIds === undefined ? undefined : itemVisibleSql(workItem, sessionIds);
   function* runAlias() {
     const row = yield* q.one(
       q.orm

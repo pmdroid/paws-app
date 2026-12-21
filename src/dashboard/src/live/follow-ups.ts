@@ -6,6 +6,7 @@ import {
   type Db,
   type WorkItemFact,
   type WorkItemRecord,
+  itemVisibleWith,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusFiledFrom, StatusFollowUp } from "../contract";
@@ -33,8 +34,7 @@ export async function followUpsFor(
     known?.facts ??
     new Map((await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]));
   const visible = (record: WorkItemRecord) =>
-    options.sessionIds === undefined ||
-    (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey));
+    options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
   const byIssue = latestByLinearIssue(all, facts);
   const own = new Set(records.map((record) => record.id));
   const rows = [];
