@@ -83,7 +83,7 @@ function* startAllowedSteps(q: Q, principal: WorkspacePrincipal): Steps<string |
   const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
   if (member === null) return "Only members of this Paws workspace can start work.";
   if (isObserver(member.role)) return OBSERVER;
-  const eligibility = canAct({ id: member.linearUserId, member }, "delegate");
+  const eligibility = canAct({ id: member.linearUserId ?? member.userId, member }, "delegate");
   return eligibility.allowed ? null : eligibility.reason;
 }
 
