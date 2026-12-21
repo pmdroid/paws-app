@@ -3951,7 +3951,12 @@ export function createGitHubIntegration(input: {
     identity: input.integrationIdentity,
     authorize: async (item: WorkItemRecord, signal: AbortSignal) => {
       const selected = await input.repositoryForItem(item);
-      if (selected === null) return false;
+      if (selected === null)
+        return {
+          denied: true,
+          reason:
+            "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
+        };
       return input.authorizeItem ? input.authorizeItem(item, signal, selected) : true;
     },
     async check(item: WorkItemRecord, signal: AbortSignal) {

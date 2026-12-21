@@ -2756,7 +2756,13 @@ export class Orchestrator {
         }
         const blocked = await this.reviewerBlocked(item, job);
         if (blocked !== null && blocked !== "asked")
-          await this.waitForVerification(job, context, item, blocked);
+          await this.waitForVerification(
+            job,
+            context,
+            item,
+            blocked,
+            blocked === "offline" && !(await this.issueVmOnTheWay(item)),
+          );
         if (blocked !== null) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
@@ -8952,6 +8958,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     context: JobContext,
     item: WorkItemRecord,
     reason?: PlacementRefusalCode,
+    noRunner = false,
   ): Promise<void> {
     const backendBusy =
       item.currentRunId !== null &&
@@ -8975,10 +8982,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       reason !== "upgrading" &&
       this.now() - since >= VERIFICATION_OWNER_WAIT_MS &&
       !backendBusy &&
-      (await this.verificationHolder(current)) === "runner"
+      (noRunner || (await this.verificationHolder(current)) === "runner")
     ) {
+      const minutes = VERIFICATION_OWNER_WAIT_MS / 60_000;
       this.options.journal?.(
-        `reverify job ${job.id} stalled for item ${item.id}: ownership held for ${VERIFICATION_OWNER_WAIT_MS / 60_000} minutes`,
+        `reverify job ${job.id} stalled for item ${item.id}: ${noRunner ? "no runner" : "ownership held"} for ${minutes} minutes`,
       );
       if (this.activitySession(current) === null) {
         await this.fail(
@@ -8992,7 +9000,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.askCloseoutHelp(
           current,
           undefined,
-          `Closeout: blocked\nVerification has waited ${VERIFICATION_OWNER_WAIT_MS / 60_000} minutes for the runner. Check the runner and retry once it is ready.`,
+          noRunner
+            ? `Closeout: blocked\nNo runner is available for this item's Closeout. Verification has waited ${minutes} minutes for one. Retry once its owner has a runner or an issue VM.`
+            : `Closeout: blocked\nVerification has waited ${minutes} minutes for the runner. Check the runner and retry once it is ready.`,
         );
       } catch (error) {
         const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -9117,6 +9127,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.now() - 2 * 60_000,
       ))
     );
+  }
+
+  private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
+    const { issueVm } = this.options;
+    if (!issueVm || item.state !== "verifying") return false;
+    if (!(await prepareIssueVm(this.issueVmPlacementState(), item, issueVm, true))) return false;
+    const vm = await this.store.run((q) => latestItemIssueVmSteps(q, item.id));
+    return hasLiveIssueVm(vm) && vm?.want === "awake";
   }
 
   private verificationHolder(item: WorkItemRecord): Promise<"process" | "runner" | null> {
@@ -16544,10 +16562,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ))
         )
           return false;
-        if (auth && !(await auth.ensure(item, "initial", controller.signal))) {
+        const gateOpen = async () => {
+          if (!auth || (await auth.ensure(item, "initial", controller.signal))) return true;
           await this.flush();
           return false;
-        }
+        };
+        if (savedAnswer && !(await gateOpen())) return false;
         const accessible =
           !this.options.repositoryAccess ||
           (await this.options.repositoryAccess(selected, controller.signal, access));
@@ -16555,6 +16575,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (await this.stopped(item.id)) return false;
         if (accessible) {
           await this.store.transaction((q) => bindWorkItemRepositorySteps(q, item.id, selected!));
+          if (!savedAnswer && !(await gateOpen())) return false;
           if (savedAnswer)
             await this.store.transaction((q) =>
               enqueueOutboxOnceSteps(q, {
