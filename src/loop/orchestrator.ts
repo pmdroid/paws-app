@@ -5095,6 +5095,50 @@ export class Orchestrator {
     return hinted && "bind" in hinted ? hinted.bind : null;
   }
 
+  private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
+    const linearIssueId = item.linearIssueId;
+    if (linearIssueId === null || !this.tracker?.issueRepositorySuggestions) return null;
+    const candidates = await listRepositoryCandidates(
+      this.store,
+      item.sessionKey,
+      this.options.repositories ?? [],
+    );
+    if (candidates.length < 2) return null;
+    const pool = candidates.map((candidate) =>
+      `${candidate.owner}/${candidate.repo}`.toLowerCase(),
+    );
+    const kept = (await this.store.run((q) =>
+      getTaskLinearReadSteps(q, item.id, "repository_suggestions"),
+    )) as { pool: string[]; suggestions: RepositorySuggestion[] } | undefined;
+    let suggestions: readonly RepositorySuggestion[] | undefined = kept?.suggestions;
+    if (!kept || !pool.every((name) => kept.pool.includes(name))) {
+      const read = await linearCaller("repository-hints", () =>
+        this.tracker!.issueRepositorySuggestions!(
+          {
+            issueId: linearIssueId,
+            candidateRepositories: candidates.map((candidate) => ({
+              hostname: "github.com",
+              repositoryFullName: `${candidate.owner}/${candidate.repo}`,
+            })),
+          },
+          { signal: this.authRecoveryController.signal },
+        ),
+      );
+      suggestions = read;
+      await this.store.run((q) =>
+        keepTaskLinearReadSteps(
+          q,
+          item.id,
+          "repository_suggestions",
+          { pool, suggestions: read },
+          this.now(),
+        ),
+      );
+    }
+    const choice = chooseRepository(candidates, suggestions ?? []);
+    return "bind" in choice ? choice.bind : null;
+  }
+
   private async hasOpenPawsPull(item: WorkItemRecord): Promise<boolean> {
     try {
       const repository = await this.repositoryBeforeSelection(item);
@@ -12266,16 +12310,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async readRepositoryAdmission(item: WorkItemRecord) {
-    const repository = await this.repositoryBeforeSelection(item).catch((error: unknown) => {
-      journalCaught(
-        error,
-        "orchestrator.readRepositoryAdmission",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-      return null;
-    });
+    const repository = await this.repositoryBeforeSelection(item)
+      .then((known) => known ?? this.suggestedRepository(item))
+      .catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.readRepositoryAdmission",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        return null;
+      });
     let file: RepositoryConfig | undefined;
     if (repository) {
       const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
