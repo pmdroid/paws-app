@@ -19,6 +19,8 @@ export interface Screen {
    * answers every address not listed.
    */
   api?: Record<string, unknown>;
+  /** SVG pictures by address, for pages that show stored files. */
+  pictures?: Record<string, string>;
   /** The time the page thinks it is. */
   now?: string;
   /** Viewport widths; every width is 900 pixels high. */

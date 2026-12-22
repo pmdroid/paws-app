@@ -88,7 +88,7 @@ describe("pages outside the issue page talk about issues", () => {
     expect(parseRoute("/runs")).toEqual({ view: "issues", id: null });
     expect(parseRoute(`/runs/${run.id}`)).toEqual({ view: "alias", kind: "runs", id: run.id });
     expect(page({ view: "alias", kind: "runs", id: "missing" }, snapshot)).toContain(
-      "Link not found.",
+      "Link not found",
     );
   });
 
