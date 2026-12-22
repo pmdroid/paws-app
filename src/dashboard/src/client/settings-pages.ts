@@ -48,10 +48,11 @@ export const WORKSPACE_PAGES = [
       "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
     sections: [
       "Global defaults",
-      "Allowed agents and models",
-      "Label presets",
       "Implementer",
       "Reviewer",
+      "Reviewer fallback",
+      "Helper",
+      "Routing presets",
       "Model",
       "Effort",
     ],
