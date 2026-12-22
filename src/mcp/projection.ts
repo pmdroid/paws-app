@@ -31,7 +31,9 @@ export function clip(text: string, max: number = RUNTIME_LIMITS.maxTextChars): s
 }
 
 export const REDACTED = "[redacted]";
-const PAWS_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+/** Paws access and refresh tokens, and the unprefixed 32-byte secrets such as sign-in codes. */
+const PAWS_TOKEN =
+  /(?<![A-Za-z0-9_-])(?:paws(?:at|rt)_[A-Za-z0-9_-]{49}|[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
 
 export function redactTokens(text: string): string {
   return text.replace(PAWS_TOKEN, REDACTED);
