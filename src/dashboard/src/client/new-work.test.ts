@@ -352,6 +352,269 @@ describe("New work panel", () => {
     expect(calls[0]!["itemId"]).toBeUndefined();
   });
 
+  test("template creates a clean brief", async () => {
+    const template = {
+      id: "tpl-1",
+      name: "Widget sort",
+      title: fields.title,
+      brief: fields.brief,
+      acceptanceCriteria: null,
+      repository: fields.repository,
+      mode: fields.mode,
+    };
+    const { sent, send } = stubFetch([
+      json({ itemId: "01J", key: "PAWS-1", created: true }, 201),
+      json({ itemId: "01K", key: "PAWS-2", created: true }, 201),
+    ]);
+    let optionChecks = 0;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates") && (!init?.method || init.method === "GET"))
+        return Response.json({ templates: [template] });
+      if (url.endsWith("/api/work") && (!init?.method || init.method === "GET")) {
+        optionChecks++;
+        return Response.json({
+          canStart: true,
+          repositories: [fields.repository],
+          modes: ["code"],
+        });
+      }
+      if (url.endsWith("/api/work") && init?.method === "POST") return send(url, init);
+      return Response.json({}, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    title.value = "Draft to replace";
+    const reuse = () =>
+      root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    reuse();
+    await until(() => title.value === fields.title && optionChecks === 2);
+    reuse();
+    await until(
+      () =>
+        optionChecks === 3 &&
+        !root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.disabled,
+    );
+    expect(sent).toHaveLength(0);
+    expect(title.value).toBe(fields.title);
+    expect(root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value).toBe(fields.brief);
+    expect(root.querySelector<HTMLSelectElement>('[name="repository"]')!.value).toBe(
+      fields.repository,
+    );
+    expect(root.querySelector<HTMLSelectElement>('[name="mode"]')!.value).toBe(fields.mode);
+    start(root);
+    await until(() => opened.length === 1);
+    expect(sent).toHaveLength(1);
+    reuse();
+    await until(() => title.value === fields.title && optionChecks === 4);
+    await until(
+      () => !root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.disabled,
+    );
+    expect(sent).toHaveLength(1);
+    start(root);
+    await until(() => opened.length === 2);
+    expect(sent).toHaveLength(2);
+    expect(opened).toEqual(["PAWS-1", "PAWS-2"]);
+    const bodies = sent.map((entry) => JSON.parse(entry.init.body as string));
+    expect(bodies.every((body) => typeof body.clientToken === "string")).toBe(true);
+    expect(bodies[0].clientToken).not.toBe(bodies[1].clientToken);
+    expect(bodies).toEqual([
+      expect.objectContaining({
+        title: fields.title,
+        brief: fields.brief,
+        acceptanceCriteria: null,
+        repository: fields.repository,
+        mode: fields.mode,
+      }),
+      expect.objectContaining({
+        title: fields.title,
+        brief: fields.brief,
+        acceptanceCriteria: null,
+        repository: fields.repository,
+        mode: fields.mode,
+      }),
+    ]);
+  });
+
+  test("saves, edits and removes a template without starting work or clearing the brief", async () => {
+    document.head.innerHTML = '<meta name="paws-csrf" content="csrf-tpl" />';
+    const calls: {
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: unknown;
+    }[] = [];
+    let storedTemplate = {
+      id: "tpl-1",
+      name: "Widget brief",
+      title: "Sort widgets",
+      brief: "Add a colour sort.",
+      acceptanceCriteria: "Grey last.",
+      repository: "acme/web",
+      mode: "code",
+    };
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/work/proposals") && method === "GET")
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates") && method === "GET")
+        return Response.json({ templates: [] });
+      if (url.endsWith("/api/work") && method === "GET")
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method, headers, ...(body === undefined ? {} : { body }) });
+      if (url.endsWith("/api/work/templates") && method === "POST") {
+        storedTemplate = {
+          ...storedTemplate,
+          ...(body as Record<string, unknown>),
+          id: "tpl-1",
+        } as typeof storedTemplate;
+        return Response.json(storedTemplate, { status: 201 });
+      }
+      if (url.endsWith("/api/work/templates/tpl-1") && method === "PUT") {
+        storedTemplate = {
+          ...storedTemplate,
+          ...(body as Record<string, unknown>),
+        } as typeof storedTemplate;
+        return Response.json(storedTemplate);
+      }
+      if (url.endsWith("/api/work/templates/tpl-1") && method === "DELETE")
+        return Response.json({ ok: true });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Sort widgets";
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Add a colour sort.";
+    root.querySelector<HTMLTextAreaElement>('[name="acceptanceCriteria"]')!.value = "Grey last.";
+    root.querySelector<HTMLSelectElement>('[name="repository"]')!.value = "acme/web";
+    root.querySelector<HTMLInputElement>('[name="templateName"]')!.value = "Widget brief";
+    root.querySelector<HTMLButtonElement>("[data-new-work-template]")!.click();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    expect(calls[0]).toMatchObject({
+      url: "/api/work/templates",
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": "csrf-tpl" },
+      body: {
+        name: "Widget brief",
+        title: "Sort widgets",
+        brief: "Add a colour sort.",
+        acceptanceCriteria: "Grey last.",
+        repository: "acme/web",
+        mode: "code",
+      },
+    });
+    expect(opened).toEqual([]);
+    expect(root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value).toBe(
+      "Add a colour sort.",
+    );
+
+    root.querySelector<HTMLButtonElement>('[data-template-action="edit"]')!.click();
+    expect(root.querySelector<HTMLInputElement>('[name="templateName"]')!.value).toBe(
+      "Widget brief",
+    );
+    root.querySelector<HTMLInputElement>('[name="templateName"]')!.value = "Renamed brief";
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Changed template brief.";
+    root.querySelector<HTMLButtonElement>("[data-new-work-template]")!.click();
+    await until(() => (calls.at(-1)?.method ?? "") === "PUT");
+    await until(() => root.textContent?.includes("Renamed brief") === true);
+    expect(calls.at(-1)).toMatchObject({
+      url: "/api/work/templates/tpl-1",
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": "csrf-tpl" },
+      body: expect.objectContaining({ name: "Renamed brief", brief: "Changed template brief." }),
+    });
+    expect(root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value).toBe(
+      "Changed template brief.",
+    );
+    expect(opened).toEqual([]);
+
+    root.querySelector<HTMLButtonElement>('[data-template-action="remove"]')!.click();
+    await until(() => root.querySelector("[data-template-item]") === null);
+    expect(calls.at(-1)).toMatchObject({
+      url: "/api/work/templates/tpl-1",
+      method: "DELETE",
+      headers: { "x-paws-csrf": "csrf-tpl" },
+    });
+    expect(root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value).toBe(
+      "Changed template brief.",
+    );
+    expect(opened).toEqual([]);
+    document.head.innerHTML = "";
+  });
+
+  test("a revoked template keeps the brief on failure and reuse rechecks options", async () => {
+    document.head.innerHTML = '<meta name="paws-csrf" content="csrf-tpl" />';
+    const template = {
+      id: "tpl-2",
+      name: "Old plan",
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: null,
+      repository: "gone/repo",
+      mode: "plan",
+    };
+    let optionChecks = 0;
+    let failOptions = true;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/work/proposals") && method === "GET")
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates") && method === "GET")
+        return Response.json({ templates: [template] });
+      if (url.endsWith("/api/work") && method === "GET") {
+        optionChecks++;
+        if (optionChecks > 1 && failOptions)
+          return Response.json({ error: "gone" }, { status: 503 });
+        return Response.json({
+          canStart: true,
+          repositories: ["acme/web"],
+          modes: ["code", "answer"],
+        });
+      }
+      if (url.endsWith("/api/work/templates/tpl-2") && method === "PUT")
+        return Response.json(
+          { error: "Paws has no such template in this workspace." },
+          { status: 404 },
+        );
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const brief = root.querySelector<HTMLTextAreaElement>('[name="brief"]')!;
+    title.value = "Keep this title";
+    brief.value = "Keep this brief";
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    const error = root.querySelector<HTMLElement>("[data-panel-error]")!;
+    await until(() => !error.hidden);
+    expect(title.value).toBe("Keep this title");
+    expect(brief.value).toBe("Keep this brief");
+    expect(opened).toEqual([]);
+
+    failOptions = false;
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => title.value === template.title && optionChecks === 3);
+    expect(brief.value).toBe(template.brief);
+    expect(root.querySelector<HTMLSelectElement>('[name="repository"]')!.value).toBe("");
+    expect(root.querySelector<HTMLSelectElement>('[name="mode"]')!.value).toBe("code");
+
+    root.querySelector<HTMLButtonElement>('[data-template-action="edit"]')!.click();
+    brief.value = "Keep edited brief";
+    root.querySelector<HTMLButtonElement>("[data-new-work-template]")!.click();
+    await until(() => !error.hidden);
+    expect(error.textContent).toContain("Paws has no such template in this workspace.");
+    expect(brief.value).toBe("Keep edited brief");
+    expect(title.value).toBe(template.title);
+    expect(root.querySelector("[data-template-item]")).toBeNull();
+    document.head.innerHTML = "";
+  });
+
   test("a save in flight locks the fields so late edits are not discarded", async () => {
     let finish!: (response: Response) => void;
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
