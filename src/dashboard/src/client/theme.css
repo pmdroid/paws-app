@@ -1127,9 +1127,12 @@ dialog.review-draw {
   background-color: #a5f3fc;
 }
 .merged-times {
-  padding: var(--s-5) var(--s-6);
+  padding: var(--s-5);
   border-top: 1px solid var(--g3);
   color: var(--g9);
+}
+.overview-home .merged-times {
+  border-top: 0;
 }
 .merged-times h2 {
   margin: 0 0 var(--s-3);
