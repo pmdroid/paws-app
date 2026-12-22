@@ -666,6 +666,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
     expect(((await collision!.json()) as { error: string }).error).toBe(
       "That request id is already used by other work. Try Start fresh again.",
     );
+    expect(await db.run((q) => itemFiledIssuesSteps(q, second.item.id))).toEqual([]);
     items = await listWorkItems(db);
     expect(items).toHaveLength(5);
     expect(items.find((item) => item.id === taken.item.id)?.state).toBe("queued");

@@ -58,6 +58,8 @@ export type SaveWorkInput = {
   source?: IssueRef | null;
   /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
+  /** Refuse instead of returning an existing item saved under the same key. */
+  createOnly?: boolean;
   /** The start waits for an approval of the saved request. */
   needsApproval?: boolean;
   now?: number;
@@ -154,6 +156,8 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
   if (actor) return { ok: false, refusal: actor };
   const existing = yield* workStartForKeySteps(q, input.actor.workspaceId, input.idempotencyKey);
   if (existing) {
+    if (input.createOnly)
+      return refuse("changed", "Another work item already uses this request key.");
     const item = yield* getWorkItemSteps(q, existing.itemId);
     if (item) return { ok: true, created: false, item, start: existing };
   }

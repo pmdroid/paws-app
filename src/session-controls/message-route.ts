@@ -218,6 +218,7 @@ function* freshNativeWorkSteps(
     mode,
     source: null,
     idempotencyKey: key,
+    createOnly: true,
     needsApproval: false,
     now: message.requestedAt,
   });
@@ -232,6 +233,19 @@ function* freshNativeWorkSteps(
         now: message.requestedAt,
       });
       return { outcome: "refused", error: started.refusal.message };
+    }
+    if (started.refusal.reason === "changed") {
+      // A concurrent fresh start for this same request may have created and linked its child.
+      const raced = yield* workStartForKeySteps(q, message.workspaceId, key);
+      if (raced !== null) {
+        const links = yield* itemFiledIssuesSteps(q, current.id);
+        if (
+          links.some((row) => row.sourceKind === ITEM_DEPENDENCY && row.sourceRef === raced.itemId)
+        )
+          return { outcome: "sent" };
+        return { outcome: "conflict", error: START_FRESH_KEY_TAKEN };
+      }
+      return { outcome: "conflict", error: started.refusal.message };
     }
     return { outcome: "conflict", error: started.refusal.message };
   }

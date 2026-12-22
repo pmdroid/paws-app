@@ -91,7 +91,14 @@ describe("session section", () => {
     expect(running).toContain(">Send</button>");
     expect(running).not.toContain("Start fresh");
     const finished = sessionSection(timeline({ messageItemId: "item-1", startFresh: true }));
+    expect(finished).toContain(">Send</button>");
     expect(finished).toContain('value="fresh"');
+    // Finished native work has no running agent to receive a message, only Start fresh.
+    const nativeFinished = sessionSection(
+      timeline({ pawsOnly: true, messageItemId: "item-1", startFresh: true }),
+    );
+    expect(nativeFinished).not.toContain(">Send</button>");
+    expect(nativeFinished).toContain('value="fresh"');
     // An empty session still shows the box, so the first message can be sent.
     expect(
       sessionSection(timeline({ activities: [], questions: [], messageItemId: "item-1" })),
