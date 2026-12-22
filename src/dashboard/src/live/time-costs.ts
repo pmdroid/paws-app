@@ -227,6 +227,7 @@ function vmUsage(
   let unpricedMs = 0;
   let pricedMs = 0;
   let estimated = false;
+  const rates = new Set<number>();
   for (const piece of pieces) {
     const ms = piece.end - piece.start;
     if (piece.host) continue;
@@ -235,6 +236,7 @@ function vmUsage(
       continue;
     }
     pricedMs += ms;
+    if (ms > 0) rates.add(Math.round(piece.rate * MICRO));
     if (ledgerDays.has(day(piece.start))) continue;
     const micros = estimate(ms, piece.rate);
     addAmount(amounts, "USD", micros, micros);
@@ -259,6 +261,9 @@ function vmUsage(
     amounts: sorted(amounts),
     unpricedMs,
     status,
+    rates: [...rates]
+      .sort((a, b) => a - b)
+      .map((hourlyMicros) => ({ currency: "USD", hourlyMicros })),
   };
 }
 

@@ -84,6 +84,19 @@ describe("issue time and cost contract", () => {
     expect(parsed.response.timeCost).toBeUndefined();
   });
 
+  test("an older model without VM rates still parses; a negative rate is refused", () => {
+    const older = JSON.parse(JSON.stringify(model()));
+    delete older.issue.vm.rates;
+    expect(readTimeCost(older)?.issue.vm.rates).toBeUndefined();
+    const rated = JSON.parse(JSON.stringify(model()));
+    rated.issue.vm.rates = [{ currency: "USD", hourlyMicros: 600_000 }];
+    expect(readTimeCost(rated)?.issue.vm.rates).toEqual([
+      { currency: "USD", hourlyMicros: 600_000 },
+    ]);
+    rated.issue.vm.rates[0].hourlyMicros = -1;
+    expect(readTimeCost(rated)).toBeUndefined();
+  });
+
   test("a model this client can't read is left out and the issue still renders", () => {
     const broken = JSON.parse(JSON.stringify(model()));
     broken.issue.agent.status = "guessed";
