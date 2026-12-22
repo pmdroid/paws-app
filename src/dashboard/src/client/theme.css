@@ -3764,16 +3764,5 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   color: var(--g9);
   font-weight: 500;
 }
-.issue-split-decision {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-  margin-top: var(--s-4);
-}
-@media (max-width: 500px) {
-  .issue-split .issue-split-chip-title {
-    max-width: 20ch;
-  }
-}
 
 @import "./issue-page.css";
