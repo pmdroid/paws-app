@@ -206,6 +206,9 @@ form.settings-stack {
 .settings-table .settings-buttons {
   gap: 0 var(--s-4);
 }
+.settings-table .ds-status {
+  display: flex;
+}
 .settings-table .ds-choice {
   align-items: center;
 }

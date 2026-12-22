@@ -159,7 +159,7 @@ export function createWebhookSettings() {
     `<button class="btn" type="button" data-webhook-action="${action}" data-webhook-id="${esc(id)}"${disabled(busy || secret !== null || setupReveal !== null || unavailable)}>${LABELS[action]}</button>`;
 
   const confirmationGroup = (action: "remove" | "rotate") =>
-    `<div class="settings-stack" role="group" aria-label="Confirm ${LABELS[action].toLowerCase()}"><p>${action === "remove" ? "Remove this subscription and stop sending its events?" : "Replace this key and pause deliveries until the new key is tested?"}</p>${settingsButtons(`<button class="btn primary" type="button" data-webhook-confirm${disabled(busy)}>${LABELS[action]}</button><button class="btn" type="button" data-webhook-cancel${disabled(busy)}>Cancel</button>`)}</div>`;
+    `<div class="settings-stack" role="group" aria-label="Confirm ${LABELS[action].toLowerCase()}"><span>${action === "remove" ? "Remove this subscription and stop sending its events?" : "Replace this key and pause deliveries until the new key is tested?"}</span>${settingsButtons(`<button class="btn primary" type="button" data-webhook-confirm${disabled(busy)}>${LABELS[action]}</button><button class="btn" type="button" data-webhook-cancel${disabled(busy)}>Cancel</button>`)}</div>`;
 
   const renderSubscriptions = ({ subscriptions, projects }: View) =>
     subscriptions
@@ -173,7 +173,7 @@ export function createWebhookSettings() {
           ? settingsStatus("ok", "Enabled")
           : sub.verified
             ? settingsStatus("off", "Disabled")
-            : `${settingsStatus("attention", "Unverified")}<p class="ds-hint">Send a test before you enable it.</p>`;
+            : `<div class="settings-stack">${settingsStatus("attention", "Unverified")}<p class="ds-hint">Send a test before you enable it.</p></div>`;
         const buttons = settingsButtons(
           actionButton("test", sub.id) +
             (sub.enabled

@@ -96,7 +96,7 @@ export function webhookSetupMarkup(options: {
       return settingsStatus("off", canCreate ? "No token" : "No webhook events are available");
     const expires = esc(timestamp(invite.expiresAt));
     if (invite.state === "completed")
-      return `${settingsStatus("ok", "A callback was registered")}<p class="ds-hint">Manage it under Subscriptions. You can create another setup token after ${expires}.</p>`;
+      return `<div class="settings-stack">${settingsStatus("ok", "A callback was registered")}<p class="ds-hint">Manage it under Subscriptions. You can create another setup token after ${expires}.</p></div>`;
     const project = projects.find(({ id }) => id === invite.projectId)?.name;
     const details = [
       invite.projectId === null ? "All projects" : project ? esc(project) : "",
@@ -104,7 +104,7 @@ export function webhookSetupMarkup(options: {
       invite.callbackOrigin ? esc(invite.callbackOrigin) : "",
     ].filter(Boolean);
     const events = invite.events?.map((event) => esc(eventLabel(event))).join(", ");
-    return `${settingsStatus("attention", "Pending setup token")}<p class="ds-hint">${details.join(" · ")}</p>${events ? `<p>${events}</p>` : ""}${settingsButtons(`<button class="btn" type="button" data-webhook-setup-revoke${locked}>Revoke token</button>`)}`;
+    return `<div class="settings-stack">${settingsStatus("attention", "Pending setup token")}<p class="ds-hint">${details.join(" · ")}</p>${events ? `<p class="ds-hint">${events}</p>` : ""}</div>${settingsButtons(`<button class="btn" type="button" data-webhook-setup-revoke${locked}>Revoke token</button>`)}`;
   }
 
   function form(): string {
@@ -123,7 +123,7 @@ export function webhookSetupMarkup(options: {
           label: "Scope",
           hint: "Hoot receives the events of this workspace, including issues without a project. Hoot can filter by project.",
         },
-        "<p>All projects</p>",
+        "<span>All projects</span>",
       )}${settingsRow(
         { label: "Events", hint: "Hoot receives only the events you select." },
         `<div class="settings-checks" role="group" aria-label="Events">${events}</div>`,
