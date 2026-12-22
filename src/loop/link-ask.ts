@@ -286,17 +286,27 @@ export async function decideLinkAsk(
       linkAsk.kind === "risk" && input.eventKey === undefined
         ? yield* mcpWorkOriginSteps(q, item.id)
         : null;
+    // A marked screenshot submitted to a native review is decided by the current starter or admin
+    // in the transaction, even if the saved answerer list still names the person.
+    const boundNativeReview =
+      input.binding !== undefined && pawsOnlySession(item) && item.issue === null;
     const allowed = origin
       ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
-      : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
-        (input.workspaceAdmin === true && pawsOnlySession(item)) ||
-        (item.issue === null &&
-          input.eventKey === undefined &&
-          (yield* sourcelessItemDeciderSteps(q, {
+      : boundNativeReview
+        ? yield* sourcelessItemDeciderSteps(q, {
             itemId: item.id,
             workspaceId: input.actor.workspaceId,
             userId: input.actor.userId,
-          })));
+          })
+        : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
+          (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+          (item.issue === null &&
+            input.eventKey === undefined &&
+            (yield* sourcelessItemDeciderSteps(q, {
+              itemId: item.id,
+              workspaceId: input.actor.workspaceId,
+              userId: input.actor.userId,
+            })));
     if (!allowed) return "forbidden";
     if (input.binding !== undefined) {
       if (linkAsk.kind !== "screenshots") return "rejected";

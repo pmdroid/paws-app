@@ -37,7 +37,7 @@ import {
   VISUAL_REVIEW_QUESTION,
 } from "../src/questions";
 import { attachOrchestrator } from "../src/loop";
-import { askWithLinkSteps } from "../src/loop/link-ask";
+import { askWithLinkSteps, decideLinkAsk } from "../src/loop/link-ask";
 import { askForVisualReviewSteps } from "../src/loop/visual-review";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -424,6 +424,52 @@ describe("POST /api/visual-review-changes", () => {
     expect(await getQuestion(h.db, h.questionId)).toMatchObject({ status: "open" });
     expect(h.calls).toHaveLength(0);
     expect(h.markFiles()).toEqual([]);
+  });
+
+  test("a bound native submission requires a current starter or admin", async () => {
+    const h = await harness({ native: true });
+    await seed(h.db, (q) =>
+      q.orm
+        .update(q.t.linkAsk)
+        .set({ answerers: [`paws:${h.users.starter}`] })
+        .where(eq(q.t.linkAsk.questionId, h.questionId)),
+    );
+    await syncWorkspaceMember(h.db, {
+      workspaceId: "ws-1",
+      userId: h.users.starter,
+      role: "member",
+      active: false,
+      teamIds: [],
+      now: 2,
+    });
+    const mark: VisualReviewMark = {
+      id: "01JAAAAAAAAAAAAAAAAAAAAAAA",
+      questionId: h.questionId,
+      evidenceId: h.first.id,
+      sizeBytes: MARKED.byteLength,
+      sha256: createHash("sha256").update(MARKED).digest("hex"),
+      createdAt: 2,
+    };
+    const outcome = await decideLinkAsk(h.db, {
+      questionId: h.questionId,
+      decision: "changes",
+      note: "Move the save button left",
+      answeredBy: `paws:${h.users.starter}`,
+      actor: { workspaceId: "ws-1", userId: h.users.starter, name: "Sam" },
+      marks: [mark],
+      binding: {
+        itemId: "item",
+        workspaceId: "ws-1",
+        headCommit: HEAD,
+        evidenceIds: [h.first.id, h.second.id],
+      },
+      now: 2,
+    });
+    expect(outcome).toBe("forbidden");
+    expect(await getQuestion(h.db, h.questionId)).toMatchObject({ status: "open" });
+    expect(await getLinkAsk(h.db, h.questionId)).toMatchObject({ closedAt: null });
+    expect(await listVisualReviewMarks(h.db, h.questionId)).toEqual([]);
+    expect(await getVisualReview(h.db, h.questionId)).toMatchObject({ outcome: null });
   });
 
   test("a native review with a screenshot from an earlier commit still accepts marks and notes", async () => {

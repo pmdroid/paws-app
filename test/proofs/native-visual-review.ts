@@ -87,6 +87,18 @@ items:
   agent(input) {
     if (input.purpose !== "implement") return [];
     const second = input.prompt.includes("The reviewer requested changes");
+    const markId = /\.\/\.paws-visual-review\/([0-9A-HJKMNP-TV-Z]{26})\.png/.exec(
+      input.prompt,
+    )?.[1];
+    if (second && !markId) throw new Error("native proof: prompt is missing the mark path");
+    const checkMark = second
+      ? `
+from pathlib import Path
+marks = list(Path(".paws-visual-review").glob(f"*/${markId}.png"))
+assert len(marks) == 1, marks
+assert marks[0].read_bytes() == bytes.fromhex("${MARKED.toString("hex")}"), marks[0]
+`
+      : "";
     const shot = second ? "shot-2.png" : "shot-1.png";
     const label = second ? "shot2" : "shot1";
     const count = second ? "13" : "12";
@@ -101,6 +113,7 @@ items:
           `
 from pathlib import Path
 from subprocess import run
+${checkMark}
 Path("widgets.txt").write_text("${count}\\n")
 run(["git", "add", "widgets.txt"], check=True)
 run(["git", "-c", "user.name=Proof", "-c", "user.email=proof@example.test", "commit", "-m", "${message}"], check=True)
