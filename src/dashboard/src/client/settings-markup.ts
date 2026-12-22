@@ -4,7 +4,7 @@ import { renderMarkup } from "./theme";
 import { statusGlyph } from "./ui/design-markup";
 
 const STATUS: Record<"ok" | "bad" | "attention" | "off", ItemState> = {
-  ok: "completed",
+  ok: "awaiting_input",
   bad: "needs_human",
   attention: "awaiting_input",
   off: "queued",
@@ -12,7 +12,8 @@ const STATUS: Record<"ok" | "bad" | "attention" | "off", ItemState> = {
 
 /** A colored glyph with neutral text, for a connection or check result in a settings row. */
 export function settingsStatus(state: keyof typeof STATUS, label: string): string {
-  return statusGlyph({ state: STATUS[state], label });
+  const glyph = statusGlyph({ state: STATUS[state], label });
+  return state === "ok" ? `<span class="settings-ok">${glyph}</span>` : glyph;
 }
 
 /** The small bordered label in a page header, such as "From the repository" or "View only". */

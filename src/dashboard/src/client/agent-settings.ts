@@ -105,10 +105,6 @@ export function loadFailed(resource: string, retry: string, detail: string): str
   return `<div class="settings-load" role="alert"><span>Couldn't load ${esc(resource)}.${detail ? ` ${esc(detail)}` : ""}</span><button class="btn" type="button" ${retry}>Retry</button></div>`;
 }
 
-export function valueRow(id: string, label: string, value: string, body: string, open = false) {
-  return `<details id="${id}" class="border-t border-border"${open ? " open" : ""}><summary class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-3 mb-0"><span>${label}</span><span class="font-normal" data-value>${value}</span></summary><div class="col pt-3">${body}</div></details>`;
-}
-
 type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {

@@ -63,7 +63,7 @@ test("a connected workspace shows Connected and the cached selector without sign
   });
   const root = await mount();
   expect(root.querySelector("[data-status] .ds-status")?.textContent).toBe("Connected · acme");
-  expect(root.querySelector("[data-status] .ds-glyph-merged")).not.toBeNull();
+  expect(root.querySelector("[data-status] .settings-ok .ds-glyph")).not.toBeNull();
   expect(root.querySelector("[data-status]")?.textContent).toContain("Updated just now.");
   expect(root.querySelector("[data-login],[data-refresh],[data-install]")).toBeNull();
   expect(root.textContent).not.toContain("Signed in as");
