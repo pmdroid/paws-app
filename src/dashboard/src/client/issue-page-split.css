@@ -1,8 +1,8 @@
 /*
  * Issue page: Split proposal review. Follows the mock's #decision, #draftList, #draft and
  * #feedback rules. Every colour is a design-system token; the only mock values without a token
- * are the 36px list row, 6px row padding, 18px code column, the 2px and 10px heading margins and
- * the 0.55 disabled opacity.
+ * are the 36px list row, 6px row padding, 18px code column, the 2px and 10px heading margins,
+ * the 58px two-row feedback field and the 0.55 disabled opacity.
  */
 .issue-split {
   padding-bottom: 20px;
@@ -42,6 +42,7 @@
   color: var(--g9);
   font: 500 var(--t-body) / 20px var(--font-sans);
   letter-spacing: -0.006em;
+  justify-content: flex-start;
   text-align: left;
   white-space: normal;
   cursor: pointer;
@@ -106,6 +107,12 @@
   color: var(--g8);
   list-style: disc;
 }
+.issue-split-draft li {
+  min-height: 0;
+  margin: var(--s-1) 0;
+  padding: 0;
+  line-height: 20px;
+}
 
 /* Approve split, Keep as one issue, Suggest edits; the feedback panel replaces them. */
 .issue-split-decision .issue-split-choices,
@@ -140,7 +147,12 @@
   border-radius: var(--radius-s);
   background: var(--g0);
   color: var(--g9);
-  font: var(--t-body) / 20px var(--font-sans);
+  font-family: var(--font-sans);
+  font-size: var(--t-body);
+  line-height: 20px;
+  /* Two rows as in the mock's rows=2: two 20px lines, 8px padding and the border. */
+  height: 58px;
+  min-height: 58px;
   resize: vertical;
 }
 .issue-split-feedback textarea::placeholder {

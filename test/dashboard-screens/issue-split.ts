@@ -123,6 +123,15 @@ export default [
   },
   {
     ...common,
+    name: "issue-split-proposal-buttons-detailed",
+    api: proposal,
+    act: async (page) => {
+      await detailed(page);
+      await page.locator("#issue-split .issue-split-choices").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    ...common,
     name: "issue-split-proposal-suggest-edits-detailed",
     api: proposal,
     act: async (page) => {
