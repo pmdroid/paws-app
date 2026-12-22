@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { loadSettings, useSettingsStore } from "../src/config";
+import { issueVmSettings, loadSettings, useSettingsStore } from "../src/config";
+import { ISSUE_VM_DEFAULTS } from "../src/dashboard/src/issue-vm-settings";
+import { DEFAULT_MONTHLY_LIMIT_USD } from "../src/issue-vm";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { handleIssueVmSettingsRequest, type IssueVmSettingsOptions } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -139,4 +141,11 @@ test("the old VM limits route cannot change provider settings", async () => {
   });
   expect((await handleIssueVmSettingsRequest(patch, options("admin")))?.status).toBe(405);
   expect(await savedSettingsText(db)).not.toContain("exe_dev_image");
+});
+
+test("the Issue VMs page names the defaults Paws uses", () => {
+  expect({
+    ...issueVmSettings(undefined),
+    monthlyLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
+  }).toMatchObject(ISSUE_VM_DEFAULTS);
 });

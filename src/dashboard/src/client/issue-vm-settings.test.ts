@@ -39,6 +39,7 @@ let host: Record<string, unknown>;
 let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
+let vms: Record<string, unknown>[];
 let providerKeySet: boolean;
 let debug: ((body: unknown) => Response | Promise<Response>) | null;
 
@@ -81,6 +82,7 @@ beforeEach(() => {
   failing = new Set();
   others = [];
   failingDeletes = [];
+  vms = [];
   providerKeySet = true;
   host = {
     runnerId: RUNNER,
@@ -138,6 +140,8 @@ beforeEach(() => {
     if (path === "/api/settings/issue-vm/members")
       return Response.json({
         defaultLimit: limits.perMember,
+        workspaceMax: limits.workspaceMax,
+        deleteAfterHours: limits.deleteAfterHours,
         failingDeletes,
         members: [member(), ...others],
       });
@@ -155,6 +159,7 @@ beforeEach(() => {
       grant = null;
       return Response.json({});
     }
+    if (path === "/api/runners/issue-vms") return Response.json({ vms });
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
     if (path === `/api/runners/${RUNNER}/vm-host` && method === "PUT")
@@ -182,9 +187,9 @@ const settle = async () => {
 
 async function mount(admin = true) {
   setSettingsAdmin(admin);
-  window.document.body.innerHTML = renderSettingsPage(
+  window.document.body.innerHTML = `${renderSettingsPage(
     shownSettingsPage({ view: "workspace", page: "issue-vms" })!,
-  );
+  )}<div id="page-chrome"></div>`;
   const root = window.document.querySelector("#issue-vm-settings") as unknown as HTMLElement;
   createIssueVmSettings().mount(root, ENGINE);
   await settle();
@@ -211,21 +216,123 @@ async function submit(root: HTMLElement, selector: string) {
   await settle();
 }
 
-test("an admin saves each limit and sees an out-of-range value refused", async () => {
+const change = (target: Element | null) =>
+  target!.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+const press = async (root: HTMLElement, selector: string) => {
+  root
+    .querySelector(selector)!
+    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+  await settle();
+};
+const save = (root: HTMLElement) => submit(root, "#issue-vm-settings-form");
+const feedback = () => window.document.querySelector("#issue-vm-feedback")?.textContent;
+const puts = () => calls.filter((call) => call.method === "PUT");
+/** The text beside a row's label. */
+const row = (root: HTMLElement, label: string) =>
+  [...root.querySelectorAll(".ds-setting")]
+    .find((entry) => entry.querySelector("label, span, h3")?.textContent === label)
+    ?.querySelector(".ds-controls")?.textContent;
+const sections = (root: HTMLElement) =>
+  [...root.querySelectorAll(".ds-settings-section")].map((heading) => heading.textContent);
+
+test("an admin sees the mockup's groups in order, with the default beside each limit", async () => {
   const root = await mount();
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-perMember")!.value).toBe("2");
-  expect(root.textContent).not.toContain("Runner image");
-  expect(root.textContent).not.toContain("Standalone VMs");
-  expect(root.textContent).toContain("1 to 500");
+  expect(sections(root)).toEqual([
+    "Who may use them",
+    "Cost",
+    "Issue VMs in use",
+    "Extra usage",
+    "VM hosts",
+    "Cloud providers",
+  ]);
+  const chosen = (id: string) =>
+    root.querySelector<HTMLSelectElement>(`#issue-vm-${id}`)!.selectedOptions[0]?.textContent;
+  expect(["perMember", "workspaceMax", "deleteAfterHours"].map(chosen)).toEqual([
+    "2 at once",
+    "10 at once",
+    "Deleted after 1 hour",
+  ]);
+  expect(
+    ["perMember", "workspaceMax", "deleteAfterHours", "spend-limit"].map(
+      (id) => root.querySelector(`#issue-vm-${id}-default`)?.textContent,
+    ),
+  ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50"]);
+  expect(root.querySelectorAll("details[open]").length).toBe(0);
+  expect(window.document.querySelectorAll("#page-chrome #issue-vm-save")).toHaveLength(1);
+  expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("");
+});
+
+test("one save sends only the settings that changed", async () => {
+  const root = await mount();
+  await save(root);
+  expect(feedback()).toBe("Nothing to save.");
+  expect(puts()).toEqual([]);
   type(root, "#issue-vm-perMember", "3");
-  type(root, "#issue-vm-workspaceMax", "20");
-  type(root, "#issue-vm-deleteAfterHours", "14");
-  await submit(root, "[data-limits]");
-  expect(limits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
-  expect(root.textContent).toContain("Limits saved.");
-  type(root, "#issue-vm-workspaceMax", "900");
-  await submit(root, "[data-limits]");
-  expect(root.querySelector('[role="alert"]')?.textContent).toContain("from 1 to 500");
+  type(root, "#issue-vm-deleteAfterHours", "168");
+  await save(root);
+  expect(limits).toEqual({ perMember: 3, workspaceMax: 10, deleteAfterHours: 168 });
+  expect(puts().map((call) => call.path)).toEqual(["/api/settings/issue-vm"]);
+  expect(feedback()).toBe("Issue VM settings saved.");
+  expect(
+    root.querySelector('[aria-label="Issue VM limits per member"] tbody td:nth-child(3)')
+      ?.textContent,
+  ).toBe("3");
+  type(root, "#issue-vm-spend-limit", "80");
+  await save(root);
+  expect(puts().slice(1)).toEqual([
+    { method: "PUT", path: "/api/settings/issue-vm/spend", body: { monthlyLimitUsd: 80 } },
+  ]);
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("80.00");
+  expect(root.textContent).toContain("$40.00 of $80.00");
+});
+
+test("a saved value outside the usual choices stays selectable", async () => {
+  limits = { perMember: 2, workspaceMax: 137, deleteAfterHours: 100 };
+  const root = await mount();
+  expect(root.querySelector<HTMLSelectElement>("#issue-vm-workspaceMax")!.value).toBe("137");
+  expect(
+    root.querySelector<HTMLSelectElement>("#issue-vm-deleteAfterHours")!.selectedOptions[0]
+      ?.textContent,
+  ).toBe("Deleted after 100 hours");
+});
+
+test("Discard puts every saved field back", async () => {
+  const root = await mount();
+  type(root, "#issue-vm-perMember", "7");
+  type(root, "#issue-vm-spend-limit", "9");
+  type(root, `#vm-host-${RUNNER}-vmVcpus`, "8");
+  root
+    .querySelector("#issue-vm-settings-form")!
+    .dispatchEvent(new window.Event("reset", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  expect(root.querySelector<HTMLSelectElement>("#issue-vm-perMember")!.value).toBe("2");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("50.00");
+  expect(root.querySelector<HTMLInputElement>(`#vm-host-${RUNNER}-vmVcpus`)!.value).toBe("2");
+  await save(root);
+  expect(puts()).toEqual([]);
+});
+
+test("a refused save keeps the edit and says what was already saved", async () => {
+  const root = await mount();
+  failing.add("PUT /api/settings/issue-vm/spend");
+  type(root, "#issue-vm-perMember", "3");
+  type(root, "#issue-vm-spend-limit", "80");
+  await save(root);
+  const alert = window.document.querySelector('#issue-vm-feedback [role="alert"]');
+  expect(alert?.textContent).toBe("Limits saved. Paws is restarting.");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("80");
+  failing.clear();
+  await save(root);
+  expect(puts().map((call) => call.path.split("/").at(-1))).toEqual(["issue-vm", "spend", "spend"]);
+  expect(feedback()).toBe("Issue VM settings saved.");
+});
+
+test("an unreadable or blank monthly limit does not send a PUT", async () => {
+  const root = await mount();
+  type(root, "#issue-vm-spend-limit", "");
+  await save(root);
+  expect(feedback()).toBe("Enter the monthly limit in US dollars.");
+  expect(puts()).toEqual([]);
 });
 
 test("an issue VM Paws could not delete shows its failure, and none shows no section", async () => {
@@ -234,9 +341,55 @@ test("an issue VM Paws could not delete shows its failure, and none shows no sec
     { id: "01KVM", itemId: "PAS-9", memberUserId: "user-2", failure: "The VM host refused" },
   ];
   const root = await mount(false);
-  const row = root.querySelector('[data-vm-delete-failing="01KVM"]');
-  expect(row?.textContent).toBe("01KVM for PAS-9 (Robin): The VM host refused");
-  expect(row?.closest('[role="alert"]')?.textContent).toContain("keeps retrying");
+  const failed = root.querySelector('[data-vm-delete-failing="01KVM"]');
+  expect(failed?.textContent).toBe("01KVM for PAS-9 (Robin): The VM host refused");
+  expect(failed?.closest('[role="alert"]')?.textContent).toContain("keeps retrying");
+});
+
+test("Issue VMs in use lists each VM with its state, place, size and age", async () => {
+  const now = Date.now();
+  const vm = {
+    provider: "boat",
+    memberName: "Robin",
+    hostRunnerName: null,
+    failure: null,
+    spec: { vcpus: 2, memoryGb: 4 },
+  };
+  vms = [
+    {
+      ...vm,
+      state: "awake",
+      identifier: "ACME-1",
+      title: "Add <b>export</b>",
+      hostRunnerName: "goldbox",
+      stateSince: now - 40 * 60_000,
+    },
+    { ...vm, state: "asleep", identifier: "ACME-2", title: "Two", stateSince: now - 6 * 3_600_000 },
+    {
+      ...vm,
+      state: "failed",
+      identifier: "ACME-3",
+      title: "Three",
+      spec: null,
+      failure: "No capacity\ntrace",
+      stateSince: now - 3 * 86_400_000,
+    },
+  ];
+  const root = await mount();
+  const table = root.querySelector('[aria-label="Live and recent issue VMs"]')!;
+  expect(
+    [...table.querySelectorAll("tbody tr")].map((line) => [
+      line.querySelector("svg")!.getAttribute("aria-label"),
+      ...[...line.querySelectorAll("td")].slice(1).map((cell) => cell.textContent),
+    ]),
+  ).toEqual([
+    ["Running", "ACME-1", "Add <b>export</b>", "goldbox", "2 vCPU / 4 GB", "40m"],
+    ["Asleep", "ACME-2", "Two", "boat", "2 vCPU / 4 GB", "6h"],
+    ["Failed", "ACME-3", "ThreeNo capacity", "boat", "Not known", "3d"],
+  ]);
+  expect(table.querySelector("a")?.getAttribute("href")).toEndWith("/issues/ACME-1");
+  vms = [];
+  expect(row(await mount(), "Live and recent")).toBe("No issue VMs right now.");
 });
 
 test("an admin adds and revokes a grant", async () => {
@@ -249,30 +402,49 @@ test("an admin adds and revokes a grant", async () => {
     limit: 5,
     endsAt: "2099-01-31T23:59:59Z",
   });
-  expect(root.textContent).toContain("5 until 2099-01-31");
+  expect(root.querySelector('[data-grant-row="grant1"] span')?.textContent).toBe(
+    "Robin: 5 until 2099-01-31",
+  );
   expect(root.querySelector("#issue-vm-grant-member")).toBeNull();
-  root
-    .querySelector("[data-revoke]")!
-    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
-  await settle();
+  await press(root, "[data-revoke]");
   expect(calls.some((call) => call.method === "DELETE")).toBe(true);
   expect(root.textContent).toContain("Grant revoked.");
   expect(root.querySelector("[data-revoke]")).toBeNull();
 });
 
+test("without a grant, Extra usage names the member using the most", async () => {
+  const root = await mount();
+  expect(row(root, "Grants")).toStartWith(
+    "No grants. Every member has the default limit. Robin is using 1 of 2.",
+  );
+  expect(root.querySelector("#issue-vm-members .ds-fold-value")?.textContent).toBe("1 member");
+});
+
 test("an admin changes a host's VM size and sees the new slots", async () => {
   const root = await mount();
-  expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.textContent).toBe(
-    "6 slots, limited by vCPUs",
-  );
-  type(root, `#vm-host-${RUNNER}-vmVcpus`, "4");
-  await submit(root, `[data-host="${RUNNER}"]`);
-  expect(
-    calls.find((call) => call.method === "PUT" && call.path.endsWith("vm-host"))?.body,
-  ).toEqual({ vmVcpus: 4, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 });
-  expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.textContent).toBe(
-    "3 slots, limited by vCPUs",
-  );
+  const slots = () => root.querySelector(`[data-slots="${RUNNER}"]`)?.textContent;
+  expect(slots()).toBe("6 slots, limited by vCPU · each VM 2 vCPU / 4 GB / 30 GB disk");
+  const size = () => root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!;
+  expect(size().selectedOptions[0]?.textContent).toBe("2 vCPU / 4 GB / 30 GB disk");
+  size().value = "4/8/60";
+  change(size());
+  await save(root);
+  expect(puts().map((call) => call.body)).toEqual([
+    { vmVcpus: 4, vmMemoryGb: 8, vmDiskGb: 60, reserveVcpus: 4, reserveMemoryGb: 8 },
+  ]);
+  expect(slots()).toBe("3 slots, limited by vCPU · each VM 4 vCPU / 8 GB / 60 GB disk");
+});
+
+test("a host size typed by hand shows as a custom size and is checked before it is sent", async () => {
+  const root = await mount();
+  const vcpus = `#vm-host-${RUNNER}-vmVcpus`;
+  type(root, vcpus, "3");
+  root.querySelector(vcpus)!.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  expect(root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!.value).toBe("custom");
+  type(root, vcpus, "99");
+  await save(root);
+  expect(feedback()).toBe("CPUs per VM on goldbox must be a whole number from 1 to 32.");
+  expect(puts()).toEqual([]);
 });
 
 test("a revoked runner is neither listed as a VM host nor offered as a new one", async () => {
@@ -282,8 +454,8 @@ test("a revoked runner is neither listed as a VM host nor offered as a new one",
       ? Response.json({ runners: [{ id: RUNNER, name: "goldbox", status: "revoked" }] })
       : listing(input, init)) as typeof fetch;
   const root = await mount();
-  expect(root.querySelector(`[data-host="${RUNNER}"]`)).toBeNull();
-  expect(root.querySelector("[data-add-host]")).toBeNull();
+  expect(root.querySelector("[data-host-size]")).toBeNull();
+  expect(root.querySelector("#vm-host-add")).toBeNull();
   expect(root.textContent).not.toContain("goldbox");
 });
 
@@ -300,6 +472,10 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
           { id: THEIRS, name: "dana-box", ownerUserId: "dana" },
         ],
       });
+    if (path.endsWith("/vm-host") && init?.method === "PUT") {
+      calls.push({ method: "PUT", path, body: JSON.parse(String(init.body)) });
+      return Response.json(host);
+    }
     if (path.endsWith("/vm-host"))
       return Response.json({ ...host, runnerId: path.split("/")[3], vmHost: false });
     return listing(input, init);
@@ -311,101 +487,91 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
       option.textContent,
     ]),
   ).toEqual([[RUNNER, "goldbox"]]);
+  await submit(root, "[data-add-host]");
+  expect(puts()).toEqual([{ method: "PUT", path: `/api/runners/${RUNNER}/vm-host`, body: {} }]);
+  expect(root.querySelector(`[data-slots="${RUNNER}"]`)).not.toBeNull();
 });
 
-test("a member sees only their own limit and grant, read-only", async () => {
+test("a member sees values, their own grant and VMs, and nothing to change", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
+  spend = { ...spend, prices: { "exe-dev": 0.0525, boat: 0.036 } };
   const root = await mount(false);
-  expect(root.textContent).toContain("Robin");
-  expect(root.textContent).toContain("4 until 2099-02-01");
-  expect(root.querySelectorAll("input, select, button").length).toBe(0);
+  expect(sections(root)).toEqual(["Who may use them", "Cost", "Your issue VMs", "VM sizes"]);
+  expect(row(root, "Each member")).toBe("2 at once");
+  expect(row(root, "Whole workspace")).toBe("10 at once");
+  expect(row(root, "Sleeping VMs")).toBe("Deleted after 1 hour");
+  expect(row(root, "Your grant")).toBe("4 at once until 2099-02-01");
+  expect(row(root, "Workspace defaults")).toBe(
+    "exe.dev 1 vCPU / 2 GB / 25 GB disk$0.0525/hrboat 4 vCPU / 8 GB / 51 GB disk$0.036/hr",
+  );
+  expect(root.textContent).toContain("Members only see their own issue VMs.");
+  expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("View only");
+  expect(window.document.querySelector(".settings-lede")?.textContent).toContain(
+    "A workspace admin sets who may use them",
+  );
+  expect(root.querySelectorAll("input, select, button, form").length).toBe(0);
+  expect(window.document.querySelector("#issue-vm-save")).toBeNull();
   expect(calls.every((call) => call.method === "GET")).toBe(true);
+  expect(calls.map((call) => call.path).toSorted()).toEqual([
+    "/api/runners/issue-vms",
+    "/api/settings/issue-vm/members",
+    "/api/settings/issue-vm/spend",
+  ]);
 });
 
-test("Cost shows each provider's catalog and only the monthly limit is editable", async () => {
+test("Cost shows the month against the limit, the usual prices and every size", async () => {
+  spend = { ...spend, prices: { "exe-dev": 0.0525, boat: 0.036 } };
   const root = await mount();
-  const cost = root.querySelector("[data-spend]")!.closest("section")!;
-  expect([...cost.querySelectorAll("input")].map((input) => input.name)).toEqual([
-    "monthlyLimitUsd",
-  ]);
-  expect(cost.querySelector("time")?.textContent).toBe("2026-12-06");
+  expect(row(root, "This month")).toBe("November 2026$40.00 of $50.00");
+  expect(root.querySelector(".settings-usage-fill")?.getAttribute("width")).toBe("80.00");
+  expect(row(root, "Hourly prices")).toBe("exe.dev$0.0525/hrboat$0.036/hr");
+  const prices = root.querySelector("#issue-vm-prices")!;
+  expect(prices.querySelector(".ds-fold-value")?.textContent).toBe("3 sizes, checked 2026-12-06");
   const rows = (provider: string) =>
-    [...cost.querySelectorAll(`tbody[aria-label="${provider}"] tr`)]
-      .slice(1)
-      .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
-  expect(rows("exe.dev")).toEqual([["1", "2", "25", "$0.0525"]]);
+    [...prices.querySelectorAll(`[data-price="${provider}"]`)].map((line) =>
+      [...line.querySelectorAll("td")].map((cell) => cell.textContent),
+    );
+  expect(rows("exe-dev")).toEqual([["exe.dev", "1", "2 GB", "25 GB", "$0.0525"]]);
   expect(rows("boat")).toEqual([
-    ["2", "4", "51", "$0.018"],
-    ["4", "8", "51", "$0.036"],
+    ["boat", "2", "4 GB", "51 GB", "$0.018"],
+    ["boat", "4", "8 GB", "51 GB", "$0.036"],
   ]);
-  expect(rows("InstaBox")).toEqual([]);
 });
 
-test("an admin sees spend against the limit and saves only the monthly limit", async () => {
-  const root = await mount();
-  const bar = root.querySelector("progress")!;
-  expect([bar.getAttribute("value"), bar.getAttribute("max")]).toEqual(["40", "50"]);
-  expect(bar.className).toContain("high");
-  expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  type(root, "#issue-vm-spend-limit", "80");
-  await submit(root, "[data-spend]");
-  expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { monthlyLimitUsd: 80 },
-  );
-  expect(root.textContent).toContain("Spend settings saved.");
-  expect(root.textContent).toContain("$40.00 of $80.00");
-  expect(root.querySelector('tbody[aria-label="exe.dev"] td')).not.toBeNull();
-  type(root, "#issue-vm-spend-limit", "");
-  await submit(root, "[data-spend]");
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit in US dollars.",
-  );
-});
-
-test("Cost shows the catalog even when there are no saved provider keys", async () => {
+test("Cost keeps the prices when no VM provider plugin can start a VM", async () => {
   providerKeySet = false;
   const root = await mount();
   expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
     "No VM provider plugin is enabled for new cloud issue VMs.",
   );
-  expect(root.querySelector('tbody[aria-label="boat"] td')).not.toBeNull();
+  expect(root.querySelector('[data-price="boat"]')).not.toBeNull();
 });
 
-test("an unreadable monthly limit does not send a PUT", async () => {
-  const root = await mount();
-  const limit = root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!;
-  Object.defineProperty(limit, "validity", { value: { badInput: true } });
-  await submit(root, "[data-spend]");
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit in US dollars.",
-  );
-  expect(calls.some((call) => call.method === "PUT")).toBe(false);
-});
-
-test("a member sees the spend and prices without a form", async () => {
-  const root = await mount(false);
-  expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(root.querySelector('tbody[aria-label="boat"] td:last-child')?.textContent).toBe("$0.018");
-  expect(root.querySelector("[data-spend]")).toBeNull();
-  expect(root.querySelector("[data-snapshots]")).toBeNull();
+test("a spent budget stays visible to admins and members", async () => {
+  spend = { ...spend, spentUsd: 50 };
+  for (const admin of [true, false])
+    expect((await mount(admin)).querySelector("[data-spend-exhausted]")?.textContent).toContain(
+      "monthly limit is reached",
+    );
 });
 
 test("a member refused the spend sees the rest of the page and no error", async () => {
   failing.add("GET /api/settings/issue-vm/spend");
   const root = await mount(false);
-  expect(root.querySelector("progress")).toBeNull();
+  expect(sections(root)).toEqual(["Who may use them", "Your issue VMs"]);
   expect(root.querySelector('[role="alert"]')).toBeNull();
-  expect(root.textContent).toContain("Robin");
 });
 
-test("saving the default limit refreshes an ungranted member's limit", async () => {
+test("each failed read says so in its own group", async () => {
+  for (const path of ["issue-vm", "issue-vm/spend", "issue-vm/members", "vm-providers"])
+    failing.add(`GET /api/settings/${path}`);
+  failing.add("GET /api/runners/issue-vms");
+  failing.add("GET /api/runners");
   const root = await mount();
-  type(root, "#issue-vm-perMember", "4");
-  await submit(root, "[data-limits]");
   expect(
-    root.querySelector('[aria-label="Issue VM limits per member"] tbody td:nth-child(3)')
-      ?.textContent,
-  ).toBe("4");
+    [...root.querySelectorAll('[role="alert"]')].map((alert) => alert.getAttribute("data-note")),
+  ).toEqual(["limits", "spend", "vms", "grants", "hosts", "plugins"]);
+  expect(window.document.querySelector("#issue-vm-save")).toBeNull();
 });
 
 test("a failed member reload after a grant shows an error, not success", async () => {
@@ -422,7 +588,7 @@ test("a failed member reload after a grant shows an error, not success", async (
 test("a runner whose VM host lookup failed is not offered as a new host", async () => {
   failing.add(`GET /api/runners/${RUNNER}/vm-host`);
   const root = await mount();
-  expect(root.querySelector("[data-add-host]")).toBeNull();
+  expect(root.querySelector("#vm-host-add")).toBeNull();
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("Paws is restarting.");
 });
 
@@ -441,7 +607,7 @@ test("a rejected grant keeps the chosen member, and a saved one clears the form"
   const root = await mount();
   const select = () => root.querySelector<HTMLSelectElement>("#issue-vm-grant-member")!;
   select().value = "user-3";
-  select().dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  change(select());
   type(root, "#issue-vm-grant-limit", "99");
   type(root, "#issue-vm-grant-ends", "2099-01-31");
   await submit(root, "[data-grant]");
@@ -458,27 +624,26 @@ test("a rejected grant keeps the chosen member, and a saved one clears the form"
   expect(root.querySelector<HTMLInputElement>("#issue-vm-grant-ends")!.value).toBe("");
 });
 
-test("Add grant opens after the members, keeps a draft through an unrelated save, and cancels", async () => {
+test("Add grant keeps a draft through a save of the page, and cancels", async () => {
   const root = await mount();
   const add = () => root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!;
   const limit = () => root.querySelector<HTMLInputElement>("#issue-vm-grant-limit")!;
-  expect(add().open).toBe(false);
-  expect(add().previousElementSibling?.querySelector("table")).not.toBeNull();
   expect(add().querySelector("summary")?.textContent).toBe("Add grant");
   add().open = true;
   type(root, "#issue-vm-grant-limit", "70");
+  type(root, "#issue-vm-perMember", "3");
   limit().focus();
-  await submit(root, "[data-limits]");
-  expect(root.textContent).toContain("Limits saved.");
+  await save(root);
+  expect(feedback()).toBe("Issue VM settings saved.");
+  expect(calls.some((call) => call.method === "POST")).toBe(false);
   expect(add().open).toBe(true);
   expect(limit().value).toBe("70");
   expect(window.document.activeElement as unknown).toBe(limit());
+  type(root, "#issue-vm-perMember", "4");
   await submit(root, "[data-grant]");
   expect(add().open).toBe(true);
-  root
-    .querySelector<HTMLElement>("[data-grant-cancel]")!
-    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
-  await settle();
+  expect(root.querySelector<HTMLSelectElement>("#issue-vm-perMember")!.value).toBe("4");
+  await press(root, "[data-grant-cancel]");
   expect(add().open).toBe(false);
   expect(limit().value).toBe("");
   expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
@@ -502,21 +667,12 @@ test("a search for a collapsed grant field opens Add grant", async () => {
   }
 });
 
-test("a blank limit is refused before it can reset the saved value", async () => {
-  const root = await mount();
-  type(root, "#issue-vm-workspaceMax", "");
-  await submit(root, "[data-limits]");
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter a whole number for each limit.",
-  );
-  expect(calls.some((call) => call.method === "PUT")).toBe(false);
-});
-
 test("cloud provider controls are only on Runner VMs", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
   expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
   expect(providers.querySelector("select, input, button")).toBeNull();
+  expect(providers.querySelector('[data-vm-provider="boat"]')?.textContent).toBe("On for new VMs");
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
   expect(memberView.querySelector("#vm-sizes")).toBeNull();
@@ -528,41 +684,6 @@ test("the old Member VMs page opens the VM sizes section", () => {
     expect(settingsRedirect("/workspace/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
     expect(settingsRedirect("/settings/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
   }
-});
-
-test("an admin sees limits, spend and grants as values before any editor opens", async () => {
-  others = [{ ...member(), userId: "user-3", name: "Sam" }];
-  const root = await mount();
-  expect(root.querySelectorAll("details[open]").length).toBe(0);
-  expect(root.querySelector(".kv")?.textContent).toBe(
-    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 1 hour",
-  );
-  expect(root.textContent).toContain("No grants. Every member has the default limit.");
-  expect(root.querySelector("#issue-vm-members summary")?.textContent).toBe(
-    "Usage and limits (2 members)",
-  );
-  const loose = [...root.querySelectorAll("input, select")].filter(
-    (element) => !element.closest("details") && element.getAttribute("role") !== "switch",
-  );
-  expect(loose).toEqual([]);
-  expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.closest("details")).toBeNull();
-  expect(root.querySelector("#vm-sizes")?.closest("details")).toBeNull();
-});
-
-test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
-  grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
-  spend = { ...spend, spentUsd: 50, snapshots: { boat: "paws-base" } };
-  const root = await mount();
-  expect(root.querySelector('[data-grant-row="grant1"]')?.textContent).toBe(
-    "Robin: 4 until 2099-02-01Revoke",
-  );
-  expect(root.querySelector("#issue-vm-grant-add")).toBeNull();
-  expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
-    "monthly limit is reached",
-  );
-  const own = await mount(false);
-  expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
-  expect(own.querySelector("details")).toBeNull();
 });
 
 test("Issue VMs never loads the Debug tool", async () => {
