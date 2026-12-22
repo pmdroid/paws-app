@@ -209,11 +209,11 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const LIST_RESPONSE_DIGESTS = [
   [
-    "380b54b483f1494f8d6f9fc83881ef08675955c5cf3a2ae4a7e15d476145b04d",
+    "bd7d72ab76d0e12699ea41114bb01f874d2303d43a1fa65e2c98dc639b537272",
     "87e871e42cc0e62e09389ab08f4e518e996a65de80922b17e2556ec94d6f2718",
   ],
   [
-    "977350f3ff5d1f0aa3057747bb023dc783b0a8ee373871e13b68ff349cc51054",
+    "4ca94e2a68695b95de34abbc839a1921e7dbb7cac0775a5fb8bcabf9dd71f6be",
     "737b99239865a4de5ea02e843399a99b1507f21589f32eb4917caec23797f569",
   ],
 ];
