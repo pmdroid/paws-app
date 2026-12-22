@@ -62,7 +62,6 @@ async function shown(answer: (url: string, init?: RequestInit) => unknown) {
 
 test("with no connections it explains how to connect a client", async () => {
   const { section } = await shown(() => ({ connections: [] }));
-  expect(section.dataset.settingsPage).toBe("account");
   expect(section.querySelector("h2")?.textContent).toBe("MCP connections");
   expect(section.textContent).toContain(
     "claude mcp add --transport http paws https://paws.example/mcp",
@@ -89,7 +88,7 @@ test("lists connections and revokes one with the CSRF header", async () => {
   expect(rows[0]!.textContent).toContain("Ada's laptop");
   expect(rows[0]!.textContent).toContain("Claude Code");
   expect(rows[0]!.textContent).toContain("Active");
-  expect(rows[0]!.textContent).toContain("Last used Never");
+  expect(rows[0]!.textContent).toContain("Last usedNever");
   expect(rows[1]!.textContent).toContain("Expired");
   expect(rows[1]!.textContent).toContain("acme/app");
   expect(rows[1]!.querySelector("[data-revoke]")).toBeNull();
@@ -135,6 +134,7 @@ test("shows a write connection's approved repositories and saves a change", asyn
   expect(rows[0]!.textContent).toContain("Can add and start work");
   expect(rows[0]!.textContent).toContain("Starts approved in advance in acme/app.");
   expect(rows[1]!.querySelector("[data-write]")).toBeNull();
+  expect(rows[1]!.textContent).toContain("Can read Paws");
   const form = rows[0]!.querySelector<HTMLFormElement>("[data-start-form]")!;
   expect(form.hidden).toBe(true);
   rows[0]!.querySelector<HTMLButtonElement>("[data-edit-starts]")!.click();

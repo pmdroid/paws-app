@@ -3,12 +3,12 @@ import {
   filedIssueOriginsSteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
+  itemVisibleWith,
   type Db,
   type WorkspaceSession,
 } from "../db";
 import { FOLLOW_UP_DISMISS_PATH, FOLLOW_UP_START_PATH } from "../dashboard";
 import { journalCaught } from "../journal";
-import { workVisibleSteps } from "./visible";
 import { dismissWork, startWork, type StartWorkResult } from "../work-start";
 import { validWorkspaceCsrf } from "../workspace";
 
@@ -17,7 +17,7 @@ export type FollowUpAccess = {
   session: WorkspaceSession;
   /** The workspace origin: an unsafe request must come from it. */
   origin: string;
-  /** Sessions the signed-in person can see. */
+  /** Sessions, and work with no session, the signed-in person can see. */
   sessionIds: readonly string[];
 };
 
@@ -69,7 +69,7 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
     const visible = await store.run(function* (q) {
       for (const filed of yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId)) {
         const origin = yield* getWorkItemSteps(q, filed.itemId);
-        if (origin && (yield* workVisibleSteps(q, origin, access))) return true;
+        if (origin && itemVisibleWith(origin, access.sessionIds)) return true;
       }
       return false;
     });

@@ -176,6 +176,18 @@ test("two-item, three-item and self cycles are refused and write nothing", async
   expect(await blockersOf(db, a.id)).toEqual([{ kind: "item", ref: b.id }]);
 });
 
+test("a cycle through finished work is refused, not an error", async () => {
+  const db = await openStore();
+  const [a, b] = [await add(db), await add(db)];
+  const call = await connect(db);
+  expect((await call(a.key, [b.key])).isError).toBe(false);
+  await db.transaction((q) =>
+    q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, a.id))),
+  );
+  expect((await call(b.key, [a.key])).body.code).toBe("dependency_cycle");
+  expect(await blockersOf(db, b.id)).toEqual([]);
+});
+
 test("an unknown key, work out of reach and another member's work get one not_found body", async () => {
   const db = await openStore();
   const mine = (await add(db)).key;

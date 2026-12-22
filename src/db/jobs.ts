@@ -241,14 +241,6 @@ export function* actionableDueSteps(q: Q, now: number) {
   return { count: row?.count ?? 0, oldestRunAt: row?.oldest ?? null };
 }
 
-/** Due work the loop could claim right now. A start without a reservation is not included. */
-export async function actionableDue(
-  store: Db,
-  now: number,
-): Promise<{ count: number; oldestRunAt: number | null }> {
-  return store.run((q) => actionableDueSteps(q, now));
-}
-
 function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const { job } = q.t;
   const now = input.now ?? Date.now();
@@ -904,15 +896,6 @@ export function* retryLeasedJobSteps(
       itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     })) > 0
   );
-}
-
-export async function retryLeasedJob(
-  store: Db,
-  job: Job,
-  runAt: number,
-  error: string,
-): Promise<boolean> {
-  return store.run((q) => retryLeasedJobSteps(q, job, runAt, error));
 }
 
 export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {

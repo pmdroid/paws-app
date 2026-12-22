@@ -17,7 +17,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerSkills,
-  runAgentSetup,
+  runAgentSetupSteps,
   saveSkill,
   type Db,
 } from "../../src/db";
@@ -252,7 +252,7 @@ export async function probeRunnerWork(
       true,
     );
     assert.equal(assigned.leaseUntil, now + 60_000);
-    assert.deepEqual(await runAgentSetup(db, run.id), {
+    assert.deepEqual(await db.run((q) => runAgentSetupSteps(q, run.id)), {
       runnerId: firstRunner,
       skills: [
         { name: "impeccable", version: "2.4.1", status: "installed" },

@@ -54,10 +54,6 @@ export function statePill(state: string, label: string): string {
   return `<span class="st ${esc(state)}">${esc(label)}</span>`;
 }
 
-export function avatar(name: string, small = false): string {
-  return `<span class="av${small ? " sm" : ""}" title="${esc(name)}">${esc(initials(name))}</span>`;
-}
-
 export function clock(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -113,12 +109,6 @@ export function safeHref(href: string): string | null {
     journalCaught(caughtError1, "format.safeHref.toString", null);
     return null;
   }
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).slice(0, 2);
-  const letters = parts.map((part) => part[0] ?? "").join("");
-  return letters.toUpperCase() || "?";
 }
 
 const PLACES = [

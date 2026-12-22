@@ -106,8 +106,11 @@ test("the bypass card replaces the blocking banner and preselects a single faile
   expect(html).toContain('data-bypass="7f65200aa1"');
   expect(html).toContain('type="hidden" name="check" value="independent-review"');
   expect(html).toContain("failed · attempt 1");
+  expect(html).toContain(
+    '<details class="issue-failure" id="bypass-log-Q-41-independent-review" open><summary><span class="mono">independent-review</span><small class="end">failed · attempt 1</small></summary><pre>',
+  );
   expect(html).toContain("The required live smoke runs remain incomplete.");
-  expect(html).toContain("Show full log");
+  expect(html).not.toContain("Show full log");
   expect(html).toContain("Why bypass independent-review?");
   expect(html).toContain("Saved with your name in Audit history and the pull request body.");
   expect(html).toContain("Bypass and re-verify");
@@ -186,14 +189,14 @@ test("the item page shows each round, the open findings and the three choices", 
     model({ snapshot: withRounds(), route: { view: "issues", id: "ENG-103" } }),
   ).content;
   expect(page).toContain('id="review-rounds"');
-  expect(page).toContain('Round 1: <span class="mono">1111111</span>, 3 findings');
-  expect(page).toContain('Round 2: <span class="mono">4b317d5</span>, 2 findings');
-  expect(page).toContain('<span class="mono">src/auth/session.ts:42</span>: unchecked null');
+  expect(page).toContain("Round 1    1111111    3 findings");
+  expect(page).toContain("Round 2    4b317d5    2 findings");
+  expect(page).toContain("1. P1 src/auth/session.ts:42: unchecked null");
   expect(page).toContain('value="rethink"');
   expect(page).toContain('value="continue"');
   expect(page).toContain('value="stop"');
   expect(page).not.toContain('value="approve"');
-  expect(page).toContain("<b>Keep going</b> allows 4 more rounds.");
+  expect(page).toContain("Allow 4 more rounds lets the agent keep fixing the open findings.");
   expect(page).toContain("A reply in Linear counts as Rethink the approach");
 });
 
@@ -220,7 +223,7 @@ test("the spend card offers Keep going with the step, Split when available, and 
   const page = render(model({ snapshot: withSpend("4b317d5aa1", true), route: issue })).content;
   expect(page).toContain('id="spend-budget"');
   expect(page).toContain("Agent spend budget");
-  expect(page).toContain("<b>Keep going</b> raises the spend budget by $60 to $120.");
+  expect(page).toContain("Adding $60 raises the limit to $120 for this issue.");
   expect(page).toContain('value="continue">Keep going (+$60)</button>');
   expect(page).toContain('value="split">Split the issue</button>');
   expect(page).toContain('value="stop">Stop</button>');

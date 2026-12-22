@@ -14,17 +14,13 @@ export const pendingCommand = sqliteTable("pending_command", {
   acknowledged: integer("acknowledged").notNull().default(0),
 });
 
+/** Nothing writes this any more. Upgraded runners can still hold rows, which `pruneRetired` drops. */
 export const pendingRetroCommand = sqliteTable("pending_retro_command", {
   id: text("id")
     .primaryKey()
     .references(() => commandReceipt.id),
   payload: text("payload").notNull(),
   delivered: integer("delivered").notNull().default(0),
-});
-
-export const retroAttempt = sqliteTable("retro_attempt", {
-  retroId: text("retro_id").primaryKey(),
-  attempt: integer("attempt").notNull(),
 });
 
 export const agentCredential = sqliteTable("agent_credential", {

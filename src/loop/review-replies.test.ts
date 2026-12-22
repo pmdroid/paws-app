@@ -12,7 +12,7 @@ import {
   listJobs,
   PULL_COMMENT_SETTLE_MS,
   recordItemPullRequest,
-  unpostedReviewReplies,
+  unpostedReviewRepliesSteps,
   unreportedReviewReplies,
   type PullFeedbackWait,
   syncSteps,
@@ -438,7 +438,7 @@ describe("Paws replies to every handed-off comment", () => {
       "**Not changed.** The cache is bypassed for a fresh read.",
     );
 
-    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+    expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
     expect(
       await postReviewReplies(
         db,
@@ -480,7 +480,7 @@ describe("Paws replies to every handed-off comment", () => {
     expect(replies.replies[0]!.body).toContain("**Answered.** A fresh read is required.");
     expect(replies.replies[1]!.body).toContain("did not report on it");
     expect(replies.resolved).toEqual([]);
-    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+    expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
   });
 
   test("a bot's thread answered without a change is resolved; a person's stays open", async () => {
@@ -541,7 +541,7 @@ describe("Paws replies to every handed-off comment", () => {
     ]);
     expect(replies.resolved).toEqual(["RT_1", "RT_2", "RT_5"]);
     expect(reads).toEqual([7]);
-    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+    expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
   });
 
   test("a permanently failed resolution leaves later replies and resolutions independent", async () => {
@@ -602,7 +602,7 @@ describe("Paws replies to every handed-off comment", () => {
     expect(replies.comments).toHaveLength(1);
     expect(replies.resolved).toEqual(["RT_1"]);
     expect(attempts).toEqual(["RT_0", "RT_1"]);
-    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+    expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
     expect(await postReviewReplies(db, input, failing)).toBe(0);
     expect(replies.replies).toHaveLength(2);
     expect(replies.comments).toHaveLength(1);

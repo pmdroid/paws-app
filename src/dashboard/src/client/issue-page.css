@@ -1,0 +1,13 @@
+/*
+ * The issue page (Simple and Detailed views, the VM setup view and split
+ * progress). Imported last from theme.css so these rules follow the shared
+ * dashboard styles. Each part of the page keeps its rules in its own file.
+ */
+@import "./issue-page-shell.css";
+@import "./issue-page-transcript.css";
+@import "./issue-page-decision.css";
+@import "./issue-page-closeout.css";
+@import "./issue-page-vm.css";
+@import "./issue-page-meter.css";
+@import "./issue-page-split.css";
+@import "./issue-page-family.css";

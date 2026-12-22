@@ -1,6 +1,7 @@
 import type { IssueDetailResponse, StatusCloseoutAttempt } from "../contract";
 import { esc, safeHref } from "./format";
 import { statusGlyph } from "./ui/design-markup";
+import { detailGlyph } from "./issue-detail";
 
 type CiRuns = IssueDetailResponse["ciRuns"];
 type CiRun = NonNullable<CiRuns>[number];
@@ -80,4 +81,43 @@ export function ciRunsSection(runs: CiRuns): string {
       })
       .join("")}</ul>
   </section>`;
+}
+
+/** GitHub CI runs as rail rows under the issue page's checks: state, head and a link. */
+export function ciRunsRail(runs: CiRuns): string {
+  if (!runs?.length) return "";
+  return `<section class="issue-checks-group" aria-labelledby="issue-ci-heading"><h2 id="issue-ci-heading">CI</h2><div role="list" class="issue-folds">${runs
+    .map((run) => {
+      const failed = ciFailed(run);
+      const running = run.status === "in_progress";
+      const passed = run.conclusion === "success";
+      const glyph = detailGlyph(
+        failed ? "needs_human" : running ? "running" : passed ? "merged" : "queued",
+      );
+      const state = failed
+        ? "Failed"
+        : running
+          ? "Running"
+          : passed
+            ? "Passed"
+            : (run.conclusion ?? run.status).replaceAll("_", " ");
+      const href = safeHref(run.url);
+      const jobs =
+        failed && run.failedJobs.length
+          ? `<ul role="list" class="issue-ci-jobs">${run.failedJobs
+              .map(
+                (job) =>
+                  `<li><b>${esc(job.name)}</b>${job.tests
+                    .slice(0, 5)
+                    .map(
+                      (test) =>
+                        `<span>${esc(test.name)}${test.location ? ` <code>${esc(test.location)}</code>` : ""}</span>`,
+                    )
+                    .join("")}</li>`,
+              )
+              .join("")}</ul>`
+          : "";
+      return `<div class="issue-fold-row" role="listitem" data-ci-run="${failed ? "failed" : running ? "running" : passed ? "passed" : "other"}">${glyph}<span class="issue-fold-label">${run.kind === "candidate" ? "Candidate" : "Pull request"} <code title="${esc(run.head)}">${esc(run.head.slice(0, 7))}</code></span><small>${esc(state)}${run.attempt > 1 ? ` · attempt ${run.attempt}` : ""}</small></div>${href || jobs ? `<div class="issue-fold-note">${jobs}${href ? `<a class="issue-text-action" href="${esc(href)}">View on GitHub</a>` : ""}</div>` : ""}`;
+    })
+    .join("")}</div></section>`;
 }

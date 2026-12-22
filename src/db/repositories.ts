@@ -109,15 +109,6 @@ export function* saveWorkItemRepositoryQuestionSteps(
   );
 }
 
-export async function saveWorkItemRepositoryQuestion(
-  store: Db,
-  itemId: string,
-  questionId: string,
-  candidates: readonly RepositoryBinding[],
-): Promise<void> {
-  await store.run((q) => saveWorkItemRepositoryQuestionSteps(q, itemId, questionId, candidates));
-}
-
 export async function getWorkItemRepositoryAnswer(
   store: Db,
   itemId: string,
@@ -174,17 +165,6 @@ export function* rememberWorkItemRepositoryChoiceSteps(
       .where(and(eq(asked.itemId, itemId), eq(asked.questionId, questionId))),
   );
   return true;
-}
-
-export async function rememberWorkItemRepositoryChoice(
-  store: Db,
-  itemId: string,
-  questionId: string,
-  repository: RepositoryBinding,
-): Promise<boolean> {
-  return store.transaction((q) =>
-    rememberWorkItemRepositoryChoiceSteps(q, itemId, questionId, repository),
-  );
 }
 
 export function* getWorkItemRepositoryChoiceSteps(

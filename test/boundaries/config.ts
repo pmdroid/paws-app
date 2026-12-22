@@ -1,1 +1,1 @@
-export default ["journal", "core", "credentials", "worktree-checkout"];
+export default ["journal", "core", "credentials"];

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createFakeGitReader, loadOriginMainRootFiles } from "../src/closeout-spec/policy";
+import { createFakeGitReader } from "../src/closeout-spec/policy";
+import { loadRootFilesAt } from "../src/closeout-spec/policy/load";
 import { RunnerCommandSchema } from "../src/runner-protocol";
 import { RUNTIME_FILES, runtimeList } from "../src/runtimes";
 
@@ -8,8 +9,7 @@ const encoder = new TextEncoder();
 async function fromOrigin(files: Record<string, string>) {
   const git = createFakeGitReader(files);
   return {
-    git,
-    list: runtimeList(await loadOriginMainRootFiles({ repo: "/repo", git }, RUNTIME_FILES)),
+    list: runtimeList(await loadRootFilesAt({ repo: "/repo", git }, git.commit, RUNTIME_FILES)),
   };
 }
 
@@ -70,9 +70,8 @@ ruby = { version = "3.3", postinstall = "touch /tmp/owned" }
   });
 
   test("a repo with neither file produces an empty list", async () => {
-    const { list, git } = await fromOrigin({ "README.md": "hello", ".agents/closeout.yaml": "x" });
+    const { list } = await fromOrigin({ "README.md": "hello", ".agents/closeout.yaml": "x" });
     expect(list).toEqual({ runtimes: [], notices: [] });
-    expect(git.calls.slice(0, 2)).toEqual(["fetch /repo", "ls-remote /repo"]);
   });
 
   test("any mise backend and registry short name is carried, and a malformed name is refused", async () => {
@@ -166,25 +165,17 @@ node = "22"
     ]);
   });
 
-  test("the work tree is not read: an unconfirmed origin/main gives no runtimes", async () => {
-    const git = createFakeGitReader({ "mise.toml": '[tools]\nnode = "22"\n' });
-    git.remoteStdout = `${"b".repeat(40)}\trefs/heads/main\n`;
-    const list = runtimeList(await loadOriginMainRootFiles({ repo: "/repo", git }, RUNTIME_FILES));
-    expect(list.runtimes).toEqual([]);
-    expect(list.notices[0]).toContain("origin/main is unavailable");
-  });
-
   test("a symlinked mise.toml is not followed", async () => {
     const git = createFakeGitReader();
     git.put("mise.toml", "/etc/passwd", "120000");
-    const loaded = await loadOriginMainRootFiles({ repo: "/repo", git }, RUNTIME_FILES);
+    const loaded = await loadRootFilesAt({ repo: "/repo", git }, git.commit, RUNTIME_FILES);
     expect(loaded).toEqual({ ok: false, message: "mise.toml is not a file" });
   });
 
   test("a mise.toml larger than the read limit is refused", async () => {
     const git = createFakeGitReader();
     git.put("mise.toml", encoder.encode(`# ${"x".repeat(70_000)}\n`));
-    const loaded = await loadOriginMainRootFiles({ repo: "/repo", git }, RUNTIME_FILES);
+    const loaded = await loadRootFilesAt({ repo: "/repo", git }, git.commit, RUNTIME_FILES);
     expect(loaded.ok).toBe(false);
   });
 });

@@ -186,12 +186,7 @@ export {
   parseAgentEvent,
 } from "./webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
-export {
-  createLinearIssueProvider,
-  createLinearIssueProviderInstance,
-  LINEAR_ISSUE_PROVIDER,
-  linearIssueProviderDefinition,
-} from "./issue-provider";
+export { createLinearIssueProvider } from "./issue-provider";
 export {
   answeredInPawsNote,
   createLinearSessionMirror,
@@ -283,7 +278,6 @@ export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createH
 export {
   createLinearSource,
   isLinearSource,
-  LINEAR_SOURCE,
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,

@@ -13,9 +13,6 @@ import * as commandSchema from "../src/runner-daemon/commands-schema";
 import { openRunnerHealthRuntime } from "../src/runner-health-runtime";
 import { createHealthStore } from "../src/runner-health-runtime/health-ddl";
 import { healthExecution } from "../src/runner-health-runtime/health-schema";
-import { openRunnerRetroRuntime } from "../src/runner-retro-runtime";
-import { createRetroStore } from "../src/runner-retro-runtime/retro-ddl";
-import { retroExecution } from "../src/runner-retro-runtime/retro-schema";
 
 /** The statements today's runners ran, kept here as written so a changed bootstrap fails. */
 const OLD_COMMANDS_BOOTSTRAP = [
@@ -26,10 +23,6 @@ const OLD_COMMANDS_BOOTSTRAP = [
 ];
 const OLD_HEALTH_BOOTSTRAP =
   "CREATE TABLE IF NOT EXISTS health_execution(id TEXT PRIMARY KEY,command_id TEXT UNIQUE NOT NULL,payload TEXT NOT NULL,phase TEXT NOT NULL) STRICT";
-const OLD_RETRO_BOOTSTRAP = `CREATE TABLE IF NOT EXISTS retro_execution(id TEXT PRIMARY KEY, command_id TEXT UNIQUE NOT NULL,
-     payload TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN
-     ('preparing','running','reporting','releasing','complete')), result TEXT, started_at INTEGER) STRICT`;
-
 const DAY = 24 * 60 * 60_000;
 
 let root: string;
@@ -151,18 +144,6 @@ test("health.db: the Drizzle schema matches the bootstrap, new and upgraded", ()
   upgraded.close();
 });
 
-test("retro.db: the Drizzle schema matches the bootstrap and its phases", () => {
-  const db = openDatabase(join(root, "retro.db"));
-  createRetroStore(db);
-  createRetroStore(db);
-  expectSchemaMatches(db, [retroExecution]);
-  const allowed = /CHECK\(phase IN\s*\(([^)]*)\)\)/.exec(definitions(db)[0]!)![1]!;
-  expect(allowed.split(",").map((phase) => phase.replaceAll("'", ""))).toEqual([
-    ...retroExecution.phase.enumValues,
-  ]);
-  db.close();
-});
-
 test("a commands.db made by the old bootstrap opens, keeps its rows and prunes", async () => {
   const now = 10 * DAY;
   const old = now - 2 * DAY;
@@ -170,6 +151,7 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
   for (const [id, expiresAt] of [
     ["retired", old],
     ["delivered", old],
+    ["undelivered", old],
     ["waiting", old],
     ["bare", old],
     ["live", now + DAY],
@@ -179,7 +161,7 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
   fixture.run("INSERT INTO pending_command (id,payload) VALUES ('waiting','{}')");
   fixture.run("INSERT INTO pending_command (id,payload) VALUES ('live','{\"kept\":true}')");
   fixture.run(
-    "INSERT INTO pending_retro_command (id,payload,delivered) VALUES ('delivered','{}',1)",
+    "INSERT INTO pending_retro_command (id,payload,delivered) VALUES ('delivered','{}',1),('undelivered','{}',0)",
   );
   fixture.run("INSERT INTO retro_attempt VALUES ('retro',3)");
   const before = definitions(fixture);
@@ -207,8 +189,8 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
       { id: "live", payload: '{"kept":true}', acknowledged: 0 },
     ]);
     expect(q.select().from(commandSchema.pendingRetroCommand).all()).toEqual([]);
-    expect(q.select().from(commandSchema.retroAttempt).all()).toEqual([
-      { retroId: "retro", attempt: 3 },
+    expect(db.query("SELECT * FROM retro_attempt").all()).toEqual([
+      { retro_id: "retro", attempt: 3 },
     ]);
   } finally {
     db.close();
@@ -273,61 +255,3 @@ for (const [label, statements] of [
     ]);
     db.close();
   });
-
-test("a retro.db made by the old bootstrap opens and delivers what it held", async () => {
-  const now = Date.now();
-  const hash = "a".repeat(64);
-  const input = { workspaceId: "workspace", retroId: "retro", sha256: hash, sizeBytes: 1 };
-  const command = {
-    id: "retro-command",
-    runnerId: "runner",
-    workspaceId: "workspace",
-    issuedAt: now,
-    expiresAt: now + 300_000,
-    type: "retro",
-    capability: 1,
-    retroId: "retro",
-    attempt: 2,
-    settingsRevision: 7,
-    profile: { agent: "codex", model: "gpt-6-astra", effort: "high" },
-    executionLimit: { activeMinutes: 15 },
-    output: { maxItems: 5, workedWell: 3, maxChars: 4_000 },
-    digest: { kind: "digest", ...input },
-    prompt: { kind: "prompt", ...input },
-  };
-  const fixture = openFixture("retro.db", [OLD_RETRO_BOOTSTRAP]);
-  fixture.run(
-    "INSERT INTO retro_execution(id,command_id,payload,phase) VALUES('held','retro-command',?,'releasing')",
-    [JSON.stringify(command)],
-  );
-  const before = definitions(fixture);
-  fixture.close();
-
-  const released: string[] = [];
-  const runtime = await openRunnerRetroRuntime({
-    root,
-    daemon: {
-      status: () => ({ phase: "paired" }),
-      releaseRetroCommand: async (id: string) => void released.push(id),
-      pollRetroCommands: async () => ({ commands: [], rejected: [] }),
-    } as never,
-    spool: {} as never,
-    results: {} as never,
-    broker: { stop: async () => undefined } as never,
-    now: () => now,
-    onError: (error) => {
-      throw error;
-    },
-  });
-  expect(runtime.status().active).toEqual([
-    { executionId: "held", commandId: "retro-command", phase: "releasing" },
-  ]);
-  await runtime.tick();
-  expect(released).toEqual(["retro-command"]);
-  expect(runtime.status().active).toEqual([]);
-  await runtime.stop();
-
-  const db = openDatabase(join(root, "retro.db"));
-  expect(definitions(db)).toEqual(before);
-  db.close();
-});

@@ -1,5 +1,7 @@
 import { esc } from "./format";
+import { paintSettingsActions, settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 type DoctorCheck = { name: string; ok: boolean; detail: string; fix?: string; note?: boolean };
 
@@ -9,36 +11,70 @@ export function latestDoctorChecks(): readonly DoctorCheck[] {
   return latest;
 }
 
-function checkItem(check: DoctorCheck): string {
-  const [tone, label] = check.note
-    ? ["warn", "Note"]
+const NAMES: Record<string, string> = {
+  "exe-dev": "exe.dev",
+  home: "Paws home folder",
+  "linear-client": "Linear OAuth client",
+  "tailscale-authkey": "Tailscale auth key",
+};
+const WORDS: Record<string, string> = {
+  acp: "ACP",
+  app: "App",
+  github: "GitHub",
+  linear: "Linear",
+  url: "URL",
+};
+
+function checkName(name: string): string {
+  const words = name.split("-").map((word) => WORDS[word] ?? word);
+  const text = words.join(" ");
+  return NAMES[name] ?? text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function checkRow(check: DoctorCheck): string {
+  const [state, word] = check.note
+    ? (["attention", "Note"] as const)
     : check.ok
-      ? ["ok", "OK"]
-      : ["err", "Missing"];
-  return `<li class="flex flex-col gap-1 border-t border-border py-2 first:border-t-0" data-doctor-check="${esc(check.name)}"><span class="row"><span class="pill ${tone}">${label}</span><b>${esc(check.name)}</b><span class="muted min-w-0">${esc(check.detail)}</span></span>${!check.ok && check.fix ? `<span class="text-sm">${esc(check.fix)}</span>` : ""}</li>`;
+      ? (["ok", "OK"] as const)
+      : (["bad", "Missing"] as const);
+  const hint = check.ok ? undefined : check.fix;
+  return `<div data-doctor-check="${esc(check.name)}">${settingsRow(
+    { label: checkName(check.name), ...(hint ? { hint } : {}) },
+    settingsStatus(state, `${word} · ${check.detail}`),
+  )}</div>`;
 }
 
 export function renderDoctorChecks(checks: readonly DoctorCheck[] | null, error = ""): string {
-  const heading =
-    '<div class="col items-start gap-3"><h2>Prerequisites</h2><button class="btn" type="button" data-doctor-refresh>Check again</button></div>';
   const failing = checks?.filter((check) => !check.ok) ?? [];
   const passing = checks?.filter((check) => check.ok) ?? [];
   const notes = passing.filter((check) => check.note).length;
+  const rows = (list: readonly DoctorCheck[]) => list.map(checkRow).join("");
   const body =
     error !== ""
-      ? `<p class="text-state-failed" role="alert">${esc(error)}</p>`
+      ? settingsRow(
+          { label: "Checks", hint: "Check again to retry." },
+          `<div role="alert">${settingsStatus("bad", error)}</div>`,
+        )
       : checks === null
-        ? '<p class="muted">Checking…</p>'
-        : `<div class="col min-w-0 gap-2" data-doctor-checks>${failing.length ? `<ul class="m-0 list-none p-0" aria-label="Missing prerequisites">${failing.map(checkItem).join("")}</ul>` : ""}${
+        ? settingsRow({ label: "Checks" }, '<p class="ds-hint" role="status">Checking…</p>')
+        : `<div data-doctor-checks>${rows(failing)}${
             passing.length
-              ? `<details data-doctor-passing><summary>${!failing.length && passing.length > 1 ? "All " : ""}${passing.length} ${passing.length === 1 ? "check passes" : "checks pass"}${notes ? `, ${notes} with a note` : ""}</summary><ul class="m-0 list-none p-0" aria-label="Passing prerequisites">${passing.map(checkItem).join("")}</ul></details>`
+              ? settingsFold(
+                  {
+                    id: "doctor-passing",
+                    label: "Passing checks",
+                    value: `${!failing.length && passing.length > 1 ? "All " : ""}${passing.length} ${passing.length === 1 ? "check passes" : "checks pass"}${notes ? `, ${notes} with a note` : ""}`,
+                  },
+                  rows(passing),
+                )
               : ""
           }</div>`;
-  return `<section class="settings-section" data-settings-page="integrations">${heading}${body}</section>`;
+  return `<section data-settings-page="integrations">${settingsSection("Prerequisites")}${body}</section>`;
 }
 
 export function createDoctorChecks() {
   let root: HTMLElement | undefined;
+  let header: HTMLElement | null = null;
   let engine: string | null = null;
   let generation = 0;
 
@@ -76,10 +112,14 @@ export function createDoctorChecks() {
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
-      root?.removeEventListener("click", click);
+      header?.removeEventListener("click", click);
       root = next;
       engine = nextEngine;
-      root.addEventListener("click", click);
+      header = document.querySelector<HTMLElement>("#settings-head-actions");
+      header?.addEventListener("click", click);
+      paintSettingsActions(
+        '<button class="btn compact" type="button" data-doctor-refresh>Check again</button>',
+      );
       if (engine) void load();
     },
   };

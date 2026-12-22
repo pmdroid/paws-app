@@ -1,1 +1,1 @@
-export default ["core", "dashboard-links", "db", "metrics", "runner-protocol", "telemetry"];
+export default ["core", "db", "metrics", "runner-protocol", "telemetry"];

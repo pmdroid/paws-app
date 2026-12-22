@@ -5,6 +5,7 @@ import type {
   StatusLinkAsk,
   StatusQuestion,
   StatusRiskAsk,
+  StatusReviewRounds,
   StatusRiskCarryOver,
   StatusSpendAsk,
 } from "../contract";
@@ -132,6 +133,7 @@ export function linkAskCard(question: StatusQuestion, options: LinkAskCardOption
   if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass, sourceless);
   const id = question.id;
   const disabled = linkAskLocked(id) ? ' disabled=""' : "";
+  const limit = ask.kind === "rounds" || ask.kind === "spend";
   const buttons =
     ask.kind === "question"
       ? `<button class="btn primary" type="submit" name="decision" value="answer"${disabled}>Send answer</button>`
@@ -139,36 +141,62 @@ export function linkAskCard(question: StatusQuestion, options: LinkAskCardOption
         ? limitButtons(ask, disabled)
         : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
   const linear = options.linear !== false ? ` ${LINEAR_REPLY[ask.kind]}` : "";
-  const heading = ask.spend ? spendHeading(ask.spend) : HEADINGS[ask.kind];
-  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${heading}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask) : ""}${ask.spend ? spendBudget(ask) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  const heading = ask.spend
+    ? spendHeading(ask.spend)
+    : ask.rounds
+      ? roundsHeading(ask.rounds)
+      : esc(ask.title) || HEADINGS[ask.kind];
+  const lead = ask.spend
+    ? `<p>${spendLead(ask)}</p>`
+    : ask.rounds
+      ? roundsLead(ask)
+      : ask.detail
+        ? `<p>${esc(ask.detail)}</p>`
+        : "";
+  const draft = drafts.get(id) ?? "";
+  const textarea = `<textarea name="note" rows="2" maxlength="10000" aria-label="${NOTE_LABELS[ask.kind]}"${limit ? ' placeholder="Optional. The agent gets it with your choice."' : ""}>${esc(draft)}</textarea>`;
+  // The limit decisions are the buttons; the optional note folds away above them, as in the mock.
+  const note = limit
+    ? `<details class="issue-decision-note"${draft ? " open" : ""}><summary>Add a note for the agent</summary>${textarea}</details>`
+    : `<label class="field"><span>${NOTE_LABELS[ask.kind]}</span>${textarea}</label>`;
+  const who = `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="issue-decision link-ask" aria-labelledby="link-ask-${esc(id)}" aria-describedby="link-ask-kind-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><h2 id="link-ask-${esc(id)}">${heading}</h2><span class="sr-only" id="link-ask-kind-${esc(id)}">${ask.spend ? spendKind(ask.spend) : HEADINGS[ask.kind]}</span>${lead}${ask.rounds ? roundsFolds(ask.rounds) : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${note}<div class="row wrap issue-decision-actions">${buttons}</div><small class="issue-decision-who">${who}</small><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></section>`;
 }
 
 /**
- * Keep going, Rethink, Split and Stop for a spent limit or exhausted review rounds, each only when
- * the server takes it. A recommended split leads; otherwise Rethink leads the rounds and Keep
- * going leads the limits.
+ * The limit decisions, each only when the server takes it. Spend: Keep going, Split, Stop.
+ * Rounds: Allow more rounds, Rethink, Split, Stop; a recommended split leads and Allow goes last.
+ * The first button is the primary one.
  */
 function limitButtons(ask: StatusLinkAsk, disabled: string): string {
-  const button = (decision: LinkAskDecisionName, label: string, primary: boolean) =>
-    linkAskOffers(ask, decision)
-      ? `<button class="btn${primary ? " primary" : ""}" type="submit" name="decision" value="${decision}"${disabled}>${esc(label)}</button>`
-      : "";
-  const keepGoing = ask.spend ? keepGoingLabel(ask.spend) : "Keep going";
-  if (ask.kind === "spend")
-    return [
-      button("continue", keepGoing, true),
-      button("split", "Split the issue", false),
-      button("stop", "Stop", false),
-    ].join("");
+  const offered = (
+    [
+      ["continue", ask.spend ? keepGoingLabel(ask.spend) : allowRoundsLabel(ask.rounds)],
+      ["rethink", "Rethink the approach"],
+      ["split", "Split the issue"],
+      ["stop", "Stop"],
+    ] as const
+  ).filter(([decision]) => linkAskOffers(ask, decision));
   const recommended = !!ask.rounds?.recommendSplit && linkAskOffers(ask, "split");
-  const rethinkLeads = !recommended && linkAskOffers(ask, "rethink");
-  return [
-    recommended ? button("split", "Split the issue", true) : "",
-    button("rethink", "Rethink the approach", rethinkLeads),
-    button("continue", "Keep going", !recommended && !rethinkLeads),
-    recommended ? "" : button("split", "Split the issue", false),
-    button("stop", "Stop", false),
-  ].join("");
+  const ordered = recommended
+    ? [
+        ...offered.filter(([decision]) => decision === "split"),
+        ...offered.filter(([decision]) => decision === "rethink"),
+        ...offered.filter(([decision]) => decision === "continue"),
+        ...offered.filter(([decision]) => decision === "stop"),
+      ]
+    : offered;
+  return ordered
+    .map(
+      ([decision, label], index) =>
+        `<button class="btn${index === 0 ? " primary" : ""}" type="submit" name="decision" value="${decision}"${disabled}>${esc(label)}</button>`,
+    )
+    .join("");
+}
+
+/** "Allow 4 more rounds", or "Allow more rounds" when the policy names no number. */
+function allowRoundsLabel(rounds: StatusReviewRounds | undefined): string {
+  return rounds?.limit ? `Allow ${rounds.limit} more rounds` : "Allow more rounds";
 }
 
 /**
@@ -197,13 +225,18 @@ function turnCount(count: number): string {
   return `${count} ${count === 1 ? "turn" : "turns"}`;
 }
 
+function plural(count: number, word: string): string {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
+}
+
 /** Which limits stopped the work: spend alone, the turn limit alone, or both. */
 export function spendLimits(spend: StatusSpendAsk): "spend" | "turns" | "both" {
   if (!spend.turns) return "spend";
   return spend.underBudget ? "turns" : "both";
 }
 
-function spendHeading(spend: StatusSpendAsk): string {
+/** The kind of limit, for screen readers. */
+function spendKind(spend: StatusSpendAsk): string {
   const limits = spendLimits(spend);
   return limits === "spend"
     ? HEADINGS.spend
@@ -212,90 +245,182 @@ function spendHeading(spend: StatusSpendAsk): string {
       : "Agent turn limit and spend budget";
 }
 
+/** "All 20 agent turns used", "The agent used its $25 budget" or "Both limits have been reached". */
+function spendHeading(spend: StatusSpendAsk): string {
+  const limits = spendLimits(spend);
+  return limits === "both"
+    ? "Both limits have been reached"
+    : limits === "turns"
+      ? `All ${spend.turns!.limit} agent turns used`
+      : `The agent used its ${dollars(spend.budgetUsd)} budget`;
+}
+
 /** What Keep going adds, as the server grants it: only the limits that stopped the work. */
 export function spendRaises(spend: StatusSpendAsk): string[] {
   const limits = spendLimits(spend);
   return [
-    ...(limits === "turns" ? [] : [dollars(spend.stepUsd)]),
     ...(spend.turns ? [turnCount(spend.turns.step)] : []),
+    ...(limits === "turns" ? [] : [dollars(spend.stepUsd)]),
   ];
 }
 
-/** "Keep going (+$60)", "Keep going (+10 turns)" or "Keep going (+$60, +10 turns)". */
+/** "Keep going (+$60)", "Keep going (+10 turns)" or "Keep going (+10 turns, +$60)". */
 export function keepGoingLabel(spend: StatusSpendAsk): string {
   return `Keep going (+${spendRaises(spend).join(", +")})`;
 }
 
-/** Used against configured for each limit, and exactly what each choice authorizes. */
-function spendBudget(ask: StatusLinkAsk): string {
+/** Why Paws paused, exactly what Keep going raises, and what Split and Stop do when offered. */
+function spendLead(ask: StatusLinkAsk): string {
   const spend = ask.spend!;
   const limits = spendLimits(spend);
-  const raisesSpend = limits !== "turns";
-  const runs = `${spend.runs} ${spend.runs === 1 ? "run" : "runs"}`;
-  const spendRow = `<div data-limit="spend"${raisesSpend ? ' data-reached=""' : ""}><dt>Agent spend</dt><dd><span class="tabular-nums">${dollars(spend.spentUsd)}</span> of a <span class="tabular-nums">${dollars(spend.budgetUsd)}</span> budget across ${runs}${raisesSpend ? " · limit reached" : " · under budget"}</dd></div>`;
-  const turnsRow = spend.turns
-    ? `<div data-limit="turns" data-reached=""><dt>Agent turns</dt><dd><span class="tabular-nums">${spend.turns.count}</span> of <span class="tabular-nums">${spend.turns.limit}</span> turns · limit reached</dd></div>`
-    : "";
-  const diff = spend.diff
-    ? `<div data-limit="diff"><dt>Latest diff</dt><dd>${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${spend.diff.files} ${spend.diff.files === 1 ? "file" : "files"}</dd></div>`
-    : "";
-  const raises = [
-    ...(raisesSpend
-      ? [
-          `the spend budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}`,
-        ]
-      : []),
-    ...(spend.turns
-      ? [
-          `the turn limit by ${turnCount(spend.turns.step)} to ${spend.turns.limit + spend.turns.step}`,
-        ]
-      : []),
-  ];
-  const unchanged =
-    limits === "turns" ? ` The spend budget stays ${dollars(spend.budgetUsd)}.` : "";
-  const keep = linkAskOffers(ask, "continue")
-    ? `<b>Keep going</b> raises ${raises.join(" and ")}.${unchanged}`
-    : "";
+  const budget = dollars(spend.budgetUsd);
+  const raised = dollars(spend.budgetUsd + spend.stepUsd);
+  const keep = !linkAskOffers(ask, "continue")
+    ? ""
+    : limits === "turns"
+      ? ` Adding ${turnCount(spend.turns!.step)} raises the limit to ${spend.turns!.limit + spend.turns!.step} and keeps the ${budget} spend cap.`
+      : limits === "spend"
+        ? ` Adding ${dollars(spend.stepUsd)} raises the limit to ${raised} for this issue.`
+        : ` Continuing raises the limits for this issue to ${spend.turns!.limit + spend.turns!.step} turns and ${raised}.`;
+  const lead =
+    limits === "turns"
+      ? "Paws paused before starting another turn."
+      : limits === "spend"
+        ? "Paws paused before the next turn."
+        : "Paws needs permission to start another turn.";
   const split = linkAskOffers(ask, "split")
-    ? " <b>Split the issue</b> asks the agent for a split proposal instead of more work."
+    ? " Split the issue asks the agent for a split proposal instead of more work."
     : "";
-  const stop = linkAskOffers(ask, "stop") ? " <b>Stop</b> ends the work; the branch keeps it." : "";
-  return `<dl class="link-ask-limits">${spendRow}${turnsRow}${diff}</dl><p class="muted">${keep}${split}${stop}</p>`;
+  const stop = linkAskOffers(ask, "stop") ? " Stop ends the work; the branch keeps it." : "";
+  return `${lead}${keep}${split}${stop}`;
 }
 
-/** Each round with its commit and finding count, the findings still open, and what each choice does. */
-function reviewRounds(ask: StatusLinkAsk): string {
-  const rounds = ask.rounds!;
-  const list = rounds.rounds
-    .map(
-      (round, index) =>
-        `<li>Round ${index + 1}: <span class="mono">${esc(round.head.slice(0, 7))}</span>, ${round.findings} ${round.findings === 1 ? "finding" : "findings"}</li>`,
-    )
-    .join("");
-  const open = rounds.open
-    .map(
-      (finding) =>
-        `<li><b>${esc(finding.severity)}</b> <span class="mono">${esc(finding.location)}</span>: ${esc(finding.bugClass)}</li>`,
-    )
-    .join("");
-  const more = rounds.limit === null ? "more rounds" : `${rounds.limit} more rounds`;
+/** "All 4 review rounds used" when the grant is spent, else "3 review rounds failed". */
+function roundsHeading(rounds: StatusReviewRounds): string {
   const used = rounds.rounds.length;
-  const limits = `<dl class="link-ask-limits"><div data-limit="rounds" data-reached=""><dt>Review rounds</dt><dd><span class="tabular-nums">${used}</span> failed${rounds.limit === null ? "" : ` · <span class="tabular-nums">${rounds.limit}</span> allowed per grant`} · limit reached</dd></div>${rounds.bugClass ? `<div data-limit="recurring"><dt>Recurring finding</dt><dd>${esc(rounds.bugClass)}</dd></div>` : ""}</dl>`;
+  return rounds.limit !== null && used === rounds.limit
+    ? `All ${plural(used, "review round")} used`
+    : `${plural(used, "review round")} failed`;
+}
+
+/** The open findings, the recurring class of bug, a recommended split and what each choice does. */
+function roundsLead(ask: StatusLinkAsk): string {
+  const rounds = ask.rounds!;
+  const open = rounds.open.length;
+  const used = rounds.rounds.length;
+  const recurring = recurringClass(rounds);
+  const state = `${plural(open, "finding")} ${open === 1 ? "remains" : "remain"} open after ${plural(used, "independent review")}.`;
+  const named = recurring ? ` The class of bug that keeps coming back is “${esc(recurring)}”.` : "";
+  const choices = [
+    linkAskOffers(ask, "continue")
+      ? `${esc(allowRoundsLabel(rounds))} lets the agent keep fixing the open findings.`
+      : "",
+    linkAskOffers(ask, "rethink")
+      ? "Rethink the approach restarts the agent with these findings and your note."
+      : "",
+    linkAskOffers(ask, "split")
+      ? "Split the issue asks the agent for a split proposal instead of more fixes."
+      : "",
+    linkAskOffers(ask, "stop") ? "Stop ends the work; the branch keeps it." : "",
+  ].filter(Boolean);
   const recommend =
     rounds.recommendSplit && linkAskOffers(ask, "split")
       ? `<p class="link-ask-recommend"><b>Recommended: split.</b> ${esc(rounds.recommendSplit)}</p>`
       : "";
-  const choices = [
-    linkAskOffers(ask, "rethink")
-      ? "<b>Rethink the approach</b> restarts the agent with these findings and your note."
-      : "",
-    linkAskOffers(ask, "continue") ? `<b>Keep going</b> allows ${esc(more)}.` : "",
-    linkAskOffers(ask, "split")
-      ? "<b>Split the issue</b> asks the agent for a split proposal instead of more fixes."
-      : "",
-    linkAskOffers(ask, "stop") ? "<b>Stop</b> ends the work; the branch keeps it." : "",
-  ].filter(Boolean);
-  return `${limits}<h3>Rounds</h3><ol class="review-rounds">${list}</ol>${open ? `<h3>Still open</h3><ul class="review-open">${open}</ul>` : ""}${recommend}<p class="muted">${choices.join(" ")}</p>`;
+  return `<p>${state}${named}${choices.length ? ` ${choices.join(" ")}` : ""}</p>${recommend}`;
+}
+
+function recurringClass(rounds: StatusReviewRounds): string | null {
+  const named = rounds.bugClass;
+  return named !== null && rounds.open.some((finding) => finding.bugClass === named) ? named : null;
+}
+
+/** The open findings, open, and each failed round with its commit, closed. */
+function roundsFolds(rounds: StatusReviewRounds): string {
+  const recurring = recurringClass(rounds);
+  const count = recurring
+    ? `${rounds.open.filter((finding) => finding.bugClass === recurring).length} recurring`
+    : `${rounds.open.length} open`;
+  const findings = rounds.open
+    .map(
+      (finding, index) =>
+        `${index + 1}. ${esc(finding.severity)} ${esc(finding.location)}: ${esc(finding.bugClass)}`,
+    )
+    .join("\n");
+  const history = rounds.rounds
+    .map(
+      (round, index) =>
+        `Round ${index + 1}    ${esc(round.head.slice(0, 7))}    ${plural(round.findings, "finding")}`,
+    )
+    .join("\n");
+  const open = findings
+    ? `<details class="issue-decision-fold" open><summary>Open findings<small class="end">${count}</small></summary><pre class="review-open">${findings}</pre></details>`
+    : "";
+  const past = history
+    ? `<details class="issue-decision-fold"><summary>Review rounds<small class="end">${plural(rounds.rounds.length, "failed round")}</small></summary><pre class="review-rounds">${history}</pre></details>`
+    : "";
+  return `${open}${past}`;
+}
+
+/** One row of the rail's Issue limits: what, used of configured, and whether it stopped the work. */
+export interface LinkAskLimitRow {
+  limit: "turns" | "spend" | "rounds" | "diff";
+  label: string;
+  value: string;
+  reached: boolean;
+}
+
+/**
+ * Used against configured for each limit the ask carries, for the rail. A spend ask always has
+ * the spend row, and the turn row when the turn limit stopped the work; a rounds ask has the rounds.
+ */
+export function linkAskLimitRows(ask: StatusLinkAsk): LinkAskLimitRow[] {
+  if (ask.spend) {
+    const spend = ask.spend;
+    const turns: LinkAskLimitRow[] = spend.turns
+      ? [
+          {
+            limit: "turns",
+            label: "Agent turns",
+            value: `${spend.turns.count} of ${spend.turns.limit}`,
+            reached: true,
+          },
+        ]
+      : [];
+    const diff: LinkAskLimitRow[] = spend.diff
+      ? [
+          {
+            limit: "diff",
+            label: "Latest diff",
+            value: `${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${plural(spend.diff.files, "file")}`,
+            reached: false,
+          },
+        ]
+      : [];
+    return [
+      ...turns,
+      {
+        limit: "spend",
+        label: "Agent spend",
+        value: `$${spend.spentUsd.toFixed(2)} of ${dollars(spend.budgetUsd)}`,
+        reached: spendLimits(spend) !== "turns",
+      },
+      ...diff,
+    ];
+  }
+  if (ask.rounds) {
+    const used = ask.rounds.rounds.length;
+    const limit = ask.rounds.limit;
+    return [
+      {
+        limit: "rounds",
+        label: "Review rounds",
+        value: limit !== null && used <= limit ? `${used} of ${limit}` : `${used} failed`,
+        reached: true,
+      },
+    ];
+  }
+  return [];
 }
 
 const BYPASS_MODES = [
@@ -315,10 +440,16 @@ const STATE_LABELS: Record<string, string> = {
   independence: "needs another model",
 };
 
+/** "failed · attempt 2", for a failed check's fold. */
+function checkState(check: StatusBypassAsk["checks"][number]): string {
+  return `${STATE_LABELS[check.state] ?? check.state}${check.attempt === null ? "" : ` · attempt ${check.attempt}`}`;
+}
+
+/** A failed check's log, open, with the check and its state on the fold. */
 function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string {
-  if (!check.finding.trim()) return "";
-  const lines = check.finding.trimEnd().split("\n");
-  return `<div class="decision-log"><pre class="decision-log-tail">${esc(lines.slice(-3).join("\n"))}</pre><details id="bypass-log-${esc(id)}-${esc(check.id)}"><summary ><span class="decision-show-log">Show full log</span><span class="decision-hide-log">Hide full log</span></summary><pre>${esc(check.finding)}</pre></details></div>`;
+  const finding = check.finding.trimEnd();
+  const summary = `<summary><span class="mono">${esc(check.id)}</span><small class="end">${esc(checkState(check))}</small></summary>`;
+  return `<details class="issue-failure" id="bypass-log-${esc(id)}-${esc(check.id)}" open>${summary}${finding.trim() ? `<pre>${esc(finding)}</pre>` : '<p class="muted">The check left no output.</p>'}</details>`;
 }
 
 function bypassCard(
@@ -336,14 +467,7 @@ function bypassCard(
   const title = single
     ? `<span class="mono">${esc(single.id)}</span> ${esc(STATE_LABELS[single.state] ?? single.state)}${single.attempt === null ? "" : ` · attempt ${single.attempt}`}`
     : `${bypass.checks.length} failed checks`;
-  const logs = single
-    ? bypassLog(id, single)
-    : bypass.checks
-        .map(
-          (check) =>
-            `<div><h3><span class="mono">${esc(check.id)}</span> ${esc(STATE_LABELS[check.state] ?? check.state)}${check.attempt === null ? "" : ` · attempt ${check.attempt}`}</h3>${bypassLog(id, check)}</div>`,
-        )
-        .join("");
+  const logs = bypass.checks.map((check) => bypassLog(id, check)).join("");
   const passed = bypass.passed.length
     ? `<p class="decision-meta" title="${esc(bypass.passed.join(", "))}">${bypass.passed.length} other ${bypass.passed.length === 1 ? "check" : "checks"} passed</p>`
     : "";

@@ -186,10 +186,9 @@ describePglite((connect) => {
     const response = await call(db, "GET", "/api/settings/issue-vm/members", { role: "member" });
     expect(response?.status).toBe(200);
     const body = (await response!.json()) as {
-      defaultLimit: number;
       members: { userId: string; limit: number; grant: { limit: number } | null }[];
     };
-    expect(body.defaultLimit).toBe(2);
+    expect(body).toMatchObject({ defaultLimit: 2, workspaceMax: 10, deleteAfterHours: 1 });
     expect(body.members.map((member) => member.userId)).toEqual(["ada"]);
     expect(body.members[0]).toMatchObject({ limit: 4, grant: { limit: 4 } });
     expect(JSON.stringify(body)).not.toContain("Grace");

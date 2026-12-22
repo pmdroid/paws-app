@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { linearIssueRef } from "./identity";
+import { LINEAR_PROVIDER } from "./identity";
 import {
   closesIssue,
   PAWS_KEY_MAX,
@@ -7,7 +7,6 @@ import {
   pawsKeyPrefixCandidates,
   pullRequestTitleFor,
   WORK_KEY_FORMAT,
-  workKeyPrefix,
 } from "./paws-key";
 
 test("a Paws key is the prefix and the counter, in the format Hoot accepts", () => {
@@ -28,13 +27,10 @@ test("prefix candidates start with the preferred prefix and stay within 32 chara
     expect(prefix.length).toBeLessThanOrEqual(32);
     expect(WORK_KEY_FORMAT.test(`${prefix}-1`)).toBe(true);
   }
-  expect(workKeyPrefix("PAS-123")).toBe("PAS");
-  expect(workKeyPrefix("PAWS_2-7")).toBe("PAWS_2");
-  expect(workKeyPrefix("nodash")).toBeNull();
 });
 
 test("only work from Linear carries a closing line; work with a Paws key never does", () => {
-  const linear = linearIssueRef("issue-1", "PAS-1");
+  const linear = { provider: LINEAR_PROVIDER, externalId: "issue-1", key: "PAS-1" };
   expect(closesIssue({ issue: linear, linearIdentifier: "PAS-1" })).toBe(true);
   expect(closesIssue({ issue: null, linearIdentifier: "PAS-1" })).toBe(true);
   expect(closesIssue({ pawsKey: "PAWS-1", issue: null, linearIdentifier: null })).toBe(false);

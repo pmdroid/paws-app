@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   acceptedCloseoutReviewsSteps,
-  acceptedCloseoutRunsSteps,
   appendCloseoutOutputSteps,
   applyRunnerCloseoutStepSteps,
   closeoutHeadsStartedSteps,
@@ -219,7 +218,7 @@ describePglite((open) => {
     }
   });
 
-  test("a review's snapshot, marks and accepted runs read back", async () => {
+  test("a review's snapshot and marks read back", async () => {
     const { db, close } = await open();
     try {
       const review = step("review", {
@@ -257,9 +256,6 @@ describePglite((open) => {
       await upsert(db, "h2", step("lint"), 4);
       expect(await db.run((q) => acceptedCloseoutReviewsSteps(q, "item", null))).toBeNull();
       expect(await db.run((q) => acceptedCloseoutReviewsSteps(q, "item", "h1"))).not.toBeNull();
-      expect(await db.run((q) => acceptedCloseoutRunsSteps(q))).toEqual([
-        { itemId: "item", taskId: "task", head: "h1", at: 3, reviews },
-      ]);
     } finally {
       await close();
     }

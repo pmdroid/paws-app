@@ -87,15 +87,6 @@ export function* beginItemPhaseObservationSteps(
   return operationId;
 }
 
-export function* endItemPhaseObservationSteps(
-  q: Q,
-  itemId: string,
-  operationId: string,
-): Steps<void> {
-  const { itemPhaseObservation: o } = q.t;
-  yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.operationId, operationId))));
-}
-
 export function* itemPhaseObservationsSteps(
   q: Q,
   itemIds: readonly string[],

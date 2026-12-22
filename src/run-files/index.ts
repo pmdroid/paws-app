@@ -21,7 +21,6 @@ export {
   RunFileStorageError,
   type RunFile,
   type RunFileChunk,
-  type RunFileChunks,
   type RunFileState,
 } from "./store";
 export { createRunFileHttp, type RunFileAccess } from "./http";

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { EXECUTION_TAG_ENV } from "../process";
 import { isBlockedEnv, minimalAgentEnv } from "./env";
 import { TerminalRegistry } from "./host-tools";
-import { checkOwnLogin } from "./run";
+import { spawnAgent } from "./process";
 
 const roots: string[] = [];
 const executionTag = process.env[EXECUTION_TAG_ENV];
@@ -200,15 +201,8 @@ test("ACP child preserves own-login home", async () => {
   await writeFile(
     fakePath,
     `import { readFileSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 const login = JSON.parse(readFileSync(process.env.HOME + "/own-login.json", "utf8"));
 writeFileSync(process.argv[2], JSON.stringify({ env: process.env, login }));
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const message = JSON.parse(line);
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {
-    protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: "own-login", name: "Own login" }]
-  } }) + "\\n");
-});
 `,
   );
   const base = {
@@ -219,14 +213,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     DBUS_STARTER_ADDRESS: "unix:path=/tmp/synthetic-starter/bus",
     DBUS_FUTURE_SECRET: "synthetic-dbus-secret",
   };
-  const auth = await checkOwnLogin({
-    role: "implementer",
-    command: process.execPath,
-    args: ["--no-env-file", fakePath, resultPath],
-    env: base,
-    timeoutMs: 5_000,
-  });
-  expect(auth.authMethods.map((method) => method.id)).toEqual(["own-login"]);
+  const child = spawnAgent(
+    process.execPath,
+    ["--no-env-file", fakePath, resultPath],
+    minimalAgentEnv(base),
+  );
+  await once(child, "exit");
   const observed = JSON.parse(await readFile(resultPath, "utf8"));
   expect(observed.login).toEqual({ account: "synthetic-own-login" });
   expect(observed.env.DBUS_SESSION_BUS_ADDRESS).toBe(benign.DBUS_SESSION_BUS_ADDRESS);

@@ -4,7 +4,8 @@ import type { StatusTimeCost } from "../contract";
 import { issueVmRate } from "../live/time-cost-reads";
 import { timeCostFor, type TimeCostRecords, type TimeCostSubject } from "../live/time-costs";
 import { emptyCloseoutView } from "./closeout";
-import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
+import { issueTimeCost, meterDuration, timeCostToggleKey } from "./issue-time-cost";
+import type { IssueVmSetupView } from "./issue-vm-setup";
 import { render } from "./render";
 
 const MIN = 60_000;
@@ -123,54 +124,93 @@ const text = (html: string) =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
 
-function facts(html: string): Record<string, string> {
+/** The six summary figures, by label. */
+function metrics(html: string): Record<string, string> {
+  const summary = html.match(/<summary[^>]*>(.*?)<\/summary>/)?.[1] ?? "";
   const out: Record<string, string> = {};
-  const block = html.match(/<dl class="issue-time-facts"[^>]*>(.*?)<\/dl>/)?.[1] ?? "";
-  for (const [, label, value] of block.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g))
-    out[label!] = value!.replace(/&amp;/g, "&").replace(/\u00a0/g, " ");
+  for (const [, label, value] of summary.matchAll(
+    /<span(?: class="total")?>([^<]+)<b>(.*?)<\/b><\/span>/g,
+  ))
+    out[label!] = text(value!)
+      .trim()
+      .replace(/\u00a0/g, " ");
   return out;
 }
 
-describe("compact summary", () => {
-  test("shows elapsed, VM runtime, turns and agent, VM and combined costs in both views", () => {
-    for (const detailed of [false, true]) {
-      const html = issueTimeCost(model(), { detailed, open: false, itemId: "ENG-102" });
-      expect(facts(html)).toEqual({
-        Elapsed: "2 h",
-        "VM runtime": "1 h 50 min",
+/** Each table row's cells, keyed by its `data-time-row`. */
+function rows(html: string): [string, string[]][] {
+  return [
+    ...html.matchAll(
+      /<div class="issue-meter-data" role="row" data-time-row="([^"]+)">(.*?)<\/div>/g,
+    ),
+  ].map(([, key, row]) => [
+    key!,
+    [
+      ...row!.matchAll(
+        /<(?:span|strong) role="cell">(.*?)<\/(?:span|strong)>(?=<(?:span|strong) role="cell">|$)/g,
+      ),
+    ].map(([, cell]) => text(cell!).trim()),
+  ]);
+}
+
+const note = (html: string) =>
+  text(html.match(/<p class="issue-meter-billnote">(.*?)<\/p>/)?.[1] ?? "").trim();
+const scope = (html: string) =>
+  text(html.match(/<p class="issue-meter-caption">(.*?)<\/p>/)?.[1] ?? "").trim();
+
+const meter = (
+  built: StatusTimeCost | undefined,
+  view: "simple" | "detailed" = "detailed",
+  open = true,
+) => issueTimeCost(built, { view, open, itemId: "ENG-102" });
+
+describe("durations", () => {
+  test("reads like the mock: seconds, minutes and seconds, hours and minutes", () => {
+    expect(meterDuration(42_000)).toBe("42s");
+    expect(meterDuration(252_000)).toBe("4m 12s");
+    expect(meterDuration(8 * MIN)).toBe("8m 00s");
+    expect(meterDuration(2 * HOUR + 5 * MIN)).toBe("2h 05m");
+    expect(meterDuration(0)).toBe("0s");
+    expect(meterDuration(300)).toBe("<1s");
+  });
+});
+
+describe("summary", () => {
+  test("shows the six figures in both views, Total cost last and set apart", () => {
+    for (const view of ["simple", "detailed"] as const) {
+      const html = meter(model(), view, false);
+      expect(metrics(html)).toEqual({
+        "Total time": "2h 00m",
+        "VM runtime": "1h 50m",
         "Agent turns": "2",
-        "Agent cost": "$1.65, $0.40 of it estimated",
-        "Issue VM cost": "$1.10 estimated",
-        "Agent + VM": "$2.75, $1.50 of it estimated",
+        "Agent cost": "$1.65",
+        "VM cost": "$1.10",
+        "Total cost": "$2.75",
       });
+      expect(html).toContain('<span class="total">Total cost<b>$2.75</b></span>');
+      expect(html).toContain('<span class="issue-meter-label">Time &amp; costs</span></summary>');
       // The runner share is a separate charge and never part of the summary's total.
-      expect(text(html)).not.toContain("$3.00");
+      const summary = html.match(/<summary[^>]*>(.*?)<\/summary>/)?.[1] ?? "";
+      expect(summary).not.toContain("$3.00");
     }
   });
 
-  test("an active issue counts up and says so", () => {
-    const html = issueTimeCost(model(JOURNEY.slice(0, 2), RECORDS, [], T0 + 50 * MIN), {
-      detailed: false,
-      open: false,
-      itemId: "ENG-102",
-    });
-    expect(facts(html).Elapsed).toBe("50 min so far");
+  test("an active issue counts up and says so to a screen reader", () => {
+    const html = meter(model(JOURNEY.slice(0, 2), RECORDS, [], T0 + 50 * MIN));
+    expect(metrics(html)["Total time"]).toBe("50m 00s so far");
+    expect(html).toContain('50m 00s<span class="sr-only"> so far</span>');
   });
 
   test("missing data is never shown as zero", () => {
-    const empty = issueTimeCost(model([], { agent: [], vms: [], ledger: [], ledgerDays: [] }), {
-      detailed: false,
-      open: false,
-      itemId: "ENG-102",
-    });
-    expect(facts(empty)).toMatchObject({
+    const empty = meter(model([], { agent: [], vms: [], ledger: [], ledgerDays: [] }));
+    expect(metrics(empty)).toMatchObject({
       "VM runtime": "No issue VM",
       "Agent turns": "None recorded",
       "Agent cost": "None recorded",
-      "Issue VM cost": "No issue VM",
-      "Agent + VM": "None recorded",
+      "VM cost": "No issue VM",
+      "Total cost": "None recorded",
     });
-    const unreported = issueTimeCost(
+    const unreported = meter(
       model(JOURNEY, {
         ...RECORDS,
         agent: RECORDS.agent.map((row) => ({ ...row, costMicros: null, estimable: false })),
@@ -180,91 +220,232 @@ describe("compact summary", () => {
           awake: vm.awake.map((a) => ({ ...a, hourlyUsd: null })),
         })),
       }),
-      { detailed: false, open: false, itemId: "ENG-102" },
     );
-    expect(facts(unreported)).toMatchObject({
+    expect(metrics(unreported)).toMatchObject({
       "Agent cost": "Not reported",
-      "Issue VM cost": "Not priced",
-      "Agent + VM": "Not reported",
+      "VM cost": "Not priced",
+      "Total cost": "Not reported",
     });
     expect(unreported).not.toContain("$0.00");
+    // No rate is known, so the note names none.
+    expect(note(unreported)).not.toContain("/hour");
+    expect(note(unreported)).toContain("1h 50m of VM runtime has no price.");
+    expect(note(unreported)).toContain("2 agent records report no cost.");
   });
 
   test("partial spend is a lower bound, and a reported zero is a zero", () => {
-    const partial = issueTimeCost(
+    const partial = meter(
       model(JOURNEY, {
         ...RECORDS,
         agent: [RECORDS.agent[0]!, { ...RECORDS.agent[1]!, estimable: false }],
       }),
-      { detailed: false, open: false, itemId: "ENG-102" },
     );
-    expect(facts(partial)["Agent cost"]).toBe("At least $1.25; 1 not reported");
-    expect(facts(partial)["Agent + VM"]).toBe("At least $2.35, $1.10 of it estimated");
-    const zero = issueTimeCost(
+    expect(metrics(partial)["Agent cost"]).toBe("At least $1.25");
+    expect(metrics(partial)["Total cost"]).toBe("At least $2.35");
+    const zero = meter(
       model(JOURNEY, { ...RECORDS, agent: [{ ...RECORDS.agent[0]!, costMicros: 0 }], vms: [] }),
-      { detailed: false, open: false, itemId: "ENG-102" },
     );
-    expect(facts(zero)["Agent cost"]).toBe("$0.00");
+    expect(metrics(zero)["Agent cost"]).toBe("$0.00");
+  });
+
+  test("keeps sub-cent VM amounts readable", () => {
+    const short = meter(
+      model(JOURNEY, {
+        ...RECORDS,
+        vms: [
+          {
+            ...RECORDS.vms[0]!,
+            awake: [
+              { id: "a", startedAt: T0 + 5 * MIN, endedAt: T0 + 5 * MIN + 30_000, hourlyUsd: 0.6 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(metrics(short)["VM cost"]).toBe("$0.0050");
+    expect(metrics(short)["Total cost"]).toBe("$1.6550");
   });
 
   test("never adds different currencies", () => {
-    const html = issueTimeCost(
+    const html = meter(
       model(JOURNEY, {
         ...RECORDS,
         agent: [RECORDS.agent[0]!, { ...RECORDS.agent[0]!, id: "eur", currency: "EUR" }],
       }),
-      { detailed: false, open: false, itemId: "ENG-102" },
     );
-    expect(facts(html)["Agent cost"]).toBe("EUR 1.25 and $1.25");
+    expect(metrics(html)["Agent cost"]).toBe("EUR 1.25 and $1.25");
   });
 
   test("renders nothing without a model so the page keeps its older cost line", () => {
-    expect(issueTimeCost(undefined, { detailed: true, open: true, itemId: "x" })).toBe("");
+    expect(meter(undefined)).toBe("");
   });
 });
 
-describe("per-state breakdown", () => {
-  test("Simple has no breakdown; Detailed has a collapsed disclosure until opened", () => {
-    const simple = issueTimeCost(model(), { detailed: false, open: true, itemId: "ENG-102" });
-    expect(simple).not.toContain("Time and cost by state");
-    const closed = issueTimeCost(model(), { detailed: true, open: false, itemId: "ENG-102" });
-    expect(closed).toContain('data-action="section-toggle"');
-    expect(closed).toContain(`data-item="${timeCostToggleKey("ENG-102")}"`);
-    expect(closed).toContain('aria-expanded="false"');
-    expect(closed).not.toContain('id="issue-time-breakdown"');
+describe("bill note", () => {
+  test("takes the VM rate from the model and says what Total cost leaves out", () => {
+    expect(note(meter(model()))).toBe(
+      "Estimated VM cost at $0.60/hour of runtime. Agent cost is partly estimated from model prices. Total cost includes agent and issue VM only. The runner share, $3.00, is not included.",
+    );
+    const dearer = model(JOURNEY, {
+      ...RECORDS,
+      vms: [{ ...RECORDS.vms[0]!, awake: [{ ...RECORDS.vms[0]!.awake[0]!, hourlyUsd: 1.25 }] }],
+    });
+    expect(note(meter(dearer))).toStartWith("Estimated VM cost at $1.25/hour of runtime.");
   });
 
-  test("lists setup, human wait, retries and the merge queue with labelled bars", () => {
-    const html = issueTimeCost(model(), { detailed: true, open: true, itemId: "ENG-102" });
-    expect(html).toContain('aria-expanded="true" aria-controls="issue-time-breakdown"');
-    const rows = [...html.matchAll(/<li data-time-state="([a-z_]+)">(.*?)<\/li>/g)].map(
-      ([, state, body]) => [state, text(body!).trim()],
+  test("names the ledger when it priced the VM", () => {
+    const ledgered = model(JOURNEY, {
+      ...RECORDS,
+      ledger: [
+        ...RECORDS.ledger,
+        {
+          day: "2026-12-01",
+          kind: "issue_vm",
+          sourceId: "vm",
+          itemId: "item-1",
+          seconds: 6600,
+          micros: 1_000_000,
+          currency: "USD",
+        },
+      ],
+      ledgerDays: ["2026-12-01"],
+    });
+    expect(note(meter(ledgered))).toStartWith(
+      "VM cost comes from the cost ledger through 2026-12-01.",
     );
-    expect(rows.map(([state]) => state)).toEqual([
+  });
+});
+
+describe("table", () => {
+  test("Simple starts closed and Detailed open, each with its own saved choice", () => {
+    const simple = meter(model(), "simple", false);
+    expect(simple).toMatch(
+      /^<details class="issue-time-cost issue-meter" data-time-scope="issue">/,
+    );
+    expect(simple).toContain(`data-item="${timeCostToggleKey("ENG-102", "simple")}"`);
+    const detailed = meter(model(), "detailed", true);
+    expect(detailed).toMatch(
+      /^<details class="issue-time-cost issue-meter" data-time-scope="issue" open>/,
+    );
+    expect(detailed).toContain('<summary data-action="section-toggle"');
+    expect(timeCostToggleKey("ENG-102", "simple")).not.toBe(
+      timeCostToggleKey("ENG-102", "detailed"),
+    );
+  });
+
+  test("has the mock's columns and one row per state, with labelled bars", () => {
+    const html = meter(model());
+    expect(
+      text(
+        html.match(/<div class="issue-meter-data issue-meter-columns"[^]*?<\/div>/)?.[0] ?? "",
+      ).trim(),
+    ).toBe("State Share of the time shown Time VM time Agent cost VM cost Turns");
+    const table = Object.fromEntries(rows(html));
+    // The terminal state is a zero-length snapshot and is left out, as the mock leaves out empty rows.
+    expect(Object.keys(table)).toEqual([
       "queued",
       "running",
       "awaiting_input",
       "verifying",
       "merge_queue",
-      "merged",
     ]);
-    const row = (state: string) => rows.find(([name]) => name === state)![1]!;
     // The VM came up while the item still waited for a runner: setup before the agent.
-    expect(row("queued")).toContain("VM time 5 min");
-    expect(row("queued")).toContain("Turns 0");
-    expect(row("awaiting_input")).toContain("Awaiting input 30 min");
-    expect(row("running")).toContain("3 times");
-    expect(row("running")).toContain("Agent cost $1.65, $0.40 of it estimated");
-    expect(row("verifying")).toContain("2 times");
-    expect(row("merge_queue")).toContain("Merge queue 10 min");
-    expect(html).toContain('aria-label="Awaiting input: 30 min, 25% of elapsed time"');
-    expect(html).toMatch(/<meter min="0" max="7200000" value="1800000"/);
-    expect(text(html)).toContain("Total 2 h");
-    expect(text(html)).toContain("VM cost per state is estimated from VM rates.");
-    expect(text(html)).toContain("Runner share $3.00, not included in Agent + VM.");
+    expect(table.queued).toEqual(["Queued", "", "10m 00s", "5m 00s", "None", "$0.05", "0"]);
+    expect(table.running![0]).toBe("Running 3 times");
+    expect(table.running![4]).toBe("$1.65");
+    expect(table.verifying![0]).toBe("Verifying 2 times");
+    expect(table.awaiting_input!.slice(0, 3)).toEqual(["Awaiting input", "", "30m 00s"]);
+    expect(html).toContain('aria-label="Awaiting input: 30m 00s, 25% of the time shown"');
+    expect(html).toMatch(
+      /<meter class="issue-meter-scale issue-meter-wait" min="0" max="7200000" value="1800000"/,
+    );
+    expect(html).toMatch(/data-time-row="running">.*?<meter class="issue-meter-scale" /);
   });
 
-  test("shows each delegated item and a group total that counts shared time once", () => {
+  test("shows issue VM setup steps while the VM is still being set up", () => {
+    const at = (min: number) => new Date(T0 + min * MIN).toISOString();
+    const setup: IssueVmSetupView = {
+      settingUp: true,
+      failed: false,
+      replacement: null,
+      attempts: [
+        {
+          attempt: 1,
+          provider: "Boat",
+          runner: null,
+          host: null,
+          label: "Installing the runner",
+          tone: "running",
+          failure: null,
+          steps: [
+            {
+              id: "requested",
+              label: "VM requested",
+              state: "done",
+              at: at(0),
+              ms: 40_000,
+              detail: null,
+            },
+            {
+              id: "created",
+              label: "VM created",
+              state: "done",
+              at: at(1),
+              ms: 20_000,
+              detail: null,
+            },
+            {
+              id: "packages",
+              label: "Package install started",
+              state: "done",
+              at: at(2),
+              ms: 31_000,
+              detail: null,
+            },
+            {
+              id: "runner_install",
+              label: "Installing the runner",
+              state: "current",
+              at: at(3),
+              ms: 12_000,
+              detail: null,
+            },
+            {
+              id: "runner_online",
+              label: "Runner online",
+              state: "upcoming",
+              at: null,
+              ms: null,
+              detail: null,
+            },
+          ],
+        },
+      ],
+    };
+    const html = issueTimeCost(model([]), {
+      view: "detailed",
+      open: true,
+      itemId: "ENG-102",
+      setup: { view: setup, phase: "installing" },
+    });
+    const table = Object.fromEntries(rows(html));
+    expect(Object.keys(table)).toEqual(["Provisioning", "Installing packages", "Runner setup"]);
+    expect(table.Provisioning).toEqual(["Provisioning", "", "1m 00s", "0s", "None", "None", "0"]);
+    // 31 s at $0.60/hour.
+    expect(table["Installing packages"]).toEqual([
+      "Installing packages",
+      "",
+      "31s",
+      "31s",
+      "None",
+      "$0.0052",
+      "0",
+    ]);
+    expect(html).toContain('aria-label="Time and cost by setup step"');
+    expect(scope(html)).toContain("The table shows issue VM setup.");
+  });
+
+  test("the caption names earlier sessions and items delegated together", () => {
     const sibling: TimeCostSubject = {
       workItemId: "item-2",
       role: "sibling",
@@ -285,23 +466,20 @@ describe("per-state breakdown", () => {
       },
       [sibling],
     );
-    const html = issueTimeCost(built, { detailed: true, open: true, itemId: "ENG-102" });
-    expect(html).toContain('data-time-item="item-2"');
-    const group = html.slice(html.indexOf('data-time-scope="group"'));
     // 10:00 to 13:00 wall time: the sibling ran alongside the issue, so 3 h, not 2 h + 2.5 h.
-    expect(facts(`<dl class="issue-time-facts" ${group}`).Elapsed).toBe("3 h so far");
-    expect(facts(`<dl class="issue-time-facts" ${group}`)["Agent turns"]).toBe("3");
-    const simple = issueTimeCost(built, { detailed: false, open: false, itemId: "ENG-102" });
-    expect(text(simple)).toContain("With items delegated together: 3 h so far");
+    expect(scope(meter(built))).toContain(
+      "With ENG-103, delegated together: total time 3h 00m, total cost $4.00. Shared time and records count once.",
+    );
+    expect(scope(meter(model()))).toBe("");
   });
 });
 
 describe("on the issue page", () => {
-  function page(mode: "simple" | "detailed", open: boolean, timeCost?: StatusTimeCost) {
+  function page(mode: "simple" | "detailed", open: boolean | undefined, timeCost?: StatusTimeCost) {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
     if (timeCost) data.issue!.timeCost = timeCost;
     const closeout = emptyCloseoutView();
-    if (open) closeout.open[`section\n${timeCostToggleKey("ENG-102")}`] = true;
+    if (open !== undefined) closeout.open[`section\n${timeCostToggleKey("ENG-102", mode)}`] = open;
     return render({
       phase: "ready",
       error: null,
@@ -312,20 +490,24 @@ describe("on the issue page", () => {
     }).content as string;
   }
 
-  test("sits in the summary slot and replaces the older cost line", () => {
-    const html = page("simple", false, model());
+  test("sits in the summary slot, before the stages, and replaces the older cost line", () => {
+    const html = page("simple", undefined, model());
     const summary = html.slice(html.indexOf('data-issue-slot="summary"'));
-    expect(summary.indexOf("issue-time-cost")).toBeLessThan(
+    expect(summary.indexOf("issue-meter")).toBeLessThan(
       summary.indexOf('data-issue-slot="stages"'),
     );
     expect(html).not.toContain('id="issue-costs"');
-    expect(page("simple", false)).toContain('id="issue-costs"');
+    expect(page("simple", undefined)).toContain('id="issue-costs"');
   });
 
-  test("keeps the breakdown open across a refresh with newer figures", () => {
-    const first = page("detailed", true, model());
-    const refreshed = page("detailed", true, model(JOURNEY, RECORDS, [], T0 + 5 * HOUR));
-    for (const html of [first, refreshed]) expect(html).toContain('id="issue-time-breakdown"');
-    expect(page("detailed", false, model())).not.toContain('id="issue-time-breakdown"');
+  test("opens by view and keeps the reader's choice across a refresh with newer figures", () => {
+    const opened = (html: string) =>
+      /<details class="issue-time-cost issue-meter"[^>]* open>/.test(html);
+    expect(opened(page("simple", undefined, model()))).toBe(false);
+    expect(opened(page("detailed", undefined, model()))).toBe(true);
+    expect(opened(page("detailed", false, model()))).toBe(false);
+    const first = page("simple", true, model());
+    const refreshed = page("simple", true, model(JOURNEY, RECORDS, [], T0 + 5 * HOUR));
+    for (const html of [first, refreshed]) expect(opened(html)).toBe(true);
   });
 });

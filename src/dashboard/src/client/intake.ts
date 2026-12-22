@@ -2,6 +2,24 @@ import { linearBudgetIsLow } from "../../../core";
 import type { StatusIntakeEntry, StatusLinearBudget, StatusLinearWebhook } from "../contract";
 import { esc, utcClock } from "./format";
 
+/** An active rate-limit hold and whether the request budget is low, on Overview and Performance. */
+export function linearBudgetAlerts(
+  budget: StatusLinearBudget | null | undefined,
+  now: number,
+): { holdUntil: string | null; low: boolean } {
+  if (!budget) return { holdUntil: null, low: false };
+  return {
+    holdUntil: budget.holdUntil && Date.parse(budget.holdUntil) > now ? budget.holdUntil : null,
+    low: linearBudgetIsLow(
+      {
+        ...budget,
+        requestsResetMs: budget.resetAt === null ? null : Date.parse(budget.resetAt),
+      },
+      now,
+    ),
+  };
+}
+
 export function renderIntakeAlerts(data: {
   generatedAt: string;
   intake?: StatusIntakeEntry[];
@@ -12,17 +30,7 @@ export function renderIntakeAlerts(data: {
   const budget = data.linearBudget;
   const webhook = data.linearWebhook;
   const now = Date.parse(data.generatedAt);
-  const holdUntil =
-    budget?.holdUntil && Date.parse(budget.holdUntil) > now ? budget.holdUntil : null;
-  const low =
-    budget &&
-    linearBudgetIsLow(
-      {
-        ...budget,
-        requestsResetMs: budget.resetAt === null ? null : Date.parse(budget.resetAt),
-      },
-      now,
-    );
+  const { holdUntil, low } = linearBudgetAlerts(budget, now);
   if (!waiting.length && !webhook && !holdUntil && !low) return "";
   return `<section class="overview-intake-alerts" role="alert" aria-label="Linear and intake alerts">
     ${waiting.length ? `<details id="overview-intake-waiting"><summary>${esc(summary(waiting, now, holdUntil))}</summary><ul class="overview-intake-list" role="list">${waiting.map((entry) => row(entry, now)).join("")}</ul></details>` : ""}
@@ -41,7 +49,7 @@ function summary(waiting: StatusIntakeEntry[], now: number, holdUntil: string | 
   return `Intake: ${waiting.length} waiting, oldest ${span(now - oldest)}, ${next > now ? `next in ${span(next - now)}` : "next now"}`;
 }
 
-export function linearBudgetText(budget?: StatusLinearBudget | null): string {
+function linearBudgetText(budget?: StatusLinearBudget | null): string {
   if (budget?.requestsRemaining == null) return "";
   const limit = budget.requestsLimit === null ? "" : ` of ${budget.requestsLimit}`;
   return `${budget.requestsRemaining}${limit} requests left this hour`;

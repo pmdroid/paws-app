@@ -81,10 +81,6 @@ export function* recordReviewRepliesSteps(q: Q, input: ReviewReplyHandoff): Step
     );
 }
 
-export async function recordReviewReplies(store: Db, input: ReviewReplyHandoff): Promise<void> {
-  await store.run((q) => recordReviewRepliesSteps(q, input));
-}
-
 /** This item's handed-off comments the agent has not reported on yet, by number. */
 export function* unreportedReviewRepliesSteps(q: Q, itemId: string): Steps<ReviewReplyRecord[]> {
   const { reviewReply } = q.t;
@@ -161,14 +157,6 @@ export function* unpostedReviewRepliesSteps(
       )
       .orderBy(reviewReply.recordedAt, reviewReply.number),
   )) as ReviewReplyRecord[];
-}
-
-export async function unpostedReviewReplies(
-  store: Db,
-  itemId: string,
-  pullNumber: number,
-): Promise<ReviewReplyRecord[]> {
-  return store.run((q) => unpostedReviewRepliesSteps(q, itemId, pullNumber));
 }
 
 export function* markReviewReplyPostedSteps(

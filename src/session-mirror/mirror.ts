@@ -83,8 +83,6 @@ export type SessionMirrorOptions = {
   pollMs?: number;
 };
 
-export type SessionMirrorService = ReturnType<typeof createSessionMirror>;
-
 /** The marker between the item and the mirror's dedupe key in the key of an act from a mirror. */
 const MIRROR_ACT_MARKER = ":mirror:";
 

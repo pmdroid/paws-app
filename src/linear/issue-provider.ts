@@ -1,15 +1,12 @@
-import { createHash } from "node:crypto";
-import {
-  definePlugin,
-  PLUGIN_API_VERSION,
-  type IssueProvider,
-  type IssueProviderConnection,
-  type IssueProviderEvent,
-  type IssueProviderInstance,
-  type IssueProviderStatus,
-  type IssueWebhookResult,
-  type ResolvedIssueActor,
-  type SessionMirrorInboundEvent,
+import { LINEAR_PROVIDER } from "../core";
+import type {
+  IssueProvider,
+  IssueProviderConnection,
+  IssueProviderEvent,
+  IssueProviderStatus,
+  IssueWebhookResult,
+  ResolvedIssueActor,
+  SessionMirrorInboundEvent,
 } from "../plugins";
 import type { TrackerAdapter } from "./adapter";
 import { parseLinearIssueClosed } from "./administration";
@@ -18,27 +15,8 @@ import { sessionCreatedKey } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
+import { stableUuid } from "./sub-issues";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
-
-/** The provider name Linear's issue provider uses on events and issue references. */
-export const LINEAR_ISSUE_PROVIDER = "linear";
-
-/** The Linear plugin's definition. Its settings are the session mirror's switch and detail. */
-export const linearIssueProviderDefinition = definePlugin({
-  kind: "issue-provider",
-  name: LINEAR_ISSUE_PROVIDER,
-  apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "1",
-  needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      session_mirror: { type: "boolean" },
-      session_detail: { enum: ["quiet", "standard", "detailed"] },
-    },
-    additionalProperties: false,
-  },
-});
 
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 
@@ -63,12 +41,9 @@ export type LinearIssueProviderOptions = {
  * Linear behind the issue provider interface: the agent session created by a delegation is the
  * start request, issue updates are changes, and a move to a completed or canceled state closes it.
  * Conversations (prompts, comments, elicitations) and plan sub-issues stay in the Linear module.
- *
- * This is the shim the issue provider contract was drawn from. Paws keeps taking Linear work
- * through the Linear webhook and poller until Linear is switched over to this provider.
  */
 export function createLinearIssueProvider(options: LinearIssueProviderOptions): IssueProvider {
-  const instance = options.instance ?? LINEAR_ISSUE_PROVIDER;
+  const instance = options.instance ?? LINEAR_PROVIDER;
   const now = options.now ?? Date.now;
 
   function startEvent(input: {
@@ -329,23 +304,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
 }
 
 /**
- * The Linear plugin as an installed issue provider: the provider and, when given, its session
- * mirror. Nothing installs it yet; Linear work still runs through the Linear module.
- */
-export function createLinearIssueProviderInstance(
-  options: LinearIssueProviderOptions & { pollIntervalMs?: number },
-): IssueProviderInstance {
-  const instance = options.instance ?? LINEAR_ISSUE_PROVIDER;
-  return {
-    instance,
-    definition: linearIssueProviderDefinition,
-    provider: createLinearIssueProvider({ ...options, instance }),
-    ...(options.mirror ? { sessionMirror: options.mirror } : {}),
-    ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
-  };
-}
-
-/**
  * Linear has no "in review" state type, so work in review stays started; the done and cancelled
  * statuses move the issue to its team's completed and canceled states.
  */
@@ -363,13 +321,4 @@ function timeOf(value: string | null): number | null {
   if (value === null) return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
-}
-
-/** A UUID v4 that is the same for the same key, so the same link is the same attachment. */
-function stableUuid(key: string): string {
-  const bytes = createHash("sha256").update(key).digest().subarray(0, 16);
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

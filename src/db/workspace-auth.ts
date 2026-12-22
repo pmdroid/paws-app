@@ -281,13 +281,6 @@ export function* listWorkspaceRepositoryNamesSteps(q: Q, workspaceId?: string): 
   });
 }
 
-export async function listWorkspaceRepositoryNames(
-  store: Db,
-  workspaceId?: string,
-): Promise<string[]> {
-  return store.run((q) => listWorkspaceRepositoryNamesSteps(q, workspaceId));
-}
-
 export function* listWorkspaceRepositoriesSteps(q: Q, workspaceId: string) {
   const { workspaceRepository: repository } = q.t;
   return yield* q.all(

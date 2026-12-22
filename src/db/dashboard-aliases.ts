@@ -1,6 +1,6 @@
 import { itemVisibleSql } from "./visible-items";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 type DashboardAliasKind = "runs" | "sessions" | "verdicts";
 
@@ -48,13 +48,4 @@ export function* resolveDashboardAliasSteps(
       return row?.publicId ?? (yield* runAlias());
     }
   }
-}
-
-export async function resolveDashboardAlias(
-  store: Db,
-  kind: DashboardAliasKind,
-  id: string,
-  sessionIds?: readonly string[],
-): Promise<string | null> {
-  return store.run((q) => resolveDashboardAliasSteps(q, kind, id, sessionIds));
 }

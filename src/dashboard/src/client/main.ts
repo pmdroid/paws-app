@@ -73,8 +73,14 @@ import {
   submitLinkAsk,
 } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
-import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
-import { selectSplitDraft } from "./issue-split";
+import { questionShortcut } from "./question-shortcuts";
+import {
+  rememberSessionMessageDraft,
+  steerShortcut,
+  submitSessionMessage,
+} from "./session-message-submit";
+import { openSplitFeedback, selectSplitDraft } from "./issue-split";
+import { syncSplitFeedback } from "./issue-split-feedback";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -88,7 +94,11 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell(issueShortcut);
+const shell = mountShell((key) =>
+  currentRoute().view === "findings"
+    ? (findingsPage.value?.key(key) ?? false)
+    : issueShortcut(key) || questionsShortcut(key),
+);
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
@@ -139,6 +149,7 @@ let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 let currentIssueId: string | undefined;
+let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
 let showAllDone = false;
 
@@ -172,9 +183,11 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  syncSplitFeedback(event.target);
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
+  if (steerShortcut(event)) return;
   if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""))
@@ -195,6 +208,7 @@ router.subscribe((state) => {
   }
   selectedIssueIds.clear();
   currentIssueId = undefined;
+  questionCursor = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -586,6 +600,22 @@ function issueShortcut(key: string): boolean {
   return false;
 }
 
+function questionsShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "questions") return false;
+  return questionShortcut(key, {
+    open: route.id !== null,
+    select: (row) => {
+      questionCursor = row;
+      paint();
+    },
+    navigate: (href) => {
+      const path = appPath(href);
+      if (path !== null) void router.navigate(path, { replace: true });
+    },
+  });
+}
+
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
   if (!visibleIssueIds.includes(id) && !page.issues)
     await loader.load({ view: "issues", id: null });
@@ -665,6 +695,7 @@ function paint(): void {
     needsInput: needsInput.current(),
     question: page.question,
     missingQuestion: page.missingQuestion,
+    questionCursor,
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
@@ -991,6 +1022,8 @@ function onClick(event: MouseEvent): void {
   if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
+  // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
+  if (target.closest("summary[data-action]")) event.preventDefault();
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
@@ -1009,6 +1042,24 @@ function onClick(event: MouseEvent): void {
     if (splitId) {
       selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
+    }
+    return;
+  }
+  if (action === "split-feedback") {
+    const button = target.closest<HTMLElement>("[data-question-id]");
+    const questionId = button?.dataset["questionId"];
+    if (questionId) {
+      const open = button.dataset["open"] === "true";
+      openSplitFeedback(questionId, open);
+      paint();
+      const form = document.querySelector<HTMLElement>(
+        `[data-question-answer="${CSS.escape(questionId)}"]`,
+      );
+      form
+        ?.querySelector<HTMLElement>(
+          open ? 'textarea[name="answer"]' : "[data-action=split-feedback]",
+        )
+        ?.focus();
     }
     return;
   }
@@ -1058,6 +1109,8 @@ function onClick(event: MouseEvent): void {
   const checkId = holder?.getAttribute("data-check") ?? "";
   if (!itemId || !Number.isInteger(attempt) || attempt < 1) return;
   if (action === "section-toggle") {
+    // A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
+    if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }
@@ -1084,7 +1137,9 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-check-select") {
     if (closeoutChecks(itemId, attempt).some((check) => check.id === checkId)) {
-      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = checkId;
+      // An open fold closes: "" keeps every check of that attempt folded.
+      const open = holder?.getAttribute("data-open") === "true";
+      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = open ? "" : checkId;
       paint();
     }
   }
@@ -1139,7 +1194,7 @@ function loadOpenLogs(refreshLive = false): boolean {
   if (openIssue(currentRoute()) === null) return false;
   let started = false;
   const rows = document.querySelectorAll<HTMLElement>(
-    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][aria-pressed="true"]',
+    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][data-open="true"]',
   );
   for (const row of rows) {
     const itemId = row.dataset.item ?? "";
