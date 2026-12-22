@@ -515,11 +515,9 @@ function replace(node: DOMNode): ReactElement | undefined {
       <Table
         {...props}
         className={cn(
-          has("runner-history", "merge-table", "members-table") && "[overflow-wrap:normal]",
+          has("runner-history", "merge-table") && "[overflow-wrap:normal]",
           has("runner-history") &&
             "max-sm:[&_td]:px-3 max-sm:[&_th]:px-3 [&_.lin-id]:whitespace-nowrap",
-          has("audit-table") &&
-            "[overflow-wrap:normal] [&_td]:align-top [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:[overflow-wrap:anywhere] max-sm:[&_thead]:sr-only max-sm:[&_tbody_tr]:flex max-sm:[&_tbody_tr]:flex-wrap max-sm:[&_tbody_tr]:gap-x-2 max-sm:[&_tbody_tr]:gap-y-1 max-sm:[&_tbody_tr]:p-3 max-sm:[&_td]:p-0 max-sm:[&_td:first-child]:basis-full max-sm:[&_td:last-child]:basis-full max-sm:[&_td:not(:first-child)]:text-muted-foreground max-sm:[&_td:nth-child(2)]:after:ml-2 max-sm:[&_td:nth-child(2)]:after:content-['·']",
         )}
       >
         {children()}
@@ -712,36 +710,7 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)] [&>*]:min-w-0 [&>div:first-child]:space-y-4",
     );
-  if (has("skill-name")) return styled("flex min-w-0 flex-wrap items-baseline gap-x-2");
-  if (has("skill-runners")) return styled("mb-3 flex flex-col items-start gap-2");
-  if (has("skill-actions")) return styled("flex flex-col items-stretch gap-2 sm:flex-row");
-  if (has("skill-found")) return styled("flex min-w-0 flex-col gap-3");
-  if (has("skill-pick"))
-    return styled(
-      "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 text-sm [overflow-wrap:anywhere] [&>input]:mt-1",
-    );
-  if (has("skill-pick-copy")) return styled("flex min-w-0 flex-col gap-1");
-  if (has("checkout-repo-body")) return styled("flex min-w-0 flex-col gap-4");
-  if (name === "ul" && has("checkout-paths"))
-    return styled("m-0 list-none divide-y divide-border border-y border-border p-0");
-  if (has("checkout-path")) return styled("flex min-w-0 flex-col gap-3 py-3");
-  if (has("checkout-path-row"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1fr)_16rem_auto] max-md:[&>[data-slot=native-select-wrapper]]:col-span-full max-md:[&>[data-slot=native-select-wrapper]]:row-start-2",
-    );
-  if (has("checkout-path-name")) return styled("flex min-w-0 flex-wrap items-center gap-2");
-  if (has("checkout-path-text")) return styled("font-mono text-sm [overflow-wrap:anywhere]");
-  if (has("checkout-note"))
-    return styled(
-      cn(
-        "space-y-1 rounded-base border border-border p-3 text-sm leading-relaxed [overflow-wrap:anywhere]",
-        has("warn") ? "border-current/35 text-state-awaiting" : "bg-background",
-      ),
-    );
-  if (has("checkout-add")) return styled("flex min-w-0 flex-col gap-2");
-  if (has("checkout-add-row"))
-    return styled("grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]");
-  if (has("checkout-error", "review-file-error", "time-limit-error"))
+  if (has("checkout-error", "review-file-error"))
     return styled(
       "rounded-base border border-current/35 px-3 py-2 text-sm leading-relaxed text-state-failed",
     );
@@ -776,19 +745,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("failed-test-head"))
     return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 break-all");
   if (has("failed-test-line")) return styled("min-w-0 truncate text-sm text-muted-foreground");
-  if (has("acct-token")) return styled("flex min-w-0 flex-col gap-3 text-sm");
-  if (has("acct-token-form"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto] [&>button]:justify-self-start",
-    );
   if (has("acct-panel")) return styled("flex min-w-0 flex-col gap-3");
-  if (has("acct-actions")) return styled("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2");
-  if (has("acct-extra"))
-    return styled("flex items-center gap-2 text-sm font-normal text-muted-foreground");
-  if (has("acct-confirm"))
-    return styled(
-      "flex min-w-0 flex-col gap-3 rounded-base border border-current/35 p-3 text-sm text-state-failed [&_button]:text-foreground",
-    );
   if (has("acct-add-form"))
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
@@ -888,17 +845,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (
     name === "form" ||
     name === "fieldset" ||
-    has(
-      "col",
-      "settings-profile",
-      "settings-project",
-      "settings-fields",
-      "settings-add",
-      "stream",
-      "check-detail",
-      "phase",
-      "steps",
-    )
+    has("col", "stream", "check-detail", "phase", "steps")
   )
     return styled("flex min-w-0 flex-col gap-4");
   if (name === "ul" && has("overview-work"))
@@ -933,13 +880,8 @@ function stateColor(has: (...names: string[]) => boolean): string {
 
 function tableCell(has: (...names: string[]) => boolean): string | undefined {
   return (
-    cn(
-      has("hide-phone") && "hidden sm:table-cell",
-      has("run-cell") && "px-2 py-3 sm:p-4",
-      has("skill-cell") &&
-        "skill-cell min-w-0 space-y-1 px-3 py-3 align-top [overflow-wrap:anywhere] sm:p-4",
-      has("skill-state") && "skill-state w-px px-3 py-3 align-top [overflow-wrap:normal] sm:p-4",
-    ) || undefined
+    cn(has("hide-phone") && "hidden sm:table-cell", has("run-cell") && "px-2 py-3 sm:p-4") ||
+    undefined
   );
 }
 

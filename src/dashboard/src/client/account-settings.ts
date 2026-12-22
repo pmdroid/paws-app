@@ -30,7 +30,7 @@ function signedInMarkup(account: SignedInAccount): string {
         ? "The Linear account Paws uses for your delegated issues."
         : "The GitHub account you sign in to Paws with.",
     },
-    `<div class="settings-account-facts">${settingsFacts(facts)}</div><button class="btn" type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="ds-hint empty:hidden" role="status"></p>`,
+    `${settingsFacts(facts)}<button class="btn" type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="ds-hint empty:hidden" role="status"></p>`,
   )}`;
 }
 

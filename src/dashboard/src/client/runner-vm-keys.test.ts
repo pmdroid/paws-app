@@ -216,7 +216,7 @@ test("each provider row shows its check, its runners and its size", async () => 
     "Runner prices",
   ]);
   expect(badge("exe-dev")).toBe("Working · checked 2m ago");
-  expect(card("exe-dev").querySelector(".ds-glyph-merged")).not.toBeNull();
+  expect(card("exe-dev").querySelector(".settings-ok .ds-glyph")).not.toBeNull();
   expect(badge("boat")).toBe("Key rejected · checked 2m ago");
   expect(card("boat").querySelector(".ds-glyph-human")).not.toBeNull();
   expect(badge("tailscale")).toBe("Limited · checked 2m ago");

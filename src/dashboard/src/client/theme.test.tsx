@@ -131,7 +131,7 @@ test("run checks, transcripts, and stop controls keep their columns aligned", ()
 test("the Linear connection is a settings row", () => {
   const connected = markup(linearConnectionMarkup("Acme & Co"));
   expect(classNames(connected, "ds-setting")).toHaveLength(1);
-  expect(classNames(connected, "ds-glyph-merged")).toHaveLength(1);
+  expect(classNames(connected, "settings-ok")).toHaveLength(1);
   expect(connected).toContain("Connected · Acme &amp; Co");
 });
 

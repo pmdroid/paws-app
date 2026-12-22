@@ -1,4 +1,8 @@
 /* Settings and Workspace pages: one column, one header, hairline rows. */
+/* Relative, so screen-reader text below the fold stays in the page's own scroller. */
+.settings-scroll {
+  position: relative;
+}
 .settings-page > main {
   container: settings / inline-size;
   max-width: 1080px;
@@ -8,10 +12,13 @@
 .settings-page > main > * {
   margin: 0;
 }
-.settings-page :is(#page-content, #workspace-access) > div {
+/* Rows and sections carry their own spacing, so the wrappers and forms around them add none.
+   A form inside a row or a dialog has no rows of its own and keeps its gap. */
+.settings-page :is(#page-content, #workspace-access, .settings-body > [id]) > div,
+:where(.settings-page :is(form, fieldset):not(.ds-controls *, dialog *)) {
   gap: 0;
 }
-.settings-page > #banner:not(:empty) {
+.settings-page > #banner:has(> div:not(:empty)) {
   max-width: 1080px;
   padding: var(--s-4) var(--s-6) 0;
 }
@@ -43,6 +50,13 @@
   align-items: center;
   gap: var(--s-2);
 }
+/* A working connection is a green ring and dot, as in the settings mockups. */
+.settings-ok {
+  display: contents;
+}
+.settings-ok .ds-glyph {
+  color: var(--ok);
+}
 .settings-tag {
   display: inline-block;
   padding-inline: var(--s-2);
@@ -73,13 +87,13 @@
 
 .settings-facts {
   display: grid;
-  gap: var(--s-2);
+  gap: var(--s-1);
   width: 100%;
   font-size: var(--t-body);
 }
 .settings-facts > div {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: 116px minmax(0, 1fr);
   gap: var(--s-4);
 }
 .settings-facts dt {
@@ -91,23 +105,13 @@
   overflow-wrap: anywhere;
 }
 
-.settings-account-facts {
-  width: 100%;
-}
-.settings-account-facts .settings-facts {
-  gap: var(--s-1);
-}
-.settings-account-facts .settings-facts > div {
-  grid-template-columns: 116px minmax(0, 1fr);
-}
-
 .settings-number {
   display: flex;
   align-items: center;
   gap: var(--s-2);
 }
 .ds-controls .settings-number input[type="number"] {
-  width: 96px;
+  width: 88px;
 }
 .settings-unit {
   color: var(--g7);
@@ -296,12 +300,6 @@
   flex-wrap: wrap;
   gap: var(--s-2);
 }
-.settings-links .btn {
-  min-height: var(--control);
-  padding-block: 0;
-  border-radius: var(--radius-s);
-  font-size: var(--t-body);
-}
 
 .ds-controls:has(.settings-table) {
   max-width: none;
@@ -387,9 +385,6 @@
 [data-members-table] .settings-table :is(td:first-child, td .ds-hint) {
   white-space: normal;
 }
-.settings-records .ds-status {
-  vertical-align: middle;
-}
 .settings-records-bar {
   display: flex;
   flex-wrap: wrap;
@@ -458,21 +453,6 @@
 .settings-instructions .ds-controls > input {
   max-width: 400px;
 }
-.settings-instructions .btn {
-  min-height: var(--control);
-  padding-block: 0;
-  border-radius: var(--radius-s);
-  font-size: var(--t-body);
-}
-.settings-instructions input[type="file"] {
-  padding-block: var(--s-1);
-  line-height: 18px;
-}
-.settings-instructions input[type="file"]::file-selector-button {
-  margin-inline-end: var(--s-2);
-  font-size: var(--t-body);
-  font-weight: 500;
-}
 .settings-instructions .ds-choice .font-mono {
   overflow-wrap: anywhere;
 }
@@ -539,11 +519,6 @@
   display: grid;
   gap: var(--s-2);
 }
-.settings-field-error {
-  color: var(--bad-text);
-  font-size: var(--t-meta);
-  line-height: 18px;
-}
 .settings-retry {
   align-self: flex-start;
 }
@@ -594,9 +569,7 @@
   cursor: pointer;
 }
 /* Agents: defaults the Paws host sets, and one fold row per preset. */
-/* Relative, so screen-reader text below the fold stays in the page's own scroller. */
 .settings-agents {
-  position: relative;
   display: block;
 }
 .settings-agents input[readonly] {
@@ -663,12 +636,6 @@ form.settings-stack {
   flex-flow: row wrap;
   align-items: center;
   gap: var(--s-2);
-}
-.settings-buttons .btn {
-  min-height: var(--control);
-  padding-block: 0;
-  border-radius: var(--radius-s);
-  font-size: var(--t-body);
 }
 .settings-table .settings-buttons {
   gap: 0 var(--s-4);
@@ -771,9 +738,6 @@ form.settings-stack {
 .ds-controls:has(.settings-sparks) {
   max-width: none;
 }
-.settings-perf .settings-table .ds-status {
-  vertical-align: middle;
-}
 .settings-perf-wide {
   width: 100%;
 }
@@ -814,7 +778,7 @@ form.settings-stack {
   .settings-page > main {
     padding-inline: var(--s-4);
   }
-  .settings-page > #banner:not(:empty) {
+  .settings-page > #banner:has(> div:not(:empty)) {
     padding-inline: var(--s-4);
   }
 }
@@ -914,11 +878,6 @@ form.settings-stack {
 .settings-lines strong {
   color: var(--g9);
   font-weight: 500;
-}
-.settings-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
 }
 .settings-grants {
   width: 100%;
