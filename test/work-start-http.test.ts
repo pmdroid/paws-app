@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import type { Db } from "../src/db";
+import {
+  getWorkItemSteps,
+  mcpStartRequestSteps,
+  openMcpStartRequestSteps,
+  workStartForKeySteps,
+  type Db,
+} from "../src/db";
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
@@ -345,4 +351,144 @@ test("saved proposal tokens never collide with immediate keys and legacy starts 
   expect(retried!.status).toBe(200);
   expect(((await retried!.json()) as { itemId: string }).itemId).toBe(legacy.item.id);
   expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
+});
+
+test("an immediate token naming a saved proposal starts its own brief", async () => {
+  const store = await openStore();
+  const saved = await call({ ...draft, clientToken: "reserved" }, { store, principal: ADA });
+  expect(saved.status).toBe(201);
+  const proposal = (await saved.json()) as { itemId: string; version: number };
+  const immediate = await handleWorkRequest(
+    post({ ...form, clientToken: "proposal:reserved", title: "Immediate brief" }),
+    { store, principal: ADA },
+  );
+  expect(immediate!.status).toBe(201);
+  const started = (await immediate!.json()) as { itemId: string };
+  expect(started.itemId).not.toBe(proposal.itemId);
+  expect((await store.run((q) => getWorkItemSteps(q, proposal.itemId)))?.state).toBe("proposed");
+  expect((await store.run((q) => getWorkItemSteps(q, started.itemId)))?.state).toBe("queued");
+  expect(
+    (await store.run((q) => workStartForKeySteps(q, "workspace", "proposal:reserved")))?.startedAt,
+  ).toBeNull();
+  expect(
+    (await store.run((q) => workStartForKeySteps(q, "workspace", "form-files:proposal:reserved")))
+      ?.startedAt,
+  ).not.toBeNull();
+});
+
+test("a text-only edit keeps a saved repository that is no longer connected", async () => {
+  const store = await openStore();
+  const saved = await call(
+    { ...draft, clientToken: "gone-repo", repository: "Acme/Gadgets" },
+    { store, principal: ADA },
+  );
+  expect(saved.status).toBe(201);
+  const { itemId, version } = (await saved.json()) as { itemId: string; version: number };
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .delete(q.t.workspaceRepository)
+        .where(eq(q.t.workspaceRepository.workspaceId, "workspace")),
+    ),
+  );
+  const revised = await call(
+    {
+      itemId,
+      version,
+      action: "revise",
+      fields: {
+        title: "Changed title",
+        brief: draft.brief,
+        acceptanceCriteria: draft.acceptanceCriteria,
+        repository: "Acme/Gadgets",
+        mode: "code",
+      },
+    },
+    { store, principal: ADA },
+  );
+  expect(revised.status).toBe(200);
+  expect(await revised.json()).toMatchObject({
+    itemId,
+    version: 1,
+    title: "Changed title",
+    repository: "Acme/Gadgets",
+  });
+  expect(
+    (await call({ itemId, version: 1, action: "start" }, { store, principal: ADA })).status,
+  ).toBe(400);
+});
+
+test("a proposal change ends another member's pending start request without recording a decider", async () => {
+  const store = await openStore();
+  await seed(
+    store,
+    (q) =>
+      q.orm.insert(q.t.mcpClient).values({
+        workspaceId: "workspace",
+        clientId: "client",
+        kind: "registered",
+        name: "Probe",
+        redirectUris: ["http://127.0.0.1/callback"],
+        createdAt: 1,
+      }),
+    (q) =>
+      q.orm.insert(q.t.mcpGrant).values({
+        id: "grant-ada",
+        workspaceId: "workspace",
+        userId: "ada",
+        clientId: "client",
+        label: "Probe",
+        scopes: ["paws:work:write"],
+        createdAt: 1,
+        expiresAt: 10_000_000,
+      }),
+  );
+  const saved = await call({ ...draft, clientToken: "bea-draft" }, { store, principal: BEA });
+  expect(saved.status).toBe(201);
+  const { itemId } = (await saved.json()) as { itemId: string };
+  await store.run((q) =>
+    openMcpStartRequestSteps(q, {
+      itemId,
+      workspaceId: "workspace",
+      grantId: "grant-ada",
+      userId: "ada",
+      idempotencyKey: "start-0",
+      version: 0,
+      requestedAt: 1,
+    }),
+  );
+  const revised = await call(
+    { itemId, version: 0, action: "revise", fields: { title: "Changed title" } },
+    { store, principal: BEA },
+  );
+  expect(revised.status).toBe(200);
+  expect(await store.run((q) => mcpStartRequestSteps(q, itemId))).toMatchObject({
+    version: 0,
+    resolution: "changed",
+    resolvedBy: null,
+  });
+  const reopened = await store.run((q) =>
+    openMcpStartRequestSteps(q, {
+      itemId,
+      workspaceId: "workspace",
+      grantId: "grant-ada",
+      userId: "ada",
+      idempotencyKey: "start-1",
+      version: 1,
+      requestedAt: 5,
+    }),
+  );
+  expect(reopened).toMatchObject({
+    opened: true,
+    request: { version: 1, resolution: null, resolvedBy: null },
+  });
+  const dismissed = await call(
+    { itemId, version: 1, action: "dismiss" },
+    { store, principal: BEA },
+  );
+  expect(dismissed.status).toBe(200);
+  expect(await store.run((q) => mcpStartRequestSteps(q, itemId))).toMatchObject({
+    resolution: "dismissed",
+    resolvedBy: null,
+  });
 });

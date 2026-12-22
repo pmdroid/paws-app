@@ -138,13 +138,30 @@ function immediateKey(clientToken: string): string {
 }
 
 /**
+ * Internal key prefixes that are never a legacy raw client token. A raw fallback must not start
+ * a saved proposal, an MCP item or another keyed start whose key the caller happens to name.
+ */
+function internalStartKey(key: string): boolean {
+  return (
+    key.startsWith("form-files:") ||
+    key.startsWith("proposal:") ||
+    key.startsWith("mcp:") ||
+    key.startsWith("session.start_fresh:")
+  );
+}
+
+/**
  * The key of an immediate start, falling back to a legacy raw client token stored before the
  * prefixed key existed, so a retry across deployment still starts the same item once.
  */
 async function immediateKeyFor(store: Db, workspaceId: string, clientToken: string) {
   const key = immediateKey(clientToken);
   if (await store.run((q) => workStartForKeySteps(q, workspaceId, key))) return key;
-  if (await store.run((q) => workStartForKeySteps(q, workspaceId, clientToken))) return clientToken;
+  if (
+    !internalStartKey(clientToken) &&
+    (await store.run((q) => workStartForKeySteps(q, workspaceId, clientToken)))
+  )
+    return clientToken;
   return key;
 }
 
@@ -247,6 +264,7 @@ async function handleProposalsRequest(
       actor,
       ...input,
       idempotencyKey: proposalKey(input.idempotencyKey),
+      needsApproval: true,
       ...nowField,
     });
     if (!saved.ok)
@@ -286,6 +304,7 @@ async function handleProposalsRequest(
       actor,
       itemId,
       expectedVersion: version,
+      fromDashboardProposals: true,
       ...nowField,
     });
     return started.ok

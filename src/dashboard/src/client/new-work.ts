@@ -306,6 +306,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     mount(element: HTMLElement, engineUrl: string | null, source: string | undefined, show = true) {
       const fresh = root !== element;
       root = element;
+      if (fresh) editing = null;
       visible = show;
       local =
         engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
@@ -347,10 +348,10 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   function setBusy(value: boolean): void {
     busy = value;
     const form = root?.querySelector<HTMLFormElement>("form");
-    for (const button of form?.querySelectorAll<HTMLButtonElement>(
-      'button[type="submit"], [data-new-work-save]',
-    ) ?? []) {
-      button.disabled = value;
+    for (const control of form?.querySelectorAll<
+      HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >("button, input, select, textarea") ?? []) {
+      control.disabled = value;
     }
   }
 
@@ -367,6 +368,14 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       ?.addEventListener("change", (event) =>
         showFiles([...((event.currentTarget as HTMLInputElement).files ?? [])]),
       );
+    form?.closest<HTMLElement>(".work-panel")?.addEventListener("toggle", (event) => {
+      const state = (event as Event & { newState?: string }).newState;
+      if (state === "closed" && editing !== null) {
+        clearEditing();
+        showError(null);
+        showStatus("");
+      }
+    });
     element.addEventListener("click", (event) => {
       const target = event.target;
       if (target === null || typeof target !== "object" || !("closest" in target)) return;

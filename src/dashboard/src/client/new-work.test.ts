@@ -297,4 +297,100 @@ describe("New work panel", () => {
       }),
     ]);
   });
+
+  test("closing an edit clears the proposal binding before the next save", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: "Old criteria",
+      repository: "acme/web",
+      mode: "code",
+    };
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        return Response.json(
+          {
+            ...proposal,
+            itemId: "01K",
+            key: "PAWS-2",
+            title: body["title"],
+            brief: body["brief"],
+            version: 0,
+          },
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-2" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Old title");
+    const panel = root.querySelector<HTMLElement>(".work-panel")!;
+    const closed = new Event("toggle") as Event & { newState?: string };
+    Object.defineProperty(closed, "newState", { value: "closed" });
+    panel.dispatchEvent(closed);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+    root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Fresh work";
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Fresh brief";
+    root.querySelector<HTMLSelectElement>('[name="repository"]')!.value = "acme/web";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => calls.length > 0);
+    expect(calls).toEqual([expect.objectContaining({ title: "Fresh work", brief: "Fresh brief" })]);
+    expect(calls[0]!["action"]).toBeUndefined();
+    expect(calls[0]!["itemId"]).toBeUndefined();
+  });
+
+  test("a save in flight locks the fields so late edits are not discarded", async () => {
+    let finish!: (response: Response) => void;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST")
+        return new Promise<Response>((resolve) => (finish = resolve));
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]') !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const brief = root.querySelector<HTMLTextAreaElement>('[name="brief"]')!;
+    title.value = "Saved title";
+    brief.value = "Saved brief";
+    root.querySelector<HTMLSelectElement>('[name="repository"]')!.value = "acme/web";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => title.disabled);
+    expect(brief.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    finish(
+      Response.json(
+        {
+          itemId: "01J",
+          key: "PAWS-1",
+          version: 0,
+          title: "Saved title",
+          brief: "Saved brief",
+          acceptanceCriteria: null,
+          repository: "acme/web",
+          mode: "code",
+        },
+        { status: 201 },
+      ),
+    );
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.disabled).toBe(false);
+  });
 });
