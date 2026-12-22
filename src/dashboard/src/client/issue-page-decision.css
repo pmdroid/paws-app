@@ -20,6 +20,7 @@
   gap: var(--s-2);
   min-height: var(--control);
   margin: 0 0 var(--s-1);
+  color: var(--g9);
   font-size: var(--t-head);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -225,6 +226,7 @@
   align-items: center;
   min-height: var(--control);
   margin: 0 0 var(--s-3);
+  color: var(--g9);
   font-size: var(--t-head);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -235,6 +237,7 @@
   gap: var(--s-2);
   height: var(--row);
   border-bottom: 1px solid var(--g3);
+  color: var(--g9);
   font-size: var(--t-body);
 }
 .issue-page .issue-limit > div {
@@ -253,6 +256,7 @@
 }
 .issue-page .issue-ask-prompt {
   margin: 0;
+  color: var(--g9);
   font-size: var(--t-head);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -271,6 +275,7 @@
 }
 .issue-page .issue-ask legend {
   margin-bottom: 6px;
+  color: var(--g9);
   padding: 0;
   font-weight: 500;
 }
