@@ -124,10 +124,3 @@ export function* getSuggestionTurnSteps(q: Q, itemId: string): Steps<SuggestionT
   );
   return (row ?? null) as SuggestionTurnRecord | null;
 }
-
-export async function getSuggestionTurn(
-  store: Db,
-  itemId: string,
-): Promise<SuggestionTurnRecord | null> {
-  return store.run((q) => getSuggestionTurnSteps(q, itemId));
-}

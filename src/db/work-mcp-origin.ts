@@ -1,4 +1,5 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 
@@ -37,47 +38,119 @@ export function* insertMcpWorkOriginSteps(q: Q, input: McpWorkOriginInsert): Ste
   );
 }
 
-function originSelect(q: Q) {
+/** The MCP origin of one work item, or null when the item was not added through MCP. */
+export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin | null> {
   const o = q.t.workMcpOrigin;
   const g = q.t.mcpGrant;
   const c = q.t.mcpClient;
-  return q.orm
-    .select({
-      itemId: o.itemId,
-      workspaceId: o.workspaceId,
-      grantId: o.grantId,
-      clientId: g.clientId,
-      clientName: c.name,
-      userId: g.userId,
-      requestDigest: o.requestDigest,
-      createdAt: o.createdAt,
-    })
-    .from(o)
-    .leftJoin(g, eq(g.id, o.grantId))
-    .leftJoin(c, and(eq(c.workspaceId, g.workspaceId), eq(c.clientId, g.clientId)));
-}
-
-/** The MCP origin of one work item, or null when the item was not added through MCP. */
-export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin | null> {
-  const row = yield* q.one(originSelect(q).where(eq(q.t.workMcpOrigin.itemId, itemId)));
+  const row = yield* q.one(
+    q.orm
+      .select({
+        itemId: o.itemId,
+        workspaceId: o.workspaceId,
+        grantId: o.grantId,
+        clientId: g.clientId,
+        clientName: c.name,
+        userId: g.userId,
+        requestDigest: o.requestDigest,
+        createdAt: o.createdAt,
+      })
+      .from(o)
+      .leftJoin(g, eq(g.id, o.grantId))
+      .leftJoin(c, and(eq(c.workspaceId, g.workspaceId), eq(c.clientId, g.clientId)))
+      .where(eq(o.itemId, itemId)),
+  );
   return row ?? null;
 }
 
 /**
- * The MCP origins of many work items in one query, keyed by item id. Items that were not added
- * through MCP have no entry.
+ * What a page shows about work added through MCP. `proposer` and `owner` are the member's verified
+ * GitHub login, or their stored name when they have none.
  */
-export function* mcpWorkOriginsSteps(
+export type McpWorkOriginView = {
+  /** The client's name, or its id when Paws holds no name. Untrusted text. */
+  clientName: string;
+  proposer: string;
+  /** When a start asked through MCP began to wait for a person; null once it is decided. */
+  startRequestedAt: number | null;
+  owner: string | null;
+  startedAt: number | null;
+};
+
+/**
+ * What a page shows about the MCP origins of many work items, in one query, keyed by item id.
+ * Items that were not added through MCP have no entry.
+ */
+export function* listMcpWorkOriginViewsSteps(
   q: Q,
   itemIds: readonly string[],
-): Steps<Map<string, McpWorkOrigin>> {
-  const origins = new Map<string, McpWorkOrigin>();
-  if (itemIds.length === 0) return origins;
+): Steps<Map<string, McpWorkOriginView>> {
+  const found = new Map<string, McpWorkOriginView>();
+  if (itemIds.length === 0) return found;
+  const {
+    workMcpOrigin: o,
+    mcpGrant: g,
+    mcpClient: c,
+    mcpStartRequest: r,
+    workStart: s,
+    workspaceUser,
+    verifiedGithubAttribution,
+  } = q.t;
+  const proposer = alias(workspaceUser, "origin_proposer");
+  const proposerGitHub = alias(verifiedGithubAttribution, "origin_proposer_github");
+  const starter = alias(workspaceUser, "origin_starter");
+  const starterGitHub = alias(verifiedGithubAttribution, "origin_starter_github");
   const rows = yield* q.all(
-    originSelect(q).where(inArray(q.t.workMcpOrigin.itemId, [...new Set(itemIds)])),
+    q.orm
+      .select({
+        itemId: o.itemId,
+        clientId: g.clientId,
+        clientName: c.name,
+        startRequestedAt: r.requestedAt,
+        proposerName: proposer.name,
+        proposerLogin: proposerGitHub.login,
+        starterName: starter.name,
+        starterLogin: starterGitHub.login,
+        startedAt: s.startedAt,
+      })
+      .from(o)
+      .innerJoin(g, eq(g.id, o.grantId))
+      .innerJoin(proposer, eq(proposer.id, g.userId))
+      .leftJoin(c, and(eq(c.workspaceId, g.workspaceId), eq(c.clientId, g.clientId)))
+      .leftJoin(r, and(eq(r.itemId, o.itemId), isNull(r.resolution)))
+      .leftJoin(
+        proposerGitHub,
+        and(
+          eq(proposerGitHub.workspaceId, o.workspaceId),
+          eq(proposerGitHub.userId, g.userId),
+          isNotNull(proposerGitHub.consentedAt),
+          isNull(proposerGitHub.revokedAt),
+        ),
+      )
+      .leftJoin(s, eq(s.itemId, o.itemId))
+      .leftJoin(starter, eq(starter.id, s.startedBy))
+      .leftJoin(
+        starterGitHub,
+        and(
+          eq(starterGitHub.workspaceId, o.workspaceId),
+          eq(starterGitHub.userId, s.startedBy),
+          isNotNull(starterGitHub.consentedAt),
+          isNull(starterGitHub.revokedAt),
+        ),
+      )
+      .where(inArray(o.itemId, [...itemIds])),
   );
-  for (const row of rows) origins.set(row.itemId, row);
-  return origins;
+  for (const row of rows) {
+    const started = row.startedAt !== null && row.starterName !== null;
+    found.set(row.itemId, {
+      clientName: row.clientName ?? row.clientId,
+      proposer: row.proposerLogin || row.proposerName,
+      startRequestedAt: row.startRequestedAt,
+      owner: started ? row.starterLogin || row.starterName : null,
+      startedAt: started ? row.startedAt : null,
+    });
+  }
+  return found;
 }
 
 /**

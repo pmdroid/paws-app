@@ -142,5 +142,3 @@ export function conversationTurns(options: {
     },
   };
 }
-
-export type ConversationTurns = ReturnType<typeof conversationTurns>;

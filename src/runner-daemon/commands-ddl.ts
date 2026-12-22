@@ -12,9 +12,6 @@ export function createCommandStore(db: Database, credentials = "main") {
     "CREATE TABLE IF NOT EXISTS pending_retro_command (id TEXT PRIMARY KEY REFERENCES command_receipt(id), payload TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1))) STRICT",
   );
   db.run(
-    "CREATE TABLE IF NOT EXISTS retro_attempt (retro_id TEXT PRIMARY KEY, attempt INTEGER NOT NULL) STRICT",
-  );
-  db.run(
     `CREATE TABLE IF NOT EXISTS ${credentials}.agent_credential (binding_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, agent TEXT NOT NULL, version INTEGER NOT NULL, digest TEXT NOT NULL, commands TEXT NOT NULL, upload TEXT, latest TEXT, files TEXT) STRICT`,
   );
 }

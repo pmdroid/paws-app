@@ -7,8 +7,6 @@ export default [
   "acp",
   "linear",
   "github",
-  "install",
-  "auth",
   "closeout-spec",
   "repository-config",
 ];

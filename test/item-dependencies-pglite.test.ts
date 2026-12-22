@@ -6,7 +6,6 @@ import {
   itemSpecificationPresentSteps,
   latestIssueIdentifierSteps,
   listBlocksOfSteps,
-  listDelegationExternalEvidenceSteps,
   listManagedBlockerItemsSteps,
   listPresentDelegationItemsSteps,
   readDependencyScopeSteps,
@@ -138,11 +137,6 @@ describePglite((connect) => {
 
     await db.run((q) => saveDependencySnapshotSteps(q, { itemId: "b", ...snapshot }));
     expect(await db.run((q) => delegationHasItemWithoutSnapshotSteps(q, "d1"))).toBe(false);
-    expect(await db.run((q) => listDelegationExternalEvidenceSteps(q, "w1", "d1"))).toEqual([
-      "{}",
-      "{}",
-    ]);
-    expect(await db.run((q) => listDelegationExternalEvidenceSteps(q, "w2", "d1"))).toEqual([]);
   });
 
   test("reconciliation work counts requests and effects of the delegation's items", async () => {

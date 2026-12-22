@@ -92,11 +92,7 @@ export {
 } from "./agents";
 import type { RunnerAgents } from "./agents";
 
-export {
-  openRunnerRuntimeInventory,
-  RUNNER_RUNTIME_INVENTORY_LIMIT,
-  type RunnerRuntimeInventory,
-} from "./runtimes";
+export { openRunnerRuntimeInventory, RUNNER_RUNTIME_INVENTORY_LIMIT } from "./runtimes";
 
 class RemoteFailure extends Error {}
 class GitHubFailure extends RemoteFailure {}

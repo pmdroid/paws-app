@@ -802,7 +802,6 @@ import {
   pendingVisualReviewSteps,
   planVisualReviewCarry,
   postNoteSteps,
-  remindVisualReview,
   reviewable,
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
@@ -2761,11 +2760,6 @@ export class Orchestrator {
           now: this.now(),
         }),
       );
-    });
-    jobs.register(JOB_KIND.visualReviewReminder, async (job, context) => {
-      const questionId = readString(job.payload, "questionId");
-      if (!(await context.isCurrent()) || questionId === null) return;
-      if (await remindVisualReview(this.store, questionId, this.now())) await this.flush();
     });
     jobs.register(JOB_KIND.linkAskReminder, async (job, context) => {
       const questionId = readString(job.payload, "questionId");

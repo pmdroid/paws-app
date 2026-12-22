@@ -7,8 +7,8 @@ import {
   getWorkItemRepository,
   getWorkItemRepositoryAnswer,
   getWorkItemRepositoryChoice,
-  rememberWorkItemRepositoryChoice,
-  saveWorkItemRepositoryQuestion,
+  rememberWorkItemRepositoryChoiceSteps,
+  saveWorkItemRepositoryQuestionSteps,
   insertQueuedItem,
   openPawsStore,
 } from "../src/db";
@@ -69,23 +69,29 @@ test("an interpreted offered repository survives restart without changing the an
       sessionId: "session",
       body: "Which repository?",
     });
-    await saveWorkItemRepositoryQuestion(db, item.id, question.id, repositories);
-    expect(await rememberWorkItemRepositoryChoice(db, item.id, question.id, repositories[1]!)).toBe(
-      false,
-    );
+    await db.run((q) => saveWorkItemRepositoryQuestionSteps(q, item.id, question.id, repositories));
+    expect(
+      await db.transaction((q) =>
+        rememberWorkItemRepositoryChoiceSteps(q, item.id, question.id, repositories[1]!),
+      ),
+    ).toBe(false);
     await answerQuestionPg(db, question.id, {
       answer: "Use the second repository for this change.",
       answeredBy: "owner",
     });
     await expect(
-      rememberWorkItemRepositoryChoice(db, item.id, question.id, {
-        ...repositories[1]!,
-        remoteUrl: "https://github.com/unoffered/elsewhere.git",
-      }),
+      db.transaction((q) =>
+        rememberWorkItemRepositoryChoiceSteps(q, item.id, question.id, {
+          ...repositories[1]!,
+          remoteUrl: "https://github.com/unoffered/elsewhere.git",
+        }),
+      ),
     ).rejects.toThrow("not offered");
-    expect(await rememberWorkItemRepositoryChoice(db, item.id, question.id, repositories[1]!)).toBe(
-      true,
-    );
+    expect(
+      await db.transaction((q) =>
+        rememberWorkItemRepositoryChoiceSteps(q, item.id, question.id, repositories[1]!),
+      ),
+    ).toBe(true);
     await close();
     ({ db, close } = await openStore(pgliteDir));
     expect(await getWorkItemRepositoryChoice(db, item.id)).toEqual(repositories[1]!);
@@ -98,11 +104,15 @@ test("an interpreted offered repository survives restart without changing the an
       sessionId: "session",
       body: "Choose an accessible repository.",
     });
-    await saveWorkItemRepositoryQuestion(db, item.id, replacement.id, repositories);
-    expect(await getWorkItemRepositoryChoice(db, item.id)).toBeNull();
-    expect(await rememberWorkItemRepositoryChoice(db, item.id, question.id, repositories[0]!)).toBe(
-      false,
+    await db.run((q) =>
+      saveWorkItemRepositoryQuestionSteps(q, item.id, replacement.id, repositories),
     );
+    expect(await getWorkItemRepositoryChoice(db, item.id)).toBeNull();
+    expect(
+      await db.transaction((q) =>
+        rememberWorkItemRepositoryChoiceSteps(q, item.id, question.id, repositories[0]!),
+      ),
+    ).toBe(false);
   } finally {
     await close();
     rmSync(root, { recursive: true, force: true });

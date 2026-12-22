@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
-  resetOtherLaneCiFailures,
+  resetOtherLaneCiFailuresSteps,
   applyWorkItemEvent,
   claimNextJob,
   enqueueJob,
@@ -1474,7 +1474,7 @@ test("acme head movement starts a fresh CI collection window", async () => {
   ];
   expect(await h.pass("ACME-1441")).toMatchObject({ kind: "wait", reason: "ci" });
   h.clock.advance(19 * 60_000);
-  await resetOtherLaneCiFailures(h.db, "ACME-1441", "another-head");
+  await h.db.run((q) => resetOtherLaneCiFailuresSteps(q, "ACME-1441", "another-head"));
   // Returning to the original head must also start a new window.
   expect(await h.pass("ACME-1441")).toMatchObject({ kind: "wait", head: item.accepted });
   h.clock.advance(60_000);

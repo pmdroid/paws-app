@@ -1,7 +1,6 @@
 import { journalCaught } from "../journal";
 import { blockerLabelHold, isBlockerSatisfied, isTerminalWorkItemState } from "../core";
 import {
-  delegationHasItemWithoutSnapshot,
   delegationHasReconciliationWork,
   delegationHasReconciliationWorkSteps,
   enqueueOutboxOnceSteps,
@@ -155,13 +154,6 @@ function* snapshotSteps(q: Q, target: Target): Steps<Snapshot | null> {
   if (saved && saved.workspaceId !== target.workspaceId)
     throw new Error("Dependency workspace or task ownership changed");
   return saved;
-}
-
-export async function delegationSnapshotsComplete(
-  store: Db,
-  delegationId: string,
-): Promise<boolean> {
-  return !(await delegationHasItemWithoutSnapshot(store, delegationId));
 }
 
 export async function hasPendingDelegationChanges(

@@ -1,19 +1,5 @@
 import { itemKeySql } from "./item-key";
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField, jsonText } from "./json-text";
 import { JOB_KIND, ulid } from "../core";
@@ -86,10 +72,6 @@ export function* listOverlapHoldAgesSteps(q: Q) {
       .where(isNotNull(itemHold.overlapSince)),
   );
   return new Map(rows.map((row) => [row.itemId, row.since!]));
-}
-
-export async function listOverlapHoldAges(store: Db): Promise<Map<string, number>> {
-  return store.run((q) => listOverlapHoldAgesSteps(q));
 }
 
 export function* stuckOverlapHoldersSteps(q: Q, before: number) {
@@ -336,17 +318,6 @@ function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> 
   );
 }
 
-export type HoldInterval = {
-  id: string;
-  itemId: string;
-  reason: ItemHoldReason;
-  blockers: string[];
-  files: string[];
-  startedAt: number;
-  endedAt: number;
-  open: boolean;
-};
-
 export function* currentItemSlotWaitSteps(q: Q, itemId: string) {
   const { itemHoldInterval: i, workItem: w } = q.t;
   const row = yield* q.one(
@@ -390,40 +361,6 @@ export function* itemStartWaitSteps(
     line: (row.reason === "slot" || row.reason === "paused") && line ? line : null,
     since: row.since,
   };
-}
-
-export function* holdIntervalsSteps(
-  q: Q,
-  window: { repository?: string; itemIds?: readonly string[]; from: number; to: number },
-): Steps<HoldInterval[]> {
-  const { itemHoldInterval: i, workItemRepository: r } = q.t;
-  const [owner, repo] = window.repository?.split("/") ?? [];
-  const rows = yield* q.all(
-    q.orm
-      .select({ row: i })
-      .from(i)
-      .leftJoin(r, eq(r.itemId, i.itemId))
-      .where(
-        and(
-          lt(i.startedAt, window.to),
-          or(isNull(i.endedAt), gt(i.endedAt, window.from)),
-          window.itemIds === undefined ? undefined : inArray(i.itemId, [...window.itemIds]),
-          window.repository === undefined
-            ? undefined
-            : and(eq(r.owner, owner ?? ""), eq(r.repo, repo ?? "")),
-        ),
-      )
-      .orderBy(asc(i.startedAt), asc(i.id)),
-  );
-  return rows.map(({ row }) => ({
-    ...row,
-    open: row.endedAt === null,
-    reason: row.reason as ItemHoldReason,
-    blockers: (row.blockers as string[]).slice(0, row.reason === "overlap" ? 1 : undefined),
-    files: row.files as string[],
-    startedAt: Math.max(row.startedAt, window.from),
-    endedAt: Math.min(row.endedAt ?? window.to, window.to),
-  }));
 }
 
 export function* pruneHoldIntervalsSteps(q: Q, before: number): Steps<number> {

@@ -29,6 +29,24 @@ export type IssueProviderContractFixture = {
 
 export type IssueProviderContractCheck = { name: string; ok: boolean; detail?: string };
 
+/** Collects a contract's checks. A body that returns text or throws fails its check. */
+export function contractChecks() {
+  const checks: IssueProviderContractCheck[] = [];
+  async function check(name: string, body: () => Promise<string | null | void>) {
+    try {
+      const problem = await body();
+      checks.push(problem ? { name, ok: false, detail: problem } : { name, ok: true });
+    } catch (error) {
+      checks.push({
+        name,
+        ok: false,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { checks, check };
+}
+
 /** Method names that would put conversations into the shared contract. None may exist. */
 const CONVERSATION_METHODS = [
   "askQuestion",
@@ -67,19 +85,7 @@ export async function runIssueProviderContract(
   fixture: IssueProviderContractFixture,
 ): Promise<IssueProviderContractCheck[]> {
   const { provider, instance } = fixture;
-  const checks: IssueProviderContractCheck[] = [];
-  async function check(name: string, body: () => Promise<string | null | void>) {
-    try {
-      const problem = await body();
-      checks.push(problem ? { name, ok: false, detail: problem } : { name, ok: true });
-    } catch (error) {
-      checks.push({
-        name,
-        ok: false,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
+  const { checks, check } = contractChecks();
 
   await check("the interface has no conversation methods", async () => {
     const found = CONVERSATION_METHODS.filter(

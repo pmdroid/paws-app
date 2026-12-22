@@ -15,7 +15,7 @@ import {
   listJobs,
   listOutbox,
   mergeCallInFlight,
-  mergeStopRequested,
+  mergeStopRequestedSteps,
   recordConfirmedRemoteMerge,
   submitCommand,
 } from "../src/db";
@@ -88,7 +88,7 @@ test("a stop during a successful squash waits for completion and answers already
     state: "merge_queue",
     cancelRequested: false,
   });
-  expect(await mergeStopRequested(db, "holder")).toBe(true);
+  expect(await db.run((q) => mergeStopRequestedSteps(q, "holder"))).toBe(true);
   expect(await drainCommands(db, bus, 1_010)).toBe(1);
   await recordConfirmedRemoteMerge(db, {
     itemId: "holder",

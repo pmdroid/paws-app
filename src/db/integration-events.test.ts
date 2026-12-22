@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  latestGitHubDelivery,
+  latestGitHubDeliverySteps,
   pruneGitHubDeliveriesSteps,
   recordGitHubDelivery,
   recordGitHubDeliverySteps,
@@ -74,10 +74,13 @@ test("pruning deletes only expired GitHub deliveries in bounded batches", async 
 test("the latest GitHub delivery is the one received last", async () => {
   const { db, close } = await tempStore();
   try {
-    expect(await latestGitHubDelivery(db)).toBeNull();
+    expect(await db.run((q) => latestGitHubDeliverySteps(q))).toBeNull();
     await recordGitHubDelivery(db, { deliveryId: "a", event: "push" }, 1_000);
     await recordGitHubDelivery(db, { deliveryId: "b", event: "check_run" }, 1_005);
-    expect(await latestGitHubDelivery(db)).toEqual({ event: "check_run", receivedAt: 1_005 });
+    expect(await db.run((q) => latestGitHubDeliverySteps(q))).toEqual({
+      event: "check_run",
+      receivedAt: 1_005,
+    });
   } finally {
     await close();
   }

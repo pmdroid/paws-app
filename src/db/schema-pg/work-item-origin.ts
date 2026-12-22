@@ -5,9 +5,8 @@ import { mcpGrant } from "./mcp";
 import { workspace, workspaceUser } from "./workspace";
 
 /**
- * How a work item came in from outside Paws's own pages: the way in, the member who proposed it,
- * the connection it came through and that client's name as it was then. `start_requested_at` is
- * set while a start asked through that way waits for a person.
+ * Not read or written. `work_mcp_origin` with `mcp_start_request` holds the same facts. The table
+ * stays until a migration drops it.
  */
 export const workItemOrigin = pgTable(
   "work_item_origin",

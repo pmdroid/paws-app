@@ -376,15 +376,13 @@ export function createDirectWorkerSupervisor(options: {
   function persisted(executionId: string): boolean {
     const results = options.results;
     if (!results) return false;
-    return (["result.json", "retro-result.json"] as const).some((name) => {
-      try {
-        readRunnerResultFile(results, executionId, name);
-        return true;
-      } catch (error) {
-        journalCaught(error, "supervisor.persisted", null, "optional file may be absent");
-        return false;
-      }
-    });
+    try {
+      readRunnerResultFile(results, executionId, "result.json");
+      return true;
+    } catch (error) {
+      journalCaught(error, "supervisor.persisted", null, "optional file may be absent");
+      return false;
+    }
   }
   async function startUnit(
     executionId: string,
@@ -506,7 +504,6 @@ export function createDirectWorkerSupervisor(options: {
           command.type === "run" ||
           command.type === "review" ||
           command.type === "checks" ||
-          command.type === "retro" ||
           (command.type === "helper" && command.conversation)
         )
           prepareRunnerWorkRoot(

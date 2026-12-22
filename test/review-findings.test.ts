@@ -11,7 +11,7 @@ import {
   listReviewFindings,
   recordReviewFindings,
   markReviewFindingFiled,
-  reviewFindingItems,
+  reviewFindingItemsSteps,
   setReviewFindingStatus,
   upsertCloseoutStep,
   type Db,
@@ -230,7 +230,9 @@ test("the same finding on another item updates its count and last seen instead o
       last: { itemId: "item-b", head: "d".repeat(40), at: 3000 },
     });
     expect(
-      (await reviewFindingItems(db, [rows[0]!.id])).get(rows[0]!.id)!.map((entry) => entry.itemId),
+      (await db.run((q) => reviewFindingItemsSteps(q, [rows[0]!.id])))
+        .get(rows[0]!.id)!
+        .map((entry) => entry.itemId),
     ).toEqual(["item-b", "item-a"]);
   } finally {
     await close();

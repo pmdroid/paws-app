@@ -32,7 +32,7 @@ import {
   saveCheckpoint,
   saveTaskMode,
   saveHook,
-  deleteHook,
+  deleteHookSteps,
   listAgentCloseout,
   recordAgentCloseout,
   resumeUsagePauseNow,
@@ -1390,7 +1390,7 @@ items:
     hookStop.abort();
     await hooked.catch(() => undefined);
     while ((await work.commands(runnerId)).length) await next();
-    await deleteHook(db, "uploaded-guard");
+    await db.run((q) => deleteHookSteps(q, "uploaded-guard"));
     await clearHostStatus(runnerId);
     await git(["-C", source, "reset", "--hard", base]);
     const detached = await item();

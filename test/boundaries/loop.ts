@@ -4,7 +4,6 @@ export default [
   "repository-config",
   "runner-models",
   "journal",
-  "project-context",
   "workspace",
   "decisions",
   "worktree-checkout",

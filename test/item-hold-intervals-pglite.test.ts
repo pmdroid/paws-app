@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { holdIntervalsSteps, saveItemHoldsSteps, type Db } from "../src/db";
+import { saveItemHoldsSteps, type Db } from "../src/db";
 import { createMetricsRecorder, flushMetrics } from "../src/metrics";
 import { describePglite, insertWorkItem, type PgliteTestDb } from "./pglite-fixtures";
 
@@ -16,7 +16,16 @@ async function connect(open: () => Promise<PgliteTestDb>, ...items: string[]): P
   return handle.db;
 }
 
-const all = { from: 0, to: 10 ** 15 };
+async function intervals(db: Db) {
+  return db.run((q) =>
+    q.all(
+      q.orm
+        .select()
+        .from(q.t.itemHoldInterval)
+        .orderBy(q.t.itemHoldInterval.startedAt, q.t.itemHoldInterval.itemId),
+    ),
+  );
+}
 
 describePglite((open) => {
   test("holding, changing the blocker and releasing leaves two closed intervals", async () => {
@@ -29,7 +38,7 @@ describePglite((open) => {
     await db.transaction((q) => saveItemHoldsSteps(q, [{ ...hold, blockers: ["c"] }], 250));
     await db.transaction((q) => saveItemHoldsSteps(q, [], 300));
     await db.transaction((q) => saveItemHoldsSteps(q, [], 350));
-    const rows = await db.run((q) => holdIntervalsSteps(q, all));
+    const rows = await intervals(db);
     expect(rows.map(({ id: _, ...row }) => row)).toEqual([
       {
         itemId: "a",
@@ -38,7 +47,6 @@ describePglite((open) => {
         files: ["x.ts"],
         startedAt: 100,
         endedAt: 200,
-        open: false,
       },
       {
         itemId: "a",
@@ -47,36 +55,8 @@ describePglite((open) => {
         files: ["x.ts"],
         startedAt: 200,
         endedAt: 300,
-        open: false,
       },
     ]);
-  });
-
-  test("the read clips intervals to the window and filters by repository", async () => {
-    const db = await connect(open, "a", "b");
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .insert(q.t.workItemRepository)
-          .values({ itemId: "a", owner: "acme", repo: "app", remoteUrl: "https://x" }),
-      ),
-    );
-    const held = (itemId: string) => ({ itemId, reason: "blocked" as const, blockers: ["PAS-1"] });
-    await db.transaction((q) => saveItemHoldsSteps(q, [held("a")], 100));
-    await db.transaction((q) => saveItemHoldsSteps(q, [held("a"), held("b")], 500));
-    await db.transaction((q) => saveItemHoldsSteps(q, [held("b")], 600));
-    const window = { from: 200, to: 550 };
-    const clipped = await db.run((q) => holdIntervalsSteps(q, window));
-    expect(clipped.map((row) => [row.itemId, row.startedAt, row.endedAt, row.open])).toEqual([
-      ["a", 200, 550, false],
-      ["b", 500, 550, true],
-    ]);
-    const scoped = await db.run((q) =>
-      holdIntervalsSteps(q, { ...window, repository: "acme/app" }),
-    );
-    expect(scoped.map((row) => row.itemId)).toEqual(["a"]);
-    expect(await db.run((q) => holdIntervalsSteps(q, { from: 0, to: 100 }))).toEqual([]);
-    expect(await db.run((q) => holdIntervalsSteps(q, { from: 600, to: 700 }))).toHaveLength(1);
   });
 
   test("the metrics flush prunes only intervals that ended more than 30 days ago", async () => {
@@ -87,8 +67,8 @@ describePglite((open) => {
     await db.transaction((q) => saveItemHoldsSteps(q, [held("b"), held("c")], now - 31 * DAY));
     await db.transaction((q) => saveItemHoldsSteps(q, [held("c")], now - 29 * DAY));
     await flushMetrics(db, { recorder: createMetricsRecorder({ now: () => now }), now });
-    const rows = await db.run((q) => holdIntervalsSteps(q, all));
-    expect(rows.map((row) => [row.itemId, row.open])).toEqual([
+    const rows = await intervals(db);
+    expect(rows.map((row) => [row.itemId, row.endedAt === null])).toEqual([
       ["b", false],
       ["c", true],
     ]);

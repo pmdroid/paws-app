@@ -15,7 +15,6 @@ import {
 import {
   addWorkItemFile,
   checkWorkFile,
-  createFakeWorkItemFileRemoval,
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
   listWorkItemFiles,
@@ -783,17 +782,6 @@ describe("removing an item's files", () => {
     expect(new TextDecoder().decode((await readWorkItemFile(db, storage, file!.id))!.bytes)).toBe(
       "notes.txt",
     );
-  });
-
-  test("the fake records the call and removes the same rows", async () => {
-    const { db, storage } = await withObjects();
-    const itemId = await startAs(db, storage, "token-d", "notes.txt");
-    const other = await startAs(db, storage, "token-e", "other.txt");
-    const fake = createFakeWorkItemFileRemoval(db);
-    expect(await fake.remove(itemId)).toBe(1);
-    expect(fake.calls).toEqual([itemId]);
-    expect(await listWorkItemFiles(db, itemId)).toEqual([]);
-    expect(await listWorkItemFiles(db, other)).toHaveLength(1);
   });
 });
 

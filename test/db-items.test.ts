@@ -24,7 +24,6 @@ import {
   reviewerFaultHoldsSteps,
   saveCheckpointSteps,
   setCurrentRunSteps,
-  setRecoveryAttemptsSteps,
   syncClockSteps,
   type Db,
   type Q,
@@ -148,7 +147,6 @@ describePglite((open) => {
           limits: { fixes: 200, closeout: 300 },
         }),
       );
-      await db.run((q) => setRecoveryAttemptsSteps(q, "a", 3));
       await db.run((q) => setCurrentRunSteps(q, "a", "run-1"));
       await db.run((q) => syncClockSteps(q, "a", 42));
       await db.run((q) => markCloseoutAcceptedSteps(q, "a", "head"));
@@ -157,7 +155,6 @@ describePglite((open) => {
         maxAwakeMs: 100,
         maxFixMs: 200,
         maxCloseoutMs: 300,
-        recoveryAttempts: 3,
         currentRunId: "run-1",
         lastMonoMs: 42,
         acceptedHead: "head",

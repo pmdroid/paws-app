@@ -5,7 +5,7 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
-  actionableDue,
+  actionableDueSteps,
   cancelOpenJobs,
   claimNextJob,
   completeJob,
@@ -23,7 +23,7 @@ import {
   listMergeQueues,
   openPostgres,
   parkLeasedJob,
-  retryLeasedJob,
+  retryLeasedJobSteps,
   postgresDb,
   type Db,
 } from "./index";
@@ -155,12 +155,15 @@ describe("job queue", () => {
       runAt: clock.now() - 60_000,
       now: clock.now(),
     });
-    expect(await actionableDue(db, clock.now())).toEqual({
+    expect(await db.run((q) => actionableDueSteps(q, clock.now()))).toEqual({
       count: 1,
       oldestRunAt: clock.now() - 1_000,
     });
     expect((await claim(db, clock, ["tick"]))?.id).toBe(due);
-    expect(await actionableDue(db, clock.now())).toEqual({ count: 0, oldestRunAt: null });
+    expect(await db.run((q) => actionableDueSteps(q, clock.now()))).toEqual({
+      count: 0,
+      oldestRunAt: null,
+    });
   });
 
   test("an unregistered queue does not block a job this process can run", async () => {
@@ -695,8 +698,12 @@ describe("leased job writes", () => {
       }),
     ).toBe(false);
     const again = (await claimNextJob(db, { now: clock.now(), leaseMs }))!;
-    expect(await retryLeasedJob(db, job, clock.now() + 1_000, "boom")).toBe(false);
-    expect(await retryLeasedJob(db, again, clock.now() + 1_000, "boom")).toBe(true);
+    expect(await db.run((q) => retryLeasedJobSteps(q, job, clock.now() + 1_000, "boom"))).toBe(
+      false,
+    );
+    expect(await db.run((q) => retryLeasedJobSteps(q, again, clock.now() + 1_000, "boom"))).toBe(
+      true,
+    );
     expect(await getJob(db, again.id)).toMatchObject({
       status: "pending",
       lastError: "boom",

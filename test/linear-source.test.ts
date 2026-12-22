@@ -211,7 +211,7 @@ describe("Linear source settings", () => {
         LINEAR_WEBHOOK_SECRET: "env-webhook",
         LINEAR_TEAM: "ENG",
         LINEAR_TEAM_ID: "team-id",
-        LINEAR_WEBHOOKS: "1",
+        PAWS_WEBHOOKS: "1",
       },
     );
     expect(settings).toMatchObject({
@@ -224,6 +224,17 @@ describe("Linear source settings", () => {
       webhooks: true,
       team: "team-id",
     });
+  });
+
+  test("PAWS_WEBHOOKS alone turns webhooks on, as it does for the webhook routes", () => {
+    const webhooks = (env: Record<string, string>, saved = false) =>
+      linearSourceSettings({ ...CONFIG, webhooks: saved }, env).webhooks;
+    for (const on of ["1", "true"]) expect(webhooks({ PAWS_WEBHOOKS: on })).toBe(true);
+    for (const off of ["0", "false"]) expect(webhooks({ PAWS_WEBHOOKS: off }, true)).toBe(false);
+    // The old name turns the routes on nowhere, so an install that still sets it polls.
+    expect(webhooks({ LINEAR_WEBHOOKS: "true" })).toBe(false);
+    expect(webhooks({ LINEAR_WEBHOOKS: "true", PAWS_WEBHOOKS: "false" })).toBe(false);
+    expect(webhooks({ LINEAR_WEBHOOKS: "false", PAWS_WEBHOOKS: "true" })).toBe(true);
   });
 
   test("saved settings apply when the environment sets none", () => {

@@ -11,7 +11,7 @@ import {
   policyPullRequestCredit,
   type GitCommitPolicy,
 } from "../src/core";
-import { commitCheckpointSync, git, runAgent, validateCandidateAttribution } from "../src/acp";
+import { commitCheckpoint, git, runAgent, validateCandidateAttribution } from "../src/acp";
 import { createRunnerRepositories } from "../src/runner-repositories";
 import {
   beginImplementRun,
@@ -169,6 +169,19 @@ async function agent(
   });
 }
 
+/** The checkpoint commit a runner makes for work under a commit policy. */
+function checkpointCommit(tree: string, message: string, commitPolicy: GitCommitPolicy) {
+  return commitCheckpoint(
+    tree,
+    commitPolicyMessage(message, commitPolicy),
+    undefined,
+    undefined,
+    undefined,
+    [],
+    appBotCommitIdentity(commitPolicy.bot),
+  );
+}
+
 test("real ACP normal agent commit and recovery checkpoint share bot and one human trailer", async () => {
   const f = await fixture();
   const result = await agent(f);
@@ -180,7 +193,7 @@ test("real ACP normal agent commit and recovery checkpoint share bot and one hum
   const first = (await f.invoke(["rev-parse", "HEAD"])).trim();
   await validateCandidateAttribution(f.tree, f.base, first, policy, f.env);
   writeFileSync(join(f.tree, "repair"), "checkpoint");
-  const recovery = commitCheckpointSync(f.tree, "repair", undefined, policy);
+  const recovery = await checkpointCommit(f.tree, "repair", policy);
   await validateCandidateAttribution(f.tree, f.base, recovery.sha!, policy, f.env);
   expect((await f.invoke(["show", "-s", "--format=%an", f.base])).trim()).toBe("Original Human");
   expect(
@@ -196,7 +209,7 @@ test("bot-only ACP commits and checkpoints validate without granting unconsented
   const transcript = JSON.parse(await Bun.file(join(f.root, "result-false.json")).text());
   expect(JSON.stringify(transcript.prompts)).toContain("Do not add human Co-authored-by trailers");
   writeFileSync(join(f.tree, "repair"), "checkpoint");
-  const checkpoint = commitCheckpointSync(f.tree, "repair", undefined, botOnly);
+  const checkpoint = await checkpointCommit(f.tree, "repair", botOnly);
   await validateCandidateAttribution(f.tree, f.base, checkpoint.sha!, botOnly, f.env);
   expect(await f.invoke(["log", "--format=%B", `${f.base}..HEAD`])).not.toContain(
     "Co-authored-by:",
@@ -265,7 +278,7 @@ test("protected helper rejects a bad intermediate commit even with a valid final
   await repositories.prepare(command);
   await agent(f, true);
   writeFileSync(join(f.tree, "repair"), "new valid tip");
-  const checkpoint = commitCheckpointSync(f.tree, "tip", undefined, policy);
+  const checkpoint = await checkpointCommit(f.tree, "tip", policy);
   const bundle = join(f.root, "candidate.bundle");
   await f.invoke(["bundle", "create", bundle, "HEAD", `^${f.base}`]);
   await expect(
