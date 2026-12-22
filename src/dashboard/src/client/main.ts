@@ -71,14 +71,20 @@ import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
 import {
+  discardLinkAskClick,
   dismissClosedQuestionClick,
   rememberLinkAskDraft,
   stopFromLinkAsk,
   submitLinkAsk,
 } from "./link-ask-submit";
-import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import {
+  discardQuestionAnswerClick,
+  rememberQuestionAnswerDraft,
+  submitQuestionAnswer,
+} from "./question-answer-submit";
 import { questionShortcut } from "./question-shortcuts";
 import {
+  discardSessionMessageClick,
   rememberSessionMessageDraft,
   steerShortcut,
   submitSessionMessage,
@@ -1082,6 +1088,12 @@ function onClick(event: MouseEvent): void {
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
   if (dismissClosedQuestionClick(event)) return;
+  if (
+    discardQuestionAnswerClick(event) ||
+    discardLinkAskClick(event) ||
+    discardSessionMessageClick(event)
+  )
+    return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.

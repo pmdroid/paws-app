@@ -113,8 +113,10 @@ import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
 import { NEW_WORK_PANEL, SESSION_START_PANEL, workPanelButton } from "./work-panel";
-import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
+import { LINK_ASK_ANCHORS, rememberLinkAskTarget, riskCarryOverCard } from "./link-ask";
 import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions";
+import { rememberQuestionTarget } from "./question-answer";
+import { rememberSessionMessageTarget } from "./session-message";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
@@ -485,6 +487,27 @@ function issuePage(
   full = false,
 ): string {
   const item = snapshot.issue;
+  const itemSession = item.session?.id ?? item.workItemId ?? item.runId ?? "";
+  for (const question of snapshot.questions) {
+    const sessionId = question.runId || itemSession;
+    const revision =
+      snapshot.split?.questionId === question.id ? snapshot.split.revision : undefined;
+    rememberQuestionTarget({
+      ...question,
+      sessionId,
+      ...(revision === undefined ? {} : { revision }),
+    });
+    if (question.linkAsk) rememberLinkAskTarget({ ...question, sessionId });
+  }
+  for (const child of snapshot.split?.children ?? []) {
+    for (const question of child.questions ?? []) {
+      const sessionId = question.runId || "";
+      rememberQuestionTarget({ ...question, sessionId });
+      if (question.linkAsk) rememberLinkAskTarget({ ...question, sessionId });
+    }
+  }
+  if (snapshot.session?.messageItemId)
+    rememberSessionMessageTarget(snapshot.session.messageItemId, { sessionId: itemSession });
   const activeCheck =
     item.state === "running" && !item.currentPhase
       ? snapshot.agentChecks?.find((check) => check.state === "running")

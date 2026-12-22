@@ -9,14 +9,15 @@ type WorkPanel = {
   title: string;
   submit: string;
   rows: string;
+  actions?: string;
 };
 
-export function renderWorkPanel({ id, title, submit, rows }: WorkPanel): string {
+export function renderWorkPanel({ id, title, submit, rows, actions = "" }: WorkPanel): string {
   return `<div class="work-panel" id="${id}" popover role="group" aria-labelledby="${id}-heading"><form>
     <header><h2 id="${id}-heading">${esc(title)}</h2><button type="button" class="work-panel-close" data-variant="ghost" popovertarget="${id}" popovertargetaction="hide" aria-label="Close"><kbd class="ds-key">esc</kbd></button></header>
     <div class="work-panel-rows">${rows}</div>
     <div class="work-panel-error" data-panel-error hidden><span aria-hidden="true">${statusGlyph({ state: "needs_human", glyphOnly: true })}</span><p role="alert"></p></div>
-    <footer><p data-panel-status role="status" aria-live="polite"></p><button type="submit" class="btn primary">${esc(submit)}</button></footer>
+    <footer><p data-panel-status role="status" aria-live="polite"></p>${actions}<button type="submit" class="btn primary">${esc(submit)}</button></footer>
   </form></div>`;
 }
 
