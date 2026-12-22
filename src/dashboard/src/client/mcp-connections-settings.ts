@@ -90,7 +90,7 @@ function connectionRow(connection: Connection): string {
     : "";
   return `<div data-connection="${esc(connection.id)}">${settingsRow(
     { label: connection.label, hint: connection.client ?? "Unknown client" },
-    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}<div class="settings-account-facts">${settingsFacts(facts)}</div>${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
+    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}${settingsFacts(facts)}${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
   )}</div>`;
 }
 
