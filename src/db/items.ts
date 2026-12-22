@@ -116,6 +116,8 @@ export type WorkItemRecord = {
   linkedPull?: LinkedPull | null;
   position: number;
   version: number;
+  /** When the finished native work was put away; null while it stays in current work. */
+  archivedAt: number | null;
   checkpoint: Checkpoint | null;
   recoveryAttempts: number;
   resumedAt: number | null;
@@ -2014,6 +2016,7 @@ function mapItem({
     linkedPull: linkedPullOf(linked),
     position: row.position,
     version: row.version,
+    archivedAt: row.archivedAt ?? null,
     checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,

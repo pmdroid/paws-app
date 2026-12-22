@@ -51,6 +51,7 @@ import type {
   WorkItemRecord,
 } from "../../../db";
 import {
+  archiveEligibleItemIdsSteps,
   blockerCheckedAtForItemsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
@@ -138,6 +139,7 @@ import {
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
   itemVisibleWith,
+  isNativeWorkItem,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
@@ -257,6 +259,8 @@ const MERGE_STEPS = ["Rebase onto main", "Re-run Closeout", "Squash merge"] as c
 export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
+  /** The signed-in person whose archive and restore controls the Issues list may offer. */
+  viewer?: { workspaceId: string; userId: string };
   now?: () => Date;
   pawsHome?: string;
   project?: {
@@ -492,7 +496,9 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const now = options.now?.() ?? new Date();
   const generatedAt = now.toISOString();
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
-  const records = await listedRecords(store, visible, facts, now.getTime());
+  const records = await listedRecords(store, visible, facts, now.getTime(), undefined, {
+    includeArchived: true,
+  });
   const rows = records.length ? await listedOutbox(store, options, records, []) : [];
   const ids = records.map((record) => record.id);
   const pulls = ids.length
@@ -571,7 +577,9 @@ async function readEvidenceList(
 ): Promise<EvidenceListResponse> {
   const now = options.now?.() ?? new Date();
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
-  const records = await listedRecords(store, visible, facts, now.getTime());
+  const records = await listedRecords(store, visible, facts, now.getTime(), undefined, {
+    includeArchived: true,
+  });
   return {
     source: "live",
     generatedAt: now.toISOString(),
@@ -648,11 +656,17 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
   };
 }
 
+export type ListedRecordsOptions = {
+  /** Keep archived items (for the Issues list, merge history and evidence). */
+  includeArchived?: boolean;
+  /** Keep every finished native item, not only those within the recent window (the Issues list). */
+  allNativeFinished?: boolean;
+};
+
 /**
- * The items `/api/issues` lists, in `visible` order: every open item, and the
- * `STATUS_RECENT_LIMIT` most recently finished ones that finished within `STATUS_RECENT_MS`.
- * An item finished when it last changed state; one from before `work_item_event` counts from
- * its creation.
+ * The items `/api/issues` lists, in `visible` order: every open item, finished native items until
+ * archived, and the `STATUS_RECENT_LIMIT` most recent other finished items within `STATUS_RECENT_MS`.
+ * `allNativeFinished: false` treats finished native items like any other finished item.
  */
 export async function listedRecords(
   store: Db,
@@ -660,11 +674,18 @@ export async function listedRecords(
   facts: ReadonlyMap<string, WorkItemFact>,
   nowMs: number,
   changed: ReadonlyMap<string, number> | undefined = undefined,
+  options: ListedRecordsOptions = {},
 ): Promise<WorkItemRecord[]> {
+  const { includeArchived = false, allNativeFinished = true } = options;
   changed ??= await store.run(listLastWorkItemEventTimesSteps);
   const recent = new Set(
     visible
-      .filter((record) => isTerminalWorkItemState(record.state))
+      .filter(
+        (record) =>
+          record.archivedAt === null &&
+          isTerminalWorkItemState(record.state) &&
+          (!allNativeFinished || !isNativeWorkItem(record)),
+      )
       .map((record) => ({
         record,
         at: changed.get(record.id) ?? facts.get(record.id)?.createdAt ?? 0,
@@ -672,9 +693,15 @@ export async function listedRecords(
       .filter(({ at }) => nowMs - at <= STATUS_RECENT_MS)
       .sort((left, right) => right.at - left.at)
       .slice(0, STATUS_RECENT_LIMIT)
-      .map(({ record }) => record),
+      .map(({ record }) => record.id),
   );
-  return visible.filter((record) => !isTerminalWorkItemState(record.state) || recent.has(record));
+  return visible.filter((record) =>
+    record.archivedAt !== null
+      ? includeArchived
+      : !isTerminalWorkItemState(record.state) ||
+        (allNativeFinished && isNativeWorkItem(record)) ||
+        recent.has(record.id),
+  );
 }
 
 /**
@@ -1282,7 +1309,9 @@ async function readIssueScope(
   const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
-      ? await listedRecords(store, visible, facts, now.getTime(), listChanged)
+      ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
+          includeArchived: true,
+        })
       : visible.filter((record) => publicId(record) === only);
   if (records.length === 0)
     return {
@@ -1324,7 +1353,9 @@ async function readIssueScope(
   const asked = new Map<string, string>();
   for (const question of openQuestions)
     if (!asked.has(question.itemId)) asked.set(question.itemId, questionLine(question.body));
-  const reads = await store.run((q) => itemReadsSteps(q, records, itemsByIssue, now.getTime()));
+  const reads = await store.run((q) =>
+    itemReadsSteps(q, records, itemsByIssue, now.getTime(), options.viewer ?? null),
+  );
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1685,6 +1716,7 @@ function* itemReadsSteps(
   records: readonly WorkItemRecord[],
   itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
   now: number,
+  viewer: LiveStatusOptions["viewer"] | null,
 ) {
   const ids = records.map((record) => record.id);
   const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
@@ -1718,6 +1750,7 @@ function* itemReadsSteps(
     pauses: yield* usagePausesSteps(q, running),
     quotaChecks: yield* quotaCheckedAtSteps(q),
     origins: yield* listMcpWorkOriginViewsSteps(q, ids),
+    archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
 }
 
@@ -1790,6 +1823,7 @@ function toItem(
   const visualReviews = visualReviewsOf(reads, record);
   const riskCarryOver = riskCarryOverOf(reads, record);
   const origin = originOf(reads, record);
+  const archivable = reads.archiveEligible.has(record.id);
   return {
     id,
     title: textOr(record.title, id),
@@ -1805,6 +1839,8 @@ function toItem(
     pr,
     links: pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }],
     version: record.version,
+    ...(record.archivedAt === null ? {} : { archivedAt: iso(record.archivedAt) }),
+    ...(archivable ? { archivable: true } : {}),
     workItemId: record.id,
     ...(noControls ? { noControls: true } : {}),
     ...queueOf(record, queue),

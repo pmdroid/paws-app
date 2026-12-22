@@ -4,7 +4,7 @@ import { itemLabel } from "./format";
 /** The value the project filter uses for issues without a Linear project. */
 export const NO_PROJECT_FILTER = "none";
 
-export type IssueStateFilter = "all" | "active" | "needs" | "done" | "ci";
+export type IssueStateFilter = "all" | "active" | "needs" | "done" | "ci" | "archived";
 
 export type IssueListFilter = {
   state: IssueStateFilter;
@@ -22,14 +22,19 @@ export function issueRowMatches(
     agent?: string | undefined;
     text?: string | undefined;
     ownerId?: string | undefined;
+    archived?: boolean | string | undefined;
   },
   filter: IssueListFilter,
   viewerId: string | null = null,
 ): boolean {
   const query = (filter.query ?? "").trim().toLowerCase();
+  const archived = row.archived === true || row.archived === "true";
   return (
-    (filter.state === "all" ||
-      (filter.state === "ci" ? row.group === "ci" : row.state === filter.state)) &&
+    (filter.state === "archived"
+      ? archived
+      : !archived &&
+        (filter.state === "all" ||
+          (filter.state === "ci" ? row.group === "ci" : row.state === filter.state))) &&
     (filter.owner === "all" || row.ownerId === viewerId) &&
     (!filter.project || row.project === filter.project) &&
     (!filter.agent || row.agent === filter.agent) &&
@@ -45,7 +50,13 @@ export function issueFilterFromSearch(
   const state = params.get("state");
   return {
     state:
-      state === "active" || state === "needs" || state === "done" || state === "ci" ? state : "all",
+      state === "active" ||
+      state === "needs" ||
+      state === "done" ||
+      state === "ci" ||
+      state === "archived"
+        ? state
+        : "all",
     owner: params.has("owner") ? (params.get("owner") === "mine" ? "mine" : "all") : savedOwner,
     project: params.get("project") ?? "",
     agent: params.get("agent") ?? "",

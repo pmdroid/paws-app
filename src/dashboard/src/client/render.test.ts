@@ -513,6 +513,37 @@ describe("status views", () => {
     expect(filtered.length).toBeLessThan(rows.length);
   });
 
+  test("finished native work offers Archive and archived work offers Restore", () => {
+    const snapshot = fullStatusFixture();
+    const finished = snapshot.items.find((item) => item.id === "ENG-99")!;
+    finished.version = 3;
+    finished.archivable = true;
+    const archived = {
+      ...structuredClone(finished),
+      id: "ENG-98",
+      title: "Archived export",
+      archivedAt: snapshot.generatedAt,
+      archivable: true,
+      version: 4,
+    };
+    const archivedElsewhere = {
+      ...archived,
+      id: "ENG-96",
+      title: "Archived by someone else",
+      archivable: undefined,
+    };
+    const stopped = { ...finished, id: "ENG-97", state: "stopped" as const, archivable: undefined };
+    snapshot.items.push(archived, archivedElsewhere, stopped);
+    const html = render(model({ snapshot, route: { view: "issues", id: null } })).content;
+    expect(html).toContain('data-issue-filter="archived"');
+    expect(issueRow(html, "ENG-99")).toContain('data-work-archive="archive"');
+    const archivedRow = issueRow(html, "ENG-98");
+    expect(archivedRow).toContain('hidden=""');
+    expect(archivedRow).toContain('data-work-archive="restore"');
+    expect(issueRow(html, "ENG-96")).not.toContain("data-work-archive");
+    expect(issueRow(html, "ENG-97")).not.toContain("data-work-archive");
+  });
+
   test("CI waits have their own issue group and count as waiting to merge on Overview", () => {
     const snapshot = fullStatusFixture();
     const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
