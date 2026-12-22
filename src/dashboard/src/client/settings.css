@@ -170,6 +170,34 @@
 .settings-table .settings-cell-end {
   text-align: end;
 }
+.settings-closeout > div {
+  gap: 0;
+}
+.settings-closeout .settings-table {
+  max-width: 640px;
+}
+.settings-closeout .settings-table td {
+  white-space: normal;
+}
+.settings-closeout .settings-table th {
+  width: 23%;
+  min-width: 112px;
+}
+.settings-closeout .settings-table th:nth-child(2) {
+  width: 55%;
+  min-width: 200px;
+}
+.settings-closeout .settings-table .ds-hint {
+  margin: 0;
+}
+.settings-closeout .ds-hint a:hover {
+  color: var(--g9);
+}
+.settings-closeout .ds-hint a {
+  text-decoration: underline;
+  text-decoration-color: var(--g5);
+  text-underline-offset: 2px;
+}
 .settings-empty {
   color: var(--g7);
   font-size: var(--t-body);

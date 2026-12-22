@@ -80,61 +80,126 @@ test("Closeout follows Repositories and only admins get its page", () => {
   expect(renderSettingsPage("closeout")).toContain('id="closeout-settings"');
 });
 
-test("the page shows a card per repository from the summary alone", async () => {
-  setSettingsAdmin(true);
-  const doc = window.document;
-  doc.body.innerHTML = renderSettingsPage("closeout");
-  createCloseoutSettings().mount(
-    doc.querySelector("#closeout-settings") as unknown as HTMLElement,
-    ENGINE,
+const rowOf = (root: Element, label: string) =>
+  [...root.querySelectorAll(".ds-setting")].find(
+    (row) => row.querySelector("span")?.textContent === label,
+  )!;
+const controls = (root: Element, label: string) =>
+  rowOf(root, label).querySelector(".ds-controls")!.textContent;
+const cells = (root: Element) =>
+  [...root.querySelectorAll("tbody tr")].map((row) =>
+    [...row.querySelectorAll("td")].map((cell) => cell.textContent),
   );
-  await settleReactWork();
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  await settleReactWork();
-  expect(paths).toEqual(["/api/settings/closeout-summary"]);
 
-  const web = doc.querySelector('[data-closeout-repo="acme/web"]')!;
-  expect(web.textContent).toContain("at main 0123456");
+async function mounted(repositories: CloseoutSummaryEntry[] = SUMMARY) {
+  globalThis.fetch = (async (url: URL | string) => {
+    paths.push(new URL(url).pathname);
+    return Response.json({ repositories });
+  }) as typeof fetch;
+  setSettingsAdmin(true);
+  document.body.innerHTML = renderSettingsPage("closeout");
+  const root = document.querySelector<HTMLElement>("#closeout-settings")!;
+  createCloseoutSettings().mount(root, ENGINE);
+  await until(() => !root.textContent!.includes("Loading Closeout settings"));
+  return root;
+}
+
+test("a repository's policy is a section of read-only rows", async () => {
+  const root = await mounted();
+  expect(paths).toEqual(["/api/settings/closeout-summary"]);
+  expect(document.querySelector("#settings-head-actions")?.textContent).toBe("From the repository");
+
+  const web = root.querySelector('[data-closeout-repo="acme/web"]')!;
+  expect(web.querySelector("h2")?.textContent).toBe("acme/web");
+  expect(controls(web, "Source")).toBe(".agents/closeout.yaml");
+  expect(rowOf(web, "Source").querySelector(".ds-hint")?.textContent).toBe(
+    "Commit 0123456 · open closeout.yaml on GitHub.",
+  );
   expect(web.querySelector("a")?.getAttribute("href")).toBe(
     `https://github.com/acme/web/blob/${COMMIT}/.agents/closeout.yaml`,
   );
-  const policy = [...web.querySelectorAll("[data-closeout-policy] dd")].map((dd) => dd.textContent);
-  expect(policy).toEqual([
-    ".agents/closeout.yaml at main 0123456",
-    "lint · reviews skipped for low-risk fixes to reviewed files",
-    "The failed job's check",
-    "test by test file, up to 120",
+  expect(controls(web, "Re-run after a failed check")).toBe(
+    "Only the check that failed on CI runs again.",
+  );
+  const conflict = controls(web, "Re-run after a conflict fix");
+  expect(conflict).toContain("lint runs again.");
+  expect(conflict).toContain("Kept from the accepted commit: test.");
+  expect(conflict).toContain("Reviews are skipped when the fix is not high risk");
+  expect(rowOf(web, "Checks").querySelector(".ds-hint")?.textContent).toBe(
+    "Two checks. test runs a selected subset. CI runs the full suite.",
+  );
+  expect(cells(web)).toEqual([
+    ["lint", "Always", "lint"],
+    [
+      "test",
+      "Test file · max 120 · always test/a.test.tsFull suite when one of these changes: bun.lock",
+      "test*",
+    ],
   ]);
-  expect(web.querySelector("details[data-closeout-details]")?.hasAttribute("open")).toBe(false);
-  const columns = [...web.querySelectorAll("[data-reruns] > *")].map((node) => node.textContent);
-  expect(columns[0]).toContain("lint runs");
-  expect(columns[0]).toContain("test kept");
-  expect(columns[0]).toContain("Reviews are skipped");
-  expect(columns[1]).toContain("Only the check the failed CI job belongs to runs again");
-  expect(columns[1]).toContain("test*");
-  expect(columns[2]).toContain("The whole plan runs");
-  const cells = [...web.querySelectorAll("[data-select] tbody td")].map((cell) => cell.textContent);
-  expect(cells).toEqual(["test", "bun", "Test file", "test/a.test.ts", "bun.lock", "120"]);
+  expect(root.querySelector("details, .card, .tag, form, button")).toBeNull();
+});
 
-  const api = doc.querySelector('[data-closeout-repo="acme/api"]')!;
+test("a policy without rerun rules shows one re-run row", async () => {
+  const root = await mounted();
+  const api = root.querySelector('[data-closeout-repo="acme/api"]')!;
   expect(
-    [...api.querySelectorAll("[data-closeout-policy] dd")].map((dd) => dd.textContent),
-  ).toEqual([
-    ".agents/closeout.yaml at main 0123456",
-    "Every check · default",
-    "Every check · default",
-    "Full suite · default",
-  ]);
-  expect(api.textContent).toContain("Reruns everything");
-  expect(api.textContent).toContain("run: [test]");
-  expect(api.textContent).toContain("No check narrows its tests");
-  expect(api.textContent).toContain("runner: bun");
+    [...api.querySelectorAll(".ds-setting > div:first-child > span")].map(
+      (label) => label.textContent,
+    ),
+  ).toEqual(["Source", "Re-run after a failed check", "Checks"]);
+  expect(controls(api, "Re-run after a failed check")).toBe("Every check runs again.");
+  expect(rowOf(api, "Checks").querySelector(".ds-hint")?.textContent).toBe("One check.");
+  expect(cells(api)).toEqual([["test", "Always", "—"]]);
+});
 
-  const bad = doc.querySelector('[data-closeout-error="acme/bad"]')!;
-  expect(bad.className).toContain("border-state-failed");
-  expect(bad.textContent).toContain("must be equal to one of the allowed values");
-  expect(bad.textContent).toContain("Paws applies the policy once it has read it.");
-  expect(bad.querySelector("details")).toBeNull();
+test("each side of the rerun rules keeps its own default", async () => {
+  const root = await mounted([
+    {
+      repository: "acme/ci",
+      commit: COMMIT,
+      rerun: { ci: { run: "failed" } },
+      checks: [
+        { id: "lint", ci: "lint" },
+        { id: "test", ci: "test", since: ["bun", "test", "{since}"] },
+      ],
+    },
+    {
+      repository: "acme/conflict",
+      commit: COMMIT,
+      rerun: { conflict: { run: [], reviews: true } },
+      checks: [],
+    },
+  ]);
+  const ci = root.querySelector('[data-closeout-repo="acme/ci"]')!;
+  expect(controls(ci, "Re-run after a failed check")).toBe(
+    "Only the check that failed on CI runs again.For test, on what changed since the failed commit: bun test {since}",
+  );
+  expect(controls(ci, "Re-run after a conflict fix")).toBe("Every check runs again.");
+  const conflict = root.querySelector('[data-closeout-repo="acme/conflict"]')!;
+  expect(controls(conflict, "Re-run after a failed check")).toBe("Every check runs again.");
+  expect(controls(conflict, "Re-run after a conflict fix")).toBe("No check runs again.");
+  expect(controls(conflict, "Checks")).toBe("The policy has no command checks.");
+});
+
+test("a policy Paws can't use or hasn't read says why", async () => {
+  const root = await mounted([
+    SUMMARY[2]!,
+    { repository: "acme/new", error: "Paws hasn't fetched this repository yet" },
+  ]);
+  const bad = root.querySelector('[data-closeout-error="acme/bad"]')!;
+  expect(bad.querySelector('[role="status"]')?.textContent).toBe("The policy can't be used");
+  expect(controls(bad, "Policy")).toContain("must be equal to one of the allowed values");
+  expect(controls(bad, "Source")).toBe(".agents/closeout.yaml");
+  expect(rowOf(bad, "Policy").textContent).toContain(
+    "Paws applies the policy once it has read it.",
+  );
+  const unread = root.querySelector('[data-closeout-error="acme/new"]')!;
+  expect(unread.querySelector('[role="status"]')?.textContent).toBe("Not read yet");
+  expect(unread.querySelector("a")).toBeNull();
+});
+
+test("a workspace without repositories says so", async () => {
+  expect((await mounted([])).textContent).toBe("No repositories are connected yet.");
 });
 
 test("a failed summary request offers its own retry", async () => {
