@@ -114,7 +114,7 @@ export function initializeGitHubRepositorySetup(
     }
     fill(
       actions,
-      `${requiresSignIn ? `<a class="btn primary" href="/auth/${linear ? "linear" : "github"}" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="${linear ? "/auth/linear" : "/auth/github"}" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;
