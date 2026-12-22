@@ -144,3 +144,53 @@ test("the transcript page shows the latest session and keeps earlier ones behind
     await window.happyDOM.close();
   }
 });
+
+test("the full transcript colours diffs, uses the 24-hour clock and opens the last output", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/runs/run_1/transcript" });
+  const names = ["window", "document", "navigator", "Node", "Element", "HTMLElement", "Event"];
+  const saved = names.map((name) => [name, (globalThis as Record<string, unknown>)[name]] as const);
+  for (const name of names)
+    (globalThis as Record<string, unknown>)[name] =
+      name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const line = (kind: TranscriptEntry["kind"], text: string): TranscriptEntry => ({
+      at: "2026-11-03T21:04:18.000Z",
+      kind,
+      text,
+      session: 1,
+    });
+    const container = window.document.createElement("div");
+    window.document.body.appendChild(container);
+    const root = createRoot(container as unknown as HTMLElement);
+    await act(async () =>
+      root.render(
+        createElement(TranscriptSessions, {
+          entries: [
+            line("tool", "ls\nREADME.md"),
+            line("tool", "Edited a.ts\n@@ -1 +1 @@\n-<a>\n+b"),
+            line("tool", "bun test\n3 pass"),
+            line("ok", "typecheck: 0 errors"),
+          ],
+        }),
+      ),
+    );
+    const folds = [...container.querySelectorAll("details.issue-feed-fold")];
+    expect(folds.map((fold) => fold.hasAttribute("open"))).toEqual([false, true, true]);
+    const diff = [...folds[1]!.querySelectorAll("[data-diff]")].map((span) => [
+      span.getAttribute("data-diff"),
+      span.textContent,
+    ]);
+    expect(diff).toEqual([
+      ["hunk", "@@ -1 +1 @@"],
+      ["del", "-<a>"],
+      ["add", "+b"],
+    ]);
+    expect(container.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/);
+    await act(async () => root.unmount());
+  } finally {
+    for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
+    delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    await window.happyDOM.close();
+  }
+});

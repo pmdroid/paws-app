@@ -1,4 +1,5 @@
 import type { ActivityKind } from "../contract";
+import { esc } from "./format";
 
 /**
  * The agent transcript feed, as the issue page and the full transcript page draw it: one entry
@@ -82,4 +83,23 @@ export function feedFold(input: {
     ? ` data-action="section-toggle" data-item="${input.toggle}" data-attempt="1" data-open="${input.open}"`
     : "";
   return `<details class="issue-feed-fold"${input.open ? " open" : ""}><summary${toggle}><span class="issue-feed-label">${input.label}</span><small class="issue-feed-detail">${input.detail}</small></summary>${input.content}</details>`;
+}
+
+/** A diff's lines, each a block coloured by whether it adds, removes or names a file or hunk. */
+export function feedDiff(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const kind = /^(?:\+\+\+|---)/.test(line)
+        ? "file"
+        : line.startsWith("+")
+          ? "add"
+          : line.startsWith("-")
+            ? "del"
+            : line.startsWith("@@")
+              ? "hunk"
+              : "same";
+      return `<span class="issue-feed-diff" data-diff="${kind}">${esc(line)}</span>`;
+    })
+    .join("");
 }

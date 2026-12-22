@@ -1,6 +1,6 @@
 import type { ItemState, RunState, StatusActivity, StatusRun } from "../contract";
 import { clock24, esc } from "./format";
-import { feedEntry, feedFold, feedKind } from "./issue-feed";
+import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
 import type { IssueStatusKind } from "./issue-status";
 import {
   sessionMessageDraft,
@@ -71,24 +71,6 @@ export function boundOutput(
   return { text, shown: text.length < body.length ? kept.length : total, total };
 }
 
-function diffHtml(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      const kind = /^(?:\+\+\+|---)/.test(line)
-        ? "file"
-        : line.startsWith("+")
-          ? "add"
-          : line.startsWith("-")
-            ? "del"
-            : line.startsWith("@@")
-              ? "hunk"
-              : "same";
-      return `<span class="issue-feed-diff" data-diff="${kind}">${esc(line)}</span>`;
-    })
-    .join("");
-}
-
 const lines = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
 
 function entryHtml(
@@ -122,7 +104,7 @@ function entryHtml(
   const content =
     bodyKind === "text"
       ? `<p class="issue-feed-more">${esc(bounded.text)}</p>`
-      : `<pre aria-label="${esc(label)}">${bodyKind === "diff" ? diffHtml(bounded.text) : esc(bounded.text)}</pre>`;
+      : `<pre aria-label="${esc(label)}">${bodyKind === "diff" ? feedDiff(bounded.text) : esc(bounded.text)}</pre>`;
   const fold = feedFold({
     label: esc(label),
     detail: esc(lines(bounded.total)),

@@ -7,7 +7,8 @@ import { initializeAppearance } from "./appearance";
 import { ansiToHtml } from "./ansi";
 import { Button } from "./ui/button";
 import { cn } from "./ui/utils";
-import { feedIcon, feedKind, type FeedKind } from "./issue-feed";
+import { feedDiff, feedIcon, feedKind, type FeedKind } from "./issue-feed";
+import { clock24 } from "./format";
 import { dashboardPath } from "../../../dashboard-links";
 
 const POLL_MS = 3000;
@@ -17,14 +18,6 @@ type Load =
   | { state: "loading" }
   | { state: "ready"; entries: TranscriptEntry[] }
   | { state: "failed"; message: string; entries: TranscriptEntry[] | null };
-
-const time = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
-const startTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 export function transcriptRunId(pathname: string): string | null {
   const match = /\/runs\/([A-Za-z0-9_-]{1,128})\/transcript\/?$/.exec(pathname);
@@ -108,7 +101,8 @@ export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: bo
   };
 }
 
-function Entry({ entry }: { entry: StatusActivity }) {
+/** `open` starts a fold open; diffs always start open. */
+function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean }) {
   const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
   const title = kind.title === null ? (split < 0 ? entry.text : entry.text.slice(0, split)) : null;
@@ -123,35 +117,47 @@ function Entry({ entry }: { entry: StatusActivity }) {
         ) : (
           <b dangerouslySetInnerHTML={{ __html: ansiToHtml(title) }} />
         )}
-        <time dateTime={entry.at}>
-          {Number.isNaN(Date.parse(entry.at)) ? "" : time.format(new Date(entry.at))}
+        <time dateTime={entry.at} title={entry.at}>
+          {clock24(entry.at)}
         </time>
       </div>
       {body && title === null && (
         <p className="issue-feed-text" dangerouslySetInnerHTML={{ __html: ansiToHtml(body) }} />
       )}
       {body && title !== null && (
-        <details className="issue-feed-fold" open={kind.diff || undefined}>
+        <details className="issue-feed-fold" open={kind.diff || open || undefined}>
           <summary>
             <span className="issue-feed-label">{kind.rest}</span>
             <small className="issue-feed-detail">
               {count} {count === 1 ? "line" : "lines"}
             </small>
           </summary>
-          <pre dangerouslySetInnerHTML={{ __html: ansiToHtml(body) }} />
+          <pre
+            aria-label={kind.rest}
+            dangerouslySetInnerHTML={{ __html: kind.diff ? feedDiff(body) : ansiToHtml(body) }}
+          />
         </details>
       )}
     </article>
   );
 }
 
+/** Whether a line has command output, a failure log or a result behind a fold that isn't a diff. */
+function outputFold(entry: StatusActivity): boolean {
+  const kind = transcriptFeedKind(entry);
+  const split = entry.text.indexOf("\n");
+  return kind.title === null && !kind.diff && split >= 0 && entry.text.slice(split + 1) !== "";
+}
+
 function Session({ session, latest }: { session: TranscriptSession; latest: boolean }) {
   const at = session.entries[0]!.at;
+  // As in the full view of the mockup, the latest session's last output starts open.
+  const last = latest ? session.entries.findLastIndex(outputFold) : -1;
   return (
     <section aria-label={`Session ${session.session}`} className="flex flex-col gap-2">
       <h2 className="font-mono text-xs text-muted-foreground">
         Session {session.session}
-        {Number.isNaN(Date.parse(at)) ? "" : `, started ${startTime.format(new Date(at))}`}
+        {Number.isNaN(Date.parse(at)) ? "" : `, started ${clock24(at)}`}
       </h2>
       <div
         role={latest ? "log" : undefined}
@@ -159,7 +165,7 @@ function Session({ session, latest }: { session: TranscriptSession; latest: bool
         className="issue-feed"
       >
         {session.entries.map((entry, index) => (
-          <Entry key={index} entry={entry} />
+          <Entry key={index} entry={entry} open={index === last} />
         ))}
       </div>
     </section>
@@ -300,7 +306,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
     <div className="min-h-dvh bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-background">
         <div className="mx-auto flex w-full max-w-[820px] flex-col gap-2 px-3 py-3 sm:px-4">
-          <h1 className="text-base font-heading tracking-tight">Agent transcript</h1>
+          <h1 className="text-base font-heading tracking-tight">Full agent transcript</h1>
           {runId && (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {load.state !== "loading" && (

@@ -110,12 +110,15 @@ const verifying: Change = (item, run) => {
   run.state = "verifying";
 };
 
-/** Scroll so the steer form sits near the top, as a person reading the transcript would. */
+/**
+ * Scroll so the steer form sits near the top, below the page's 44px sticky bar, as a person
+ * reading the transcript would.
+ */
 async function showSteer(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    document.getElementById("issue-steer")?.scrollIntoView({ block: "start" });
-    window.scrollBy(0, -24);
-  });
+  // A string, because the screens are typed without the DOM library.
+  await page.evaluate(
+    'document.getElementById("issue-steer")?.scrollIntoView({ block: "start" }); window.scrollBy(0, -72);',
+  );
 }
 
 async function detailed(page: Page): Promise<void> {
