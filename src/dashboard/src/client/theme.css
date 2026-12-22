@@ -2131,6 +2131,7 @@ a.visual-review-frame:focus-visible {
   position: sticky;
   top: 44px;
   z-index: 2;
+  white-space: nowrap;
 }
 .runner-page > .ds-keyboard-footer {
   grid-column: 1 / -1;
@@ -2671,6 +2672,12 @@ a.visual-review-frame:focus-visible {
   }
 }
 @media (max-width: 1279px) {
+  .runner-page[data-rail] .runner-tally {
+    gap: var(--s-2);
+  }
+  .runner-page[data-rail] > .ds-toolbar [data-agents-open] {
+    padding-inline: var(--s-1);
+  }
   .runner-list .runner-version {
     display: none;
   }
