@@ -7,12 +7,21 @@
 .issue-layout .issue-meter {
   flex-basis: 100%;
   min-width: 0;
-  margin-top: var(--s-4);
+  /* The full margin: the browser's own details styling otherwise adds space under each part. */
+  margin: var(--s-4) 0 0;
   border-top: 1px solid var(--g3);
   font-variant-numeric: tabular-nums;
 }
 .issue-layout .issue-meter[open] {
   padding-bottom: var(--s-3);
+}
+/* The mock's `.meter + .steps`: the stage strip sits right under the meter. */
+.issue-layout .issue-heading:has(.issue-meter) + [data-issue-slot="stages"] > .issue-stages {
+  margin-top: 0;
+}
+.issue-layout .issue-meter > summary,
+.issue-layout .issue-meter-table {
+  margin: 0;
 }
 .issue-layout .issue-meter > summary {
   display: grid;
