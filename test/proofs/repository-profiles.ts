@@ -78,7 +78,7 @@ agents:
       "both roles use the first main commit after the retry, with one read",
       reads === 1 &&
         Bun.deepEquals(first?.profiles, {
-          implementer: { agent: "codex", model: "gpt-6.2-sol", effort: "high", fast: false },
+          implementer: { agent: "codex", model: "gpt-6.2-sol", effort: "high" },
           reviewer: { agent: "claude", model: "opus", effort: "high" },
         }) &&
         Bun.deepEquals(first?.sources, { implementer: "repository", reviewer: "repository" }) &&

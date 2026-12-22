@@ -138,7 +138,12 @@ export default {
       keyId: "fixture",
       privateKey: generateKeyPairSync("ed25519").privateKey,
     });
-    const sessions = createRemoteSessionAgentRunner({ store, now, placement, helpers });
+    const sessions = createRemoteSessionAgentRunner({
+      store,
+      now,
+      placement: { ...placement, setupNeed: undefined },
+      helpers,
+    });
     const jobs = new JobLoop(store, clock);
     const otherJobs = new JobLoop(store, clock);
     const outbox = new OutboxDispatcher(store, clock);
