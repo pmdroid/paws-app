@@ -1,6 +1,6 @@
 import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
-import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
-import { listenForNotify, sessionHasItemInStates, type Db } from "../db";
+import { IN_FLIGHT_ITEM_STATES, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
+import { listenForNotify, sessionHasItemInStates, workItemForSession, type Db } from "../db";
 import { journalCaught } from "../journal";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 import { createIntakePollSource } from "./catchup";
@@ -156,6 +156,13 @@ export async function openLinear(options: {
           beforeAcknowledgement: options.beforeAcknowledgement,
           progressReporter: options.progressReporter,
           sessionBusy: (sessionId) => sessionHasItemInFlight(options.store, sessionId),
+          sessionFinished: async (sessionId) => {
+            const item = await workItemForSession(options.store, sessionId);
+            return (
+              item?.state === "failed" ||
+              TERMINAL_WORK_ITEM_STATES.some((state) => item?.state === state)
+            );
+          },
           signal,
           ledger,
           pollMs: intakePollMs(options.store),

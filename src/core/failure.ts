@@ -3,6 +3,7 @@ import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
 
 const TRANSIENT_ERROR_NAMES = new Set([
+  "ReconciliationAuthorityChangedError",
   "AgentServiceError",
   "LinearRateLimitError",
   "RetryableRunnerError",

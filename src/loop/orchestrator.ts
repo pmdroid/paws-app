@@ -2308,13 +2308,19 @@ export class Orchestrator {
     }
     try {
       await this.flush(request?.signal, update.sessionId);
-      if (
-        webhookAcknowledgement &&
-        (await this.store.run((q) => getOutboxSteps(q, id)))?.status !== "sent"
-      ) {
-        const retryAfter = await this.store.run((q) => linearOutboxRetryAfterSteps(q, this.now()));
-        if (retryAfter > 0) throw new LinearRateLimitError(retryAfter);
-        throw new Error("Linear acknowledgement has not been delivered.");
+      if (webhookAcknowledgement) {
+        const status = (await this.store.run((q) => getOutboxSteps(q, id)))?.status;
+        if (status === "dropped")
+          throw new LinearIntakeRefusedError("The first acknowledgement was dropped.", {
+            quiet: true,
+          });
+        if (status !== "sent") {
+          const retryAfter = await this.store.run((q) =>
+            linearOutboxRetryAfterSteps(q, this.now()),
+          );
+          if (retryAfter > 0) throw new LinearRateLimitError(retryAfter);
+          throw new Error("Linear acknowledgement has not been delivered.");
+        }
       }
 
       request?.signal?.throwIfAborted();

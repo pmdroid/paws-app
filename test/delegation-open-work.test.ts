@@ -5,6 +5,7 @@ import { bindLinearSessionTask, recordLinearInstallation, type Db } from "../src
 import {
   createItemReconciler,
   intakeDelegatedIssue,
+  ReconciliationAuthorityChangedError,
   readyItemsSteps,
   syncItemDependencies,
 } from "../src/intake";
@@ -70,11 +71,22 @@ test("a delegation whose only item is cancelled is no longer treated as running 
     assigneeId: null,
     delegateId: "app",
   });
+  let changeAuthority = false;
   const reconciler = createItemReconciler({
     store: db,
     tracker,
     lifecycle,
     onChanges: () => syncSteps(() => {}),
+    async scopeSnapshot(sessionId, snapshot) {
+      if (changeAuthority)
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.linearSession)
+            .set({ generation: 1 })
+            .where(eq(q.t.linearSession.sessionId, sessionId)),
+        );
+      return snapshot;
+    },
   });
   try {
     const intake = await intakeDelegatedIssue(db, tracker, {
@@ -88,6 +100,9 @@ test("a delegation whose only item is cancelled is no longer treated as running 
     const target = { itemId, workspaceId: "workspace" };
     expect((await db.run((q) => readyItemsSteps(q, target))).heldItemIds).toEqual([itemId]);
     await reconciler.reconcile(target);
+    changeAuthority = true;
+    await expect(reconciler.reconcile(target)).rejects.toThrow(ReconciliationAuthorityChangedError);
+    changeAuthority = false;
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, itemId)),
     );
@@ -95,9 +110,7 @@ test("a delegation whose only item is cancelled is no longer treated as running 
     await expect(db.run((q) => readyItemsSteps(q, target))).rejects.toThrow(
       /Dependency workspace or task ownership changed/,
     );
-    await expect(reconciler.reconcile(target)).rejects.toThrow(
-      /Item reconciliation authority changed/,
-    );
+    await expect(reconciler.reconcile(target)).rejects.toThrow(ReconciliationAuthorityChangedError);
   } finally {
     await reconciler.close();
     await close();
