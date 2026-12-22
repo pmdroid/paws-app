@@ -91,9 +91,8 @@ export const WORKSPACE_PAGES = [
     id: "closeout",
     name: "Closeout",
     description:
-      "What Closeout runs again after a fix and which tests it picks, from each repository's .agents/closeout.yaml. GitHub CI still runs the full suite before a merge.",
-
-    sections: ["Reruns", "Test selection"],
+      "What Closeout checks before a change is accepted, read from each repository's .agents/closeout.yaml.",
+    sections: ["Source", "Re-run after a failed check", "Checks", "Test selection"],
   },
   {
     id: "storage",
@@ -344,7 +343,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
     mountPoint("skill-settings", "skill-settings") +
     mountPoint("hook-settings", "skill-settings"),
   repositories: () => mountPoint("repositories-settings"),
-  closeout: () => mountPoint("closeout-settings", "agent-settings"),
+  closeout: () => mountPoint("closeout-settings", "settings-closeout"),
   storage: () =>
     mountPoint("storage-settings", "agent-settings") +
     mountPoint("storage-disk-settings", "agent-settings"),
