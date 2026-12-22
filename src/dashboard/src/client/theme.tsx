@@ -453,7 +453,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("settings-label", "settings-role")) return styled("flex min-w-0 flex-col gap-4");
   if (has("crumbs")) return styled("flex flex-wrap items-center gap-2");
   if (has("sr-only")) return styled("sr-only");
-  if (has("logo", "av"))
+  if (has("logo"))
     return styled(
       "inline-block size-6 shrink-0 rounded-full bg-accent text-center text-[11px] font-semibold leading-6 text-foreground",
     );
@@ -829,7 +829,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         ? "flex flex-col items-start gap-3 self-start [&:not([open])]:gap-0"
         : "my-2 space-y-4",
     );
-  if (has("card", "q", "runner-section", "login-panel"))
+  if (has("card", "runner-section", "login-panel"))
     return (
       <Card
         {...props}
@@ -860,11 +860,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-3 [&>:nth-child(3)]:min-w-0",
     );
-  if (has("qh"))
-    return styled(
-      "grid grid-cols-1 items-center gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] [&>.title]:col-span-full [&>.claim]:min-w-0 [&_a]:whitespace-nowrap",
-    );
-  if (has("claim")) return styled("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1");
   if (has("opts")) return styled("flex min-w-0 flex-col gap-1");
   if (has("opt"))
     return styled("grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-1");
@@ -903,7 +898,6 @@ function replace(node: DOMNode): ReactElement | undefined {
       "check-detail",
       "phase",
       "steps",
-      "qb",
     )
   )
     return styled("flex min-w-0 flex-col gap-4");

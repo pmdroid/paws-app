@@ -73,6 +73,7 @@ import {
   submitLinkAsk,
 } from "./link-ask-submit";
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import { questionShortcut } from "./question-shortcuts";
 import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
 import { selectSplitDraft } from "./issue-split";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
@@ -89,7 +90,9 @@ import {
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
 const shell = mountShell((key) =>
-  currentRoute().view === "findings" ? (findingsPage.value?.key(key) ?? false) : issueShortcut(key),
+  currentRoute().view === "findings"
+    ? (findingsPage.value?.key(key) ?? false)
+    : issueShortcut(key) || questionsShortcut(key),
 );
 const router = shell.router;
 
@@ -141,6 +144,7 @@ let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 let currentIssueId: string | undefined;
+let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
 let showAllDone = false;
 
@@ -197,6 +201,7 @@ router.subscribe((state) => {
   }
   selectedIssueIds.clear();
   currentIssueId = undefined;
+  questionCursor = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -588,6 +593,22 @@ function issueShortcut(key: string): boolean {
   return false;
 }
 
+function questionsShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "questions") return false;
+  return questionShortcut(key, {
+    open: route.id !== null,
+    select: (row) => {
+      questionCursor = row;
+      paint();
+    },
+    navigate: (href) => {
+      const path = appPath(href);
+      if (path !== null) void router.navigate(path, { replace: true });
+    },
+  });
+}
+
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
   if (!visibleIssueIds.includes(id) && !page.issues)
     await loader.load({ view: "issues", id: null });
@@ -667,6 +688,7 @@ function paint(): void {
     needsInput: needsInput.current(),
     question: page.question,
     missingQuestion: page.missingQuestion,
+    questionCursor,
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
