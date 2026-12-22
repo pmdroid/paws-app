@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseIssueDetailResponse } from "../contract";
@@ -66,6 +67,13 @@ function classNames(html: string, marker: string): string[] {
     .filter((value) => value.split(/\s+/).includes(marker));
 }
 
+function pageRule(selector: string): string {
+  const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
+  const start = css.indexOf(`\n${selector} {\n`);
+  if (start < 0) throw new Error(`no ${selector} rule in theme.css`);
+  return css.slice(start, css.indexOf("\n}", start));
+}
+
 function expectNoFixedWidths(html: string) {
   expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-(?:[4-9]\d|1\d\d)(?:[\s"])/);
@@ -76,15 +84,15 @@ describe("runner page skills", () => {
 
   test("lists each skill with its pinned version and state", () => {
     expect(html).toContain(
-      '<b>impeccable</b><span class="mono" title="2.4.1">2.4.1</span></span><span class="tag ok">Up to date</span>',
+      '<b>impeccable</b><span class="mono" title="2.4.1">2.4.1</span></span><span class="runner-state ok">Up to date</span>',
     );
     expect(html).toContain(`<span class="mono" title="${commit}">a1b2c3d</span>`);
     expect(html).toContain('data-skill-state="installing"');
-    expect(html).toContain('<span class="tag running">Installing</span>');
+    expect(html).toContain('<span class="runner-state running">Installing</span>');
     expect(html).toContain("Not reported by this runner yet.");
-    expect(html).toContain('<span class="tag warn">Out of date</span>');
+    expect(html).toContain('<span class="runner-state warn">Out of date</span>');
     expect(html).toContain("Has 1.2.0. Paws pins 1.3.0.");
-    expect(html).toContain('<span class="tag bad">Install failed</span>');
+    expect(html).toContain('<span class="runner-state bad">Install failed</span>');
   });
 
   test("shows the last install error, or says the runner did not report one", () => {
@@ -109,7 +117,7 @@ describe("runner page skills", () => {
     expect(detail).toContain('<h3 id="runner-01JRUNNER0000000000000000A-skills">Skills</h3>');
     expect(detail).toContain('<span class="muted">1 of 4 up to date</span>');
     expect(runnerRowMarkup(runner, { now, serverVersion: "1.2.0" })).toContain(
-      '<span class="tag bad">Skill install failed</span>',
+      '<span class="runner-note bad">Skill install failed</span>',
     );
     const { skills: _, ...older } = runner;
     expect(
@@ -127,14 +135,13 @@ describe("runner page skills", () => {
 
   test("fits a 390 px phone without horizontal scroll", () => {
     const themed = markup(html);
-    for (const row of classNames(themed, "runner-skill")) {
-      expect(row).toContain("min-w-0");
-      expect(row).toContain("grid-cols-[minmax(0,1fr)_auto]");
-      expect(row).toContain("[overflow-wrap:anywhere]");
-    }
-    for (const name of classNames(themed, "runner-skill-name")) expect(name).toContain("flex-wrap");
-    expect(classNames(themed, "runner-skill-list")[0]).toContain("min-w-0");
-    expect(themed).toMatch(/class="runner-skill[^"]*\[&amp;&gt;p\]:col-span-full/);
+    expect(classNames(themed, "runner-skill")).toHaveLength(skills.length);
+    const row = pageRule(":is(.slot-row, .runner-skill, .runner-gauge)");
+    expect(row).toContain("min-width: 0;");
+    expect(row).toContain("overflow-wrap: anywhere;");
+    expect(pageRule(".runner-skill")).toContain("grid-template-columns: minmax(0, 1fr) auto;");
+    expect(pageRule(".runner-skill-name")).toContain("flex-wrap: wrap;");
+    expect(pageRule(".runner-skill > p")).toContain("grid-column: 1 / -1;");
     expectNoFixedWidths(themed);
   });
 });
@@ -148,7 +155,7 @@ describe("skills waiting on running items", () => {
     );
 
   test("the runner card says how many running items hold the earlier version", () => {
-    expect(detail(waiting)).toContain('<span class="tag running">Waiting</span>');
+    expect(detail(waiting)).toContain('<span class="runner-state running">Waiting</span>');
     expect(detail(waiting)).toContain(
       '<p class="muted">Waiting for 2 running items on goldbox. Has 1.0.0 until they end.</p>',
     );

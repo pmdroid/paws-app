@@ -12,6 +12,7 @@ import { readCsrfToken } from "./csrf";
 import { settingsStatus } from "./settings-markup";
 import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import { errorBanner } from "./page-states";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
@@ -102,7 +103,7 @@ export function loadDetail(error: unknown): string {
 }
 
 export function loadFailed(resource: string, retry: string, detail: string): string {
-  return `<div class="settings-load" role="alert"><span>Couldn't load ${esc(resource)}.${detail ? ` ${esc(detail)}` : ""}</span><button class="btn" type="button" ${retry}>Retry</button></div>`;
+  return errorBanner(`Couldn't load ${resource}.`, detail, retry);
 }
 
 type PresetRow = { name: string; preset: AgentPreset };

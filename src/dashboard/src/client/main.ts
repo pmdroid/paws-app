@@ -26,6 +26,7 @@ import {
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
@@ -41,6 +42,7 @@ import { openDetail, renderBanner, renderPending, type RenderModel } from "./ren
 import { viewOverview } from "./overview-view";
 import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
+import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import {
   issueListRedirect,
   routePath,
@@ -62,7 +64,9 @@ import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
 import { createNewWork } from "./new-work";
+import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
+import { createRunnerPresence } from "./runner-presence";
 import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
@@ -90,14 +94,20 @@ import {
   initializeWorkspaceAccess,
   showWorkspaceSettingsPage,
   takeSignInReturn,
+  workspaceName,
   workspaceReader,
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
+const RUNNER_PRESENCE_POLL_MS = 60_000;
+
 const shell = mountShell((key) =>
   currentRoute().view === "findings"
     ? (findingsPage.value?.key(key) ?? false)
-    : issueShortcut(key) || questionsShortcut(key),
+    : issueShortcut(key) ||
+      questionsShortcut(key) ||
+      mergeQueueShortcut(key, paint, () => void reload()) ||
+      (runnerPage.value?.shortcut(key) ?? false),
 );
 const router = shell.router;
 
@@ -114,6 +124,10 @@ const needsInput = createNeedsInput((list) => {
   shell.setCounts({ questions: list?.count ?? 0 });
   if (currentRoute().view === "questions") paint();
 });
+const runnerPresence = createRunnerPresence((presence) => shell.setRunners(presence));
+livePoll(() => {
+  if (workspaceReady) void runnerPresence.refresh();
+}, RUNNER_PRESENCE_POLL_MS);
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
@@ -151,6 +165,8 @@ const selectedIssueIds = new Set<string>();
 let currentIssueId: string | undefined;
 let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
+/** The issue whose page shows its full transcript mode; leaving the issue ends it. */
+let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
@@ -187,16 +203,7 @@ document.addEventListener("input", (event) => {
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
-  if (steerShortcut(event)) return;
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""))
-    return;
-  if (document.querySelector('[role="dialog"]')) return;
-  const field = document.querySelector<HTMLInputElement>("input[data-merge-search]");
-  if (currentRoute().view !== "mergeQueue" || !field) return;
-  event.preventDefault();
-  field.focus();
+  steerShortcut(event);
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
 router.subscribe((state) => {
@@ -209,6 +216,7 @@ router.subscribe((state) => {
   selectedIssueIds.clear();
   currentIssueId = undefined;
   questionCursor = null;
+  fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -239,7 +247,7 @@ void boot();
 async function boot(): Promise<void> {
   const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
   workspaceReady = ready;
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
   if (!workspaceReady) return;
   try {
@@ -257,6 +265,7 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   paint();
+  void runnerPresence.refresh();
   await reload();
 }
 
@@ -333,7 +342,7 @@ function openIssue(route: Route): string | null {
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
   workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;
 }
@@ -345,13 +354,16 @@ function readerChanged(): void {
   closeout.logs = {};
   closeout.issueCheck = {};
   temporaryIssueView = null;
+  fullTranscriptIssue = null;
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
+  runnerPresence.reset();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
   paint();
+  void runnerPresence.refresh();
   void reload();
 }
 
@@ -416,9 +428,15 @@ function followIssueRedirect(): boolean {
   return true;
 }
 
+function fullTranscript(): boolean {
+  const id = openIssue(currentRoute());
+  return id !== null && fullTranscriptIssue === id;
+}
+
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (id !== null && parseCheckHash(location.hash)) return "detailed";
+  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
+    return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
     : readIssueViewMode();
@@ -573,9 +591,47 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
+/** Enter or leave the issue page's full transcript mode; leaving it shows Detailed, as entering did. */
+function setFullTranscript(issue: string, full: boolean): void {
+  fullTranscriptIssue = full ? issue : null;
+  temporaryIssueView = { issue, mode: "detailed" };
+  paint();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+/** j and k move between transcript entries, wrapping; Enter opens or closes the focused one. */
+function transcriptEntryKey(key: string): boolean {
+  if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
+  const entries = [
+    ...document.querySelectorAll<HTMLElement>(
+      ".issue-layout :is(.issue-transcript-entry, [data-transcript-entry])",
+    ),
+  ];
+  if (!entries.length) return false;
+  const index = entries.findIndex((entry) => entry === document.activeElement);
+  if (key === "Enter") {
+    if (index < 0) return false;
+    entries[index]!.querySelector<HTMLElement>(
+      ':is(summary, [data-action="section-toggle"], .section-toggle)',
+    )?.click();
+    return true;
+  }
+  const next =
+    entries[index < 0 ? 0 : (index + (key === "j" ? 1 : -1) + entries.length) % entries.length]!;
+  if (!next.hasAttribute("tabindex")) next.tabIndex = -1;
+  next.focus();
+  return true;
+}
+
 function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
+  const layout = document.querySelector(".issue-layout");
+  if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
+    setFullTranscript(route.id, !fullTranscript());
+    return true;
+  }
+  if (layout && (key === "j" || key === "k" || key === "Enter")) return transcriptEntryKey(key);
   if (key === "Escape") {
     void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
     return true;
@@ -689,7 +745,7 @@ function paint(): void {
       selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
         .overviewOpen,
     mergeQueue: page.mergeQueue,
-    mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
+    mergeLanes: { ...mergeSearch(), ...mergeRows, userId: signedInUserId() },
     questions: page.questions,
     needsInput: needsInput.current(),
     question: page.question,
@@ -702,6 +758,7 @@ function paint(): void {
     engineUrl: currentEngine(),
     closeout,
     issueViewMode: issueMode(),
+    issueFullTranscript: fullTranscript(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -746,7 +803,13 @@ function paint(): void {
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
       : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
-        ? { issueId: null, entityId: model.route.id }
+        ? {
+            issueId: null,
+            entityId: model.route.id,
+            ...(openDetail(model) && model.issueViewMode
+              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              : {}),
+          }
         : null,
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
@@ -1023,6 +1086,12 @@ function onClick(event: MouseEvent): void {
   if (!action) return;
   // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
   if (target.closest("summary[data-action]")) event.preventDefault();
+  if (action === "issue-full") {
+    const issue = openIssue(currentRoute());
+    if (issue)
+      setFullTranscript(issue, target.closest<HTMLElement>("[data-full]")?.dataset.full === "true");
+    return;
+  }
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
@@ -1078,8 +1147,8 @@ function onClick(event: MouseEvent): void {
       setIssueFilter({ state: filter });
   }
   if (action === "issue-owner") {
-    const owner = target.closest("[data-issue-owner]")?.getAttribute("data-issue-owner");
-    if (owner === "all" || owner === "mine") setIssueFilter({ owner });
+    const mine = target.closest("[data-issue-owner]")?.getAttribute("aria-pressed") === "true";
+    setIssueFilter({ owner: mine ? "all" : "mine" });
   }
   if (action === "issue-more") {
     showAllDone = !showAllDone;
@@ -1088,6 +1157,11 @@ function onClick(event: MouseEvent): void {
   if (action === "merge-lanes") {
     const filter = target.closest("[data-merge-lanes]")?.getAttribute("data-merge-lanes");
     if (filter === "all" || filter === "mine") setMergeSearch({ lanes: filter });
+  }
+  if (action === "merge-expand") {
+    toggleMergeRow(target.closest("[data-action]")!);
+    paint();
+    return;
   }
   if (action === "merge-search-clear") {
     setMergeSearch({ q: "" });
@@ -1365,9 +1439,20 @@ document.addEventListener("keydown", (event) => {
     event.altKey ||
     event.shiftKey ||
     typing(event.target) ||
-    document.querySelector('dialog[open], [role="dialog"], .issue-picker:popover-open')
+    document.querySelector(
+      'dialog[open], [role="dialog"], :is(.issue-picker, .work-panel):popover-open',
+    )
   )
     return;
+  if (event.key === "c") {
+    const open = document.querySelector<HTMLElement>(
+      `[data-panel-open="${NEW_WORK_PANEL}"]:not([hidden])`,
+    );
+    if (!open) return;
+    event.preventDefault();
+    open.click();
+    return;
+  }
   if (!["j", "k", "x"].includes(event.key)) return;
   const target = event.target instanceof Element ? event.target : null;
   const rows = [...document.querySelectorAll<HTMLElement>(".issue-row:not([hidden])")];
@@ -1448,8 +1533,11 @@ function applyIssueFilter(search = router.state.location.search): void {
   if (!root) return;
   const filter = issueFilterFromSearch(search, savedIssueOwner());
   const viewerId = signedInUserId();
-  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-owner]"))
-    button.setAttribute("aria-pressed", String(button.dataset.issueOwner === filter.owner));
+  const mine = root.querySelector<HTMLButtonElement>("[data-issue-owner]");
+  if (mine) {
+    mine.setAttribute("aria-pressed", String(filter.owner === "mine"));
+    mine.textContent = filter.owner === "mine" ? "Mine" : "+ Mine";
+  }
   for (const [kind, label] of [
     ["project", "Project"],
     ["agent", "Agent"],
@@ -1462,6 +1550,7 @@ function applyIssueFilter(search = router.state.location.search): void {
     if (chip) {
       chip.textContent = filter[kind] ? `${label}: ${match?.textContent}` : `+ ${label}`;
       chip.setAttribute("title", chip.textContent);
+      chip.toggleAttribute("data-active", filter[kind] !== "");
     }
   }
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
@@ -1515,6 +1604,8 @@ function applyIssueFilter(search = router.state.location.search): void {
     button.setAttribute("aria-pressed", String(state === filter.state));
     const count = button.querySelector(".ds-count");
     if (count) count.textContent = String(counts[state]);
+    if (state === "ci")
+      button.hidden = filter.state !== "ci" && !root.querySelector('[data-issue-group="ci"]');
   }
 }
 

@@ -55,11 +55,20 @@ describe("empty states", () => {
     expect(html).not.toContain("<form");
   });
 
-  test("a run without updates says no updates yet and keeps the full transcript link", () => {
+  test("a run without updates says no updates yet and keeps the Full transcript button", () => {
     const html = preview({ run: run([]) });
     expect(html).toContain("No agent updates yet.");
-    expect(html).toContain('href="/dashboard/runs/run-1/transcript"');
+    expect(html).toContain('data-action="issue-full" data-full="true"');
     expect(html).not.toContain('class="issue-feed"');
+  });
+
+  test("full transcript shows every update and links the run's transcript page", () => {
+    const activity = Array.from({ length: TIMELINE_LIMIT + 5 }, (_, index) => line(index));
+    const html = preview({ run: run(activity), full: true });
+    expect(html.match(/class="issue-feed-entry"/g)?.length).toBe(TIMELINE_LIMIT + 5);
+    expect(html).toContain("<span>Full agent transcript</span>");
+    expect(html).toContain('href="/dashboard/runs/run-1/transcript"');
+    expect(html).not.toContain('data-full="true"');
   });
 });
 

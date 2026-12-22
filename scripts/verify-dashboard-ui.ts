@@ -332,6 +332,8 @@ async function verifyAgentUpdates() {
     const codex = block.getByRole("switch", { name: "Codex" });
     const hour = block.getByLabel("Daily update hour");
     const save = block.getByRole("button", { name: "Save", exact: true });
+    const versions = admin.locator("[data-agents-open]");
+    await versions.click();
     await expect(daily).toBeChecked();
     await expect(newRunners).not.toBeChecked();
     await expect(codex).not.toBeChecked();
@@ -365,6 +367,7 @@ async function verifyAgentUpdates() {
       agents: { claude: true, codex: true, grok: true, opencode: true },
     });
     await admin.reload();
+    await versions.click();
     await expect(hour).toHaveValue("17");
     await expect(daily).not.toBeChecked();
     await expect(codex).toBeChecked();
@@ -467,14 +470,15 @@ async function verifyRunnerPackages() {
     ).toBeVisible();
     const rows = block.getByRole("listitem");
     await expect(rows).toHaveCount(3);
-    for (const [name, statusAndRepositories] of [
-      ["git", "Installed 2.43 · acme/app"],
-      ["libpq-dev", "Failed: Package source unavailable · acme/tools"],
-      ["jq", "Waiting · acme/app, acme/tools"],
+    for (const [name, status, repositories] of [
+      ["git", "Installed 2.43", "acme/app"],
+      ["libpq-dev", "Failed: Package source unavailable", "acme/tools"],
+      ["jq", "Waiting", "acme/app, acme/tools"],
     ]) {
       const row = rows.filter({ has: page.getByText(name, { exact: true }) });
       await expect(row.getByText(name, { exact: true })).toBeVisible();
-      await expect(row.getByText(statusAndRepositories, { exact: true })).toBeVisible();
+      await expect(row.getByText(status, { exact: true })).toBeVisible();
+      await expect(row.getByText(repositories, { exact: true })).toBeVisible();
     }
     await expect(block.getByText("acme/worker · Repository config unavailable")).toBeVisible();
     await expect(block.locator("form, input")).toHaveCount(0);
@@ -613,10 +617,10 @@ async function verifyMergeCi() {
     await page.route(/\/api\/issues$/, (route) => route.fulfill({ json: issueList(full) }));
     await page.route(/\/api\/merge-queue$/, (route) => route.fulfill({ json: mergeQueueOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard/merge-queue"));
-    await expect(page.locator("[data-merge-counts]")).toHaveText(
-      "2 waiting for CI · 1 ready · 1 merging",
-    );
-    await expect(page.locator(".merge-ci-progress")).toHaveText(["4 of 7", "1 of 7"]);
+    await expect(page.locator(".mq-text").filter({ hasText: "Waiting on CI" })).toHaveText([
+      "Waiting on CI · 4 of 7 checks",
+      "Waiting on CI · 1 of 7 checks",
+    ]);
     await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
@@ -628,9 +632,7 @@ async function verifyMergeCi() {
     await expect(page.locator(".issue-row:visible")).toHaveCount(2);
     await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard"));
-    await expect(page.locator(".overview-tally")).toContainText(
-      "2 waiting for CI · 2 waiting to merge",
-    );
+    await expect(page.locator(".overview-tally")).toContainText("4 waiting to merge");
     await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
     await page.context().close();
   }
@@ -1231,7 +1233,12 @@ async function verifyIssuesList() {
       "Queued3",
       "Done6",
     ]);
-    await expect(tabs).toHaveText(["All19", "Active5", "Waiting for CI0", "Needs you5", "Done6"]);
+    await expect(tabs.filter({ visible: true })).toHaveText([
+      "All19",
+      "Active5",
+      "Needs you5",
+      "Done6",
+    ]);
     await expect(rows).toHaveCount(17);
     await expect(rows.first()).toHaveCSS("height", "32px");
     await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
@@ -1301,27 +1308,28 @@ async function verifyIssuesList() {
     await expect(page).toHaveURL(/\/merge-queue$/);
 
     await page.goto(f.origin + f.fill("/dashboard/issues"));
-    const everyone = page.getByRole("button", { name: "Everyone", exact: true });
     const mine = page.getByRole("button", { name: "Mine", exact: true });
-    await expect(everyone).toHaveAttribute("aria-pressed", "true");
-    await expect(mine).toHaveCSS("height", "28px");
+    await expect(mine).toHaveAttribute("aria-pressed", "false");
+    await expect(mine).toHaveCSS("height", "24px");
     await mine.click();
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(/\/issues\?owner=mine$/);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
     await expect(groups.first()).toHaveText("Needs you1");
-    await expect(tabs.nth(3)).toHaveText("Needs you1");
+    await expect(tabs.filter({ hasText: "Needs you" })).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
-    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveAttribute("aria-pressed", "false");
     await expect(rows).toHaveCount(17);
     await field.fill("retention");
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
     await field.fill("");
-    await everyone.click();
+    await mine.click();
+    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await mine.click();
     await expect(page).toHaveURL(/\/issues$/);
 
     const member = await open(width);

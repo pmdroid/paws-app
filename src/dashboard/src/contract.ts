@@ -1014,6 +1014,8 @@ export type StatusIssueVmAttempt = {
   state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
   runner: string | null;
   host: string | null;
+  /** The VM's name at its provider once it exists; absent or null on a VM host. */
+  name?: string | null;
   requestedAt: string;
   createdAt: string | null;
   packagesAt: string | null;
@@ -1032,6 +1034,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
     runner: nullableText(body, "runner", path),
     host: nullableText(body, "host", path),
+    ...(body.name === undefined ? {} : { name: nullableText(body, "name", path) }),
     requestedAt: dateString(body, "requestedAt", path),
     createdAt: nullableDate(body, "createdAt", path),
     packagesAt: nullableDate(body, "packagesAt", path),
@@ -1083,6 +1086,8 @@ export interface IssueDetailResponse {
   session?: StatusSessionTimeline;
   /** The latest split Paws stored for this item, read from its split decision. */
   split?: StatusSplit;
+  /** Set when a split filed this item's issue as a sub-issue. */
+  splitParent?: StatusSplitParent;
 }
 
 const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
@@ -1151,6 +1156,8 @@ export interface StatusSplitChild {
   identifier: string;
   url: string | null;
   merged: boolean;
+  /** When the split recorded the merge; absent until it does. */
+  mergedAt?: string;
   /** Present when the viewer can open the child's own item. */
   path?: string;
   state?: ItemState;
@@ -1159,6 +1166,17 @@ export interface StatusSplitChild {
    * `path`; answers go through the question answer route like any other question.
    */
   questions?: StatusQuestion[];
+}
+
+/**
+ * The parent issue of a sub-issue filed by a split. `path` and `split` are present only when the
+ * viewer can open the parent; `position` is this sub-issue's draft in `split.drafts`.
+ */
+export interface StatusSplitParent {
+  identifier: string;
+  path?: string;
+  position: number;
+  split?: StatusSplit;
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1386,6 +1404,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
           : { session: readSessionTimeline(body.session, `${path}.session`) }),
         ...timeCostOf(body.timeCost),
         ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
+        ...(body.splitParent === undefined
+          ? {}
+          : { splitParent: readSplitParent(body.splitParent, `${path}.splitParent`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -1426,6 +1447,8 @@ export interface SetupResponse {
   role: "admin" | "member";
   /** The workspace is connected to a Linear organization. */
   linear: boolean;
+  /** The workspace's name. */
+  workspace?: string;
   github: boolean;
   issueVms: boolean;
   ownRunner: boolean;
@@ -1441,6 +1464,7 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
+        ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),
@@ -2049,6 +2073,8 @@ export interface StatusEvidence {
   headCommit: string;
   publishedAt: string;
   publisher: string;
+  /** Closeout's latest decision on `headCommit`. Absent when it has none, and on issue pages. */
+  verdict?: VerdictDecision;
 }
 
 export class DashboardContractError extends Error {
@@ -2338,6 +2364,7 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
     identifier: text(body, "identifier", path),
     url: body.url === null ? null : text(body, "url", path),
     merged: boolean(body, "merged", path),
+    ...(body.mergedAt === undefined ? {} : { mergedAt: dateString(body, "mergedAt", path) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.state === undefined
       ? {}
@@ -2349,6 +2376,16 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
             readQuestion(entry, index),
           ),
         }),
+  };
+}
+
+function readSplitParent(input: unknown, path: string): StatusSplitParent {
+  const body = object(input, path);
+  return {
+    identifier: text(body, "identifier", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    position: count(body, "position", path),
+    ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
   };
 }
 
@@ -2461,6 +2498,9 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
     headCommit: text(body, "headCommit", path),
     publishedAt: dateString(body, "publishedAt", path),
     publisher: text(body, "publisher", path),
+    ...(body.verdict === undefined
+      ? {}
+      : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
   };
 }
 

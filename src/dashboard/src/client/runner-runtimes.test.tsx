@@ -29,7 +29,7 @@ describe("runner card runtimes", () => {
     const html = runnerRuntimesMarkup(runtimes);
     expect(html).toContain('aria-label="Installed runtimes"');
     expect(html).toContain(
-      '<li class="runner-skill" data-runtime-status="installed"><span class="runner-skill-name"><b>node</b><span class="mono">22</span></span><span class="tag ok">Installed</span></li>',
+      '<li class="runner-skill" data-runtime-status="installed"><span class="runner-skill-name"><b>node</b><span class="mono">22</span></span><span class="runner-state ok">Installed</span></li>',
     );
     expect(html).toContain("<b>aqua:cli/cli</b>");
   });
@@ -37,7 +37,7 @@ describe("runner card runtimes", () => {
   test("a failed install shows its error", () => {
     const html = runnerRuntimesMarkup(runtimes);
     expect(html).toContain(
-      `<b>python</b><span class="mono">3.99</span></span><span class="tag bad">Install failed</span><p class="runner-skill-error" role="note">${failure}</p>`,
+      `<b>python</b><span class="mono">3.99</span></span><span class="runner-state bad">Install failed</span><p class="runner-skill-error" role="note">${failure}</p>`,
     );
     expect(runnerRuntimesMarkup([{ ...runtimes[2]!, error: null }])).toContain(
       "The runner did not report why.",

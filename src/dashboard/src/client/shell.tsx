@@ -11,15 +11,15 @@ import {
 } from "react-router";
 import {
   LayoutDashboard,
-  ListTodo,
+  CircleCheck,
   CircleHelp,
   Server,
   Menu,
-  GitPullRequestArrow,
-  Bug,
+  GitMerge,
+  TriangleAlert,
   Settings,
   Building2,
-  BookOpen,
+  Book,
   ChartColumn,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
@@ -31,6 +31,7 @@ import {
   shownSettingsPage,
   workspacePages,
 } from "./settings-pages";
+import type { RunnerPresence } from "./runner-presence";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
 import {
@@ -42,6 +43,7 @@ import {
   typing,
 } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
+import type { IssueViewToggle } from "./issue-layout";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
 import {
@@ -57,12 +59,12 @@ import { SettingsSubmenu } from "./settings-search";
 
 const ICONS = {
   overview: LayoutDashboard,
-  issues: ListTodo,
-  mergeQueue: GitPullRequestArrow,
-  findings: Bug,
+  issues: CircleCheck,
+  mergeQueue: GitMerge,
+  findings: TriangleAlert,
   questions: CircleHelp,
   runners: Server,
-  notebooks: BookOpen,
+  notebooks: Book,
   costs: ChartColumn,
 };
 const ControllerRegions = memo(function ControllerRegions() {
@@ -140,6 +142,32 @@ function ShortcutsHelp({
         </dl>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** The workspace this dashboard belongs to, beside the Paws mark. */
+export function SidebarBrand({ workspace }: { workspace: string | null }) {
+  return (
+    <Link to="/" className="flex min-w-0 items-center gap-2">
+      <span aria-hidden="true" className="ds-brand">
+        P
+      </span>
+      <span className="truncate font-semibold">{workspace ? `Paws · ${workspace}` : "Paws"}</span>
+    </Link>
+  );
+}
+
+/** How many runners are online, at the foot of the sidebar; nothing while that isn't known. */
+export function SidebarRunners({ runners }: { runners: RunnerPresence | null }) {
+  if (runners === null) return null;
+  const { online } = runners;
+  return (
+    <p className="ds-sidebar-foot">
+      <span aria-hidden="true" className="ds-dot" data-online={online > 0 || undefined} />
+      {online === 0
+        ? "No runners online"
+        : `${online} ${online === 1 ? "runner" : "runners"} online`}
+    </p>
   );
 }
 
@@ -240,6 +268,32 @@ export function Navigation({
   );
 }
 
+/** The detail a page names in the top bar; an issue page also gives its one view button. */
+interface PageDetail {
+  issueId: string | null;
+  entityId: string;
+  view?: IssueViewToggle;
+}
+
+/** The issue page's Simple view, Detailed view or Back to issue button; main.ts handles the press. */
+function IssueViewButton({ view }: { view: IssueViewToggle }) {
+  return (
+    <Button
+      type="button"
+      variant="neutral"
+      size="compact"
+      className="shrink-0 px-2.5"
+      id="issue-view-toggle"
+      data-action={view.action}
+      {...(view.action === "issue-mode"
+        ? { "data-mode": view.value }
+        : { "data-full": view.value })}
+    >
+      {view.label}
+    </Button>
+  );
+}
+
 export function Breadcrumb({
   authenticated,
   route,
@@ -247,7 +301,7 @@ export function Breadcrumb({
 }: {
   authenticated: boolean;
   route: Route;
-  detail: { issueId: string | null; entityId: string } | null;
+  detail: PageDetail | null;
 }) {
   const settingsPage = shownSettingsPage(route);
   const detail = settingsPage
@@ -261,6 +315,27 @@ export function Breadcrumb({
     </span>
   );
   const title = PAGES[route.view].title;
+  if (authenticated && detail !== null && route.view === "issues")
+    return (
+      <nav
+        aria-label="Breadcrumb"
+        className="flex min-w-0 items-center gap-x-2 whitespace-nowrap ds-crumbs ds-issue-crumbs"
+      >
+        <b className="font-semibold text-foreground">Paws</b>
+        <span aria-hidden="true" className="ds-crumb-sep">
+          /
+        </span>
+        <Link to={routePath({ view: route.view, id: null })} className="ds-crumb shrink-0">
+          {title}
+        </Link>
+        <span aria-hidden="true" className="ds-crumb-sep">
+          /
+        </span>
+        <code className="truncate" aria-current="page">
+          {detail.entityId}
+        </code>
+      </nav>
+    );
   return (
     <nav
       aria-label="Breadcrumb"
@@ -308,15 +383,17 @@ export function Breadcrumb({
 
 export function mountShell(onPageKey?: (key: string) => boolean): {
   router: DataRouter;
-  setAuthenticated(value: boolean): void;
-  setBreadcrumb(value: { issueId: string | null; entityId: string } | null): void;
+  setAuthenticated(value: boolean, workspace: string | null): void;
+  setRunners(value: RunnerPresence | null): void;
+  setBreadcrumb(value: PageDetail | null): void;
   setCounts(value: NavigationCounts): void;
 } {
   initializeAppearance();
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Dashboard root is missing");
-  let authenticate = (_value: boolean) => {};
-  let breadcrumb = (_value: { issueId: string | null; entityId: string } | null) => {};
+  let authenticate = (_value: boolean, _workspace: string | null) => {};
+  let runnersSeen = (_value: RunnerPresence | null) => {};
+  let breadcrumb = (_value: PageDetail | null) => {};
   let counted = (_value: NavigationCounts) => {};
   function Shell() {
     const { pathname } = useLocation();
@@ -327,8 +404,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
+    const [workspace, setWorkspace] = useState<string | null>(null);
+    const [runners, setRunners] = useState<RunnerPresence | null>(null);
+    runnersSeen = (value) => setRunners(value);
     const overview = authenticated && route.view === "overview";
-    const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
+    const [detail, setDetail] = useState<PageDetail | null>(null);
     breadcrumb = (value) => setDetail(value);
     const [counts, setCounts] = useState<NavigationCounts>({});
     counted = (value) =>
@@ -343,8 +423,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const [help, setHelp] = useState(false);
     const menu = useRef<HTMLButtonElement>(null);
     const navigating = useRef(false);
-    authenticate = (value) => {
+    authenticate = (value, name) => {
       setAuthenticated(value);
+      setWorkspace(name);
       if (!value) {
         setOpen(false);
         setHelp(false);
@@ -416,16 +497,12 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           <Sidebar className="ds-sidebar hidden shrink-0 md:block">
             <div className="sticky top-0 flex h-dvh min-h-0 flex-col">
               <SidebarHeader>
-                <Link to="/" className="flex items-center gap-2">
-                  <span aria-hidden="true" className="ds-brand">
-                    P
-                  </span>
-                  <span className="font-semibold">Paws</span>
-                </Link>
+                <SidebarBrand workspace={workspace} />
               </SidebarHeader>
               <SidebarContent>
                 <Navigation route={route} counts={counts} flyout />
               </SidebarContent>
+              <SidebarRunners runners={runners} />
             </div>
           </Sidebar>
         )}
@@ -492,6 +569,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {authenticated && issueDetail && detail?.view && (
+                <IssueViewButton view={detail.view} />
+              )}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
@@ -511,16 +591,23 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                         ? agentAccounts
                           ? "settings-scroll"
                           : "settings-scroll settings-page"
-                        : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                        : "ds-page"
                     : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
           </div>
           {authenticated && (
-            <div className={issueDetail ? "issue-page-footer sticky bottom-0 mt-auto" : "mt-auto"}>
+            <div
+              className={
+                issueDetail
+                  ? "issue-page-footer sticky bottom-0 mt-auto"
+                  : "bottom-0 z-10 mt-auto md:sticky"
+              }
+            >
               <div id="page-chrome" />
               <KeyboardFooter
+                {...(issueDetail ? { note: "All times UTC" } : {})}
                 shortcuts={
                   issueList
                     ? ISSUE_LIST_SHORTCUTS
@@ -534,10 +621,10 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                             ? [...SETTINGS_SHORTCUTS, ["?", "all shortcuts"]]
                             : [
                                 ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
-                                ["g i", "Issues"],
-                                ["g q", "Questions"],
-                                ["g m", "Merge queue"],
-                                ["?", "Shortcuts"],
+                                ["g i", "issues"],
+                                ...(overview ? [] : ([["g q", "questions"]] as const)),
+                                ["g m", "merge queue"],
+                                ["?", "all shortcuts"],
                               ]
                 }
               />
@@ -570,8 +657,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     setCounts(value) {
       flushSync(() => counted(value));
     },
-    setAuthenticated(value) {
-      flushSync(() => authenticate(value));
+    setRunners(value) {
+      flushSync(() => runnersSeen(value));
+    },
+    setAuthenticated(value, workspace) {
+      flushSync(() => authenticate(value, workspace));
     },
   };
 }
