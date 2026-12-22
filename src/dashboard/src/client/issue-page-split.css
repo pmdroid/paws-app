@@ -115,8 +115,12 @@
 }
 
 /* Approve split, Keep as one issue, Suggest edits; the feedback panel replaces them. */
+.issue-split-decision {
+  gap: 0;
+}
 .issue-split-decision .issue-split-choices,
 .issue-split-feedback .row {
+  gap: var(--s-2);
   margin-top: var(--s-3);
 }
 .issue-split-decision [hidden] {
