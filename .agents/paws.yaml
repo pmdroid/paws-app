@@ -1,7 +1,7 @@
 version: 1
 closeout: { test: runner, check_results: notify }
 agents:
-  implementer: { agent: claude, model: claude-opus-5-5, effort: medium }
+  implementer: { agent: opencode, model: opencode-go/deepseek-v4.1-flash }
   reviewer: { agent: codex, model: gpt-6.2-sol, effort: medium }
 merge:
   parallel_files:
