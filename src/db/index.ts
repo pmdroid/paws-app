@@ -51,7 +51,7 @@ export {
   type PgliteDb,
   type PostgresDb,
 } from "./postgres";
-export { refuseOlderDatabase, UnknownDatabaseError } from "./db-check";
+export { UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
 export {
   afterCommit,
