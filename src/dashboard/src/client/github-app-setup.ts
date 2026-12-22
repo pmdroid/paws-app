@@ -69,7 +69,7 @@ export async function initializeGitHubAppSetup(
           rows: permissions.map(([name, access]) => ({ cells: [esc(name), esc(access)] })),
           empty: "No permissions are required.",
         }),
-      ) + settingsRow({ label: "Events" }, `<p>${data.events.map(esc).join(", ")}</p>`),
+      ) + settingsRow({ label: "Events" }, `<span>${data.events.map(esc).join(", ")}</span>`),
     );
     const fields =
       input("appId", "App ID", "text", ' inputmode="numeric"') +

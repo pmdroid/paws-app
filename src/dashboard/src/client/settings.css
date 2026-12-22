@@ -249,4 +249,8 @@ form.settings-stack {
   .settings-head {
     flex-wrap: wrap;
   }
+  /* A wide table scrolls inside its row instead of widening it. */
+  :is(.settings-page, [data-setup-github]) .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

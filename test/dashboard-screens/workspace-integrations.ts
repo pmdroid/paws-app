@@ -166,6 +166,9 @@ export default [
     path: "/workspace/integrations",
     api: connected,
     widths: [390],
+    async act(page) {
+      await page.locator("[data-selection]").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "setup-github",

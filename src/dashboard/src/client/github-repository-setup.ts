@@ -189,7 +189,7 @@ export function initializeGitHubRepositorySetup(
     fill(
       editor.querySelector<HTMLElement>("[data-unavailable]")!,
       unavailable.length
-        ? `<div class="settings-stack">${settingsStatus("bad", "Some saved access is unavailable to this GitHub account")}<p class="ds-hint">Switch accounts or remove these entries before saving.</p>${unavailable.map((entry) => `<p>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</p>`).join("")}<div class="settings-buttons"><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button></div></div>`
+        ? `<div class="settings-stack">${settingsStatus("bad", "Some saved access is unavailable to this GitHub account")}<p class="ds-hint">Switch accounts or remove these entries before saving.</p>${unavailable.map((entry) => `<span>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</span>`).join("")}<div class="settings-buttons"><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button></div></div>`
         : "",
     );
     const count = new Set(selection.map((entry) => entry.repository)).size;
@@ -287,7 +287,7 @@ export function initializeGitHubRepositorySetup(
     const choices =
       repositories.length && teams.length
         ? `<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories"><div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
-        : `<p>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</p>`;
+        : `<span>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</span>`;
     renderMarkup(
       editor,
       plainMarkup(
