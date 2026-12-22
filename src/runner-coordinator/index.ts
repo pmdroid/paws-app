@@ -23,12 +23,7 @@ import {
 } from "../runner-identity";
 import { createRunnerResults } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
-import {
-  signRunnerRetroCommand,
-  takeRejectedFields,
-  type RunnerRetroCommand,
-  type SignedRunnerCommand,
-} from "../runner-protocol";
+import { takeRejectedFields, type SignedRunnerCommand } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
@@ -290,12 +285,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     runBundles,
     attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
       work.attachCredentials(runnerId, envelopes),
-    signRetroCommand: (command: RunnerRetroCommand) =>
-      signRunnerRetroCommand({
-        keyId: signing.signingKeys[0].keyId,
-        privateKey: signing.privateKey,
-        command,
-      }),
     async stop() {
       clearInterval(modelTimer);
       clearInterval(signInTimer);
@@ -495,8 +484,6 @@ async function withSigningKeys(
     headers: response.headers,
   });
 }
-
-export type RunnerCoordinator = Awaited<ReturnType<typeof openRunnerCoordinator>>;
 
 /**
  * Retros are gone from Paws, but runners released before that still poll for retro commands.

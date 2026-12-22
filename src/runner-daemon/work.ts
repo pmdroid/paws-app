@@ -86,10 +86,6 @@ export const RunnerRepositoryCommandCredentialSchema = RunnerRepositoryCredentia
   branch: RunnerRepositoryBranchSchema,
 });
 
-export type RunnerHeartbeat = z.infer<typeof RunnerHeartbeatSchema>;
 export type RunnerGrantRequest = z.infer<typeof RunnerGrantRequestSchema>;
 export type RunnerGrant = z.infer<typeof RunnerGrantSchema>;
 export type RunnerEventDelivery = z.infer<typeof RunnerEventDeliverySchema>;
-export type RunnerEventReceipt = z.infer<typeof RunnerEventReceiptSchema>;
-export type RunnerRepositoryCredential = z.infer<typeof RunnerRepositoryCredentialSchema>;
-export type RunnerAnswers = z.infer<typeof RunnerAnswersSchema>;

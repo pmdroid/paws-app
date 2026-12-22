@@ -71,7 +71,7 @@ What you observed: times in UTC, item and run IDs, log lines, PR numbers, commit
 Answer every case that applies, for anything touching runners, credentials, accounts, the outbox, Closeout, placement, settings or stored state. Each one cost real throughput in November 2026.
 
 - **Runner and Paws versions.** Is it safe when the runner is newer than the deployed Paws, and when Paws is newer than the oldest admitted runner? A new protocol field must be accepted by the deployed Paws before any runner sends it. Strict schemas reject unknown fields with 403.
-- **Every delivery path.** Agent turns, helpers, retros, probes and login checks are separate command kinds and some have separate routes. Name which ones the change must reach, and test each.
+- **Every delivery path.** Agent turns, helpers, probes and login checks are separate command kinds and some have separate routes. Name which ones the change must reach, and test each.
 - **Every agent and sign-in mode.** Claude, Codex, Grok and OpenCode, each with a stored file, a central refreshable sign-in, an API key or an OAuth token. Per-agent tables must cover all of them; say what happens for an unsupported combination.
 - **Blast radius.** When one element of a batch fails (one command in a poll, one row in a sweep), only that element fails.
 - **Settings against the fleet.** Does a default only some runners can serve (a model, an agent) break work? Does a change strand items that are already waiting?

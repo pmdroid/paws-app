@@ -20,7 +20,7 @@ import {
   runnerSignInsLeft,
 } from "../src/runner-execution";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { RETRO_ACCOUNT_CHECKS, resolveRunnerAccountSteps } from "../src/runner-placement";
+import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
   agentCredentialContext,
   openForRunner,
@@ -28,21 +28,16 @@ import {
   RUNNER_AGENT_SIGN_INS,
   RUNNER_CODING_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
-  RUNNER_RETRO_CAPABILITY,
   RunnerAgentCredentialFilesSchema,
   RunnerCommandSchema,
-  RunnerRetroCommandSchema,
   runnerAccountAgentUnsupported,
   runnerAgentSignInRefusal,
   runnerCommandAccount,
   signRunnerCommand,
-  signRunnerRetroCommand,
   verifyRunnerCommand,
-  verifyRunnerRetroCommand,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
   type RunnerCommand,
-  type RunnerRetroCommand,
   type SignedRunnerCommand,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
@@ -152,31 +147,13 @@ const LAUNCH_PATHS: Record<
   }),
   probe: (agent) => ({ type: "probe", profile: { agent, model: null } }),
   login_check: (agent) => ({ type: "login_check", agent }),
-  retro: (agent) => ({
-    type: "retro",
-    capability: RUNNER_RETRO_CAPABILITY,
-    retroId: "retro",
-    attempt: 1,
-    settingsRevision: 1,
-    profile: { agent, model: null },
-    executionLimit: { activeMinutes: 10 },
-    output: { maxItems: 3, workedWell: 1, maxChars: 4000 },
-    digest: input("digest"),
-    prompt: input("prompt"),
-  }),
 };
-function input(kind: "digest" | "prompt") {
-  return { kind, workspaceId: "acme", retroId: "retro", sha256: "b".repeat(64), sizeBytes: 10 };
-}
-
 const ACCOUNT_CHECKS = (path: string) =>
-  path === "retro"
-    ? RETRO_ACCOUNT_CHECKS
-    : path === "review"
-      ? ({ purpose: "work", role: "reviewer" } as const)
-      : path === "run" || path === "task"
-        ? ({ purpose: "work" } as const)
-        : ({ purpose: "helper" } as const);
+  path === "review"
+    ? ({ purpose: "work", role: "reviewer" } as const)
+    : path === "run" || path === "task"
+      ? ({ purpose: "work" } as const)
+      : ({ purpose: "helper" } as const);
 
 const launchPaths = [
   ...RunnerCommandSchema.options
@@ -188,7 +165,6 @@ const launchPaths = [
           )
         : [option.shape.type.value],
     ),
-  RunnerRetroCommandSchema.shape.type.value,
 ];
 
 test("the matrix names every agent, sign-in and command type that carries an account", () => {
@@ -315,16 +291,10 @@ describePglite((connect) => {
     for (const path of launchPaths)
       for (const { agent, mode, accountId, bindingId } of cells) {
         const fit = await resolve(path, agent, bindingId);
-        if (path === "retro")
-          expect(fit, `${path} ${agent} ${mode}`).toMatchObject({
-            code: "account-home",
-            reason: "The runner has not reported this account binding",
-          });
-        else
-          expect(fit, `${path} ${agent} ${mode}`).toEqual({
-            account: { accountId, bindingId, named: true },
-            low: false,
-          });
+        expect(fit, `${path} ${agent} ${mode}`).toEqual({
+          account: { accountId, bindingId, named: true },
+          low: false,
+        });
       }
     await report(cells.map(({ bindingId, agent }) => ({ bindingId, agent })));
 
@@ -338,31 +308,21 @@ describePglite((connect) => {
     }
 
     const trustedKeys = new Map([["coordinator", signing.publicKey]]);
-    const verify = (path: string, envelope: SignedRunnerCommand) => {
-      const context = {
+    const verify = (envelope: SignedRunnerCommand) =>
+      verifyRunnerCommand(envelope, {
         trustedKeys,
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,
         accountBindings: new Set<string>(),
         claimCommand: () => true,
-      };
-      return path === "retro"
-        ? verifyRunnerRetroCommand(envelope, { ...context, latestAttempt: () => undefined })
-        : verifyRunnerCommand(envelope, context);
-    };
-    const sign = (path: string, command: Record<string, unknown>): SignedRunnerCommand =>
-      path === "retro"
-        ? signRunnerRetroCommand({
-            keyId: "coordinator",
-            privateKey: signing.privateKey,
-            command: command as unknown as RunnerRetroCommand,
-          })
-        : signRunnerCommand({
-            keyId: "coordinator",
-            privateKey: signing.privateKey,
-            command: command as unknown as RunnerCommand,
-          });
+      });
+    const sign = (command: Record<string, unknown>): SignedRunnerCommand =>
+      signRunnerCommand({
+        keyId: "coordinator",
+        privateKey: signing.privateKey,
+        command: command as unknown as RunnerCommand,
+      });
 
     for (const [row, path] of launchPaths.entries())
       for (const { agent, mode, accountId, bindingId } of cells) {
@@ -385,12 +345,12 @@ describePglite((connect) => {
           ...LAUNCH_PATHS[path]!(agent),
         };
         const command = { ...unsigned, account };
-        const envelope = sign(path, command);
+        const envelope = sign(command);
         const named = runnerCommandAccount(command as unknown as RunnerCommand);
         expect(named, cell).toEqual({ account, agent });
-        expect(verify(path, envelope), cell).toEqual({ ok: false, reason: "account_unavailable" });
+        expect(verify(envelope), cell).toEqual({ ok: false, reason: "account_unavailable" });
         if (!path.startsWith("probe collection")) {
-          const [bare] = await host.attachCredentials("runner", [sign(path, unsigned)]);
+          const [bare] = await host.attachCredentials("runner", [sign(unsigned)]);
           expect(bare?.credential, cell).toBeUndefined();
         }
 

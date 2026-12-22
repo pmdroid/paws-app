@@ -85,8 +85,6 @@ export function openRunnerRuntimeInventory(options: {
   };
 }
 
-export type RunnerRuntimeInventory = ReturnType<typeof openRunnerRuntimeInventory>;
-
 function key(runtime: { tool: string; version: string }): string {
   return `${runtime.tool}@${runtime.version}`;
 }

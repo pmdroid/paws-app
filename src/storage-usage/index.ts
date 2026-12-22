@@ -18,4 +18,4 @@ export type {
   StorageUsageView,
 } from "./service";
 export { createRunnerStorageReporter } from "./runner";
-export type { RunnerStorageDaemon, RunnerStorageReporter } from "./runner";
+export type { RunnerStorageDaemon } from "./runner";

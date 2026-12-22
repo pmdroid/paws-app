@@ -171,5 +171,3 @@ export function createRunnerStorageCleaner(options: {
     },
   };
 }
-
-export type RunnerStorageCleaner = ReturnType<typeof createRunnerStorageCleaner>;
