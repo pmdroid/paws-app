@@ -8,6 +8,8 @@ import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
+import { createAuditSettings } from "./workspace-audit";
+import { createMembersSettings } from "./workspace-members";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
@@ -48,6 +50,8 @@ export function createSettingsMounts(paint: () => void) {
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
+  const membersSettings = createMembersSettings();
+  const auditSettings = createAuditSettings();
 
   return {
     mount(engine: string) {
@@ -93,6 +97,10 @@ export function createSettingsMounts(paint: () => void) {
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);
+      const membersRoot = document.querySelector<HTMLElement>("#members-settings");
+      if (membersRoot) membersSettings.mount(membersRoot);
+      const auditRoot = document.querySelector<HTMLElement>("#audit-settings");
+      if (auditRoot) auditSettings.mount(auditRoot);
       const briefSettingsRoot = document.querySelector<HTMLElement>("#brief-settings");
       if (briefSettingsRoot) briefSettings.mount(briefSettingsRoot, engine);
     },

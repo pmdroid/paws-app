@@ -1447,72 +1447,13 @@ a.visual-review-frame:focus-visible {
 .risk-paths > li {
   padding-block: 0;
 }
-
 @media (max-width: 639px) {
-  .member-records table,
-  .member-records tbody {
-    display: block;
-    border: 0;
-  }
-  .member-records thead {
-    display: none;
-  }
-  .member-records tbody > tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 0.5rem 0.75rem;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-base);
-  }
-  .member-records tbody > tr + tr {
-    margin-top: 0.75rem;
-  }
-  .member-records td {
-    padding: 0;
-  }
-  .member-records td:first-child,
-  .member-records td:first-child > div {
-    display: contents;
-  }
-  .member-records td:first-child strong {
-    grid-area: 1 / 1;
-  }
-  .member-records td:nth-child(3) {
-    grid-area: 1 / 2;
-    justify-self: end;
-    max-width: 11rem;
-  }
-  .member-records td:nth-child(3) > div {
-    align-items: flex-end;
-    text-align: right;
-  }
-  .member-records td:nth-child(2) {
-    grid-area: 2 / 1;
-  }
-  .member-records td:last-child {
-    grid-area: 2 / 2;
-    justify-self: end;
-  }
-  .member-records td:first-child > div > span,
-  .member-records td[data-label] {
-    grid-column: 1 / -1;
-    font-size: 0.875rem;
-  }
-  .member-records td:first-child > div > span {
-    grid-row: 3;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border);
-  }
-  .member-records td[data-label] {
-    display: flex;
-    gap: 0.75rem;
-  }
-  .member-records td[data-label]::before {
-    content: attr(data-label);
-    min-width: 6rem;
-    color: var(--muted-foreground);
+  .ds-keyboard-footer {
+    min-height: var(--row);
+    height: auto;
+    flex-wrap: wrap;
+    gap: var(--s-1) var(--s-3);
+    padding: var(--s-1) var(--s-4);
   }
 }
 
@@ -1880,15 +1821,6 @@ a.visual-review-frame:focus-visible {
   flex: none;
   align-items: center;
   gap: var(--s-2);
-}
-@media (max-width: 639px) {
-  .ds-keyboard-footer {
-    min-height: var(--row);
-    height: auto;
-    flex-wrap: wrap;
-    gap: var(--s-1) var(--s-3);
-    padding: var(--s-1) var(--s-4);
-  }
 }
 .ds-key {
   padding-inline: 5px;
@@ -2305,7 +2237,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
       ) 48px;
   }
 }
-
 @media (max-width: 767px) {
   .ds-save-bar {
     padding-inline: var(--s-4);

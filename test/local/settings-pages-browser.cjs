@@ -311,19 +311,19 @@ const errors = [];
     await settings(page, "Audit history");
     await page.getByRole("button", { name: "Refresh history" }).click();
     await page
-      .getByRole("table", { name: "Workspace audit changes" })
+      .getByRole("region", { name: "Workspace audit changes" })
       .getByText("github attribution consented", { exact: true })
       .waitFor();
     assert.deepEqual(
       await page
-        .getByRole("table", { name: "Workspace audit changes" })
+        .getByRole("region", { name: "Workspace audit changes" })
         .getByRole("columnheader")
         .allTextContents(),
-      ["Time", "Change", "Person", "Details"],
+      ["Change", "Person", "Time", "Details"],
     );
     assert.equal(
       (await page
-        .getByRole("table", { name: "Workspace audit changes" })
+        .getByRole("region", { name: "Workspace audit changes" })
         .locator("tbody tr")
         .count()) > 0,
       true,
@@ -358,16 +358,14 @@ const errors = [];
           assert.equal(await page.evaluate(() => location.hash), hash);
           assert.equal(await page.title(), `Paws status · ${name}`);
           if (name === "Audit history" && width === 390) {
-            const audit = page.getByRole("table", { name: "Workspace audit changes" });
+            const audit = page.getByRole("region", { name: "Workspace audit changes" });
             await audit.focus();
             await page.keyboard.press("ArrowRight");
             await page.waitForFunction(
-              () =>
-                document.querySelector('[aria-label="Workspace audit changes"]').parentElement
-                  .scrollLeft > 0,
+              () => document.querySelector('[aria-label="Workspace audit changes"]').scrollLeft > 0,
             );
-            await audit.evaluate((table) => {
-              table.parentElement.scrollLeft = 0;
+            await audit.evaluate((region) => {
+              region.scrollLeft = 0;
             });
           }
           if (
@@ -401,7 +399,7 @@ const errors = [];
     assert.equal(await member.page.getByRole("link", { name: "Manage on GitHub" }).count(), 0);
     await settings(member.page, "Members");
     await member.page.getByText("Ask an admin to change members or roles.").waitFor();
-    assert.equal(await member.page.getByRole("table", { name: "Workspace members" }).count(), 0);
+    assert.equal(await member.page.getByRole("region", { name: "Workspace members" }).count(), 0);
     await settings(member.page, "Agents");
     await member.page.getByText("Only workspace admins can change agent profiles.").waitFor();
     await settings(member.page, "Audit history");
@@ -414,7 +412,8 @@ const errors = [];
     await settings(page, "Members");
     await page.getByRole("button", { name: "Refresh members" }).click();
     const row = page.getByRole("row").filter({ hasText: "Fixture member" }).first();
-    await row.getByRole("combobox").selectOption("admin");
+    await row.getByRole("button", { name: /change role or access/ }).click();
+    await row.getByRole("button", { name: "Make admin" }).click();
     await page.getByText("Fixture member is now an admin.", { exact: true }).waitFor();
     await member.page.reload();
     await settings(member.page, "Integrations");

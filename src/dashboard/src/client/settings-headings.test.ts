@@ -26,6 +26,8 @@ import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { createLimitSettings } from "./limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
+import { createAuditSettings } from "./workspace-audit";
+import { createMembersSettings } from "./workspace-members";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
 const ENGINE = "http://127.0.0.1:8787";
@@ -111,6 +113,8 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "item-limit-settings": createItemLimitSettings,
   "brief-settings": createBriefSettings,
   "settings-overview": createSettingsOverview,
+  "members-settings": createMembersSettings,
+  "audit-settings": createAuditSettings,
 };
 
 const words = (text: string) =>
