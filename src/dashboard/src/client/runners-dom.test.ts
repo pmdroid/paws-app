@@ -712,7 +712,7 @@ test("a VM host's side panel shows its VM size, who added it and its controls", 
   const root = await mountSections("admin", { runners: [runner, hostRunner] });
   openRow(root, HOST);
   const rail = root.querySelector(`[data-runner-rail="${HOST}"]`)!;
-  expect(rail.textContent).toContain("2 of 6 VMs in use");
+  expect(rail.textContent).toContain("2 of 6 slots in use");
   expect(rail.textContent).toContain("2 vCPUs · 4 GB");
   expect(rail.textContent).toContain("16 GB disk");
   expect(rail.textContent).toContain("Added byPascal");
@@ -831,7 +831,7 @@ test("a member sees their runners, the hosts and their allowance, without add or
     "You can run 5 issues at once in issue VMs",
   );
   openRow(root, HOST);
-  expect(root.querySelector("[data-runner-rail]")?.textContent).toContain("2 of 6 VMs in use");
+  expect(root.querySelector("[data-runner-rail]")?.textContent).toContain("2 of 6 slots in use");
   for (const selector of [
     "[data-runner-add]",
     "[data-vm-create]",

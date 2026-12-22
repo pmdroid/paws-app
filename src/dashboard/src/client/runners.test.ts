@@ -326,7 +326,7 @@ describe("runner list rows", () => {
     expect(group.match(/role="columnheader"/g)).toHaveLength(6);
     expect(group).toContain(">Version</span>");
     expect(group).not.toContain(">Price</span>");
-    expect(text(runnerTallyMarkup(list, [], row))).toBe("2 online · 4/10 slots");
+    expect(text(runnerTallyMarkup(list, [], row))).toBe("2 online 4/10 slots");
     const prices = new Map([
       [list[0]!.id, 89],
       [list[1]!.id, 10.5],
@@ -334,7 +334,7 @@ describe("runner list rows", () => {
     ]);
     expect(yourRunnersMarkup(list, { ...row, prices })).toContain(">Price</span>");
     expect(text(runnerTallyMarkup(list, [host], { ...row, prices }))).toBe(
-      "3 online · 5/12 slots · $99.50/mo",
+      "3 online 5/12 slots $99.50/mo",
     );
     expect(runnerTallyMarkup([], [], row)).toBe("");
   });
@@ -360,7 +360,7 @@ describe("runner list rows", () => {
     expect(html).toContain('title="1 of 2 VMs in use">1/2 slots</span>');
     expect(html).toContain('<a href="/issues/ENG-7">ENG-7</a>');
     const listed = vmHostRowMarkup(host, row, { ...runner, id: host.id, ownerName: "Ada" });
-    expect(listed).toContain('<span class="runner-facts">ubuntu 24.04 · VM host · Ada · Claude');
+    expect(listed).toContain('<span class="runner-facts">ubuntu 24.04 · Ada · VM host · Claude');
     const offline = { ...host, online: false };
     expect(glyph(vmHostRowMarkup(offline, row))).toEqual(["offline", "Offline"]);
     expect(vmHostsMarkup([], { ...row, allowance: null })).toBe("");
@@ -427,7 +427,7 @@ describe("runner list rows", () => {
         ]),
       );
       expect(facts).toEqual({
-        Capacity: "1 running · 1 waiting for this runner · 4 slots",
+        Capacity: "2 of 4 slots in use",
         Price: "$89/mo  Set in Costs › Settings",
         Host: "ubuntu 24.04|8 cores| CPU 95% , high  |mem 75%|disk 60%|load 0.50",
         Agents: "Claude 2.0.55",

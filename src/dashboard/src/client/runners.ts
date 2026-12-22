@@ -842,7 +842,9 @@ function hostState(host: VmHost): [GlyphName, RowTag] {
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
   const line = runner && runnerLine(runner, view);
   const [glyph, state] = hostState(host);
-  const [os, ...facts] = runner?.os?.id ? line!.facts : ["", ...(line?.facts ?? [])];
+  const owner = runner?.ownerName;
+  const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
+  const facts = (line?.facts ?? []).filter((fact) => fact !== os && fact !== owner);
   const vms = (view.issueVms ?? [])
     .filter((vm) => vm.hostRunnerName === host.name)
     .map((vm) => vm.identifier);
@@ -854,7 +856,7 @@ function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView
     host,
     glyph,
     state: [state],
-    facts: [os!, "VM host", ...facts].filter(Boolean),
+    facts: [os, owner ?? "", "VM host", ...facts].filter(Boolean),
     notes: line?.notes ?? [],
     capacity: { ...host.slots, label: `${host.slots.used} of ${host.slots.total} VMs in use` },
     current: [...new Set([...(line?.current ?? []), ...vms])],
@@ -952,9 +954,9 @@ export function runnerTallyMarkup(
     lines.reduce((total, line) => total + (line.capacity?.[key] ?? 0), 0);
   const priced = lines.flatMap((line) => view.prices?.get(line.id) ?? []);
   const price = priced.length
-    ? ` · <b>${esc(priceLabel(priced.reduce((total, value) => total + value, 0)))}</b>`
+    ? ` <span><b>${esc(priceLabel(priced.reduce((total, value) => total + value, 0)))}</b></span>`
     : "";
-  return `<span class="runner-tally" role="group" aria-label="Runner summary"><b>${online}</b> online · <b>${sum("used")}</b>/${sum("total")} slots${price}</span>`;
+  return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${sum("used")}</b>/${sum("total")} slots</span>${price}</span>`;
 }
 
 function columnHead(prices: boolean): string {
@@ -1100,7 +1102,7 @@ function lineRailMarkup(
     ...line.notes,
   ];
   const controls = controlsMarkup(runner ?? line, view);
-  return `<aside class="runner-rail" aria-labelledby="runner-rail-name" data-runner-rail="${id}"><div class="runner-rail-head"><h2 class="mono" id="runner-rail-name">${esc(line.name)}</h2><button class="btn" data-variant="ghost" data-runner-rail-close data-focus="rail-close" aria-label="Close ${esc(line.name)}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3.5 3.5 7 7m0-7-7 7"/></svg></button></div>${glyphMarkup(line.glyph)}<p class="runner-rail-status">${status}</p>${notes.map(noteMarkup).join("")}<dl>${fact("Capacity", line.capacity ? esc(line.capacity.label) : "")}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${fact("VM", vm)}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Agents", lines(agents))}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${controls}${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
+  return `<aside class="runner-rail" aria-labelledby="runner-rail-name" data-runner-rail="${id}"><div class="runner-rail-head"><h2 class="mono" id="runner-rail-name">${esc(line.name)}</h2><button class="btn" data-variant="ghost" data-runner-rail-close data-focus="rail-close" aria-label="Close ${esc(line.name)}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3.5 3.5 7 7m0-7-7 7"/></svg></button></div>${glyphMarkup(line.glyph)}<p class="runner-rail-status">${status}</p>${notes.map(noteMarkup).join("")}<dl>${fact("Capacity", line.capacity ? `${line.capacity.used} of ${line.capacity.total} slots in use` : "")}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${fact("VM", vm)}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Agents", lines(agents))}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${controls}${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
 }
 
 export function runnerRailMarkup(

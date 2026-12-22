@@ -2109,12 +2109,12 @@ a.visual-review-frame:focus-visible {
   background: var(--g2);
 }
 
-#app div:has(> main .runner-page) {
+#app div:has(> main :is(.runner-page, .runner-detail)) {
   max-width: none;
   gap: 0;
   padding: 0;
 }
-#app div:has(> main .runner-page) > #banner:not(:empty) {
+#app div:has(> main :is(.runner-page, .runner-detail)) > #banner:has(> div > *) {
   padding: var(--s-3) var(--s-5);
 }
 #app div:has(> main .runner-page) + div {
@@ -2132,15 +2132,15 @@ a.visual-review-frame:focus-visible {
   top: 44px;
   z-index: 2;
 }
-.runner-page > :is(.ds-toolbar, .ds-keyboard-footer) {
-  grid-column: 1 / -1;
-}
 .runner-page > .ds-keyboard-footer {
+  grid-column: 1 / -1;
   position: sticky;
   bottom: 0;
   z-index: 2;
 }
 .runner-tally {
+  display: flex;
+  gap: var(--s-4);
   color: var(--g7);
   font-size: var(--t-meta);
   font-variant-numeric: tabular-nums;
@@ -2251,6 +2251,10 @@ a.visual-review-frame:focus-visible {
 .runner-price {
   color: var(--g9);
   font-weight: 500;
+  white-space: nowrap;
+}
+:is(.runner-seen, .runner-price) {
+  text-align: right;
 }
 .ds-column-head > .runner-price {
   color: inherit;
@@ -2283,6 +2287,7 @@ a.visual-review-frame:focus-visible {
 }
 .runner-rail-head h2 {
   min-width: 0;
+  font-family: var(--font-mono);
   font-size: var(--t-head);
   font-weight: 600;
   line-height: 24px;
@@ -2316,9 +2321,6 @@ a.visual-review-frame:focus-visible {
   font-size: var(--t-meta);
   line-height: 20px;
 }
-.runner-rail dl > div:last-child {
-  border-bottom: 1px solid var(--g3);
-}
 .runner-rail dt {
   color: var(--g7);
 }
@@ -2331,13 +2333,15 @@ a.visual-review-frame:focus-visible {
   color: var(--g7);
   font-weight: 400;
 }
+.runner-rail dd a:not(:hover) {
+  text-decoration: none;
+}
 .runner-rail-issue {
   display: flex;
   justify-content: space-between;
-  gap: var(--s-2);
-}
-.runner-rail-issue a:not(:hover) {
-  text-decoration: none;
+  gap: var(--s-1);
+  color: var(--g7);
+  white-space: nowrap;
 }
 .runner-rail-open {
   display: inline-block;
@@ -2381,6 +2385,18 @@ a.visual-review-frame:focus-visible {
 .runner-panel > :is(ul, div) {
   width: 100%;
 }
+:is(.runner-panel, .runner-block, .runner-skill) > p.muted {
+  color: var(--g7);
+}
+.runner-notices .err {
+  color: var(--bad-text);
+}
+.runner-panel li {
+  padding: 0;
+}
+.runner-panel li a {
+  font-weight: 400;
+}
 .runner-panel ol {
   margin: 0;
   padding-inline-start: 20px;
@@ -2398,9 +2414,10 @@ a.visual-review-frame:focus-visible {
 .runner-detail {
   display: flex;
   width: 100%;
-  max-width: 1080px;
+  max-width: 1128px;
   flex-direction: column;
   gap: var(--s-3);
+  padding: var(--s-4) var(--s-5) var(--s-5);
   font-size: var(--t-body);
 }
 .runner-detail p:empty {
@@ -2633,9 +2650,11 @@ a.visual-review-frame:focus-visible {
   }
   .runner-rail {
     position: sticky;
-    top: 88px;
+    top: 44px;
     display: block;
-    height: calc(100dvh - 88px - var(--row));
+    grid-row: 1 / 3;
+    grid-column: 2;
+    height: calc(100dvh - 44px - var(--row));
     padding: var(--s-4);
     border-left: 1px solid var(--g3);
     background: var(--g1);
