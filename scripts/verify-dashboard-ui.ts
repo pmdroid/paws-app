@@ -852,9 +852,10 @@ async function verifyCosts() {
     await page.getByRole("link", { name: "Costs", exact: true }).click();
     await first;
     await expect(page).toHaveURL(/\/dashboard\/costs$/);
-    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(admin ? 1 : 0);
-    const group = page.getByRole("combobox", { name: "Group by" });
-    await expect(group.locator("option")).toHaveText([
+    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(1);
+    const group = page.getByRole("group", { name: "Group by" });
+    const groupBy = (name: string) => group.getByRole("button", { name, exact: true }).click();
+    await expect(group.getByRole("button")).toHaveText([
       "Day",
       "Project",
       "Repository",
@@ -868,17 +869,17 @@ async function verifyCosts() {
     await expect(totals).toContainText("$12.40");
     await expect(totals).toContainText("EUR 2.50");
     await expect(totals).toContainText("1.4M");
-    await expect(page.getByText("Unused runner time · $0.75")).toHaveCount(admin ? 1 : 0);
+    await expect(page.getByText("$0.75 unused runner time")).toHaveCount(admin ? 1 : 0);
     for (const currency of ["USD", "EUR"])
       await expect(
-        page.getByRole("img", { name: new RegExp(`stacked cost bars in ${currency}`) }),
+        page.getByRole("img", { name: new RegExp(`cost bars in ${currency}`) }),
       ).toBeVisible();
     const table = page.getByRole("table", { name: "Cost breakdown" });
     await expect(table).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-${width}.png`), animations: "disabled" });
     if (admin) {
-      await group.selectOption("member");
+      await groupBy("Member");
       await expect(table.getByRole("rowheader")).toHaveText([
         "Unassigned",
         "Ada",
@@ -890,21 +891,21 @@ async function verifyCosts() {
         animations: "disabled",
       });
     }
-    await group.selectOption("item");
+    await groupBy("Issue");
     const issueRow = table.getByRole("rowheader", { name: `${issueId} · Add cost totals` });
     await expect(issueRow.getByRole("link", { name: issueId })).toHaveAttribute(
       "href",
       `/dashboard/issues/${issueId}`,
     );
     const project = requestFor("project", 30);
-    await group.selectOption("project");
+    await groupBy("Project");
     await project;
     await expect(table.getByRole("rowheader").first()).toContainText("Release");
     await expect(table.getByText("Project total")).toHaveCount(admin ? 0 : 1);
     await expect(table.getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
     await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(0);
     const short = requestFor("project", 7);
-    await page.getByRole("combobox", { name: "Date range" }).selectOption("7");
+    await page.getByRole("button", { name: "7 days", exact: true }).click();
     await short;
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);

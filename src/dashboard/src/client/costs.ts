@@ -28,13 +28,13 @@ interface CostsResponse {
   entries: CostRow[];
 }
 
-export function money(micros: number, currency = "USD"): string {
+export function money(micros: number, currency = "USD", digits = 2): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
     currencyDisplay: currency === "USD" ? "symbol" : "code",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(micros / 1_000_000);
 }
 
@@ -45,6 +45,29 @@ export const compactTokens = (value: number) => compact.format(value);
 
 export function allUnreported({ turns, unreported }: CostTotals["agent"]): boolean {
   return turns > 0 && turns === unreported;
+}
+
+/** Agent, runner and VM cost per currency; runners and VMs are priced in US dollars. */
+export function costSums({ agent, runner, vm }: CostTotals): Record<string, number> {
+  const machines = runner.micros + vm.micros;
+  const sums: Record<string, number> = {};
+  if (
+    machines > 0 ||
+    agent.costs.length === 0 ||
+    agent.costs.some(({ currency }) => currency === "USD")
+  )
+    sums["USD"] = machines;
+  for (const { currency, micros } of agent.costs) sums[currency] = (sums[currency] ?? 0) + micros;
+  return sums;
+}
+
+/** Round axis values for a chart whose highest bar is `max` micros, never closer than a cent. */
+export function chartScale(max: number): { top: number; ticks: number[] } {
+  const raw = Math.max(max / 4, 10_000);
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 5].find((factor) => factor * power >= raw) ?? 10) * power;
+  const steps = Math.max(1, Math.ceil(max / step));
+  return { top: steps * step, ticks: Array.from({ length: steps + 1 }, (_, i) => i * step) };
 }
 
 export function agentMoney(agent: CostTotals["agent"]): string[] {
