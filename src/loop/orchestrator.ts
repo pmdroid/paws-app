@@ -12149,7 +12149,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       config = null;
     }
     for (const [id, entry] of this.repositoryAdmissions)
-      if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
+      if (entry.expires + STALE_ADMISSION_KEEP_MS <= this.now())
+        this.repositoryAdmissions.delete(id);
     const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
     const missingAccounts = new Map<string, MissingAgentAccount>();
     const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
@@ -12229,7 +12230,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private repositoryAdmission(q: Q, item: WorkItemRecord) {
     if (!this.options.readRepositoryConfig || !this.options.itemRunners) return null;
     const entry = this.repositoryAdmissions.get(item.id);
-    if (entry?.version === item.version) return entry;
+    const current = entry?.version === item.version ? entry : undefined;
+    if (current && current.expires > this.now()) return current;
     afterCommit(q, () => {
       if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
         return;
@@ -12260,7 +12262,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         },
       );
     });
-    return undefined;
+    return current;
   }
 
   private async readRepositoryAdmission(item: WorkItemRecord) {
@@ -12581,7 +12583,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const admission = this.repositoryAdmissions.get(item.id);
     this.repositoryAdmissions.delete(item.id);
     if (!repository) return undefined;
-    return admission?.repository && sameRepository(admission.repository, repository)
+    return admission?.repository &&
+      sameRepository(admission.repository, repository) &&
+      admission.expires > this.now()
       ? admission.file
       : this.readRepositoryFile(item.id, repository);
   }
@@ -17110,6 +17114,7 @@ const TEST_CHECK = "test";
 /** The failure reason when the item's branch holds another item's open pull request. */
 const FOREIGN_PULL_REASON = "foreign_pull";
 const RATE_LIMIT_RETRY_MS = 5_000;
+const STALE_ADMISSION_KEEP_MS = 10 * 60_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
