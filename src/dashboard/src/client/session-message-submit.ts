@@ -8,8 +8,31 @@ import {
 
 export function rememberSessionMessageDraft(target: EventTarget | null): void {
   if (!(target instanceof HTMLTextAreaElement)) return;
-  const id = target.closest<HTMLFormElement>("[data-session-message]")?.dataset["sessionMessage"];
-  if (id) setSessionMessageDraft(id, target.value);
+  const form = target.closest<HTMLFormElement>("[data-session-message]");
+  const id = form?.dataset["sessionMessage"];
+  if (!id) return;
+  setSessionMessageDraft(id, target.value);
+  // The issue page's steer form keeps Send off until there is something to send.
+  const send = form?.querySelector<HTMLButtonElement>("button[data-steer-send]");
+  if (send && !sessionMessageSending(id)) send.disabled = target.value.trim() === "";
+  const status = form?.querySelector("[role=status]");
+  if (send && status?.textContent && !sessionMessageSending(id)) {
+    status.textContent = "";
+    setSessionMessageStatus(id, "", false);
+  }
+}
+
+/** Ctrl or Cmd with Enter in the steer form sends it, as its Send button would. */
+export function steerShortcut(event: KeyboardEvent): boolean {
+  const target = event.target;
+  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return false;
+  if (!(target instanceof HTMLTextAreaElement)) return false;
+  const form = target.closest<HTMLFormElement>("form[data-steer]");
+  const send = form?.querySelector<HTMLButtonElement>("button[data-steer-send]");
+  if (!form || !send) return false;
+  event.preventDefault();
+  if (!send.disabled) form.requestSubmit(send);
+  return true;
 }
 
 export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<void>): boolean {
