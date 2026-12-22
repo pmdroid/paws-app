@@ -481,6 +481,9 @@ html.dark
   color: var(--accent-fg);
   text-decoration: underline;
 }
+:is(.evidence-row, .evidence-status, .visual-review-line) .ds-status {
+  display: flex;
+}
 .evidence-mono {
   font-family: var(--font-mono);
 }
@@ -1628,6 +1631,7 @@ button.review-draw-shot[aria-pressed="true"] {
 }
 
 .visual-review {
+  scroll-margin-top: 60px;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -3933,6 +3937,9 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   font-size: var(--t-meta);
   white-space: nowrap;
 }
+.transcript-facts .ds-status {
+  display: flex;
+}
 .transcript-run {
   overflow: hidden;
   font-family: var(--font-mono);
@@ -4017,12 +4024,21 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.transcript-page .ds-toolbar button {
+  flex: none;
+  white-space: nowrap;
+}
 .transcript-latest {
   position: fixed;
   bottom: calc(var(--row) + var(--s-4));
   left: 50%;
   z-index: 3;
   transform: translateX(-50%);
+}
+@media (max-width: 1180px) {
+  .transcript-facts > :not([role="status"], .transcript-run) {
+    display: none;
+  }
 }
 @media (max-width: 1000px) {
   .transcript-page > .ds-toolbar {
