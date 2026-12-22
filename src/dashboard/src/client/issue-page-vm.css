@@ -203,10 +203,10 @@ body:has([data-issue-vm-page]) .issue-page-footer {
   display: none;
 }
 
-/* Where the rail stacks under the page, the mock draws it flush, with no rule above. */
+/* Where the rail stacks under the page, the mock draws it flush, 24px below the page, no rule. */
 @container issue-detail (max-width: 759.98px) {
   .issue-page .issue-vm-rail {
-    padding: var(--s-5) var(--s-4) 28px;
+    padding: 0 var(--s-4) 28px;
     border-top: 0;
   }
 }
