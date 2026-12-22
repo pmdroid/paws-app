@@ -39,7 +39,7 @@ export const WORKSPACE_PAGES = [
     description:
       "Where each workspace setting lives. A change on these pages applies to every member and every run.",
 
-    sections: ["Services and access", "More workspace settings"],
+    sections: ["Services and access", "Agents and work", "Virtual machines", "System"],
   },
   {
     id: "agents",
