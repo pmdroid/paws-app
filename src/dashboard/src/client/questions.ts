@@ -10,6 +10,7 @@ import type {
 import { ago, esc, plainTask, safeHref } from "./format";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { PAGES } from "./navigation";
+import { errorBanner } from "./page-states";
 import {
   questionAnswerDraft,
   questionAnswerLocked,

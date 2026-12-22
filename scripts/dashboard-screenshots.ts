@@ -78,7 +78,7 @@ async function capture(
         return await route.fulfill({ path: join(build, "assets", basename(url.pathname)) });
       const answer = screen.api?.[url.pathname + url.search] ?? screen.api?.[url.pathname];
       if (answer !== undefined && route.request().method() === "GET")
-        return await route.fulfill({ json: answer });
+        return await route.fulfill({ status: screen.status?.[url.pathname] ?? 200, json: answer });
       const picture = screen.pictures?.[url.pathname];
       if (picture !== undefined)
         return await route.fulfill({ contentType: "image/svg+xml", body: picture });

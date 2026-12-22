@@ -1426,6 +1426,8 @@ export interface SetupResponse {
   role: "admin" | "member";
   /** The workspace is connected to a Linear organization. */
   linear: boolean;
+  /** The workspace's name. */
+  workspace?: string;
   github: boolean;
   issueVms: boolean;
   ownRunner: boolean;
@@ -1441,6 +1443,7 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
+        ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),

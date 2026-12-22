@@ -56,14 +56,14 @@ try {
     await page.screenshot({ path: join(directory, `status-live-${width}.png`), fullPage: true });
     unavailable = true;
     await page.reload();
-    await expect(page.locator("#content")).toContainText("Status unavailable");
+    await expect(page.locator("#content")).toContainText("Overview did not load.");
     await expect(page.locator("#content")).not.toContainText("Admin export UI");
     await page.screenshot({
       path: join(directory, `status-unavailable-${width}.png`),
       fullPage: true,
     });
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(page.locator("#content")).toContainText("Status unavailable");
+    await expect(page.locator("#content")).toContainText("Overview did not load.");
     unavailable = false;
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(page.locator("#content .empty")).toBeVisible();

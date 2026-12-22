@@ -21,6 +21,8 @@ export interface Screen {
   api?: Record<string, unknown>;
   /** SVG pictures by address, for pages that show stored files. */
   pictures?: Record<string, string>;
+  /** The status a listed GET address answers with instead of 200, such as 401 for a signed-out reader. */
+  status?: Record<string, number>;
   /** The time the page thinks it is. */
   now?: string;
   /** Viewport widths; every width is 900 pixels high. */
