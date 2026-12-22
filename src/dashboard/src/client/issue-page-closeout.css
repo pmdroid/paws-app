@@ -108,6 +108,12 @@
 .issue-layout .issue-folds {
   display: block;
 }
+.issue-layout .issue-checks :is(.issue-fold, .issue-fold-row, .issue-fold > summary) {
+  margin-block: 0;
+}
+.issue-layout .issue-checks :is(.issue-fold, .issue-fold > summary) {
+  padding-block: 0;
+}
 .issue-layout .issue-fold {
   border-bottom: 1px solid var(--g3);
 }
