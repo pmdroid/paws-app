@@ -101,7 +101,8 @@ const shell = mountShell((key) =>
     ? (findingsPage.value?.key(key) ?? false)
     : issueShortcut(key) ||
       questionsShortcut(key) ||
-      mergeQueueShortcut(key, paint, () => void reload()),
+      mergeQueueShortcut(key, paint, () => void reload()) ||
+      (runnerPage.value?.shortcut(key) ?? false),
 );
 const router = shell.router;
 
