@@ -2,7 +2,7 @@ import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { LINEAR_PROVIDER } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
 /** A blocking relation between two Linear issues, as Linear reports it. */
@@ -307,7 +307,8 @@ export function* saveItemDependenciesSteps(
   );
   if (found.length !== new Set(ids).size)
     throw new Error("A dependency names an unknown work item");
-  if (items.length > 0 && (yield* reachesSteps(q, itemId, new Set(items.map((n) => n.ref)))))
+  const blockerIds = items.map((node) => node.ref);
+  if (yield* itemDependencyCycleSteps(q, itemId, blockerIds))
     throw new Error("These dependencies would make a cycle");
   yield* q.exec(
     q.orm
@@ -330,13 +331,17 @@ export function* saveItemDependenciesSteps(
     );
 }
 
-/** Whether `target` is among the work items that `from` waits on, directly or through others. */
-function* reachesSteps(q: Q, target: string, from: ReadonlySet<string>) {
+/** Whether `itemId` would wait on itself, directly or through others, if `blockerIds` blocked it. */
+export function* itemDependencyCycleSteps(
+  q: Q,
+  itemId: string,
+  blockerIds: readonly string[],
+): Steps<boolean> {
   const { workDependency } = q.t;
   const seen = new Set<string>();
-  let frontier = [...from];
+  let frontier = [...new Set(blockerIds)];
   while (frontier.length > 0) {
-    if (frontier.includes(target)) return true;
+    if (frontier.includes(itemId)) return true;
     for (const id of frontier) seen.add(id);
     const rows = yield* q.all(
       q.orm

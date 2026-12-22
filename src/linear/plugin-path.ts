@@ -188,8 +188,6 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     async settled(): Promise<void> {
       while (watching.size > 0) await Promise.all([...watching]);
     },
-    /** Whether this process has a plugin path at all. */
-    pluginReady: options.plugin !== undefined,
     /** Whether this workspace's deliveries can go to the plugin path now. */
     pluginReadyFor,
   };

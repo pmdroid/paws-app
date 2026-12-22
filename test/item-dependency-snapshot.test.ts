@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { insertQueuedItem, type Db } from "../src/db";
-import { delegationSnapshotsComplete, readExternalBlockerEvidence } from "../src/intake";
+import { delegationHasItemWithoutSnapshot, insertQueuedItem, type Db } from "../src/db";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -28,15 +27,14 @@ function workspace(db: Db) {
   );
 }
 
-function snapshot(db: Db, itemId: string, generation = 1, evidence?: object) {
+function snapshot(db: Db, itemId: string) {
   return seed(db, (q) =>
     q.orm.insert(q.t.itemDependencySnapshot).values({
       itemId,
       workspaceId: "workspace",
-      generation,
+      generation: 1,
       scope: jsonValue(q, []),
       blockerStates: jsonValue(q, []),
-      ...(evidence === undefined ? {} : { externalEvidence: jsonValue(q, evidence) }),
     }),
   );
 }
@@ -48,39 +46,18 @@ test("a delegation is snapshot-ready only when every active item has a snapshot"
     await item(db, "second", first.delegationId, "queued", 1);
     await item(db, "done", first.delegationId, "merged", 2);
     await workspace(db);
-    expect(await delegationSnapshotsComplete(db, first.delegationId)).toBe(false);
+    expect(await delegationHasItemWithoutSnapshot(db, first.delegationId)).toBe(true);
     await snapshot(db, "first");
-    expect(await delegationSnapshotsComplete(db, first.delegationId)).toBe(false);
+    expect(await delegationHasItemWithoutSnapshot(db, first.delegationId)).toBe(true);
     await snapshot(db, "second");
-    expect(await delegationSnapshotsComplete(db, first.delegationId)).toBe(true);
+    expect(await delegationHasItemWithoutSnapshot(db, first.delegationId)).toBe(false);
     await item(db, "removed", first.delegationId, "queued", 3);
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workItemSpecification)
         .values({ itemId: "removed", hash: "hash", revision: 1, present: 0 }),
     );
-    expect(await delegationSnapshotsComplete(db, first.delegationId)).toBe(true);
-  } finally {
-    await close();
-  }
-});
-
-test("merged blocker evidence keeps the newest check", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const first = await insertQueuedItem(db, { id: "first", now: 1 });
-    await item(db, "second", first.delegationId, "queued", 1);
-    await workspace(db);
-    await snapshot(db, "first", 5, { out: { satisfied: false, reason: "old", checkedAt: 1 } });
-    await snapshot(db, "second", 1, { out: { satisfied: true, reason: "new", checkedAt: 9 } });
-    expect(
-      (
-        await readExternalBlockerEvidence(db, {
-          workspaceId: "workspace",
-          delegationId: first.delegationId,
-        })
-      ).out?.reason,
-    ).toBe("new");
+    expect(await delegationHasItemWithoutSnapshot(db, first.delegationId)).toBe(false);
   } finally {
     await close();
   }

@@ -143,7 +143,11 @@ export function cookieValue(request: Request, name: string): string | null {
 }
 
 export function validWorkspaceCsrf(request: Request, session: WorkspaceSession): boolean {
-  const received = Buffer.from(request.headers.get("x-paws-csrf") ?? "");
-  const expected = Buffer.from(session.csrfToken);
-  return received.length === expected.length && timingSafeEqual(received, expected);
+  return sameSecret(request.headers.get("x-paws-csrf"), session.csrfToken);
+}
+
+export function sameSecret(received: string | null, expected: string): boolean {
+  const a = Buffer.from(received ?? "");
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }

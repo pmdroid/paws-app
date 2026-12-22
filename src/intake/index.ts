@@ -14,7 +14,6 @@ export {
   recordItemDependenciesSteps,
   readyItemsSteps,
   syncItemDependencies,
-  delegationSnapshotsComplete,
 } from "./dependencies";
 export type { DependencyReadiness, DependencyReads } from "./dependencies";
 export {
@@ -38,7 +37,6 @@ export {
 export type { IntakeReads, ItemChanges } from "./reconciliation";
 export { createPublicationGate, createPublicationReadiness } from "./publication";
 export type { PublicationCandidate, PublicationPhase } from "./publication";
-export { readExternalBlockerEvidence } from "./blocker-policy";
 export type { BlockerEvidence, MergeEvidence } from "./blocker-policy";
 export {
   STARTUP_PAUSE_WINDOW_MS,
