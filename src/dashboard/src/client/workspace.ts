@@ -13,6 +13,8 @@ import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
 import { latestDoctorChecks } from "./doctor-checks";
 import { mountSecretRotations } from "./secret-rotation";
+import { settingsStatus } from "./settings-markup";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
   userId?: string;
@@ -99,7 +101,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       root.dataset.loaded = "true";
       renderMarkup(
         root,
-        '<p data-settings-page="integrations">Configure workspace sign-in to manage service connections.</p><p data-settings-page="members">Configure workspace sign-in to manage members.</p>' +
+        `<section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">Configure workspace sign-in to manage service connections.</p></section>` +
+          '<p data-settings-page="members">Configure workspace sign-in to manage members.</p>' +
           '<p data-settings-page="audit">Configure workspace sign-in to view workspace changes.</p>',
       );
     }
@@ -242,7 +245,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   initializeMcpConnections(root, session.csrfToken);
   if (session.role === "admin") {
     if (linear) initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, true, linear);
+    initializeWorkspaceGitHub(root, session.csrfToken, linear);
     initializeWorkspaceAudit(root);
   }
   showWorkspaceSettingsPage(page());
@@ -263,8 +266,8 @@ const LINEAR_ENVIRONMENT = [
 ] as const;
 
 function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
-  const account = root.querySelector('[data-settings-page="integrations"] .settings-account');
-  const rotations = mountSecretRotations(account, csrfToken, [
+  const section = root.querySelector("#workspace-linear-integration");
+  const rotations = mountSecretRotations(section, csrfToken, [
     {
       id: "linear-client",
       label: "OAuth client",
@@ -295,7 +298,10 @@ function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
 }
 
 export function linearConnectionMarkup(name: string): string {
-  return `<section data-settings-page="integrations" class="settings-section"><div><h2>Linear</h2><p class="sub">Work, planning, and questions stay in Linear.</p></div><div class="settings-account"><div class="row"><span class="pill ok">Connected</span><span>${escapeHtml(name)}</span></div></div></section>`;
+  return `<section data-settings-page="integrations" id="workspace-linear-integration">${settingsSection("Linear")}${settingsRow(
+    { label: "Connection", hint: "Work, planning and questions stay in Linear." },
+    settingsStatus("ok", `Connected · ${name}`),
+  )}</section>`;
 }
 
 function escapeHtml(value: string): string {

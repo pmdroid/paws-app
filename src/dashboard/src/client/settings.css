@@ -481,6 +481,67 @@
   flex: none;
   margin-top: 2px;
 }
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+  width: 100%;
+}
+.settings-stack label {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
+}
+form.settings-stack {
+  gap: var(--s-3);
+}
+.settings-buttons,
+.settings-buttons > div:only-child {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.settings-buttons .btn {
+  min-height: var(--control);
+  padding-block: 0;
+  border-radius: var(--radius-s);
+  font-size: var(--t-body);
+}
+.settings-table .settings-buttons {
+  gap: 0 var(--s-4);
+}
+.settings-table .ds-choice {
+  align-items: center;
+}
+.settings-table .ds-choice-mark {
+  margin-top: 0;
+}
+.ds-controls input[type="file"] {
+  line-height: 26px;
+}
+.ds-controls input[type="file"]::file-selector-button {
+  margin-inline-end: var(--s-2);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.settings-fill {
+  width: 100%;
+}
+.ds-controls input.settings-narrow {
+  max-width: 400px;
+}
+
+/* The setup screen is one narrow column, so its rows stack as they do in a narrow settings page. */
+[data-setup-github] {
+  container: settings / inline-size;
+}
+
+/* The GitHub section is appended beside the others, so the sections space themselves. */
+.settings-page #workspace-access:has(> #workspace-github-integration:not([hidden])) {
+  gap: 0;
+}
 
 @media (max-width: 767px) {
   .settings-page > main {
@@ -503,5 +564,9 @@
   }
   .settings-head {
     flex-wrap: wrap;
+  }
+  /* A wide table scrolls inside its row instead of widening it. */
+  :is(.settings-page, [data-setup-github]) .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
