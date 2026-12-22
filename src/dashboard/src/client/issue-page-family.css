@@ -250,7 +250,7 @@
 .issue-page .issue-ask-child-box .btn.primary {
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--g0);
 }
 .issue-page .issue-ask-child-box .btn.primary:hover {
   background: var(--accent-hover);
