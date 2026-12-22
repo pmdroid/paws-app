@@ -12,9 +12,10 @@
 .settings-page > main > * {
   margin: 0;
 }
-/* Rows and sections carry their own spacing, so the wrappers and forms around them add none. */
+/* Rows and sections carry their own spacing, so the wrappers and forms around them add none.
+   A form inside a row or a dialog has no rows of its own and keeps its gap. */
 .settings-page :is(#page-content, #workspace-access, .settings-body > [id]) > div,
-:where(.settings-page) :is(form, fieldset) {
+:where(.settings-page :is(form, fieldset):not(.ds-controls *, dialog *)) {
   gap: 0;
 }
 .settings-page > #banner:has(> div:not(:empty)) {
