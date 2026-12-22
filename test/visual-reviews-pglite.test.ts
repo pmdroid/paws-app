@@ -103,6 +103,8 @@ describePglite((connect) => {
     ]);
     expect(await db.run((q) => openVisualReviewFilesSteps(q, "q2"))).toEqual({
       itemId: "A",
+      checkId: "ui",
+      headCommit: null,
       evidenceIds: ["e1"],
     });
     expect(await db.run((q) => openVisualReviewFilesSteps(q, "q1"))).toBeNull();
