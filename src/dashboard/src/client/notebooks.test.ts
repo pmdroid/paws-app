@@ -4,7 +4,16 @@ import { NAVIGATION } from "./navigation";
 import { render } from "./render";
 import { matchRoute } from "./route";
 import { WORKSPACE_PAGES, setSettingsAdmin, settingsRedirect } from "./settings-pages";
-import { NOTEBOOK_EMPTY, NOTEBOOK_FULL, NOTEBOOK_OWN_EMPTY, createNotebooks } from "./notebooks";
+import {
+  NOTEBOOK_CHANGED,
+  NOTEBOOK_EMPTY,
+  NOTEBOOK_FULL,
+  NOTEBOOK_OWN_EMPTY,
+  createNotebooks,
+  notebookError,
+  notebookOperations,
+  rebaseNotebookDraft,
+} from "./notebooks";
 import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
@@ -38,12 +47,26 @@ const NOTEBOOK = {
   ],
 };
 
+const OWN = {
+  ...{ kind: "user", id: "u1", revision: 1, size: 13, limit: 4000 },
+  entries: [{ id: "o1", body: "Ship on Friday", updatedAt: 1 }],
+  changes: [],
+};
+const CHECK = "Run bun run check before pushing.";
+const STATIC = "The dashboard is static files.";
+
 let window: Window;
 const realFetch = globalThis.fetch;
 const saved = new Map<string, unknown>();
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let requests: { url: string; method: string; body: unknown }[];
 let reply: (url: string, body: unknown) => Response;
+const answer = (url: string) => {
+  const path = new URL(url).pathname;
+  return Response.json(
+    path === "/api/notebooks" ? { notebooks: LIST } : path.includes("/user/") ? OWN : NOTEBOOK,
+  );
+};
 const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
@@ -57,9 +80,9 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
+  window.document.body.innerHTML = '<div id="page"></div><div id="page-chrome"></div>';
   requests = [];
-  reply = (url) =>
-    Response.json(new URL(url).pathname === "/api/notebooks" ? { notebooks: LIST } : NOTEBOOK);
+  reply = answer;
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ url: String(url), method: init.method ?? "GET", body });
@@ -78,45 +101,69 @@ afterEach(async () => {
   await window.happyDOM.close();
 });
 
-const button = (root: HTMLElement, name: string, within: Element = root) =>
-  [...within.querySelectorAll<HTMLButtonElement>("button")].find(
-    (candidate) => candidate.textContent?.trim() === name,
+const page = () => window.document.querySelector("#page") as unknown as HTMLElement;
+const chrome = () => window.document.querySelector("#page-chrome") as unknown as HTMLElement;
+const button = (name: string, within: Element = page()) =>
+  [...within.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
+    candidate.textContent?.trim().startsWith(name),
   )!;
 const click = async (target: HTMLElement) => {
   target.click();
   await settle();
 };
-const submit = async (root: HTMLElement, form: string, value: string) => {
-  const element = root.querySelector<HTMLFormElement>(`[data-notebook-form="${form}"]`)!;
-  element.querySelector("textarea")!.value = value;
-  element.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+const notes = (key: string) =>
+  page().querySelector<HTMLTextAreaElement>(`[data-notebook-notes="${key}"]`)!;
+const write = (key: string, value: string) => {
+  notes(key).value = value;
+  notes(key).dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+};
+const save = async () => {
+  page()
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await settle();
 };
-const entryItem = (root: HTMLElement, text: string) =>
-  [...root.querySelectorAll('[aria-label="Entries"] > li')].find((item) =>
-    item.textContent?.includes(text),
-  )!;
+const press = async (key: string, init: Record<string, unknown> = {}) => {
+  window.document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+  );
+  await settle();
+};
+const posts = () => requests.filter((request) => request.method === "POST");
+
+async function mounted() {
+  const notebooks = createNotebooks();
+  notebooks.mount(page(), ENGINE);
+  await settle();
+  return notebooks;
+}
+
+async function open(tab: string, id: string) {
+  await click(button(tab));
+  const details = page().querySelector<HTMLDetailsElement>(`details[id="notebook-${id}"]`)!;
+  details.open = true;
+  details.dispatchEvent(new window.Event("toggle") as never);
+  await settle();
+}
 
 async function opened() {
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  createNotebooks().mount(root, ENGINE);
-  await settle();
-  await click(button(root, "acme/app"));
-  return root;
+  const notebooks = await mounted();
+  await open("Repositories", "repository:acme/app");
+  return notebooks;
 }
 
 test("Notebooks is in the main navigation after Questions for every member", () => {
   const work = NAVIGATION.find((group) => group.label === "Work")!.views as readonly string[];
   expect(work.indexOf("notebooks")).toBe(work.indexOf("questions") + 1);
-  expect(WORKSPACE_PAGES.map((page) => page.id)).not.toContain("notebook" as never);
+  expect(WORKSPACE_PAGES.map((entry) => entry.id)).not.toContain("notebook" as never);
   expect(matchRoute("/notebooks")).toEqual({ view: "notebooks" });
-  const page = render({
+  const rendered = render({
     route: { view: "notebooks" },
     ...{ phase: "ready", overview: null, issues: null, error: null, engineUrl: null },
   } as never);
-  expect(page.title).toBe("Paws status · Notebooks");
-  expect(page.content).toContain('id="notebooks-page"');
-  expect(page.content).toContain(
+  expect(rendered.title).toBe("Paws status · Notebooks");
+  expect(rendered.content).toContain('id="notebooks-page"');
+  expect(rendered.content).toContain(
     "What agents wrote down for your projects and repositories, and your own notebook. Correct an entry or undo a change.",
   );
 });
@@ -128,113 +175,151 @@ test("the old settings page redirects to Notebooks", () => {
   expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
 });
 
-test("the list groups your notebook, projects and repositories with their size", async () => {
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  createNotebooks().mount(root, ENGINE);
-  await settle();
-  const headings = [...root.querySelectorAll("h2")].map((heading) => heading.textContent);
-  expect(headings).toEqual(["Your notebook", "Projects", "Repositories"]);
-  const names = [...root.querySelectorAll("[data-notebook-open]")].map((item) => item.textContent);
-  expect(names).toEqual(["Your notebook", "Launch", "acme/app", "acme/web"]);
-  expect(root.textContent).toContain("acme/app812 of 12,000 characters");
-  expect(root.textContent).toContain("Launch40 of 4,000 characters");
-  expect(root.textContent).not.toContain(NOTEBOOK_OWN_EMPTY);
-});
-
-test("an empty personal notebook says so and groups without notebooks are hidden", async () => {
-  reply = () =>
-    Response.json({
-      notebooks: [{ kind: "user", id: "u1", name: "Your notebook", size: 0, limit: 4000 }],
-    });
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  createNotebooks().mount(root, ENGINE);
-  await settle();
-  expect([...root.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
-    "Your notebook",
+test("the page opens on your notebook, with counts on the tabs that hold notebooks", async () => {
+  await mounted();
+  const tabs = [...page().querySelectorAll("[data-notebook-tab]")];
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["Yours", "Projects 1", "Repositories 2"]);
+  expect(tabs.map((tab) => tab.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+  expect(page().querySelector("h2")!.textContent).toBe("Your notebook");
+  expect(notes("user:u1").value).toBe("Ship on Friday");
+  expect(page().textContent).toContain("13 of 4,000 characters");
+  expect(page().textContent).toContain("No changes yet.");
+  expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+    "/api/notebooks",
+    "/api/notebooks/user/u1",
   ]);
-  expect(root.textContent).toContain(NOTEBOOK_OWN_EMPTY);
-  await click(button(root, "Your notebook"));
-  expect(requests.at(-1)!.url).toBe(`${ENGINE}/api/notebooks/user/u1`);
 });
 
-test("opening a notebook shows its size, entries and history newest first", async () => {
-  const root = await opened();
-  expect(requests.at(-1)!.url).toBe(`${ENGINE}/api/notebooks/repository/acme%2Fapp`);
-  expect(root.querySelector("progress")!.getAttribute("value")).toBe("812");
-  expect(root.textContent).toContain("812 of 12,000 characters");
-  expect(entryItem(root, "Run bun run check before pushing.").textContent).toContain("EditRemove");
-  const history = [...root.querySelectorAll('[aria-label="History"] > li')].map(
-    (item) => item.textContent,
-  );
-  expect(history[0]).toStartWith("Ann changed, on the dashboard, ");
-  expect(history[0]).toContain(
-    "Before: Run bun run check.After: Run bun run check before pushing.",
-  );
-  expect(history[0]).toContain("Undo");
-  expect(history[1]).toStartWith("An agent added, PAS-12, ");
-  expect(history[1]).not.toContain("Undo");
+test("a tab lists its notebooks by name with their size", async () => {
+  await mounted();
+  await click(button("Repositories"));
+  const rows = [...page().querySelectorAll("details > summary")].map((row) => row.textContent);
+  expect(rows).toEqual(["acme/app812 of 12,000 characters", "acme/web5 of 12,000 characters"]);
 });
 
-test("an empty notebook says so", async () => {
+test("an empty notebook and a tab without notebooks say so", async () => {
   reply = (url) =>
     Response.json(
       new URL(url).pathname === "/api/notebooks"
-        ? { notebooks: LIST }
-        : { ...NOTEBOOK, size: 0, entries: [], changes: [] },
+        ? { notebooks: LIST.slice(0, 1) }
+        : { ...OWN, size: 0, entries: [] },
     );
-  const root = await opened();
-  expect(root.textContent).toContain(NOTEBOOK_EMPTY);
+  await mounted();
+  expect(notes("user:u1").value).toBe("");
+  expect(notes("user:u1").placeholder).toBe(NOTEBOOK_OWN_EMPTY);
+  expect(button("Projects").textContent).toBe("Projects");
+  await click(button("Projects"));
+  expect(page().textContent).toContain("No project notebooks yet.");
 });
 
-test("Add sends an add operation", async () => {
-  const root = await opened();
-  await submit(root, "add", "Migrations are append-only.");
-  expect(requests.at(-1)).toMatchObject({
-    method: "POST",
-    url: `${ENGINE}/api/notebooks/repository/acme%2Fapp/edits`,
-    body: { operations: [{ action: "add", content: "Migrations are append-only." }] },
-  });
+test("opening a notebook shows its notes and its changes newest first", async () => {
+  await opened();
+  expect(requests.at(-1)!.url).toBe(`${ENGINE}/api/notebooks/repository/acme%2Fapp`);
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
+  expect(notes("repository:acme/app").placeholder).toBe(NOTEBOOK_EMPTY);
+  const changes = [...page().querySelectorAll('[aria-label="Recent changes"] > li')].map(
+    (item) => item.textContent,
+  );
+  expect(changes[0]).toStartWith("Ann changed a note");
+  expect(changes[0]).toContain(`Now: ${CHECK}Before: Run bun run check.`);
+  expect(changes[0]).toEndWith("Undo");
+  expect(changes[1]).toStartWith("An agent added a note for PAS-12");
+  expect(changes[1]).not.toContain("Undo");
 });
 
-test("Edit turns the entry into a text area and Save sends a patch", async () => {
-  const root = await opened();
-  await click(button(root, "Edit", entryItem(root, "static files")));
-  expect(
-    root.querySelector<HTMLTextAreaElement>('[data-notebook-form="edit:e2"] textarea')!.value,
-  ).toBe("The dashboard is static files.");
-  expect(button(root, "Cancel")).toBeDefined();
-  await submit(root, "edit:e2", "The dashboard ships as static files.");
-  expect(requests.at(-1)!.body).toEqual({
-    operations: [
-      {
-        action: "patch",
-        old_text: "The dashboard is static files.",
-        content: "The dashboard ships as static files.",
+test("a long history shows five changes until the rest is asked for", async () => {
+  const changes = Array.from({ length: 7 }, (_, index) =>
+    change(`c${index}`, "add", { after: `Note ${index}` }),
+  );
+  reply = (url) =>
+    new URL(url).pathname.includes("/user/") ? Response.json({ ...OWN, changes }) : answer(url);
+  await mounted();
+  const shown = () => page().querySelectorAll('[aria-label="Recent changes"] > li').length;
+  expect(shown()).toBe(5);
+  await click(button("Show all 7 changes"));
+  expect(shown()).toBe(7);
+});
+
+test("Save sends only what changed in the text", async () => {
+  await opened();
+  write("repository:acme/app", `${CHECK}\n\nThe dashboard ships as static files.\n\nNew fact.`);
+  expect(chrome().textContent).toContain("Unsaved changes in acme/app");
+  await save();
+  expect(posts()).toEqual([
+    {
+      method: "POST",
+      url: `${ENGINE}/api/notebooks/repository/acme%2Fapp/edits`,
+      body: {
+        operations: [
+          {
+            action: "patch",
+            old_text: STATIC,
+            content: "The dashboard ships as static files.",
+          },
+          { action: "add", content: "New fact." },
+        ],
       },
-    ],
-  });
-  expect(root.querySelector('[data-notebook-form="edit:e2"]')).toBeNull();
-  await click(button(root, "Edit", entryItem(root, "static files")));
-  expect(
-    root.querySelector<HTMLTextAreaElement>('[data-notebook-form="edit:e2"] textarea')!.value,
-  ).toBe("The dashboard is static files.");
+    },
+  ]);
+  expect(chrome().textContent).toContain("Saved");
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
 });
 
-test("Remove asks once in place and then sends a remove", async () => {
-  const root = await opened();
-  await click(button(root, "Remove", entryItem(root, "static files")));
-  const item = entryItem(root, "static files");
-  expect(item.textContent).toContain("Remove this entry?");
-  expect(requests.at(-1)!.method).toBe("GET");
-  await click(button(root, "Remove", item));
-  expect(requests.at(-1)!.body).toEqual({
-    operations: [{ action: "remove", old_text: "The dashboard is static files." }],
-  });
+test("the count follows the text, says how much is too much, and Undo waits for the edit", async () => {
+  await opened();
+  expect(button("Undo").disabled).toBe(false);
+  write("repository:acme/app", "x".repeat(12_005));
+  expect(page().textContent).toContain("12,005 of 12,000 characters. Remove 5 to save.");
+  expect(button("Undo").disabled).toBe(true);
+  write("repository:acme/app", "four");
+  expect(page().textContent).toContain("4 of 12,000 characters");
+});
+
+test("Command S saves edits in several notebooks, and nothing without an edit", async () => {
+  await mounted();
+  await press("s", { metaKey: true });
+  expect(posts()).toEqual([]);
+  expect(chrome().textContent).toContain("No unsaved changes");
+  write("user:u1", "Ship on Friday\n\nCall Jonas.");
+  await open("Repositories", "repository:acme/app");
+  write("repository:acme/app", CHECK);
+  expect(chrome().textContent).toContain("Unsaved changes in your notebook and acme/app");
+  await press("s", { ctrlKey: true });
+  expect(posts().map((request) => request.body)).toEqual([
+    { operations: [{ action: "add", content: "Call Jonas." }] },
+    { operations: [{ action: "remove", old_text: STATIC }] },
+  ]);
+});
+
+test("Escape and Discard changes bring the saved text back", async () => {
+  await mounted();
+  write("user:u1", "Something else");
+  await press("Escape");
+  expect(notes("user:u1").value).toBe("Ship on Friday");
+  write("user:u1", "Something else");
+  page()
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("reset", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  expect(notes("user:u1").value).toBe("Ship on Friday");
+  expect(chrome().textContent).not.toContain("Unsaved");
+  expect(posts()).toEqual([]);
+});
+
+test("the save bar goes away with the page and an unsaved edit survives it", async () => {
+  const notebooks = await mounted();
+  write("user:u1", "Half a thought");
+  notebooks.mount(null, ENGINE);
+  expect(chrome().textContent).toBe("");
+  notebooks.mount(page(), ENGINE);
+  await settle();
+  expect(notes("user:u1").value).toBe("Half a thought");
+  expect(chrome().textContent).toContain("Unsaved changes in your notebook");
 });
 
 test("Undo sends the change id", async () => {
-  const root = await opened();
-  await click(button(root, "Undo"));
+  await opened();
+  await click(button("Undo"));
   expect(requests.at(-1)).toMatchObject({
     method: "POST",
     url: `${ENGINE}/api/notebooks/repository/acme%2Fapp/undo`,
@@ -242,8 +327,8 @@ test("Undo sends the change id", async () => {
   });
 });
 
-test("a full notebook shows the refusal next to Add and keeps the draft", async () => {
-  const root = await opened();
+test("a full notebook shows the refusal in the save bar and keeps the text", async () => {
+  await opened();
   reply = () =>
     Response.json(
       {
@@ -254,9 +339,59 @@ test("a full notebook shows the refusal next to Add and keeps the draft", async 
       },
       { status: 409 },
     );
-  await submit(root, "add", "One more thing.");
-  const form = root.querySelector('[data-notebook-form="add"]')!;
-  expect(form.querySelector('[role="alert"]')!.textContent).toBe(NOTEBOOK_FULL);
-  expect(form.querySelector("textarea")!.value).toBe("One more thing.");
-  expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  const typed = `${CHECK}\n\n${STATIC}\n\nOne more thing.`;
+  write("repository:acme/app", typed);
+  await save();
+  expect(chrome().querySelector('[role="alert"]')!.textContent).toBe(NOTEBOOK_FULL);
+  expect(notes("repository:acme/app").value).toBe(typed);
+  expect(window.document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+});
+
+test("a notebook list that fails to load can be tried again", async () => {
+  reply = () => Response.json({}, { status: 503 });
+  await mounted();
+  expect(page().querySelector('[role="alert"]')!.textContent).toBe("Request failed (503).");
+  reply = answer;
+  await click(button("Try again"));
+  expect(notes("user:u1").value).toBe("Ship on Friday");
+});
+
+const entries = (...bodies: string[]) => bodies.map((body, index) => ({ id: `n${index}`, body }));
+
+test("text becomes operations: moves are nothing, a note with a blank line stays one note", () => {
+  const base = entries("First note here.", "Second\n\nwith two parts", "Third note there.");
+  const edit = (text: string) => notebookOperations({ base, text });
+  expect(edit("Third note there.\n\n\nSecond\n \nwith two parts\n\nFirst note here.\n")).toEqual(
+    [],
+  );
+  expect(edit("Brand new.\n\nFirst note, here.\n\nThird note there.")).toEqual([
+    { action: "remove", old_text: "Second\n\nwith two parts" },
+    { action: "patch", old_text: "First note here.", content: "First note, here." },
+    { action: "add", content: "Brand new." },
+  ]);
+  expect(notebookOperations({ base: entries("teh"), text: "the" })).toEqual([
+    { action: "patch", old_text: "teh", content: "the" },
+  ]);
+});
+
+test("an edit keeps the notes others added, changed or removed meanwhile", () => {
+  const base = entries("Mine.", "Theirs.", "Gone.");
+  const next = [
+    { id: "n0", body: "Mine." },
+    { id: "n1", body: "Theirs, updated." },
+    { id: "n9", body: "Added by an agent." },
+  ];
+  const draft = rebaseNotebookDraft({ base, text: "Mine, edited.\n\nTheirs.\n\nGone." }, next);
+  expect(draft.text).toBe("Mine, edited.\n\nTheirs, updated.\n\nAdded by an agent.");
+  expect(notebookOperations(draft)).toEqual([
+    { action: "patch", old_text: "Mine.", content: "Mine, edited." },
+  ]);
+});
+
+test("refusals read as something to do", () => {
+  expect(notebookError("operation 2: content is 1200 characters, over the 1000 limit")).toBe(
+    "One note is 1,200 characters. Keep each note to 1,000, or split it with a blank line.",
+  );
+  expect(notebookError("operation 1: old_text matches no entry")).toBe(NOTEBOOK_CHANGED);
+  expect(notebookError("the entry has changed since")).toBe("The entry has changed since.");
 });
