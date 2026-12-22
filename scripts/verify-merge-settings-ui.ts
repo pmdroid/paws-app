@@ -28,7 +28,7 @@ queuedItem.githubQueue = {
 const audits: string[] = [];
 /** Keys of each PUT /api/settings/merging body the page sent. */
 const saves: string[][] = [];
-const POINTER = "Repository merge settings live in merge: in each repository's .agents/paws.yaml.";
+const POINTER = "Set for each repository, under merge: in its .agents/paws.yaml.";
 const { store, close } = await openPawsStore({
   url: null,
   pgliteDir: mkdtempSync(join(tmpdir(), "paws-merging-db-")),
