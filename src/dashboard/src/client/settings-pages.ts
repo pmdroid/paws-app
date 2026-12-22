@@ -233,7 +233,6 @@ const MEMBER_PAGES: readonly string[] = [
   "issue-vms",
   "experimental",
 ];
-const SELF_EXPLAINING_PAGES: readonly string[] = ["integrations"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -331,20 +330,45 @@ export function agentAccountsHeader(add = ""): string {
   return `<header class="acct-header"><div><h1 class="acct-heading">${page.name}</h1><p class="acct-lede">${page.description}</p></div>${add}</header>`;
 }
 
+const mountPoint = (id: string, className = "") =>
+  `<div id="${id}"${className ? ` class="${className}"` : ""}></div>`;
+
+/** What each page mounts under its header. The account and access pages also use `#workspace-access`. */
+const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
+  account: () => renderIssueViewPreference(),
+  overview: () => mountPoint("settings-overview"),
+  agents: () => mountPoint("agent-settings", "agent-settings"),
+  merging: () => mountPoint("merge-settings"),
+  brief: () =>
+    mountPoint("brief-settings", "agent-settings") +
+    mountPoint("skill-settings", "skill-settings") +
+    mountPoint("hook-settings", "skill-settings"),
+  repositories: () => mountPoint("repositories-settings"),
+  closeout: () => mountPoint("closeout-settings", "agent-settings"),
+  storage: () =>
+    mountPoint("storage-settings", "agent-settings") +
+    mountPoint("storage-disk-settings", "agent-settings"),
+  limits: () =>
+    mountPoint("queue-settings", "skill-settings") +
+    mountPoint("time-limit-settings", "skill-settings"),
+  "item-limits": () => mountPoint("item-limit-settings", "skill-settings"),
+  telemetry: () => mountPoint("telemetry-settings", "agent-settings"),
+  alerts: () => mountPoint("alert-settings", "agent-settings"),
+  "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
+  "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
+  experimental: () => mountPoint("experimental-settings", "skill-settings"),
+  performance: () => mountPoint("performance-settings"),
+  integrations: () => mountPoint("issue-sources") + mountPoint("doctor-checks"),
+  webhooks: () => mountPoint("webhook-settings"),
+  debug: () => mountPoint("debug-settings", "agent-settings"),
+  members: () => "",
+  audit: () => "",
+};
+
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
-  if (page === "merging")
-    return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
-  if (page === "debug")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="debug-settings" class="agent-settings"></div></div>`;
-  if (page === "webhooks")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="webhook-settings"></div></div>`;
-  if (page === "overview")
-    return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
-  if (page === "account")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p>${renderIssueViewPreference()}</div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="issue-sources"></div><div id="doctor-checks"></div>' : ""}</div>`;
+  return `<header class="settings-head"><div><h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header><div class="settings-body">${SETTINGS_BODIES[page]()}</div>`;
 }

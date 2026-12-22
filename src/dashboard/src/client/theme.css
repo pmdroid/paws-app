@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "video.js/dist/video-js.css";
+@import "./settings.css";
 @source "./**/*.{ts,tsx}";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -2204,11 +2205,11 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 
 .issue-shell,
-.merging-shell {
+.settings-shell {
   height: 100dvh;
 }
 .issue-scroll,
-.merging-scroll {
+.settings-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -2372,42 +2373,8 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
 }
 
-.merging-page {
-  container: settings / inline-size;
-  max-width: 1080px;
-  padding: var(--s-4) var(--s-6) var(--s-5);
-}
-.merging-page > h1 {
-  font-size: var(--t-title);
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.merging-page .merging-lede {
-  margin-block: var(--s-1) var(--s-4);
-  color: var(--g8);
-  font-size: var(--t-body);
-}
 .merge-fields {
   display: block;
-}
-.settings-overview {
-  container: settings / inline-size;
-  max-width: 1080px;
-}
-.settings-overview > h1 {
-  font-size: var(--t-title);
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.settings-overview-lede {
-  margin-block: var(--s-1) var(--s-4);
-  color: var(--g8);
-  font-size: var(--t-body);
-}
-.settings-overview .ds-settings-section {
-  margin-top: 0;
 }
 .settings-overview-hint {
   margin: 0 0 var(--s-2);
@@ -2438,9 +2405,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   font-size: var(--t-meta);
   line-height: 20px;
 }
-.merge-fields > .ds-settings-section:first-child {
-  margin-top: 0;
-}
 .merge-fields .settings-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2460,19 +2424,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .merge-fields #merge-lanes-preview {
   margin-top: var(--s-2);
 }
-#merge-feedback:not(:empty) {
-  color: var(--g7);
-}
-#merge-feedback p {
-  font-size: var(--t-meta);
-}
-#merge-feedback .merge-error {
-  color: var(--bad);
-}
 @media (max-width: 767px) {
-  .merging-page {
-    padding-inline: var(--s-4);
-  }
   .ds-save-bar {
     padding-inline: var(--s-4);
   }

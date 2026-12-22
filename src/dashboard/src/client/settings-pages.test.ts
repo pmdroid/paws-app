@@ -107,7 +107,7 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
   });
   const html = renderSettingsPage("brief");
   expect(html).toContain(
-    '<p class="sub">What coding agents are told: the brief, skills and hooks.</p>',
+    '<p class="settings-lede">What coding agents are told: the brief, skills and hooks.</p>',
   );
   const order = MOVED.map((id) => html.indexOf(`id="${id}"`));
   expect(order.every((at) => at >= 0)).toBe(true);
@@ -121,9 +121,7 @@ test("every Settings and Workspace page shows its title and description with no 
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(page.name);
-    expect(doc.querySelector("h1 + p, h1 + .settings-body > p")?.textContent).toBe(
-      page.description,
-    );
+    expect(doc.querySelector("h1 + p")?.textContent).toBe(page.description);
   }
 });
 
@@ -172,7 +170,7 @@ test("a member can open Repositories and lands on Your account for admin pages",
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(account.name);
-    expect(doc.querySelector(".settings-body > p")?.textContent).toBe(account.description);
+    expect(doc.querySelector("h1 + p")?.textContent).toBe(account.description);
     expect(doc.querySelector("#issue-view-mode")).not.toBeNull();
   }
   const route = { view: "workspace", page: "merging" } as const;
