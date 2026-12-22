@@ -435,6 +435,8 @@ export const workItem = pgTable(
     projectName: text("project_name"),
     /** Label names from the work's source or set when work starts. Settings match on these. */
     labels: jsonb().$type<string[]>().default([]).notNull(),
+    /** How a saved proposal is ranked before start. Null means normal and is unrelated to scheduling. */
+    proposedPriority: text("proposed_priority"),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
     maxFixMs: bigint("max_fix_ms", { mode: "number" }).default(0).notNull(),
@@ -463,6 +465,10 @@ export const workItem = pgTable(
     check(
       "work_item_check_1",
       sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
+    ),
+    check(
+      "work_item_proposed_priority",
+      sql`proposed_priority IS NULL OR proposed_priority IN ('high', 'normal', 'low')`,
     ),
   ],
 );

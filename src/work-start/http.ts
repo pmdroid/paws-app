@@ -1,4 +1,4 @@
-import { TASK_MODES, type TaskMode } from "../core";
+import { PROPOSED_PRIORITIES, TASK_MODES, type ProposedPriority, type TaskMode } from "../core";
 import {
   connectedRepositoriesSteps,
   proposalVisibleSteps,
@@ -189,11 +189,19 @@ function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
     acceptanceCriteria: brief?.acceptanceCriteria ?? null,
     repository: start.repository,
     mode: start.mode,
+    proposedPriority:
+      item.proposedPriority === "high" || item.proposedPriority === "low"
+        ? item.proposedPriority
+        : "normal",
+    proposedBy: start.proposedBy,
   };
 }
 
 type ProposalFields = Partial<
-  Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "repository" | "mode">
+  Pick<
+    SaveWorkInput,
+    "title" | "brief" | "acceptanceCriteria" | "repository" | "mode" | "proposedPriority"
+  >
 >;
 
 function proposalFields(raw: unknown): ProposalFields | string {
@@ -201,7 +209,14 @@ function proposalFields(raw: unknown): ProposalFields | string {
     return "Send the proposal fields as an object.";
   const value = raw as Record<string, unknown>;
   const fields: ProposalFields = {};
-  for (const key of ["title", "brief", "acceptanceCriteria", "repository", "mode"] as const) {
+  for (const key of [
+    "title",
+    "brief",
+    "acceptanceCriteria",
+    "repository",
+    "mode",
+    "proposedPriority",
+  ] as const) {
     if (!(key in value)) continue;
     const entry = value[key];
     if (entry !== null && typeof entry !== "string") return `The ${key} must be text.`;
@@ -209,6 +224,15 @@ function proposalFields(raw: unknown): ProposalFields | string {
       if (!(TASK_MODES as readonly string[]).includes(entry as string))
         return `Paws has no ${entry} mode.`;
       fields.mode = entry as TaskMode;
+    } else if (key === "proposedPriority") {
+      if (entry === null) {
+        fields.proposedPriority = null;
+        continue;
+      }
+      const priority = entry.trim();
+      if (!(PROPOSED_PRIORITIES as readonly string[]).includes(priority))
+        return "Priority must be high, normal or low, or null for normal.";
+      fields.proposedPriority = priority as ProposedPriority;
     } else if (key === "title" || key === "brief") {
       if (typeof entry !== "string") return `The ${key} must be text.`;
       fields[key] = entry;
@@ -462,6 +486,7 @@ type WorkInput = {
   acceptanceCriteria: string | null;
   repository: string | null;
   mode: TaskMode;
+  proposedPriority: ProposedPriority | null;
 };
 
 /** The form's fields, or what is wrong with them. */
@@ -480,15 +505,22 @@ function workInput(body: unknown): WorkInput | string {
   const acceptanceCriteria = text("acceptanceCriteria");
   const repository = text("repository");
   const mode = text("mode") ?? "code";
+  const proposedPriority = text("proposedPriority");
   if (!clientToken) return "Reload the dashboard and try again.";
   if (title === undefined || brief === undefined || acceptanceCriteria === undefined)
     return "Title, brief and acceptance criteria must be text.";
-  if (repository === undefined || mode === undefined) return "Choose a repository and a mode.";
+  if (repository === undefined || mode === undefined || proposedPriority === undefined)
+    return "Choose a repository, a mode and a priority.";
   if ((brief ?? "").length > MAX_TEXT)
     return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
     return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
+  if (
+    proposedPriority !== null &&
+    !(PROPOSED_PRIORITIES as readonly string[]).includes(proposedPriority)
+  )
+    return "Priority must be high, normal or low, or null for normal.";
   return {
     idempotencyKey: clientToken,
     title: title ?? "",
@@ -496,6 +528,7 @@ function workInput(body: unknown): WorkInput | string {
     acceptanceCriteria: acceptanceCriteria?.trim() ? acceptanceCriteria : null,
     repository: repository?.trim() ? repository.trim() : null,
     mode: mode as TaskMode,
+    proposedPriority: proposedPriority as ProposedPriority | null,
   };
 }
 

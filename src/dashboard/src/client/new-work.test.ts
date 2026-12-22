@@ -6,7 +6,9 @@ import {
   createNewWorkSubmit,
   NEW_WORK_API_PATH,
   parseNewWorkOptions,
+  parseProposals,
   renderChosenFiles,
+  renderProposalList,
   renderNewWork,
   createNewWork,
   type NewWorkFields,
@@ -63,6 +65,59 @@ describe("New work form", () => {
     expect(html).toContain('<option selected value="acme/widgets">');
   });
 
+  test("offers the proposal priority and orders proposals high to low, then key", () => {
+    const html = renderNewWork({ repositories: ["acme/widgets"], modes: ["code"] });
+    expect(html).toContain("Priority");
+    expect(html).toContain('<option value="high">High</option>');
+    expect(html).toContain('<option value="normal" selected>Normal</option>');
+    expect(html).toContain('<option value="low">Low</option>');
+    const proposals = parseProposals({
+      proposals: [
+        {
+          itemId: "01C",
+          key: "PAWS-3",
+          version: 0,
+          title: "Low one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "low",
+          proposedBy: "bo",
+        },
+        {
+          itemId: "01B",
+          key: "PAWS-2",
+          version: 0,
+          title: "Normal one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "normal",
+          proposedBy: "bo",
+        },
+        {
+          itemId: "01A",
+          key: "PAWS-1",
+          version: 0,
+          title: "High one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "high",
+          proposedBy: "ada",
+        },
+      ],
+    });
+    expect(proposals.map((proposal) => proposal.itemId)).toEqual(["01A", "01B", "01C"]);
+    const rendered = renderProposalList(proposals);
+    expect(rendered).toContain("Proposed by ada");
+    expect(rendered.indexOf("01A")).toBeLessThan(rendered.indexOf("01B"));
+    expect(rendered.indexOf("01B")).toBeLessThan(rendered.indexOf("01C"));
+  });
+
   test("a double submit sends one request with the CSRF header and the client token", async () => {
     let finish: (response: Response) => void = () => undefined;
     const { sent, send } = stubFetch([
@@ -88,6 +143,7 @@ describe("New work form", () => {
       acceptanceCriteria: null,
       repository: "acme/widgets",
       mode: "code",
+      proposedPriority: "normal",
     });
   });
 
@@ -350,6 +406,51 @@ describe("New work panel", () => {
     expect(calls).toEqual([expect.objectContaining({ title: "Fresh work", brief: "Fresh brief" })]);
     expect(calls[0]!["action"]).toBeUndefined();
     expect(calls[0]!["itemId"]).toBeUndefined();
+  });
+
+  test("an edit keeps its priority selection when the save is refused", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: null,
+      repository: "acme/web",
+      mode: "code",
+      proposedPriority: "low",
+      proposedBy: "ada",
+    };
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        calls.push(JSON.parse(init.body as string) as Record<string, unknown>);
+        return Response.json(
+          { error: "The work changed after you looked at it." },
+          { status: 409 },
+        );
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
+    expect(priority.value).toBe("low");
+    priority.value = "high";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => calls.length > 0);
+    await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
+    expect(priority.value).toBe("high");
+    expect(calls[0]).toMatchObject({
+      action: "revise",
+      fields: expect.objectContaining({ proposedPriority: "high" }),
+    });
   });
 
   test("a save in flight locks the fields so late edits are not discarded", async () => {
