@@ -129,16 +129,12 @@ describe("Settings → Merging", () => {
     expect((sent!.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
   });
 
-  test("Repository settings: no per-repository controls, a pointer to paws.yaml, none saved", async () => {
+  test("Repository settings: no per-repository controls or pointer to paws.yaml, none saved", async () => {
     const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain(
-      '<p class="ds-hint" id="merge-repository-settings">Set for each repository, under <span class="mono">merge:</span> in its <span class="mono">.agents/paws.yaml</span>.</p>',
-    );
-    expect(html).toContain(
-      "High-risk paths, ignored comments, review apps, and how long Paws collects pull request comments.",
-    );
     for (const gone of [
+      'id="merge-repository-settings"',
+      "Repository settings",
       "Ignored PR comments",
       "Repositories and projects",
       "Package roots",
@@ -178,11 +174,10 @@ describe("Settings → Merging", () => {
     expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 
-  test("Pull request comments: the wait lives in paws.yaml and the page has no fields for it", () => {
+  test("Pull request comments: the page has no fields for the wait", () => {
     const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
     expect(html).not.toContain("Pull request comments");
     expect(html).not.toContain('name="comment-quiet"');
-    expect(html).toContain("how long Paws collects pull request comments");
     expect(mergeSettingsBody(data())).not.toHaveProperty("commentWait");
   });
 

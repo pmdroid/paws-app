@@ -1,7 +1,6 @@
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
-import { createCloseoutSettings } from "./closeout-settings";
 import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
@@ -24,7 +23,6 @@ import { createTelemetrySettings } from "./telemetry-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createLimitSettings } from "./limit-settings";
 import { createWebhookSettings } from "./webhook-settings";
-import { mountRepositorySettings } from "./repository-settings";
 
 export function createSettingsMounts(paint: () => void) {
   const settings = createAgentSettings(paint);
@@ -39,7 +37,6 @@ export function createSettingsMounts(paint: () => void) {
   const storageDisk = createStorageDisk();
   const performancePage = createPerformance();
   const issueVmSettings = createIssueVmSettings();
-  const closeoutSettings = createCloseoutSettings();
   const runnerVmKeys = createRunnerVmKeys();
   const debugSettings = createDebugSettings();
   const issueSources = createIssueSources();
@@ -56,7 +53,6 @@ export function createSettingsMounts(paint: () => void) {
   return {
     mount(engine: string) {
       dropStaleSaveBar();
-      mountRepositorySettings(engine);
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
       if (overviewRoot) overview.mount(overviewRoot, engine);
@@ -87,8 +83,6 @@ export function createSettingsMounts(paint: () => void) {
       debugSettings.mount(document.querySelector<HTMLElement>("#debug-settings"), engine);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
-      const closeoutRoot = document.querySelector<HTMLElement>("#closeout-settings");
-      if (closeoutRoot) closeoutSettings.mount(closeoutRoot, engine);
       const runnerVmKeysRoot = document.querySelector<HTMLElement>("#runner-vm-keys");
       if (runnerVmKeysRoot) runnerVmKeys.mount(runnerVmKeysRoot, engine);
       const issueSourcesRoot = document.querySelector<HTMLElement>("#issue-sources");

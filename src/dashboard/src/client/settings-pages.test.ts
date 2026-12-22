@@ -54,12 +54,15 @@ test("an old settings link to a workspace page opens Workspace for admins and Yo
   expect(settingsRedirect("/workspace/merging")).toBeNull();
   expect(settingsRedirect("/workspace/workspace")).toBe("/workspace/integrations");
   expect(settingsRedirect("/settings/workspace")).toBe("/workspace/integrations");
+  expect(settingsRedirect("/workspace/repositories")).toBe("/workspace/agents");
+  expect(settingsRedirect("/workspace/closeout")).toBe("/workspace/agents");
   expect(SETTINGS_PAGES.map((page) => page.name)).not.toContain("Workspace access");
   setSettingsAdmin(false);
   expect(settingsRedirect("/workspace/workspace")).toBe("/settings/account");
   expect(settingsRedirect("/settings/merging")).toBe("/settings/account");
   expect(settingsRedirect("/workspace/merging")).toBe("/settings/account");
   expect(settingsRedirect("/workspace")).toBe("/settings/account");
+  expect(settingsRedirect("/settings/repositories")).toBe("/workspace/agents");
   expect(settingsRedirect("/settings/agent-accounts")).toBeNull();
 });
 
@@ -156,15 +159,12 @@ test("Overview is an admin Workspace page independent of experiments", () => {
   setSettingsAdmin(true);
 });
 
-test("a member can open Repositories and lands on Your account for admin pages", () => {
+test("a member can open Agents and lands on Your account for admin pages", () => {
   setSettingsAdmin(false);
-  expect(renderSettingsPage("repositories")).toContain('id="repositories-settings"');
+  expect(renderSettingsPage("agents")).toContain('id="agent-settings"');
   const account = USER_SETTINGS_PAGES.find((entry) => entry.id === "account")!;
   for (const page of WORKSPACE_PAGES.filter(
-    (entry) =>
-      !["agents", "repositories", "item-limits", "issue-vms", "splits", "experimental"].includes(
-        entry.id,
-      ),
+    (entry) => !["agents", "item-limits", "issue-vms", "splits", "experimental"].includes(entry.id),
   )) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);

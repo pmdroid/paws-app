@@ -3,7 +3,6 @@ export const routes: readonly string[] = `
 /api/settings/agents
 /api/settings/brief
 /api/settings/brief/preview
-/api/settings/closeout-summary
 /api/settings/cost-export
 /api/settings/cost-export/check
 /api/settings/cost-export/run

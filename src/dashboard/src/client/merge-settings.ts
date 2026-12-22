@@ -159,27 +159,23 @@ export function renderMergeSettings(view: View): string {
       : '<p class="settings-empty" role="status">Loading merging settings…</p>';
   const data = view.data;
   const repos = { upToDate: data.upToDateRule ?? [] };
+  const more = [
+    checksSection(data),
+    sessionSection(data, view),
+    data.hotFiles ||
+    data.overlapHold !== undefined ||
+    data.conflictProneAfter !== undefined ||
+    data.conflictProneDays !== undefined
+      ? hotFileSection(data, view)
+      : "",
+  ].join("\n      ");
   return `<form id="merge-settings-form">
     <fieldset class="settings-merging" ${view.busy ? "disabled" : ""}>
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
-      ${settingsSection("More")}
-      ${checksSection(data)}
-      ${sessionSection(data, view)}
-      ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
-      ${repositoryRow()}
+      ${more.trim() ? `${settingsSection("More")}\n      ${more}` : ""}
     </fieldset></form>`;
-}
-
-function repositoryRow(): string {
-  return settingsRow(
-    {
-      label: "Repository settings",
-      hint: "High-risk paths, ignored comments, review apps, and how long Paws collects pull request comments.",
-    },
-    '<p class="ds-hint" id="merge-repository-settings">Set for each repository, under <span class="mono">merge:</span> in its <span class="mono">.agents/paws.yaml</span>.</p>',
-  );
 }
 
 export function mergeSaveBar(view: View): SaveBarState | null {

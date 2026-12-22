@@ -76,20 +76,6 @@ export const WORKSPACE_PAGES = [
     ],
   },
   {
-    id: "repositories",
-    name: "Repositories",
-    description: "Repository settings live in each repository's .agents/paws.yaml.",
-
-    sections: [],
-  },
-  {
-    id: "closeout",
-    name: "Closeout",
-    description:
-      "What Closeout checks before a change is accepted, read from each repository's .agents/closeout.yaml.",
-    sections: ["Source", "Re-run after a failed check", "Checks", "Test selection"],
-  },
-  {
     id: "storage",
     name: "Storage",
     description: "Where Paws keeps evidence and Closeout logs, and how long it keeps them.",
@@ -258,13 +244,7 @@ export const userSettingsPages = () => USER_SETTINGS_PAGES;
 export const workspacePages = () => WORKSPACE_PAGES;
 
 const settingsRoleListeners = new Set<() => void>();
-const MEMBER_PAGES: readonly string[] = [
-  "agents",
-  "repositories",
-  "item-limits",
-  "issue-vms",
-  "experimental",
-];
+const MEMBER_PAGES: readonly string[] = ["agents", "item-limits", "issue-vms", "experimental"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -342,6 +322,9 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
+/** Pages that only showed what each repository's `.agents/*.yaml` sets; old links land on Agents. */
+const RETIRED_PAGES: readonly string[] = ["repositories", "closeout"];
+
 export function settingsRedirect(path: string): string | null {
   const [head, page] = path
     .replace(/^#/, "")
@@ -350,6 +333,8 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
+  if ((head === "settings" || head === "workspace") && RETIRED_PAGES.includes(page ?? ""))
+    return "/workspace/agents";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))
@@ -375,8 +360,6 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
     mountPoint("brief-settings", "settings-instructions") +
     mountPoint("skill-settings", "settings-instructions") +
     mountPoint("hook-settings", "settings-instructions"),
-  repositories: () => mountPoint("repositories-settings"),
-  closeout: () => mountPoint("closeout-settings", "settings-closeout"),
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () => mountPoint("limit-settings"),
   "item-limits": () => mountPoint("item-limit-settings"),

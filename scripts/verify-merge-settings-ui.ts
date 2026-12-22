@@ -28,7 +28,6 @@ queuedItem.githubQueue = {
 const audits: string[] = [];
 /** Keys of each PUT /api/settings/merging body the page sent. */
 const saves: string[][] = [];
-const POINTER = "Set for each repository, under merge: in its .agents/paws.yaml.";
 const { store, close } = await openPawsStore({
   url: null,
   pgliteDir: mkdtempSync(join(tmpdir(), "paws-merging-db-")),
@@ -91,7 +90,7 @@ try {
     const discard = page.locator("#merge-discard");
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     await expect(order).toBeVisible();
-    await expect(page.locator("#merge-repository-settings")).toHaveText(POINTER);
+    await expect(page.locator("#merge-repository-settings")).toHaveCount(0);
     // No per-repository control is left: repository rows, high-risk paths, review apps,
     // ignored comments or suggested findings.
     for (const gone of [
