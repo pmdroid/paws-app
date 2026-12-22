@@ -30,6 +30,8 @@ import {
   RunnerResultSchema,
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
+  runnerReleaseAtLeast,
+  TASK_FOLLOW_UPS_RUNNER_VERSION,
   withRejectedFields,
   type RunnerCommand,
   type RunnerResult,
@@ -309,13 +311,21 @@ export function createRunnerResults(options: {
       if (!text.success || (stableKey !== undefined && !stableKey.success)) return false;
       return store.transaction(function* (q) {
         const row = yield* itemRunnerFollowUpTargetSteps(q, itemId, runnerLeaseCutoff(now()));
-        if (!row || !followUpsSupported(row.version)) return false;
+        if (!row) return false;
+        let type: RunnerCommand["type"];
         try {
-          if ((yield* currentSteps(q, row.runId, row.generation)).type !== "run") return false;
+          type = (yield* currentSteps(q, row.runId, row.generation)).type;
         } catch (caughtError1) {
           journalCaught(caughtError1, "runner-results.deliverFollowUp.current", itemId);
           return false;
         }
+        if (type !== "run" && type !== "task") return false;
+        if (
+          type === "task"
+            ? !runnerReleaseAtLeast(row.version, TASK_FOLLOW_UPS_RUNNER_VERSION)
+            : !followUpsSupported(row.version)
+        )
+          return false;
         yield* insertRunnerFollowUpSteps(q, {
           runId: row.runId,
           generation: row.generation,

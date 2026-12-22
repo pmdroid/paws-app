@@ -15,6 +15,7 @@ import {
   runnerResultMatchesSteps,
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
+  syncSteps,
   unansweredRunnerQuestionsSteps,
   type Db,
 } from "../src/db";
@@ -26,6 +27,8 @@ import {
   withoutForeignKeys,
   type PgliteTestDb,
 } from "./pglite-fixtures";
+import { createRunnerResults } from "../src/runner-results";
+import type { RunnerCommand } from "../src/runner-protocol";
 import { seedRunner, seedWork } from "./runner-rows";
 
 const open: PgliteTestDb[] = [];
@@ -202,6 +205,49 @@ describePglite((connect) => {
     expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 1))).toEqual([
       { sequence: 2, body: "second" },
       { sequence: 3, body: "third" },
+    ]);
+  });
+
+  test("a task command takes keyed follow-ups only on runners that poll them", async () => {
+    const db = await connected(connect);
+    await seedRunner(db, "box");
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.runnerHostStatus)
+        .values({ runnerId: "box", runnerVersion: "0.1.140", reportedAt: 0 }),
+    );
+    await db.run((q) => insertWorkItemSteps(q, "item"));
+    await db.run((q) =>
+      q.exec(
+        q.orm.update(q.t.workItem).set({ currentRunId: "run" }).where(eq(q.t.workItem.id, "item")),
+      ),
+    );
+    await seedWork(db, "run", "box", { leaseUntil: 100 });
+    const command = {
+      type: "task",
+      id: "command",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+    } as unknown as RunnerCommand;
+    const work = {
+      currentSteps: () => syncSteps(() => ({ command })),
+    } as unknown as Parameters<typeof createRunnerResults>[0]["work"];
+    const results = createRunnerResults({ store: db, work, now: () => 1 });
+
+    expect(await results.deliverFollowUp("item", "Use the blue palette.", "message-1")).toBe(false);
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ runnerVersion: "0.1.141" })
+          .where(eq(q.t.runnerHostStatus.runnerId, "box")),
+      ),
+    );
+    expect(await results.deliverFollowUp("item", "Use the blue palette.", "message-1")).toBe(true);
+    expect(await results.deliverFollowUp("item", "Use the blue palette.", "message-1")).toBe(true);
+    expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 0))).toEqual([
+      { sequence: 1, body: "Use the blue palette." },
     ]);
   });
 });
