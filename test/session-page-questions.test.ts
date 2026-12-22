@@ -20,16 +20,14 @@ import { attachOrchestrator } from "../src/loop";
 import {
   LINK_ASK_ANSWER_PATH,
   QUESTION_ANSWER_PATH,
-  SESSION_TIMELINE_PATH,
   getQuestion,
   handleLinkAskAnswer,
   handleQuestionAnswer,
-  handleSessionTimeline,
-  type SessionTimeline,
 } from "../src/questions";
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { sessionTimeline } from "./session-timeline";
 
 const NOW = 1_700_000_000_000;
 const principal = { workspaceId: "ws", userId: "user-2" };
@@ -88,12 +86,6 @@ function orchestratorFor(db: Db) {
   });
 }
 
-const timeline = async (db: Db, itemId: string, sessionIds: readonly string[] = []) =>
-  handleSessionTimeline(
-    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${itemId}`),
-    { store: db, principal, sessionIds },
-  );
-
 const mirror = (db: Db, on: boolean) =>
   db.run((q) =>
     updateSettingSectionsSteps(q, ["linear_session"], (stored) => ({
@@ -138,24 +130,14 @@ test("the person who started work with no source answers in Paws, it resumes and
     expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.resume)).toBe(true);
     expect((await listOutbox(db)).filter((row) => row.target === "linear")).toEqual([]);
 
-    const read = await timeline(db, item.id);
-    expect(read?.status).toBe(200);
-    const body = (await read!.json()) as SessionTimeline;
-    expect(body).toMatchObject({
-      itemId: item.id,
-      sessionId: item.sessionId,
-      pawsOnly: true,
-      mirrorQuestions: false,
-      openQuestionId: null,
-    });
-    expect(body.questions).toEqual([
+    const page = await sessionTimeline(db, item.id);
+    expect(page).toMatchObject({ pawsOnly: true, mirrorQuestions: false, openQuestionId: null });
+    expect(page.questions).toEqual([
       expect.objectContaining({
         id: question.id,
         status: "answered",
         answer: "Yes",
-        answeredBy: "linear-2",
         answeredByName: "Pat",
-        answerable: false,
       }),
     ]);
   } finally {
@@ -199,14 +181,10 @@ test("with the mirror off a question stays out of Linear and other activity stil
     expect(byId(note)).toMatchObject({ status: "dropped", error: QUESTIONS_NOT_MIRRORED });
     expect(byId(thought)?.status).toBe("pending");
 
-    expect((await timeline(db, item.id, ["ses_other"]))?.status).toBe(404);
-    const read = await timeline(db, item.id, ["ses_7"]);
-    const body = (await read!.json()) as SessionTimeline;
-    expect(body.mirrorQuestions).toBe(false);
-    expect(body.pawsOnly).toBe(false);
-    expect(body.activities.map((entry) => ({ kind: entry.kind, body: entry.body }))).toEqual([
-      { kind: "thought", body: "Reading the policy" },
-    ]);
+    expect(await sessionTimeline(db, item.id)).toMatchObject({
+      mirrorQuestions: false,
+      pawsOnly: false,
+    });
 
     await mirror(db, true);
     const mirrored = await enqueueOutboxOnce(db, {
@@ -218,32 +196,6 @@ test("with the mirror off a question stays out of Linear and other activity stil
       now: NOW + 2,
     });
     expect((await listOutbox(db)).find((row) => row.id === mirrored)?.status).toBe("pending");
-  } finally {
-    await close();
-  }
-});
-
-test("the session page needs a signed-in member and names an item", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await workspace(db);
-    const item = await pawsOnlyItem(db, "native-2");
-    const signedOut = await handleSessionTimeline(
-      new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${item.id}`),
-      { store: db, principal: undefined, sessionIds: undefined },
-    );
-    expect(signedOut?.status).toBe(401);
-    const missing = await handleSessionTimeline(
-      new Request(`https://paws.example${SESSION_TIMELINE_PATH}`),
-      { store: db, principal, sessionIds: [] },
-    );
-    expect(missing?.status).toBe(400);
-    expect((await timeline(db, "nothing"))?.status).toBe(404);
-    const stranger = await handleSessionTimeline(
-      new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${item.id}`),
-      { store: db, principal: { workspaceId: "ws", userId: "user-9" }, sessionIds: [] },
-    );
-    expect(stranger?.status).toBe(404);
   } finally {
     await close();
   }
@@ -289,7 +241,7 @@ test("a workspace admin decides a link ask on work with no source; another membe
     expect(
       (await listOutbox(db)).filter((row) => row.target === "linear" && row.status === "pending"),
     ).toEqual([]);
-    const body = (await (await timeline(db, item.id))!.json()) as SessionTimeline;
+    const body = await sessionTimeline(db, item.id);
     expect(body.activities.some((entry) => entry.body.includes("approved the high-risk"))).toBe(
       true,
     );

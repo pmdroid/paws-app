@@ -1,7 +1,6 @@
 import {
   askedQuestionRowSteps,
   insertQuestionRowSteps,
-  itemQuestionRowsSteps,
   nextQueuedQuestionRowSteps,
   openQuestionRowSteps,
   questionEventConsumedSteps,
@@ -133,11 +132,6 @@ export function* nextQueuedQuestionSteps(q: Q, sessionId: string): Steps<StoredQ
 
 export function* questionReplyConsumedSteps(q: Q, sessionId: string, eventKey: string) {
   return yield* questionEventConsumedSteps(q, sessionId, eventKey);
-}
-
-/** Every question asked on an item, oldest first. */
-export function* itemQuestionsSteps(q: Q, itemId: string): Steps<StoredQuestion[]> {
-  return (yield* itemQuestionRowsSteps(q, itemId)).map(mapQuestion);
 }
 
 function mapQuestion(row: QuestionRow): StoredQuestion {

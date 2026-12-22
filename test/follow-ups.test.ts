@@ -8,6 +8,7 @@ import {
   listWorkGroupChildrenSteps,
   recordConfirmedRemoteMergeSteps,
   savePullRequestDraftSteps,
+  workspaceSessionIds,
   workStartSteps,
   type Db,
 } from "../src/db";
@@ -97,6 +98,10 @@ const drafts: SubIssueDraft[] = [
   },
 ];
 
+/** What the server lets a member see: their sessions and the workspace's work with none. */
+const visibleTo = (db: Db, actor: StartActor) =>
+  workspaceSessionIds(db, actor.workspaceId, actor.userId, "client");
+
 test("a plan on native work saves its steps as proposed child work items in order", async () => {
   const db = await openStore();
   const origin = await startedOrigin(db);
@@ -179,7 +184,7 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
   });
   const handle = createFollowUpRoute({ db, now: () => 4_000 });
   // Work started in Paws has no session: every member of its workspace sees it.
-  const post = (path: string, body: unknown, principal: StartActor = BO) =>
+  const post = async (path: string, body: unknown, principal: StartActor = BO) =>
     handle(
       new Request(`${ORIGIN}${path}`, {
         method: "POST",
@@ -190,7 +195,7 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
         },
         body: JSON.stringify(body),
       }),
-      { principal, session, origin: ORIGIN, sessionIds: [] },
+      { principal, session, origin: ORIGIN, sessionIds: await visibleTo(db, principal) },
     );
   const [first, second] = saved.items;
   const proposed = (await db.run((q) => workStartSteps(q, first!.id)))!;
@@ -248,7 +253,7 @@ test("a pre-existing finding on native work is kept as a follow-up in Paws, once
     file: undefined,
     now: () => 4_000,
   });
-  const post = () =>
+  const post = async () =>
     handle(
       new Request(`${ORIGIN}/api/review-findings/issues`, {
         method: "POST",
@@ -264,7 +269,7 @@ test("a pre-existing finding on native work is kept as a follow-up in Paws, once
           explanation: finding.explanation,
         }),
       }),
-      { principal: BO, session, origin: ORIGIN, sessionIds: [] },
+      { principal: BO, session, origin: ORIGIN, sessionIds: await visibleTo(db, BO) },
     );
   const first = await post();
   expect(first?.status).toBe(200);

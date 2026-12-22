@@ -6,7 +6,7 @@ import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { ownerWorkspaceSteps } from "./item-workspace";
-import { MAX_WORK_ITEM_PROJECT_LENGTH } from "../core";
+import { MAX_WORK_ITEM_PROJECT_LENGTH, WORK_KEY_FORMAT } from "../core";
 import type { Q, Steps } from "./db";
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -94,7 +94,6 @@ const decode = (raw: string | null) =>
     : [];
 const deliveryKey = (workspace: string, subscription: string) =>
   `webhook:${workspace}:${subscription}:`;
-const identifier = /^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,9}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A plain project id as a work item keeps it: trimmed, printable and of bounded length. */
 const plainProject = (id: string) =>
@@ -331,7 +330,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     fromLinear
       ? !item.sessionKey ||
         issueKey === null ||
-        !identifier.test(issueKey) ||
+        !WORK_KEY_FORMAT.test(issueKey) ||
         !uuid.test(issueId) ||
         (projectId !== null && !uuid.test(projectId))
       : projectId !== null && !plainProject(projectId)

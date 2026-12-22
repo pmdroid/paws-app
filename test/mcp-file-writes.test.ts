@@ -18,7 +18,6 @@ import {
 import {
   createLiveAttachmentStore,
   decideMcpFileWrite,
-  FILE_WRITE_TOOL_NAMES,
   fakeRuntimeReader,
   MCP_PATH,
   repositoryOf,
@@ -344,7 +343,6 @@ describe("add_attachment", () => {
       idempotencyKey: "ro",
     }).catch((caught: unknown) => caught);
     expect(String(error)).toContain("add_attachment not found");
-    expect(FILE_WRITE_TOOL_NAMES).toContain("add_attachment");
   });
 });
 

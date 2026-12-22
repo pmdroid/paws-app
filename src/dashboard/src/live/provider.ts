@@ -62,7 +62,7 @@ import {
   linearConversationUrl,
   listBlockedConversationsSteps,
   listCiRerunsForItemsSteps,
-  listWorkItemOriginsSteps,
+  listMcpWorkOriginViewsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
   listRunsForItemsSteps,
@@ -1704,7 +1704,7 @@ function* itemReadsSteps(
     active: yield* runnerWorkActiveForRunsSteps(q, running),
     pauses: yield* usagePausesSteps(q, running),
     quotaChecks: yield* quotaCheckedAtSteps(q),
-    origins: yield* listWorkItemOriginsSteps(q, ids),
+    origins: yield* listMcpWorkOriginViewsSteps(q, ids),
   };
 }
 
@@ -1722,7 +1722,7 @@ function originOf(reads: ItemReads, record: WorkItemRecord): Pick<StatusItem, "o
         ? { state: "requested", requestedAt: new Date(origin.startRequestedAt).toISOString() }
         : undefined;
   return {
-    origin: { via: origin.via, proposedBy: origin.proposer, client: origin.clientName },
+    origin: { via: "mcp", proposedBy: origin.proposer, client: origin.clientName },
     ...(start === undefined ? {} : { start }),
   };
 }

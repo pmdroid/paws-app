@@ -19,14 +19,11 @@ import {
   NEEDS_INPUT_PATH,
   QUESTION_ANSWER_JOB,
   QUESTION_ANSWER_PATH,
-  SESSION_TIMELINE_PATH,
   getQuestion,
   handleLinkAskAnswer,
   handleNeedsInput,
   handleQuestionAnswer,
-  handleSessionTimeline,
   runQueuedAnswer,
-  type SessionTimeline,
 } from "../src/questions";
 import {
   SESSION_MESSAGE_JOB,
@@ -127,12 +124,6 @@ const post = (path: string, body: Record<string, unknown>) =>
     body: JSON.stringify(body),
   });
 
-const readTimeline = async (db: Db, principal: Person, itemId: string) =>
-  (await handleSessionTimeline(
-    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${itemId}`),
-    { store: db, principal, sessionIds: [] },
-  ))!;
-
 const messageAs = async (
   db: Db,
   principal: Person,
@@ -156,7 +147,7 @@ async function queuedByOlga(db: Db, queue: string) {
   return { ...job, payload: { ...(job.payload as Record<string, unknown>), ...OLGA } };
 }
 
-test("only members of the workspace the work belongs to read and message its session", async () => {
+test("only members of the workspace the work belongs to message its session", async () => {
   const { db, close } = await tempStore();
   try {
     await twoWorkspaces(db);
@@ -167,14 +158,10 @@ test("only members of the workspace the work belongs to read and message its ses
       return "sent";
     };
 
-    expect((await readTimeline(db, OLGA, item.id)).status).toBe(404);
     expect((await messageAs(db, OLGA, item.id, send)).status).toBe(404);
     expect((await messageAs(db, OLGA, item.id, send, true)).status).toBe(404);
     expect(sent).toEqual([]);
 
-    const seen = await readTimeline(db, PAT, item.id);
-    expect(seen.status).toBe(200);
-    expect(((await seen.json()) as SessionTimeline).pawsOnly).toBe(true);
     expect((await messageAs(db, PAT, item.id, send)).status).toBe(200);
     expect(sent).toEqual(["paws:pat"]);
 
@@ -359,11 +346,11 @@ test("older work with no start record is reached from its owner's workspace, or 
     await twoWorkspaces(db);
     const owned = await pawsWork(db, "native-6", false);
     const unowned = await pawsWork(db, "native-7", false, null);
-    expect((await readTimeline(db, OLGA, owned.id)).status).toBe(404);
-    expect((await readTimeline(db, PAT, owned.id)).status).toBe(200);
+    expect((await messageAs(db, OLGA, owned.id, async () => "sent")).status).toBe(404);
+    expect((await messageAs(db, PAT, owned.id, async () => "sent")).status).toBe(200);
     // Nothing says whose work this is, so with two workspaces neither reaches it.
-    expect((await readTimeline(db, OLGA, unowned.id)).status).toBe(404);
-    expect((await readTimeline(db, PAT, unowned.id)).status).toBe(404);
+    expect((await messageAs(db, OLGA, unowned.id, async () => "sent")).status).toBe(404);
+    expect((await messageAs(db, PAT, unowned.id, async () => "sent")).status).toBe(404);
   } finally {
     await close();
   }
@@ -375,7 +362,7 @@ test("older work with no record of a workspace stays in reach when there is only
     await addWorkspace(db, "ws");
     await addMember(db, PAT, "member");
     const item = await pawsWork(db, "native-8", false, null);
-    expect((await readTimeline(db, PAT, item.id)).status).toBe(200);
+    expect((await messageAs(db, PAT, item.id, async () => "sent")).status).toBe(200);
   } finally {
     await close();
   }

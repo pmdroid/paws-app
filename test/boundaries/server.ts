@@ -1,4 +1,5 @@
 export default [
+  "core",
   "credentials",
   "issue-vm",
   "infra-costs",
@@ -30,7 +31,6 @@ export default [
   "follow-ups",
   "issue-intake",
   "issue-sources",
-  "work-start",
   "work-files",
   "mcp",
   "mcp-oauth",

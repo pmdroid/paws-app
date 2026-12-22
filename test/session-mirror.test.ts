@@ -32,12 +32,7 @@ import {
   type SessionMirrorEvent,
   type SessionMirrorInboundEvent,
 } from "../src/plugins";
-import {
-  SESSION_TIMELINE_PATH,
-  getQuestion,
-  handleSessionTimeline,
-  type SessionTimeline,
-} from "../src/questions";
+import { getQuestion } from "../src/questions";
 import {
   MAX_MIRROR_ACT_ATTEMPTS,
   MAX_MIRROR_DELIVERY_ATTEMPTS,
@@ -48,6 +43,7 @@ import {
 import { askPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { sessionTimeline } from "./session-timeline";
 
 const START = 1_700_000_000_000;
 const ISSUE = { externalId: "iss-1", key: "FAKE-1" };
@@ -213,12 +209,6 @@ const inbound = (eventId: string) => db.run((q) => sessionMirrorInboundSteps(q, 
 const shown = (sessionId: string): SessionMirrorEvent[] =>
   provider.sessionMirror.shown.get(provider.sessionMirror.sessions.get(sessionId) ?? "") ?? [];
 
-const timeline = async (itemId: string) =>
-  (await (await handleSessionTimeline(
-    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${itemId}`),
-    { store: db, principal: { workspaceId: "ws", userId: "user-2" }, sessionIds: [] },
-  ))!.json()) as SessionTimeline;
-
 function expectAllOk(checks: readonly IssueProviderContractCheck[]) {
   expect(
     checks.filter((check) => !check.ok).map((check) => `${check.name}: ${check.detail}`),
@@ -298,7 +288,7 @@ describe("the session mirror contract", () => {
     await send([said]);
     expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
     expect((await inbound(said.eventId))?.outcome).toBe("applied");
-    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
       "Pat sent a message: Use the blue palette.",
     );
 
@@ -348,7 +338,7 @@ describe("the session mirror contract", () => {
     });
     await send([stop]);
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
-    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
       "Pat stopped the work.",
     );
 
@@ -436,7 +426,7 @@ describe("a failing mirror", () => {
 
     // Paws stays the record: nothing reached the mirror, and nothing is missing in Paws.
     expect(shown(item.sessionId)).toEqual([]);
-    expect((await timeline(item.id)).activities.map((entry) => entry.body)).toContain(
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
       "Reading the issue.",
     );
     const waiting = await stored(item.sessionId);

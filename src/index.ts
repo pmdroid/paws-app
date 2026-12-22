@@ -389,7 +389,6 @@ import {
 } from "./probe-collector";
 import {
   handleLinkAskAnswer,
-  handleSessionTimeline,
   handleNeedsInput,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
@@ -2706,8 +2705,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           sessionIds,
           submit: async (input) => (orchestrator ? orchestrator.decideLinkAsk(input) : "rejected"),
         }),
-      sessionTimeline: (request, principal, sessionIds) =>
-        handleSessionTimeline(request, { store, principal, sessionIds }),
       sessionMessages: (request, principal, sessionIds) =>
         handleSessionMessage(request, {
           store,
