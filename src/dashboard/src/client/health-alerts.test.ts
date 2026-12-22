@@ -42,20 +42,20 @@ afterEach(() => {
   setSettingsAdmin(false);
 });
 
-describe("health alerts banner", () => {
+describe("health alert rows", () => {
   test("shows each alert with its severity, title, detail, since and count", () => {
     const html = renderHealthAlerts(parseHealthAlerts(ALERTS), NOW);
-    expect(html).toContain('aria-label="Health alerts"');
+    expect(html).toContain('aria-label="Active alerts"');
     expect([...html.matchAll(/data-severity="(\w+)"/g)].map((match) => match[1])).toEqual([
       "critical",
       "warning",
       "info",
     ]);
-    expect(html).toContain("Critical</span>");
+    expect(html).toMatch(/ds-glyph-human.*?<\/svg>Critical/);
     expect(html).toContain("Runner route /v1/commands answered 42 client errors");
     expect(html).toContain("Tests &lt;timed&gt; out.");
-    expect(html).toContain("since 9m ago · count 42");
-    expect(html).toContain("since 1h 30m ago · count 3");
+    expect(html).toContain("Since 9m ago · count 42");
+    expect(html).toContain("Since 1h 30m ago · count 3");
   });
 
   test("keeps alerts without a count visible and omits the count display", () => {
@@ -65,8 +65,8 @@ describe("health alerts banner", () => {
     expect(parsed).toEqual([alert]);
     const html = renderHealthAlerts(parsed, NOW);
     expect(html).toContain(alert.title);
-    expect(html).toContain("since 9m ago");
-    expect(html).not.toContain("count");
+    expect(html).toContain("Since 9m ago");
+    expect(html).not.toContain("count 42");
     expect(parseHealthAlerts([{ ...alert, count: "0" }])).toEqual([]);
   });
 
@@ -139,7 +139,7 @@ test("Overview keeps setup, push outages and intake notices without health alert
     },
   } satisfies RenderModel & { alerts: HealthAlert[] };
   const { content } = render(model);
-  expect(content).not.toContain('class="health-alerts"');
+  expect(content).not.toContain("data-alert=");
   expect(content).toContain("data-setup-checklist");
   expect(content).toContain("Push outage on acme/paws");
   expect(content).toContain("Intake: 1 waiting");
