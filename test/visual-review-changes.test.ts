@@ -769,7 +769,7 @@ test("native marks resolve one review on the Paws session and deliver once", asy
           root,
           principal: { workspaceId: "ws-1", userId: "user-sam" },
           sessionIds: [],
-          submit: (input) => orchestrator.requestVisualReviewChanges(input),
+          submit: (input) => orchestrator.decideLinkAsk({ ...input, decision: "changes" }),
           now: () => NOW + 10,
         },
       ))!;

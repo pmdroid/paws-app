@@ -233,7 +233,6 @@ import {
   getCloseoutProgressSteps,
   getWorkItemSteps,
   openSpendLinkAsksSteps,
-  sourcelessItemDeciderSteps,
   type LinkAsk,
   publicationHeldWorkSteps,
   listWorkItemEventRowsSteps,
@@ -405,7 +404,6 @@ import {
   withCloseoutOutput,
   type EvidenceObjects,
   type EvidenceStorage,
-  type VisualReviewBinding,
 } from "../evidence";
 import {
   createWorkFileArtifactPublisher,
@@ -806,7 +804,6 @@ import {
   postNoteSteps,
   reviewable,
   visualReviewApprovalsSteps,
-  visualReviewBindingValidSteps,
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
 } from "./visual-review";
@@ -15135,7 +15132,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     note: string;
     marks: readonly VisualReviewMark[];
     actor?: { workspaceId: string; userId: string; name: string };
-    binding?: VisualReviewBinding;
   }): Promise<"answered" | "forbidden" | "rejected"> {
     const open = await this.store.run((q) => getQuestionSteps(q, input.questionId));
     const review = open ? await this.store.run((q) => getVisualReviewSteps(q, open.id)) : null;
@@ -15150,24 +15146,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             answeredBy: input.answeredBy,
             actor: input.actor,
             marks: input.marks,
-            ...(input.binding ? { binding: input.binding } : {}),
           })
         : "rejected";
     const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
     if (item === null) return "rejected";
-    const sourceless =
-      pawsOnlySession(item) &&
-      item.issue === null &&
-      input.actor !== undefined &&
-      (await this.store.run((q) =>
-        sourcelessItemDeciderSteps(q, {
-          itemId: item.id,
-          workspaceId: input.actor!.workspaceId,
-          userId: input.actor!.userId,
-        }),
-      ));
-    if (!sourceless && !(await this.canAnswerVisualReview(item, input.answeredBy)))
-      return "forbidden";
+    if (!(await this.canAnswerVisualReview(item, input.answeredBy))) return "forbidden";
     return this.answerVisualReview(
       open,
       review,
@@ -15175,12 +15158,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       `Request changes: ${input.note}`,
       input.answeredBy,
       input.marks,
-      input.binding || input.actor
-        ? {
-            ...(input.binding ? { binding: input.binding } : {}),
-            ...(input.actor ? { actor: input.actor } : {}),
-          }
-        : undefined,
     );
   }
 
@@ -15197,10 +15174,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     answer: string,
     answeredBy: string,
     marks?: readonly VisualReviewMark[],
-    options?: {
-      binding?: VisualReviewBinding;
-      actor?: { workspaceId: string; userId: string; name: string };
-    },
   ): Promise<"answered" | "rejected"> {
     const sessionId = open.sessionId;
     const now = this.now();
@@ -15221,31 +15194,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         (yield* getQuestionSteps(q, open.id))?.status !== "open"
       )
         return "rejected" as const;
-      const currentReview = yield* getVisualReviewSteps(q, open.id);
-      if (currentReview === null) return "rejected" as const;
-      if (
-        options?.binding !== undefined &&
-        !(yield* visualReviewBindingValidSteps(q, {
-          questionId: open.id,
-          item,
-          review: currentReview,
-          binding: options.binding,
-          ...(marks ? { marks } : {}),
-        }))
-      )
-        return "rejected" as const;
-      if (
-        options?.actor !== undefined &&
-        pawsOnlySession(item) &&
-        item.issue === null &&
-        !(yield* sourcelessItemDeciderSteps(q, {
-          itemId: item.id,
-          workspaceId: options.actor.workspaceId,
-          userId: options.actor.userId,
-        }))
-      )
-        return "rejected" as const;
-      if (currentReview.kind === "review" && parseVisualReviewAnswer(answer).kind === "describe") {
+      if (review.kind === "review" && parseVisualReviewAnswer(answer).kind === "describe") {
         if (marks) yield* saveVisualReviewMarksSteps(q, marks);
         yield* postNoteSteps(
           q,
