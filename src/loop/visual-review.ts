@@ -434,12 +434,7 @@ export function* visualReviewBindingValidSteps(
   for (const mark of input.marks ?? []) {
     if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
     const evidence = yield* getEvidenceSteps(q, mark.evidenceId);
-    if (
-      evidence === null ||
-      evidence.itemId !== item.id ||
-      evidence.checkId !== review.checkId ||
-      evidence.headCommit.toLowerCase() !== head
-    )
+    if (evidence === null || evidence.itemId !== item.id || evidence.checkId !== review.checkId)
       return false;
   }
   return true;

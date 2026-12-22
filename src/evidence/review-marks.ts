@@ -153,7 +153,6 @@ export async function handleVisualReviewChanges(
       evidence === null ||
       evidence.itemId !== item.id ||
       evidence.checkId !== review.checkId ||
-      evidence.headCommit.toLowerCase() !== headCommit ||
       !evidence.mediaType.startsWith("image/") ||
       value.size > EVIDENCE_LIMITS.image
     )
@@ -165,12 +164,7 @@ export async function handleVisualReviewChanges(
   }
   for (const evidenceId of review.evidenceIds) {
     const evidence = await getEvidence(store, evidenceId);
-    if (
-      evidence === null ||
-      evidence.itemId !== item.id ||
-      evidence.checkId !== review.checkId ||
-      evidence.headCommit.toLowerCase() !== headCommit
-    )
+    if (evidence === null || evidence.itemId !== item.id || evidence.checkId !== review.checkId)
       return Response.json(
         { error: "This review is no longer waiting. Refresh the run." },
         { status: 409 },

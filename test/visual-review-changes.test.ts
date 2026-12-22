@@ -12,6 +12,7 @@ import {
   beginImplementRun,
   getLinkAsk,
   getWorkItem,
+  getWorkItemSteps,
   insertQueuedItem,
   listJobs,
   listVisualReviewMarks,
@@ -36,6 +37,7 @@ import {
   VISUAL_REVIEW_QUESTION,
 } from "../src/questions";
 import { attachOrchestrator } from "../src/loop";
+import { askWithLinkSteps } from "../src/loop/link-ask";
 import { askForVisualReviewSteps } from "../src/loop/visual-review";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -145,13 +147,23 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
   const foreign = await shot("foreign", "foreign.png", PNG);
   const sessionId = native ? "ses-native" : "ses_1";
   const { question } = await db.transaction(function* (q) {
-    const asked = yield* askSteps(
-      q,
-      { itemId: "item", runId: "run-1", sessionId },
-      "visual-review",
-      VISUAL_REVIEW_QUESTION,
-      { options: [...VISUAL_REVIEW_OPTIONS], now: 1 },
-    );
+    const asked = native
+      ? yield* askWithLinkSteps(q, {
+          item: (yield* getWorkItemSteps(q, "item"))!,
+          runId: null,
+          kind: "screenshots",
+          head: HEAD,
+          detail: "Review the screenshots.",
+          publicUrl: "https://paws.example/",
+          now: 1,
+        })
+      : yield* askSteps(
+          q,
+          { itemId: "item", runId: "run-1", sessionId },
+          "visual-review",
+          VISUAL_REVIEW_QUESTION,
+          { options: [...VISUAL_REVIEW_OPTIONS], now: 1 },
+        );
     yield* insertVisualReviewSteps(q, {
       questionId: asked.question.id,
       itemId: "item",
@@ -406,6 +418,66 @@ describe("POST /api/visual-review-changes", () => {
     expect(h.markFiles()).toEqual([]);
   });
 
+  test("a native review with a screenshot from an earlier commit still accepts marks and notes", async () => {
+    const ancestorHead = "b".repeat(40);
+    const withAncestor = async () => {
+      const h = await harness({ native: true });
+      const ancestor = await h.store.save({
+        itemId: "item",
+        runId: "run-1",
+        checkId: "visual-proof",
+        attempt: 1,
+        displayName: "ancestor.png",
+        headCommit: ancestorHead,
+        source: new Blob([PNG]),
+      });
+      await seed(h.db, (q) =>
+        q.orm
+          .update(q.t.visualReview)
+          .set({ evidenceIds: [h.first.id, h.second.id, ancestor.id] })
+          .where(eq(q.t.visualReview.questionId, h.questionId)),
+      );
+      return { h, ancestor };
+    };
+    const marked = await withAncestor();
+    const response = await marked.h.send(
+      marked.h.form({
+        questionId: marked.h.questionId,
+        note: "Move the save button left",
+        [`mark:${marked.ancestor.id}`]: MARKED,
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, marks: 1 });
+    expect(marked.h.calls).toHaveLength(1);
+    const [call] = marked.h.calls;
+    expect(call).toMatchObject({
+      note: "Move the save button left",
+      binding: {
+        headCommit: HEAD,
+        evidenceIds: [marked.h.first.id, marked.h.second.id, marked.ancestor.id],
+      },
+    });
+    const [mark] = call!.marks as VisualReviewMark[];
+    expect(mark).toMatchObject({ evidenceId: marked.ancestor.id, sizeBytes: MARKED.byteLength });
+    expect(new Uint8Array(readFileSync(evidencePath(marked.h.root, mark!.id)))).toEqual(MARKED);
+    expect(new Uint8Array(readFileSync(evidencePath(marked.h.root, marked.ancestor.id)))).toEqual(
+      PNG,
+    );
+
+    const noted = await withAncestor();
+    const noteResponse = await noted.h.send(
+      noted.h.form({ questionId: noted.h.questionId, note: "  Make the hint shorter  " }),
+    );
+    expect(noteResponse.status).toBe(200);
+    expect(await noteResponse.json()).toEqual({ ok: true, marks: 0 });
+    expect(noted.h.calls[0]).toMatchObject({
+      note: "Make the hint shorter",
+      marks: [],
+      binding: { headCommit: HEAD },
+    });
+  });
+
   test("native marks reject foreign evidence and a stale head without storing files", async () => {
     const h = await harness({ native: true });
     expect(
@@ -423,12 +495,18 @@ describe("POST /api/visual-review-changes", () => {
     await seed(h.db, (q) =>
       q.orm
         .update(q.t.visualReview)
-        .set({ evidenceIds: [h.first.id, h.second.id], headCommit: "b".repeat(40) })
+        .set({ evidenceIds: [h.first.id, h.second.id] })
         .where(eq(q.t.visualReview.questionId, h.questionId)),
+    );
+    await seed(h.db, (q) =>
+      q.orm
+        .update(q.t.linkAsk)
+        .set({ headCommit: "b".repeat(40) })
+        .where(eq(q.t.linkAsk.questionId, h.questionId)),
     );
     expect(
       (await h.send(h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }))).status,
-    ).toBe(400);
+    ).toBe(409);
     expect((await h.send(h.form({ questionId: h.questionId, note: "stale" }))).status).toBe(409);
     expect(h.calls).toHaveLength(0);
     expect(h.markFiles()).toEqual([]);
