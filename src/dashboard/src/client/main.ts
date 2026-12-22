@@ -75,7 +75,8 @@ import {
 import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
 import { questionShortcut } from "./question-shortcuts";
 import { rememberSessionMessageDraft, submitSessionMessage } from "./session-message-submit";
-import { selectSplitDraft } from "./issue-split";
+import { openSplitFeedback, selectSplitDraft } from "./issue-split";
+import { syncSplitFeedback } from "./issue-split-feedback";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -178,6 +179,7 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  syncSplitFeedback(event.target);
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
@@ -1033,6 +1035,24 @@ function onClick(event: MouseEvent): void {
     if (splitId) {
       selectSplitDraft(splitId, Number(button.dataset["index"]));
       paint();
+    }
+    return;
+  }
+  if (action === "split-feedback") {
+    const button = target.closest<HTMLElement>("[data-question-id]");
+    const questionId = button?.dataset["questionId"];
+    if (questionId) {
+      const open = button.dataset["open"] === "true";
+      openSplitFeedback(questionId, open);
+      paint();
+      const form = document.querySelector<HTMLElement>(
+        `[data-question-answer="${CSS.escape(questionId)}"]`,
+      );
+      form
+        ?.querySelector<HTMLElement>(
+          open ? 'textarea[name="answer"]' : "[data-action=split-feedback]",
+        )
+        ?.focus();
     }
     return;
   }
