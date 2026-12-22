@@ -1086,6 +1086,8 @@ export interface IssueDetailResponse {
   session?: StatusSessionTimeline;
   /** The latest split Paws stored for this item, read from its split decision. */
   split?: StatusSplit;
+  /** Set when a split filed this item's issue as a sub-issue. */
+  splitParent?: StatusSplitParent;
 }
 
 const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
@@ -1154,6 +1156,8 @@ export interface StatusSplitChild {
   identifier: string;
   url: string | null;
   merged: boolean;
+  /** When the split recorded the merge; absent until it does. */
+  mergedAt?: string;
   /** Present when the viewer can open the child's own item. */
   path?: string;
   state?: ItemState;
@@ -1162,6 +1166,17 @@ export interface StatusSplitChild {
    * `path`; answers go through the question answer route like any other question.
    */
   questions?: StatusQuestion[];
+}
+
+/**
+ * The parent issue of a sub-issue filed by a split. `path` and `split` are present only when the
+ * viewer can open the parent; `position` is this sub-issue's draft in `split.drafts`.
+ */
+export interface StatusSplitParent {
+  identifier: string;
+  path?: string;
+  position: number;
+  split?: StatusSplit;
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -1389,6 +1404,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
           : { session: readSessionTimeline(body.session, `${path}.session`) }),
         ...timeCostOf(body.timeCost),
         ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
+        ...(body.splitParent === undefined
+          ? {}
+          : { splitParent: readSplitParent(body.splitParent, `${path}.splitParent`) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -2346,6 +2364,7 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
     identifier: text(body, "identifier", path),
     url: body.url === null ? null : text(body, "url", path),
     merged: boolean(body, "merged", path),
+    ...(body.mergedAt === undefined ? {} : { mergedAt: dateString(body, "mergedAt", path) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.state === undefined
       ? {}
@@ -2357,6 +2376,16 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
             readQuestion(entry, index),
           ),
         }),
+  };
+}
+
+function readSplitParent(input: unknown, path: string): StatusSplitParent {
+  const body = object(input, path);
+  return {
+    identifier: text(body, "identifier", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    position: count(body, "position", path),
+    ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
   };
 }
 

@@ -1,6 +1,6 @@
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { esc, safeHref } from "./format";
-import { childProgress, splitChildren } from "./issue-split-progress";
+import { childProgress, splitChildren, splitFamily } from "./issue-split-progress";
 import {
   questionAnswerDraft,
   questionAnswerLocked,
@@ -93,6 +93,8 @@ function feedbackShown(questionId: string): boolean {
  */
 export function splitCard(input: SplitCardInput): string {
   const { split, identifier } = input;
+  if (splitFamily(split))
+    return `<section id="${SPLIT_ANCHOR}" class="issue-family" aria-label="Sub-issues" data-split="${esc(split.id)}" data-split-status="${split.status}">${splitChildren(split, identifier, input.linear)}</section>`;
   const count = split.drafts.length;
   const pending = split.status === "asked" && !split.stale && input.question !== undefined;
   const heading = pending
