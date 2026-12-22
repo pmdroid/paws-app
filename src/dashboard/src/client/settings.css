@@ -103,6 +103,17 @@
   color: var(--g7);
   font-size: var(--t-meta);
 }
+.settings-limits {
+  display: block;
+}
+.settings-limits > :is(p, .settings-load) {
+  padding-block: var(--s-2) var(--s-3);
+}
+.settings-field-error {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
 
 /* Several labelled fields under one row label. */
 .settings-stacked {

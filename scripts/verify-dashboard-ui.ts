@@ -2492,14 +2492,14 @@ async function verifyDashboard() {
     await expect(admin.getByText("Couldn't load agent settings.")).toBeVisible();
     await expect(admin.getByText("Bad gateway")).toHaveCount(0);
     await admin.screenshot({ path: join(out, `agent-settings-failed-${width}.png`) });
-    const timeLimits = { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 30 };
+    const timeLimits = { implementationMinutes: 120 };
     let timeLimitPuts = 0;
     await admin.route("**/api/settings/time-limits", (route) => {
       if (route.request().method() === "PUT") timeLimitPuts++;
-      return route.fulfill({ json: { configured: true, default: timeLimits } });
+      return route.fulfill({ json: { configured: true, default: timeLimits, unset: timeLimits } });
     });
     await admin.goto(`${f.origin}/dashboard/workspace/limits`);
-    const queueFailure = admin.locator("#queue-settings").getByRole("alert");
+    const queueFailure = admin.locator("#limit-settings").getByRole("alert");
     await expect(queueFailure).toContainText("Couldn't load queue settings.");
     await expect(queueFailure).not.toContainText("Bad gateway");
     const retry = queueFailure.getByRole("button", { name: "Retry" });
@@ -2514,8 +2514,9 @@ async function verifyDashboard() {
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await admin.getByRole("button", { name: "Save time limits" }).click();
-    await expect(admin.locator("#time-limit-settings").getByText("Saved")).toBeVisible();
+    await admin.locator("#time-default-implementation").fill("90");
+    await admin.locator("#limits-save").click();
+    await expect(admin.locator("#limits-feedback")).toHaveText("Queue and limits saved.");
     expect(timeLimitPuts).toBe(1);
     await admin.screenshot({
       path: join(out, `queue-settings-failed-${width}.png`),

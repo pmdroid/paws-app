@@ -48,22 +48,27 @@ test("without [time_limits] the settings show the default implementation limit",
   expect(await response!.json()).toEqual({
     configured: false,
     default: { implementationMinutes: 180 },
+    unset: { implementationMinutes: 180 },
   });
 });
 
 test("a write replaces [time_limits] and keeps every other table", async () => {
   const body = {
-    default: { implementationMinutes: 180 },
+    default: { implementationMinutes: 240 },
   };
   const response = await handleTimeLimitSettingsRequest(put(body), options("admin"));
   expect(response!.status).toBe(200);
-  expect(await response!.json()).toEqual({ configured: true, ...body });
+  expect(await response!.json()).toEqual({
+    configured: true,
+    ...body,
+    unset: { implementationMinutes: 180 },
+  });
   const text = readConfigText(configPath);
   expect(text).toContain('[merge]\norder = "queue"');
-  expect(text).toContain("[time_limits]\nimplementation_minutes = 180\n");
+  expect(text).toContain("[time_limits]\nimplementation_minutes = 240\n");
   expect(text).not.toContain("projects");
   expect(resolveTimeLimits(loadSettings(configPath), 1)).toEqual({
-    implementation: 180 * 60_000,
+    implementation: 240 * 60_000,
     fixes: 0,
     closeout: 0,
   });

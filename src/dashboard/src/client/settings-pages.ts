@@ -112,16 +112,22 @@ export const WORKSPACE_PAGES = [
   {
     id: "limits",
     name: "Queue and limits",
-    description: "How long work may wait and run, and how much runs at once.",
+    description: "How much work runs at once, and how long it may take.",
 
-    sections: ["Queue", "Time limits", "Most items one person or project runs at once"],
+    sections: [
+      "Queue",
+      "Time limits",
+      "Start timeout",
+      "Running at once per person or project",
+      "Implementation",
+    ],
   },
   {
     id: "item-limits",
     name: "Item limits",
     description:
       "How many agent turns and how many dollars of agent spend one issue may use before Paws asks a person.",
-    sections: ["Agent turns per issue", "Agent spend per issue, USD"],
+    sections: ["Agent turns per issue", "Agent spend per issue"],
   },
   {
     id: "alerts",
@@ -361,10 +367,8 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   repositories: () => mountPoint("repositories-settings"),
   closeout: () => mountPoint("closeout-settings", "settings-closeout"),
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
-  limits: () =>
-    mountPoint("queue-settings", "skill-settings") +
-    mountPoint("time-limit-settings", "skill-settings"),
-  "item-limits": () => mountPoint("item-limit-settings", "skill-settings"),
+  limits: () => mountPoint("limit-settings"),
+  "item-limits": () => mountPoint("item-limit-settings"),
   telemetry: () => mountPoint("telemetry-settings"),
   alerts: () => mountPoint("alert-settings", "agent-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
