@@ -127,7 +127,9 @@ export default [
     api: proposal,
     act: async (page) => {
       await detailed(page);
-      await page.locator("#issue-split .issue-split-choices").scrollIntoViewIfNeeded();
+      await page
+        .locator("#issue-split .issue-split-choices")
+        .evaluate((row) => row.scrollIntoView({ block: "center" }));
     },
   },
   {
