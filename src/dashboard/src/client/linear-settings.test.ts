@@ -16,6 +16,7 @@ beforeEach(() => {
   window = new Window({ url: "https://paws.example/dashboard/settings/account" });
   for (const name of names)
     globals[name] = name === "window" ? window : (window as unknown as typeof globals)[name];
+  window.document.body.innerHTML = '<main></main><div id="page-chrome"></div>';
   writes = [];
   const settings = { detail: "detailed", workspaceDefault: "standard" };
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
@@ -38,11 +39,19 @@ afterEach(async () => {
 });
 
 async function show(admin: boolean) {
-  const root = window.document.createElement("div") as unknown as HTMLElement;
+  const root = window.document.querySelector("main") as unknown as HTMLElement;
   initializeLinearSettings(root, "csrf", admin);
   settingsPageShown("account");
   await settleReactWork(1);
   return root;
+}
+
+const chrome = () => window.document.querySelector("#page-chrome")!;
+
+function choose(root: HTMLElement, choice: string) {
+  const input = root.querySelector<HTMLInputElement>(`#linear-updates-${choice}`)!;
+  input.checked = true;
+  input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 }
 
 test("a member sees three levels and the workspace default without a select", async () => {
@@ -93,4 +102,55 @@ test.each([
     .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
   await settleReactWork(1);
   expect(writes).toEqual([{ detail }]);
+});
+
+test("the save bar shows for an unsaved change and says when it is saved", async () => {
+  const root = await show(false);
+  expect(chrome().textContent).toBe("");
+  choose(root, "quiet");
+  expect(chrome().querySelector("#linear-updates-save")?.getAttribute("form")).toBe(
+    root.querySelector("form")!.id,
+  );
+  choose(root, "detailed");
+  expect(chrome().textContent).toBe("");
+  choose(root, "quiet");
+  root
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+  await settleReactWork(1);
+  expect(chrome().querySelector('[role="status"]')?.textContent).toBe("Linear updates saved.");
+  expect(root.querySelector<HTMLInputElement>("#linear-updates-quiet")!.checked).toBe(true);
+});
+
+test("discarding puts the saved choice back", async () => {
+  const root = await show(false);
+  choose(root, "quiet");
+  root
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("reset", { cancelable: true }) as unknown as Event);
+  expect(root.querySelector<HTMLInputElement>("#linear-updates-detailed")!.checked).toBe(true);
+  expect(chrome().textContent).toBe("");
+  expect(writes).toEqual([]);
+});
+
+test("a failed save keeps the choice and says so in the save bar", async () => {
+  const root = await show(false);
+  choose(root, "quiet");
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as unknown as typeof fetch;
+  root
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+  await settleReactWork(1);
+  expect(chrome().querySelector('[role="alert"]')?.textContent).toContain("Could not save");
+  expect(root.querySelector<HTMLInputElement>("#linear-updates-quiet")!.checked).toBe(true);
+  expect(root.querySelector("fieldset")!.disabled).toBe(false);
+});
+
+test("the save bar leaves with the page and comes back with an unsaved change", async () => {
+  const root = await show(false);
+  choose(root, "quiet");
+  settingsPageShown("merging");
+  expect(chrome().textContent).toBe("");
+  settingsPageShown("account");
+  expect(chrome().querySelector("#linear-updates-save")).not.toBeNull();
 });
