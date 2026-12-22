@@ -104,6 +104,37 @@
   font-size: var(--t-meta);
 }
 
+/* Several labelled fields under one row label. */
+.settings-stacked {
+  display: grid;
+  gap: var(--s-1);
+  width: 100%;
+}
+.settings-stacked > label {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  line-height: 18px;
+}
+/* A quiet line that ends in its own action, such as "Value set · Replace". */
+.settings-inline {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
+.settings-inline button {
+  border-radius: var(--radius-s);
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+.settings-inline button:hover {
+  text-decoration: underline;
+}
+.settings-inline button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .settings-usage {
   display: grid;
   gap: var(--s-2);

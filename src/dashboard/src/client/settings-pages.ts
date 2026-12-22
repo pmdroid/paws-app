@@ -97,15 +97,16 @@ export const WORKSPACE_PAGES = [
   {
     id: "storage",
     name: "Storage",
-    description: "Object storage, Closeout log retention, disk use and cleanups.",
+    description: "Where Paws keeps evidence and Closeout logs, and how long it keeps them.",
 
     sections: [
-      "Storage kind",
+      "Destination",
+      "Bucket",
+      "Endpoint and region",
+      "Credentials",
+      "Retention",
       "Closeout logs",
       "Disk use",
-      "Cleanup schedule and rules",
-      "Cleanup history",
-      "Clean up the Paws server",
     ],
   },
   {
@@ -131,9 +132,19 @@ export const WORKSPACE_PAGES = [
   {
     id: "telemetry",
     name: "Telemetry",
-    description: "Export metrics, alerts, item events and traces to an OpenTelemetry collector.",
+    description: "Export metrics, alerts, items and traces to an OpenTelemetry collector.",
 
-    sections: ["Export to OpenTelemetry", "Destination", "What to export", "Send test"],
+    sections: [
+      "Export OpenTelemetry",
+      "Destination",
+      "Preset",
+      "Endpoint",
+      "Protocol",
+      "Header",
+      "Environment",
+      "What to export",
+      "Send test",
+    ],
   },
   {
     id: "issue-vms",
@@ -344,14 +355,12 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
     mountPoint("hook-settings", "skill-settings"),
   repositories: () => mountPoint("repositories-settings"),
   closeout: () => mountPoint("closeout-settings", "settings-closeout"),
-  storage: () =>
-    mountPoint("storage-settings", "agent-settings") +
-    mountPoint("storage-disk-settings", "agent-settings"),
+  storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () =>
     mountPoint("queue-settings", "skill-settings") +
     mountPoint("time-limit-settings", "skill-settings"),
   "item-limits": () => mountPoint("item-limit-settings", "skill-settings"),
-  telemetry: () => mountPoint("telemetry-settings", "agent-settings"),
+  telemetry: () => mountPoint("telemetry-settings"),
   alerts: () => mountPoint("alert-settings", "agent-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "agent-settings"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),

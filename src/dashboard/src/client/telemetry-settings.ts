@@ -1,6 +1,9 @@
 import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { ago, esc } from "./format";
+import { settingsStatus } from "./settings-markup";
+import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
 type Signal = "metrics" | "alerts" | "items" | "traces";
 type Settings = {
@@ -66,8 +69,8 @@ function base64(text: string): string {
 }
 
 const PROTOCOLS = [
-  ["http/protobuf", "HTTP/protobuf"],
-  ["http/json", "HTTP/JSON"],
+  ["http/protobuf", "http/protobuf"],
+  ["http/json", "http/json"],
   ["grpc", "gRPC"],
 ] as const;
 
@@ -127,7 +130,7 @@ const SIGNALS: [
   ],
   [
     "items",
-    "Item events",
+    "Items",
     [
       [
         "scope",
@@ -188,24 +191,42 @@ function grafanaDelta(settings: Settings): boolean {
   }
 }
 
-function statusLine(view: View): string {
-  if (!view.enabled) return "Off";
-  const kinds = [view.status.metrics, view.status.logs, view.status.traces];
-  const last = Math.max(0, ...kinds.map((kind) => kind?.lastExportAt ?? 0));
-  const failures = kinds.reduce((sum, kind) => sum + (kind?.failuresLastHour ?? 0), 0);
-  const age =
-    last === 0
-      ? "no export yet"
-      : `last export ${Math.max(0, Math.round((Date.now() - last) / 1000))} s ago`;
-  return `Exporting · ${age} · ${failures} failure${failures === 1 ? "" : "s"} in the last hour`;
+/** When each kind of data last left Paws, and what went wrong. Nothing while the export is off. */
+function exportStatus({ enabled, status }: View): string {
+  if (!enabled) return "";
+  const kinds = [
+    ["metrics", status.metrics],
+    ["logs", status.logs],
+    ["traces", status.traces],
+  ] as const;
+  const now = new Date().toISOString();
+  const when = kinds.map(([name, kind]) => {
+    const at = kind?.lastExportAt ?? null;
+    return `${name === "metrics" ? "Metrics exported" : name} ${at === null ? "never" : ago(new Date(at).toISOString(), now)}`;
+  });
+  const failures = kinds.reduce((sum, [, kind]) => sum + (kind?.failuresLastHour ?? 0), 0);
+  const exported = kinds.some(([, kind]) => (kind?.lastExportAt ?? null) !== null);
+  const line = [
+    ...(exported ? when : ["Nothing exported yet"]),
+    ...(failures
+      ? [`${failures} ${failures === 1 ? "failure" : "failures"} in the last hour`]
+      : []),
+  ].join(" · ");
+  return `<div role="status" data-telemetry-status>${settingsStatus(failures ? "attention" : exported ? "ok" : "off", line)}</div>${status.error ? settingsStatus("bad", status.error) : ""}`;
 }
 
-function destinationLine(view: View): string {
-  if (!view.endpoint) return "No destination";
-  const kind = detect(view.endpoint);
-  const host = URL.canParse(view.endpoint) ? new URL(view.endpoint).host : view.endpoint;
-  return kind === "custom" ? host : `${PRESETS[kind][0]} · ${host}`;
+/** A quiet line that ends in the button that changes it. */
+function inline(text: string, action: string, attributes: string): string {
+  return `<div data-design-primitive><p class="settings-inline">${text ? `${esc(text)} · ` : ""}<button type="button" ${attributes}>${action}</button></p></div>`;
 }
+
+const options = (values: readonly (readonly [string | number, string])[], selected: unknown) =>
+  values
+    .map(
+      ([value, text]) =>
+        `<option value="${esc(String(value))}"${value === selected ? " selected" : ""}>${esc(text)}</option>`,
+    )
+    .join("");
 
 export function createTelemetrySettings() {
   let root: HTMLElement;
@@ -215,32 +236,179 @@ export function createTelemetrySettings() {
   let headerValue = "";
   let destination: Destination = "custom";
   let credentials = { presetId: "", presetToken: "", presetKey: "" };
-  let busy = false;
-  let configuring = false;
+  let busy: string | null = null;
+  let replacing = false;
   let editing: Signal | null = null;
-  let message = "";
-  let error = false;
-  let tested = "";
-  let testFailed = false;
+  let loadError: string | null = null;
+  let saveError: string | null = null;
+  let saved: string | null = null;
+  let test: { failed: boolean; text: string } | null = null;
   let generation = 0;
-  const switchButton = (key: string, on: boolean, label: string) =>
-    `<label class="settings-inherit"><button type="button" role="switch" aria-checked="${on}" data-telemetry-switch="${key}" aria-label="${label}" class="${on ? "primary" : ""}">${on ? "On" : "Off"}</button><span class="min-w-0 flex-1">${label}</span></label>`;
-  const textField = (key: (typeof TEXT)[number], label: string, placeholder: string) =>
-    `<div class="settings-field"><label for="telemetry-${key}">${label}</label><input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"></div>`;
-  const secret = (name: string, label: string, value: string, view: View) =>
-    `<div class="settings-field"><label for="telemetry-${name}">${label}</label><input id="telemetry-${name}" name="${name}" type="password" autocomplete="new-password" value="${esc(value)}"${view.headerValue === "set" ? ' placeholder="Stored as a secret"' : ""}><small class="sub">${view.headerValue === "set" ? "Set. Leave empty to keep it." : "Not set"}</small></div>`;
-  const destinationFields = (d: Settings, view: View) => {
+  /** The saved header still fits the chosen destination, so the page can keep it. */
+  const storedHeader = () => data?.headerValue === "set" && destination === detect(data.endpoint);
+  const textInput = (key: (typeof TEXT)[number], placeholder: string, attributes = "") =>
+    `<input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"${attributes}>`;
+  const secretInput = (name: string, value: string, attributes = "") =>
+    `<input id="telemetry-${name}" name="${name}" type="password" autocomplete="new-password" value="${esc(value)}"${attributes}>`;
+  /** The secret fields, or that a value is set and the button that replaces it. */
+  const secret = (fields: string) => {
+    if (storedHeader() && !replacing)
+      return inline("Value set", "Replace", 'id="telemetry-replace" data-telemetry="replace"');
+    const note = storedHeader()
+      ? "Leave empty to keep the saved value."
+      : data?.headerValue === "set"
+        ? "The saved value belongs to the previous destination."
+        : "Not set";
+    return `${fields}<p class="ds-hint" id="telemetry-secret-hint">${note}</p>`;
+  };
+  const destinationRows = (d: Settings) => {
     if (destination === "custom")
-      return `${textField("endpoint", "Endpoint", "https://otel.example.com:4318")}${textField("headerName", "Header name", "Authorization")}${secret("headerValue", "Header value", headerValue, view)}`;
+      return (
+        settingsRow(
+          { label: "Endpoint", controlId: "telemetry-endpoint" },
+          textInput("endpoint", "https://otel.example.com:4318"),
+        ) +
+        settingsRow(
+          { label: "Protocol", controlId: "telemetry-protocol" },
+          `<select id="telemetry-protocol" name="protocol" aria-describedby="telemetry-protocol-default">${options(PROTOCOLS, d.protocol)}</select><p class="ds-hint" id="telemetry-protocol-default">${d.protocol === PROTOCOLS[0][0] ? "Default" : `Default ${PROTOCOLS[0][1]}`}</p>`,
+        ) +
+        settingsRow(
+          {
+            label: "Header",
+            controlId: "telemetry-headerName",
+            hint: "Name and secret. The value is never shown again.",
+          },
+          `${textInput("headerName", "Authorization", ' aria-describedby="telemetry-headerName-hint"')}${secret(secretInput("headerValue", headerValue, ' aria-label="Header value" aria-describedby="telemetry-secret-hint" placeholder="Value"'))}`,
+        )
+      );
     if (destination === "grafana")
-      return `${textField("endpoint", "OTLP gateway URL", "https://otlp-gateway-prod-us-east-0.grafana.net/otlp")}<div class="settings-field"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div>${secret("presetToken", "Access policy token", credentials.presetToken, view)}`;
+      return (
+        settingsRow(
+          {
+            label: "OTLP gateway URL",
+            controlId: "telemetry-endpoint",
+            hint: "From the OpenTelemetry card of your Grafana Cloud stack.",
+          },
+          textInput(
+            "endpoint",
+            "https://otlp-gateway-prod-us-east-0.grafana.net/otlp",
+            ' aria-describedby="telemetry-endpoint-hint"',
+          ),
+        ) +
+        settingsRow(
+          {
+            label: "Credentials",
+            hint: "Instance ID and access policy token. The token is never shown again.",
+          },
+          secret(
+            `<div class="settings-stacked"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div><div class="settings-stacked"><label for="telemetry-presetToken">Access policy token</label>${secretInput("presetToken", credentials.presetToken, ' aria-describedby="telemetry-secret-hint"')}</div>`,
+          ),
+        )
+      );
     const places = PLACES[destination].some(([url]) => url === d.endpoint)
       ? PLACES[destination]
       : [[d.endpoint, d.endpoint, PLACES[destination][0]![2]] as const, ...PLACES[destination]];
-    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint">${places.map(([url, label]) => `<option value="${esc(url)}"${d.endpoint === url ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
+    const open = !storedHeader() || replacing;
+    return (
+      settingsRow(
+        { label: places[0]![2], controlId: "telemetry-endpoint" },
+        `<select id="telemetry-endpoint" name="endpoint">${options(
+          places.map(([url, name]) => [url, name] as const),
+          d.endpoint,
+        )}</select>`,
+      ) +
+      settingsRow(
+        {
+          label: PRESETS[destination][3],
+          ...(open ? { controlId: "telemetry-presetKey" } : {}),
+          hint: "Stored as a secret and never shown again.",
+        },
+        secret(
+          secretInput(
+            "presetKey",
+            credentials.presetKey,
+            ' aria-describedby="telemetry-secret-hint"',
+          ),
+        ),
+      )
+    );
+  };
+  const signalRow = (d: Settings, [signal, label, choices, toggles]: (typeof SIGNALS)[number]) => {
+    const block = d[signal];
+    const toggle = settingsChoice({
+      kind: "toggle",
+      id: `telemetry-${signal}`,
+      name: `${signal}.enabled`,
+      defaultChecked: block.enabled === true,
+      label,
+    });
+    if (!block.enabled) return settingsRow({ label }, toggle);
+    const hint = signal === "metrics" && grafanaDelta(d);
+    const button = `id="telemetry-edit-${signal}" data-telemetry-edit="${signal}"`;
+    if (editing !== signal && !hint) {
+      const chosen = choices
+        .map(([key, , values]) => values.find(([value]) => block[key] === value)?.[1])
+        .filter((text) => text !== undefined);
+      return settingsRow(
+        { label },
+        toggle + inline(chosen.join(" · "), "Edit", `${button} aria-label="Edit ${label}"`),
+      );
+    }
+    const selects = choices
+      .map(([key, name, values]) => {
+        const id = `telemetry-${signal}-${key}`;
+        const warned = hint && key === "temporality";
+        return `<div class="settings-stacked"><label for="${id}">${name}</label><select id="${id}" name="${signal}.${key}"${warned ? ' aria-describedby="telemetry-temporality-hint"' : ""}>${options(values, block[key])}</select>${warned ? `<div id="telemetry-temporality-hint" data-telemetry-hint>${settingsStatus("attention", "Grafana Cloud accepts only cumulative metrics; choose Cumulative.")}</div>` : ""}</div>`;
+      })
+      .join("");
+    const extra = toggles
+      .map(([key, name]) =>
+        settingsChoice({
+          kind: "checkbox",
+          id: `telemetry-${signal}-${key}`,
+          name: `${signal}.${key}`,
+          defaultChecked: block[key] === true,
+          label: name,
+        }),
+      )
+      .join("");
+    return settingsRow(
+      { label },
+      `${toggle}${selects}${extra}${hint ? "" : inline("", "Done", `${button} aria-label="Done with ${label}"`)}`,
+    );
+  };
+  const form = (d: Settings, view: View) => {
+    const presets = [
+      ...Object.entries(PRESETS).map(([key, [label]]) => [key, label] as const),
+      ["custom", "Custom OTLP"] as const,
+    ];
+    return `<form id="telemetry-settings-form" novalidate><fieldset${busy ? " disabled" : ""}><div>
+      ${settingsSection("Export")}
+      ${settingsRow(
+        {
+          label: "Export OpenTelemetry",
+          hint: "Off by default. Turn on once the endpoint is set.",
+        },
+        `${settingsChoice({ kind: "toggle", id: "telemetry-enabled", name: "enabled", defaultChecked: d.enabled, label: "Export telemetry" })}${exportStatus(view)}`,
+      )}
+      ${settingsSection("Destination")}
+      ${settingsRow({ label: "Preset", controlId: "telemetry-destination" }, `<select id="telemetry-destination" name="destination">${options(presets, destination)}</select>`)}
+      ${destinationRows(d)}
+      ${settingsRow({ label: "Environment", controlId: "telemetry-environment" }, textInput("environment", "production"))}
+      ${settingsRow(
+        {
+          label: "Connection",
+          hint: "Sends one test export to this destination. Saves nothing.",
+        },
+        `<button class="btn compact" type="button" id="telemetry-check" data-telemetry="check">Send test</button>${test ? `<div role="${test.failed ? "alert" : "status"}" data-telemetry-test>${settingsStatus(test.failed ? "bad" : "ok", test.text)}</div>` : ""}`,
+      )}
+      ${settingsSection("What to export")}
+      ${SIGNALS.map((signal) => signalRow(d, signal)).join("")}
+    </div></fieldset></form>`;
   };
   const choose = (next: Destination) => {
     destination = next;
+    replacing = false;
     credentials = { presetId: "", presetToken: "", presetKey: "" };
     if (!draft || next === "custom") return;
     const [, header, temporality] = PRESETS[next];
@@ -274,73 +442,22 @@ export function createTelemetrySettings() {
       return "Enter this destination's credentials: the stored header belongs to the previous destination.";
     return "";
   };
+  const paintBar = () =>
+    paintSaveBar("telemetry", data && root.isConnected ? { busy, error: saveError, saved } : null);
   const paint = () => {
-    const d = draft;
-    const signals = d
-      ? SIGNALS.map(([signal, label, choices, toggles]) => {
-          const block = d[signal];
-          const hint = signal === "metrics" && grafanaDelta(d);
-          const open = editing === signal || hint;
-          const chosen = choices
-            .map(([key, , values]) => values.find(([value]) => block[key] === value)?.[1])
-            .join(" · ");
-          const options = !block.enabled
-            ? ""
-            : open
-              ? `<div class="settings-controls">${choices
-                  .map(
-                    ([key, name, values]) =>
-                      `<div class="settings-field"><label for="telemetry-${signal}-${key}">${name}</label><select id="telemetry-${signal}-${key}" name="${signal}.${key}"${hint && key === "temporality" ? ' aria-describedby="telemetry-temporality-hint"' : ""}>${values.map(([value, text]) => `<option value="${value}"${block[key] === value ? " selected" : ""}>${text}</option>`).join("")}</select></div>`,
-                  )
-                  .join(
-                    "",
-                  )}</div>${hint ? '<p class="sub" id="telemetry-temporality-hint" data-telemetry-hint>Grafana Cloud accepts only cumulative metrics; choose Cumulative.</p>' : ""}${toggles.map(([key, name]) => switchButton(`${signal}.${key}`, block[key] === true, name)).join("")}${hint ? "" : `<div class="row"><button class="btn" type="button" id="telemetry-edit-${signal}" data-telemetry-edit="${signal}">Done</button></div>`}`
-              : `<div class="row"><span class="sub min-w-0 flex-1">${chosen}</span><button class="btn" type="button" id="telemetry-edit-${signal}" data-telemetry-edit="${signal}" aria-label="Edit ${label}">Edit</button></div>`;
-          return `<div class="col" data-telemetry-signal="${signal}">${switchButton(`${signal}.enabled`, block.enabled === true, label)}${options}</div>`;
-        }).join("")
+    const retry = engine
+      ? '<button class="btn compact" type="button" data-telemetry="retry">Try again</button>'
       : "";
-    const status = (text: string, failed: boolean, hook: string) =>
-      text
-        ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}"${hook}>${esc(text)}</p>`
-        : "";
-    const more = destination === "custom" ? "Protocol and environment" : "Environment";
-    const shown =
-      destination === "custom" ? PROTOCOLS.find(([value]) => value === d?.protocol)?.[1] : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Export</h2></div><div class="col">
-      ${
-        d && data
-          ? `<form id="telemetry-form" class="col" novalidate><fieldset class="col" ${busy ? "disabled" : ""}>
-        ${switchButton("enabled", d.enabled, "Export to OpenTelemetry")}
-        <p class="sub"><span role="status" data-telemetry-status>${esc(statusLine(data))}</span> · <span data-telemetry-destination>${esc(destinationLine(data))}</span></p>
-        <p class="sub">Other Paws instances start exporting within 15 seconds.</p>
-        ${data.status.error ? `<p class="settings-message err">${esc(data.status.error)}</p>` : ""}
-        ${
-          !configuring
-            ? `<div class="row"><button class="btn" type="button" id="telemetry-configure" data-telemetry="configure">Configure destination</button></div>`
-            : `<div class="card col"><h3>Destination</h3>
-          <div class="settings-controls">
-            <div class="settings-field"><label for="telemetry-destination">Destination</label><select id="telemetry-destination" name="destination">${[...Object.entries(PRESETS).map(([key, [label]]) => [key, label]), ["custom", "Custom OTLP"]].map(([key, label]) => `<option value="${key}"${destination === key ? " selected" : ""}>${label}</option>`).join("")}</select></div>
-            ${destinationFields(d, data)}
-          </div>
-          <details id="telemetry-more"><summary>${more}${shown ? ` <span class="sub">· ${esc(shown)}</span>` : ""}</summary><div class="col">
-            <div class="settings-controls">${textField("environment", "Environment", "production")}</div>
-            ${destination === "custom" ? `<div class="col" role="radiogroup" aria-labelledby="telemetry-protocol-title"><p id="telemetry-protocol-title">Protocol</p>${PROTOCOLS.map(([value, label]) => `<label><input type="radio" name="protocol" value="${value}"${d.protocol === value ? " checked" : ""}> ${label}</label>`).join("")}</div>` : ""}
-          </div></details>
-          <div class="row"><button class="btn" type="button" data-telemetry="check">Send test</button></div>
-          ${status(tested, testFailed, " data-telemetry-test")}
-        </div>
-        <div class="card col"><h3>What to export</h3>${signals}</div>
-        <div class="row sticky bottom-0 z-10 border-t border-border bg-background py-3"><button class="btn" type="button" data-telemetry="discard">Discard</button><button class="btn primary" type="submit">Save</button></div>`
-        }
-      </fieldset></form>`
-          : ""
-      }
-      ${status(message, error, "")}
-      ${!data && error && engine ? '<div class="row"><button class="btn" type="button" data-telemetry="retry">Retry</button></div>' : ""}
-    </div></section>`,
+      draft && data
+        ? form(draft, data)
+        : loadError
+          ? `<div class="col items-start"><div role="alert">${settingsStatus("bad", loadError)}</div>${retry}</div>`
+          : '<p class="settings-empty" role="status">Loading telemetry…</p>',
+      { preserveEdits: false },
     );
+    paintBar();
   };
   const read = () => {
     if (!draft) return;
@@ -348,17 +465,19 @@ export function createTelemetrySettings() {
       "input, select",
     )) {
       const name = input.name;
-      if (name === "headerValue") headerValue = input.value;
+      const checked = input.type === "checkbox" ? (input as HTMLInputElement).checked : null;
+      if (name === "enabled") draft.enabled = checked === true;
+      else if (name === "headerValue") headerValue = input.value;
       else if (name === "destination") destination = input.value as Destination;
       else if (Object.hasOwn(credentials, name))
         credentials[name as keyof typeof credentials] = input.value;
       else if ((TEXT as readonly string[]).includes(name))
         draft[name as (typeof TEXT)[number]] = input.value;
-      else if (name === "protocol") {
-        if ((input as HTMLInputElement).checked) draft.protocol = input.value;
-      } else if (name.includes(".")) {
+      else if (name === "protocol") draft.protocol = input.value;
+      else if (name.includes(".")) {
         const [signal, key] = name.split(".") as [Signal, string];
-        draft[signal][key] = /^\d+$/.test(input.value) ? Number(input.value) : input.value;
+        draft[signal][key] =
+          checked ?? (/^\d+$/.test(input.value) ? Number(input.value) : input.value);
       }
     }
   };
@@ -378,16 +497,22 @@ export function createTelemetrySettings() {
     headerValue = "";
     destination = detect(view.endpoint);
     credentials = { presetId: "", presetToken: "", presetKey: "" };
-    configuring = view.enabled;
+    replacing = false;
+  };
+  const clear = () => {
+    saveError = null;
+    saved = null;
+    test = null;
   };
   const run = async (action: "reload" | "save" | "check") => {
     if (!engine || busy) return;
     const started = generation;
-    const problem = action === "reload" ? "" : invalid();
     const testing = action === "check";
+    clear();
+    const problem = action === "reload" ? "" : invalid();
     if (problem) {
-      if (testing) [testFailed, tested] = [true, problem];
-      else [error, message] = [true, problem];
+      if (testing) test = { failed: true, text: problem };
+      else saveError = problem;
       paint();
       return;
     }
@@ -396,13 +521,8 @@ export function createTelemetrySettings() {
       action === "reload" || !draft
         ? undefined
         : { ...draft, ...(value ? { headerValue: value } : {}) };
-    busy = true;
-    testFailed = false;
-    tested = testing ? "Sending a test export…" : "";
-    if (!testing) {
-      error = false;
-      message = action === "save" ? "Saving…" : "Loading telemetry…";
-    }
+    loadError = null;
+    busy = testing ? "Sending a test export…" : action === "save" ? "Saving…" : "Loading…";
     paint();
     try {
       const response = await fetch(
@@ -426,19 +546,27 @@ export function createTelemetrySettings() {
         throw new Error(
           `Test export failed${typeof result.status === "number" ? ` (${result.status})` : ""}: ${result.error ?? "no response"}`,
         );
-      if (testing) tested = "Test export sent. Nothing was saved.";
+      if (testing) test = { failed: false, text: "Test export sent. Nothing was saved." };
       else {
         reset(result as View);
-        message = action === "save" ? "Telemetry settings saved." : "";
+        if (action === "save")
+          saved = "Telemetry settings saved. Other Paws instances use them within 15 seconds.";
       }
     } catch (cause) {
       if (started !== generation) return;
       const text = cause instanceof Error ? cause.message : "Could not load telemetry settings.";
-      if (testing) [testFailed, tested] = [true, text];
-      else [error, message] = [true, text];
+      if (testing) test = { failed: true, text };
+      else if (action === "save") saveError = text;
+      else loadError = text;
     }
-    busy = false;
+    busy = null;
     paint();
+  };
+  const typed = () => {
+    if (busy || (saveError === null && saved === null)) return;
+    saveError = null;
+    saved = null;
+    paintBar();
   };
   const change = (event: Event) => {
     const before = destination;
@@ -448,20 +576,14 @@ export function createTelemetrySettings() {
     const hint = draft !== null && grafanaDelta(draft);
     if (hint) editing = "metrics";
     const target = event.target as HTMLInputElement;
-    if (target.tagName === "SELECT" || target.type === "radio" || hint !== hinted) paint();
+    const signal = SIGNALS.find(([name]) => target.name === `${name}.enabled`)?.[0];
+    if (signal && target.checked) editing = signal;
+    // Text fields commit on blur. Repainting then would swallow the click that blurred them.
+    if (target.tagName === "SELECT" || signal || hint !== hinted) paint();
   };
   const click = (event: Event) => {
     const target = event.target as Element;
-    const toggle = target.closest<HTMLElement>("[data-telemetry-switch]")?.dataset.telemetrySwitch;
-    if (toggle && draft && !busy) {
-      read();
-      const [first, key] = toggle.split(".") as [string, string | undefined];
-      if (key) draft[first as Signal][key] = draft[first as Signal][key] !== true;
-      else draft.enabled = !draft.enabled;
-      if (!key) configuring = true;
-      if (key === "enabled" && draft[first as Signal].enabled) editing = first as Signal;
-      paint();
-    }
+    if (busy) return;
     const edit = target.closest<HTMLElement>("[data-telemetry-edit]")?.dataset.telemetryEdit;
     if (edit && draft) {
       read();
@@ -469,19 +591,16 @@ export function createTelemetrySettings() {
       paint();
     }
     const action = target.closest<HTMLElement>("[data-telemetry]")?.dataset.telemetry;
-    if (action === "configure") {
-      configuring = true;
-      paint();
-      root.querySelector<HTMLElement>("#telemetry-destination")?.focus();
-    }
     if (action === "retry") void run("reload");
-    if (action === "discard" && data) {
-      for (const input of root.querySelectorAll<HTMLInputElement>("input"))
-        input.value = input.defaultValue;
-      reset(data);
-      message = "";
-      tested = "";
+    if (action === "replace") {
+      read();
+      replacing = true;
       paint();
+      root
+        .querySelector<HTMLElement>(
+          "#telemetry-headerValue, #telemetry-presetId, #telemetry-presetKey",
+        )
+        ?.focus();
     }
     if (action === "check") {
       read();
@@ -493,24 +612,36 @@ export function createTelemetrySettings() {
     read();
     void run("save");
   };
+  const discard = (event: Event) => {
+    event.preventDefault();
+    if (busy || !data) return;
+    clear();
+    reset(data);
+    paint();
+  };
+  const listeners = [
+    ["input", typed],
+    ["change", change],
+    ["click", click],
+    ["submit", submit],
+    ["reset", discard],
+  ] as const;
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
-      root?.removeEventListener("change", change);
-      root?.removeEventListener("click", click);
-      root?.removeEventListener("submit", submit);
+      for (const [type, listener] of listeners) root?.removeEventListener(type, listener);
       generation++;
-      busy = false;
+      busy = null;
       data = null;
       draft = null;
+      editing = null;
+      clear();
       root = next;
       engine = nextEngine;
-      root.addEventListener("change", change);
-      root.addEventListener("click", click);
-      root.addEventListener("submit", submit);
+      for (const [type, listener] of listeners) root.addEventListener(type, listener);
       if (engine) void run("reload");
       else {
-        message = "Connect to your Paws dashboard to manage telemetry.";
+        loadError = "Connect to your Paws dashboard to manage telemetry.";
         paint();
       }
     },

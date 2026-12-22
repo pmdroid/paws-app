@@ -63,16 +63,33 @@ test("shows every machine's disk use and offers no cleanup", async () => {
     await settleReactWork();
     await settleReactWork();
     const text = () => root.textContent ?? "";
-    expect(text()).toContain("Paws server");
-    expect(text()).toContain("/tmp (memory)");
-    expect(text()).toContain("9.0 GB used, 1.0 GB free of 10 GB");
-    expect(text()).toContain("/tmp is more than 80% full on the server (90%)");
-    expect(text()).toContain("Temporary files");
+    expect(Array.from(root.querySelectorAll("h2"), (heading) => heading.textContent)).toEqual([
+      "Disk use",
+      "Runners",
+    ]);
+    expect(text()).toContain("Paws server. Scanned 2 min ago.");
+    expect(root.querySelector('[aria-label="4 files: 2.0 GB"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Main disk (/): 60 GB of 100 GB"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="/tmp (memory): 9.0 GB of 10 GB"]')).not.toBeNull();
+    expect(text()).toContain("/tmp (memory) is 90% full");
+    expect(text()).not.toContain("Main disk (/) is 60% full");
+    expect(root.querySelector("details .ds-fold-value")?.textContent).toBe(
+      "Temporary files 2.0 GB, Secrets 10 B",
+    );
+    expect(root.querySelector("tbody")?.textContent).toBe("Temporary files32.0 GBSecrets110 B");
     expect(text()).toContain("Update the runner to see disk use");
     for (const gone of ["Preview cleanup", "Cleanup rule", "Can free", "Never deleted here"])
       expect(text()).not.toContain(gone);
-    expect(root.querySelector("form")).toBeNull();
+    expect(root.querySelector("form, progress")).toBeNull();
     expect(calls.map((call) => call.path)).toEqual(["/api/settings/storage-usage"]);
+    root.querySelector<HTMLButtonElement>('[data-disk="refresh"]')!.click();
+    await settleReactWork();
+    expect(calls[1]).toEqual({
+      path: "/api/settings/storage-usage/refresh",
+      method: "POST",
+      body: { machine: "server" },
+    });
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("unexpected");
   } finally {
     await unmountReactRoots();
     globalThis.fetch = realFetch;
