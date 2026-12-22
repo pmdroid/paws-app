@@ -61,10 +61,6 @@ export function* getRiskFixSteps(q: Q, itemId: string, head: string) {
   return row ? fromRow(q, row) : null;
 }
 
-export async function getRiskFix(store: Db, itemId: string, head: string): Promise<RiskFix | null> {
-  return store.run((q) => getRiskFixSteps(q, itemId, head));
-}
-
 export function* latestRiskFixesSteps(q: Q, itemIds: readonly string[]) {
   const { riskFix } = q.t;
   const rows = yield* q.all(

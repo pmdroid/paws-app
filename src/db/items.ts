@@ -643,10 +643,6 @@ export function* syncClockSteps(q: Q, id: string, mono: number) {
   yield* setItemSteps(q, id, { lastMonoMs: mono });
 }
 
-export async function syncClock(store: Db, id: string, mono: number): Promise<void> {
-  await store.run((q) => syncClockSteps(q, id, mono));
-}
-
 export type CapOutcome = {
   /** The task failed on its cap. */
   capped: boolean;

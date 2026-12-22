@@ -5,7 +5,7 @@ import {
   advanceLinearSessionGeneration,
   ensureLinearSession,
   getTaskClassification,
-  resolveTaskClassification,
+  resolveTaskClassificationSteps,
   saveTaskClassification,
 } from "../src/db";
 import { runAgent } from "../src/acp";
@@ -144,11 +144,13 @@ test("a clarification resolution preserves its child-task redirect and guidance 
     await saveTaskClassification(db, "request", { mode: "clarify", question: "Which outcome?" });
     await saveTaskClassification(db, "request", { mode: "artifact" });
     expect((await getTaskClassification(db, "request"))?.mode).toBe("clarify");
-    await resolveTaskClassification(db, {
-      taskKey: "request",
-      itemId: "placeholder",
-      context: "Change both children.",
-    });
+    await db.transaction((q) =>
+      resolveTaskClassificationSteps(q, {
+        taskKey: "request",
+        itemId: "placeholder",
+        context: "Change both children.",
+      }),
+    );
   });
   await withHomeStore(home, async (reopened) => {
     expect(await getTaskClassification(reopened, "request")).toEqual({

@@ -6,8 +6,8 @@ import {
   claimNextJob,
   getJob,
   jobVersionCurrent,
-  replaceLeasedJobPayload,
-  refreshVerificationJobVersion,
+  replaceLeasedJobPayloadSteps,
+  refreshVerificationJobVersionSteps,
   beginImplementRun,
   applyWorkItemEvent,
   type Db,
@@ -41,7 +41,9 @@ test("clearing a leased job's wait bookkeeping preserves its item-version fence 
       leaseMs: 5_000,
     }))!;
     expect(job.id).toBe(id);
-    expect(await replaceLeasedJobPayload(db, job, { itemId: item.id }, 1_001)).toBe(true);
+    expect(
+      await db.run((q) => replaceLeasedJobPayloadSteps(q, job, { itemId: item.id }, 1_001)),
+    ).toBe(true);
     expect(await getJob(db, id)).toMatchObject({
       status: "running",
       attempts: 1,
@@ -49,14 +51,18 @@ test("clearing a leased job's wait bookkeeping preserves its item-version fence 
     });
     expect(await jobVersionCurrent(db, job)).toBe(true);
     await updateItem(db, item.id, {}, true);
-    expect(await replaceLeasedJobPayload(db, job, { itemId: item.id, decide: true }, 1_002)).toBe(
-      true,
-    );
+    expect(
+      await db.run((q) =>
+        replaceLeasedJobPayloadSteps(q, job, { itemId: item.id, decide: true }, 1_002),
+      ),
+    ).toBe(true);
     expect(await jobVersionCurrent(db, job)).toBe(false);
     await seed(db, (q) =>
       q.orm.update(q.t.job).set({ lockedBy: "replacement" }).where(eq(q.t.job.id, id)),
     );
-    expect(await replaceLeasedJobPayload(db, job, { itemId: item.id }, 1_003)).toBe(false);
+    expect(
+      await db.run((q) => replaceLeasedJobPayloadSteps(q, job, { itemId: item.id }, 1_003)),
+    ).toBe(false);
     expect((await getJob(db, id))?.payload).toMatchObject({ decide: true });
   } finally {
     await close();
@@ -81,16 +87,26 @@ test("a parked verification version refresh is limited to its original eligible 
     }))!;
     await updateItem(db, item.id, { state: "merge_queue" }, true);
     expect(await jobVersionCurrent(db, job)).toBe(false);
-    expect(await refreshVerificationJobVersion(db, job, run.id, 1001)).toBe(true);
+    expect(await db.run((q) => refreshVerificationJobVersionSteps(q, job, run.id, 1001))).toBe(
+      true,
+    );
     expect(await jobVersionCurrent(db, job)).toBe(true);
     await updateItem(db, item.id, {}, true);
-    expect(await refreshVerificationJobVersion(db, job, "different-run", 1002)).toBe(false);
+    expect(
+      await db.run((q) => refreshVerificationJobVersionSteps(q, job, "different-run", 1002)),
+    ).toBe(false);
     await updateItem(db, item.id, { cancelRequested: 1 });
-    expect(await refreshVerificationJobVersion(db, job, run.id, 1002)).toBe(false);
+    expect(await db.run((q) => refreshVerificationJobVersionSteps(q, job, run.id, 1002))).toBe(
+      false,
+    );
     await updateItem(db, item.id, { cancelRequested: 0, state: "running" });
-    expect(await refreshVerificationJobVersion(db, job, run.id, 1002)).toBe(false);
+    expect(await db.run((q) => refreshVerificationJobVersionSteps(q, job, run.id, 1002))).toBe(
+      false,
+    );
     await updateItem(db, item.id, { state: "verifying" });
-    expect(await refreshVerificationJobVersion(db, job, run.id, 6001)).toBe(false);
+    expect(await db.run((q) => refreshVerificationJobVersionSteps(q, job, run.id, 6001))).toBe(
+      false,
+    );
     expect((await getJob(db, id))?.attempts).toBe(1);
   } finally {
     await close();

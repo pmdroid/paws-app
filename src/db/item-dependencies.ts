@@ -373,13 +373,6 @@ export function* saveDependencySnapshotSteps(q: Q, snapshot: NewDependencySnapsh
   );
 }
 
-export async function saveDependencySnapshot(
-  store: Db,
-  snapshot: NewDependencySnapshot,
-): Promise<void> {
-  await store.run((q) => saveDependencySnapshotSteps(q, snapshot));
-}
-
 export function* listManagedBlockerItemsSteps(
   q: Q,
   input: { workspaceId: string; issueId: string; itemId: string; withRepository?: true },

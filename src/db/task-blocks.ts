@@ -115,10 +115,6 @@ export function* listTaskBlocksSteps(q: Q) {
   );
 }
 
-export async function listTaskBlocks(store: Db): Promise<{ blocker: string; blocked: string }[]> {
-  return store.run((q) => listTaskBlocksSteps(q));
-}
-
 export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLinearIssueId: string) {
   const { workDependency, workItem } = q.t;
   return yield* q.all(
@@ -332,14 +328,6 @@ export function* saveItemDependenciesSteps(
         })
         .onConflictDoNothing(),
     );
-}
-
-export async function saveItemDependencies(
-  store: Db,
-  itemId: string,
-  blockers: readonly DependencyNode[],
-): Promise<void> {
-  await store.transaction((q) => saveItemDependenciesSteps(q, itemId, blockers));
 }
 
 /** Whether `target` is among the work items that `from` waits on, directly or through others. */

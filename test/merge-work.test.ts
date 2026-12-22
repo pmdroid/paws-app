@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { isMergeWork, JOB_KIND } from "../src/core";
 import {
   cancelOpenJobs,
-  countRebaseReturns,
+  countRebaseReturnsSteps,
   enqueueJob,
   insertQueuedItem,
   listRebaseReturns,
@@ -88,7 +88,7 @@ test("rebase returns are counted from rebase_return rows after the latest user t
       reason: "merge",
     });
     const turn = await userTurn(db, "item", 2);
-    expect(await countRebaseReturns(db, "item", turn)).toBe(0);
+    expect(await db.run((q) => countRebaseReturnsSteps(q, "item", turn))).toBe(0);
     await recordRebaseReturn(db, {
       itemId: "item",
       jobId: turn,
@@ -106,8 +106,8 @@ test("rebase returns are counted from rebase_return rows after the latest user t
       candidate: "b2",
       reason: "github_queue",
     });
-    expect(await countRebaseReturns(db, "item", turn)).toBe(2);
-    expect(await countRebaseReturns(db, "item", 0)).toBe(3);
+    expect(await db.run((q) => countRebaseReturnsSteps(q, "item", turn))).toBe(2);
+    expect(await db.run((q) => countRebaseReturnsSteps(q, "item", 0))).toBe(3);
   } finally {
     await close();
   }

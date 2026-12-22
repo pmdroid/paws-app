@@ -222,8 +222,3 @@ export function* mergeStopRequestedSteps(q: Q, itemId: string) {
   );
   return row !== undefined;
 }
-
-/** A durable stop waiting for the lane to settle its call also guards an unsent squash. */
-export async function mergeStopRequested(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => mergeStopRequestedSteps(q, itemId));
-}

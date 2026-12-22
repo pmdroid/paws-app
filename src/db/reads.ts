@@ -46,10 +46,6 @@ export function* listWorkItemFactsSteps(q: Q, itemIds?: readonly string[]) {
   }));
 }
 
-export async function listWorkItemFacts(store: Db): Promise<WorkItemFact[]> {
-  return store.run((q) => listWorkItemFactsSteps(q));
-}
-
 export function* listOpenQuestionsSteps(q: Q) {
   const { question } = q.t;
   const rows = yield* q.all(

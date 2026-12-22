@@ -4,12 +4,12 @@ import { mergeQueueLine, type WorkItemState } from "../src/core";
 import {
   applyWorkItemEvent,
   getWorkItem,
-  inMergeQueue,
+  inMergeQueueSteps,
   insertQueuedItem,
   joinMergeQueue,
   leaveMergeQueue,
   listMergeQueues,
-  markMergeQueueNotified,
+  markMergeQueueNotifiedSteps,
   mergeQueuePosition,
   restart,
   restartedFromMergeQueue,
@@ -82,7 +82,7 @@ test("a task back with the agent or waiting for an answer holds no place", async
 test("the notified position is kept with the entry", async () => {
   const db = (await tempStore()).db;
   await ready(db, "a", "acme/platform", 1);
-  await markMergeQueueNotified(db, "a", 2);
+  await db.run((q) => markMergeQueueNotifiedSteps(q, "a", 2));
   expect((await mergeQueuePosition(db, "a"))?.notifiedPosition).toBe(2);
 });
 
@@ -106,13 +106,13 @@ test("a fix sent back from the merge queue or its re-verify counts as merge-queu
     await accepted("conflict");
     await applyWorkItemEvent(db, "conflict", "closeout_accepted");
     await joinMergeQueue(db, { itemId: "conflict", repository: "acme/app", now: 2 });
-    expect(await inMergeQueue(db, "conflict")).toBe(true);
+    expect(await db.run((q) => inMergeQueueSteps(q, "conflict"))).toBe(true);
     await restart(db, (await getWorkItem(db, "conflict"))!, {
       reason: "conflict",
       body: "Rebase",
       now: 3,
     });
-    expect(await inMergeQueue(db, "conflict")).toBe(false);
+    expect(await db.run((q) => inMergeQueueSteps(q, "conflict"))).toBe(false);
     await applyWorkItemEvent(db, "conflict", "dispatched");
     expect(await restartedFromMergeQueue(db, "conflict")).toBe(true);
 

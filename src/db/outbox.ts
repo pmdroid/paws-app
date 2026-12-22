@@ -401,10 +401,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
   return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
 }
 
-export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
-  return store.run((q) => isOutboxCurrentSteps(q, row));
-}
-
 export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
   return (yield* currentOutboxIdsSteps(q, [row])).has(row.id);
 }

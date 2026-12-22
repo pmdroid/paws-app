@@ -85,10 +85,3 @@ export function* resolveTaskClassificationSteps(
       .where(eq(taskRequest.taskKey, input.taskKey)),
   );
 }
-
-export async function resolveTaskClassification(
-  store: Db,
-  input: { taskKey: string; itemId: string; context: string },
-): Promise<void> {
-  await store.transaction((q) => resolveTaskClassificationSteps(q, input));
-}

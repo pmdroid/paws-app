@@ -13,7 +13,7 @@ import {
   markCloseoutAccepted,
   restartedFromMergeQueue,
   saveCheckpoint,
-  savePlanProposal,
+  savePlanProposalSteps,
   emitJobReady,
   saveTaskMode,
   type Db,
@@ -176,16 +176,23 @@ test("Discarding a plan completes it from the wait with one answer_completed", a
     "File these sub-issues?",
     { options: ["Create", "Edit", "Discard"], now: 2_000 },
   );
-  await savePlanProposal(db, {
-    questionId: asked.question.id,
-    itemId: item.id,
-    parentIssueId: "issue-9",
-    repository: null,
-    drafts: [
-      { title: "One", description: "Do one.", acceptanceCriteria: ["One is done."], blockedBy: [] },
-    ],
-    now: 2_000,
-  });
+  await db.run((q) =>
+    savePlanProposalSteps(q, {
+      questionId: asked.question.id,
+      itemId: item.id,
+      parentIssueId: "issue-9",
+      repository: null,
+      drafts: [
+        {
+          title: "One",
+          description: "Do one.",
+          acceptanceCriteria: ["One is done."],
+          blockedBy: [],
+        },
+      ],
+      now: 2_000,
+    }),
+  );
   const askedAt = (await getWorkItem(db, item.id))!.version;
   expect((await reply(db, "Discard", 3_000)).status).toBe("answered");
   expect(await history(db, item.id, askedAt)).toEqual([
