@@ -262,7 +262,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
   const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
-    "ada-paws: tailnet: the Tailscale auth key saved on Settings › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
+    "ada-paws: tailnet: the Tailscale auth key saved on Workspace › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
   );
   expect(error.join).toBe("rejected");
 });
@@ -276,7 +276,7 @@ test("a key that is not pre-approved fails the tailnet step with how to approve 
   const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
-    "ada-paws: tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Settings › Runner VMs, then retry.",
+    "ada-paws: tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Workspace › Runner VMs, then retry.",
   );
   expect(error.join).toBe("unapproved");
 });
@@ -365,7 +365,7 @@ test("an auth key that is not a Tailscale key is refused before any command", as
       createExeDevBootstrap(options(exe, () => key)).joinTailnet(VM),
     );
     expect(error.step).toBe("tailnet");
-    expect(error.message).toContain("Settings › Runner VMs");
+    expect(error.message).toContain("Workspace › Runner VMs");
     expect(error.message).not.toContain(key);
     expect(exe.calls).toEqual([]);
   }

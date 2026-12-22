@@ -1,5 +1,5 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Merging against the real settings handler and in-memory settings, and a run
+// Workspace → Merging against the real settings handler and in-memory settings, and a run
 // page whose pull request waits in the GitHub merge queue.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-merge-settings-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
@@ -202,7 +202,7 @@ try {
   expect(audits).toContain(
     "Workspace default when main moved: Always update the branch and wait for CI → Always update the branch and run Closeout again",
   );
-  console.log(`Settings → Merging checks passed. Screenshots in ${directory}`);
+  console.log(`Workspace → Merging checks passed. Screenshots in ${directory}`);
 } finally {
   await browser.close();
   server.stop(true);

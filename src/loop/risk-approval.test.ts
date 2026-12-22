@@ -255,7 +255,7 @@ function approval(db: Db, head: string) {
   });
 }
 
-/** The repository's high-risk globs in Settings › Merging. */
+/** The repository's high-risk globs in Workspace › Merging. */
 const HIGH_RISK = ["session.ts", "src/auth/**"];
 
 /** `riskApprovalFor` as the orchestrator wires it: the fix's own files, classified. */
