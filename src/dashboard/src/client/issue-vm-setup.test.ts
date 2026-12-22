@@ -666,7 +666,7 @@ describe("issue page VM setup", () => {
         { provider: "exe-dev", state: "creating", phase: "installing", since: at(5), detail: null },
         [attempt({ createdAt: at(3), runnerInstallAt: at(5) })],
       );
-      expect(slot(html, "status")).toContain("<strong>Installing the Paws runner</strong>");
+      expect(slot(html, "status")).toContain("<span>Installing the Paws runner</span>");
       const stages = slot(html, "stages");
       expect([...stages.matchAll(/data-stage="([a-z]+)"/g)].map((match) => match[1])).toEqual([
         "vm",

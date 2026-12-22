@@ -337,7 +337,8 @@ function replace(node: DOMNode): ReactElement | undefined {
       />
     );
   if (
-    (name === "button" && has("issue-more", "closeout-chip", "closeout-disclosure")) ||
+    (name === "button" &&
+      has("issue-more", "closeout-chip", "closeout-disclosure", "issue-link-button")) ||
     (name === "a" && "data-issue-link" in attribs)
   )
     return createElement(name, props, children());

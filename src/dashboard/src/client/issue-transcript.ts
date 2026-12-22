@@ -7,6 +7,7 @@ import {
   sessionMessageSending,
   sessionMessageStatus,
 } from "./session-message";
+import { transcriptHeading } from "./issue-layout";
 
 /** The most agent updates the issue page shows; the full transcript keeps the rest. */
 export const TIMELINE_LIMIT = 20;
@@ -28,6 +29,8 @@ export interface TranscriptPreviewInput {
   open: (key: string, fallback: boolean) => boolean;
   /** Text as people read it (internal path ids shortened). */
   plain: (text: string) => string;
+  /** The issue page's full transcript mode: every update the resource serves, not the latest few. */
+  full?: boolean;
 }
 
 const DIFF_LINE = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
@@ -123,16 +126,13 @@ function entryHtml(
  */
 export function transcriptPreview(input: TranscriptPreviewInput): string {
   const { run } = input;
-  const link = input.transcriptHref
-    ? `<a href="${esc(input.transcriptHref)}" target="_blank" rel="noopener">Open full transcript</a>`
-    : "";
   const activity = run?.activity ?? [];
-  const start = Math.max(0, activity.length - TIMELINE_LIMIT);
+  const start = input.full ? 0 : Math.max(0, activity.length - TIMELINE_LIMIT);
   const entries = activity
     .slice(start)
     .map((entry, index) => ({ entry, key: `transcript:${run!.id}:${start + index}` }));
   const count =
-    activity.length > TIMELINE_LIMIT
+    activity.length > TIMELINE_LIMIT && !input.full
       ? `<p class="issue-feed-meta">Latest ${TIMELINE_LIMIT} of ${activity.length} updates.</p>`
       : "";
   const disconnected = input.disconnected
@@ -143,7 +143,7 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
         .map(({ entry, key }) => entryHtml(entry, key, input))
         .join("")}</div></div>`
     : `<p class="issue-feed-meta">${run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-section-heading"><h2 id="issue-transcript-heading">Agent transcript</h2>${link}</div>${disconnected}${count}${list}</section>`;
+  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${disconnected}${count}${list}</section>`;
 }
 
 /** What the steer form says and holds for the item's current state. */

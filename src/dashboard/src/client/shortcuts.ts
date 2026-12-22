@@ -148,6 +148,9 @@ export function createShortcuts({
 }
 
 export const ISSUE_SHORTCUTS: [string, string][] = [
+  ["J K", "Navigate entries"],
+  ["Enter", "Toggle details"],
+  ["T", "Transcript"],
   ["[ ]", "Previous / next issue"],
   ["o", "Open in Linear"],
   ["p", "Open PR"],

@@ -434,7 +434,7 @@ test("the issue layout puts Issue limits first in the rail, and the decision has
     const html = page(spendAsk("Q-RL1", spend), mode);
     const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
     expect(rail.indexOf('<h2 id="issue-limits-heading">Issue limits</h2>')).toBeGreaterThan(-1);
-    expect(rail.indexOf("Issue limits")).toBeLessThan(rail.indexOf("<h2>Properties</h2>"));
+    expect(rail.indexOf("Issue limits")).toBeLessThan(rail.indexOf("<h2>Run details</h2>"));
     const card = html.slice(html.indexOf('id="spend-budget"'), html.indexOf("</section>"));
     expect(card).not.toContain("issue-limit");
     expect(html.match(/class="issue-limits"/g)).toHaveLength(1);

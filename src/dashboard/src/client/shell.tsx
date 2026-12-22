@@ -43,6 +43,7 @@ import {
   typing,
 } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
+import type { IssueViewToggle } from "./issue-layout";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
 import {
@@ -267,6 +268,32 @@ export function Navigation({
   );
 }
 
+/** The detail a page names in the top bar; an issue page also gives its one view button. */
+interface PageDetail {
+  issueId: string | null;
+  entityId: string;
+  view?: IssueViewToggle;
+}
+
+/** The issue page's Simple view, Detailed view or Back to issue button; main.ts handles the press. */
+function IssueViewButton({ view }: { view: IssueViewToggle }) {
+  return (
+    <Button
+      type="button"
+      variant="neutral"
+      size="compact"
+      className="shrink-0 px-2.5"
+      id="issue-view-toggle"
+      data-action={view.action}
+      {...(view.action === "issue-mode"
+        ? { "data-mode": view.value }
+        : { "data-full": view.value })}
+    >
+      {view.label}
+    </Button>
+  );
+}
+
 export function Breadcrumb({
   authenticated,
   route,
@@ -274,7 +301,7 @@ export function Breadcrumb({
 }: {
   authenticated: boolean;
   route: Route;
-  detail: { issueId: string | null; entityId: string } | null;
+  detail: PageDetail | null;
 }) {
   const settingsPage = shownSettingsPage(route);
   const detail = settingsPage
@@ -288,6 +315,27 @@ export function Breadcrumb({
     </span>
   );
   const title = PAGES[route.view].title;
+  if (authenticated && detail !== null && route.view === "issues")
+    return (
+      <nav
+        aria-label="Breadcrumb"
+        className="flex min-w-0 items-center gap-x-2 whitespace-nowrap ds-crumbs ds-issue-crumbs"
+      >
+        <b className="font-semibold text-foreground">Paws</b>
+        <span aria-hidden="true" className="ds-crumb-sep">
+          /
+        </span>
+        <Link to={routePath({ view: route.view, id: null })} className="ds-crumb shrink-0">
+          {title}
+        </Link>
+        <span aria-hidden="true" className="ds-crumb-sep">
+          /
+        </span>
+        <code className="truncate" aria-current="page">
+          {detail.entityId}
+        </code>
+      </nav>
+    );
   return (
     <nav
       aria-label="Breadcrumb"
@@ -337,7 +385,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   router: DataRouter;
   setAuthenticated(value: boolean, workspace: string | null): void;
   setRunners(value: RunnerPresence | null): void;
-  setBreadcrumb(value: { issueId: string | null; entityId: string } | null): void;
+  setBreadcrumb(value: PageDetail | null): void;
   setCounts(value: NavigationCounts): void;
 } {
   initializeAppearance();
@@ -345,7 +393,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   if (!root) throw new Error("Dashboard root is missing");
   let authenticate = (_value: boolean, _workspace: string | null) => {};
   let runnersSeen = (_value: RunnerPresence | null) => {};
-  let breadcrumb = (_value: { issueId: string | null; entityId: string } | null) => {};
+  let breadcrumb = (_value: PageDetail | null) => {};
   let counted = (_value: NavigationCounts) => {};
   function Shell() {
     const { pathname } = useLocation();
@@ -360,7 +408,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const [runners, setRunners] = useState<RunnerPresence | null>(null);
     runnersSeen = (value) => setRunners(value);
     const overview = authenticated && route.view === "overview";
-    const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
+    const [detail, setDetail] = useState<PageDetail | null>(null);
     breadcrumb = (value) => setDetail(value);
     const [counts, setCounts] = useState<NavigationCounts>({});
     counted = (value) =>
@@ -521,6 +569,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {authenticated && issueDetail && detail?.view && (
+                <IssueViewButton view={detail.view} />
+              )}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
@@ -556,6 +607,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             >
               <div id="page-chrome" />
               <KeyboardFooter
+                {...(issueDetail ? { note: "All times UTC" } : {})}
                 shortcuts={
                   issueList
                     ? ISSUE_LIST_SHORTCUTS

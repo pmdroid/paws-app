@@ -26,6 +26,7 @@ import {
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
@@ -164,6 +165,8 @@ const selectedIssueIds = new Set<string>();
 let currentIssueId: string | undefined;
 let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
+/** The issue whose page shows its full transcript mode; leaving the issue ends it. */
+let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
@@ -213,6 +216,7 @@ router.subscribe((state) => {
   selectedIssueIds.clear();
   currentIssueId = undefined;
   questionCursor = null;
+  fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -351,6 +355,7 @@ function readerChanged(): void {
   closeout.logs = {};
   closeout.issueCheck = {};
   temporaryIssueView = null;
+  fullTranscriptIssue = null;
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
@@ -424,9 +429,15 @@ function followIssueRedirect(): boolean {
   return true;
 }
 
+function fullTranscript(): boolean {
+  const id = openIssue(currentRoute());
+  return id !== null && fullTranscriptIssue === id;
+}
+
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (id !== null && parseCheckHash(location.hash)) return "detailed";
+  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
+    return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
     : readIssueViewMode();
@@ -581,9 +592,47 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
+/** Enter or leave the issue page's full transcript mode; leaving it shows Detailed, as entering did. */
+function setFullTranscript(issue: string, full: boolean): void {
+  fullTranscriptIssue = full ? issue : null;
+  temporaryIssueView = { issue, mode: "detailed" };
+  paint();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+/** j and k move between transcript entries, wrapping; Enter opens or closes the focused one. */
+function transcriptEntryKey(key: string): boolean {
+  if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
+  const entries = [
+    ...document.querySelectorAll<HTMLElement>(
+      ".issue-layout :is(.issue-transcript-entry, [data-transcript-entry])",
+    ),
+  ];
+  if (!entries.length) return false;
+  const index = entries.findIndex((entry) => entry === document.activeElement);
+  if (key === "Enter") {
+    if (index < 0) return false;
+    entries[index]!.querySelector<HTMLElement>(
+      ':is(summary, [data-action="section-toggle"], .section-toggle)',
+    )?.click();
+    return true;
+  }
+  const next =
+    entries[index < 0 ? 0 : (index + (key === "j" ? 1 : -1) + entries.length) % entries.length]!;
+  if (!next.hasAttribute("tabindex")) next.tabIndex = -1;
+  next.focus();
+  return true;
+}
+
 function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
+  const layout = document.querySelector(".issue-layout");
+  if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
+    setFullTranscript(route.id, !fullTranscript());
+    return true;
+  }
+  if (layout && (key === "j" || key === "k" || key === "Enter")) return transcriptEntryKey(key);
   if (key === "Escape") {
     void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
     return true;
@@ -710,6 +759,7 @@ function paint(): void {
     engineUrl: currentEngine(),
     closeout,
     issueViewMode: issueMode(),
+    issueFullTranscript: fullTranscript(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -754,7 +804,13 @@ function paint(): void {
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
       : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
-        ? { issueId: null, entityId: model.route.id }
+        ? {
+            issueId: null,
+            entityId: model.route.id,
+            ...(openDetail(model) && model.issueViewMode
+              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              : {}),
+          }
         : null,
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
@@ -1031,6 +1087,12 @@ function onClick(event: MouseEvent): void {
   if (!action) return;
   // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
   if (target.closest("summary[data-action]")) event.preventDefault();
+  if (action === "issue-full") {
+    const issue = openIssue(currentRoute());
+    if (issue)
+      setFullTranscript(issue, target.closest<HTMLElement>("[data-full]")?.dataset.full === "true");
+    return;
+  }
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
