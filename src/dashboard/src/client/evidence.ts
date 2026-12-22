@@ -2,8 +2,10 @@ import type {
   EvidenceKind,
   EvidenceListResponse,
   EvidenceMetadataResponse,
+  ItemState,
   StatusEvidence,
   StatusRun,
+  VerdictDecision,
 } from "../contract";
 
 /** An issue's runs and the evidence they published. */
@@ -15,6 +17,8 @@ import { parseEngineUrl } from "./format";
 import { checkHash } from "./closeout";
 import { esc } from "./format";
 import { routeHref } from "./route";
+import { compactAge } from "./state-times";
+import { filterField, filterTab, gridRow, statusGlyph, toolbar } from "./ui/design-markup";
 
 /** What the browser learned from the loaded file. The store keeps neither. */
 export interface MediaInfo {
@@ -106,10 +110,10 @@ export function kindLabel(kind: EvidenceKind): string {
   return kind === "video" ? "Video" : "Image";
 }
 
-/** "Video · 0:42", or just "Video" until the browser has read the file. */
+/** "Video 0:42", or just "Video" until the browser has read the file. */
 export function mediaSummary(kind: EvidenceKind, info: MediaInfo | undefined): string {
   const measure = measureLabel(kind, info);
-  return measure ? `${kindLabel(kind)} · ${measure}` : kindLabel(kind);
+  return measure ? `${kindLabel(kind)} ${measure}` : kindLabel(kind);
 }
 
 /** The media element of a thumbnail. Images carry their display name as alt text. */
@@ -128,21 +132,96 @@ export function evidenceSlot(data: RunEvidenceSource, runId: string): string {
     : "";
 }
 
-export function renderEvidenceGallery(
-  list: EvidenceListResponse,
-  info: ReadonlyMap<string, MediaInfo>,
-  engineUrl: string | null,
-): string {
-  const heading = '<header class="run-heading"><h1>Evidence</h1></header>';
-  if (list.evidence.length === 0)
-    return `${heading}<section class="card" aria-label="Evidence"><p class="muted">No evidence from the issues Paws lists.</p></section>`;
+const VERDICTS: Record<VerdictDecision, [ItemState, string]> = {
+  accepted: ["merged", "Accepted"],
+  rejected: ["needs_human", "Rejected"],
+  exhausted: ["needs_human", "Out of attempts"],
+  blocked: ["needs_human", "Needs a person"],
+  running: ["verifying", "Closeout running"],
+};
+
+function verdictGlyph(evidence: StatusEvidence): string {
+  const [state, label] = evidence.verdict
+    ? VERDICTS[evidence.verdict]
+    : (["queued", "No verdict"] as const);
+  return statusGlyph({ state, label });
+}
+
+function issueLink(evidence: StatusEvidence): string {
+  return `<a class="evidence-mono" data-issue-link href="${esc(routeHref({ view: "issues", id: evidence.itemId }))}">${esc(evidence.itemId)}</a>`;
+}
+
+function checkLink(evidence: StatusEvidence): string {
+  return `<a data-issue-link href="${esc(closeoutOutputHref(evidence))}" title="${esc(evidence.checkId)}">${esc(evidence.checkId)}</a>`;
+}
+
+function commitLabel(evidence: StatusEvidence): string {
+  return `<span class="evidence-mono" title="${esc(evidence.headCommit)}">${esc(evidence.headCommit.slice(0, 7))}</span>`;
+}
+
+function publishedAge(evidence: StatusEvidence, generatedAt: string): string {
+  return `<time datetime="${esc(evidence.publishedAt)}" title="${esc(new Date(evidence.publishedAt).toLocaleString())}">${esc(compactAge(Date.parse(generatedAt) - Date.parse(evidence.publishedAt)))}</time>`;
+}
+
+const EVIDENCE_COLUMNS = ["Issue", "File", "Kind", "Check", "Attempt", "Commit", "Verdict", "Age"];
+
+function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
+  const cells = [
+    issueLink(entry),
+    `<a data-issue-link data-evidence-open-page href="${esc(evidencePageHref(entry.id))}" title="${esc(entry.displayName)}">${esc(entry.displayName)}</a>`,
+    kindLabel(entry.kind),
+    checkLink(entry),
+    String(entry.attempt),
+    commitLabel(entry),
+    verdictGlyph(entry),
+    publishedAge(entry, generatedAt),
+  ];
+  return gridRow(
+    {
+      className: "evidence-row",
+      role: "row",
+      ...{
+        "data-evidence-row": entry.id,
+        "data-evidence-kind": entry.kind,
+        "data-evidence-text": [
+          entry.itemId,
+          entry.displayName,
+          entry.checkId,
+          entry.headCommit,
+          entry.verdict ? VERDICTS[entry.verdict][1] : "",
+        ]
+          .join(" ")
+          .toLowerCase(),
+      },
+    },
+    cells.map((cell) => `<span role="cell">${cell}</span>`).join(""),
+  );
+}
+
+export function renderEvidenceGallery(list: EvidenceListResponse): string {
   const entries = [...list.evidence].reverse();
-  return `${heading}<section class="card" aria-label="Evidence"><ul class="evidence-more">${entries
-    .map(
-      (entry) =>
-        `<li><a class="evidence-thumb" href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(`${kindLabel(entry.kind)} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</a><div class="row"><a class="lin-id" href="${esc(routeHref({ view: "issues", id: entry.itemId }))}">${esc(entry.itemId)}</a><a class="tag" href="${esc(closeoutOutputHref(entry))}">${esc(entry.checkId)}</a></div><div class="muted" data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</div></li>`,
-    )
-    .join("")}</ul></section>`;
+  const tabs = EVIDENCE_FILTERS.map((filter) =>
+    filterTab({
+      label: filter.label,
+      count: filterEvidence(entries, filter.id).length,
+      active: filter.id === "all",
+      ...{ "data-evidence-list-filter": filter.id },
+    }),
+  ).join("");
+  const search = filterField({
+    id: "evidence-search",
+    label: "Filter evidence",
+    autoComplete: "off",
+    "aria-keyshortcuts": "/",
+    ...{ "data-evidence-search": "" },
+  });
+  const columns = EVIDENCE_COLUMNS.map((label) => `<span role="columnheader">${label}</span>`).join(
+    "",
+  );
+  const table = entries.length
+    ? `<div class="evidence-table" role="table" aria-label="Evidence">${gridRow({ className: "evidence-row", columnHead: true, role: "row" }, columns)}${entries.map((entry) => evidenceRow(entry, list.generatedAt)).join("")}</div>`
+    : "";
+  return `<div class="evidence-list">${toolbar("Evidence", tabs, search)}${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots and videos appear here when Closeout publishes them."}</p></div>`;
 }
 
 export function renderEvidencePage(
@@ -152,35 +231,46 @@ export function renderEvidencePage(
 ): string {
   if (page === null) return noEvidenceAccess();
   const evidence = page.evidence;
-  const file = evidenceFileUrl(evidence.id, engineUrl);
-  const measure = measureLabel(evidence.kind, info.get(evidence.id));
-  const others = page.related.filter((entry) => entry.id !== evidence.id);
-  const issue = `<a class="lin-id" href="${esc(routeHref({ view: "issues", id: evidence.itemId }))}">${esc(evidence.itemId)}</a>`;
+  const others = page.related.filter((entry) => entry.id !== evidence.id).reverse();
   const more = others.length
-    ? `<ul class="flex flex-wrap gap-2">${others
-        .map(
-          (entry) =>
-            `<li><a class="tag" href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(`${kindLabel(entry.kind)} ${entry.displayName}`)}">${esc(entry.displayName)}</a></li>`,
-        )
-        .join("")}</ul>`
-    : '<p class="muted">No other evidence from this issue.</p>';
+    ? `<ul class="evidence-more">${others.map((entry) => relatedFile(entry, info, engineUrl)).join("")}</ul>`
+    : '<p class="evidence-note">No other evidence from this issue.</p>';
   const facts = [
-    new Date(evidence.publishedAt).toLocaleString(),
-    evidence.mediaType,
-    sizeLabel(evidence.sizeBytes),
-    ...(measure ? [measure] : []),
+    verdictGlyph(evidence),
+    issueLink(evidence),
+    `Attempt ${evidence.attempt}`,
+    checkLink(evidence),
+    commitLabel(evidence),
+    `<span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span>`,
+    `<span title="${esc(evidence.mediaType)}">${esc(sizeLabel(evidence.sizeBytes))}</span>`,
+    publishedAge(evidence, page.generatedAt),
   ];
-  return `<header class="run-heading"><p class="evidence-context font-mono text-xs text-muted-foreground">${issue} · Closeout attempt ${evidence.attempt} · check <span class="text-foreground">${esc(evidence.checkId)}</span></p><h1>${esc(evidence.displayName)}</h1><p class="muted">${esc(evidence.publisher)} published it from ${esc(page.project.repo)} at ${esc(evidence.headCommit.slice(0, 7))}. Anyone signed in to Paws with access to ${esc(page.project.repo)} sees it; it is never uploaded to Linear.</p></header>
-    <div class="aspect-video w-full min-w-0 overflow-hidden rounded-md border border-border bg-card [&_[data-evidence-media]]:size-full [&_[data-evidence-media]]:rounded-none [&_[data-evidence-media]]:border-0 [&_[data-evidence-media]]:bg-transparent [&_img]:size-full [&_img]:max-h-full [&_img]:object-contain [&_.video-js]:!size-full [&_.video-js]:!pt-0">
-      <div id="evidence-player" data-evidence="${esc(evidence.id)}" class="size-full"></div>
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-3"><span class="font-mono text-xs text-muted-foreground">${facts.map(esc).join(" · ")}</span><div class="row"><button type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a class="btn" href="${esc(file)}" download="${esc(evidence.displayName)}">Download</a><a class="btn" href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></div>
-    <section class="flex flex-col gap-2" aria-label="More from this issue"><h3>More from this issue</h3>${more}</section>`;
+  return `<article class="evidence-page"><header class="evidence-head"><h1>${esc(evidence.displayName)}</h1><div class="evidence-actions"><button class="btn" type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a class="btn" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">Download</a><a class="btn" href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></header>
+    <div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div>
+    <figure class="evidence-figure"><div class="evidence-frame"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></div><figcaption>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</figcaption></figure>
+    <section aria-label="More from this issue"><h2>More from this issue</h2>${more}</section></article>`;
+}
+
+function relatedFile(
+  entry: StatusEvidence,
+  info: ReadonlyMap<string, MediaInfo>,
+  engineUrl: string | null,
+): string {
+  return `<li><a class="evidence-thumb" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(`${kindLabel(entry.kind)} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span><span class="evidence-meta" data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span></li>`;
 }
 
 /**
  * Missing and forbidden look the same, so the page names no issue, repository or file.
  */
 export function noEvidenceAccess(): string {
-  return `<h1 class="sr-only">Evidence</h1><section class="card" aria-label="No access"><h2>You don't have access to this evidence</h2><p class="muted">Ask a workspace admin for access to the repository, or sign in with another account. Then open the link again.</p><div class="row"><a class="btn" href="${esc(routeHref({ view: "settings", page: "account" }))}">Switch account</a><a class="btn" href="${esc(routeHref({ view: "overview" }))}">Back to Overview</a></div></section>`;
+  return pageNotice(
+    "You don't have access to this evidence",
+    "Ask a workspace admin for access to the repository, or sign in with another account. Then open the link again.",
+    `<a class="btn" href="${esc(routeHref({ view: "settings", page: "account" }))}">Switch account</a><a class="btn" href="${esc(routeHref({ view: "overview" }))}">Back to Overview</a>`,
+  );
+}
+
+/** A page that has nothing to show: what happened, what to do, and where to go. */
+export function pageNotice(title: string, detail: string, actions: string): string {
+  return `<section class="page-notice"><h1>${title}</h1><p>${detail}</p><div class="evidence-actions">${actions}</div></section>`;
 }

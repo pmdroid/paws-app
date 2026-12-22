@@ -197,7 +197,7 @@ describe("status views", () => {
     expect(overviewRow(view, "ENG-110")).toContain("Waiting to start");
     expect(view.slice(view.indexOf("merged-heading"))).toContain("Audit event schema v2");
     expect(html).toContain("In flight");
-    expect(html).toContain("blocked by ENG-103");
+    expect(html).toContain("Blocked by ENG-103");
   });
 
   test("a lifecycle entry reads `event → state` with its time and reason", () => {
@@ -332,7 +332,7 @@ describe("status views", () => {
     run.state = "verifying";
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
-    expect(verifying).toContain('Needs you<span class="ds-count">0</span>');
+    expect(verifying).not.toContain("Needs you");
     expect(tallies(verifying)).toEqual([0, 1, 0, 0]);
     expect(verifying).not.toContain("Closeout exhausted");
     item.state = "awaiting_input";
@@ -354,6 +354,35 @@ describe("status views", () => {
     const merged = html.slice(html.indexOf("merged-heading"));
     expect(merged).toContain("Audit event schema v2");
     expect(merged).toContain("Merged #474");
+    expect(html).toContain("Nothing needs you, and no work is running or waiting.");
+    expect(html).not.toContain("attention-heading");
+    expect(html).not.toContain("data-attention");
+  });
+
+  test("overview keeps the question, round and pull request over a phase that only names the state", () => {
+    const snapshot = fullStatusFixture();
+    const since = new Date(Date.parse(snapshot.generatedAt) - 14 * 60_000).toISOString();
+    const waiting = snapshot.items.find((item) => item.id === "ENG-103")!;
+    const verifying = snapshot.items.find((item) => item.id === "ENG-102")!;
+    const plain = { kind: "waiting", since, lastSignalAt: null } as const;
+    waiting.currentPhase = { ...plain, code: "awaiting_input", text: "Waiting for your answer" };
+    verifying.state = "verifying";
+    verifying.currentPhase = { ...plain, code: "verifying", text: "Verifying the work" };
+    snapshot.verdicts.push({
+      ...snapshot.verdicts[0]!,
+      itemId: verifying.id,
+      decision: "running",
+      attempt: 1,
+      maxAttempts: 3,
+    });
+    const html = render(model({ snapshot })).content;
+    expect(overviewRow(html, waiting.id)).toContain("How long should export download links");
+    expect(overviewRow(html, waiting.id)).toMatch(/class="overview-age"[^>]*>14m</);
+    expect(overviewRow(html, verifying.id)).toContain("Closeout round 1 of 3");
+    verifying.currentPhase = { ...plain, code: "test_slot", text: "Waiting for a test slot" };
+    expect(overviewRow(render(model({ snapshot })).content, verifying.id)).toContain(
+      ">Waiting for a test slot</span>",
+    );
   });
 
   test("overview keeps questions reachable with no items and gives new work a useful empty state", () => {
@@ -383,7 +412,7 @@ describe("status views", () => {
     const html = render(first).content;
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
-    expect(html).toContain("Set up Paws");
+    expect(html).toContain("Finish setting up Paws");
     expect(html).toContain('href="/runners"');
     expect(html).not.toContain('href="/settings/integrations"');
     expect(html).toContain(
@@ -484,7 +513,7 @@ describe("status views", () => {
     expect(filtered.length).toBeLessThan(rows.length);
   });
 
-  test("CI waits have their own issue group and split the overview merge tally", () => {
+  test("CI waits have their own issue group and count as waiting to merge on Overview", () => {
     const snapshot = fullStatusFixture();
     const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
     waiting.mergePhase = "ci";
@@ -513,10 +542,9 @@ describe("status views", () => {
     expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
     expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
     const overview = render(model({ snapshot })).content;
-    expect(overview).toContain(
-      '<b>1</b> waiting for CI · <b data-overview-count="merge">1</b> waiting to merge',
-    );
-    expect(overviewRow(overview, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks");
+    expect(overview).toContain('<b data-overview-count="merge">2</b> waiting to merge');
+    expect(overviewRow(overview, "ENG-101")).toContain("#479 · CI 4 of 7 checks");
+    expect(overviewRow(overview, "ENG-101")).toContain('aria-label="Merge queue"');
   });
 
   test("the Issues search matches id, title, state and project on top of the filters", () => {
@@ -524,7 +552,7 @@ describe("status views", () => {
     const html = render(model({ snapshot, route: { view: "issues", id: null } })).content;
     expect(html).toContain('id="issue-search"');
     expect(html).toContain("data-issue-search-field");
-    expect(html).toContain('<p class="empty issue-filter-empty" hidden>');
+    expect(html).toContain('<p class="issue-filter-empty" hidden>');
     const rows = [
       ...html.matchAll(
         /<div[^>]*data-issue-id="[^"]+"[^>]*class="ds-row issue-columns issue-row"[^>]*>/g,
@@ -976,7 +1004,7 @@ describe("status views", () => {
     const route = { view: "alias", kind: "sessions", id: "s-1" } as const;
     expect(render(model({ route, phase: "loading" })).content).toContain("Loading status");
     const missing = render(model({ route, phase: "ready" })).content;
-    expect(missing).toContain("Link not found.");
+    expect(missing).toContain("Link not found");
     expect(missing).toContain('href="/issues"');
     expect(missing).not.toContain("No issues yet");
   });
@@ -1027,4 +1055,86 @@ test("CI failure without an external URL links to its complete stored log", () =
   const html = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
   expect(html).toContain('href="/api/issues/ENG-100/attempts/1/checks/1/log?ci=1&amp;full=1"');
   expect(html).toContain("Stored log");
+});
+
+describe("Issues rows say what is being asked or happening", () => {
+  function row(
+    id: string,
+    change: (snapshot: FullStatus, item: FullStatus["items"][number]) => void,
+  ) {
+    const snapshot = fullStatusFixture();
+    change(
+      snapshot,
+      snapshot.items.find((item) => item.id === id)!,
+    );
+    const html = render({
+      ...model({ snapshot, route: { view: "issues", id: null } }),
+      mergeQueue: mergeQueueOf(snapshot),
+    }).content;
+    const start = html.indexOf(`data-issue-id="${id}"`);
+    const cell = html.slice(html.indexOf("data-wait-reason>", start) + 17);
+    return cell
+      .slice(0, cell.indexOf('<span role="cell"'))
+      .replace(/<[^>]+>/g, "")
+      .trim();
+  }
+  const phase = (kind: "attention" | "waiting" | "working" | "inactive", text: string) => ({
+    code: "x",
+    text,
+    kind,
+    since: "2026-10-09T21:24:00.000Z",
+    lastSignalAt: null,
+  });
+
+  test("a waiting issue shows its question, not that it waits", () => {
+    expect(
+      row("ENG-104", (_, item) => {
+        item.state = "awaiting_input";
+        item.blockers = [];
+        item.currentPhase = phase("attention", "Waiting for your answer");
+        item.doing = { kind: "person", runners: [], since: null, question: "Keep the old links?" };
+      }),
+    ).toBe("Keep the old links?");
+  });
+
+  test("three blockers of one team share the prefix, two keep theirs", () => {
+    const blocked = (blockers: string[]) =>
+      row("ENG-104", (_, item) => {
+        item.blockers = blockers;
+        delete item.currentPhase;
+        delete item.held;
+      });
+    expect(blocked(["ENG-101", "ENG-102", "ENG-103"])).toBe("Blocked by ENG-101, 102, 103");
+    expect(blocked(["ENG-101", "ENG-102"])).toBe("Blocked by ENG-101, ENG-102");
+    expect(blocked(["ENG-101", "OPS-2", "ENG-103"])).toBe("Blocked by ENG-101, OPS-2, ENG-103");
+  });
+
+  test("a queued merge names its pull request and the issue ahead, a merged one its request", () => {
+    const pr = { number: 479, url: "https://github.com/acme/platform/pull/479" };
+    expect(
+      row("ENG-104", (snapshot, item) => {
+        item.state = "merge_queue";
+        item.pr = { ...item.pr, ...pr };
+        item.currentPhase = phase("waiting", "Waiting for merge turn");
+        snapshot.mergeQueue.push({
+          ...snapshot.mergeQueue[0]!,
+          position: 2,
+          itemId: "ENG-104",
+          waitingFor: "ahead",
+        });
+      }),
+    ).toStartWith("#479 · behind ENG-101");
+    expect(
+      row("ENG-104", (_, item) => {
+        item.state = "merged";
+        item.pr = { ...item.pr, ...pr };
+        item.currentPhase = phase("inactive", "Merged");
+      }),
+    ).toBe("Merged #479");
+  });
+
+  test("Waiting for CI is a tab only while an issue waits for it", () => {
+    const html = render(model({ route: { view: "issues", id: null } })).content;
+    expect(html).toMatch(/<button hidden=""[^>]*data-issue-filter="ci"/);
+  });
 });

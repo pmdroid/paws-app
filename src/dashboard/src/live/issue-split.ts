@@ -2,6 +2,7 @@ import { parseSubIssue } from "../../../core";
 import {
   itemIssueSplitsSteps,
   openQuestionKindsSteps,
+  splitOfPartSteps,
   splitPartsSteps,
   type Db,
   type IssueSplit,
@@ -9,7 +10,7 @@ import {
   type WorkItemRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
-import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
+import type { StatusQuestion, StatusSplit, StatusSplitDraft, StatusSplitParent } from "../contract";
 import { itemState, latestByLinearIssue, publicId } from "./provider";
 
 /**
@@ -76,6 +77,7 @@ export async function splitFor(
         identifier: part.identifier,
         url: part.url,
         merged: part.mergedAt !== null,
+        ...(part.mergedAt === null ? {} : { mergedAt: iso(part.mergedAt) }),
         ...(child === undefined
           ? {}
           : {
@@ -85,6 +87,32 @@ export async function splitFor(
             }),
       };
     }),
+  };
+}
+
+/**
+ * The split that filed `record`'s issue as a sub-issue, as the sub-issue's own page shows it.
+ * The parent's split comes only when the viewer can open the parent; otherwise its identifier.
+ */
+export async function splitParentFor(
+  store: Db,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<StatusSplitParent | undefined> {
+  const issueId = record.linearIssueId;
+  if (issueId === null) return undefined;
+  const found = await store.run((q) => splitOfPartSteps(q, issueId));
+  if (found === null) return undefined;
+  const { split, position } = found;
+  const parent = visible.find((entry) => entry.id === split.itemId);
+  if (parent === undefined) return { identifier: split.parentIdentifier, position };
+  const parentSplit = await splitFor(store, parent, visible, facts);
+  return {
+    identifier: publicId(parent),
+    path: dashboardIssuePath(publicId(parent)),
+    position,
+    ...(parentSplit?.id === split.id ? { split: parentSplit } : {}),
   };
 }
 

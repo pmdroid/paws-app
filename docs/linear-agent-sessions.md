@@ -24,7 +24,7 @@ After opening a pull request, Paws uses the session for questions and its final 
 
 The Session section of an issue page has a message box. A message there does what the same prompt does in the Linear agent session: it reaches the agent while it works, answers an open question, or starts a conversation about finished work. Sending one needs the same permission as prompting the session in Linear. On work that has no Linear issue, a message reaches the agent only while it runs.
 
-**Start fresh**, next to **Send** on finished or stopped work, begins the issue again on a new branch without the earlier conversation. It needs the permission to delegate. Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
+**Start fresh** on finished or stopped work begins the work again on a new branch without the earlier conversation. On work with no Linear issue the box offers only **Start fresh**; it starts a new Paws work item with a new key, branch, repository binding and approval state, linked to the earlier work for its history, costs and provenance. It needs the permission to delegate. Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
 
 Each message, Start fresh, Stop, Pause and Resume from Paws is listed in the Session section with the name of the person who did it.
 

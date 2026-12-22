@@ -5,6 +5,7 @@ import {
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   listWorkItemEventRowsSteps,
+  workStartSteps,
   type Db,
 } from "../src/db";
 import {
@@ -141,6 +142,21 @@ test("two calls with the same key create one work item", async () => {
   expect(items).toHaveLength(1);
   const other = await saveWork(db, request({ actor: { ...ADA, workspaceId: "elsewhere" } }));
   expect(other.ok).toBe(false);
+});
+
+test("createOnly refuses an existing key before starting that other item", async () => {
+  const db = await openStore();
+  const first = await saveWork(db, request());
+  if (!first.ok) throw new Error(first.refusal.message);
+  const refused = await saveAndStartWork(
+    db,
+    request({ createOnly: true, title: "Unrelated follow-up" }),
+  );
+  expect(!refused.ok && refused.refusal.reason).toBe("changed");
+  const item = (await db.run((q) => getWorkItemSteps(q, first.item.id)))!;
+  expect(item.state).toBe("proposed");
+  expect(item.title).toBe("Sort widgets by colour");
+  expect((await db.run((q) => workStartSteps(q, first.item.id)))?.startedAt).toBeNull();
 });
 
 test("a saved item started twice at the same moment gets one session and one queued run", async () => {

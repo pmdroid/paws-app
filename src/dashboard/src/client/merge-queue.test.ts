@@ -141,27 +141,30 @@ function page(
   }).content;
 }
 
-/** The text of one table row, tags stripped. */
+/** The markup of one row, waiting or finished. */
+function rowHtml(html: string, itemId: string): string {
+  const at = html.indexOf(`data-merge-row="${itemId}"`);
+  if (at === -1) return "";
+  const rest = html.slice(html.indexOf(">", at) + 1);
+  return rest.slice(0, rest.search(/<div role="listitem"|<\/section>/));
+}
+
+/** The text of one row, tags stripped. */
 function rowText(html: string, itemId: string): string {
-  const row = new RegExp(`<tr data-merge-item="${itemId}">(.*?)</tr>`).exec(html)?.[1] ?? "";
-  return row
+  return rowHtml(html, itemId)
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-/** The text of one head card, tags stripped. */
-function cardText(html: string, itemId: string): string {
-  const card =
-    new RegExp(`<section class="card merge-head" data-merge-head="${itemId}"(.*?)</section>`).exec(
-      html,
-    )?.[1] ?? "";
-  return card
-    .replace(/^[^>]*>/, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+/** The markup of one lane, found by the text beside its name. */
+function lane(html: string, sub: string): string {
+  const section = html.split('<section class="mq-lane').find((part) => part.includes(`>${sub}<`));
+  return section ?? "";
 }
+
+const segments = (html: string) =>
+  [...html.matchAll(/<i data-step="(\w+)">/g)].map((match) => match[1]);
 
 function steps(...states: StatusMergeEntry["steps"][number]["state"][]): StatusMergeEntry["steps"] {
   return states.map((state, index) => ({
@@ -179,155 +182,192 @@ describe("merge queue page", () => {
     expect(resource(twoRepositories()).entries).toHaveLength(5);
   });
 
-  test("two repositories: three queued issues in order, and one repository without the queue", () => {
+  test("each lane is a section: name, person and repository, its policy once, its rows in order", () => {
     const snapshot = twoRepositories();
     expect(statusIntegrity(snapshot)).toEqual([]);
     const html = page(snapshot);
-    expect(html).toContain('<h1 class="sr-only">Merge queue</h1>');
-    const platform = html.indexOf(">acme/platform</span>");
-    const web = html.indexOf(">acme/web</span>");
-    expect(platform).toBeGreaterThan(-1);
-    expect(web).toBeGreaterThan(platform);
-    const queued = html.slice(platform, web);
-    expect(queued).toContain("Merge queue on");
-    expect(queued).toContain("Re-check: CI only");
-    expect(queued.indexOf("ENG-101")).toBeLessThan(queued.indexOf("ENG-102"));
-    expect(queued.indexOf("ENG-102")).toBeLessThan(queued.indexOf("ENG-107"));
-    expect(rowText(html, "ENG-101")).toBe("");
-    expect(cardText(html, "ENG-101")).toBe(
-      "ENG-101 Audit log model #412 Waiting for CI · 4 of 6 checks mergeable(ENG-101) = false · waiting on ci Merge queue on Re-check: CI only Branch updated onto main 9f1c2ab. CI 4 of 6 checks done.",
-    );
+    expect(html).toContain("<h1>Merge queue</h1>");
+    const platform = lane(html, "Aisha Khan · acme/platform");
+    const web = lane(html, "Aisha Khan · acme/web");
+    expect(html.indexOf(platform)).toBeLessThan(html.indexOf(web));
+    expect(platform).toContain(">Audit log export</h2>");
+    expect(platform.match(/class="mq-chip"/g)).toHaveLength(2);
+    expect(platform).toContain("Merge order: queue");
+    expect(platform).toContain("After main moves: re-check CI");
+    expect(web).toContain("Merge order: each when green");
+    expect(platform.indexOf("ENG-101")).toBeLessThan(platform.indexOf("ENG-102"));
+    expect(platform.indexOf("ENG-102")).toBeLessThan(platform.indexOf("ENG-107"));
     expect(rowText(html, "ENG-102")).toBe(
-      "2 ENG-102 CSV / JSON formatters #415 35m Queued Starts when #412 merges",
+      "2 ENG-102 CSV / JSON formatters #415 Waiting for ENG-101 35m",
     );
-    expect(rowText(html, "ENG-107")).toContain(
-      "3 ENG-107 Fix export timezone #418 10m Queued Starts when #415 merges · Bug rule: Closeout checks it again after its branch update",
-    );
-    const green = html.slice(web);
-    expect(green).toContain("Merge each when green");
-    expect(green).toContain("each pull request merges when green");
-    expect(green).not.toContain('<th class="run-cell">#</th>');
-    expect(rowText(html, "ENG-120")).toStartWith("ENG-120 Landing copy");
+    expect(rowText(html, "ENG-120")).toBe("ENG-120 Landing copy #31 Waiting on CI 5m");
     expect(html).toContain('href="https://github.com/acme/web/pull/31"');
+    for (const gone of ["mergeable(", "<table", 'class="card', 'class="st ', 'class="tag'])
+      expect(html).not.toContain(gone);
   });
 
-  test("groups CI waits before ready entries and counts the merging head", () => {
+  test("the first waiting row opens to its four steps in one line, and a person can close it", () => {
     const snapshot = twoRepositories();
-    snapshot.mergeQueue = snapshot.mergeQueue.slice(0, 3);
-    snapshot.mergeQueue[0]!.steps = steps("done");
-    snapshot.items[0]!.mergePhase = "merging";
-    for (const [id, passed, minutes] of [
-      ["ENG-150", 4, 9],
-      ["ENG-151", 1, 2],
-    ] as const) {
-      snapshot.items.push({ ...item(id, "Work in CI", "acme/platform", 422), mergePhase: "ci" });
-      const wait = entry(id, "acme/platform", null, "ci", minutes);
-      snapshot.mergeQueue.push({
-        ...wait,
-        ciWait: { head: null, startedAt: wait.acceptedAt, checks: [], passed, total: 7 },
-      });
-    }
     const html = page(snapshot);
-    expect(html).toContain("2 waiting for CI · 2 ready · 1 merging");
-    expect(html.indexOf("Closeout accepted, GitHub checks still running")).toBeLessThan(
-      html.indexOf("CI green, merging in order"),
+    expect(html.match(/class="mq-steps"/g)).toHaveLength(1);
+    expect(rowText(html, "ENG-101")).toBe(
+      "1 ENG-101 Audit log model #412 Waiting on CI · 4 of 6 checks 50m Rebase onto main 9f1c2ab Re-run Closeout Check closeout-verified Squash merge",
     );
-    expect(rowText(html, "ENG-150")).toContain("4 of 7 9 min");
-    expect(rowText(html, "ENG-151")).toContain("1 of 7 2 min");
-    expect(html.indexOf('data-merge-item="ENG-102"')).toBeLessThan(
-      html.indexOf('data-merge-item="ENG-107"'),
+    expect(rowHtml(html, "ENG-101")).toContain('aria-expanded="true"');
+    const opened = new Map([
+      ["ENG-101", false],
+      ["ENG-107", true],
+    ]);
+    const moved = page(snapshot, { filter: "all", userId: null, opened, selected: "ENG-107" });
+    expect(rowHtml(moved, "ENG-101")).not.toContain("mq-steps");
+    expect(rowText(moved, "ENG-107")).toEndWith(
+      "Squash merge Bug rule: merge order: queue, after main moves: re-run closeout",
     );
-    snapshot.mergeQueue.splice(3);
-    expect(page(snapshot)).not.toContain("Closeout accepted, GitHub checks still running");
+    expect(moved.match(/data-selected="true"/g)).toHaveLength(1);
+    expect(moved).toContain('data-merge-row="ENG-107" data-selected="true"');
   });
 
-  test("the head of a queue is a card with one tile per step, the rest a table", () => {
+  test("the first row is selected until a person moves, and again when their row is gone", () => {
     const snapshot = twoRepositories();
-    snapshot.mergeQueue[0]!.steps = steps("done", "run", "wait");
-    const html = page(snapshot);
-    const platform = html.slice(
-      html.indexOf(">acme/platform</span>"),
-      html.indexOf(">acme/web</span>"),
-    );
-    expect(platform.match(/data-merge-head=/g)).toHaveLength(1);
-    expect(platform.match(/data-merge-step=/g)).toHaveLength(3);
-    expect(platform).toContain('<span class="text-state-ok" aria-hidden="true">✓</span>');
-    expect(platform.match(/aria-hidden="true">◌</g)).toHaveLength(2);
-    expect(platform.match(/<tr data-merge-item=/g)).toHaveLength(2);
-    expect(cardText(html, "ENG-101")).toContain("step 2 detail 2");
-    expect(cardText(html, "ENG-101")).toContain("= false · waiting on ci");
+    const first = 'data-merge-row="ENG-101" data-selected="true"';
+    expect(page(snapshot)).toContain(first);
+    expect(page(snapshot, { filter: "all", userId: null, selected: "ENG-1" })).toContain(first);
+    snapshot.mergeQueue = [];
+    expect(page(snapshot)).toContain('data-merge-row="ENG-130" data-selected="true"');
   });
 
-  test("a head whose steps are all done is merging", () => {
+  test("the steps follow what the task waits for when the merge job reports none", () => {
+    const states = (waitingFor: StatusMergeEntry["waitingFor"], own: string[] = []) => {
+      const snapshot = twoRepositories();
+      snapshot.mergeQueue = [
+        {
+          ...entry("ENG-101", "acme/platform", 1, waitingFor, 5),
+          steps: steps(...((own.length ? own : ["wait", "wait", "wait"]) as "wait"[])),
+        },
+      ];
+      return segments(page(snapshot)).join(" ");
+    };
+    expect(states("ahead")).toBe("wait wait wait wait");
+    expect(states("rate_limit")).toBe("wait wait wait wait");
+    expect(states("branch_update")).toBe("run wait wait wait");
+    expect(states("closeout")).toBe("done run wait wait");
+    expect(states("ci")).toBe("done done run wait");
+    expect(states("review")).toBe("done done done wait");
+    expect(states("ci", ["run", "wait", "wait"])).toBe("run wait wait wait");
+    expect(states("ci", ["done", "run", "wait", "wait"])).toBe("done run wait wait");
+    expect(states("ci", ["done", "done", "done"])).toBe("done done done run");
+  });
+
+  test("every reason has its glyph and one sentence", () => {
+    const snapshot = twoRepositories();
+    const shown = (change: Partial<StatusMergeEntry>) => {
+      snapshot.mergeQueue = [{ ...entry("ENG-101", "acme/platform", 1, "ci", 5), ...change }];
+      const row = rowHtml(page(snapshot), "ENG-101");
+      return [
+        /ds-glyph-(\w+)/.exec(row)?.[1],
+        /class="mq-text">([^<]*)</.exec(row)?.[1]?.replace("&#39;", "'"),
+      ];
+    };
+    expect(shown({ steps: steps("done", "done") })).toEqual(["merge", "Merging"]);
+    expect(
+      shown({ ciWait: { head: null, startedAt: null, checks: [], passed: 5, total: 7 } }),
+    ).toEqual(["running", "Waiting on CI · 5 of 7 checks"]);
+    expect(
+      shown({ waitingFor: "ahead", after: { itemId: "ENG-99", files: ["src/export/csv.ts"] } }),
+    ).toEqual(["queued", "Waiting for ENG-99"]);
+    expect(page(snapshot)).toContain("Both change csv.ts");
+    expect(shown({ waitingFor: "review" })).toEqual(["awaiting", "Waiting for review"]);
+    expect(
+      shown({ waitingFor: "review", detail: "Changes were requested on the pull request." }),
+    ).toEqual(["awaiting", "Changes requested"]);
+    expect(shown({ waitingFor: "branch_update" })).toEqual(["running", "Updating the branch"]);
+    expect(shown({ waitingFor: "closeout" })).toEqual([
+      "verifying",
+      "Re-checking, keeps its place",
+    ]);
+    expect(shown({ waitingFor: "rate_limit" })).toEqual([
+      "queued",
+      "Waiting for GitHub's rate limit",
+    ]);
+    expect(shown({ detail: "Waiting for a runner slot (next in line)." })).toEqual([
+      "queued",
+      "Waiting for a runner slot",
+    ]);
+    expect(shown({ detail: "Paws's host is out of disk space" })).toEqual([
+      "awaiting",
+      "Paws's host is out of disk space",
+    ]);
+  });
+
+  test("pull requests merging together say so", () => {
     const snapshot = twoRepositories();
     snapshot.mergeQueue[0]!.steps = steps("done", "done");
-    expect(cardText(page(snapshot), "ENG-101")).toContain("mergeable(ENG-101) = true · merging");
-  });
-
-  test("a repository with no queue and one entry shows its card and no table", () => {
-    const snapshot = twoRepositories();
-    snapshot.mergeQueue = snapshot.mergeQueue.filter((waiting) => waiting.itemId !== "ENG-121");
+    snapshot.items[1]!.mergePhase = "merging";
     const html = page(snapshot);
-    const web = html.slice(html.indexOf(">acme/web</span>"));
-    expect(cardText(html, "ENG-120")).toStartWith(
-      "ENG-120 Landing copy #31 Waiting for CI mergeable(ENG-120) = false",
-    );
-    expect(web).not.toContain("<table");
-    expect(web).not.toContain("No pull requests waiting.");
+    expect(rowText(html, "ENG-101")).toContain("Merging · batch of 2");
+    expect(rowText(html, "ENG-102")).toContain("Merging · batch of 2");
   });
 
-  test("an issue waiting on review approval holds no place and says why", () => {
+  test("an error the merge job kept shows in the open row, and in full on hover", () => {
+    const snapshot = twoRepositories();
+    snapshot.mergeQueue[0]!.steps = [
+      { name: "Rebase onto main", state: "wait", detail: "git fetch <failed>" },
+    ];
+    const row = rowHtml(page(snapshot), "ENG-101");
+    expect(row).toContain("<span>Rebase onto main: git fetch &lt;failed&gt;</span>");
+    expect(row).toContain('· Rebase onto main: git fetch &lt;failed&gt;"');
+  });
+
+  test("a task with no place in a queue says so", () => {
+    const snapshot = twoRepositories();
+    snapshot.mergeQueue[0] = entry("ENG-101", "acme/platform", null, "review", 3);
+    const html = page(snapshot);
+    expect(rowText(html, "ENG-101")).toStartWith("– ENG-101");
+    expect(rowHtml(html, "ENG-101")).toContain('aria-label="No place yet"');
+    expect(rowHtml(html, "ENG-121")).not.toContain("No place yet");
+  });
+
+  test("finished work of the last day is a plain list at the end", () => {
     const html = page(twoRepositories());
-    expect(rowText(html, "ENG-121")).toBe(
-      "ENG-121 Footer links #32 2h 5m Waiting for review Waiting for an approving review on #32. It merges once approved and green",
+    const back = html.indexOf(">Back with the agent</h2>");
+    const merged = html.indexOf(">Recently merged</h2>");
+    expect(html.indexOf('data-merge-item="ENG-121"')).toBeLessThan(back);
+    expect(back).toBeLessThan(merged);
+    expect(html.slice(merged)).toContain("last 24 hours · 1<");
+    expect(rowText(html, "ENG-130")).toBe(
+      "ENG-130 Retention job #420 merge conflict, sent back 30m",
     );
-    const queued = twoRepositories();
-    queued.mergeQueue[0] = entry("ENG-101", "acme/platform", null, "review", 3);
-    expect(rowText(page(queued), "ENG-101")).toStartWith("– ENG-101");
+    expect(rowText(html, "ENG-99")).toBe("ENG-99 Export button #405 merged to main 2h");
+    expect(rowHtml(html, "ENG-99")).toContain("ds-glyph-merged");
+    expect(rowHtml(html, "ENG-99")).toContain('aria-label="Pull request 405"');
+    const snapshot = twoRepositories();
+    snapshot.mergeHistory![1]!.reason = "ci_failed";
+    expect(rowText(page(snapshot), "ENG-130")).toContain("CI failed, sent back");
   });
 
-  test("an issue back with the agent, and the pull requests merged today", () => {
-    const html = page(twoRepositories());
-    const done = html.slice(html.indexOf("<h3>Done and stopped</h3>"));
-    expect(html.indexOf("<h3>Done and stopped</h3>")).toBeLessThan(
-      html.indexOf(">acme/web</span>"),
-    );
-    expect(done.indexOf("ENG-130")).toBeLessThan(done.indexOf("ENG-99"));
-    expect(done).toContain('<span class="st warn">Merge conflict · sent back to the agent</span>');
-    expect(done).toContain("The branch update conflicted 30m ago.");
-    expect(done).toContain('<span class="st merged">Merged</span>');
-    expect(done).toContain("Merged 2h ago.");
-    expect(done).toContain('aria-label="Pull request 405"');
-  });
-
-  test("a repository with only finished work shows no table", () => {
+  test("a lane with nothing waiting is hidden until a search names it", () => {
     const snapshot = twoRepositories();
     snapshot.mergeQueue = snapshot.mergeQueue.filter(
       (waiting) => waiting.repository === "acme/web",
     );
     const html = page(snapshot);
-    const platform = html.slice(
-      html.indexOf(">acme/platform</span>"),
-      html.indexOf(">acme/web</span>"),
-    );
-    expect(platform).toContain("No pull requests waiting.");
-    expect(platform).not.toContain("<table");
+    expect(html.match(/data-merge-lane=/g)).toHaveLength(1);
+    expect(html).toContain('data-merge-outcome="ENG-99"');
+    const named = page(snapshot, { filter: "all", userId: null, query: "acme/platform" });
+    expect(lane(named, "Aisha Khan · acme/platform")).toContain("No pull requests waiting.");
+    expect(named.match(/data-merge-lane=/g)).toHaveLength(1);
   });
 
-  test("a task with no known repository is under its own last section, not a repository name", () => {
+  test("a task with no known repository is under its own last lane, with no policy", () => {
     const snapshot = twoRepositories();
     snapshot.mergeQueue.push(entry("ENG-131", null, null, "ci", 1));
     snapshot.items.push(item("ENG-131", "Lost repository", "acme/platform", 421));
     expect(resource(snapshot).entries.at(-1)?.repository).toBeNull();
     const html = page(snapshot);
-    const lost = html.slice(html.indexOf(">Repository not known</span>"));
-    expect(html.indexOf(">Repository not known</span>")).toBeGreaterThan(
-      html.indexOf(">acme/web</span>"),
-    );
-    expect(lost).toContain("Paws has no repository for these tasks.");
-    expect(lost).not.toContain("Merge queue on");
+    const lost = lane(html, "Aisha Khan · repository not known");
+    expect(html.indexOf(lost)).toBeGreaterThan(html.indexOf(lane(html, "Aisha Khan · acme/web")));
+    expect(lost).not.toContain("mq-chip");
     expect(rowText(html, "ENG-131")).toStartWith("– ENG-131 Lost repository");
-    expect(html).not.toContain(">unknown<");
   });
 
   test("the empty state", () => {
@@ -335,20 +375,15 @@ describe("merge queue page", () => {
     snapshot.mergeQueue = [];
     snapshot.mergeHistory = [];
     expect(page(snapshot)).toContain(
-      '<p>Nothing is waiting to merge.</p><p class="muted">Pull requests appear here once Closeout accepts them.</p>',
+      "<p>Nothing is waiting to merge.</p><p>Pull requests appear here once Closeout accepts them.</p>",
     );
     expect(resource(snapshot).entries).toHaveLength(0);
+    const merged = page({ ...snapshot, mergeHistory: twoRepositories().mergeHistory! });
+    expect(merged).toContain("Nothing is waiting to merge.");
+    expect(merged).toContain('data-merge-outcome="ENG-99"');
   });
 
-  test("detail columns hide on phones", () => {
-    const html = page(twoRepositories());
-    for (const heading of ["Waiting", "Detail"])
-      expect(html).toContain(`<th class="run-cell hide-phone">${heading}</th>`);
-    for (const heading of ["#", "Issue", "PR", "Step"])
-      expect(html).toContain(`<th class="run-cell">${heading}</th>`);
-  });
-
-  test("groups entries into lanes titled by person and project, in lane order", () => {
+  test("groups entries into lanes by project, person and repository, in lane order", () => {
     const snapshot = twoRepositories();
     snapshot.items.push(
       { ...item("ENG-140", "Ben's fix", "acme/platform", 430), owner: "Ben Ode", project: null },
@@ -359,38 +394,18 @@ describe("merge queue page", () => {
       entry("ENG-140", "acme/platform", 1, "ci", 4),
     );
     const html = page(snapshot);
-    const titles = [...html.matchAll(/<h2 id="[^"]*" class="min-w-0 break-words">([^<]*)<\/h2>/g)];
-    expect(titles.map((match) => match[1])).toEqual([
-      "Aisha Khan · Audit log export",
-      "Ben Ode · No project",
-      "Aisha Khan · Audit log export",
+    const names = [
+      ...html.matchAll(/<h2 id="merge-lane-[^"]*">([^<]*)<\/h2><span class="mq-sub">([^<]*)</g),
+    ];
+    expect(names.map((match) => `${match[1]} / ${match[2]}`)).toEqual([
+      "Audit log export / Aisha Khan · acme/platform",
+      "No project / Ben Ode · acme/platform",
+      "Audit log export / Aisha Khan · acme/web",
     ]);
-    const ben = html.slice(html.indexOf("Ben Ode · No project"), html.indexOf(">acme/web</span>"));
-    expect(ben).toContain(">acme/platform</span>");
+    const ben = lane(html, "Ben Ode · acme/platform");
     expect(ben.indexOf("ENG-140")).toBeLessThan(ben.indexOf("ENG-141"));
     expect(ben).not.toContain("ENG-101");
-  });
-
-  test("each state renders its label", () => {
-    const snapshot = twoRepositories();
-    snapshot.mergeQueue[0]!.steps = steps("done", "done");
-    snapshot.mergeQueue[1] = {
-      ...entry("ENG-102", "acme/platform", 2, "ci", 35),
-      steps: steps("done", "done"),
-    };
-    snapshot.mergeQueue[2]!.after = { itemId: "ENG-102", files: ["src/export/csv.ts"] };
-    const html = page(snapshot);
-    expect(cardText(html, "ENG-101")).toContain("#412 Merging · batch of 2");
-    expect(rowText(html, "ENG-102")).toContain("Merging · batch of 2");
-    expect(rowText(html, "ENG-107")).toContain("After ENG-102: both change csv.ts");
-    expect(rowText(html, "ENG-120")).toContain("Waiting for CI");
-    expect(html).toContain('<h2 id="merge-lane-');
-    expect(html.match(/\[&_\.st\]:whitespace-normal/g)).toHaveLength(3);
-    snapshot.mergeQueue[0]!.steps = steps("done", "run");
-    expect(cardText(page(snapshot), "ENG-101")).toContain("Waiting for CI · 4 of 6 checks");
-    expect(html).toContain("Merge conflict · sent back to the agent");
-    snapshot.mergeHistory![1]!.reason = "ci_failed";
-    expect(page(snapshot)).toContain("CI failed · sent back to the agent");
+    expect(html).toContain('All lanes<span class="ds-count">3</span>');
   });
 
   test("My lanes shows only the lanes of the signed-in member", () => {
@@ -401,12 +416,14 @@ describe("merge queue page", () => {
       snapshot.items.map((each) => [each.id, each.owner === "Ben Ode" ? "ben" : "aisha"]),
     );
     const all = page(snapshot, { filter: "all", userId: "ben" }, owners);
-    expect(all).toContain('data-merge-lanes="all" aria-pressed="true">All lanes</button>');
+    expect(all).toMatch(/data-merge-lanes="all"[^>]* aria-pressed="true">All lanes/);
     expect(all).toContain("ENG-101");
     const mine = page(snapshot, { filter: "mine", userId: "ben" }, owners);
-    expect(mine).toContain('data-merge-lanes="mine" aria-pressed="true">My lanes</button>');
+    expect(mine).toMatch(
+      /data-merge-lanes="mine"[^>]* aria-pressed="true">My lanes<span class="ds-count">1</,
+    );
     expect(mine.match(/data-merge-lane=/g)).toHaveLength(1);
-    expect(mine).toContain("Ben Ode · Audit log export");
+    expect(mine).toContain("Ben Ode · acme/web");
     expect(mine).not.toContain("ENG-101");
     expect(page(snapshot, { filter: "mine", userId: "cy" }, owners)).toContain(
       "None of your lanes has work waiting to merge.",
@@ -417,7 +434,7 @@ describe("merge queue page", () => {
     const snapshot = twoRepositories();
     const search = (query: string, lanes: Partial<NonNullable<RenderModel["mergeLanes"]>> = {}) =>
       page(snapshot, { filter: "all", userId: null, query, ...lanes });
-    expect(page(snapshot)).toContain("data-merge-search />");
+    expect(page(snapshot)).toContain("data-merge-search");
     const byNumber = search("415");
     expect(byNumber).toContain('value="415"');
     expect(byNumber).toContain("ENG-102");
@@ -441,7 +458,7 @@ describe("merge queue page", () => {
     const queue = resource(snapshot);
     expect(queue.issues[0]).toEqual(expect.objectContaining({ branch: "paws/audit-rows" }));
     const search = (query: string) => page(snapshot, { filter: "all", userId: null, query });
-    expect(search("AUDIT-ROWS")).toContain('data-merge-head="ENG-101"');
+    expect(search("AUDIT-ROWS")).toContain('data-merge-item="ENG-101"');
     expect(search("paws/audit-rows")).not.toContain("ENG-102");
     expect(search("paws/ENG-12")).toContain('data-merge-item="ENG-121"');
   });
@@ -450,9 +467,9 @@ describe("merge queue page", () => {
     const snapshot = twoRepositories();
     snapshot.items[0]!.pr = { ...snapshot.items[0]!.pr!, title: "Store audit rows", state: "open" };
     const search = (query: string) => page(snapshot, { filter: "all", userId: null, query });
-    expect(search("store AUDIT")).toContain('data-merge-head="ENG-101"');
+    expect(search("store AUDIT")).toContain('data-merge-item="ENG-101"');
     expect(search("store audit")).not.toContain("ENG-102");
-    expect(search("open")).toContain('data-merge-head="ENG-101"');
+    expect(search("open")).toContain('data-merge-item="ENG-101"');
     expect(search("open")).not.toContain('data-merge-item="ENG-102"');
   });
 

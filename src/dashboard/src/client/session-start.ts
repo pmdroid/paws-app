@@ -3,6 +3,9 @@ import { renderMarkup } from "./theme";
 import { LINEAR_SESSION_API_PATH } from "../session-start";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { settingsRow } from "./ui/design-markup";
+import { renderWorkPanel, SESSION_START_PANEL } from "./work-panel";
+import { focusOnOpen, offerWorkPanel, showPanelError } from "./work-panel-control";
 
 export function createSessionStart(reload: () => Promise<void>) {
   let root: HTMLElement | null = null;
@@ -17,6 +20,7 @@ export function createSessionStart(reload: () => Promise<void>) {
       local =
         engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
       element.hidden = !local || !available || !visible;
+      offerWorkPanel(SESSION_START_PANEL, !element.hidden);
       if (!local || checked) return;
       checked = true;
       void fetch(LINEAR_SESSION_API_PATH, {
@@ -32,11 +36,13 @@ export function createSessionStart(reload: () => Promise<void>) {
             body.available === true;
           if (!root || !available) return;
           renderMarkup(root, renderSessionStart());
+          focusOnOpen(root);
           root.querySelector("form")?.addEventListener("submit", (event) => {
             event.preventDefault();
             void submit();
           });
           root.hidden = !local || !visible;
+          offerWorkPanel(SESSION_START_PANEL, !root.hidden);
         })
         .catch((caughtError1) => {
           journalCaught(caughtError1, "session-start.mount.then", null);
@@ -48,13 +54,15 @@ export function createSessionStart(reload: () => Promise<void>) {
   async function submit(): Promise<void> {
     const form = root?.querySelector<HTMLFormElement>("form");
     const button = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const status = root?.querySelector<HTMLElement>("[data-session-status]");
-    if (!form || !button || !status || button.disabled) return;
+    const status = root?.querySelector<HTMLElement>("[data-panel-status]");
+    if (!root || !form || !button || !status || button.disabled) return;
+    const panel = root;
     const target = new FormData(form).get("target");
     if (typeof target !== "string") return;
     button.disabled = true;
     button.textContent = "Starting…";
     status.textContent = "";
+    showPanelError(panel, null);
     try {
       const response = await fetch(LINEAR_SESSION_API_PATH, {
         method: "POST",
@@ -87,8 +95,10 @@ export function createSessionStart(reload: () => Promise<void>) {
       await reload();
     } catch (error) {
       journalCaught(error, "session-start.submit.fetch", null);
-      status.textContent =
-        error instanceof Error ? error.message : "The session could not be started.";
+      showPanelError(
+        panel,
+        error instanceof Error ? error.message : "The session could not be started.",
+      );
     } finally {
       button.disabled = false;
       button.textContent = "Start session";
@@ -97,11 +107,19 @@ export function createSessionStart(reload: () => Promise<void>) {
 }
 
 export function renderSessionStart(): string {
-  return `<details class="linear-session-start"><summary>Start Linear session</summary>
-    <form><label class="field"><span>Issue or comment thread</span><input name="target" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="ENG-123 or a Linear comment link" aria-describedby="linear-session-hint" /></label>
-    <p class="muted" id="linear-session-hint">Paste an issue identifier or copy the link to a root comment thread.</p>
-    <button type="submit" class="btn primary">Start session</button></form>
-    <p data-session-status role="status" aria-live="polite"></p></details>`;
+  return renderWorkPanel({
+    id: SESSION_START_PANEL,
+    title: "Start Linear session",
+    submit: "Start session",
+    rows: settingsRow(
+      {
+        label: "Issue or comment thread",
+        controlId: "linear-session-target",
+        hint: "An issue identifier, or the link to a root comment thread.",
+      },
+      '<input id="linear-session-target" name="target" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="ENG-123 or a Linear comment link" aria-describedby="linear-session-target-hint" />',
+    ),
+  });
 }
 
 function safeLinearUrl(value: string): string | null {

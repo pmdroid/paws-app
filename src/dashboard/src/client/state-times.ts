@@ -70,7 +70,17 @@ export function compactIssueAge(item: IssueListItem, now: number): string {
         : item.doing?.since
           ? now - Date.parse(item.doing.since)
           : NaN;
-  if (!Number.isFinite(duration)) return "—";
+  return compactAge(duration);
+}
+
+/** The age column's "3d", "2h 10m" or "14m". */
+export function compactAge(ms: number): string {
+  return compactDuration(ms) || "—";
+}
+
+/** The largest units that matter, such as "14m", "1h 35m" or "3d"; empty when unknown. */
+export function compactDuration(duration: number): string {
+  if (!Number.isFinite(duration)) return "";
   const { hours, rest } = durationParts(Math.max(0, duration));
   if (hours >= 24) return `${Math.floor(hours / 24)}d`;
   if (!hours) return `${rest}m`;
