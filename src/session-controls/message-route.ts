@@ -1,21 +1,34 @@
-import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, ulid, type TaskMode } from "../core";
 import {
   auditWorkspaceAccess,
+  auditWorkspaceAccessSteps,
   cancelUnhandledJobSteps,
   enqueueCommandJob,
+  getTaskModesSteps,
   getWorkItem,
+  getWorkItemRepositorySteps,
+  getWorkItemSteps,
+  ITEM_DEPENDENCY,
+  itemFiledIssuesSteps,
   linearSessionClientIdSteps,
+  recordItemFiledIssueSteps,
   workspaceMember,
   workspaceMemberUsable,
   workspaceReachesItemSteps,
   workspaceSessionIdsSteps,
+  workStartForKeySteps,
+  workStartsForKeyPrefixSteps,
+  workStartSteps,
   type Db,
   type Job,
+  type Q,
+  type Steps,
   type WorkItemRecord,
 } from "../db";
 import { pawsAnswererId, pawsOnlySession } from "../questions";
+import { actorRefusalSteps, retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
 import { canAct } from "../workspace";
-import { recordSessionAction } from "./timeline";
+import { recordSessionAction, recordSessionActionSteps } from "./timeline";
 
 /**
  * `POST /api/session/messages` with `{ itemId, message, requestId?, startFresh? }`: a message
@@ -36,7 +49,21 @@ export const START_FRESH_NOT_FINISHED =
   "Start fresh begins again on finished or stopped work. Stop this work first.";
 export const START_FRESH_NEEDS_SESSION =
   "Start fresh needs a Linear agent session on this work for now.";
+const START_FRESH_SUPERSEDED =
+  "This work already started fresh. Continue on the new session instead.";
+const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
+const START_FRESH_KEY_TAKEN =
+  "That request id is already used by other work. Try Start fresh again.";
 const NOT_AVAILABLE = "This session is not available.";
+const FRESH_START_KEY = "session.start_fresh:";
+
+const freshStartPrefix = (itemId: string) => `${FRESH_START_KEY}${itemId}:`;
+const freshStartKey = (itemId: string, requestId: string) =>
+  `${freshStartPrefix(itemId)}${requestId}`;
+
+/** Work that started in Paws with no source: it has no outside issue and no Linear session. */
+const isNativeWork = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey" | "issue">) =>
+  pawsOnlySession(item) && item.issue === null;
 
 /** Hands a checked message to the orchestrator of the worker that owns the run. */
 export type SendSessionMessage = (input: {
@@ -63,6 +90,8 @@ type QueuedMessage = {
   itemId: string;
   message: string;
   key: string;
+  /** The caller's request id, which keys a fresh start's new work. */
+  requestId?: string;
   startFresh: boolean;
   workspaceId: string;
   userId: string;
@@ -75,6 +104,13 @@ export type SessionMessagePermission =
   | { status: "refused"; subject: string }
   | { status: "conflict"; error: string }
   | { status: "allowed"; item: WorkItemRecord; actorId: string; name: string };
+
+type DeliverResult =
+  | { outcome: "sent" }
+  | { outcome: "not_running" }
+  | { outcome: "rejected" }
+  | { outcome: "conflict"; error: string }
+  | { outcome: "refused"; error: string };
 
 /**
  * Who may send: a message is a prompt, and Start fresh is a new delegation, so each keeps the
@@ -90,23 +126,160 @@ export async function sessionMessagePermission(
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
   const pawsOnly = pawsOnlySession(item);
+  const native = isNativeWork(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "missing" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   if (!workspaceMemberUsable(member)) return { status: "missing" };
   const subject = `${item.key} ${input.startFresh ? "start_fresh" : "message"}`;
+  // Work with no source keeps the start policy's delegation check for Start fresh.
+  if (input.startFresh && native) {
+    const refusal = await store.run((q) =>
+      actorRefusalSteps(q, { workspaceId: principal.workspaceId, userId: principal.userId }),
+    );
+    if (refusal) return { status: "refused", subject };
+  }
   // On Linear work the message is the member's Linear prompt; with no Linear session it is theirs.
   const actorId = pawsOnly ? pawsAnswererId(principal.userId) : member.linearUserId?.trim() || "";
   const action = input.startFresh ? "delegate" : "prompt";
   if (!actorId || !canAct({ id: actorId, member }, action).allowed)
     return { status: "refused", subject };
   if (input.startFresh) {
-    if (pawsOnly) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
+    if (pawsOnly && !native) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
     if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
       return { status: "conflict", error: START_FRESH_NOT_FINISHED };
+    if (native) {
+      // A dismissed proposal is terminal, but it never started; it is not finished work.
+      const start = await store.run((q) => workStartSteps(q, item.id));
+      if (start !== null && start.startedAt === null)
+        return { status: "conflict", error: START_FRESH_NOT_STARTED };
+    }
   }
   return { status: "allowed", item, actorId, name: member.name };
+}
+
+/**
+ * Start a finished native item's fresh session through the start command, once for its request id.
+ * The old item, its runs and its approvals stay untouched; the new item gets a new key, branch,
+ * repository binding and approval state, and is linked to the old item as its provenance.
+ */
+function* freshNativeWorkSteps(
+  q: Q,
+  message: QueuedMessage,
+  permission: Extract<SessionMessagePermission, { status: "allowed" }>,
+): Steps<DeliverResult> {
+  const current = yield* getWorkItemSteps(q, permission.item.id, true);
+  if (current === null) return { outcome: "rejected" };
+  if (!isNativeWork(current)) return { outcome: "conflict", error: START_FRESH_NEEDS_SESSION };
+  if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(current.state))
+    return { outcome: "conflict", error: START_FRESH_NOT_FINISHED };
+  const start = yield* workStartSteps(q, current.id);
+  if (start !== null && start.startedAt === null)
+    return { outcome: "conflict", error: START_FRESH_NOT_STARTED };
+  const requestId = message.requestId ?? message.key;
+  const key = freshStartKey(current.id, requestId);
+  // A New work key can be anything, including our prefix. Only a child this item recorded as
+  // its fresh start counts, so unrelated work can neither replay nor supersede the request.
+  const linkedChildren = new Set(
+    (yield* itemFiledIssuesSteps(q, current.id))
+      .filter((row) => row.sourceKind === ITEM_DEPENDENCY)
+      .map((row) => row.sourceRef),
+  );
+  const existing = yield* workStartForKeySteps(q, message.workspaceId, key);
+  if (existing !== null) {
+    if (!linkedChildren.has(existing.itemId))
+      return { outcome: "conflict", error: START_FRESH_KEY_TAKEN };
+    const prior = yield* getWorkItemSteps(q, existing.itemId);
+    return prior === null
+      ? { outcome: "conflict", error: START_FRESH_SUPERSEDED }
+      : { outcome: "sent" };
+  }
+  const earlier = yield* workStartsForKeyPrefixSteps(
+    q,
+    message.workspaceId,
+    freshStartPrefix(current.id),
+  );
+  if (earlier.some((row) => linkedChildren.has(row.itemId)))
+    return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
+  const bound = yield* getWorkItemRepositorySteps(q, current.id);
+  const modes = yield* getTaskModesSteps(q, [current.id]);
+  const repository = bound ? `${bound.owner}/${bound.repo}` : (start?.repository ?? null);
+  const mode: TaskMode = start?.mode ?? modes.get(current.id) ?? "code";
+  const original = current.brief?.issue;
+  const title = (current.title.trim() || current.key).slice(0, 200);
+  const description = original?.description?.trim() || title;
+  const started = yield* saveAndStartWorkSteps(q, {
+    actor: { workspaceId: message.workspaceId, userId: message.userId },
+    title,
+    brief: `${description}\n\nFollow-up instructions:\n${message.message}`,
+    acceptanceCriteria: original?.acceptanceCriteria ?? null,
+    repository,
+    mode,
+    source: null,
+    idempotencyKey: key,
+    createOnly: true,
+    needsApproval: false,
+    now: message.requestedAt,
+  });
+  if (!started.ok) {
+    if (started.refusal.reason === "actor") {
+      const subject = `${current.key} ${message.key}`;
+      yield* auditWorkspaceAccessSteps(q, {
+        workspaceId: message.workspaceId,
+        userId: message.userId,
+        action: "session.message.refused",
+        subject,
+        now: message.requestedAt,
+      });
+      return { outcome: "refused", error: started.refusal.message };
+    }
+    if (started.refusal.reason === "changed") {
+      // A concurrent fresh start for this same request may have created and linked its child.
+      const raced = yield* workStartForKeySteps(q, message.workspaceId, key);
+      if (raced !== null) {
+        const links = yield* itemFiledIssuesSteps(q, current.id);
+        if (
+          links.some((row) => row.sourceKind === ITEM_DEPENDENCY && row.sourceRef === raced.itemId)
+        )
+          return { outcome: "sent" };
+        return { outcome: "conflict", error: START_FRESH_KEY_TAKEN };
+      }
+      return { outcome: "conflict", error: started.refusal.message };
+    }
+    return { outcome: "conflict", error: started.refusal.message };
+  }
+  const fresh = started.item;
+  yield* recordItemFiledIssueSteps(q, {
+    itemId: current.id,
+    sourceKind: ITEM_DEPENDENCY,
+    sourceRef: fresh.id,
+    identifier: fresh.key,
+    title: fresh.title,
+    url: null,
+    started: true,
+    runId: null,
+    filedAt: message.requestedAt,
+  });
+  yield* recordSessionActionSteps(q, {
+    item: current,
+    workspaceId: message.workspaceId,
+    userId: message.userId,
+    name: permission.name,
+    action: "session.start_fresh",
+    body: `${permission.name} started fresh: ${message.message}`,
+    key: `message:${message.key}`,
+    now: message.requestedAt,
+  });
+  return { outcome: "sent" };
+}
+
+async function deliverNativeFresh(
+  store: Db,
+  message: QueuedMessage,
+  permission: Extract<SessionMessagePermission, { status: "allowed" }>,
+): Promise<DeliverResult> {
+  return await retryRacedWrite(store, (q) => freshNativeWorkSteps(q, message, permission));
 }
 
 async function deliver(
@@ -114,7 +287,9 @@ async function deliver(
   message: QueuedMessage,
   permission: Extract<SessionMessagePermission, { status: "allowed" }>,
   send: SendSessionMessage,
-): Promise<"sent" | "not_running" | "rejected"> {
+): Promise<DeliverResult> {
+  if (message.startFresh && isNativeWork(permission.item))
+    return await deliverNativeFresh(store, message, permission);
   const outcome = await send({
     itemId: permission.item.id,
     body: message.message,
@@ -123,7 +298,8 @@ async function deliver(
     ...(message.startFresh ? { startFresh: true } : {}),
     requestedAt: message.requestedAt,
   });
-  if (outcome !== "sent") return outcome;
+  if (outcome === "not_running") return { outcome: "not_running" };
+  if (outcome !== "sent") return { outcome: "rejected" };
   await recordSessionAction(store, {
     item: permission.item,
     workspaceId: message.workspaceId,
@@ -136,20 +312,25 @@ async function deliver(
     key: `message:${message.key}`,
     now: message.requestedAt,
   });
-  return "sent";
+  return { outcome: "sent" };
 }
 
 function parseQueuedMessage(payload: unknown): QueuedMessage | null {
   if (!payload || typeof payload !== "object") return null;
   const value = payload as Record<string, unknown>;
   const text = (key: string) => typeof value[key] === "string" && value[key] !== "";
+  const requestId = value["requestId"];
   return text("itemId") &&
     text("message") &&
     text("key") &&
     text("workspaceId") &&
     text("userId") &&
     typeof value["startFresh"] === "boolean" &&
-    Number.isSafeInteger(value["requestedAt"])
+    Number.isSafeInteger(value["requestedAt"]) &&
+    (requestId === undefined ||
+      (typeof requestId === "string" &&
+        requestId.trim() !== "" &&
+        requestId.length <= MAX_REQUEST_ID))
     ? (value as QueuedMessage)
     : null;
 }
@@ -211,7 +392,11 @@ async function applyQueuedMessage(
     return "refused";
   }
   if (permission.status !== "allowed") return "rejected";
-  return await deliver(store, message, permission, send);
+  const delivered = await deliver(store, message, permission, send);
+  if (delivered.outcome === "sent") return "sent";
+  if (delivered.outcome === "not_running") return "not_running";
+  if (delivered.outcome === "refused") return "refused";
+  return "rejected";
 }
 
 /** The Linear sessions on `item` that a member can see now, read from the store. */
@@ -281,11 +466,13 @@ export async function handleSessionMessage(
   }
   if (permission.status === "conflict")
     return Response.json({ error: permission.error }, { status: 409 });
+  const normalizedRequestId = typeof requestId === "string" ? requestId.trim() : ulid(now);
   const queued: QueuedMessage = {
     itemId: permission.item.id,
     message,
     // A repeated request id is the same message: a second click sends it once.
-    key: `${permission.item.id}:${principal.userId}:${typeof requestId === "string" ? requestId.trim() : ulid(now)}`,
+    key: `${permission.item.id}:${principal.userId}:${normalizedRequestId}`,
+    requestId: normalizedRequestId,
     startFresh,
     workspaceId: principal.workspaceId,
     userId: principal.userId,
@@ -302,10 +489,14 @@ export async function handleSessionMessage(
     // Accepted, not delivered: the worker that owns the run checks the sender again and sends it.
     return Response.json({ ok: true, queued: true }, { status: 202 });
   }
-  const outcome = await deliver(store, queued, permission, options.send);
-  if (outcome === "sent") return Response.json({ ok: true });
-  if (outcome === "not_running")
+  const delivered = await deliver(store, queued, permission, options.send);
+  if (delivered.outcome === "sent") return Response.json({ ok: true });
+  if (delivered.outcome === "not_running")
     return Response.json({ error: SESSION_MESSAGE_NOT_RUNNING }, { status: 409 });
+  if (delivered.outcome === "conflict")
+    return Response.json({ error: delivered.error }, { status: 409 });
+  if (delivered.outcome === "refused")
+    return Response.json({ error: delivered.error || SESSION_MESSAGE_REFUSED }, { status: 403 });
   return Response.json(
     { error: "This work changed before the message was sent. Refresh the session." },
     { status: 409 },
