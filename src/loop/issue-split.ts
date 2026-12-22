@@ -19,7 +19,6 @@ import {
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
   listUserWorkspacesSteps,
-  listWorkspaceIdsSteps,
   markRunSteps,
   ownerWorkspaceSteps,
   recordSplitFiledSteps,
@@ -222,11 +221,9 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.currentRunId !== runId)
         throw new Error("This turn is no longer current.");
-      const workspaces = yield* listWorkspaceIdsSteps(q);
       const workspaceId =
         (yield* delegatorSteps(q, current))?.workspaceId ??
-        (yield* ownerWorkspaceSteps(q, current.id)) ??
-        (workspaces.length === 1 ? workspaces[0]! : null);
+        (yield* ownerWorkspaceSteps(q, current.id));
       const automatic =
         (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic

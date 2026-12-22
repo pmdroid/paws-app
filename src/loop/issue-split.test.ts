@@ -258,6 +258,40 @@ test("disabled means no split is offered", async () => {
   expect(await splitLimit(db, tracker, a.record, settings)).toBe(0);
 });
 
+test("a Linear split with an unresolved delegator does not inherit the sole workspace's approvals", async () => {
+  const { db, item } = await workspace({ approvalsBeforeAuto: 1 });
+  const previous = await item("previous");
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.issueSplit).values({
+        id: "approved-before",
+        itemId: previous.record.id,
+        workspaceId: "ws",
+        parentIssueId: "issue-previous",
+        parentIdentifier: "previous",
+        repository: "acme/app",
+        drafts: [],
+        questionId: null,
+        status: "approved",
+        createdAt: 0,
+      }),
+    ),
+  );
+  const next = await item("next");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(eq(q.t.workspaceMember.userId, "ann")),
+    ),
+  );
+  expect((await next.propose(["One"])).text).toContain("posted for approval");
+  const split = (await splitOf(db, "next"))[0]!;
+  expect(split.status).toBe("asked");
+  expect(split.questionId).not.toBeNull();
+});
+
 test("the parent is Done with links once every sub-issue merged", async () => {
   const { db, item } = await workspace({ approvalsBeforeAuto: 0 });
   const parent = await item("parent");
