@@ -1,16 +1,26 @@
 import type { StatusQuestion } from "../contract";
 import { esc, linkList, plainTask } from "./format";
-import { linkAskCard, linkAskDraft, linkAskSent, setLinkAskDraft } from "./link-ask";
+import { detailGlyph } from "./issue-detail";
+import {
+  linkAskCard,
+  linkAskDraft,
+  linkAskLimitRows,
+  linkAskSent,
+  setLinkAskDraft,
+} from "./link-ask";
 import {
   forgetQuestionAnswerSent,
   questionAnswerDraft,
   questionAnswerLocked,
+  questionAnswerMessage,
+  questionChoice,
   rememberQuestionTarget,
   sentReplies,
   setQuestionAnswerDraft,
+  setQuestionChoice,
   type SentReply,
 } from "./question-answer";
-import { questionAnswerForm, questionOptions } from "./questions";
+import { questionOptions } from "./questions";
 
 export interface IssueQuestionsOptions {
   /** Whether the item has a Linear conversation; standalone work has none. */
@@ -68,6 +78,7 @@ export function trackQuestions(
     const ours = linkAskSent(id) || questionAnswerLocked(id);
     setLinkAskDraft(id, null);
     setQuestionAnswerDraft(id, null);
+    setQuestionChoice(id, null);
     if (ours || !draft) continue;
     closed.set(itemId, [
       ...(closed.get(itemId) ?? []).filter((entry) => entry.id !== id),
@@ -105,31 +116,105 @@ export function sentReplyNotice(itemId: string, reply: SentReply, lead: string):
   return `<section class="issue-line-section issue-question-replied" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}" role="status"><h2>${esc(plainTask(reply.title))}</h2><p>${esc(lead)}</p><blockquote class="issue-question-draft">${esc(reply.answer)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
 }
 
-/** A question asked in words: its prompt, the agent's context, its choices and a free-text answer. */
-function questionSection(
-  question: StatusQuestion,
-  index: number,
-  count: number,
-  linear: boolean,
-): string {
+/** A question that can't be answered on this page: its prompt, read-only choices and where to answer. */
+function staticQuestion(question: StatusQuestion): string {
   const id = esc(question.id);
-  if (question.answerable) rememberQuestionTarget(question);
-  const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
-  const options = questionOptions(question, disabled);
-  const counter =
-    count > 1 ? `<span class="decision-meta">Question ${index + 1} of ${count}</span>` : "";
   const body = plainTask(question.body);
-  const prompt = body && body !== question.title ? `<p>${esc(body)}</p>` : "";
-  const context = question.context
-    ? `<p class="muted">${esc(plainTask(question.context))}</p>`
-    : "";
+  const options = questionOptions(question, "");
   const links = question.links.length
     ? `<div class="row wrap">${linkList(question.links)}</div>`
+    : '<p class="muted">Answer in the source conversation to continue.</p>';
+  return `<section class="issue-ask" id="question-${id}" aria-labelledby="question-title-${id}" data-question="${id}"><h2 class="issue-ask-prompt" id="question-title-${id}">${esc(plainTask(question.title))}</h2>${body && body !== question.title ? `<p>${esc(body)}</p>` : ""}${question.context ? `<p class="muted">${esc(plainTask(question.context))}</p>` : ""}${options ? `<div class="opts">${options}</div>` : ""}${links}</section>`;
+}
+
+/** The question's prompt and the agent's context, as the reason under the heading. */
+function reason(question: StatusQuestion): string {
+  const body = plainTask(question.body);
+  const prompt =
+    body && body !== question.title ? `<p class="issue-ask-reason">${esc(body)}</p>` : "";
+  const context = question.context
+    ? `<p class="issue-ask-reason muted">${esc(plainTask(question.context))}</p>`
     : "";
-  const answer = question.answerable
-    ? `${questionAnswerForm(question, options, disabled)}${linear && question.links.length ? '<p class="muted">Answering here also posts your answer in Linear.</p>' : ""}`
-    : `${options ? `<div class="opts">${options}</div>` : ""}${links || '<p class="muted">Answer in the source conversation to continue.</p>'}`;
-  return `<section class="issue-line-section issue-question" id="question-${id}" aria-labelledby="question-title-${id}" data-question="${id}"><h2 id="question-title-${id}">${esc(plainTask(question.title))}</h2>${counter}${prompt}${context}${answer}${question.answerable ? links : ""}</section>`;
+  return `${prompt}${context}`;
+}
+
+/** Each choice as a radio, the one picked kept across repaints; the recommended one says so. */
+function radios(question: StatusQuestion, disabled: string): string {
+  const picked = questionChoice(question.id);
+  return question.options
+    .map(
+      (option, index) =>
+        `<label><input type="radio" name="option-${esc(question.id)}" value="${esc(option)}"${picked === option ? ' checked=""' : ""}${disabled}>${esc(option)}${index === question.recommendedOption ? '<small class="issue-ask-rec">Recommended</small>' : ""}</label>`,
+    )
+    .join("");
+}
+
+/** Whether a question has an answer yet: a picked choice or, with no choices, typed text. */
+function answered(question: StatusQuestion): boolean {
+  return question.options.length
+    ? questionChoice(question.id) !== ""
+    : questionAnswerDraft(question.id).trim() !== "";
+}
+
+/**
+ * The steer-style answer form for the questions answerable here: one question's prompt and
+ * reason, or "The agent has N questions" with a numbered fieldset each; the choices as radios, a
+ * free-text box and one Reply and resume. Several questions are each answered through the same
+ * answer route, one by one.
+ */
+function askForm(questions: readonly StatusQuestion[], linear: boolean): string {
+  for (const question of questions) rememberQuestionTarget(question);
+  const group = questions.length > 1;
+  const key = group ? questions.map((question) => question.id).join(" ") : questions[0]!.id;
+  const locked = questions.every((question) => questionAnswerLocked(question.id));
+  const lock = (question: StatusQuestion) =>
+    locked || questionAnswerLocked(question.id) ? ' disabled=""' : "";
+  const first = questions[0]!;
+  const id = esc(first.id);
+  const choices = questions.some((question) => question.options.length > 0);
+  const heading = group
+    ? `<h2 class="issue-ask-prompt" id="question-title-${id}">The agent has ${questions.length} questions</h2><p class="issue-ask-reason">Answer ${questions.length === 2 ? "both" : "all"} questions to resume.</p>`
+    : `<h2 class="issue-ask-prompt" id="question-title-${id}">${esc(plainTask(first.title))}</h2>${reason(first)}`;
+  const sets = group
+    ? questions
+        .map((question, index) => {
+          const own = question.options.length
+            ? radios(question, lock(question))
+            : `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(questionAnswerDraft(question.id))}</textarea>`;
+          return `<fieldset id="question-${esc(question.id)}" data-question="${esc(question.id)}"${lock(question)}><legend>${index + 1}. ${esc(plainTask(question.title))}</legend>${reason(question)}${own}</fieldset>`;
+        })
+        .join("")
+    : first.options.length
+      ? `<fieldset data-question="${id}"${lock(first)}><legend class="sr-only">Choices</legend>${radios(first, lock(first))}</fieldset>`
+      : "";
+  const shared = questionAnswerDraft(key);
+  const ready = group
+    ? questions.every((question) => questionAnswerLocked(question.id) || answered(question))
+    : answered(first) || shared.trim() !== "";
+  const placeholder = choices ? "Add context for the agent (optional)…" : "Type your answer…";
+  const box = `<div class="issue-ask-box"><textarea name="answer" rows="2" maxlength="10000" aria-label="${choices ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea><button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>Reply and resume</button></div>`;
+  const links = questions.flatMap((question) => question.links);
+  const note =
+    linear && links.length
+      ? '<small class="issue-ask-note">Answering here also posts your answer in Linear.</small>'
+      : "";
+  const attr = group ? `data-question-group="${esc(key)}"` : `data-question-answer="${id}"`;
+  return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
+}
+
+/** The rail's Issue limits: used against configured for the open limit decision, if any. */
+export function issueLimits(questions: readonly StatusQuestion[]): string {
+  const ask = questions.find(
+    (question) => question.linkAsk?.spend || question.linkAsk?.rounds,
+  )?.linkAsk;
+  const rows = ask ? linkAskLimitRows(ask) : [];
+  if (!rows.length) return "";
+  return `<section class="issue-limits" aria-labelledby="issue-limits-heading"><h2 id="issue-limits-heading">Issue limits</h2>${rows
+    .map(
+      (row) =>
+        `<div class="issue-limit" data-limit="${row.limit}"${row.reached ? ' data-reached=""' : ""}>${row.reached ? detailGlyph("awaiting_input") : ""}<span>${esc(row.label)}</span><span class="issue-limit-value">${esc(row.value)}</span></div>`,
+    )
+    .join("")}</section>`;
 }
 
 /**
@@ -145,13 +230,17 @@ export function issueQuestions(
   const open = options.open ?? asked;
   trackQuestions(itemId, asked, open);
   const plain = asked.filter((question) => !question.linkAsk);
-  const cards = asked
+  const answerable = plain.filter((question) => question.answerable);
+  const decisions = asked
+    .filter((question) => question.linkAsk)
     .map((question) =>
-      question.linkAsk
-        ? linkAskCard(question, { linear: options.linear, sourceless: options.sourceless ?? false })
-        : questionSection(question, plain.indexOf(question), plain.length, options.linear),
+      linkAskCard(question, { linear: options.linear, sourceless: options.sourceless ?? false }),
     )
     .join("");
+  const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear) : ""}${plain
+    .filter((question) => !question.answerable)
+    .map(staticQuestion)
+    .join("")}`;
   const openIds = new Set(open.map((question) => question.id));
   const notices = `${closedQuestionNotices(itemId, options.linear)}${sentReplies(itemId, openIds)
     .map((reply) => sentReplyNotice(itemId, reply, "Your reply was sent:"))

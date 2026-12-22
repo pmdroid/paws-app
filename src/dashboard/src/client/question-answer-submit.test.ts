@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
-import { questionAnswerLocked, questionAnswerMessage } from "./question-answer";
-import { submitQuestionAnswer } from "./question-answer-submit";
+import { questionAnswerLocked, questionAnswerMessage, questionChoice } from "./question-answer";
+import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
 
 const realFetch = globalThis.fetch;
 const DOM_GLOBALS = [
@@ -10,6 +10,7 @@ const DOM_GLOBALS = [
   "HTMLFormElement",
   "HTMLButtonElement",
   "HTMLTextAreaElement",
+  "HTMLInputElement",
 ] as const;
 const saved = new Map<string, unknown>();
 let window: Window;
@@ -144,4 +145,99 @@ test("split feedback that reads as a decision is held back; buttons and notes go
     questionId: id,
     answer: "Fold the writer into the reader",
   });
+});
+
+/** The issue page's form: two questions, the first with choices, the second typed, one send. */
+function group(name: string) {
+  const a = `${name}-a-${crypto.randomUUID()}`;
+  const b = `${name}-b-${crypto.randomUUID()}`;
+  window.document.body.innerHTML = `<form class="issue-ask question-answer" data-question-group="${a} ${b}"><fieldset data-question="${a}"><legend>1. Case?</legend><label><input type="radio" name="option-${a}" value="Match case exactly">Match case exactly</label><label><input type="radio" name="option-${a}" value="Ignore case">Ignore case</label></fieldset><fieldset data-question="${b}"><legend>2. Bucket?</legend><textarea name="answer-${b}" data-question-draft="${b}"></textarea></fieldset><div class="issue-ask-box"><textarea name="answer"></textarea><button class="btn primary" type="submit" disabled="">Reply and resume</button></div><small role="status"></small></form>`;
+  const form = window.document.querySelector("form")!;
+  form.addEventListener("submit", (event) => {
+    submitQuestionAnswer(event as unknown as SubmitEvent, async () => {
+      // One reload follows every answer the group sent.
+      reloads = requests.length;
+    });
+  });
+  const send = form.querySelector('button[type="submit"]') as unknown as HTMLButtonElement;
+  const submit = () =>
+    form.dispatchEvent(
+      new window.SubmitEvent("submit", {
+        bubbles: true,
+        cancelable: true,
+        submitter: send as never,
+      }),
+    );
+  return { a, b, form, send, submit };
+}
+
+test("a group's Reply and resume enables once every question has an answer", () => {
+  const { a, form, send } = group("Q-G1");
+  const radio = form.querySelector('input[value="Ignore case"]') as unknown as HTMLInputElement;
+  radio.checked = true;
+  rememberQuestionAnswerDraft(radio);
+  expect(questionChoice(a)).toBe("Ignore case");
+  expect(send.disabled).toBe(true);
+  const typed = form.querySelector("fieldset textarea") as unknown as HTMLTextAreaElement;
+  typed.value = "uploads";
+  rememberQuestionAnswerDraft(typed);
+  expect(send.disabled).toBe(false);
+});
+
+test("a group sends each answer with the shared context, one by one, through the answer route", async () => {
+  const { a, b, form, submit } = group("Q-G2");
+  (form.querySelector('input[value="Ignore case"]') as unknown as HTMLInputElement).checked = true;
+  (form.querySelector("fieldset textarea") as unknown as HTMLTextAreaElement).value = "uploads";
+  (form.querySelector('textarea[name="answer"]') as unknown as HTMLTextAreaElement).value =
+    "Tests first.";
+  submit();
+  expect(requests).toHaveLength(1);
+  expect(JSON.parse(requests[0]!.init.body as string)).toEqual({
+    questionId: a,
+    answer: "Ignore case\n\nTests first.",
+  });
+  respond!(Response.json({ ok: true }));
+  await waitFor(() => requests.length === 2, { what: "the second answer" });
+  expect(requests[1]!.url).toBe("/api/questions/answer");
+  expect(JSON.parse(requests[1]!.init.body as string)).toEqual({
+    questionId: b,
+    answer: "uploads\n\nTests first.",
+  });
+  respond!(Response.json({ ok: true }));
+  await reloaded(2);
+  expect(form.querySelector("[role=status]")!.textContent).toBe("Answered");
+  expect(questionAnswerLocked(a) && questionAnswerLocked(b)).toBe(true);
+});
+
+test("a group with an unanswered question sends nothing", () => {
+  const { form, submit } = group("Q-G3");
+  (form.querySelector('input[value="Ignore case"]') as unknown as HTMLInputElement).checked = true;
+  submit();
+  expect(requests).toHaveLength(0);
+  expect(form.querySelector("[role=status]")!.textContent).toBe("Answer every question.");
+});
+
+test("a failed answer in a group keeps the rest to retry and never resends a sent one", async () => {
+  const { a, b, form, submit } = group("Q-G4");
+  (form.querySelector('input[value="Ignore case"]') as unknown as HTMLInputElement).checked = true;
+  (form.querySelector("fieldset textarea") as unknown as HTMLTextAreaElement).value = "uploads";
+  submit();
+  respond!(Response.json({ ok: true }));
+  await waitFor(() => requests.length === 2, { what: "the second answer" });
+  respond!(Response.json({ error: "You cannot answer this question." }, { status: 403 }));
+  await reloaded(2);
+  expect(form.querySelector("[role=status]")!.textContent).toBe(
+    "1 of 2 answers sent. You cannot answer this question. Send again to retry the rest.",
+  );
+  expect(questionAnswerLocked(a)).toBe(true);
+  expect(questionAnswerLocked(b)).toBe(false);
+  expect(
+    (form.querySelector(`fieldset[data-question="${a}"]`) as unknown as HTMLFieldSetElement)
+      .disabled,
+  ).toBe(true);
+  submit();
+  expect(requests).toHaveLength(3);
+  expect(JSON.parse(requests[2]!.init.body as string).questionId).toBe(b);
+  respond!(Response.json({ ok: true }));
+  await reloaded(3);
 });

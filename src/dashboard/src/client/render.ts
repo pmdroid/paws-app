@@ -108,7 +108,7 @@ import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
 import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
-import { issueQuestions, uniqueQuestions } from "./issue-questions";
+import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
@@ -688,7 +688,7 @@ function issuePage(
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
         ${recent}${transcript}${direct}${sessionSection(snapshot.session, { form: !steer })}${workFilesSlot(snapshot)}`,
-      rail: issueProperties(snapshot, item, run, linear, null, checks),
+      rail: issueProperties(snapshot, item, run, linear, null, `${issueLimits(asked)}${checks}`),
     })}`;
   }
   const closeoutHtml = closeoutSection(
@@ -735,7 +735,7 @@ function issuePage(
       item.id,
       asked.filter((question) => !(splitQuestion && splitHtml && question === splitQuestion)),
       { linear: linear !== null, sourceless: sourcelessItem(item), open: itemQuestions },
-    )}${splitQuestion && splitHtml ? splitHtml : ""}${looseSplit}
+    )}${splitQuestion && splitHtml ? splitHtml : ""}${looseSplit}${issueLimits(asked)}
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}
