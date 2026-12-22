@@ -114,6 +114,8 @@ test("the rail's Run details name the runner, attempt, elapsed time and source",
   );
   expect(standalone).toContain("<dt>Source</dt><dd>Paws</dd>");
   expect(standalone).not.toContain("Linear");
+  expect(rail(page("ENG-99", "detailed"))).toContain("<dt>Runner</dt><dd>Not recorded</dd>");
+  expect(rail(page("ENG-104", "detailed"))).toContain("<dt>Runner</dt><dd>Not placed yet</dd>");
 });
 
 test("working, paused, stopped, unavailable and completed each read differently", () => {

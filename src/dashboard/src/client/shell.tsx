@@ -254,7 +254,8 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
     <Button
       type="button"
       variant="neutral"
-      size="sm"
+      size="compact"
+      className="shrink-0 px-2.5"
       id="issue-view-toggle"
       data-action={view.action}
       {...(view.action === "issue-mode"

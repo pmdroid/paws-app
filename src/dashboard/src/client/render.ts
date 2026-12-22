@@ -961,7 +961,9 @@ function issueRail(
     ? issueVmProperty(snapshot.issueVm, snapshot.generatedAt)
     : run?.runner
       ? `<code>${esc(run.runner)}</code>`
-      : "Not placed yet";
+      : run
+        ? "Not recorded"
+        : "Not placed yet";
   const source = linear ? "Linear" : item.origin ? "MCP" : "Paws";
   const facts: [string, string][] = [
     ["Runner", runner],
