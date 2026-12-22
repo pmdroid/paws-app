@@ -30,7 +30,10 @@ import {
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
   pawsSessionForLinearSessionSteps,
+  getSessionMessageByKeySteps,
+  pendingSessionMessageItemIds,
 } from "../db";
+import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
 import { routeChoiceSteps } from "./route-selection";
@@ -1557,6 +1560,16 @@ export class Orchestrator {
     if (item === null || body === "") return "rejected";
     if (pawsOnlySession(item)) {
       if (input.startFresh) return "rejected";
+      const stored = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
+      if (stored?.state === "delivered") return "sent";
+      if (stored?.state === "refused") return "rejected";
+      if (stored?.state === "pending" && item.state === "running") {
+        const outcome = await this.deliverPendingSessionMessages(item.id);
+        if (outcome === "rejected") return "rejected";
+        return outcome === "sent" ? "sent" : "not_running";
+      }
+      if (stored?.state !== "delivering" && item.state === "running")
+        await this.deliverPendingSessionMessages(item.id);
       return (await this.followUpRunningAgent(item.id, body)) ? "sent" : "not_running";
     }
     const sessionId = item.sessionKey;
@@ -5391,6 +5404,7 @@ export class Orchestrator {
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profile = (await this.profileSnapshot(run.id)).implementer;
     const live = await this.beginLive(item.id, run.id);
+    if (pawsOnlySession(item)) await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
     const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -5627,6 +5641,7 @@ export class Orchestrator {
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
+    if (pawsOnlySession(item)) await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     const posts = this.progressPostState();
@@ -11940,6 +11955,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (this.options.executes === false) return;
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
+    await this.deliverPendingSessionMessages();
     await this.dispatch();
   }
 
@@ -13355,6 +13371,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const payload = (this.leasedJobs.get(itemId)?.payload ?? {}) as Record<string, unknown>;
     yield* dispatchSpendSplitSteps(q, itemId, payload, this.now());
     yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
+    afterCommit(q, () => {
+      void this.deliverPendingSessionMessages(itemId).catch((error: unknown) =>
+        journalCaught(
+          error,
+          "orchestrator.dispatchedSteps.pendingMessages",
+          itemId,
+          undefined,
+          this.options.journal,
+        ),
+      );
+    });
   }
 
   private remoteAgentForItem(itemId: string) {
@@ -14102,6 +14129,37 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     this.trustedMains.set(`${repository.owner}/${repository.repo}`, main);
     await this.retryPolicyBlocks(item, main);
     return main;
+  }
+
+  /**
+   * Sends an item's pending Paws-session messages in order while its native agent is available.
+   * Each delivery rechecks the sender and the target; paused or idle work keeps its messages.
+   */
+  async deliverPendingSessionMessages(
+    itemId?: string,
+  ): Promise<"sent" | "queued" | "rejected" | "refused" | "none"> {
+    const ids = itemId ? [itemId] : await pendingSessionMessageItemIds(this.store);
+    let outcome: "sent" | "queued" | "rejected" | "refused" | "none" = "none";
+    for (const id of ids) {
+      if (this.shuttingDown) return outcome;
+      const result = await drainPendingSessionMessages(
+        this.store,
+        id,
+        (input) => this.sendFromPaws(input),
+        () => this.now(),
+      ).catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.deliverPendingSessionMessages",
+          id,
+          undefined,
+          this.options.journal,
+        );
+        return "rejected" as const;
+      });
+      if (result !== "none") outcome = result;
+    }
+    return outcome;
   }
 
   async followUpRunningAgent(itemId: string, body: string): Promise<boolean> {

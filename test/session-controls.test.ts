@@ -24,7 +24,6 @@ import {
 } from "../src/questions";
 import {
   SESSION_MESSAGE_JOB,
-  SESSION_MESSAGE_NOT_RUNNING,
   SESSION_MESSAGE_PATH,
   START_FRESH_NEEDS_SESSION,
   handleSessionMessage,
@@ -148,7 +147,7 @@ test("a message from the session page reaches the running agent and names who se
   }
 });
 
-test("a message to idle work with no Linear session says it waits for a running agent", async () => {
+test("a message to idle work with no Linear session waits for a running agent", async () => {
   const { db, close } = await tempStore();
   try {
     await workspace(db);
@@ -166,8 +165,8 @@ test("a message to idle work with no Linear session says it waits for a running 
       message({ itemId: item.id, message: "Any news?" }),
       options,
     );
-    expect(idle?.status).toBe(409);
-    expect(((await idle!.json()) as { error: string }).error).toBe(SESSION_MESSAGE_NOT_RUNNING);
+    expect(idle?.status).toBe(202);
+    expect(await idle!.json()).toEqual({ ok: true, queued: true });
     const fresh = await handleSessionMessage(
       message({ itemId: item.id, message: "Again", startFresh: true }),
       options,
@@ -175,9 +174,84 @@ test("a message to idle work with no Linear session says it waits for a running 
     expect(fresh?.status).toBe(409);
     expect(((await fresh!.json()) as { error: string }).error).toBe(START_FRESH_NEEDS_SESSION);
     expect(followUps).toEqual([]);
-    expect(
-      (await sessionTimeline(db, item.id)).activities.some((entry) => entry.kind === "action"),
-    ).toBe(false);
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
+      "Pat queued a message: Any news?",
+    );
+  } finally {
+    await close();
+  }
+});
+
+test("idle guidance survives restart", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-idle");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const followUps: { itemId: string; body: string }[] = [];
+    const first = orchestratorFor(db, followUps);
+    const send = (input: Parameters<SendSessionMessage>[0]) => first.sendFromPaws(input);
+    const options = {
+      store: db,
+      principal: PAT,
+      sessionIds: [] as string[],
+      send: send as SendSessionMessage,
+      now: () => NOW + 5,
+    };
+    const a1 = await handleSessionMessage(
+      message({ itemId: item.id, message: "A", requestId: "r-a" }),
+      options,
+    );
+    const a2 = await handleSessionMessage(
+      message({ itemId: item.id, message: "A", requestId: "r-a" }),
+      options,
+    );
+    const b = await handleSessionMessage(
+      message({ itemId: item.id, message: "B", requestId: "r-b" }),
+      options,
+    );
+    expect([a1?.status, a2?.status, b?.status]).toEqual([202, 202, 202]);
+    expect(followUps).toEqual([]);
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toEqual([
+      "Pat queued a message: A",
+      "Pat queued a message: B",
+    ]);
+
+    // A new worker starts while the agent is still idle, then the agent becomes available.
+    const restarted = orchestratorFor(db, followUps);
+    await applyWorkItemEvent(db, item.id, "answer_received");
+    await restarted.reconcileExecution();
+    expect(followUps).toEqual([
+      { itemId: item.id, body: "A" },
+      { itemId: item.id, body: "B" },
+    ]);
+    const body = await sessionTimeline(db, item.id);
+    expect(body.activities.map((entry) => entry.body)).toEqual([
+      "Pat queued a message: A",
+      "Pat queued a message: B",
+      "Pat sent a message: A",
+      "Pat sent a message: B",
+    ]);
+    expect((await audit(db)).filter((row) => row.action === "session.message.queued")).toHaveLength(
+      2,
+    );
+
+    // Live delivery still works and a replay of an already delivered request sends nothing.
+    const live = await handleSessionMessage(
+      message({ itemId: item.id, message: "C", requestId: "r-c" }),
+      { ...options, send: (input) => restarted.sendFromPaws(input) },
+    );
+    expect(live?.status).toBe(200);
+    const replay = await handleSessionMessage(
+      message({ itemId: item.id, message: "A", requestId: "r-a" }),
+      { ...options, send: (input) => restarted.sendFromPaws(input) },
+    );
+    expect(replay?.status).toBe(200);
+    expect(followUps).toEqual([
+      { itemId: item.id, body: "A" },
+      { itemId: item.id, body: "B" },
+      { itemId: item.id, body: "C" },
+    ]);
   } finally {
     await close();
   }
@@ -358,6 +432,168 @@ test("a member who may answer is refused a bypass, and the refusal is recorded",
     expect((await audit(db)).map((row) => [row.userId, row.action])).toContainEqual([
       "user-2",
       "decision.refused",
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+test("paused guidance waits until the task resumes without resuming it", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-paused");
+    await applyWorkItemEvent(db, item.id, "pause");
+    const followUps: { itemId: string; body: string }[] = [];
+    const orchestrator = orchestratorFor(db, followUps);
+    const response = await handleSessionMessage(
+      message({ itemId: item.id, message: "Wait for me", requestId: "r-pause" }),
+      {
+        store: db,
+        principal: PAT,
+        sessionIds: [],
+        send: (input) => orchestrator.sendFromPaws(input),
+        now: () => NOW + 5,
+      },
+    );
+    expect(response?.status).toBe(202);
+    expect(followUps).toEqual([]);
+    expect((await getWorkItem(db, item.id))!.state).toBe("paused");
+    await orchestrator.reconcileExecution();
+    expect(followUps).toEqual([]);
+    await applyWorkItemEvent(db, item.id, "resume");
+    await orchestrator.reconcileExecution();
+    expect(followUps).toEqual([{ itemId: item.id, body: "Wait for me" }]);
+  } finally {
+    await close();
+  }
+});
+
+test("stopped work refuses guidance and pending messages are not delivered", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-stopped");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const followUps: { itemId: string; body: string }[] = [];
+    const orchestrator = orchestratorFor(db, followUps);
+    const options = {
+      store: db,
+      principal: PAT,
+      sessionIds: [] as string[],
+      send: (input: { itemId: string; body: string; key: string; actorId: string }) =>
+        orchestrator.sendFromPaws(input),
+      now: () => NOW + 5,
+    };
+    const pending = await handleSessionMessage(
+      message({ itemId: item.id, message: "Pending", requestId: "r-pending" }),
+      options,
+    );
+    expect(pending?.status).toBe(202);
+    await applyWorkItemEvent(db, item.id, "cancel");
+    await orchestrator.reconcileExecution();
+    expect(followUps).toEqual([]);
+    const refused = await handleSessionMessage(
+      message({ itemId: item.id, message: "After stop", requestId: "r-stop" }),
+      options,
+    );
+    expect(refused?.status).toBe(409);
+    const activities = (await sessionTimeline(db, item.id)).activities.map((entry) => entry.body);
+    expect(activities).toContain(
+      "Pat's message was not delivered: Pending (This work has stopped and no longer takes messages.)",
+    );
+    expect(activities).toContain(
+      "Pat's message was not delivered: After stop (This work has stopped and no longer takes messages.)",
+    );
+    expect((await audit(db)).filter((row) => row.action === "session.message.refused")).not.toEqual(
+      [],
+    );
+  } finally {
+    await close();
+  }
+});
+
+test("lost access and a replaced session prevent delivery", async () => {
+  for (const mode of ["access", "session"] as const) {
+    const { db, close } = await tempStore();
+    try {
+      await workspace(db);
+      const item = await runningPawsOnlyItem(db, `native-${mode}`);
+      await applyWorkItemEvent(db, item.id, "blocking_question");
+      const followUps: { itemId: string; body: string }[] = [];
+      const orchestrator = orchestratorFor(db, followUps);
+      const response = await handleSessionMessage(
+        message({ itemId: item.id, message: "Hold this", requestId: `r-${mode}` }),
+        {
+          store: db,
+          principal: PAT,
+          sessionIds: [],
+          send: (input) => orchestrator.sendFromPaws(input),
+          now: () => NOW + 5,
+        },
+      );
+      expect(response?.status).toBe(202);
+      if (mode === "access")
+        await syncWorkspaceMember(db, {
+          workspaceId: "ws",
+          userId: "user-2",
+          role: "member",
+          active: false,
+          teamIds: [],
+          now: NOW + 6,
+        });
+      else
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ sessionId: "replaced-session" })
+            .where(eq(q.t.workItem.id, item.id)),
+        );
+      await applyWorkItemEvent(db, item.id, "answer_received");
+      await orchestrator.reconcileExecution();
+      expect(followUps).toEqual([]);
+      const activities = (await sessionTimeline(db, item.id)).activities.map((entry) => entry.body);
+      expect(
+        activities.some((body) => body.startsWith("Pat's message was not delivered: Hold this")),
+      ).toBe(true);
+      expect((await audit(db)).some((row) => row.action === "session.message.refused")).toBe(true);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test("a queued worker message delivers A then B once across startup", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-queued");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const first = orchestratorFor(db);
+    const send = (requestId: string, body: string) =>
+      handleSessionMessage(message({ itemId: item.id, message: body, requestId }), {
+        store: db,
+        principal: PAT,
+        sessionIds: [],
+        send: (input) => first.sendFromPaws(input),
+        queue: true,
+        now: () => NOW + 5,
+      });
+    expect((await send("r-a", "A"))?.status).toBe(202);
+    expect((await send("r-a", "A"))?.status).toBe(202);
+    expect((await send("r-b", "B"))?.status).toBe(202);
+    const jobs = (await listJobs(db)).filter((job) => job.queue === SESSION_MESSAGE_JOB);
+    expect(jobs).toHaveLength(2);
+    const followUps: { itemId: string; body: string }[] = [];
+    const restarted = orchestratorFor(db, followUps);
+    await applyWorkItemEvent(db, item.id, "answer_received");
+    const outcomes = await Promise.all(
+      jobs.map((job) => runQueuedSessionMessage(db, job, (input) => restarted.sendFromPaws(input))),
+    );
+    expect(outcomes.every((outcome) => outcome === "sent" || outcome === "queued")).toBe(true);
+    expect(followUps).toEqual([
+      { itemId: item.id, body: "A" },
+      { itemId: item.id, body: "B" },
     ]);
   } finally {
     await close();

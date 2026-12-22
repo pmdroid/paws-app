@@ -1,16 +1,23 @@
-import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
+import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import {
   auditWorkspaceAccess,
   cancelUnhandledJobSteps,
+  claimSessionMessageSteps,
   enqueueCommandJob,
+  finishSessionMessage,
+  getSessionMessageByKey,
   getWorkItem,
+  insertSessionMessageOnce,
   linearSessionClientIdSteps,
+  nextSessionMessageSteps,
+  releaseSessionMessageSteps,
   workspaceMember,
   workspaceMemberUsable,
   workspaceReachesItemSteps,
   workspaceSessionIdsSteps,
   type Db,
   type Job,
+  type StoredSessionMessage,
   type WorkItemRecord,
 } from "../db";
 import { pawsAnswererId, pawsOnlySession } from "../questions";
@@ -28,6 +35,19 @@ export const SESSION_MESSAGE_JOB = "session.message";
 
 const MAX_MESSAGE = 10_000;
 const MAX_REQUEST_ID = 100;
+/** A worker claim older than this may be recovered after a restart. */
+const CLAIM_STALE_MS = 60_000;
+
+/** States where work with no source can keep a message until an agent is available. */
+const ELIGIBLE_MESSAGE_STATES: readonly string[] = [
+  "queued",
+  "running",
+  "paused",
+  "awaiting_input",
+  "recovering",
+  "verifying",
+  "merge_queue",
+];
 
 export const SESSION_MESSAGE_REFUSED = "You cannot send messages to this work.";
 export const SESSION_MESSAGE_NOT_RUNNING =
@@ -37,6 +57,10 @@ export const START_FRESH_NOT_FINISHED =
 export const START_FRESH_NEEDS_SESSION =
   "Start fresh needs a Linear agent session on this work for now.";
 const NOT_AVAILABLE = "This session is not available.";
+const MESSAGE_STOPPED = "This work has stopped and no longer takes messages.";
+const MESSAGE_FINISHED = "This work has finished and no longer takes messages.";
+const MESSAGE_NOT_ELIGIBLE = "This work is not taking messages now.";
+const MESSAGE_SESSION_REPLACED = "This work's session changed before the message could arrive.";
 
 /** Hands a checked message to the orchestrator of the worker that owns the run. */
 export type SendSessionMessage = (input: {
@@ -109,6 +133,72 @@ export async function sessionMessagePermission(
   return { status: "allowed", item, actorId, name: member.name };
 }
 
+/** Why native work cannot take a message now, or null when it can keep one pending. */
+function messageTargetRefusal(item: WorkItemRecord): string | null {
+  if (item.cancelRequested || item.state === "cancelled") return MESSAGE_STOPPED;
+  if (isTerminalWorkItemState(item.state)) return MESSAGE_FINISHED;
+  if (!ELIGIBLE_MESSAGE_STATES.includes(item.state)) return MESSAGE_NOT_ELIGIBLE;
+  return null;
+}
+
+async function recordQueuedMessage(
+  store: Db,
+  message: StoredSessionMessage,
+  item: { id: string; sessionId: string; key: string },
+  name: string,
+  now: number,
+): Promise<void> {
+  await recordSessionAction(store, {
+    item,
+    workspaceId: message.workspaceId,
+    userId: message.userId,
+    name,
+    action: "session.message.queued",
+    body: `${name} queued a message: ${message.body}`,
+    key: `message-queued:${message.requestKey}`,
+    now,
+  });
+}
+
+async function recordDeliveredMessage(
+  store: Db,
+  message: StoredSessionMessage,
+  item: { id: string; sessionId: string; key: string },
+  name: string,
+  now: number,
+): Promise<void> {
+  await recordSessionAction(store, {
+    item,
+    workspaceId: message.workspaceId,
+    userId: message.userId,
+    name,
+    action: "session.message",
+    body: `${name} sent a message: ${message.body}`,
+    key: `message:${message.requestKey}`,
+    now,
+  });
+}
+
+async function recordRefusedMessage(
+  store: Db,
+  message: StoredSessionMessage,
+  item: { id: string; sessionId: string; key: string },
+  name: string,
+  reason: string,
+  now: number,
+): Promise<void> {
+  await recordSessionAction(store, {
+    item,
+    workspaceId: message.workspaceId,
+    userId: message.userId,
+    name,
+    action: "session.message.refused",
+    body: `${name}'s message was not delivered: ${message.body} (${reason})`,
+    key: `message-refused:${message.requestKey}`,
+    now,
+  });
+}
+
 async function deliver(
   store: Db,
   message: QueuedMessage,
@@ -139,6 +229,109 @@ async function deliver(
   return "sent";
 }
 
+type DrainOutcome = "sent" | "queued" | "rejected" | "refused" | "none";
+
+/**
+ * Delivers an item's waiting native messages in send order while its agent is available. Each
+ * delivery rechecks the sender and the target, claims one message at a time, and records what
+ * happened when it settles. A message on paused, queued or otherwise idle work stays pending.
+ */
+export async function drainPendingSessionMessages(
+  store: Db,
+  itemId: string,
+  send: SendSessionMessage,
+  now: () => number = Date.now,
+): Promise<DrainOutcome> {
+  let last: DrainOutcome = "none";
+  for (;;) {
+    const next = await store.run((q) => nextSessionMessageSteps(q, itemId));
+    if (next === null) return last === "none" ? "none" : last;
+    const at = now();
+    if (next.state === "delivering" && at - next.updatedAt < CLAIM_STALE_MS)
+      return last === "none" ? "queued" : last;
+    const claimed = await store.run((q) =>
+      claimSessionMessageSteps(q, next.id, at, at - CLAIM_STALE_MS),
+    );
+    if (!claimed) return last === "none" ? "queued" : last;
+
+    const item = await getWorkItem(store, next.itemId);
+    const member = await workspaceMember(store, next.workspaceId, next.userId);
+    const name = member?.name ?? next.userId;
+    if (item === null) {
+      const changed = await finishSessionMessage(
+        store,
+        next.id,
+        "refused",
+        "The work no longer exists.",
+        at,
+      );
+      last = "refused";
+      if (!changed) return last;
+      continue;
+    }
+    const sessionRefusal =
+      item.sessionId !== next.sessionId || !pawsOnlySession(item)
+        ? MESSAGE_SESSION_REPLACED
+        : messageTargetRefusal(item);
+    if (sessionRefusal !== null) {
+      const changed = await finishSessionMessage(store, next.id, "refused", sessionRefusal, at);
+      if (changed) await recordRefusedMessage(store, next, item, name, sessionRefusal, at);
+      last = "refused";
+      continue;
+    }
+    if (item.state !== "running") {
+      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
+      return "queued";
+    }
+
+    const principal = { workspaceId: next.workspaceId, userId: next.userId };
+    const sessionIds = await memberSessionIds(store, item, principal);
+    const permission = await sessionMessagePermission(
+      store,
+      { itemId: next.itemId, startFresh: false },
+      principal,
+      sessionIds,
+    );
+    if (permission.status === "missing") {
+      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
+      await recordRefusedMessage(
+        store,
+        next,
+        item,
+        name,
+        "The sender can no longer reach this work.",
+        at,
+      );
+      return "rejected";
+    }
+    if (permission.status === "refused") {
+      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
+      await recordRefusedMessage(store, next, item, name, SESSION_MESSAGE_REFUSED, at);
+      return "refused";
+    }
+    if (permission.status !== "allowed") {
+      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
+      return "rejected";
+    }
+
+    const outcome = await send({
+      itemId: item.id,
+      body: next.body,
+      key: next.requestKey,
+      actorId: permission.actorId,
+      requestedAt: next.createdAt,
+    });
+    if (outcome !== "sent") {
+      await store.run((q) => releaseSessionMessageSteps(q, next.id, now()));
+      return outcome === "not_running" ? "queued" : "rejected";
+    }
+    const deliveredAt = now();
+    const changed = await finishSessionMessage(store, next.id, "delivered", null, deliveredAt);
+    if (changed) await recordDeliveredMessage(store, next, item, permission.name, deliveredAt);
+    last = "sent";
+  }
+}
+
 function parseQueuedMessage(payload: unknown): QueuedMessage | null {
   if (!payload || typeof payload !== "object") return null;
   const value = payload as Record<string, unknown>;
@@ -157,17 +350,18 @@ function parseQueuedMessage(payload: unknown): QueuedMessage | null {
 /**
  * Job handler on the worker. The sender is checked again, as the web request checked them. A
  * refused or superseded message cancels its job, so the same request sent again is checked
- * afresh; a delivered one's finished job absorbs replays.
+ * afresh; a delivered or waiting one's job absorbs replays.
  */
 export async function runQueuedSessionMessage(
   store: Db,
   job: Job,
   send: SendSessionMessage,
   now: () => number = Date.now,
-): Promise<"sent" | "not_running" | "rejected" | "refused"> {
+): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
   const message = parseQueuedMessage(job.payload);
-  const outcome = message === null ? "rejected" : await applyQueuedMessage(store, message, send);
-  if (outcome !== "sent")
+  const outcome =
+    message === null ? "rejected" : await applyQueuedMessage(store, message, send, now);
+  if (outcome !== "sent" && outcome !== "queued")
     await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
   return outcome;
 }
@@ -188,15 +382,27 @@ export async function sendSessionMessageAs(
     requestedAt: number;
   },
   send: SendSessionMessage,
+  now: () => number = Date.now,
 ): Promise<"sent" | "not_running" | "rejected" | "refused"> {
-  return await applyQueuedMessage(store, { ...message, startFresh: false }, send);
+  const outcome = await applyQueuedMessage(
+    store,
+    { ...message, startFresh: false },
+    send,
+    now,
+    false,
+  );
+  return outcome === "queued" ? "not_running" : outcome;
 }
 
 async function applyQueuedMessage(
   store: Db,
   message: QueuedMessage,
   send: SendSessionMessage,
-): Promise<"sent" | "not_running" | "rejected" | "refused"> {
+  now: () => number = Date.now,
+  hold = true,
+): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
+  const body = message.message.trim();
+  if (body === "") return "rejected";
   const item = await getWorkItem(store, message.itemId);
   const sessionIds = await memberSessionIds(store, item, message);
   const principal = { workspaceId: message.workspaceId, userId: message.userId };
@@ -208,10 +414,101 @@ async function applyQueuedMessage(
       subject: permission.subject,
       now: message.requestedAt,
     });
+    const existing = await getSessionMessageByKey(store, message.key);
+    if (existing?.state === "pending" || existing?.state === "delivering") {
+      const target = await getWorkItem(store, existing.itemId);
+      const sender = await workspaceMember(store, message.workspaceId, message.userId);
+      if (target)
+        await recordRefusedMessage(
+          store,
+          existing,
+          target,
+          sender?.name ?? message.userId,
+          SESSION_MESSAGE_REFUSED,
+          now(),
+        );
+    }
     return "refused";
   }
-  if (permission.status !== "allowed") return "rejected";
-  return await deliver(store, message, permission, send);
+  if (permission.status !== "allowed") {
+    const existing = await getSessionMessageByKey(store, message.key);
+    if (existing?.state === "pending" || existing?.state === "delivering") {
+      const target = await getWorkItem(store, existing.itemId);
+      const sender = await workspaceMember(store, message.workspaceId, message.userId);
+      if (target)
+        await recordRefusedMessage(
+          store,
+          existing,
+          target,
+          sender?.name ?? message.userId,
+          "The sender can no longer reach this work.",
+          now(),
+        );
+    }
+    return "rejected";
+  }
+  const trimmed = { ...message, message: body };
+  if (!pawsOnlySession(permission.item)) return await deliver(store, trimmed, permission, send);
+  if (!hold) {
+    const outcome = await send({
+      itemId: permission.item.id,
+      body,
+      key: message.key,
+      actorId: permission.actorId,
+      requestedAt: message.requestedAt,
+    });
+    if (outcome !== "sent") return outcome;
+    await recordSessionAction(store, {
+      item: permission.item,
+      workspaceId: message.workspaceId,
+      userId: message.userId,
+      name: permission.name,
+      action: "session.message",
+      body: `${permission.name} sent a message: ${body}`,
+      key: `message:${message.key}`,
+      now: now(),
+    });
+    return "sent";
+  }
+
+  const stored = await insertSessionMessageOnce(store, {
+    itemId: permission.item.id,
+    sessionId: permission.item.sessionId,
+    workspaceId: message.workspaceId,
+    userId: message.userId,
+    body,
+    requestKey: message.key,
+    now: message.requestedAt,
+  });
+  const row = stored.message;
+  if (
+    row.itemId !== permission.item.id ||
+    row.workspaceId !== message.workspaceId ||
+    row.userId !== message.userId
+  )
+    return "rejected";
+  if (row.state === "delivered") return "sent";
+  if (row.state === "refused") return "refused";
+  const refusal =
+    row.sessionId !== permission.item.sessionId
+      ? MESSAGE_SESSION_REPLACED
+      : messageTargetRefusal(permission.item);
+  if (refusal !== null) {
+    const changed = await finishSessionMessage(store, row.id, "refused", refusal, now());
+    if (changed)
+      await recordRefusedMessage(store, row, permission.item, permission.name, refusal, now());
+    return "refused";
+  }
+  const drain = await drainPendingSessionMessages(store, message.itemId, send, now);
+  const latest = await getSessionMessageByKey(store, message.key);
+  if (latest?.state === "delivered") return "sent";
+  if (latest?.state === "refused") return "refused";
+  if (latest?.state === "pending" || latest?.state === "delivering") {
+    if (stored.inserted && latest.state === "pending")
+      await recordQueuedMessage(store, latest, permission.item, permission.name, latest.createdAt);
+    return drain === "rejected" ? "rejected" : drain === "refused" ? "refused" : "queued";
+  }
+  return "rejected";
 }
 
 /** The Linear sessions on `item` that a member can see now, read from the store. */
@@ -291,6 +588,60 @@ export async function handleSessionMessage(
     userId: principal.userId,
     requestedAt: now,
   };
+  if (!pawsOnlySession(permission.item)) {
+    if (options.queue) {
+      await enqueueCommandJob(store, {
+        queue: SESSION_MESSAGE_JOB,
+        jobKey: `${SESSION_MESSAGE_JOB}:${queued.key}`,
+        payload: queued,
+        now,
+        runAt: now,
+      });
+      // Accepted, not delivered: the worker that owns the run checks the sender again and sends it.
+      return Response.json({ ok: true, queued: true }, { status: 202 });
+    }
+    const outcome = await deliver(store, queued, permission, options.send);
+    if (outcome === "sent") return Response.json({ ok: true });
+    if (outcome === "not_running")
+      return Response.json({ error: SESSION_MESSAGE_NOT_RUNNING }, { status: 409 });
+    return Response.json(
+      { error: "This work changed before the message was sent. Refresh the session." },
+      { status: 409 },
+    );
+  }
+
+  const refusal = messageTargetRefusal(permission.item);
+  if (refusal !== null) {
+    await recordSessionAction(store, {
+      item: permission.item,
+      workspaceId: principal.workspaceId,
+      userId: principal.userId,
+      name: permission.name,
+      action: "session.message.refused",
+      body: `${permission.name}'s message was not delivered: ${message} (${refusal})`,
+      key: `message-refused:${queued.key}`,
+      now,
+    });
+    return Response.json({ error: refusal }, { status: 409 });
+  }
+  const stored = await insertSessionMessageOnce(store, {
+    itemId: permission.item.id,
+    sessionId: permission.item.sessionId,
+    workspaceId: principal.workspaceId,
+    userId: principal.userId,
+    body: message,
+    requestKey: queued.key,
+    now,
+  });
+  const row = stored.message;
+  if (
+    row.itemId !== permission.item.id ||
+    row.workspaceId !== principal.workspaceId ||
+    row.userId !== principal.userId
+  )
+    return Response.json({ error: SESSION_MESSAGE_REFUSED }, { status: 403 });
+  if (row.state === "refused")
+    return Response.json({ error: row.reason ?? SESSION_MESSAGE_REFUSED }, { status: 409 });
   if (options.queue) {
     await enqueueCommandJob(store, {
       queue: SESSION_MESSAGE_JOB,
@@ -299,13 +650,28 @@ export async function handleSessionMessage(
       now,
       runAt: now,
     });
-    // Accepted, not delivered: the worker that owns the run checks the sender again and sends it.
+    if (stored.inserted && row.state === "pending")
+      await recordQueuedMessage(store, row, permission.item, permission.name, row.createdAt);
     return Response.json({ ok: true, queued: true }, { status: 202 });
   }
-  const outcome = await deliver(store, queued, permission, options.send);
-  if (outcome === "sent") return Response.json({ ok: true });
-  if (outcome === "not_running")
-    return Response.json({ error: SESSION_MESSAGE_NOT_RUNNING }, { status: 409 });
+  if (row.state === "delivered") return Response.json({ ok: true });
+  const drain = await drainPendingSessionMessages(
+    store,
+    permission.item.id,
+    options.send,
+    options.now ?? Date.now,
+  );
+  const latest = await getSessionMessageByKey(store, queued.key);
+  if (latest?.state === "delivered") return Response.json({ ok: true });
+  if (latest?.state === "refused")
+    return Response.json({ error: latest.reason ?? SESSION_MESSAGE_REFUSED }, { status: 409 });
+  if (latest?.state === "pending" || latest?.state === "delivering" || latest === null) {
+    if (stored.inserted && latest?.state === "pending")
+      await recordQueuedMessage(store, latest, permission.item, permission.name, latest.createdAt);
+    if (drain === "refused")
+      return Response.json({ error: SESSION_MESSAGE_REFUSED }, { status: 409 });
+    return Response.json({ ok: true, queued: true }, { status: 202 });
+  }
   return Response.json(
     { error: "This work changed before the message was sent. Refresh the session." },
     { status: 409 },
