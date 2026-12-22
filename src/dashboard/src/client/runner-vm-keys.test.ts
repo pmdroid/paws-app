@@ -45,12 +45,17 @@ const none = (): Status => ({
 async function mount(
   status: Status,
   onSave?: (body: Record<string, string>) => Check | null,
-  options?: { enabled?: boolean; extra?: VmPluginStatus[]; ids?: ("exe-dev" | "boat")[] },
+  options?: { extra?: VmPluginStatus[]; ids?: ("exe-dev" | "boat")[]; refuse?: string[] },
 ) {
   for (const name of GLOBALS)
     global[name] = name === "window" ? window : (window as unknown as typeof global)[name];
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   const calls: unknown[][] = [];
+  const prices = [
+    { runnerId: "r1", name: "agentbox", monthlyUsd: 89 },
+    { runnerId: "r2", name: "mac-mini", monthlyUsd: null },
+    { runnerId: "r3", name: "old-box", monthlyUsd: 0 },
+  ];
   const configs: Record<string, VmConfiguration> = {
     "exe-dev": {
       scope: "installation",
@@ -81,6 +86,8 @@ async function mount(
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const method = init?.method ?? "GET";
     if (method !== "GET") calls.push([method, pathname + search, body]);
+    if (options?.refuse?.includes(`${method} ${pathname}`))
+      return Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (pathname === "/api/runners")
       return Response.json({
         runners: [
@@ -92,7 +99,23 @@ async function mount(
           },
         ],
       });
-    if (pathname === "/api/runners/vm") return Response.json({ available: false });
+    if (pathname === "/api/settings/issue-vm/spend")
+      return Response.json({
+        prices: { "exe-dev": 0.21, boat: null },
+        catalog: {
+          sizes: {
+            "exe-dev": [
+              { vcpus: 2, memoryGb: 4, hourlyUsd: 0.105 },
+              { vcpus: 4, memoryGb: 8, hourlyUsd: 0.21 },
+            ],
+          },
+        },
+      });
+    if (pathname === "/api/settings/runner-prices") {
+      if (method === "GET") return Response.json({ runners: prices });
+      expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
+      return Response.json(body);
+    }
     if (pathname === "/api/settings/vm-providers/check")
       status = {
         ...status,
@@ -145,7 +168,7 @@ async function mount(
     });
   }) as typeof fetch;
   setSettingsAdmin(true);
-  window.document.body.innerHTML = renderSettingsPage("runner-vms");
+  window.document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
   const root = window.document.querySelector("#runner-vm-keys") as unknown as HTMLElement;
   createRunnerVmKeys().mount(root, ENGINE);
   await settle();
@@ -155,12 +178,26 @@ async function mount(
     root.querySelector<HTMLButtonElement>(selector)!.click();
     await settle();
   };
-  return { root, calls, card, badge, click };
+  const send = async (type: "submit" | "reset") => {
+    root
+      .querySelector("#runner-vms-settings-form")!
+      .dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }) as never);
+    await settle();
+  };
+  const edit = async (selector: string, value: string | boolean) => {
+    const input = root.querySelector<HTMLInputElement>(selector)!;
+    if (typeof value === "boolean") input.checked = value;
+    else input.value = value;
+    input.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+    await settle();
+  };
+  const bar = () => window.document.querySelector("#runner-vms-feedback")?.textContent;
+  return { root, calls, card, badge, click, send, edit, bar };
 }
 
-test("each provider state shows its badge with an icon and a word", async () => {
+test("each provider row shows its check, its runners and its size", async () => {
   const status = none();
-  status["exe-dev"] = { set: true, off: false, check: check("working") };
+  status["exe-dev"] = { set: true, off: false, vms: [], check: check("working") };
   status.boat = {
     set: true,
     off: false,
@@ -171,63 +208,138 @@ test("each provider state shows its badge with an icon and a word", async () => 
     check: check("rejected", "boat refused the key."),
   };
   status.tailscale = { set: true, check: check("limited") };
-  const { root, badge, card } = await mount(status);
+  const { root, badge, card, click } = await mount(status);
   expect(window.document.querySelector("h1")?.textContent).toBe("Runner VMs");
-  expect(badge("exe-dev")).toBe("✓Working");
-  expect(badge("boat")).toBe("✕Key rejected");
-  expect(badge("tailscale")).toBe("!Limited");
+  expect([...root.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
+    "VM providers",
+    "Network",
+    "Runner prices",
+  ]);
+  expect(badge("exe-dev")).toBe("Working · checked 2m ago");
+  expect(card("exe-dev").querySelector(".ds-glyph-merged")).not.toBeNull();
+  expect(badge("boat")).toBe("Key rejected · checked 2m ago");
+  expect(card("boat").querySelector(".ds-glyph-human")).not.toBeNull();
+  expect(badge("tailscale")).toBe("Limited · checked 2m ago");
   expect(card("boat").querySelector('[role="alert"]')?.textContent).toBe("boat refused the key.");
   expect(card("exe-dev").querySelector('[role="alert"]')).toBeNull();
-  expect(card("exe-dev").textContent).toContain("working fact");
-  expect(card("exe-dev").textContent).toContain("Checked 2m ago");
-  expect(card("boat").textContent).toContain("boat-runner");
-  expect(card("boat").textContent).toContain("4 CPUs · 8 GB");
-  expect(card("boat").textContent).toContain("vm-2Size not reportedinstall");
-  expect(card("exe-dev").textContent).toContain("Runners could not be listed.");
+  expect(card("exe-dev").textContent).toContain("No runners on exe.dev.");
+  expect(card("exe-dev").textContent).toContain("Default size 4 vCPU / 8 GB · $0.21/hr");
+  expect(card("boat").querySelector('a[href$="/workspace/issue-vms"]')).not.toBeNull();
+  expect([...card("boat").querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    "boat-runner ready",
+    "vm-2 installing",
+  ]);
+  expect(card("boat").querySelector('a[href$="/runners/r1"]')?.textContent).toBe("boat-runner");
   expect(card("tailscale").querySelector("[data-provider-on]")).toBeNull();
-  expect(card("tailscale").textContent).toContain("tag:paws-runner");
-  expect(root.querySelector("[data-vm-summary]")?.textContent).toContain(
-    "1 of 2 VM providers working.",
-  );
+  expect(card("tailscale").textContent).toContain("Required before a new cloud runner can enroll.");
 
-  const off = none();
-  off.boat = { set: true, off: true, check: check("working") };
-  const second = await mount(off);
-  expect(second.badge("boat")).toBe("○Off");
-  expect(second.root.querySelector('[data-vm-provider="instabox"]')).toBeNull();
-  expect(second.root.querySelector('[data-connect-open="instabox"]')).toBeNull();
+  expect(card("exe-dev").textContent).not.toContain("working fact");
+  await click("#runner-vm-details-exe-dev");
+  expect(card("exe-dev").textContent).toContain("working fact");
+  await click("#runner-vm-details-tailscale");
+  expect(card("exe-dev").textContent).not.toContain("working fact");
+  expect(card("tailscale").textContent).toContain("tag:paws-runner");
+  await click("#runner-vm-details-tailscale");
+  expect(card("tailscale").textContent).not.toContain("tag:paws-runner");
 });
 
-test("Check now posts to the check route and repaints the card", async () => {
+test("one runner without a failure stands beside the check result", async () => {
+  const status = none();
+  status.boat = {
+    set: true,
+    off: true,
+    vms: [{ vmName: "vm-1", runnerId: "r1", step: "ready" }],
+    check: check("working"),
+  };
+  const { card, badge } = await mount(status);
+  expect(badge("boat")).toBe("Off · checked 2m ago");
+  expect(card("boat").querySelector(".settings-provider-line")?.textContent).toBe(
+    "Off · checked 2m ago·boat-runner ready",
+  );
+  expect(card("boat").querySelector("li")).toBeNull();
+});
+
+test("Check now posts to the check route and repaints the row", async () => {
   const status = none();
   status.boat = { set: true, off: false, check: check("unreachable") };
-  const { calls, badge, click } = await mount(status);
+  const { calls, card, badge, click } = await mount(status);
+  expect(card("boat").textContent).toContain("Runners could not be listed.");
+  await click("#runner-vm-details-boat");
   await click('[data-check="boat"]');
   expect(calls).toEqual([["POST", "/api/settings/vm-providers/check", { key: "boat" }]]);
-  expect(badge("boat")).toBe("✓Working");
+  expect(badge("boat")).toStartWith("Working");
+  expect(card("boat").querySelector('[role="status"]')?.textContent).toBe("Checked boat.");
 });
 
-test("the switch sends PUT and shows the new state", async () => {
+test("the switch and the prices are saved together from the save bar", async () => {
   const status = none();
   status.boat = { set: true, off: false, check: check("working") };
+  const { root, calls, card, badge, send, edit, bar } = await mount(status);
+  const price = (id: string) => root.querySelector<HTMLInputElement>(`#runner-price-${id}`)!;
+  expect(["r1", "r2", "r3"].map((id) => price(id).value)).toEqual(["89.00", "", ""]);
+  expect(price("r2").labels?.[0]?.textContent).toBe("mac-mini");
+  const toggle = () => root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!;
+  expect(toggle().checked).toBe(true);
+
+  await edit('[data-provider-on="boat"]', false);
+  await edit("#runner-price-r1", "");
+  await edit("#runner-price-r2", "12.5");
+  await edit("#runner-price-r3", "0");
+  expect(calls).toEqual([]);
+  expect(card("boat").textContent).toContain("Paws still cleans up the VMs it already made here.");
+  expect(badge("boat")).toStartWith("Working");
+  await send("submit");
+  expect(calls).toEqual([
+    ["PUT", "/api/settings/vm-providers", { provider: "boat", off: true }],
+    ["PUT", "/api/settings/runner-prices", { runnerId: "r1", monthlyUsd: null }],
+    ["PUT", "/api/settings/runner-prices", { runnerId: "r2", monthlyUsd: 12.5 }],
+  ]);
+  expect(badge("boat")).toStartWith("Off");
+  expect(toggle().checked).toBe(false);
+  expect(["r1", "r2", "r3"].map((id) => price(id).value)).toEqual(["", "12.50", ""]);
+  expect(bar()).toBe("Runner VM settings saved.");
+});
+
+test("Discard puts the switch and the prices back", async () => {
+  const status = none();
   status.boat = { set: true, off: false, check: check("working") };
-  const { root, calls, badge } = await mount(status);
-  const input = root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!;
-  expect(input.checked).toBe(true);
-  input.checked = false;
-  input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
-  await settle();
-  expect(calls).toEqual([["PUT", "/api/settings/vm-providers", { provider: "boat", off: true }]]);
-  expect(badge("boat")).toBe("○Off");
-  expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(false);
-  expect(root.textContent).toContain("boat is off for new VMs.");
+  const { root, calls, send, edit } = await mount(status);
+  await edit("#runner-price-r1", "90");
+  await edit('[data-provider-on="boat"]', false);
+  await edit("#runner-price-r2", "5");
+  await send("reset");
+  expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(true);
+  expect(root.querySelector<HTMLInputElement>("#runner-price-r1")!.value).toBe("89.00");
+  expect(root.querySelector<HTMLInputElement>("#runner-price-r2")!.value).toBe("");
+  await send("submit");
+  expect(calls).toEqual([]);
+});
+
+test("a price Paws refuses keeps the edit and names the runner", async () => {
+  const { root, send, edit, bar } = await mount(none(), undefined, {
+    refuse: ["PUT /api/settings/runner-prices"],
+  });
+  await edit("#runner-price-r2", "5");
+  await send("submit");
+  expect(bar()).toBe("mac-mini was not saved: Paws is restarting.");
+  expect(root.querySelector<HTMLInputElement>("#runner-price-r2")!.value).toBe("5");
+});
+
+test("a failed provider read can be tried again and leaves the prices usable", async () => {
+  const refuse = ["GET /api/settings/vm-providers"];
+  const { root, click } = await mount(none(), undefined, { refuse });
+  expect(root.querySelector('[role="alert"]')?.textContent).toBe("Paws is restarting.");
+  expect(root.querySelector("#runner-price-r1")).not.toBeNull();
+  refuse.length = 0;
+  await click("[data-reload]");
+  expect(root.querySelector('[data-vm-provider="boat"]')).not.toBeNull();
 });
 
 test("connecting a provider saves the key, shows the check result and offers the switch", async () => {
   const { root, calls, card, click } = await mount(none(), () =>
     check("working", "boat accepted the key."),
   );
-  await click('[data-connect-open="boat"]');
+  await click("#runner-vm-connect-boat");
   const input = root.querySelector<HTMLInputElement>("#runner-vm-boat")!;
   expect(input.type).toBe("password");
   expect(input.closest("[data-runner-vm-key]")?.getAttribute("data-runner-vm-key")).toBe("boat");
@@ -237,13 +349,12 @@ test("connecting a provider saves the key, shows the check result and offers the
   );
   await settle();
   expect(calls).toEqual([["PUT", "/api/settings/runner-vm-keys", { boat: "boat_secret" }]]);
-  const result = card("boat").querySelector("[data-connect-result]")!;
-  expect(result.textContent).toContain("Working");
-  expect(result.textContent).toContain("boat accepted the key.");
+  expect(card("boat").textContent).toContain("Working · checked 2m ago");
+  expect(card("boat").querySelector('[role="status"]')?.textContent).toBe("boat accepted the key.");
+  expect(card("boat").textContent).toContain("working fact");
   expect(card("boat").querySelector('[data-provider-on="boat"]')).not.toBeNull();
   expect(card("boat").querySelector('a[href$="issue-vms"]')).not.toBeNull();
   expect(root.textContent).not.toContain("boat_secret");
-  await click("[data-cancel]");
   expect(card("boat").querySelector('[data-check="boat"]')).not.toBeNull();
 });
 
@@ -254,8 +365,8 @@ test("Replace key shows the check message and Remove key disconnects", async () 
   const { root, calls, badge, click } = await mount(status, () =>
     check("working", "exe.dev accepted the key."),
   );
-  expect(root.textContent).toContain("tag:paws-runner");
-  await click('[data-replace="exe-dev"]');
+  await click("#runner-vm-details-exe-dev");
+  await click("#runner-vm-replace-exe-dev");
   const input = root.querySelector<HTMLInputElement>("#runner-vm-exeDev")!;
   input.value = "exe-token";
   input.form!.dispatchEvent(
@@ -263,14 +374,15 @@ test("Replace key shows the check message and Remove key disconnects", async () 
   );
   await settle();
   expect(calls[0]).toEqual(["PUT", "/api/settings/runner-vm-keys", { exeDev: "exe-token" }]);
-  expect(badge("exe-dev")).toBe("✓Working");
+  expect(badge("exe-dev")).toStartWith("Working");
   expect(root.textContent).toContain("exe.dev accepted the key.");
+  await click("#runner-vm-details-tailscale");
   await click('[data-clear="tailscale"]');
   expect(calls[1]).toEqual(["DELETE", "/api/settings/runner-vm-keys?key=tailscale", undefined]);
-  expect(badge("tailscale")).toBe("–Not connected");
+  expect(badge("tailscale")).toBe("Not connected");
 });
 
-test("only the registered plugin cards render; operator credentials are not editable", async () => {
+test("only the registered plugin rows render; operator credentials are not editable", async () => {
   const { root, card } = await mount(none(), undefined, {
     ids: ["boat"],
     extra: [
@@ -291,14 +403,14 @@ test("only the registered plugin cards render; operator credentials are not edit
   expect(card("hetzner").textContent).toContain("Not configured");
   expect(card("hetzner").textContent).toContain("Set the operator configuration");
   expect(card("hetzner").querySelector("button, input")).toBeNull();
-  expect(card("boat").querySelector("[data-connect-open]")).not.toBeNull();
+  expect(card("boat").querySelector("[data-panel=connect]")).not.toBeNull();
 });
 
 test("an empty catalogue has no cloud controls and keeps network settings visible", async () => {
   const { root, card } = await mount(none(), undefined, { ids: [] });
   expect(root.textContent).toContain("No VM provider plugins are available.");
   expect(root.querySelector('[data-vm-provider="boat"]')).toBeNull();
-  expect(card("tailscale").querySelector("[data-connect-open]")).not.toBeNull();
+  expect(card("tailscale").querySelector("[data-panel=connect]")).not.toBeNull();
 });
 
 async function saveConfiguration(form: HTMLFormElement) {
@@ -308,7 +420,7 @@ async function saveConfiguration(form: HTMLFormElement) {
 
 test("Boat and exe.dev use one form and save endpoint for settings with distinct scopes", async () => {
   const { calls, card, click } = await mount(none());
-  await click('[data-vm-config-edit="boat"]');
+  await click("#runner-vm-configure-boat");
   const boatForm = card("boat").querySelector<HTMLFormElement>("[data-vm-config]")!;
   const snapshot = boatForm.querySelector<HTMLInputElement>('input[name="snapshot"]')!;
   expect(snapshot.value).toBe("initial-image");
@@ -320,13 +432,13 @@ test("Boat and exe.dev use one form and save endpoint for settings with distinct
     "/api/settings/vm-providers",
     { provider: "boat", configuration: { snapshot: "paws-base" } },
   ]);
-  await click('[data-vm-config-edit="boat"]');
+  await click("#runner-vm-configure-boat");
   expect(card("boat").querySelector<HTMLInputElement>('input[name="snapshot"]')?.value).toBe(
     "paws-base",
   );
-  await click("[data-vm-config-cancel]");
+  await click("[data-cancel]");
   expect(card("boat").querySelector("[data-vm-config]")).toBeNull();
-  await click('[data-vm-config-edit="exe-dev"]');
+  await click("#runner-vm-configure-exe-dev");
   const exeForm = card("exe-dev").querySelector<HTMLFormElement>("[data-vm-config]")!;
   expect(exeForm.textContent).toContain("apply to all workspaces");
   const image = exeForm.querySelector<HTMLInputElement>('input[name="exeDevImage"]')!;
@@ -338,7 +450,7 @@ test("Boat and exe.dev use one form and save endpoint for settings with distinct
     "/api/settings/vm-providers",
     { provider: "exe-dev", configuration: { exeDevImage: true, exeDevStandalone: false } },
   ]);
-  await click('[data-vm-config-edit="exe-dev"]');
+  await click("#runner-vm-configure-exe-dev");
   expect(
     card("exe-dev").querySelector<HTMLInputElement>('input[name="exeDevImage"]')?.checked,
   ).toBe(true);
@@ -360,7 +472,7 @@ test("an operator saves a plugin credential once; denied configuration stays rea
     configuration: profile,
   };
   const { root, calls, card, click } = await mount(none(), undefined, { extra: [plugin] });
-  await click('[data-vm-config-edit="hetzner"]');
+  await click("#runner-vm-configure-hetzner");
   const form = card("hetzner").querySelector<HTMLFormElement>("[data-vm-config]")!;
   const input = form.querySelector<HTMLInputElement>('input[name="apiToken"]')!;
   expect(form.textContent).toContain("all workspaces");
@@ -385,7 +497,7 @@ test("an operator saves a plugin credential once; denied configuration stays rea
   expect(denied.card("hetzner").querySelector("button, input")).toBeNull();
 });
 
-test("a VM stays listed after its key is removed and failures reach the summary", async () => {
+test("a failed VM says why and stays listed after its key is removed", async () => {
   const status = none();
   status.boat = {
     set: true,
@@ -393,17 +505,15 @@ test("a VM stays listed after its key is removed and failures reach the summary"
     vms: [{ vmName: "vm-9", runnerId: null, step: "failed", failure: "boat ran out of quota" }],
     check: check("rejected"),
   };
-  const { root, card, badge, click } = await mount(status);
-  const problems = root.querySelector("[data-vm-problems]")?.textContent;
-  expect(problems).toBe("boat rejected the key, 1 VM failed on boat.");
+  const { card, badge, click } = await mount(status);
+  expect(card("boat").querySelector("li")?.textContent).toBe("vm-9 failed: boat ran out of quota");
   expect(card("boat").querySelector('[role="alert"]')).not.toBeNull();
+  await click("#runner-vm-details-boat");
   await click('[data-clear="boat"]');
-  expect(badge("boat")).toBe("–Not connected");
+  expect(badge("boat")).toBe("Not connected");
   expect(card("boat").textContent).toContain("vm-9");
-  expect(card("boat").querySelector("[data-connect-open]")?.textContent).toBe("Connect");
-  expect(root.querySelector("[data-vm-summary]")?.textContent).toContain(
-    "0 of 1 VM providers working.",
-  );
+  expect(card("boat").querySelector("[data-panel=connect]")?.textContent).toBe("Connect");
+  expect(card("boat").querySelector("[data-provider-on]")).toBeNull();
 });
 
 test("a new registered provider can declare settings without dashboard changes", async () => {
@@ -436,7 +546,7 @@ test("a new registered provider can declare settings without dashboard changes",
       },
     ],
   });
-  await click('[data-vm-config-edit="arbitrary-canary"]');
+  await click("#runner-vm-configure-arbitrary-canary");
   const form = card("arbitrary-canary").querySelector<HTMLFormElement>("[data-vm-config]")!;
   const region = form.querySelector<HTMLInputElement>('[name="region"]')!;
   expect(region.value).toBe("local-1");
@@ -456,7 +566,7 @@ test("a new registered provider can declare settings without dashboard changes",
       configuration: { region: "local-2", managedNetwork: true, profile: "ubuntu-high" },
     },
   ]);
-  await click('[data-vm-config-edit="arbitrary-canary"]');
+  await click("#runner-vm-configure-arbitrary-canary");
   expect(card("arbitrary-canary").querySelector<HTMLInputElement>('[name="region"]')?.value).toBe(
     "local-2",
   );
