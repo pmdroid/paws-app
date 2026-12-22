@@ -71,6 +71,10 @@
   padding: 0;
   list-style: none;
 }
+/* The shared markup renderer pads every list item; these lists space their own items. */
+.issue-page :is(.issue-family-children, .issue-family-stages) > li {
+  padding: 0;
+}
 .issue-page .issue-family .issue-family-child {
   display: block;
   padding: 14px 0;
@@ -133,10 +137,10 @@
   width: 14px;
   height: 14px;
 }
-.issue-page .issue-family-stages hr {
+/* A rule between stages. Not an <hr>: the dashboard's markup renderer gives void elements children. */
+.issue-page .issue-family-stages > .issue-family-stage-rule {
   width: 24px;
-  margin: 0;
-  border: none;
+  height: 0;
   border-top: 1px solid var(--g4);
 }
 .issue-page .issue-family .issue-family-child p {

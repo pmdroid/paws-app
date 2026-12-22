@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { createElement, Fragment } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type {
   ItemState,
@@ -26,6 +28,7 @@ import {
 } from "./question-answer";
 import { submitQuestionAnswer } from "./question-answer-submit";
 import { render } from "./render";
+import { themedMarkup } from "./theme";
 
 const draft = (title: string, waitsFor: number[] = []): StatusSplitDraft => ({
   title,
@@ -364,6 +367,15 @@ describe("the parent issue page", () => {
     expect(html.indexOf('data-question-answer="q-next"')).toBeLessThan(
       html.indexOf("issue-family-heading"),
     );
+  });
+
+  test("the family page goes through the dashboard's markup renderer", () => {
+    const html = parent(
+      filed([child(0, "merged", { merged: true }), child(1, "verifying")]),
+      "detailed",
+    );
+    const themed = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
+    expect(themed).toMatch(/class="issue-family-stage-rule[ "]/);
   });
 
   test("a closed split stays on the family page as Done", () => {

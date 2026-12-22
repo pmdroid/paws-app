@@ -331,7 +331,7 @@ function stageList(progress: ChildProgress): string {
   return `<ol class="issue-family-stages" aria-label="${esc(`${name} progress`)}">${progress.stages
     .map(
       (stage, index) =>
-        `${index ? '<li class="issue-family-stage-rule" aria-hidden="true"><hr></li>' : ""}<li data-stage="${stage.id}" data-stage-state="${stage.state}"${stage.state === "current" ? ' aria-current="step"' : ""}>${detailGlyph(stageGlyph(stage, progress))}<span class="issue-stage-name">${esc(stage.name)}</span>${stage.text ? `<span class="sr-only issue-stage-text">${esc(stage.text)}</span>` : ""}</li>`,
+        `${index ? '<li class="issue-family-stage-rule" aria-hidden="true"></li>' : ""}<li data-stage="${stage.id}" data-stage-state="${stage.state}"${stage.state === "current" ? ' aria-current="step"' : ""}>${detailGlyph(stageGlyph(stage, progress))}<span class="issue-stage-name">${esc(stage.name)}</span>${stage.text ? `<span class="sr-only issue-stage-text">${esc(stage.text)}</span>` : ""}</li>`,
     )
     .join("")}</ol>`;
 }
