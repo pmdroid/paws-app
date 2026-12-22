@@ -1,14 +1,19 @@
 import {
+  auditWorkspaceAccessSteps,
   workspaceMemberUsable,
   getEvidence,
+  getLinkAskSteps,
   getWorkItem,
   openVisualReviewFiles,
+  sourcelessItemDeciderSteps,
   workspaceMember,
+  workspaceReachesItemSteps,
   type StoredEvidence,
   type VisualReviewMark,
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
+import { pawsAnswererId, pawsOnlySession } from "../questions";
 import { createHash } from "node:crypto";
 import { sniffMedia } from "./media";
 import {
@@ -26,6 +31,13 @@ const MAX_NOTE = 10_000;
 const MAX_MARKS = 20;
 const NO_NOTE = "See the marks on the screenshots.";
 
+export type VisualReviewBinding = {
+  itemId: string;
+  workspaceId: string;
+  headCommit: string;
+  evidenceIds: readonly string[];
+};
+
 export type VisualReviewChanges = (input: {
   questionId: string;
   answeredBy: string;
@@ -33,6 +45,8 @@ export type VisualReviewChanges = (input: {
   marks: readonly VisualReviewMark[];
   /** The Paws account for the Audit history row. */
   actor: { workspaceId: string; userId: string; name: string };
+  /** The open review the upload was checked against; the decision rechecks it in its transaction. */
+  binding?: VisualReviewBinding;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 
 export type VisualReviewChangesOptions = {
@@ -70,15 +84,62 @@ export async function handleVisualReviewChanges(
   if (typeof questionId !== "string" || typeof note !== "string" || note.length > MAX_NOTE)
     return Response.json({ error: "Send a question and a note." }, { status: 400 });
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
-  if (!workspaceMemberUsable(member) || !member.linearUserId)
+  if (!workspaceMemberUsable(member))
     return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
   const review = await openVisualReviewFiles(store, questionId);
   const item = review ? await getWorkItem(store, review.itemId) : null;
-  if (!review || item?.sessionKey == null || !sessionIds.includes(item.sessionKey))
+  const headCommit = review?.headCommit?.toLowerCase() ?? null;
+  if (
+    !review ||
+    item === null ||
+    headCommit === null ||
+    !(await store.run((q) =>
+      workspaceReachesItemSteps(q, item, { workspaceId: principal.workspaceId, sessionIds }),
+    ))
+  )
     return Response.json(
       { error: "This review is no longer waiting. Refresh the run." },
       { status: 409 },
     );
+  const ask = await store.run((q) => getLinkAskSteps(q, questionId));
+  if (
+    ask !== null &&
+    (ask.closedAt !== null || ask.itemId !== item.id || ask.headCommit.toLowerCase() !== headCommit)
+  )
+    return Response.json(
+      { error: "This review is no longer waiting. Refresh the run." },
+      { status: 409 },
+    );
+  const pawsOnly = pawsOnlySession(item);
+  const linearUserId = member.linearUserId?.trim() || null;
+  const answeredBy = linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const now = (options.now ?? Date.now)();
+  const refuse = async (error: string) => {
+    await store.run((q) =>
+      auditWorkspaceAccessSteps(q, {
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+        action: "decision.refused",
+        subject: `${item.linearIdentifier ?? item.key ?? item.id} ${headCommit.slice(0, 7)} screenshots`,
+        now,
+      }),
+    );
+    return Response.json({ error }, { status: 403 });
+  };
+  if (!answeredBy)
+    return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
+  if (
+    pawsOnly &&
+    item.issue === null &&
+    !(await store.run((q) =>
+      sourcelessItemDeciderSteps(q, {
+        itemId: item.id,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      }),
+    ))
+  )
+    return refuse("Only the people who may decide on this work can request changes.");
   const files: { evidence: StoredEvidence; bytes: Uint8Array }[] = [];
   for (const [key, value] of form.entries() as Iterable<[string, Bun.FormDataEntryValue]>) {
     if (!key.startsWith("mark:")) continue;
@@ -86,9 +147,14 @@ export async function handleVisualReviewChanges(
     const evidence = await getEvidence(store, evidenceId);
     if (
       typeof value === "string" ||
+      files.length >= MAX_MARKS ||
       !review.evidenceIds.includes(evidenceId) ||
       files.some((file) => file.evidence.id === evidenceId) ||
-      !evidence?.mediaType.startsWith("image/") ||
+      evidence === null ||
+      evidence.itemId !== item.id ||
+      evidence.checkId !== review.checkId ||
+      evidence.headCommit.toLowerCase() !== headCommit ||
+      !evidence.mediaType.startsWith("image/") ||
       value.size > EVIDENCE_LIMITS.image
     )
       return Response.json({ error: "A mark doesn't match a screenshot." }, { status: 400 });
@@ -97,12 +163,24 @@ export async function handleVisualReviewChanges(
       return Response.json({ error: "Marked screenshots must be PNG." }, { status: 400 });
     files.push({ evidence, bytes });
   }
+  for (const evidenceId of review.evidenceIds) {
+    const evidence = await getEvidence(store, evidenceId);
+    if (
+      evidence === null ||
+      evidence.itemId !== item.id ||
+      evidence.checkId !== review.checkId ||
+      evidence.headCommit.toLowerCase() !== headCommit
+    )
+      return Response.json(
+        { error: "This review is no longer waiting. Refresh the run." },
+        { status: 409 },
+      );
+  }
   if (files.length === 0 && note.trim() === "")
     return Response.json(
       { error: "Draw on a screenshot or write what to change." },
       { status: 400 },
     );
-  const now = (options.now ?? Date.now)();
   const marks: VisualReviewMark[] = [];
   try {
     for (const file of files) {
@@ -119,24 +197,25 @@ export async function handleVisualReviewChanges(
     }
     const result = await options.submit({
       questionId,
-      answeredBy: member.linearUserId,
+      answeredBy,
       note: note.trim() || NO_NOTE,
       marks,
       actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
+      binding: {
+        itemId: item.id,
+        workspaceId: principal.workspaceId,
+        headCommit,
+        evidenceIds: review.evidenceIds,
+      },
     });
     if (result === "answered") return Response.json({ ok: true, marks: marks.length });
     await removeMarks(store, options, marks);
-    return result === "forbidden"
-      ? Response.json(
-          {
-            error: "Only the people who may decide on this work can request changes.",
-          },
-          { status: 403 },
-        )
-      : Response.json(
-          { error: "This review is no longer waiting. Refresh the run." },
-          { status: 409 },
-        );
+    if (result === "forbidden")
+      return refuse("Only the people who may decide on this work can request changes.");
+    return Response.json(
+      { error: "This review is no longer waiting. Refresh the run." },
+      { status: 409 },
+    );
   } catch (error) {
     await removeMarks(store, options, marks);
     throw error;

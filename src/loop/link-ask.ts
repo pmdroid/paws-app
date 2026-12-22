@@ -46,6 +46,7 @@ import {
   canAnswer,
   cancelQuestionSteps,
   getQuestionSteps,
+  getVisualReviewSteps,
   LINK_ASK_ANCHORS,
   LINK_ASK_REMINDER_MS,
   LINK_ASK_REPLY,
@@ -59,6 +60,7 @@ import {
   type StoredQuestion,
 } from "../questions";
 import { BYPASS_REPLY } from "./closeout-recovery";
+import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
 import {
   approveRiskSteps,
@@ -69,7 +71,12 @@ import {
   RISK_REPLY_NOTE,
   stopForRiskSteps,
 } from "./risk-approval";
-import { decideVisualReviewSteps, postNoteSteps, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
+import {
+  decideVisualReviewSteps,
+  postNoteSteps,
+  VISUAL_REVIEW_REPLY_NOTE,
+  visualReviewBindingValidSteps,
+} from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
 import { questionSession } from "./item-reads";
 
@@ -256,6 +263,8 @@ export async function decideLinkAsk(
     workspaceAdmin?: boolean;
     /** Screenshots a person drew on to request changes on a visual review. */
     marks?: readonly VisualReviewMark[];
+    /** The open review the upload was checked against; rechecked in this transaction. */
+    binding?: VisualReviewBinding;
     now: number;
   },
   effects: LinkAskEffects = {},
@@ -289,6 +298,22 @@ export async function decideLinkAsk(
             userId: input.actor.userId,
           })));
     if (!allowed) return "forbidden";
+    if (input.binding !== undefined) {
+      if (linkAsk.kind !== "screenshots") return "rejected";
+      const review = yield* getVisualReviewSteps(q, linkAsk.questionId);
+      if (
+        review === null ||
+        !(yield* visualReviewBindingValidSteps(q, {
+          questionId: question.id,
+          item,
+          review,
+          binding: input.binding,
+          linkAsk,
+          ...(input.marks ? { marks: input.marks } : {}),
+        }))
+      )
+        return "rejected";
+    }
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";

@@ -4,7 +4,7 @@ import { questionSession } from "./item-reads";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
-import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
+import { readEvidenceBytes, type EvidenceStorage, type VisualReviewBinding } from "../evidence";
 import { JOB_KIND } from "../core";
 import {
   setQuestionHandoffVersionSteps,
@@ -24,6 +24,7 @@ import {
   listVisualReviewsSteps,
   saveCheckpointSteps,
   saveVisualReviewMarksSteps,
+  workspaceReachesItemSteps,
   type Db,
   type Q,
   type Steps,
@@ -49,6 +50,7 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
+  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   removeLinkAskUrlSteps,
@@ -375,6 +377,73 @@ export function* recordVisualReviewOutcomeSteps(
 /** What Paws posts when a Linear reply on the screenshots link ask became a change request. */
 export const VISUAL_REVIEW_REPLY_NOTE =
   "Sent your reply to the agent as the changes you want. A reply in Linear never approves the screens; approve them in Paws.";
+
+/**
+ * Whether the open review still binds to the item, workspace, head and files the upload was
+ * checked against, and every mark names one of those files. Call inside the decision transaction.
+ */
+export function* visualReviewBindingValidSteps(
+  q: Q,
+  input: {
+    questionId: string;
+    item: WorkItemRecord;
+    review: StoredVisualReview;
+    binding: VisualReviewBinding;
+    linkAsk?: LinkAsk | null;
+    marks?: readonly VisualReviewMark[];
+  },
+): Steps<boolean> {
+  const { item, review, binding } = input;
+  const head = binding.headCommit.toLowerCase();
+  if (
+    review.kind !== "review" ||
+    review.outcome !== null ||
+    review.questionId !== input.questionId ||
+    review.itemId !== item.id ||
+    binding.itemId !== item.id ||
+    review.headCommit === null ||
+    review.headCommit.toLowerCase() !== head
+  )
+    return false;
+  if (
+    input.linkAsk &&
+    (input.linkAsk.kind !== "screenshots" ||
+      input.linkAsk.closedAt !== null ||
+      input.linkAsk.questionId !== input.questionId ||
+      input.linkAsk.itemId !== item.id ||
+      input.linkAsk.headCommit.toLowerCase() !== head)
+  )
+    return false;
+  const carried = new Set(review.carried.map((entry) => entry.evidenceId));
+  const evidenceIds = review.evidenceIds.filter((id) => !carried.has(id));
+  const bound = [...new Set(binding.evidenceIds)];
+  if (
+    bound.length !== binding.evidenceIds.length ||
+    evidenceIds.length !== bound.length ||
+    evidenceIds.some((id) => !bound.includes(id))
+  )
+    return false;
+  if (
+    pawsOnlySession(item) &&
+    !(yield* workspaceReachesItemSteps(q, item, {
+      workspaceId: binding.workspaceId,
+      sessionIds: [],
+    }))
+  )
+    return false;
+  for (const mark of input.marks ?? []) {
+    if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
+    const evidence = yield* getEvidenceSteps(q, mark.evidenceId);
+    if (
+      evidence === null ||
+      evidence.itemId !== item.id ||
+      evidence.checkId !== review.checkId ||
+      evidence.headCommit.toLowerCase() !== head
+    )
+      return false;
+  }
+  return true;
+}
 
 /**
  * A decision on the screenshots link ask, inside its transaction, after the
