@@ -3139,7 +3139,8 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .merge-queue,
 div:has(> #content .merge-queue),
 #content:has(.merge-queue),
-#page-content:has(> .merge-queue) {
+#page-content:has(.merge-queue),
+#page-content > div:has(> .merge-queue) {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -3149,7 +3150,7 @@ div:has(> #content .merge-queue) {
   max-width: none;
   padding: 0;
 }
-#page-content:has(> .merge-queue) {
+#page-content:has(.merge-queue) {
   margin: 0;
 }
 div:has(> #content .merge-queue) + div > .ds-keyboard-footer {
@@ -3288,7 +3289,7 @@ div:has(> #content .merge-queue) + div > .ds-keyboard-footer {
 .mq-steps {
   display: grid;
   grid-template-columns: repeat(4, minmax(max-content, 1fr));
-  gap: var(--s-1) var(--s-2);
+  gap: var(--s-1) var(--s-4);
 }
 .mq-steps li {
   display: flex;
