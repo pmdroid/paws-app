@@ -17,7 +17,13 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { isWorkspaceAdmin, requestWorkspaceSessionSteps, validWorkspaceCsrf } from "../workspace";
+import {
+  holdWorkspaceSessionSteps,
+  isWorkspaceAdmin,
+  requestWorkspaceSessionSteps,
+  validWorkspaceCsrf,
+  type RequestedWorkspaceSession,
+} from "../workspace";
 import { journalCaught } from "../journal";
 import { discoverGitHubInstallation } from "./github-connect-status";
 import {
@@ -86,13 +92,17 @@ export function createHostedGitHubConnect(options: {
   if (new URL(origin).protocol !== "https:")
     throw new Error("Hosted GitHub connect requires HTTPS.");
   const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
-  return async (request: Request): Promise<Response | null> => {
+  return async (
+    request: Request,
+    signedInAs?: RequestedWorkspaceSession | null,
+  ): Promise<Response | null> => {
     const url = new URL(request.url);
     if (![START, CALLBACK, APP, ROTATE].includes(url.pathname)) return null;
-    const access = await store.run((q) => requestWorkspaceSessionSteps(q, request, now()));
+    const access =
+      signedInAs ?? (await store.run((q) => requestWorkspaceSessionSteps(q, request, now())));
     const selected = url.searchParams.get("workspaceId") ?? request.headers.get("x-paws-workspace");
     function* permittedSteps(q: Q) {
-      const current = yield* requestWorkspaceSessionSteps(q, request, now());
+      const current = yield* holdWorkspaceSessionSteps(q, request, now());
       const member = access
         ? yield* workspaceMemberSteps(q, access.principal.workspaceId, access.principal.userId)
         : null;

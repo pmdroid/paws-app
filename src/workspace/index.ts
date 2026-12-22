@@ -2,6 +2,7 @@ export {
   cookieValue,
   issueWorkspaceBootstrap,
   issueWorkspaceSession,
+  holdWorkspaceSessionSteps,
   requestWorkspaceSession,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
@@ -11,7 +12,7 @@ export {
   workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "./session";
-export type { WorkspacePrincipal } from "./session";
+export type { RequestedWorkspaceSession, WorkspacePrincipal } from "./session";
 export { createWorkspaceAccess } from "./access";
 export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from "./access";
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";

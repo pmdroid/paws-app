@@ -41,7 +41,9 @@ import {
   WorkspaceAccessRevoked,
   issueWorkspaceBootstrap,
   requestWorkspaceSession,
+  requestedSession,
   sameSecret,
+  signedInMemberSteps,
   validWorkspaceCsrf,
   workspaceId,
   workspaceSessionCookie,
@@ -162,6 +164,10 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     response.headers.set("retry-after", String(retryAfterSeconds));
     return response;
   }
+  function requireInstalled(workspace: { organizationId: string | null } | null): void {
+    if (workspace === null || workspace.organizationId !== (installed?.id ?? null))
+      throw new Error("This workspace is not installed.");
+  }
   const pending = new Map<string, Promise<void>>();
   async function refresh(
     workspaceKey: string,
@@ -170,13 +176,8 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     permitted = false,
   ): Promise<void> {
     const member = await memberOf(workspaceKey, userId);
-    const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
-    if (
-      member === null ||
-      workspace === null ||
-      workspace.organizationId !== (installed?.id ?? null)
-    )
-      throw new Error("This workspace is not installed.");
+    requireInstalled(await store.run((q) => getWorkspaceSteps(q, workspaceKey)));
+    if (member === null) throw new Error("This workspace is not installed.");
     const observedAt = now();
     if (permitted && member.revokedAt !== null)
       throw new Error("Current permitted workspace membership is required for attribution.");
@@ -256,9 +257,15 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   }
   async function authenticate(request: Request) {
     if (new URL(request.url).origin !== origin) return null;
-    const current = await requestWorkspaceSession(store, request, now());
-    if (current === null) return null;
-    await refresh(current.principal.workspaceId, current.principal.userId);
+    const signedIn = await store.run(function* (q) {
+      const found = yield* signedInMemberSteps(q, request, now());
+      if (found === null) return null;
+      requireInstalled(yield* getWorkspaceSteps(q, found.member.workspaceId));
+      return found;
+    });
+    if (signedIn === null) return null;
+    if (membershipFresh(signedIn.member, now())) return requestedSession(signedIn);
+    await refresh(signedIn.member.workspaceId, signedIn.member.userId);
     return requestWorkspaceSession(store, request, now());
   }
   async function handle(request: Request, client: WorkspaceClient = {}): Promise<Response | null> {
