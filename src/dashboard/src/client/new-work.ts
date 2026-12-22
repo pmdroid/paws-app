@@ -120,10 +120,8 @@ export function parseTemplates(body: unknown): WorkTemplate[] {
 }
 
 export function renderTemplateList(templates: readonly WorkTemplate[]): string {
-  const item = (template: WorkTemplate) =>
-    `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(template.repository ?? "Choose later")} · ${esc(MODE_LABELS[template.mode] ?? template.mode)}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`;
   const rows = templates.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map(item).join("")}</ul>`
+    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(template.repository ?? "Choose later")} · ${esc(MODE_LABELS[template.mode] ?? template.mode)}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
     : `<p class="muted" data-templates-empty>No templates yet. Save this brief as a template to reuse it later.</p>`;
   return `<section data-templates aria-label="Task templates"><h3>Templates</h3>${rows}</section>`;
 }
@@ -241,7 +239,7 @@ function proposalFieldBody(fields: NewWorkFields) {
 export type NewWorkSubmit = ((
   fields: NewWorkFields,
 ) => Promise<{ ok: true; key: string } | { ok: false; error: string }>) & {
-  /** Forget a saved request token after the person changes the request from a template. */
+  /** Forget a request token after the person loads different fields from a template. */
   reset(): void;
 };
 
@@ -257,50 +255,44 @@ export function createNewWorkSubmit(
   token: () => string,
 ): NewWorkSubmit {
   let clientToken: string | null = null;
-  let pending: Promise<{ ok: true; key: string } | { ok: false; error: string }> | null = null;
-  const submit: NewWorkSubmit = Object.assign(
-    (fields: NewWorkFields) => {
-      if (pending) return pending;
-      clientToken ??= token();
-      const body = newWorkBody(fields, clientToken);
-      pending = (async () => {
-        try {
-          const response = await send(
-            NEW_WORK_API_PATH,
-            newWorkRequest(body, fields.files ?? [], csrf()),
-          );
-          const answer: unknown = await response.json().catch(() => null);
-          const answerRecord =
-            typeof answer === "object" && answer !== null
-              ? (answer as Record<string, unknown>)
-              : {};
-          if (!response.ok)
-            return {
-              ok: false as const,
-              error:
-                typeof answerRecord["error"] === "string"
-                  ? answerRecord["error"]
-                  : "The work could not start.",
-            };
-          if (typeof answerRecord["key"] !== "string")
-            return { ok: false as const, error: "Paws returned no work item." };
-          clientToken = null;
-          return { ok: true as const, key: answerRecord["key"] };
-        } catch (error) {
-          journalCaught(error, "new-work.submit.fetch", null);
-          return { ok: false as const, error: "Could not reach Paws. Try again." };
-        } finally {
-          pending = null;
-        }
-      })();
-      return pending;
-    },
-    {
-      reset() {
-        if (pending === null) clientToken = null;
-      },
-    },
-  );
+  let pending: ReturnType<NewWorkSubmit> | null = null;
+  const submit = ((fields: NewWorkFields) => {
+    if (pending) return pending;
+    clientToken ??= token();
+    const body = newWorkBody(fields, clientToken);
+    pending = (async () => {
+      try {
+        const response = await send(
+          NEW_WORK_API_PATH,
+          newWorkRequest(body, fields.files ?? [], csrf()),
+        );
+        const answer: unknown = await response.json().catch(() => null);
+        const answerRecord =
+          typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
+        if (!response.ok)
+          return {
+            ok: false as const,
+            error:
+              typeof answerRecord["error"] === "string"
+                ? answerRecord["error"]
+                : "The work could not start.",
+          };
+        if (typeof answerRecord["key"] !== "string")
+          return { ok: false as const, error: "Paws returned no work item." };
+        clientToken = null;
+        return { ok: true as const, key: answerRecord["key"] };
+      } catch (error) {
+        journalCaught(error, "new-work.submit.fetch", null);
+        return { ok: false as const, error: "Could not reach Paws. Try again." };
+      } finally {
+        pending = null;
+      }
+    })();
+    return pending;
+  }) as NewWorkSubmit;
+  submit.reset = () => {
+    if (pending === null) clientToken = null;
+  };
   return submit;
 }
 
@@ -351,22 +343,12 @@ async function postProposal(
   }
 }
 
-/** A template as fresh form fields, after checking today's connected repositories and modes. */
-export function reuseTemplateFields(
-  template: WorkTemplate,
-  options: Pick<NewWorkOptions, "repositories" | "modes">,
-): NewWorkFields {
-  const repository =
-    template.repository === null
-      ? ""
-      : (options.repositories.find(
-          (candidate) => candidate.toLowerCase() === template.repository!.toLowerCase(),
-        ) ?? "");
-  const mode = options.modes.includes(template.mode)
-    ? template.mode
-    : options.modes.includes("code")
-      ? "code"
-      : (options.modes[0] ?? "code");
+function templateReuse(template: WorkTemplate, options: NewWorkOptions): NewWorkFields {
+  const wanted = template.repository?.toLowerCase();
+  const repository = wanted
+    ? (options.repositories.find((entry) => entry.toLowerCase() === wanted) ?? "")
+    : "";
+  const mode = options.modes.includes(template.mode) ? template.mode : (options.modes[0] ?? "code");
   return {
     title: template.title,
     brief: template.brief,
@@ -376,22 +358,11 @@ export function reuseTemplateFields(
   };
 }
 
-function templateBody(fields: NewWorkFields, name: string) {
-  return {
-    name: name.trim() || fields.title.trim(),
-    title: fields.title.trim(),
-    brief: fields.brief.trim(),
-    acceptanceCriteria: fields.acceptanceCriteria.trim() || null,
-    repository: fields.repository.trim() || null,
-    mode: fields.mode || "code",
-  };
-}
-
 async function sendTemplate(
   path: string,
   method: "POST" | "PUT" | "DELETE",
-  body?: ReturnType<typeof templateBody>,
-): Promise<{ ok: true; template?: WorkTemplate } | { ok: false; error: string; missing: boolean }> {
+  body?: unknown,
+): Promise<{ ok: true; template: WorkTemplate | null } | { ok: false; error: string }> {
   try {
     const response = await fetch(path, {
       method,
@@ -402,25 +373,20 @@ async function sendTemplate(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const answer: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const fallback =
-        method === "DELETE"
-          ? "Paws could not remove that template. Try again."
-          : "Paws could not save that template. Try again.";
+    if (!response.ok)
       return {
         ok: false,
-        error: record(answer) && typeof answer["error"] === "string" ? answer["error"] : fallback,
-        missing: response.status === 404,
+        error:
+          record(answer) && typeof answer["error"] === "string"
+            ? answer["error"]
+            : "Paws could not save that template. Try again.",
       };
-    }
-    if (method === "DELETE") return { ok: true };
+    if (method === "DELETE") return { ok: true, template: null };
     const template = parsedTemplate(answer);
-    if (template === null)
-      return { ok: false, error: "Paws returned no template.", missing: false };
-    return { ok: true, template };
+    return template ? { ok: true, template } : { ok: false, error: "Paws returned no template." };
   } catch (error) {
     journalCaught(error, "new-work.template.fetch", null);
-    return { ok: false, error: "Could not reach Paws. Try again.", missing: false };
+    return { ok: false, error: "Could not reach Paws. Try again." };
   }
 }
 
@@ -437,7 +403,6 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   let visible = true;
   let saveToken: string | null = null;
   let changes = 0;
-  let templateChanges = 0;
   let busy = false;
   const submit = createNewWorkSubmit(
     (path, init) => fetch(path, init),
@@ -518,7 +483,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       const state = (event as Event & { newState?: string }).newState;
       if (state === "closed" && (editing !== null || editingTemplate !== null)) {
         if (editing !== null) clearEditing();
-        else clearTemplateEditing();
+        else editingTemplate = null;
         showError(null);
         showStatus("");
       }
@@ -587,22 +552,13 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   }
 
   async function loadTemplates(): Promise<void> {
-    let before = templateChanges;
-    while (true) {
-      const response = await fetch(NEW_WORK_TEMPLATES_PATH, {
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      }).catch(() => null);
-      if (!response?.ok) return;
-      const list = parseTemplates(await response.json().catch(() => null));
-      if (templateChanges !== before) {
-        before = templateChanges;
-        continue;
-      }
-      templates = list;
-      paintTemplates();
-      return;
-    }
+    const response = await fetch(NEW_WORK_TEMPLATES_PATH, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    }).catch(() => null);
+    if (!response?.ok) return;
+    templates = parseTemplates(await response.json().catch(() => null));
+    paintTemplates();
   }
 
   function paintTemplates(): void {
@@ -611,7 +567,6 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   }
 
   function updateTemplate(next: WorkTemplate, remove = false): void {
-    templateChanges++;
     templates = remove
       ? templates.filter((entry) => entry.id !== next.id)
       : templates.some((entry) => entry.id === next.id)
@@ -620,74 +575,24 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     paintTemplates();
   }
 
-  function repositorySelect(form: HTMLFormElement): HTMLSelectElement | null {
-    return form.querySelector<HTMLSelectElement>('[name="repository"]');
+  function setField(form: HTMLFormElement, name: string, value: string): void {
+    const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+    if (field) field.value = value;
   }
 
-  function removeOptions(form: HTMLFormElement, dataName: string): void {
-    for (const old of form.querySelectorAll(`option[data-${dataName}-repository]`)) old.remove();
-  }
-
-  function removeTemplateOptions(form: HTMLFormElement): void {
-    for (const old of form.querySelectorAll(
-      "option[data-template-repository], option[data-template-mode]",
-    ))
-      old.remove();
-  }
-
-  function editProposal(itemId: string): void {
-    if (busy) return;
-    const proposal = proposals.find((entry) => entry.itemId === itemId);
-    const form = root?.querySelector<HTMLFormElement>("form");
-    if (!proposal || !form) return;
-    editing = proposal;
-    editingTemplate = null;
-    const select = repositorySelect(form);
-    removeOptions(form, "proposal");
-    removeTemplateOptions(form);
-    if (
-      select &&
-      proposal.repository !== null &&
-      ![...select.options].some((option) => option.value === proposal.repository)
-    ) {
-      const option = document.createElement("option");
-      option.value = proposal.repository;
-      option.textContent = `${proposal.repository} (not connected)`;
-      option.dataset["proposalRepository"] = "";
-      select.append(option);
-    }
-    const set = (name: string, value: string) => {
-      const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
-      if (field) field.value = value;
-    };
-    set("title", proposal.title);
-    set("brief", proposal.brief);
-    set("acceptanceCriteria", proposal.acceptanceCriteria ?? "");
-    set("repository", proposal.repository ?? "");
-    set("mode", proposal.mode);
-    set("templateName", "");
+  function loadFields(
+    form: HTMLFormElement,
+    fields: Pick<NewWorkFields, "title" | "brief" | "acceptanceCriteria" | "repository" | "mode">,
+    name?: string,
+  ): void {
+    if (name !== undefined) setField(form, "templateName", name);
+    for (const key of ["title", "brief", "acceptanceCriteria", "repository", "mode"] as const)
+      setField(form, key, fields[key]);
     const file = form.querySelector<HTMLInputElement>('input[type="file"]');
     if (file) file.value = "";
     showFiles([]);
-    showError(null);
-    showStatus("");
-    form.querySelector<HTMLElement>('[name="title"]')?.focus();
-  }
-
-  function clearEditing(): void {
-    editing = null;
-    const form = root?.querySelector<HTMLFormElement>("form");
-    if (form) {
-      removeOptions(form, "proposal");
-      removeTemplateOptions(form);
-      form.reset();
-    }
-  }
-
-  function clearTemplateEditing(): void {
-    editingTemplate = null;
-    const form = root?.querySelector<HTMLFormElement>("form");
-    if (form) removeTemplateOptions(form);
+    saveToken = null;
+    submit.reset();
   }
 
   function editTemplate(itemId: string): void {
@@ -697,111 +602,62 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     if (!template || !form) return;
     editing = null;
     editingTemplate = template;
-    removeOptions(form, "proposal");
-    removeTemplateOptions(form);
-    const select = repositorySelect(form);
-    if (
-      select &&
-      template.repository !== null &&
-      ![...select.options].some((option) => option.value === template.repository)
-    ) {
-      const option = document.createElement("option");
-      option.value = template.repository;
-      option.textContent = `${template.repository} (not connected)`;
-      option.dataset["templateRepository"] = "";
-      select.append(option);
-    }
-    const set = (name: string, value: string) => {
-      const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
-      if (field) field.value = value;
-    };
-    set("templateName", template.name);
-    set("title", template.title);
-    set("brief", template.brief);
-    set("acceptanceCriteria", template.acceptanceCriteria ?? "");
-    set("repository", template.repository ?? "");
-    const mode = form.querySelector<HTMLSelectElement>('[name="mode"]');
-    if (mode && ![...mode.options].some((option) => option.value === template.mode)) {
-      const option = document.createElement("option");
-      option.value = template.mode;
-      option.textContent = MODE_LABELS[template.mode] ?? template.mode;
-      option.dataset["templateMode"] = "";
-      mode.append(option);
-    }
-    set("mode", template.mode);
-    const file = form.querySelector<HTMLInputElement>('input[type="file"]');
-    if (file) file.value = "";
-    showFiles([]);
-    submit.reset();
+    loadFields(
+      form,
+      {
+        ...template,
+        acceptanceCriteria: template.acceptanceCriteria ?? "",
+        repository: template.repository ?? "",
+      },
+      template.name,
+    );
     showError(null);
     showStatus("");
     form.querySelector<HTMLElement>('[name="title"]')?.focus();
   }
 
-  function syncOptions(form: HTMLFormElement, fresh: NewWorkOptions): void {
-    const repo = repositorySelect(form);
-    if (repo) {
-      const choose = document.createElement("option");
-      choose.value = "";
-      choose.textContent = "Choose later";
-      repo.replaceChildren(choose);
-      for (const repository of fresh.repositories) {
-        const option = document.createElement("option");
-        option.value = repository;
-        option.textContent = repository;
-        repo.append(option);
-      }
-    }
-    const mode = form.querySelector<HTMLSelectElement>('[name="mode"]');
-    if (mode && fresh.modes.length > 0) {
-      mode.replaceChildren();
-      for (const entry of fresh.modes) {
-        const option = document.createElement("option");
-        option.value = entry;
-        option.textContent = MODE_LABELS[entry] ?? entry;
-        mode.append(option);
-      }
-    }
-  }
-
   async function reuseTemplate(itemId: string): Promise<void> {
     if (busy) return;
-    const template = templates.find((entry) => entry.id === itemId);
     const form = root?.querySelector<HTMLFormElement>("form");
-    if (!template || !root || !form) return;
+    if (!root || !form) return;
     showError(null);
     showStatus("");
     setBusy(true);
     try {
-      const response = await fetch(NEW_WORK_API_PATH, {
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      }).catch(() => null);
-      const fresh = response?.ok
-        ? parseNewWorkOptions(await response.json().catch(() => null))
+      const [templateResponse, optionResponse] = await Promise.all([
+        fetch(NEW_WORK_TEMPLATES_PATH, {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        }).catch(() => null),
+        fetch(NEW_WORK_API_PATH, {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        }).catch(() => null),
+      ]);
+      if (!templateResponse?.ok) {
+        showError("Could not check your templates. Try again.");
+        return;
+      }
+      const freshTemplates = parseTemplates(await templateResponse.json().catch(() => null));
+      const template = freshTemplates.find((entry) => entry.id === itemId);
+      if (!template) {
+        showError("Paws has no such template in this workspace.");
+        return;
+      }
+      const fresh = optionResponse?.ok
+        ? parseNewWorkOptions(await optionResponse.json().catch(() => null))
         : null;
       if (fresh === null) {
         showError("Could not check your repositories and modes. Try again.");
         return;
       }
+      templates = freshTemplates;
+      paintTemplates();
       options = fresh;
-      syncOptions(form, fresh);
-      const fields = reuseTemplateFields(template, fresh);
-      const set = (name: string, value: string) => {
-        const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
-        if (field) field.value = value;
-      };
+      const fields = templateReuse(template, fresh);
       editing = null;
       editingTemplate = null;
-      set("title", fields.title);
-      set("brief", fields.brief);
-      set("acceptanceCriteria", fields.acceptanceCriteria);
-      set("repository", fields.repository);
-      set("mode", fields.mode);
-      const file = form.querySelector<HTMLInputElement>('input[type="file"]');
-      if (file) file.value = "";
-      showFiles([]);
-      submit.reset();
+      loadFields(form, fields);
       showStatus("Template loaded. Review it before starting.");
       form.querySelector<HTMLElement>('[name="title"]')?.focus();
     } finally {
@@ -809,51 +665,36 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     }
   }
 
-  function formFields(form: HTMLFormElement): NewWorkFields {
+  async function saveTemplate(): Promise<void> {
+    if (busy) return;
+    const form = root?.querySelector<HTMLFormElement>("form");
+    if (!root || !form) return;
     const data = new FormData(form);
     const text = (name: string) => {
       const value = data.get(name);
       return typeof value === "string" ? value : "";
     };
-    return {
-      title: text("title"),
-      brief: text("brief"),
-      acceptanceCriteria: text("acceptanceCriteria"),
-      repository: text("repository"),
-      mode: text("mode"),
-      files: data
-        .getAll("file")
-        .filter((value): value is File => typeof value !== "string" && value.size > 0),
-    };
-  }
-
-  async function saveTemplate(): Promise<void> {
-    if (busy) return;
-    const form = root?.querySelector<HTMLFormElement>("form");
-    if (!root || !form) return;
-    const name = new FormData(form).get("templateName");
-    const fields = formFields(form);
+    const name = text("templateName").trim() || text("title").trim();
     const target = editingTemplate;
     showError(null);
     showStatus("");
     setBusy(true);
     try {
-      const path =
+      const result = await sendTemplate(
         target === null
           ? NEW_WORK_TEMPLATES_PATH
-          : `${NEW_WORK_TEMPLATES_PATH}/${encodeURIComponent(target.id)}`;
-      const result = await sendTemplate(
-        path,
+          : `${NEW_WORK_TEMPLATES_PATH}/${encodeURIComponent(target.id)}`,
         target === null ? "POST" : "PUT",
-        templateBody(fields, typeof name === "string" ? name : ""),
+        {
+          name,
+          title: text("title"),
+          brief: text("brief"),
+          acceptanceCriteria: text("acceptanceCriteria").trim() || null,
+          repository: text("repository") || null,
+          mode: text("mode") || "code",
+        },
       );
-      if (!result.ok) {
-        if (result.missing && target !== null) {
-          updateTemplate(target, true);
-          editingTemplate = null;
-        }
-        return showError(result.error);
-      }
+      if (!result.ok) return showError(result.error);
       if (result.template) updateTemplate(result.template);
       editingTemplate = null;
       showStatus(target === null ? "Template saved." : "Template updated.");
@@ -874,16 +715,61 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         `${NEW_WORK_TEMPLATES_PATH}/${encodeURIComponent(template.id)}`,
         "DELETE",
       );
-      if (!result.ok) {
-        if (result.missing) updateTemplate(template, true);
-        return showError(result.error);
-      }
+      if (!result.ok) return showError(result.error);
       updateTemplate(template, true);
-      if (editingTemplate?.id === template.id) clearTemplateEditing();
+      if (editingTemplate?.id === template.id) editingTemplate = null;
       showStatus("Template removed.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function repositorySelect(form: HTMLFormElement): HTMLSelectElement | null {
+    return form.querySelector<HTMLSelectElement>('[name="repository"]');
+  }
+
+  function editProposal(itemId: string): void {
+    if (busy) return;
+    const proposal = proposals.find((entry) => entry.itemId === itemId);
+    const form = root?.querySelector<HTMLFormElement>("form");
+    if (!proposal || !form) return;
+    editing = proposal;
+    const select = repositorySelect(form);
+    for (const old of form.querySelectorAll("option[data-proposal-repository]")) old.remove();
+    if (
+      select &&
+      proposal.repository !== null &&
+      ![...select.options].some((option) => option.value === proposal.repository)
+    ) {
+      const option = document.createElement("option");
+      option.value = proposal.repository;
+      option.textContent = `${proposal.repository} (not connected)`;
+      option.dataset["proposalRepository"] = "";
+      select.append(option);
+    }
+    const set = (name: string, value: string) => {
+      const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+      if (field) field.value = value;
+    };
+    set("title", proposal.title);
+    set("brief", proposal.brief);
+    set("acceptanceCriteria", proposal.acceptanceCriteria ?? "");
+    set("repository", proposal.repository ?? "");
+    set("mode", proposal.mode);
+    const file = form.querySelector<HTMLInputElement>('input[type="file"]');
+    if (file) file.value = "";
+    showFiles([]);
+    showError(null);
+    showStatus("");
+    form.querySelector<HTMLElement>('[name="title"]')?.focus();
+  }
+
+  function clearEditing(): void {
+    editing = null;
+    const form = root?.querySelector<HTMLFormElement>("form");
+    for (const old of form?.querySelectorAll("option[data-proposal-repository]") ?? [])
+      old.remove();
+    form?.reset();
   }
 
   function updateProposal(next: ProposedWork, remove = false): void {
@@ -900,8 +786,21 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     if (busy) return;
     const form = root?.querySelector<HTMLFormElement>("form");
     if (!root || !form) return;
-    const fields = formFields(form);
-    editingTemplate = null;
+    const data = new FormData(form);
+    const text = (name: string) => {
+      const value = data.get(name);
+      return typeof value === "string" ? value : "";
+    };
+    const fields: NewWorkFields = {
+      title: text("title"),
+      brief: text("brief"),
+      acceptanceCriteria: text("acceptanceCriteria"),
+      repository: text("repository"),
+      mode: text("mode"),
+      files: data
+        .getAll("file")
+        .filter((value): value is File => typeof value !== "string" && value.size > 0),
+    };
     const target = editing;
     if ((fields.files?.length ?? 0) > 0 && (kind === "save" || target !== null)) {
       showError("Attached files can only be sent when starting new work. Remove them first.");
@@ -919,9 +818,9 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         const result = await postProposal(newWorkBody(fields, saveToken));
         if (!result.ok) return showError(result.error);
         saveToken = null;
-        removeTemplateOptions(form);
         form.reset();
         showFiles([]);
+        editingTemplate = null;
         updateProposal(result.proposal);
         showStatus("Saved for later.");
         return;
@@ -968,9 +867,9 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       }
       const result = await submit(fields);
       if (!result.ok) return showError(result.error);
-      removeTemplateOptions(form);
       form.reset();
       showFiles([]);
+      editingTemplate = null;
       closeWorkPanel(NEW_WORK_PANEL);
       await open(result.key);
     } finally {

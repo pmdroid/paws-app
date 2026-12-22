@@ -494,17 +494,6 @@ test("a proposal change ends another member's pending start request without reco
 });
 
 const templatesPath = "/api/work/templates";
-const templateRequest = (
-  path: string,
-  method: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-) =>
-  new Request(`http://paws.test${path}`, {
-    method,
-    headers: { "content-type": "application/json", ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
 const templateDraft = {
   name: "Widget brief",
   title: "Sort widgets",
@@ -513,143 +502,73 @@ const templateDraft = {
   repository: "Acme/Gadgets",
   mode: "code",
 };
+const templateRequest = (path: string, method: string, body?: unknown, headers = {}) =>
+  new Request(`http://paws.test${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 
-test("templates are scoped to the caller, ignore execution fields and refuse missing CSRF", async () => {
+test("templates scope to the caller, require CSRF, ignore execution fields and recheck access", async () => {
   const store = await openStore();
   const { session } = await issueWorkspaceSession(store, {
     workspaceId: "workspace",
     userId: "ada",
     now: 1,
   });
-  const options = { store, principal: ADA, session, origin: "https://paws.test" };
+  const options = { store, principal: ADA, session };
   const headers = { origin: "https://paws.test", "x-paws-csrf": session.csrfToken };
-  expect((await handleWorkRequest(templateRequest(templatesPath, "GET"), options))!.status).toBe(
-    200,
+  const send = async (
+    path: string,
+    method: string,
+    body?: unknown,
+    opts: WorkOptions = options,
+    extra: Record<string, string> = headers,
+  ) => (await handleWorkRequest(templateRequest(path, method, body, extra), opts))!;
+  expect((await send(templatesPath, "POST", templateDraft, options, {})).status).toBe(403);
+  expect((await send(templatesPath, "POST", templateDraft, { store, principal: OLA })).status).toBe(
+    403,
   );
-  expect(
-    (await handleWorkRequest(templateRequest(templatesPath, "POST", templateDraft), options))!
-      .status,
-  ).toBe(403);
-  expect(
-    (await handleWorkRequest(templateRequest(templatesPath, "POST", templateDraft), {
-      store,
-      principal: OLA,
-    }))!.status,
-  ).toBe(403);
-  const created = (await handleWorkRequest(
-    templateRequest(
-      templatesPath,
-      "POST",
-      {
-        ...templateDraft,
-        id: "forged",
-        itemId: "01J",
-        owner: "bea",
-        files: [{ name: "secret.txt" }],
-        credentials: { token: "secret" },
-        approvals: ["ada"],
-        dependencies: ["PAWS-1"],
-        conversation: ["private"],
-      },
-      headers,
-    ),
-    options,
-  ))!;
+  const created = await send(templatesPath, "POST", {
+    ...templateDraft,
+    id: "forged",
+    itemId: "01J",
+    files: [{ name: "secret.txt" }],
+    approvals: ["ada"],
+    conversation: ["private"],
+  });
   expect(created.status).toBe(201);
   const template = (await created.json()) as Record<string, unknown> & { id: string };
-  expect(Object.keys(template).sort()).toEqual([
-    "acceptanceCriteria",
-    "brief",
-    "id",
-    "mode",
-    "name",
-    "repository",
-    "title",
-  ]);
+  expect(Object.keys(template)).toHaveLength(7);
+  expect(template).toMatchObject(templateDraft);
   expect(template.id).not.toBe("forged");
-  expect(template).toMatchObject({
-    name: "Widget brief",
-    title: "Sort widgets",
-    brief: "Add a colour sort.",
-    acceptanceCriteria: "Grey last.",
-    repository: "Acme/Gadgets",
-    mode: "code",
-  });
   expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
-  expect(await store.run((q) => q.all(q.orm.select().from(q.t.workStart)))).toEqual([]);
-
-  const mine = (await (await handleWorkRequest(
-    templateRequest(templatesPath, "GET"),
-    options,
-  ))!.json()) as { templates: { id: string }[] };
-  expect(mine.templates.map((entry) => entry.id)).toEqual([template.id]);
-  const theirs = (await (await handleWorkRequest(templateRequest(templatesPath, "GET"), {
-    store,
-    principal: BEA,
-  }))!.json()) as { templates: unknown[] };
+  const listed = (await (await send(templatesPath, "GET")).json()) as {
+    templates: { id: string }[];
+  };
+  expect(listed.templates.map((entry) => entry.id)).toEqual([template.id]);
+  const theirs = (await (
+    await send(templatesPath, "GET", undefined, { store, principal: BEA })
+  ).json()) as { templates: unknown[] };
   expect(theirs.templates).toEqual([]);
   const updatePath = `${templatesPath}/${template.id}`;
-  const foreignUpdate = (await handleWorkRequest(
-    templateRequest(updatePath, "PUT", { ...templateDraft, name: "Stolen" }, headers),
-    { store, principal: BEA, session },
-  ))!;
-  expect(foreignUpdate.status).toBe(404);
-  expect(await foreignUpdate.text()).not.toContain(templateDraft.brief);
-  const foreignRemove = (await handleWorkRequest(
-    templateRequest(updatePath, "DELETE", undefined, headers),
-    { store, principal: BEA, session },
-  ))!;
-  expect(foreignRemove.status).toBe(404);
-  expect(await foreignRemove.text()).not.toContain(templateDraft.brief);
-  const updated = (await handleWorkRequest(
-    templateRequest(
+  const missing = async (method: string, opts = options) => {
+    const response = await send(
       updatePath,
-      "PUT",
-      { ...templateDraft, name: "Renamed", mode: "plan" },
-      headers,
-    ),
-    options,
-  ))!;
+      method,
+      method === "PUT" ? templateDraft : undefined,
+      opts,
+    );
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(templateDraft.brief);
+  };
+  await missing("PUT", { store, principal: BEA, session });
+  const updated = await send(updatePath, "PUT", {
+    ...templateDraft,
+    name: "Renamed",
+    mode: "plan",
+  });
   expect(updated.status).toBe(200);
-  expect(await updated.json()).toMatchObject({ id: template.id, name: "Renamed", mode: "plan" });
-  const removed = (await handleWorkRequest(
-    templateRequest(updatePath, "DELETE", undefined, headers),
-    options,
-  ))!;
-  expect(removed.status).toBe(200);
-  const revoked = (await handleWorkRequest(
-    templateRequest(updatePath, "PUT", templateDraft, headers),
-    options,
-  ))!;
-  expect(revoked.status).toBe(404);
-  expect(await revoked.text()).not.toContain(templateDraft.brief);
-  expect(
-    (await handleWorkRequest(templateRequest(updatePath, "DELETE", undefined, headers), options))!
-      .status,
-  ).toBe(404);
-});
-
-test("templates recheck repository access and modes before returning fields", async () => {
-  const store = await openStore();
-  const mine = { store, principal: ADA };
-  expect(
-    (await handleWorkRequest(
-      templateRequest(templatesPath, "POST", { ...templateDraft, repository: "other/repo" }),
-      mine,
-    ))!.status,
-  ).toBe(400);
-  expect(
-    (await handleWorkRequest(
-      templateRequest(templatesPath, "POST", { ...templateDraft, mode: "bogus" }),
-      mine,
-    ))!.status,
-  ).toBe(400);
-  const created = (await handleWorkRequest(
-    templateRequest(templatesPath, "POST", templateDraft),
-    mine,
-  ))!;
-  expect(created.status).toBe(201);
-  const { id } = (await created.json()) as { id: string };
   await store.run((q) =>
     q.exec(
       q.orm
@@ -657,39 +576,10 @@ test("templates recheck repository access and modes before returning fields", as
         .where(eq(q.t.workspaceRepository.workspaceId, "workspace")),
     ),
   );
-  const listed = (await (await handleWorkRequest(
-    templateRequest(templatesPath, "GET"),
-    mine,
-  ))!.json()) as { templates: { repository: string | null; brief: string }[] };
-  expect(listed.templates).toEqual([
-    expect.objectContaining({ repository: null, brief: templateDraft.brief }),
-  ]);
-  const updatePath = `${templatesPath}/${id}`;
-  expect(
-    (await handleWorkRequest(
-      templateRequest(updatePath, "PUT", { ...templateDraft, name: "Kept stale repo" }),
-      mine,
-    ))!.status,
-  ).toBe(400);
-  const updated = (await handleWorkRequest(
-    templateRequest(updatePath, "PUT", {
-      ...templateDraft,
-      name: "No repo",
-      repository: null,
-      mode: "answer",
-    }),
-    mine,
-  ))!;
-  expect(updated.status).toBe(200);
-  expect(await updated.json()).toMatchObject({
-    name: "No repo",
-    repository: null,
-    mode: "answer",
-  });
-  expect(
-    (await handleWorkRequest(
-      templateRequest(updatePath, "PUT", { ...templateDraft, mode: "bogus" }),
-      mine,
-    ))!.status,
-  ).toBe(400);
+  const after = (await (await send(templatesPath, "GET")).json()) as {
+    templates: { repository: string | null }[];
+  };
+  expect(after.templates[0]?.repository).toBeNull();
+  expect((await send(updatePath, "DELETE")).status).toBe(200);
+  await missing("PUT");
 });

@@ -9,7 +9,7 @@ import {
   updateWorkTemplateSteps,
   workspaceMemberSteps,
   workStartForKeySteps,
-  workTemplateSteps,
+  workTemplateExistsSteps,
   workTemplatesForUserSteps,
   type Db,
   type Q,
@@ -340,18 +340,7 @@ async function handleProposalsRequest(
   return jsonResponse(proposalView(dismissed.item, dismissed.start));
 }
 
-/** One saved template as the New work form receives it, with current repository access rechecked. */
-export type WorkTemplateView = {
-  id: string;
-  name: string;
-  title: string;
-  brief: string;
-  acceptanceCriteria: string | null;
-  repository: string | null;
-  mode: TaskMode;
-};
-
-function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>): WorkTemplateView {
+function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
   return {
     id: row.id,
     name: row.name,
@@ -366,58 +355,33 @@ function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>): 
   };
 }
 
-function templateFields(
-  raw: unknown,
-  existing: WorkTemplateRecord | null,
-): WorkTemplateFields | string {
+function templateFields(raw: unknown): WorkTemplateFields | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     return "Send the template as JSON.";
   const value = raw as Record<string, unknown>;
-  const nameRaw = "name" in value ? value["name"] : existing?.name;
-  if (typeof nameRaw !== "string") return "The name must be text.";
-  const name = nameRaw.trim();
-  if (name.length === 0) return "Add a template name.";
-  if (name.length > MAX_NAME) return `Keep the template name under ${MAX_NAME} characters.`;
-  const titleRaw = "title" in value ? value["title"] : existing?.title;
-  if (typeof titleRaw !== "string") return "The title must be text.";
-  const title = titleRaw.trim();
-  if (title.length === 0) return "Add a title.";
-  if (title.length > MAX_NAME) return `Keep the title under ${MAX_NAME} characters.`;
-  const briefRaw = "brief" in value ? value["brief"] : existing?.brief;
-  if (typeof briefRaw !== "string") return "The brief must be text.";
-  const brief = briefRaw.trim();
-  if (brief.length === 0) return "Describe the work in the brief.";
-  if (brief.length > MAX_TEXT)
-    return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const criteriaRaw =
-    "acceptanceCriteria" in value
-      ? value["acceptanceCriteria"]
-      : "criteria" in value
-        ? value["criteria"]
-        : (existing?.acceptanceCriteria ?? null);
-  if (criteriaRaw !== null && typeof criteriaRaw !== "string")
+  const text = (key: string) =>
+    typeof value[key] === "string" ? (value[key] as string).trim() : null;
+  const name = text("name");
+  if (!name || name.length > MAX_NAME) return `Add a template name under ${MAX_NAME} characters.`;
+  const title = text("title");
+  if (!title || title.length > MAX_NAME) return `Add a title under ${MAX_NAME} characters.`;
+  const brief = text("brief");
+  if (!brief || brief.length > MAX_TEXT)
+    return `Describe the work under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
+  const rawCriteria = value["acceptanceCriteria"] ?? value["criteria"] ?? null;
+  if (rawCriteria !== null && typeof rawCriteria !== "string")
     return "The acceptance criteria must be text.";
   const acceptanceCriteria =
-    typeof criteriaRaw === "string" && criteriaRaw.trim().length > 0 ? criteriaRaw.trim() : null;
+    typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : null;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
     return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const repositoryRaw =
-    "repository" in value ? value["repository"] : (existing?.repository ?? null);
-  if (repositoryRaw !== null && typeof repositoryRaw !== "string")
+  const rawRepository = value["repository"] ?? null;
+  if (rawRepository !== null && typeof rawRepository !== "string")
     return "The repository must be text.";
-  const repository =
-    typeof repositoryRaw === "string" && repositoryRaw.trim() ? repositoryRaw.trim() : null;
-  const modeRaw = "mode" in value ? value["mode"] : (existing?.mode ?? "code");
-  if (typeof modeRaw !== "string" || !(TASK_MODES as readonly string[]).includes(modeRaw))
-    return `Paws has no ${String(modeRaw)} mode.`;
-  return {
-    name,
-    title,
-    brief,
-    acceptanceCriteria,
-    repository,
-    mode: modeRaw as TaskMode,
-  };
+  const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
+  const mode = text("mode") ?? "code";
+  if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
+  return { name, title, brief, acceptanceCriteria, repository, mode: mode as TaskMode };
 }
 
 async function handleTemplatesRequest(
@@ -442,74 +406,57 @@ async function handleTemplatesRequest(
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   if (collection && method === "GET") {
     const templates = await store.run(function* (q) {
-      const connected = yield* connectedRepositoriesSteps(q, principal.workspaceId);
-      const names = new Set(connected.map((name) => name.toLowerCase()));
+      const connected = new Set(
+        (yield* connectedRepositoriesSteps(q, principal.workspaceId)).map((name) =>
+          name.toLowerCase(),
+        ),
+      );
       const rows = yield* workTemplatesForUserSteps(q, principal.workspaceId, principal.userId);
-      return rows.map((row) => templateView(row, names));
+      return rows.map((row) => templateView(row, connected));
     });
     return jsonResponse({ templates });
   }
-  if (!collection && method === "DELETE") {
+  if (method === "DELETE") {
     const removed = await store.run((q) =>
       deleteWorkTemplateSteps(q, { ...actor, id: templateId! }),
     );
     return removed ? jsonResponse({ ok: true }) : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
   }
-  let existing =
-    templateId === null
-      ? null
-      : await store.run((q) =>
-          workTemplateSteps(q, principal.workspaceId, principal.userId, templateId),
-        );
-  if (templateId !== null && existing === null)
-    return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-  if (existing !== null && existing.repository !== null) {
-    const repository = existing.repository;
-    const connected = await store.run((q) =>
-      connectedRepositorySteps(q, principal.workspaceId, repository),
-    );
-    if (connected === null) existing = { ...existing, repository: null };
-  }
   const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  const fields = templateFields(body, existing);
+  const fields = templateFields(body);
   if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
   const now = options.now?.() ?? Date.now();
-  const result = await store.run(function* (q) {
+  const saved = await store.run(function* (q) {
+    if (
+      templateId !== null &&
+      !(yield* workTemplateExistsSteps(q, principal.workspaceId, principal.userId, templateId))
+    )
+      return { ok: false as const, missing: true, error: TEMPLATE_NOT_FOUND };
     let repository = fields.repository;
     if (repository !== null) {
       const binding = yield* connectedRepositorySteps(q, principal.workspaceId, repository);
       if (binding === null)
         return {
           ok: false as const,
+          missing: false,
           error: `${repository} is not a repository this workspace has connected.`,
         };
       repository = `${binding.owner}/${binding.repo}`;
     }
-    if (templateId === null) {
-      const row = yield* insertWorkTemplateSteps(q, {
-        ...fields,
-        repository,
-        id: ulid(now),
-        ...actor,
-        now,
-      });
-      return { ok: true as const, row };
-    }
-    const row = yield* updateWorkTemplateSteps(q, {
-      ...fields,
-      repository,
-      id: templateId,
-      ...actor,
-      now,
-    });
+    const input = { ...fields, repository, ...actor, now };
+    if (templateId === null)
+      return {
+        ok: true as const,
+        row: yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) }),
+      };
+    const row = yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
     return row === null
-      ? { ok: false as const, error: TEMPLATE_NOT_FOUND, missing: true as const }
+      ? { ok: false as const, missing: true, error: TEMPLATE_NOT_FOUND }
       : { ok: true as const, row };
   });
-  if (!result.ok) return jsonResponse({ error: result.error }, "missing" in result ? 404 : 400);
-  const connected = new Set<string>();
-  if (result.row.repository !== null) connected.add(result.row.repository.toLowerCase());
-  return jsonResponse(templateView(result.row, connected), templateId === null ? 201 : 200);
+  if (!saved.ok) return jsonResponse({ error: saved.error }, saved.missing ? 404 : 400);
+  const names = new Set(saved.row.repository ? [saved.row.repository.toLowerCase()] : []);
+  return jsonResponse(templateView(saved.row, names), templateId === null ? 201 : 200);
 }
 
 /**
