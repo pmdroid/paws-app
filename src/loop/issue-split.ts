@@ -51,9 +51,10 @@ function definition(settings: SplitSettings, native: boolean) {
   const filing = native
     ? "Paws creates the sub-issues as work items in Paws that block this issue and starts them, after a person approves when the workspace asks for that."
     : "Paws files the sub-issues as Linear children that block this issue and delegates them, after a person approves when the workspace asks for that.";
+  const titleLimit = native ? 200 : 255;
   return {
     name: SPLIT_TOOL,
-    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues. Fill every section. Each title is one line of at most 255 characters and starts with an imperative verb. Include a change line starting with "decided:", describe the hard cases or explain why they do not apply, and give a size budget of 1 to 1000 changed lines. ${filing} This issue then stops its own work. End your turn after a successful call.`,
+    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues. Fill every section. Each title is one line of at most ${titleLimit} characters and starts with an imperative verb. Include a change line starting with "decided:", describe the hard cases or explain why they do not apply, and give a size budget of 1 to 1000 changed lines. ${filing} This issue then stops its own work. End your turn after a successful call.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -215,6 +216,8 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
     if (await isSubIssue(store, tracker, item))
       throw new Error("This issue is a sub-issue, and a sub-issue cannot be split.");
     const drafts = splitDrafts(args, settings.maxSubIssues);
+    if (native && drafts.some((draft) => draft.title.length > 200))
+      throw new Error("Keep the title under 200 characters.");
     const auto = await store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.currentRunId !== runId)
@@ -321,10 +324,12 @@ function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: nu
     const candidate = bound
       ? `${bound.owner}/${bound.repo}`
       : (start?.repository ?? current.repository);
-    const repository =
-      candidate && (yield* connectedRepositorySteps(q, actor.workspaceId, candidate))
-        ? candidate
-        : null;
+    let repository: string | null = null;
+    if (candidate !== null) {
+      if (!(yield* connectedRepositorySteps(q, actor.workspaceId, candidate)))
+        throw new Error(`${candidate} is not a repository this workspace has connected.`);
+      repository = candidate;
+    }
     const saved = yield* saveAndStartSplitChildrenSteps(q, {
       originItemId: item.id,
       splitId: current.id,

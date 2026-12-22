@@ -12,10 +12,12 @@ import {
   recordConfirmedRemoteMerge,
   recordSplitFiledSteps,
   requireLinearTaskDelegationSteps,
+  saveItemDependenciesSteps,
   syncWorkspaceMemberSteps,
   unfiledAutoSplitSteps,
   type Db,
 } from "../db";
+import { blockingIssuesSteps } from "../intake";
 import { createFakeTracker } from "../linear";
 import { DEFAULT_SPLIT_SETTINGS, type SplitSettings } from "../repository-config";
 import { getQuestionSteps } from "../questions";
@@ -60,6 +62,16 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       ...{ workspaceId: "ws", userId: "ann", role: "member", active: true },
       ...{ teamIds: ["pas"], now: 1 },
     });
+    yield* q.exec(
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/app",
+        owner: "acme",
+        repo: "app",
+        remoteUrl: "https://github.com/acme/app.git",
+        defaultBranch: "main",
+        refreshedAt: 0,
+      }),
+    );
   });
   const tracker = createFakeTracker();
   const item = async (id: string) => {
@@ -327,6 +339,35 @@ test("native split retries safely", async () => {
   expect(items).toHaveLength(3);
 });
 
+test("a native split refuses a title over 200 characters before asking", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-long-title");
+  const long = "A".repeat(101) + " " + "title".repeat(20);
+  expect(long.length).toBeGreaterThan(200);
+  expect(await parent.propose([long])).toEqual({
+    text: "Keep the title under 200 characters.",
+    isError: true,
+  });
+  expect(await splitOf(db, "native-long-title")).toEqual([]);
+  expect(parent.asked).toEqual([]);
+});
+
+test("a native split approval refuses a repository that was disconnected", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-disconnected");
+  await parent.propose(["One"]);
+  const [split] = await splitOf(db, "native-disconnected");
+  await db.run((q) => q.exec(q.orm.delete(q.t.repositoryCatalog)));
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await expect(
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(1), answeredBy: "ann" }, 20),
+    ),
+  ).rejects.toThrow("acme/app is not a repository this workspace has connected.");
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-disconnected"))).toEqual([]);
+  expect((await splitOf(db, "native-disconnected"))[0]!.status).toBe("asked");
+});
+
 test("a rejected native split creates no children and a stale acceptance does nothing", async () => {
   const { db, native } = await workspace();
   const parent = await native("native-reject");
@@ -348,6 +389,10 @@ test("a rejected native split creates no children and a stale acceptance does no
 test("a native split parent closes only after every child merges", async () => {
   const { db, native } = await workspace();
   const parent = await native("native-parent");
+  const dependent = await native("native-dependent");
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, dependent.record.id, [{ kind: "item", ref: parent.record.id }]),
+  );
   await parent.propose(["One", "Two"]);
   const [split] = await splitOf(db, "native-parent");
   const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
@@ -356,6 +401,9 @@ test("a native split parent closes only after every child merges", async () => {
   );
   const children = await db.run((q) => listWorkGroupChildrenSteps(q, "native-parent"));
   expect(children).toHaveLength(2);
+  expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([
+    parent.record.key,
+  ]);
   const closedAt = () =>
     db.run((q) =>
       q.one(
@@ -384,7 +432,13 @@ test("a native split parent closes only after every child merges", async () => {
       ...{ pullUrl: null, mergeSha: "abc", confirmedAt: 50 },
     });
     await completeMergedItem(db, { itemId: child.id, now: 60 });
-    if (index === 0) expect((await closedAt())?.closedAt).toBeNull();
+    if (index === 0) {
+      expect((await closedAt())?.closedAt).toBeNull();
+      expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([
+        parent.record.key,
+      ]);
+    }
   }
   expect((await closedAt())?.closedAt).toBe(60);
+  expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([]);
 });

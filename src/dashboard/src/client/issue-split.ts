@@ -276,7 +276,7 @@ function decisionForm(input: SplitCardInput): string {
   const disabled = locked ? ' disabled=""' : "";
   const approve = question.options.find((option) => /^split into /i.test(option));
   const keep = question.options.find((option) => option === KEEP_OPTION);
-  const native = input.native ?? !linear;
+  const native = input.native === true;
   const canApprove = approve !== undefined && (linear || native);
   const explain = canApprove
     ? approveLine(count, identifier, linear)

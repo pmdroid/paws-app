@@ -184,6 +184,15 @@ export function* closeMergedSplitSteps(
     q.orm.select({ splitId: part.splitId }).from(part).where(eq(part.issueId, issueId)),
   );
   if (found === undefined) return null;
+  // Serialize closure across concurrent merges of this split's children: each merge updates its
+  // own part, and locking the split row before reading the parts makes the last one see them all.
+  yield* q.one(
+    q.orm
+      .select({ id: q.t.issueSplit.id })
+      .from(q.t.issueSplit)
+      .where(eq(q.t.issueSplit.id, found.splitId))
+      .for("update"),
+  );
   yield* q.exec(
     q.orm
       .update(part)
