@@ -159,6 +159,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 40px;
+  /* The issue list's own .issue-grid sets a 640px minimum; the issue page has none. */
+  min-width: 0;
 }
 .issue-layout .issue-grid > * {
   min-width: 0;
@@ -269,7 +271,16 @@ body:has(.issue-layout[data-issue-view="simple"]:not([data-issue-full]))
   display: none;
 }
 
-/* Top bar crumb and footer note. */
+/* Top bar crumb, the view button and the footer note. */
+.ds-topbar #issue-view-toggle {
+  width: auto;
+  padding-inline: 10px;
+  border: 1px solid var(--g4);
+  color: var(--g9);
+  font-size: var(--t-body);
+  font-weight: 500;
+  white-space: nowrap;
+}
 .ds-issue-crumbs {
   color: var(--g7);
 }
@@ -328,7 +339,7 @@ body:has(.issue-layout[data-issue-view="simple"]:not([data-issue-full]))
   .ds-issue-crumbs :is(.ds-crumb, .ds-crumb-sep) {
     display: none;
   }
-  #issue-view-toggle {
+  .ds-topbar #issue-view-toggle {
     padding-inline: 5px;
   }
 }
