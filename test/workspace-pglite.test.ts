@@ -495,21 +495,23 @@ describePglite((open) => {
     });
   });
 
-  test("a session is extended while live and removed once expired", async () => {
+  test("a session is extended at most once a minute while live and removed once expired", async () => {
     const db = await empty(open);
     await seedWorkspace(db);
+    const minute = 60_000;
+    const read = (now: number) => db.run((q) => readWorkspaceSessionSteps(q, "t", now, 5 * minute));
+    const signedIn = { ...storedSession, expiresAt: 10 + 5 * minute };
+    await db.run((q) => saveWorkspaceSessionSteps(q, signedIn));
+    expect(await read(5)).toBeNull();
+    expect(await read(9 + minute)).toEqual(signedIn);
+    const extended = { ...signedIn, lastSeenAt: 10 + minute, expiresAt: 10 + 6 * minute };
+    expect(await read(10 + minute)).toEqual(extended);
+    expect(await read(9 + 2 * minute)).toEqual(extended);
+    expect(await read(10 + 6 * minute)).toBeNull();
     await db.run((q) => saveWorkspaceSessionSteps(q, storedSession));
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 5, 50))).toBeNull();
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 20, 50))).toEqual({
-      ...storedSession,
-      lastSeenAt: 20,
-      expiresAt: 70,
-    });
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 70, 50))).toBeNull();
-    await db.run((q) => saveWorkspaceSessionSteps(q, storedSession));
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 20, 50))).not.toBeNull();
+    expect(await read(20)).not.toBeNull();
     await db.run((q) => deleteWorkspaceSessionSteps(q, "t"));
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 20, 50))).toBeNull();
+    expect(await read(20)).toBeNull();
   });
 
   test("the access audit pages by id and names who paused an item", async () => {

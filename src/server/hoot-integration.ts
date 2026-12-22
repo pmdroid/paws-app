@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { PAWS_KEY_MAX, WORK_KEY_FORMAT } from "../core";
 import { hootItemState, reserveHootWrite, type Db } from "../db";
 import {
   HootLinearReconnect,
@@ -26,7 +27,6 @@ export const HOOT_LINK_CURRENT_PATH = "/api/integrations/hoot/v1/links/current";
 export const HOOT_ISSUES_PATH = "/api/integrations/hoot/v1/issues";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex = /^[0-9a-f]{64}$/;
-const issue = /^[A-Z][A-Z0-9_]{0,31}-([1-9][0-9]{0,9})$/;
 const fail = (status: number, error: string) => jsonResponse({ error }, status);
 const unavailable = () => fail(503, "Paws could not verify or complete the request.");
 const browserPath = (path: string) =>
@@ -156,8 +156,8 @@ function scopedTokenDigest(config: HootConfig, token: string) {
 }
 
 function identifier(value: string) {
-  const match = issue.exec(value);
-  return match !== null && Number(match[1]) <= 2147483647;
+  const match = WORK_KEY_FORMAT.exec(value);
+  return match !== null && Number(match[1]) <= PAWS_KEY_MAX;
 }
 
 function link(raw: string | null, id: string) {

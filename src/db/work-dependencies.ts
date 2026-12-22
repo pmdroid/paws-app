@@ -1,8 +1,7 @@
-import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { itemKeySql } from "./item-key";
-import { ITEM_DEPENDENCY } from "./task-blocks";
 
 export type KeyedWorkItem = {
   itemId: string;
@@ -48,26 +47,4 @@ export function* keyedWorkItemsSteps(
       repository: bound ?? requested?.toLowerCase() ?? null,
     });
   return found;
-}
-
-export function* openItemBlockersSteps(
-  q: Q,
-  itemIds: readonly string[],
-): Steps<{ blocked: string; blocker: string }[]> {
-  if (itemIds.length === 0) return [];
-  const { workDependency, workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ blocked: workDependency.blockedRef, blocker: workDependency.blockerRef })
-      .from(workDependency)
-      .innerJoin(workItem, eq(workItem.id, workDependency.blockedRef))
-      .where(
-        and(
-          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
-          eq(workDependency.blockerKind, ITEM_DEPENDENCY),
-          inArray(workDependency.blockedRef, [...itemIds]),
-          notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-        ),
-      ),
-  );
 }

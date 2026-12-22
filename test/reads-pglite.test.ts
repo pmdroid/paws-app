@@ -4,7 +4,6 @@ import {
   deliveredLinearIssueStateSteps,
   listOpenQuestionsSteps,
   listWorkItemFactsSteps,
-  openQuestionKindSteps,
   type Q,
 } from "../src/db";
 import { describePglite, insertWorkItem, json, seed, type PgliteTestDb } from "./pglite-fixtures";
@@ -88,8 +87,6 @@ describePglite((connect) => {
         createdAt: 2,
       },
     ]);
-    expect(await db.run((q) => openQuestionKindSteps(q, "q1"))).toBe("approval");
-    expect(await db.run((q) => openQuestionKindSteps(q, "q3"))).toBeNull();
   });
 
   test("the delivered issue state is the latest Issue event of the organization", async () => {

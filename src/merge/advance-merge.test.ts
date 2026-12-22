@@ -560,7 +560,7 @@ describe('advanceMerge and "When main moved before the merge"', () => {
     expect(rebased).toMatchObject({ kind: "wait", reason: "ci", base: main, head });
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
     expect(h.bodies("status")).toEqual([
-      `Branch updated onto main ${main.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Settings → Merging.`,
+      `Branch updated onto main ${main.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`,
     ]);
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", head });
     expect(h.github.merged).toEqual([]);

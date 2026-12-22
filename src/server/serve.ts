@@ -289,12 +289,6 @@ export type ServerOptions = {
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
-  /** `GET /api/session`: one item's Paws session, its activities and questions. */
-  sessionTimeline?: (
-    request: Request,
-    principal: WorkspacePrincipal | undefined,
-    sessionIds: readonly string[] | undefined,
-  ) => Promise<Response | null>;
   /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
   sessionMessages?: (
     request: Request,
@@ -383,7 +377,7 @@ export type ServerOptions = {
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
-    /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
+    /** Whether high-risk pull requests wait for an approval in Paws, for Workspace → Merging. */
     riskGate?: { on: boolean; reason?: string };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
     readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
@@ -585,7 +579,6 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
-          ...(options.sessionTimeline ? { sessionTimeline: options.sessionTimeline } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
@@ -666,7 +659,6 @@ type Secrets = {
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
   questionAnswers?: ServerOptions["questionAnswers"];
-  sessionTimeline?: ServerOptions["sessionTimeline"];
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
@@ -755,8 +747,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         path === "/auth/github-app/callback") &&
       secrets.store
     ) {
+      let signedIn;
       try {
-        await workspace.authenticate(request);
+        signedIn = await workspace.authenticate(request);
       } catch (caughtError1) {
         journalCaught(caughtError1, "serve.route.authenticate", null);
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
@@ -771,7 +764,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
         cache: secrets.githubStatus,
         installations: secrets.installations,
-      })(request);
+      })(request, signedIn);
       if (setup) return setup;
       return (await createHostedGitHubConnect({
         store: secrets.store,
@@ -779,7 +772,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         env,
         origin: workspace.origin,
         cache: secrets.githubStatus,
-      })(request))!;
+      })(request, signedIn))!;
     }
     if (path.startsWith("/api/")) {
       let access;
@@ -1006,10 +999,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/questions/answer" && secrets.questionAnswers !== undefined) {
     const response = await secrets.questionAnswers(request, principal, sessionIds);
-    if (response !== null) return response;
-  }
-  if (path === "/api/session" && secrets.sessionTimeline !== undefined) {
-    const response = await secrets.sessionTimeline(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {

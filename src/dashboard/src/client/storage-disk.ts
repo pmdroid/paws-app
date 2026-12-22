@@ -1,6 +1,8 @@
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { settingsStatus, settingsTable, settingsUsage } from "./settings-markup";
 import { renderMarkup } from "./theme";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 type Fs = { mount: string; type: string; totalBytes: number; freeBytes: number; memory?: true };
 type Filesystems = { home: Fs | null; tmp: Fs | null };
@@ -45,17 +47,6 @@ const LABELS: Record<string, string> = {
   tool_caches: "Tool caches",
   other: "Other",
 };
-const SERVER_ORDER = Object.keys(LABELS).filter(
-  (key) => !["closeout_logs", "worker_logs", "executions", "health", "tool_caches"].includes(key),
-);
-const RUNNER_ORDER = [
-  "repositories",
-  "worker_logs",
-  "executions",
-  "health",
-  "tool_caches",
-  "other",
-];
 function bytes(value: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let size = value;
@@ -79,11 +70,67 @@ function ago(at: number, now: number): string {
   return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`;
 }
 
-function bar(name: string, fs: Fs | null): string {
-  if (!fs) return `<p class="sub">${esc(name)}: not measured</p>`;
+function disk(name: string, fs: Fs | null): string {
+  if (!fs) return `<p class="ds-hint">${esc(name)}: not measured</p>`;
   const used = fs.totalBytes - fs.freeBytes;
   const share = percent(fs);
-  return `<div class="col"><div class="between"><span>${esc(name)}</span><span class="mono">${share}% used</span></div><progress class="${share >= 95 ? "full" : share >= 80 ? "high" : ""}" max="${fs.totalBytes}" value="${used}" aria-label="${esc(name)}: ${share}% used"></progress><small class="sub">${bytes(used)} used, ${bytes(fs.freeBytes)} free of ${bytes(fs.totalBytes)}</small></div>`;
+  const bar = settingsUsage({
+    label: name,
+    value: `${bytes(used)} of ${bytes(fs.totalBytes)}`,
+    used,
+    limit: fs.totalBytes,
+  });
+  return `${bar}${share > 80 ? settingsStatus(share >= 95 ? "bad" : "attention", `${name} is ${share}% full`) : ""}`;
+}
+
+const disks = ({ home, tmp }: Filesystems) =>
+  disk(`Main disk (${home?.mount ?? "home"})`, home) +
+  disk(`/tmp${tmp?.memory ? " (memory)" : ""}`, tmp);
+
+const bySize = (snapshot: Snapshot) =>
+  Object.entries(snapshot.categories)
+    .flatMap(([category, size]) => (size ? [{ name: label(category), ...size }] : []))
+    .sort((left, right) => right.bytes - left.bytes);
+
+const files = (count: number) =>
+  `${count.toLocaleString("en-US")} ${count === 1 ? "file" : "files"}`;
+
+/** What Paws itself keeps on a machine, against the size of the disk it sits on. */
+function kept(snapshot: Snapshot, home: Fs | null): string {
+  const sizes = bySize(snapshot);
+  const used = sizes.reduce((sum, size) => sum + size.bytes, 0);
+  return settingsUsage({
+    label: files(sizes.reduce((sum, size) => sum + size.files, 0)),
+    value: bytes(used),
+    used,
+    limit: home?.totalBytes ?? 0,
+  });
+}
+
+function categories(machine: string, title: string, snapshot: Snapshot): string {
+  const sizes = bySize(snapshot);
+  if (sizes.length === 0) return "";
+  const rest = sizes.length - 2;
+  const largest = sizes.slice(0, 2).map((size) => `${size.name} ${bytes(size.bytes)}`);
+  return settingsFold(
+    {
+      id: `disk-categories-${machine}`,
+      label: title,
+      value: `${largest.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`,
+    },
+    `<div class="max-w-[640px] pt-1 pb-3">${settingsTable({
+      label: title,
+      columns: [
+        { label: "What it is" },
+        { label: "Files", end: true },
+        { label: "Used", end: true },
+      ],
+      rows: sizes.map((size) => ({
+        cells: [esc(size.name), size.files.toLocaleString("en-US"), bytes(size.bytes)],
+      })),
+      empty: "",
+    })}</div>`,
+  );
 }
 
 export function createStorageDisk() {
@@ -117,87 +164,60 @@ export function createStorageDisk() {
     return result as T;
   };
 
-  const table = (snapshot: Snapshot, runner: boolean) => {
-    const rows = (runner ? RUNNER_ORDER : SERVER_ORDER)
-      .filter((category) => snapshot.categories[category])
-      .map(
-        (category) =>
-          `<tr><td>${esc(label(category))}</td><td class="mono">${bytes(snapshot.categories[category]!.bytes)}</td></tr>`,
-      )
-      .join("");
-    return `<div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>What it is</th><th>Used</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  };
+  const refresh = (machine: string, name: string, disabled: boolean) =>
+    `<button class="btn compact" type="button" id="disk-refresh-${esc(machine)}" data-disk="refresh" data-machine="${esc(machine)}" aria-label="Refresh ${esc(name)}"${disabled || busy ? " disabled" : ""}>Refresh</button>`;
 
-  const card = (
-    machine: string,
-    name: string,
-    role: string,
-    status: string,
-    body: string,
-    disabled: boolean,
-  ) =>
-    `<section class="overview-section" aria-labelledby="disk-${esc(machine)}"><div class="between"><div class="col"><h3 id="disk-${esc(machine)}">${esc(name)}</h3><span class="sub">${role} · ${status}</span></div><button class="btn" type="button" data-disk="refresh" data-machine="${esc(machine)}" aria-label="Refresh ${esc(name)}"${disabled || busy ? " disabled" : ""}>Refresh</button></div>${body}</section>`;
-
-  const machineCards = (now: number) => {
-    if (!usage) return "";
-    const server = usage.snapshots.find((entry) => entry.machine === SERVER) ?? null;
-    const serverCard = card(
-      SERVER,
-      "Paws server",
-      "Server",
-      usage.scanning
-        ? "Scanning now"
+  const serverRows = (now: number) => {
+    const server = usage?.snapshots.find((entry) => entry.machine === SERVER) ?? null;
+    const scanned = !usage
+      ? ""
+      : usage.scanning
+        ? " Scanning now."
         : server
-          ? `Scanned ${ago(server.takenAt, now)}`
-          : "Not scanned yet",
-      `${bar(`Main disk (${usage.live.home?.mount ?? "home"})`, usage.live.home)}${bar(`/tmp${usage.live.tmp?.memory ? " (memory)" : ""}`, usage.live.tmp)}${server?.partial ? '<p class="sub">The scan stopped early, so these numbers are partial.</p>' : ""}${server ? table(server, false) : ""}`,
-      false,
+          ? ` Scanned ${ago(server.takenAt, now)}.`
+          : " Not scanned yet.";
+    const feedback = failed || (diskError && !usage);
+    const note = failed
+      ? message
+      : diskError && !usage
+        ? `Could not read disk use: ${diskError}`
+        : message || (busy && !usage ? "Loading disk use…" : "");
+    const used = settingsRow(
+      {
+        label: "Used",
+        hint: `Evidence, logs and issue files on the Paws server.${scanned}`,
+      },
+      `${server ? kept(server, usage!.live.home) : ""}${server?.partial ? '<p class="ds-hint">The scan stopped early, so these numbers are partial.</p>' : ""}<div class="row">${usage ? refresh(SERVER, "Paws server", false) : ""}<button class="btn compact" type="button" id="disk-refresh-all" data-disk="refresh-all"${busy || !engine ? " disabled" : ""}>Refresh all</button></div>${note ? `<div role="${feedback ? "alert" : "status"}">${feedback ? settingsStatus("bad", note) : `<p class="ds-hint">${esc(note)}</p>`}</div>` : ""}`,
     );
-    const runners = usage.runners.map((runner) => {
-      const snapshot = runner.snapshot;
-      const status = runner.reporting
-        ? "Scanning now"
-        : snapshot
-          ? `Scanned ${ago(snapshot.takenAt, now)}${runner.state === "stale" ? ", may be out of date" : ""}`
-          : "Not scanned yet";
-      const body =
-        runner.state === "unsupported"
-          ? "<p>Update the runner to see disk use</p>"
-          : snapshot
-            ? `${bar(`Main disk (${snapshot.filesystems.home?.mount ?? "home"})`, snapshot.filesystems.home)}${bar(`/tmp${snapshot.filesystems.tmp?.memory ? " (memory)" : ""}`, snapshot.filesystems.tmp)}${table(snapshot, true)}`
-            : "";
-      return card(
-        runner.machine,
-        runner.name,
-        "Runner",
-        `${runner.online ? "" : "Offline, "}${status}`,
-        body,
-        runner.state === "unsupported" || !runner.online,
-      );
-    });
-    return [serverCard, ...runners].join("");
+    if (!usage) return used;
+    return `${used}${settingsRow({ label: "Disks", hint: "Everything on the Paws server's disks, not only what Paws keeps." }, disks(usage.live))}${server ? categories(SERVER, "By category", server) : ""}`;
   };
 
-  const warning = () => {
-    if (!usage) return "";
-    const full = [
-      { name: "the server", fs: usage.live.tmp },
-      ...usage.runners.map((runner) => ({
-        name: runner.name,
-        fs: runner.snapshot?.filesystems.tmp ?? null,
-      })),
-    ].filter((entry) => entry.fs && percent(entry.fs) > 80);
-    if (full.length === 0) return "";
-    return `<p class="checkout-note warn" role="status">/tmp is more than 80% full on ${full.map((entry) => `${esc(entry.name)} (${percent(entry.fs!)}%)`).join(", ")}.</p>`;
+  const runnerRows = (runner: RunnerView, now: number) => {
+    const { machine, name, snapshot } = runner;
+    if (runner.state === "unsupported")
+      return settingsRow(
+        { label: name },
+        settingsStatus("attention", "Update the runner to see disk use"),
+      );
+    const scanned = runner.reporting
+      ? "Scanning now."
+      : snapshot
+        ? `Scanned ${ago(snapshot.takenAt, now)}${runner.state === "stale" ? ", may be out of date" : ""}.`
+        : "Not scanned yet.";
+    return `${settingsRow(
+      { label: name, hint: `${runner.online ? "" : "Offline. "}${scanned}` },
+      `${snapshot ? kept(snapshot, snapshot.filesystems.home) + disks(snapshot.filesystems) : ""}${refresh(machine, name, !runner.online)}`,
+    )}${snapshot ? categories(machine, `${name} by category`, snapshot) : ""}`;
   };
 
   const paint = () => {
     if (!root) return;
     const now = Date.now();
-    const off = busy || !engine ? " disabled" : "";
+    const runners = usage?.runners ?? [];
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage && !failed ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>`,
+      `<div>${settingsSection("Disk use")}${serverRows(now)}${runners.length ? settingsSection("Runners") + runners.map((runner) => runnerRows(runner, now)).join("") : ""}</div>`,
     );
   };
 
@@ -231,9 +251,10 @@ export function createStorageDisk() {
       if (started !== generation || !usage) return;
       await loadUsage().catch(() => undefined);
       if (started !== generation) return;
+      const scanning = usage.scanning || usage.runners.some((runner) => runner.reporting);
+      if (!scanning && !busy && !failed) message = "";
       paint();
-      if ((usage.scanning || usage.runners.some((runner) => runner.reporting)) && ++polls < 40)
-        poll();
+      if (scanning && ++polls < 40) poll();
     };
     setTimeout(() => void tick(), 3_000);
   };

@@ -8,20 +8,21 @@ import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
-import { mountIssueViewPreference } from "./issue-view-preference";
+import { createAuditSettings } from "./workspace-audit";
+import { createMembersSettings } from "./workspace-members";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
-import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
+import { dropStaleSaveBar } from "./settings-save-bar";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
-import { createTimeLimitSettings } from "./time-limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
+import { createLimitSettings } from "./limit-settings";
 import { createWebhookSettings } from "./webhook-settings";
 import { mountRepositorySettings } from "./repository-settings";
 
@@ -43,17 +44,18 @@ export function createSettingsMounts(paint: () => void) {
   const debugSettings = createDebugSettings();
   const issueSources = createIssueSources();
   const doctorChecks = createDoctorChecks();
-  const timeLimitSettings = createTimeLimitSettings();
   const itemLimitSettings = createItemLimitSettings();
-  const queueSettings = createQueueSettings(() => settings.stale());
+  const limitSettings = createLimitSettings(() => settings.stale());
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
+  const membersSettings = createMembersSettings();
+  const auditSettings = createAuditSettings();
 
   return {
     mount(engine: string) {
-      mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
+      dropStaleSaveBar();
       mountRepositorySettings(engine);
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
@@ -68,12 +70,10 @@ export function createSettingsMounts(paint: () => void) {
       if (hooksRoot) hookSettings.mount(hooksRoot, engine);
       const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
-      const queueRoot = document.querySelector<HTMLElement>("#queue-settings");
-      if (queueRoot) queueSettings.mount(queueRoot, engine);
+      limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
-      const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
-      if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
+      notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");
       if (storageRoot) storageSettings.mount(storageRoot, engine);
       const alertRoot = document.querySelector<HTMLElement>("#alert-settings");
@@ -95,10 +95,11 @@ export function createSettingsMounts(paint: () => void) {
       if (issueSourcesRoot) issueSources.mount(issueSourcesRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
-      const timeLimitRoot = document.querySelector<HTMLElement>("#time-limit-settings");
-      if (timeLimitRoot) timeLimitSettings.mount(timeLimitRoot, engine);
-      const itemLimitRoot = document.querySelector<HTMLElement>("#item-limit-settings");
-      if (itemLimitRoot) itemLimitSettings.mount(itemLimitRoot, engine);
+      itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);
+      const membersRoot = document.querySelector<HTMLElement>("#members-settings");
+      if (membersRoot) membersSettings.mount(membersRoot);
+      const auditRoot = document.querySelector<HTMLElement>("#audit-settings");
+      if (auditRoot) auditSettings.mount(auditRoot);
       const briefSettingsRoot = document.querySelector<HTMLElement>("#brief-settings");
       if (briefSettingsRoot) briefSettings.mount(briefSettingsRoot, engine);
     },

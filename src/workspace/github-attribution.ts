@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
   attributionReturnPath,
   beginGitHubAttributionSteps,
@@ -17,6 +17,7 @@ import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
   requestWorkspaceSession,
+  sameSecret,
   validWorkspaceCsrf,
   workspaceSecret,
   workspaceTokenHash,
@@ -301,11 +302,7 @@ export function createGitHubAttributionLink(options: {
 function verifier(browser: string, state: string) {
   return createHmac("sha256", browser).update(state).digest("base64url");
 }
-function sameSecret(received: string | null, expected: string): boolean {
-  const a = Buffer.from(received ?? "");
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+
 /** A small `application/x-www-form-urlencoded` body from a page form. */
 async function readForm(request: Request): Promise<URLSearchParams> {
   if (

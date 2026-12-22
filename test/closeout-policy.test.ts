@@ -8,7 +8,6 @@ import {
   canonicalJson,
   createFakeGitReader,
   loadPolicy,
-  NO_CLOSEOUT_POLICY,
   pathsMatch,
   policyCanonicalJson,
   PUBLIC_POLICY_PATH,
@@ -810,7 +809,6 @@ describe("origin/main source", () => {
         files: [],
       },
     });
-    expect(NO_CLOSEOUT_POLICY).toBe("no closeout policy");
   });
 });
 

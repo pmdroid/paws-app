@@ -5,7 +5,7 @@ import {
   getRiskAutoContextSteps,
   getRiskFixSteps,
   latestCandidateRiskSteps,
-  latestRiskFixSteps,
+  latestRiskFixesSteps,
   listRiskAutoContextsSteps,
   saveCandidateRiskSteps,
   saveRiskAutoContextSteps,
@@ -68,13 +68,11 @@ describePglite((open) => {
     await db.run((q) => saveRiskFixSteps(q, fix));
     await db.run((q) => saveRiskFixSteps(q, { ...fix, head: "h2", paths: [] }));
     expect(await db.run((q) => getRiskFixSteps(q, "a", "h1"))).toEqual(fix);
-    expect(await db.run((q) => latestRiskFixSteps(q, "a"))).toEqual({
-      ...fix,
-      head: "h2",
-      paths: [],
-    });
+    expect(await db.run((q) => latestRiskFixesSteps(q, ["a"]))).toEqual(
+      new Map([["a", { ...fix, head: "h2", paths: [] }]]),
+    );
     await db.run((q) => deleteRiskFixSteps(q, "a", "h2"));
-    expect(await db.run((q) => latestRiskFixSteps(q, "a"))).toEqual(fix);
+    expect(await db.run((q) => latestRiskFixesSteps(q, ["a"]))).toEqual(new Map([["a", fix]]));
     await db.run((q) => deleteRiskFixSteps(q, "a", "h1"));
     expect(await db.run((q) => getRiskFixSteps(q, "a", "h1"))).toBeNull();
   });

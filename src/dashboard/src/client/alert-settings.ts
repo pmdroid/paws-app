@@ -1,36 +1,31 @@
-import { esc } from "./format";
 import { readHealthAlerts, renderHealthAlerts, type HealthAlert } from "./health-alerts";
+import { settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
-
-type Message = { text: string; failed: boolean };
+import { settingsSection } from "./ui/design-markup";
 
 export function createAlertSettings() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let generation = 0;
   let active: HealthAlert[] | null | undefined;
-  const note = (status: Message) =>
-    `<p class="settings-message${status.failed ? " err" : ""}" role="${status.failed ? "alert" : "status"}">${esc(status.text)}</p>`;
 
+  const list = () => {
+    if (active === undefined)
+      return '<p class="settings-empty" role="status">Loading active alerts…</p>';
+    if (active === null)
+      return `<div class="col items-start"><div role="alert">${settingsStatus("bad", "Alerts couldn't be loaded.")}</div><button class="btn compact" type="button" data-alerts="reload">Try again</button></div>`;
+    return (
+      renderHealthAlerts(active, new Date().toISOString()) ||
+      '<p class="settings-empty">No active alerts.</p>'
+    );
+  };
   const paint = () => {
     if (!root) return;
-    if (!engine) {
-      renderMarkup(
-        root,
-        `<section class="settings-section"><div class="col">${note({ text: "Connect to your Paws dashboard to see alerts.", failed: true })}</div></section>`,
-      );
-      return;
-    }
-    const activeList =
-      active === undefined
-        ? note({ text: "Loading active alerts…", failed: false })
-        : active === null
-          ? note({ text: "Alerts couldn't be loaded.", failed: true })
-          : renderHealthAlerts(active, new Date().toISOString()) ||
-            '<p class="sub">No active alerts.</p>';
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Active</h2></div><div class="col">${activeList}</div></section>`,
+      engine
+        ? `<div>${settingsSection("Active")}${list()}</div>`
+        : `<div role="alert">${settingsStatus("bad", "Connect to your Paws dashboard to see alerts.")}</div>`,
     );
   };
 
@@ -43,10 +38,18 @@ export function createAlertSettings() {
     paint();
   };
 
+  const click = (event: Event) => {
+    if (!(event.target as Element).closest('[data-alerts="reload"]')) return;
+    active = undefined;
+    void load();
+  };
+
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
+      root?.removeEventListener("click", click);
       root = next;
+      root.addEventListener("click", click);
       engine = nextEngine;
       active = undefined;
       if (engine) void load();

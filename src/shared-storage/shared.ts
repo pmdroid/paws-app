@@ -122,7 +122,7 @@ export function requireSharedObjects(home: string, secretsDir: string): SharedOb
   const objects = openSharedObjects(home, secretsDir);
   if (objects === null)
     throw new SharedStorageError(
-      "Shared storage needs an S3-compatible bucket: set PAWS_S3_BUCKET, PAWS_S3_ENDPOINT, PAWS_S3_REGION, PAWS_S3_ACCESS_KEY_ID and PAWS_S3_SECRET_ACCESS_KEY, or save them in Settings › Storage from an instance on the same database.",
+      "Shared storage needs an S3-compatible bucket: set PAWS_S3_BUCKET, PAWS_S3_ENDPOINT, PAWS_S3_REGION, PAWS_S3_ACCESS_KEY_ID and PAWS_S3_SECRET_ACCESS_KEY, or save them in Workspace › Storage from an instance on the same database.",
     );
   return objects;
 }

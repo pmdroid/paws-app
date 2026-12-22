@@ -564,7 +564,7 @@ test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer 
     agentQuotaExhausted(quota(RESET, ["PAS-1"]), NOW, agents)[0]!.detail;
   const codex = { agent: "codex" };
   expect(detail({ reviewer: codex })).toEqual(
-    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents.`,
+    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents.`,
   );
   expect(detail({ reviewer: codex, reviewerFallback: { agent: "claude" } })).toEqual(FREE);
   expect(detail({ reviewer: { agent: "claude" } })).toEqual(FREE);

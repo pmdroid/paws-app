@@ -138,19 +138,36 @@ test("Detailed shows the bounded agent transcript and Simple leaves it out", () 
   expect(page("ENG-102", "detailed").match(/Open full transcript/g)?.length).toBe(1);
 });
 
-test("the transcript is read-only on a live run, ended on a terminal one, and warns when disconnected", () => {
-  expect(transcriptOf(page("ENG-102", "detailed"))).toContain('data-steering="unavailable"');
-  expect(
-    transcriptOf(page("ENG-102", "detailed", (item) => void (item.state = "completed"))),
-  ).toContain('data-steering="ended"');
-  const unlinked = transcriptOf(
-    page("ENG-102", "detailed", (item, data) => {
-      item.links = [];
-      item.session = undefined;
-      for (const run of data.issue!.runs) run.links = [];
-    }),
-  );
-  expect(unlinked).not.toContain("Linear session");
+function withSession(data: Data): void {
+  data.issue!.session = {
+    pawsOnly: false,
+    mirrorQuestions: true,
+    messageItemId: data.issue!.issue.id,
+    activities: [],
+    questions: [],
+  };
+}
+
+test("the steer form shows in both views when the session takes a message, above the transcript", () => {
+  expect(page("ENG-102", "detailed")).not.toContain("data-steer");
+  for (const mode of ["simple", "detailed"] as const) {
+    const html = page("ENG-102", mode, (_item, data) => withSession(data));
+    expect(html).toContain('data-session-message="ENG-102" data-steer');
+    expect(html).toContain(">Steer the agent</label>");
+    // The Session section leaves out its own box while the steer form takes the message.
+    expect(html.match(/data-session-message=/g)?.length).toBe(1);
+  }
+  const detailed = page("ENG-102", "detailed", (_item, data) => withSession(data));
+  expect(detailed.indexOf("data-steer")).toBeLessThan(detailed.indexOf("issue-transcript-heading"));
+  const done = page("ENG-102", "detailed", (item, data) => {
+    withSession(data);
+    item.state = "completed";
+  });
+  expect(done).not.toContain("data-steer");
+  expect(done).toContain("data-session-message=");
+});
+
+test("the transcript warns when disconnected and says when there are no updates", () => {
   const disconnected = transcriptOf(
     page(
       "ENG-102",

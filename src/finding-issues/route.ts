@@ -20,7 +20,7 @@ import {
   type WorkspaceSession,
 } from "../db";
 import { journalCaught } from "../journal";
-import { saveFollowUpsSteps, workVisibleSteps } from "../follow-ups";
+import { saveFollowUpsSteps } from "../follow-ups";
 import type { FiledFindingIssue, FindingIssueRequest } from "../linear";
 import { FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
 import { validWorkspaceCsrf } from "../workspace";
@@ -287,9 +287,7 @@ function* visibleItemSteps(q: Q, id: string, access: FindingIssueAccess) {
   const named = items.filter(
     (item) => item.linearIdentifier === id || item.key === id || item.id === id,
   );
-  for (const item of named.reverse())
-    if (itemVisibleWith(item, access.sessionIds) || (yield* workVisibleSteps(q, item, access)))
-      return item;
+  for (const item of named.reverse()) if (itemVisibleWith(item, access.sessionIds)) return item;
   return null;
 }
 

@@ -13,17 +13,13 @@ import {
   listOutbox,
   syncWorkspaceMember,
   type Db,
-  type WorkItemRecord,
 } from "../db";
 import {
   LINK_ASK_ANSWER_PATH,
   QUESTION_ANSWER_PATH,
-  SESSION_TIMELINE_PATH,
   getQuestion,
   handleLinkAskAnswer,
   handleQuestionAnswer,
-  handleSessionTimeline,
-  type SessionTimeline,
 } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps, remindLinkAsk } from "./link-ask";
@@ -32,6 +28,7 @@ import { holdAtSpendSteps } from "./spend-budget";
 import { askForVisualReviewSteps } from "./visual-review";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { sessionTimeline } from "../../test/session-timeline";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4e5f6";
@@ -114,15 +111,6 @@ function orchestratorFor(db: Db) {
   });
 }
 
-async function sessionPage(db: Db, item: WorkItemRecord, userId = STARTER) {
-  const response = await handleSessionTimeline(
-    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${item.id}`),
-    { store: db, principal: { workspaceId: "ws", userId }, sessionIds: [] },
-  );
-  expect(response?.status).toBe(200);
-  return (await response!.json()) as SessionTimeline;
-}
-
 /** Nothing for a Linear agent session waits in the outbox. */
 async function nothingForLinear(db: Db) {
   expect(
@@ -161,8 +149,8 @@ for (const kind of LINK_KINDS)
     expect(question).toMatchObject({ kind: "link", sessionId: item.sessionId, status: "open" });
     expect(linkAsk).toMatchObject({ kind, itemId: item.id, headCommit: HEAD });
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
-    const page = await sessionPage(db, item);
-    expect(page).toMatchObject({ sessionId: item.sessionId, pawsOnly: true });
+    const page = await sessionTimeline(db, item.id);
+    expect(page).toMatchObject({ pawsOnly: true });
     expect(page.openQuestionId).toBe(question.id);
     expect(page.questions.map((entry) => entry.id)).toEqual([question.id]);
     // No Linear session to remind in: the ask stays on the Paws session page.
@@ -190,7 +178,7 @@ test("a spend link ask on work with no issue opens on its Paws session", async (
     }),
   );
   expect(held).toBe(true);
-  const page = await sessionPage(db, item);
+  const page = await sessionTimeline(db, item.id);
   expect(page.openQuestionId).not.toBeNull();
   expect(await getLinkAsk(db, page.openQuestionId!)).toMatchObject({ kind: "spend" });
   expect(await getQuestion(db, page.openQuestionId!)).toMatchObject({
@@ -216,7 +204,7 @@ test("the visual review asks on work with no issue instead of posting that it ne
     }),
   );
   expect(asked).toBe(true);
-  const page = await sessionPage(db, item);
+  const page = await sessionTimeline(db, item.id);
   expect(page.openQuestionId).not.toBeNull();
   expect(await getLinkAsk(db, page.openQuestionId!)).toMatchObject({ kind: "screenshots" });
   // A pending human check: the item keeps verifying while the person looks at the screens.
@@ -242,7 +230,7 @@ test("Closeout help on work with no issue asks on its Paws session and the start
     { now: NOW, reason: "closeout_help", version: (await getWorkItem(db, item.id))!.version },
   );
   expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
-  const page = await sessionPage(db, item);
+  const page = await sessionTimeline(db, item.id);
   const questionId = page.openQuestionId!;
   expect(await getQuestion(db, questionId)).toMatchObject({
     kind: "closeout-help",
@@ -291,7 +279,7 @@ test("a Closeout bypass on work with no issue is a link ask the admin decides on
     },
     { now: NOW, publicUrl: PUBLIC_URL },
   );
-  const questionId = (await sessionPage(db, item)).openQuestionId!;
+  const questionId = (await sessionTimeline(db, item.id)).openQuestionId!;
   expect(await getLinkAsk(db, questionId)).toMatchObject({ kind: "bypass" });
   const orchestrator = orchestratorFor(db);
   const decide = (userId: string) =>
@@ -342,7 +330,7 @@ async function waitingOnHelp() {
     },
     { now: NOW, version: item.version },
   );
-  const questionId = (await sessionPage(db, item)).openQuestionId!;
+  const questionId = (await sessionTimeline(db, item.id)).openQuestionId!;
   const orchestrator = orchestratorFor(db);
   const answer = (userId: string) =>
     handleQuestionAnswer(

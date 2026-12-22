@@ -180,7 +180,7 @@ export function galleryHtml(
         </li>`,
     )
     .join("");
-  return `<div class="flex min-w-0 flex-wrap items-center justify-between gap-3"><h2 class="text-xl font-bold">Evidence</h2><div class="flex flex-wrap gap-2" role="group" aria-label="Filter evidence">${filters}</div></div><p class="text-sm">Videos and screenshots the agent published with Closeout. Visible to signed-in members with repository access.</p><ul class="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 xl:grid-cols-4">${tiles}</ul>`;
+  return `<div class="flex min-w-0 flex-wrap items-center justify-between gap-3"><h2>Evidence</h2><div class="flex flex-wrap gap-2" role="group" aria-label="Filter evidence">${filters}</div></div><p class="text-sm">Videos and screenshots the agent published with Closeout. Visible to signed-in members with repository access.</p><ul class="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 xl:grid-cols-4">${tiles}</ul>`;
 }
 
 function earlierVersions(earlier: readonly StatusEvidence[]): string {

@@ -3775,7 +3775,6 @@ export type StoredCheckpoint = {
   publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
 export { createRemoteSessionAgentRunner } from "./helpers";
-export type { ConversationTurns } from "./conversation";
 
 export function createConversationTurns(options: {
   store: Db;
@@ -3920,11 +3919,7 @@ function toolAnswerText(text: string): string {
   }
   return end === text.length ? text : text.slice(0, end);
 }
-export {
-  createRepositorySummaries,
-  repositorySummaryAllowedSteps,
-  type RepositorySummaries,
-} from "./repository-summary";
+export { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summary";
 export {
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,

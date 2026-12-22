@@ -29,7 +29,7 @@ export type CostExportStorage = {
 };
 
 const PREFIX = "paws/costs";
-const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.";
+const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.";
 
 function safeError(error: unknown, storage: CostExportStorage) {
   return storage

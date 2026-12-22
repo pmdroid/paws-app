@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_FINDING_FILTER, type FindingView, type FindingsResponse } from "../findings";
 import { findingsRequest, renderFindings, type FindingsView } from "./findings";
@@ -52,9 +53,17 @@ function view(patch: Partial<FindingsView> = {}): FindingsView {
     error: null,
     message: "",
     local: true,
+    now: Date.parse("2026-10-28T12:00:00.000Z"),
     ...patch,
   };
 }
+
+function parsed(html: string): Document {
+  return new Window().document.createRange().createContextualFragment(html) as unknown as Document;
+}
+
+const chips = (page: Document) =>
+  [...page.querySelectorAll("[data-findings-chip]")].map((chip) => chip.textContent);
 
 describe("Findings page", () => {
   test("is in the navigation at /findings", () => {
@@ -71,85 +80,118 @@ describe("Findings page", () => {
     expect(page.content).toContain('<div id="findings-page"></div>');
   });
 
-  test("renders the severity control, the filters and each finding's row", () => {
+  test("shows the title, both tabs with counts, the severity tabs and quiet filter chips", () => {
     const html = renderFindings(
       view({
         filter: { ...DEFAULT_FINDING_FILTER, repository: "acme/platform", path: "src/auth/" },
       }),
     );
-    const control = html.slice(
-      html.indexOf('aria-label="Findings per severity"'),
-      html.indexOf('<input type="hidden"'),
+    expect(html).toContain("<h1>Findings</h1>");
+    expect(html).toContain(
+      'data-findings-mode="findings" aria-pressed="true">Findings<span class="ds-count">4</span>',
     );
-    expect(control.match(/<button /g)).toHaveLength(5);
-    expect(control).toContain(
-      'data-findings-severity="" aria-pressed="true"><span>All</span> <span class="font-mono tabular-nums">4</span>',
-    );
-    for (const [severity, count] of [
-      ["P0", 0],
-      ["P1", 1],
-      ["P2", 3],
-      ["P3", 0],
-    ])
-      expect(control).toContain(
-        `data-findings-severity="${severity}" aria-pressed="false"><span>${severity}</span> <span class="font-mono tabular-nums">${count}</span>`,
+    for (const [value, label, count] of [
+      ["", "All", 4],
+      ["P0", "P0", 0],
+      ["P1", "P1", 1],
+      ["P2", "P2", 3],
+      ["P3", "P3", 0],
+    ] as const) {
+      expect(html).toContain(`data-findings-severity="${value}"`);
+      expect(html).toContain(
+        `aria-label="${label}: ${count} open finding${count === 1 ? "" : "s"}"`,
       );
-    expect(
-      renderFindings(view({ filter: { ...DEFAULT_FINDING_FILTER, severity: "P2" } })),
-    ).toContain('data-findings-severity="P2" aria-pressed="true"');
-    expect(html).toContain('<input type="hidden" name="severity" value="" />');
-    for (const name of ["repository", "review", "status", "path"])
-      expect(html).toContain(`data-findings-filter="${name}"`);
-    expect(html).toContain('<option value="acme/platform" selected>acme/platform</option>');
-    expect(html).toContain('<option value="security-review">security-review</option>');
-    expect(html).toContain('<option value="open" selected>Open</option>');
+    }
+    expect(renderFindings(view({ filter: { ...DEFAULT_FINDING_FILTER, severity: "P2" } }))).toMatch(
+      /data-findings-severity="P2"[^>]* aria-pressed="true"/,
+    );
+    const text = parsed(html);
+    expect(chips(text)).toEqual(["Open", "acme/platform", "Review", "src/auth/"]);
+    expect(chips(parsed(renderFindings(view())))).toEqual([
+      "Open",
+      "Repository",
+      "Review",
+      "Path starts with…",
+    ]);
+    expect(html).toContain(
+      'data-findings-pick="repository" value="acme/platform" aria-pressed="true"',
+    );
+    expect(html).toContain('data-findings-pick="review" value="security-review"');
+    expect(html).toContain('data-findings-pick="status" value="open" aria-pressed="true"');
     expect(html).toContain('value="src/auth/"');
-    expect(html).toContain('<span class="st failed">P1</span>');
-    expect(html).toContain("<code>src/auth/token.ts:12-14</code>");
-    expect(html).toContain("unchecked null: the handler reads the user before the check.");
-    expect(html).toContain("<span>Pre-existing</span> · seen in 2 issues:");
-    expect(html).toContain("<span>independent-review</span>");
+    expect(html).not.toContain("<select");
+  });
+
+  test("lists one row per finding and opens it in place", () => {
+    const closed = parsed(renderFindings(view()));
+    const cells = [...closed.querySelectorAll("#finding-1 [role=cell]")].map((cell) =>
+      cell.textContent?.trim(),
+    );
+    expect(cells).toEqual([
+      "P1",
+      "src/auth/token.ts:12-14",
+      "unchecked null: the handler reads the user before the check.",
+      "acme/platform",
+      "2",
+      "8d",
+    ]);
+    expect(closed.querySelector(".findings-detail")).toBeNull();
+
+    const html = renderFindings(view({ open: "finding-1", selected: "finding-1" }));
+    const row = parsed(html).querySelector("#finding-1")!;
+    expect(row.querySelector("[data-findings-open]")?.getAttribute("aria-expanded")).toBe("true");
+    expect(row.querySelector(".ds-row")?.getAttribute("data-selected")).toBe("true");
+    const detail = row.querySelector(".findings-detail")!.textContent;
+    for (const fact of [
+      "In code the change did not touch",
+      "independent-review",
+      "PAS-12 Rotate tokens",
+      "2026-10-20 08:00 UTC",
+      "2026-10-28 09:30 UTC",
+    ])
+      expect(detail).toContain(fact);
     expect(html).toContain('href="/issues/PAS-12"');
     expect(html).toContain('href="/issues/PAS-9"');
-    expect(html).toContain("last 2026-10-28 09:30 UTC");
-    expect(html).toContain('<summary class="btn sm">Dismiss</summary>');
     expect(html).toContain('data-finding-dismiss="1"');
     expect(html).not.toContain("File an issue");
-    // The markup goes through the dashboard theme.
     expect(() => renderToStaticMarkup(themedMarkup(html))).not.toThrow();
   });
 
-  test("dismissed rows offer Reopen and show who dismissed them and why; filed rows name the issue", () => {
-    const html = renderFindings(
-      view({
-        data: data([
-          finding({
-            status: "dismissed",
-            statusBy: "Ada",
-            statusAt: "2026-10-28T10:00:00.000Z",
-            statusReason: "Legacy, removed next quarter.",
-          }),
-          finding({
-            id: 2,
-            status: "filed",
-            filedIssue: "PAS-950",
-            statusBy: "Ben",
-            statusAt: "2026-10-28T11:00:00.000Z",
-          }),
-        ]),
-      }),
+  test("dismissed findings offer Reopen and show who dismissed them and why; filed ones name the issue", () => {
+    const dismissed = finding({
+      status: "dismissed",
+      statusBy: "Ada",
+      statusAt: "2026-10-28T10:00:00.000Z",
+      statusReason: "Legacy, removed next quarter.",
+    });
+    const filed = finding({
+      id: 2,
+      status: "filed",
+      filedIssue: "PAS-950",
+      statusBy: "Ben",
+      statusAt: "2026-10-28T11:00:00.000Z",
+    });
+    const list = data([dismissed, filed]);
+    const first = renderFindings(view({ data: list, open: "finding-1" }));
+    expect(first).toContain('data-findings-action="reopen" data-finding-id="1"');
+    expect(first).toContain("Dismissed by Ada 2026-10-28 10:00 UTC: Legacy, removed next quarter.");
+    expect(first).toContain('<span class="findings-outcome">Filed as PAS-950</span>');
+    expect(first).not.toContain("data-finding-dismiss");
+    const second = renderFindings(view({ data: list, open: "finding-2" }));
+    expect(second).toContain(
+      'Filed as <span class="findings-mono">PAS-950</span> by Ben 2026-10-28 11:00 UTC.',
     );
-    expect(html).toContain('data-findings-action="reopen" data-finding-id="1"');
-    expect(html).toContain("Dismissed by Ada 2026-10-28 10:00 UTC: Legacy, removed next quarter.");
-    expect(html).toContain('Filed as <span class="lin-id">PAS-950</span> by Ben');
-    expect(html).not.toContain('data-finding-dismiss="');
+    expect(second).not.toContain("data-finding-dismiss");
     // Another origin's engine can be read but not changed.
-    expect(renderFindings(view({ local: false }))).not.toContain("data-finding-dismiss");
+    expect(renderFindings(view({ local: false, open: "finding-1" }))).not.toContain(
+      "data-finding-dismiss",
+    );
   });
 
   test("finding text, paths and reasons from the model are escaped", () => {
     const html = renderFindings(
       view({
+        open: "finding-1",
         data: data([
           finding({
             text: '<img src=x onerror="alert(1)"> & <script>steal()</script>',
@@ -167,7 +209,7 @@ describe("Findings page", () => {
     expect(html).not.toContain("<b>.ts");
     expect(html).not.toContain("<i>xss");
     expect(html).not.toContain("<a href=javascript");
-    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("<svg onload");
     expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &lt;script&gt;");
   });
 

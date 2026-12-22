@@ -118,4 +118,3 @@ export function createRunnerSpoolCleaner(options: {
     },
   };
 }
-export type RunnerSpoolCleaner = ReturnType<typeof createRunnerSpoolCleaner>;

@@ -54,7 +54,7 @@ import {
   visualReviewContinueQuestion,
   VISUAL_REVIEW_ANSWERERS,
   VISUAL_REVIEW_ROUNDS,
-  VISUAL_REVIEW_REMINDER_MS,
+  LINK_ASK_REMINDER_MS,
   visualReviewCarriedNote,
 } from "../src/questions";
 import { openQuestionPg } from "./questions";
@@ -130,7 +130,7 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     expect(f.log.filter((entry) => entry.kind === "elicitation")).toHaveLength(1);
 
     const posted = f.log.length;
-    for (const step of [60_000, 60 * 60_000, VISUAL_REVIEW_REMINDER_MS - 62 * 60_000]) {
+    for (const step of [60_000, 60 * 60_000, LINK_ASK_REMINDER_MS - 62 * 60_000]) {
       f.advance(step);
       await f.tickAll();
     }
@@ -147,7 +147,7 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     );
     expect(reminder.options).toEqual(question!.options);
 
-    f.advance(VISUAL_REVIEW_REMINDER_MS * 3);
+    f.advance(LINK_ASK_REMINDER_MS * 3);
     await f.tickAll();
     expect(f.reminders()).toBe(1);
     expect(f.log.at(-1)).toBe(reminder);
@@ -229,7 +229,7 @@ test("a Linear stop holds the review until the task resumes", async () => {
     expect((await listWorkItems(f.db))[0]!.state).toBe("paused");
     expect((await getQuestion(f.db, open.id))?.status).toBe("open");
 
-    f.advance(VISUAL_REVIEW_REMINDER_MS);
+    f.advance(LINK_ASK_REMINDER_MS);
     await f.tickAll();
     expect(f.reminders()).toBe(0);
     expect(await f.approve("delegator-1", open.id)).toBe("rejected");
