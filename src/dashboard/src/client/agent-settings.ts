@@ -8,29 +8,43 @@ import type {
   AgentSettings,
 } from "../agent-settings";
 import { esc } from "./format";
-import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
+import { settingsStatus } from "./settings-markup";
+import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
 // Match the runner catalog refresh interval, even when settings remounts.
 const CATALOG_TTL_MS = 60_000;
-const ENVIRONMENT_DEFAULTS = {
+const DEFAULTS = {
+  implementer: {
+    label: "Implementer",
+    hint: "Used by every issue unless a repository's .agents/paws.yaml chooses otherwise.",
+    empty: "",
+    variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT",
+  },
+  reviewer: {
+    label: "Reviewer",
+    hint: "Reviews pull requests before Closeout accepts them.",
+    empty: "",
+    variable: "PAWS_DEFAULT_REVIEWER_AGENT",
+  },
   reviewerFallback: {
     label: "Reviewer fallback",
+    hint: "Reviews when the reviewer is unavailable, for example at its usage limit.",
     empty: "None",
-    help: "Reviews use this agent when the reviewer is unavailable, for example at its usage limit.",
     variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
   },
   helper: {
     label: "Helper",
+    hint: "Short tasks before work starts: understanding the request and choosing the repository.",
     empty: "Same as implementer",
-    help: "Short tasks before work starts: understanding the request and choosing the repository.",
     variable: "PAWS_DEFAULT_HELPER_AGENT",
   },
 };
-type EnvironmentDefault = keyof typeof ENVIRONMENT_DEFAULTS;
-const ENVIRONMENT_ROLES = Object.keys(ENVIRONMENT_DEFAULTS) as EnvironmentDefault[];
+type DefaultRole = keyof typeof DEFAULTS;
+const PROFILE_FIELDS = ["agent", "model", "effort"] as const;
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
@@ -110,73 +124,121 @@ type SettingsView = {
 };
 
 export function renderAgentSettings(view: SettingsView): string {
-  if (view.denied) return "";
+  if (view.denied)
+    return '<p class="settings-empty">Only workspace admins can view and change agent settings.</p>';
   if (!view.data)
     return view.error === null
-      ? '<p class="sub" role="status">Loading agent settings…</p>'
+      ? '<p class="settings-empty" role="status">Loading agent settings…</p>'
       : loadFailed("agent settings", 'data-settings="reload"', view.error);
-  const problems = settingsProblems(view.data);
-  const rows =
-    view.presetRows ??
-    Object.entries(view.data.presets ?? {}).map(([name, preset]) => ({ name, preset }));
-  const blocked = problems.length > 0 || rows.some((row) => presetProblem(row));
-  const feedback =
-    view.error || problems.length
-      ? (view.error ? [view.error] : problems)
-          .map(
-            (error) =>
-              `<p class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>`,
-          )
-          .join("")
-      : view.saved
-        ? `<p class="settings-message" role="status">Agent settings saved. New work will use these profiles.</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
-        : "";
-  return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
-    <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
-      <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue unless a repository's <code>.agents/paws.yaml</code> chooses otherwise.</p></div><div class="settings-roles">${ROLES.map(
-        (role) => {
-          const { agent, model, effort, source, sources = {} } = view.data!.defaults[role];
-          const summary = `${agent} · ${model ?? "Agent default model"} · ${effort ?? "Agent default effort"}`;
-          const variable = source?.variable.replace(/_AGENT$/, "_*");
-          const fromEnvironment = (["agent", "model", "effort"] as const).filter(
-            (field) => sources[field]?.source === "environment",
-          );
-          const hint = fromEnvironment.length
-            ? `<dl class="m-0">${fromEnvironment.map((field) => `<div class="mt-2" data-env-source="${field}"><dt class="text-sm text-muted-foreground">${FIELD_LABELS[field]}</dt><dd class="m-0 text-sm">${esc(view.data!.defaults[role][field] ?? "")}${environmentHint(sources[field]!.variable)}</dd></div>`).join("")}</dl><p class="ds-hint">A repository's <code>.agents/paws.yaml</code> can override it.</p>`
-            : variable
-              ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
-              : "";
-          return `<div class="row"><div><h3>${LABELS[role]}</h3><p>${esc(summary)}</p>${hint}</div></div>`;
+  const rows = presetRows(view);
+  return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form">
+    <fieldset class="settings-agents" ${view.busy ? "disabled" : ""}>
+      ${settingsSection("Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
+      ${settingsSection("Routing presets")}${settingsRow(
+        {
+          label: "Presets",
+          hint: "A routing rule in a repository's .agents/paws.yaml names a preset to run matching changes with it.",
         },
-      ).join(
-        "",
-      )}${ENVIRONMENT_ROLES.map((role) => environmentDefaultRow(view, role)).join("")}</div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Presets</h2><p class="sub">A routing rule in a repository's <code>.agents/paws.yaml</code> names a preset to run matching changes with it.</p></div><div class="col">
-      ${rows
-        .map((row, index) => {
-          const key = `preset-${index}`;
-          const error = presetError(view.error, row.name) ?? presetProblem(row);
-          return `<section class="settings-project" data-preset-row="${index}"><div class="row"><div><p><strong>${row.name ? esc(row.name) : "New preset"}</strong></p>${ROLES.map((role) => `<p class="sub">${LABELS[role]}: ${esc(profileSummary(row.preset[role], view.catalogs))}</p>`).join("")}</div><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit<span class="sr-only"> ${esc(row.name || "new preset")}</span></summary><div class="col"><div class="settings-field"><label for="${key}-name">Name</label><input id="${key}-name" name="${key}-name" value="${esc(row.name)}" autocapitalize="none" spellcheck="false" ${error ? `aria-invalid="true" aria-describedby="${key}-error"` : ""}></div>
-        ${ROLES.map((role) => `<div class="settings-profile"><div class="settings-role"><h3>${LABELS[role]}</h3></div>${profileFields(`${key}-${role}`, row.preset[role], view.catalogs)}</div>`).join("")}
-        ${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}
-        <button class="btn" type="button" data-settings="remove-preset" data-index="${index}">Remove preset</button></div></details></div></section>`;
-        })
-        .join("")}
-      <button class="btn" type="button" data-settings="add-preset">Add preset</button></div></section>
-      <div class="settings-actions"><button class="btn primary" type="submit" ${blocked ? "disabled" : ""}>Save settings</button><button class="btn" type="button" data-settings="reload">Discard changes</button></div>
-    </fieldset>${view.busy ? `<p class="settings-message" role="status">${esc(view.busy)}</p>` : ""}</form>`;
+        `${rows.length ? "" : '<p class="settings-empty">No presets yet.</p>'}<button class="btn compact" id="add-preset" type="button" data-settings="add-preset">Add preset</button>`,
+      )}${rows.map((row, index) => presetFold(view, row, index)).join("")}
+    </fieldset></form>`;
 }
 
 const LABELS: Record<AgentRole, string> = { implementer: "Implementer", reviewer: "Reviewer" };
-const FIELD_LABELS = { agent: "Agent", model: "Model", effort: "Effort" };
 
-function environmentDefaultRow(view: SettingsView, role: EnvironmentDefault): string {
-  const { label, empty, help, variable } = ENVIRONMENT_DEFAULTS[role];
+function presetRows(view: SettingsView): PresetRow[] {
+  return (
+    view.presetRows ??
+    Object.entries(view.data?.presets ?? {}).map(([name, preset]) => ({ name, preset }))
+  );
+}
+
+function agentSaveBar(view: SettingsView): SaveBarState | null {
+  if (!view.data) return null;
+  const marked = presetRows(view).some((row) => rowError(view.error, row));
+  return {
+    busy: view.busy,
+    error:
+      view.error && marked ? "Agent settings were not saved. Fix the marked preset." : view.error,
+    saved: view.saved ? "Agent settings saved. New work will use these profiles." : null,
+  };
+}
+
+function code(text: string, attributes = ""): string {
+  return `<code${attributes}>${esc(text)}</code>`;
+}
+
+/** Where a default comes from. The Paws host's environment sets it, so the page only shows it. */
+function defaultSource(view: SettingsView, role: DefaultRole): string {
   const profile = view.data!.defaults[role];
-  const hint = profile
-    ? `Set by <code>${esc((profile.source?.variable ?? variable).replace(/_AGENT$/, "_*"))}</code> on the Paws host.`
-    : `Set <code>${variable}</code> on the Paws host to choose one.`;
-  return `<div class="row" data-default="${role}"><div><h3>${label}</h3><p>${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><p class="ds-hint">${hint}</p></div></div>`;
+  const { variable, empty } = DEFAULTS[role];
+  if (!profile && empty) return `Set ${code(variable)} on the Paws host to choose one.`;
+  const all = (profile?.source?.variable ?? variable).replace(/_AGENT$/, "_*");
+  if (empty) return `Set by ${code(all)} on the Paws host.`;
+  const { sources = {} } = view.data!.defaults[role as AgentRole];
+  const set = PROFILE_FIELDS.filter((field) => sources[field]?.source === "environment");
+  if (set.length === 0) return `Set ${code(all)} on the Paws host to change it.`;
+  const names =
+    set.length === PROFILE_FIELDS.length
+      ? code(all)
+      : set
+          .map((field) => code(sources[field]!.variable, ` data-env-source="${field}"`))
+          .join(" and ");
+  return `Set by ${names} on the Paws host.`;
+}
+
+function defaultRow(view: SettingsView, role: DefaultRole): string {
+  const { label, hint, empty } = DEFAULTS[role];
+  const profile = view.data!.defaults[role];
+  const id = `default-${role}`;
+  const problems = role === "reviewer" ? settingsProblems(view.data!) : [];
+  const warnings = role === "reviewer" && view.saved ? (view.warnings ?? []) : [];
+  return `<div data-default="${role}">${settingsRow(
+    { label, controlId: id, hint },
+    `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view.catalogs) : empty)}" aria-describedby="${id}-hint ${id}-source"><p class="ds-hint" id="${id}-source">${defaultSource(view, role)}</p>${problems.map((problem) => `<p class="settings-agents-error" role="alert">${esc(problem)}</p>`).join("")}${
+      warnings.length
+        ? `<div class="settings-agents-warning" role="alert">${settingsStatus("attention", `${warnings.join(" ")} Closeout's review waits until a runner signs in to this agent.`)}</div>`
+        : ""
+    }`,
+  )}</div>`;
+}
+
+function presetFold(view: SettingsView, row: PresetRow, index: number): string {
+  const key = `preset-${index}`;
+  const error = rowError(view.error, row);
+  const message = (field: PresetField) =>
+    error?.field === field
+      ? `<p id="${key}-error" class="settings-agents-error" role="alert" tabindex="-1">${esc(error.text)}</p>`
+      : "";
+  const roleRow = (role: AgentRole, hint: string) =>
+    settingsRow(
+      { label: LABELS[role], hint },
+      `<div class="settings-agents-profile" role="group" aria-label="${LABELS[role]}">${profileFields(`${key}-${role}`, row.preset[role], view.catalogs)}</div>${role === "reviewer" ? message("reviewer") : ""}`,
+    );
+  return `<section data-preset-row="${index}">${settingsFold(
+    {
+      id: `${key}-editor`,
+      open: error !== null,
+      label: row.name || "New preset",
+      value: ROLES.map(
+        (role) => `${LABELS[role]}: ${profileSummary(row.preset[role], view.catalogs)}`,
+      ).join("\n"),
+    },
+    `${settingsRow(
+      {
+        label: "Name",
+        controlId: `${key}-name`,
+        hint: "1 to 40 letters, digits, spaces, dots, underscores or hyphens.",
+      },
+      `<input id="${key}-name" name="${key}-name" value="${esc(row.name)}" autocapitalize="none" spellcheck="false" ${error?.field === "name" ? `aria-invalid="true" aria-describedby="${key}-name-hint ${key}-error"` : `aria-describedby="${key}-name-hint"`}>${message("name")}`,
+    )}${roleRow("implementer", "Works on the changes a routing rule sends to this preset.")}${roleRow("reviewer", "Needs a different agent or model than the implementer.")}${settingsRow(
+      {
+        label: "Remove",
+        hint: "A routing rule that still names this preset has no effect.",
+      },
+      `<button class="btn compact" id="${key}-remove" type="button" data-settings="remove-preset" data-index="${index}">Remove preset<span class="sr-only"> ${esc(row.name)}</span></button>`,
+    )}`,
+  )}</section>`;
 }
 
 function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
@@ -216,16 +278,16 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${Object.entries(
+  return `<label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${Object.entries(
     AGENTS,
   )
     .map(
       ([id, name]) =>
         `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${name}</option>`,
     )
-    .join("")}</select></div>
-    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}</div>
-    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div></div>`;
+    .join("")}</select>
+    <label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="ds-hint" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}
+    <label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="ds-hint" role="status">Loading effort choices…</small>' : ""}`;
 }
 
 function schemaIssues(error: string): { path?: unknown[] }[] | null {
@@ -237,14 +299,30 @@ function schemaIssues(error: string): { path?: unknown[] }[] | null {
   }
 }
 
-function presetError(error: string | null, name: string): string | null {
-  if (!error) return null;
-  if (error === `Duplicate preset: ${name}` || error.startsWith(`Preset ${name}: `)) return error;
-  return schemaIssues(error)?.some(
-    (issue) => issue.path?.[0] === "presets" && issue.path[1] === name,
-  )
-    ? error
-    : null;
+type PresetField = "name" | "reviewer";
+
+/** The problem to show on a preset's own row, and the field it belongs to. */
+function rowError(
+  error: string | null,
+  row: PresetRow,
+): { field: PresetField; text: string } | null {
+  if (error === `Duplicate preset: ${row.name}`) return { field: "name", text: error };
+  if (error?.startsWith(`Preset ${row.name}: `)) return { field: "reviewer", text: error };
+  const issue = schemaIssues(error ?? "")?.find(
+    ({ path }) => path?.[0] === "presets" && path[1] === row.name,
+  );
+  if (issue && issue.path!.length === 2)
+    return {
+      field: "name",
+      text: "Use 1 to 40 letters, digits, spaces, dots, underscores or hyphens.",
+    };
+  if (issue)
+    return {
+      field: "reviewer",
+      text: "Paws can't use this agent, model or effort. Choose another.",
+    };
+  const problem = presetProblem(row);
+  return problem === null ? null : { field: "reviewer", text: problem };
 }
 
 function editableSettings({
@@ -281,29 +359,18 @@ export function createAgentSettings(
     error: null,
     saved: false,
   };
-  const paint = () => {
+  const paintBar = () => {
+    if (root?.isConnected) paintSaveBar("agent", agentSaveBar(view));
+  };
+  const paint = (preserveEdits = true) => {
     if (!root) return;
-    let heldFocus: string | null = null;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && root.contains(active)) {
-      heldFocus = active.id
-        ? `#${CSS.escape(active.id)}`
-        : active.getAttribute("name")
-          ? `[name="${active.getAttribute("name")}"]`
-          : active.dataset.profile
-            ? `[data-profile="${active.dataset.profile}"]`
-            : active.dataset.settings
-              ? `[data-settings="${active.dataset.settings}"]`
-              : null;
-    }
-    renderMarkup(root, renderAgentSettings(view));
-    if (heldFocus) root.querySelector<HTMLElement>(heldFocus)?.focus({ preventScroll: true });
+    renderMarkup(root, renderAgentSettings(view), { preserveEdits });
+    paintBar();
   };
   const revealError = () => {
-    if (!root?.isConnected) return;
-    const error =
-      root.querySelector<HTMLElement>('fieldset [role="alert"][tabindex="-1"]') ??
-      root.querySelector<HTMLElement>('#settings-feedback [role="alert"][tabindex="-1"]');
+    const error = root?.isConnected
+      ? root.querySelector<HTMLElement>('[data-preset-row] [role="alert"][tabindex="-1"]')
+      : null;
     error?.focus({ preventScroll: true });
     error?.scrollIntoView({ block: "center" });
   };
@@ -379,6 +446,7 @@ export function createAgentSettings(
   };
   const request = async (busy: string, operation: () => Promise<void>, revealFailure = false) => {
     const started = generation;
+    const previous = view.data;
     view.busy = busy;
     view.error = null;
     try {
@@ -391,7 +459,7 @@ export function createAgentSettings(
     } finally {
       if (started === generation) {
         view.busy = null;
-        paint();
+        paint(view.data === previous);
         invalidate();
         if (revealFailure && view.error) revealError();
       }
@@ -454,6 +522,7 @@ export function createAgentSettings(
       ) ?? [])
         editor.open = false;
       paint();
+      root?.querySelector<HTMLElement>("#add-preset")?.focus();
     }
   };
   const submit = (event: Event) => {
@@ -461,7 +530,9 @@ export function createAgentSettings(
     if (view.busy || !view.data || !engine) return;
     draft();
     const rows = view.presetRows ?? [];
-    if (settingsProblems(view.data).length || rows.some(presetProblem)) {
+    const [problem] = settingsProblems(view.data);
+    if (problem || rows.some(presetProblem)) {
+      view.error = problem ?? "Agent settings were not saved. Fix the marked preset.";
       paint();
       revealError();
       return;
@@ -535,10 +606,7 @@ export function createAgentSettings(
       if (effort) effort.value = "";
     }
     if (target instanceof HTMLInputElement && target.type !== "checkbox") {
-      const blocked = view.data ? settingsProblems(view.data).length > 0 : false;
-      if (!blocked) root?.querySelector("#settings-feedback")?.replaceChildren();
-      const save = root?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (save) save.disabled = blocked || (view.presetRows ?? []).some(presetProblem);
+      paintBar();
       return;
     }
     paint();
@@ -547,6 +615,10 @@ export function createAgentSettings(
       const field = root?.querySelector<HTMLElement>(`[name="${name}"]`);
       field?.focus();
     });
+  };
+  const reset = (event: Event) => {
+    event.preventDefault();
+    if (!view.busy && engine) void load();
   };
   return {
     stale() {
@@ -558,6 +630,7 @@ export function createAgentSettings(
       clearTimeout(catalogTimer);
       root?.removeEventListener("click", click);
       root?.removeEventListener("submit", submit);
+      root?.removeEventListener("reset", reset);
       root?.removeEventListener("change", change);
       root?.removeEventListener("input", change);
       const sourceChanged = engine !== nextEngine || reader !== nextReader;
@@ -572,6 +645,7 @@ export function createAgentSettings(
       }
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);
+      root.addEventListener("reset", reset);
       root.addEventListener("change", change);
       root.addEventListener("input", change);
       if (!engine) {
