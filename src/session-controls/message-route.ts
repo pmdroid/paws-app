@@ -9,6 +9,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
+  itemFiledIssuesSteps,
   linearSessionClientIdSteps,
   recordItemFiledIssueSteps,
   workspaceMember,
@@ -48,8 +49,11 @@ export const START_FRESH_NOT_FINISHED =
   "Start fresh begins again on finished or stopped work. Stop this work first.";
 export const START_FRESH_NEEDS_SESSION =
   "Start fresh needs a Linear agent session on this work for now.";
-export const START_FRESH_SUPERSEDED =
+const START_FRESH_SUPERSEDED =
   "This work already started fresh. Continue on the new session instead.";
+const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
+const START_FRESH_KEY_TAKEN =
+  "That request id is already used by other work. Try Start fresh again.";
 const NOT_AVAILABLE = "This session is not available.";
 const FRESH_START_KEY = "session.start_fresh:";
 
@@ -145,6 +149,12 @@ export async function sessionMessagePermission(
     if (pawsOnly && !native) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
     if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
       return { status: "conflict", error: START_FRESH_NOT_FINISHED };
+    if (native) {
+      // A dismissed proposal is terminal, but it never started; it is not finished work.
+      const start = await store.run((q) => workStartSteps(q, item.id));
+      if (start !== null && start.startedAt === null)
+        return { status: "conflict", error: START_FRESH_NOT_STARTED };
+    }
   }
   return { status: "allowed", item, actorId, name: member.name };
 }
@@ -164,10 +174,22 @@ function* freshNativeWorkSteps(
   if (!isNativeWork(current)) return { outcome: "conflict", error: START_FRESH_NEEDS_SESSION };
   if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(current.state))
     return { outcome: "conflict", error: START_FRESH_NOT_FINISHED };
+  const start = yield* workStartSteps(q, current.id);
+  if (start !== null && start.startedAt === null)
+    return { outcome: "conflict", error: START_FRESH_NOT_STARTED };
   const requestId = message.requestId ?? message.key;
   const key = freshStartKey(current.id, requestId);
+  // A New work key can be anything, including our prefix. Only a child this item recorded as
+  // its fresh start counts, so unrelated work can neither replay nor supersede the request.
+  const linkedChildren = new Set(
+    (yield* itemFiledIssuesSteps(q, current.id))
+      .filter((row) => row.sourceKind === ITEM_DEPENDENCY)
+      .map((row) => row.sourceRef),
+  );
   const existing = yield* workStartForKeySteps(q, message.workspaceId, key);
   if (existing !== null) {
+    if (!linkedChildren.has(existing.itemId))
+      return { outcome: "conflict", error: START_FRESH_KEY_TAKEN };
     const prior = yield* getWorkItemSteps(q, existing.itemId);
     return prior === null
       ? { outcome: "conflict", error: START_FRESH_SUPERSEDED }
@@ -178,8 +200,8 @@ function* freshNativeWorkSteps(
     message.workspaceId,
     freshStartPrefix(current.id),
   );
-  if (earlier.length > 0) return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
-  const start = yield* workStartSteps(q, current.id);
+  if (earlier.some((row) => linkedChildren.has(row.itemId)))
+    return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
   const modes = yield* getTaskModesSteps(q, [current.id]);
   const repository = bound ? `${bound.owner}/${bound.repo}` : (start?.repository ?? null);

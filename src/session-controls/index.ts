@@ -10,7 +10,6 @@ export {
   sessionMessagePermission,
   START_FRESH_NEEDS_SESSION,
   START_FRESH_NOT_FINISHED,
-  START_FRESH_SUPERSEDED,
 } from "./message-route";
 export type {
   SendSessionMessage,

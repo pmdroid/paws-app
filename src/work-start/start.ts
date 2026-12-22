@@ -235,16 +235,33 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   return { ok: true, started: true, item, start: (yield* workStartSteps(q, start.itemId))! };
 }
 
+/** A newly saved proposal whose start was refused; the savepoint rolls it back. */
+class SaveAndStartRefused extends Error {
+  constructor(readonly result: Extract<StartWorkResult, { ok: false }>) {
+    super("saved work could not start");
+  }
+}
+
 /** Save and start in one step, as the New work form and a source delegation do. */
 export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartWorkResult> {
-  const saved = yield* saveWorkSteps(q, { ...input, needsApproval: false });
-  if (!saved.ok) return saved;
-  return yield* startWorkSteps(q, {
-    actor: input.actor,
-    itemId: saved.item.id,
-    expectedVersion: saved.start.version,
-    ...(input.now !== undefined ? { now: input.now } : {}),
-  });
+  try {
+    return yield* q.transaction(function* (tx) {
+      const saved = yield* saveWorkSteps(tx, { ...input, needsApproval: false });
+      if (!saved.ok) return saved;
+      const started = yield* startWorkSteps(tx, {
+        actor: input.actor,
+        itemId: saved.item.id,
+        expectedVersion: saved.start.version,
+        ...(input.now !== undefined ? { now: input.now } : {}),
+      });
+      // A new proposal that fails admission (repository or actor changed) must not commit.
+      if (saved.created && !started.ok) throw new SaveAndStartRefused(started);
+      return started;
+    });
+  } catch (error) {
+    if (error instanceof SaveAndStartRefused) return error.result;
+    throw error;
+  }
 }
 
 export type ReviseWorkInput = {

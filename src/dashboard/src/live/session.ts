@@ -3,6 +3,7 @@ import {
   linearQuestionMirrorSteps,
   sessionActivitySteps,
   workspaceMemberNamesSteps,
+  workStartSteps,
   type Q,
   type Steps,
 } from "../../../db";
@@ -40,6 +41,9 @@ export function* sessionTimelineSteps(
     ? own
     : own.filter((entry) => entry.sourceKey.startsWith(PERSON_ACTION));
   const finished = TERMINAL.has(item.state);
+  // A dismissed proposal is terminal but never started: it has no finished session to continue.
+  const start = native && finished ? yield* workStartSteps(q, item.id) : null;
+  const startable = native && (start === null || start.startedAt !== null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
@@ -58,8 +62,8 @@ export function* sessionTimelineSteps(
     mirrorQuestions: mirror,
     // Finished work with no Linear session can start fresh; work with an unsupported source
     // keeps its old refusal and shows no box once finished.
-    messageItemId: finished && pawsOnly && !native ? null : item.id,
-    startFresh: finished && (!pawsOnly || native),
+    messageItemId: finished && pawsOnly && !startable ? null : item.id,
+    startFresh: finished && (!pawsOnly || startable),
     activities: activities.map((entry) => ({
       kind: entry.kind,
       body: entry.body,

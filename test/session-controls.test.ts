@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -31,12 +31,11 @@ import {
   SESSION_MESSAGE_NOT_RUNNING,
   SESSION_MESSAGE_PATH,
   START_FRESH_NOT_FINISHED,
-  START_FRESH_SUPERSEDED,
   handleSessionMessage,
   runQueuedSessionMessage,
   type SendSessionMessage,
 } from "../src/session-controls";
-import { saveAndStartWork } from "../src/work-start";
+import { dismissWork, saveAndStartWork, saveWork } from "../src/work-start";
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -374,7 +373,9 @@ test("fresh native session starts once", async () => {
       options,
     );
     expect(late?.status).toBe(409);
-    expect(((await late!.json()) as { error: string }).error).toBe(START_FRESH_SUPERSEDED);
+    expect(((await late!.json()) as { error: string }).error).toBe(
+      "This work already started fresh. Continue on the new session instead.",
+    );
     expect(await listWorkItems(db)).toHaveLength(2);
   } finally {
     await close();
@@ -514,6 +515,300 @@ test("a queued fresh native start rechecks the repository on the worker", async 
     );
     expect(retried?.status).toBe(200);
     expect(await listWorkItems(db)).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
+test("fresh native start refuses a dismissed proposal that never started", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const saved = await saveWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort widgets",
+      brief: "Sort widgets by colour.",
+      repository: null,
+      mode: "code",
+      idempotencyKey: "dismissed-proposal",
+      needsApproval: true,
+      now: NOW - 10,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    const dismissed = await dismissWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      itemId: saved.item.id,
+      now: NOW - 5,
+    });
+    expect(dismissed.ok).toBe(true);
+    const response = await handleSessionMessage(
+      message({
+        itemId: saved.item.id,
+        message: "Continue.",
+        requestId: "fresh-dismissed",
+        startFresh: true,
+      }),
+      {
+        store: db,
+        principal: PAT,
+        sessionIds: [],
+        send: (async () => "sent") as SendSessionMessage,
+        now: () => NOW + 5,
+      },
+    );
+    expect(response?.status).toBe(409);
+    expect(((await response!.json()) as { error: string }).error).toBe(
+      "Start fresh begins from work that has started.",
+    );
+    expect(await listWorkItems(db)).toHaveLength(1);
+    expect(await sessionTimeline(db, saved.item.id)).toMatchObject({
+      messageItemId: null,
+      startFresh: false,
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("fresh native start ignores New work keys that only look like fresh starts", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const origin = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort widgets",
+      brief: "Sort widgets by colour.",
+      repository: null,
+      mode: "answer",
+      idempotencyKey: "collision-origin",
+      now: NOW - 10,
+    });
+    if (!origin.ok) throw new Error(origin.refusal.message);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "completed" })
+        .where(eq(q.t.workItem.id, origin.item.id)),
+    );
+    const lookalike = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Unrelated work",
+      brief: "Does not come from the finished session.",
+      repository: null,
+      mode: "answer",
+      idempotencyKey: `session.start_fresh:${origin.item.id}:not-this-request`,
+      now: NOW - 8,
+    });
+    if (!lookalike.ok) throw new Error(lookalike.refusal.message);
+    const options = {
+      store: db,
+      principal: PAT,
+      sessionIds: [] as string[],
+      send: (async () => "sent") as SendSessionMessage,
+      now: () => NOW + 5,
+    };
+    // A lookalike prefix key does not supersede the finished item.
+    const started = await handleSessionMessage(
+      message({
+        itemId: origin.item.id,
+        message: "Add sorting tests.",
+        requestId: "fresh-real",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(started?.status).toBe(200);
+    let items = await listWorkItems(db);
+    expect(items).toHaveLength(3);
+    const fresh = items.find(
+      (item) => item.id !== origin.item.id && item.id !== lookalike.item.id,
+    )!;
+    expect(fresh.state).toBe("queued");
+    expect(fresh.brief?.issue.description).toContain("Add sorting tests.");
+
+    // An exact lookalike key is a conflict, not a successful replay.
+    const second = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort more widgets",
+      brief: "Sort more widgets by colour.",
+      repository: null,
+      mode: "answer",
+      idempotencyKey: "collision-origin-2",
+      now: NOW - 9,
+    });
+    if (!second.ok) throw new Error(second.refusal.message);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "completed" })
+        .where(eq(q.t.workItem.id, second.item.id)),
+    );
+    const taken = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Already took the key",
+      brief: "Does not come from the second finished session.",
+      repository: null,
+      mode: "answer",
+      idempotencyKey: `session.start_fresh:${second.item.id}:taken`,
+      now: NOW - 7,
+    });
+    if (!taken.ok) throw new Error(taken.refusal.message);
+    const collision = await handleSessionMessage(
+      message({
+        itemId: second.item.id,
+        message: "Continue.",
+        requestId: "taken",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(collision?.status).toBe(409);
+    expect(((await collision!.json()) as { error: string }).error).toBe(
+      "That request id is already used by other work. Try Start fresh again.",
+    );
+    items = await listWorkItems(db);
+    expect(items).toHaveLength(5);
+    expect(items.find((item) => item.id === taken.item.id)?.state).toBe("queued");
+  } finally {
+    await close();
+  }
+});
+
+test("fresh native start rolls back a proposal refused at admission", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/widgets",
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        defaultBranch: "main",
+        refreshedAt: NOW,
+      }),
+    );
+    const origin = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort widgets",
+      brief: "Sort widgets by colour.",
+      repository: "acme/widgets",
+      mode: "code",
+      idempotencyKey: "rollback-origin",
+      now: NOW - 10,
+    });
+    if (!origin.ok) throw new Error(origin.refusal.message);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "completed" })
+        .where(eq(q.t.workItem.id, origin.item.id)),
+    );
+    const options = {
+      store: db,
+      principal: PAT,
+      sessionIds: [] as string[],
+      send: (async () => "sent") as SendSessionMessage,
+      now: () => NOW + 5,
+    };
+    await db.run((q) =>
+      q.exec(
+        q.orm.execute(
+          sql`CREATE FUNCTION fail_fresh_admission() RETURNS trigger AS $$ BEGIN DELETE FROM repository_catalog WHERE repository = 'acme/widgets'; RETURN NEW; END $$ LANGUAGE plpgsql`,
+        ),
+      ),
+    );
+    await db.run((q) =>
+      q.exec(
+        q.orm.execute(
+          sql`CREATE TRIGGER fail_fresh_admission AFTER INSERT ON work_start FOR EACH ROW WHEN (NEW.idempotency_key LIKE 'session.start_fresh:%') EXECUTE FUNCTION fail_fresh_admission()`,
+        ),
+      ),
+    );
+    const refused = await handleSessionMessage(
+      message({
+        itemId: origin.item.id,
+        message: "Add sorting tests.",
+        requestId: "fresh-retry",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(refused?.status).toBe(409);
+    expect(await listWorkItems(db)).toHaveLength(1);
+    await db.run((q) =>
+      q.exec(q.orm.execute(sql`DROP TRIGGER fail_fresh_admission ON work_start`)),
+    );
+    const retried = await handleSessionMessage(
+      message({
+        itemId: origin.item.id,
+        message: "Add sorting tests.",
+        requestId: "fresh-retry",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(retried?.status).toBe(200);
+    let items = await listWorkItems(db);
+    expect(items).toHaveLength(2);
+    const fresh = items.find((item) => item.id !== origin.item.id)!;
+    expect(fresh.state).toBe("queued");
+    expect(fresh.sessionId).not.toBe(fresh.id);
+
+    // A different request id after another refused admission is not superseded.
+    const second = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort more widgets",
+      brief: "Sort more widgets by colour.",
+      repository: "acme/widgets",
+      mode: "code",
+      idempotencyKey: "rollback-origin-2",
+      now: NOW - 9,
+    });
+    if (!second.ok) throw new Error(second.refusal.message);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "completed" })
+        .where(eq(q.t.workItem.id, second.item.id)),
+    );
+    await db.run((q) =>
+      q.exec(
+        q.orm.execute(
+          sql`CREATE TRIGGER fail_fresh_admission AFTER INSERT ON work_start FOR EACH ROW WHEN (NEW.idempotency_key LIKE 'session.start_fresh:%') EXECUTE FUNCTION fail_fresh_admission()`,
+        ),
+      ),
+    );
+    const refusedAgain = await handleSessionMessage(
+      message({
+        itemId: second.item.id,
+        message: "Add more tests.",
+        requestId: "fresh-refused",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(refusedAgain?.status).toBe(409);
+    await db.run((q) =>
+      q.exec(q.orm.execute(sql`DROP TRIGGER fail_fresh_admission ON work_start`)),
+    );
+    const otherRequest = await handleSessionMessage(
+      message({
+        itemId: second.item.id,
+        message: "Add more tests.",
+        requestId: "fresh-after-refusal",
+        startFresh: true,
+      }),
+      options,
+    );
+    expect(otherRequest?.status).toBe(200);
+    items = await listWorkItems(db);
+    expect(items).toHaveLength(4);
+    const secondFresh = items.find(
+      (item) => item.id !== origin.item.id && item.id !== fresh.id && item.id !== second.item.id,
+    )!;
+    expect(secondFresh.state).toBe("queued");
+    await db.run((q) => q.exec(q.orm.execute(sql`DROP FUNCTION fail_fresh_admission()`)));
   } finally {
     await close();
   }
