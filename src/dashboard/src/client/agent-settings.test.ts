@@ -83,8 +83,7 @@ describe("agent settings", () => {
     expect(html).not.toContain("<h2>Queue</h2>");
     expect(html).not.toContain("queue-start-timeout");
     expect(html).not.toContain("queue-owner-cap");
-    expect(renderSettingsPage("agents")).not.toContain('id="time-limit-settings"');
-    expect(renderSettingsPage("agents")).not.toContain('id="queue-settings"');
+    expect(renderSettingsPage("agents")).not.toContain('id="limit-settings"');
   });
 
   test("workspace settings remain reachable before any status items exist", () => {
