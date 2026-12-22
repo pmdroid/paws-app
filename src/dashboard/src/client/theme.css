@@ -2288,8 +2288,14 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   background: var(--accent);
   content: "";
 }
+.issue-row [data-issue-open]:focus-visible {
+  outline: none;
+}
 [data-issue-group="done"] .issue-title a {
   color: var(--g8);
+}
+[data-issue-group="ci"] .ds-group .ds-glyph {
+  color: var(--wait);
 }
 .issue-row > span,
 .issue-title a {
@@ -2364,6 +2370,13 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   color: var(--g7);
   font-variant-numeric: tabular-nums;
 }
+.issue-detail.phase-cell {
+  flex-wrap: wrap;
+  height: 1lh;
+}
+.issue-detail .phase-text {
+  max-width: 100%;
+}
 @container issue-grid (width < 1480px) {
   .phase-more {
     display: none;
@@ -2424,7 +2437,14 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .work-panel form {
   display: flex;
   flex-direction: column;
+  gap: 0;
   max-height: inherit;
+}
+@media (max-width: 1200px) {
+  .work-panel {
+    top: 128px;
+    max-height: calc(100dvh - 128px - var(--s-5));
+  }
 }
 .work-panel :is(header, footer) {
   display: flex;
