@@ -90,7 +90,7 @@ export function focusFilterOnSlash(input: HTMLInputElement | null) {
       ) ||
       document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
       input.disabled ||
-      document.querySelector(".issue-picker:popover-open") ||
+      document.querySelector(":is(.issue-picker, .work-panel):popover-open") ||
       input.getClientRects().length === 0
     )
       return;

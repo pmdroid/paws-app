@@ -67,7 +67,7 @@ export function parseWorkFiles(body: unknown): WorkFiles | null {
   };
 }
 
-function size(bytes: number): string {
+export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -77,7 +77,7 @@ const mib = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MiB`;
 
 function fileLine(file: WorkFileEntry, who: string): string {
   const when = file.createdAt ? ` · ${timestamp.format(new Date(file.createdAt))}` : "";
-  return `<li><a href="${esc(file.url)}" download="${esc(file.filename)}">${esc(file.filename)}</a> <span class="issue-meta">${esc(size(file.sizeBytes))} · ${esc(who)}${esc(when)}</span></li>`;
+  return `<li><a href="${esc(file.url)}" download="${esc(file.filename)}">${esc(file.filename)}</a> <span class="issue-meta">${esc(fileSize(file.sizeBytes))} · ${esc(who)}${esc(when)}</span></li>`;
 }
 
 /** The Files section of a work item with no issue: what was attached and what the agent made. */

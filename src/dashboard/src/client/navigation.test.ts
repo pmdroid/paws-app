@@ -62,7 +62,9 @@ test("empty pages retain their own heading and empty state", () => {
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     if (view === "issues") {
       expect(html).toContain("<h1>Issues</h1>");
-      expect(html).toContain("No issues yet. Delegate an issue to Paws in Linear.");
+      expect(html).toContain("No issues yet");
+      expect(html).not.toContain("Linear.");
+      expect(html).not.toContain('class="issue-grid"');
     } else if (view === "questions") {
       expect(html).toContain("<h1>Questions</h1>");
       expect(html).toContain('role="status"');
