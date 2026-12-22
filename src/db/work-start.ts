@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, like, or, sql } from "drizzle-orm";
 import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -70,6 +70,24 @@ export function* workStartForKeySteps(
       ),
   );
   return row ? startRecordOf(row) : null;
+}
+
+/** Start requests in a workspace whose idempotency key starts with `prefix`. */
+export function* workStartsForKeyPrefixSteps(
+  q: Q,
+  workspaceId: string,
+  prefix: string,
+): Steps<WorkStartRecord[]> {
+  const { workStart } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(workStart)
+      .where(
+        and(eq(workStart.workspaceId, workspaceId), like(workStart.idempotencyKey, `${prefix}%`)),
+      ),
+  );
+  return rows.map(startRecordOf);
 }
 
 export type ProposedWorkInsert = {

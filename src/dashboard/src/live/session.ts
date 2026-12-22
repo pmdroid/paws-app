@@ -26,9 +26,13 @@ export function* sessionTimelineSteps(
     sessionKey: string | null;
     linearIssueId: string | null;
     state: string;
+    /** The outside issue the work came from, when it came from one. */
+    issue?: { provider: string } | null;
   },
 ): Steps<StatusSessionTimeline> {
   const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
+  /** Work that started in Paws with no source can start a new session fresh. */
+  const native = pawsOnly && (item.issue ?? null) === null;
   // Sibling items can share one Linear session, so the page reads only this item's own posts.
   // History lists the Linear posts of other work; what people did from Paws shows here too.
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
@@ -52,9 +56,10 @@ export function* sessionTimelineSteps(
   return {
     pawsOnly,
     mirrorQuestions: mirror,
-    // Finished work with no Linear session has no conversation to continue.
-    messageItemId: pawsOnly && finished ? null : item.id,
-    startFresh: finished && !pawsOnly,
+    // Finished work with no Linear session can start fresh; work with an unsupported source
+    // keeps its old refusal and shows no box once finished.
+    messageItemId: finished && pawsOnly && !native ? null : item.id,
+    startFresh: finished && (!pawsOnly || native),
     activities: activities.map((entry) => ({
       kind: entry.kind,
       body: entry.body,

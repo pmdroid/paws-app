@@ -84,7 +84,7 @@ describe("session section", () => {
     expect(html).toContain("This work has no Linear issue");
   });
 
-  test("offers a message box, and Start fresh only on finished work with a Linear session", () => {
+  test("offers a message box, and Start fresh on finished work with a session or no source", () => {
     expect(sessionSection(timeline())).not.toContain("data-session-message");
     const running = sessionSection(timeline({ messageItemId: "item-<1>", startFresh: false }));
     expect(running).toContain('data-session-message="item-&lt;1&gt;"');
