@@ -156,14 +156,6 @@ export function* sessionRepositoriesAllowedSteps(
   return allowed;
 }
 
-export async function sessionRepositoriesAllowed(
-  store: Db,
-  sessionIds: readonly string[],
-  repositories: readonly string[],
-): Promise<Set<string>> {
-  return store.run((q) => sessionRepositoriesAllowedSteps(q, sessionIds, repositories));
-}
-
 /** Whether the session belongs to the workspace and its team may use the repository. */
 export function* workspaceSessionRepositoryAllowedSteps(
   q: Q,

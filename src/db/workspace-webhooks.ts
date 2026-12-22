@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, like } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
-import { workspaceMemberUsableWhere } from "./workspace";
-import { MAX_WORK_ITEM_PROJECT_LENGTH } from "../core";
+import { ownerWorkspaceSteps } from "./item-workspace";
+import { MAX_WORK_ITEM_PROJECT_LENGTH, WORK_KEY_FORMAT } from "../core";
 import type { Q, Steps } from "./db";
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -94,7 +94,6 @@ const decode = (raw: string | null) =>
     : [];
 const deliveryKey = (workspace: string, subscription: string) =>
   `webhook:${workspace}:${subscription}:`;
-const identifier = /^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,9}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A plain project id as a work item keeps it: trimmed, printable and of bounded length. */
 const plainProject = (id: string) =>
@@ -259,32 +258,6 @@ export function* webhookItemScopeSteps(
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
 }
 
-/**
- * The workspace of work with no issue: the one its start record names, for work saved through the
- * start command. Older work with no start record falls back to the one workspace its owner may
- * use, or null when there is none or more than one.
- */
-function* ownerWorkspaceSteps(q: Q, itemId: string): Steps<string | null> {
-  const { workItem, workspaceMember, workStart } = q.t;
-  const started = yield* q.one(
-    q.orm
-      .select({ workspaceId: workStart.workspaceId })
-      .from(workStart)
-      .where(eq(workStart.itemId, itemId)),
-  );
-  if (started) return started.workspaceId;
-  const rows = yield* q.all(
-    q.orm
-      .select({ workspaceId: workspaceMember.workspaceId })
-      .from(workItem)
-      .innerJoin(workspaceMember, eq(workspaceMember.userId, workItem.ownerUserId))
-      .where(and(eq(workItem.id, itemId), workspaceMemberUsableWhere(workspaceMember)))
-      .orderBy(asc(workspaceMember.workspaceId))
-      .limit(2),
-  );
-  return rows.length === 1 ? rows[0]!.workspaceId : null;
-}
-
 /** True when a subscription's project choice covers an event from this project. */
 export const webhookCoversProject = (
   subscription: Pick<WebhookSubscription, "projectId">,
@@ -294,15 +267,25 @@ export const webhookCoversProject = (
 
 function* actionableQuestionSteps(
   q: Q,
-  itemId: string,
+  item: { id: string; sessionId: string },
   questionId: string,
+  status: "open" | "answered",
 ): Steps<WaitShape | null> {
   const { question } = q.t;
+  // The question must still be the one Paws stored for this item's current session.
   const row = yield* q.one(
     q.orm
       .select({ kind: question.kind, reason: question.reason })
       .from(question)
-      .where(and(eq(question.id, questionId), eq(question.itemId, itemId))),
+      .where(
+        and(
+          eq(question.id, questionId),
+          eq(question.itemId, item.id),
+          eq(question.sessionId, item.sessionId),
+          eq(question.status, status),
+          isNull(question.cancelledAt),
+        ),
+      ),
   );
   return row !== undefined && isActionableWait(row) ? row : null;
 }
@@ -347,7 +330,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     fromLinear
       ? !item.sessionKey ||
         issueKey === null ||
-        !identifier.test(issueKey) ||
+        !WORK_KEY_FORMAT.test(issueKey) ||
         !uuid.test(issueId) ||
         (projectId !== null && !uuid.test(projectId))
       : projectId !== null && !plainProject(projectId)
@@ -376,7 +359,12 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     case "question.opened":
     case "question.answered": {
       // Only a wait that needs a person announces itself, so every answer had an opening.
-      const wait = yield* actionableQuestionSteps(q, item.id, source.questionId);
+      const wait = yield* actionableQuestionSteps(
+        q,
+        item,
+        source.questionId,
+        source.type === "question.answered" ? "answered" : "open",
+      );
       if (wait === null) return;
       identity = source.questionId;
       data = {

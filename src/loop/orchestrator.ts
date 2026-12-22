@@ -802,7 +802,6 @@ import {
   pendingVisualReviewSteps,
   planVisualReviewCarry,
   postNoteSteps,
-  remindVisualReview,
   reviewable,
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
@@ -2151,7 +2150,7 @@ export class Orchestrator {
       )) &&
       isResponseTaskMode(await this.store.run((q) => getTaskModeSteps(q, questionItem.id))),
     );
-    const outcome = await this.deliverPrompt(event, responseMode);
+    const outcome = await this.deliverPrompt(event, question?.id, responseMode);
     if (event.sessionId) {
       const sessionId = event.sessionId;
       const eventKey = event.dedupeKey;
@@ -2761,11 +2760,6 @@ export class Orchestrator {
           now: this.now(),
         }),
       );
-    });
-    jobs.register(JOB_KIND.visualReviewReminder, async (job, context) => {
-      const questionId = readString(job.payload, "questionId");
-      if (!(await context.isCurrent()) || questionId === null) return;
-      if (await remindVisualReview(this.store, questionId, this.now())) await this.flush();
     });
     jobs.register(JOB_KIND.linkAskReminder, async (job, context) => {
       const questionId = readString(job.payload, "questionId");
@@ -10112,7 +10106,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * Classifies the head about to be published and stores its tier. The settings globs are read
-   * on every publication, so a change in Settings › Merging applies to the next head. When the
+   * on every publication, so a change in Workspace › Merging applies to the next head. When the
    * paths cannot be read the head gets no stored tier and the pull request says the risk is
    * unknown; a head without a stored tier is unclassified, never normal.
    */
@@ -10809,7 +10803,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   /**
-   * Settings → Merging for this task: the workspace default, kept with the task together with the
+   * Workspace → Merging for this task: the workspace default, kept with the task together with the
    * issue's Linear project and labels once Linear answers, or the item's own project and labels
    * when Linear is not connected. A failed Linear read tries again next time.
    */
@@ -11178,7 +11172,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async deliverPrompt(
     event: AcceptedLinearEvent,
-    redirect = false,
+    expectedQuestionId: string | undefined,
+    redirect: boolean,
   ): Promise<"answered" | "redirect" | "rejected"> {
     const sessionId = event.sessionId;
     let answer = event.body?.trim() ?? "";
@@ -11187,7 +11182,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (await this.store.run((q) => questionReplyConsumedSteps(q, pawsSession, event.dedupeKey)))
       return "rejected";
     const open = await this.store.run((q) => findOpenQuestionSteps(q, pawsSession));
-    if (open === null) return "rejected";
+    if (open === null || open.id !== expectedQuestionId) return "rejected";
     const createdAt =
       event.activityCreatedAtMs === undefined ? event.updatedAtMs : event.activityCreatedAtMs;
     if (createdAt === null || createdAt <= open.createdAt) return "rejected";
@@ -11218,6 +11213,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const user = answerer(answeredBy);
     if (user === null) return "rejected";
+    // A different question can become current while awaiting an authorization or item read.
+    const reply = (): QuestionReply => ({
+      sessionId: pawsSession,
+      expectedQuestionId: open.id,
+      deliveryId: event.dedupeKey,
+      body: answer,
+      answeredBy,
+      now: this.now(),
+    });
     if (open.kind === "visual-review") {
       const review = await this.store.run((q) => getVisualReviewSteps(q, open.id));
       const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
@@ -11297,13 +11301,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (open.kind === "ci-help" && open.reason === MERGE_REVIEW_REASON)
     ) {
       const outcome = await this.answerInStore(
-        {
-          sessionId: pawsSession,
-          deliveryId: event.dedupeKey,
-          body: answer,
-          answeredBy,
-          now: this.now(),
-        },
+        reply(),
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11323,13 +11321,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       )
         return "rejected";
       const outcome = await this.answerInStore(
-        {
-          sessionId: pawsSession,
-          deliveryId: event.dedupeKey,
-          body: answer,
-          answeredBy,
-          now: this.now(),
-        },
+        reply(),
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11374,13 +11366,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const answered = yield* answerSteps(
         q,
-        {
-          sessionId: pawsSession,
-          deliveryId: event.dedupeKey,
-          body: answer,
-          answeredBy,
-          now: now(),
-        },
+        reply(),
         questionEffects(store, {
           maxAwakeMs: caps?.maxAwakeMs,
           timeLimits: caps?.limits,
@@ -14390,7 +14376,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.askCloseoutHelp(
         item,
         undefined,
-        `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nChange the reviewer in Settings › Agents, then retry.`,
+        `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nChange the reviewer in Workspace › Agents, then retry.`,
         reviewerFault,
       );
       return;
@@ -14438,7 +14424,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const names = held.map((entry) => entry.key).join(", ");
     return {
       key,
-      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Settings › Agents to retry sooner.`,
+      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Workspace › Agents to retry sooner.`,
     };
   }
 
@@ -15166,7 +15152,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const answered = yield* answerSteps(
         q,
-        { sessionId, deliveryId: eventKey, body: answer, answeredBy, now },
+        {
+          sessionId,
+          expectedQuestionId: open.id,
+          deliveryId: eventKey,
+          body: answer,
+          answeredBy,
+          now,
+        },
         effects,
       );
       return answered.status === "answered" ? ("answered" as const) : ("rejected" as const);

@@ -1,7 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { loadSettings, useSettingsStore } from "../src/config";
-import { failMemberVmStep, insertMemberVm, putWorkspaceUser, syncWorkspaceMember } from "../src/db";
+import {
+  failMemberVmStepSteps,
+  insertMemberVmSteps,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+} from "../src/db";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "../src/provisioning";
 import {
@@ -185,16 +190,20 @@ test("GET with a workspace lists each provider's runner VMs, whatever Create VM'
     ["vm-2", "w1", "exe-dev"],
     ["vm-3", "w2", "boat"],
   ] as const)
-    await insertMemberVm(db, {
-      id,
-      workspaceId,
-      userId: "u1",
-      vmName: id,
-      pool: null,
-      provider,
-      now: 1,
-    });
-  await failMemberVmStep(db, { id: "vm-2", step: "create", failure: "exe.dev refused", now: 2 });
+    await db.run((q) =>
+      insertMemberVmSteps(q, {
+        id,
+        workspaceId,
+        userId: "u1",
+        vmName: id,
+        pool: null,
+        provider,
+        now: 1,
+      }),
+    );
+  await db.run((q) =>
+    failMemberVmStepSteps(q, { id: "vm-2", step: "create", failure: "exe.dev refused", now: 2 }),
+  );
   const response = await providers(new Request(`${base}/vm-providers`), "admin", "w1");
   const body = (await response.json()) as Record<string, { vms?: unknown }>;
   expect(body.boat!.vms).toEqual([

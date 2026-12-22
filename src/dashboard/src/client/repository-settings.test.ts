@@ -64,21 +64,12 @@ test("settings have no Linear page", async () => {
   expect(calls.some((call) => call.path.endsWith("/linear-comments"))).toBe(false);
   expect(isWorkspacePage("linear")).toBe(false);
 });
-const NOTE =
-  "VM size, Rulecheck mode and description are set in each repository's .agents/paws.yaml.";
 const REMOVED = ["repository-vm", "repository-rules", "repository-descriptions"];
 const removedCalls = () =>
   calls.filter(({ path }) => REMOVED.some((name) => path.endsWith(`/api/settings/${name}`)));
 function expectNoRepositoryEditors(root: Element) {
   const text = root.textContent ?? "";
-  for (const removed of [
-    "VM cap",
-    "VM pin",
-    "Save VM settings",
-    "Save rule",
-    "Monitor",
-    "Add description",
-  ])
+  for (const removed of ["Save VM settings", "Save rule", "Monitor", "Add description"])
     expect(text).not.toContain(removed);
   expect(root.querySelectorAll("button").length).toBeLessThanOrEqual(1);
   expect(
@@ -87,13 +78,19 @@ function expectNoRepositoryEditors(root: Element) {
     ),
   ).toBeNull();
 }
-test("admins and members see only the paws.yaml line and make no settings request", async () => {
+test("admins and members see where each repository setting lives and make no settings request", async () => {
   for (const admin of [true, false]) {
     calls.length = 0;
     await mount("repositories", admin);
     const root = window.document.querySelector("#repositories-settings")!;
-    expect(root.textContent).toBe(NOTE);
-    expect(root.querySelector("p.sub code")?.textContent).toBe(".agents/paws.yaml");
+    expect([...root.querySelectorAll(".ds-setting")].map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^Description.*description in \.agents\/paws\.yaml$/),
+      expect.stringMatching(/^VM size.*vm in \.agents\/paws\.yaml$/),
+      expect.stringMatching(/^Rulecheck mode.*rulecheck\.mode in \.agents\/paws\.yaml$/),
+    ]);
+    expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe(
+      "From the repository",
+    );
     expect(root.querySelector("form")).toBeNull();
     expect(root.textContent).not.toContain("GitHub access");
     expectNoRepositoryEditors(root);

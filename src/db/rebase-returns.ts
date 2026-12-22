@@ -60,14 +60,6 @@ export function* countRebaseReturnsSteps(q: Q, itemId: string, sinceActivationId
   return Number(row?.n ?? 0);
 }
 
-export async function countRebaseReturns(
-  store: Db,
-  itemId: string,
-  sinceActivationId: number,
-): Promise<number> {
-  return store.run((q) => countRebaseReturnsSteps(q, itemId, sinceActivationId));
-}
-
 export function* listRebaseReturnsSteps(
   q: Q,
   itemId: string,

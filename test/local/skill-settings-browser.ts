@@ -77,7 +77,8 @@ try {
   await page.goto(`http://127.0.0.1:${server.port}/settings/brief`);
   await page.getByRole("heading", { name: "Skills" }).waitFor();
   await page.getByText("review-paws").first().waitFor();
-  await page.getByLabel("Add a skill").fill("impeccable@2.4.1");
+  await page.locator("#skill-add > summary").click();
+  await page.locator("#skill-source").fill("impeccable@2.4.1");
   await page.getByLabel("Grok").uncheck();
   await page.getByRole("button", { name: "Add skill" }).click();
   await page.getByText("Added impeccable 2.4.1.").waitFor();
@@ -109,8 +110,12 @@ try {
   );
   await page.screenshot({ path: `${output}/agents-390.png`, fullPage: true });
   console.log(JSON.stringify({ output, desktop, widths }));
+  // On a phone the table scrolls inside its own region; the page never does.
   for (const measured of [desktop, widths])
-    if (measured.document > measured.viewport || measured.table > measured.tableBox)
+    if (
+      measured.document > measured.viewport ||
+      (measured === desktop && measured.table > measured.tableBox)
+    )
       throw new Error(`Horizontal scroll: ${JSON.stringify(measured)}`);
 } finally {
   await browser.close();

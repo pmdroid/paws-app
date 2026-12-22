@@ -467,7 +467,7 @@ async function bearer(operation: ProvisioningOperation, read: ExeDevTokenReader)
     throw new ProvisioningError(
       operation,
       "no_token",
-      `boat ${operation}: the boat key is missing or unreadable. Save it on Settings › Runner VMs.`,
+      `boat ${operation}: the boat key is missing or unreadable. Save it on Workspace › Runner VMs.`,
     );
   return trimmed;
 }

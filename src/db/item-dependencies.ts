@@ -373,13 +373,6 @@ export function* saveDependencySnapshotSteps(q: Q, snapshot: NewDependencySnapsh
   );
 }
 
-export async function saveDependencySnapshot(
-  store: Db,
-  snapshot: NewDependencySnapshot,
-): Promise<void> {
-  await store.run((q) => saveDependencySnapshotSteps(q, snapshot));
-}
-
 export function* listManagedBlockerItemsSteps(
   q: Q,
   input: { workspaceId: string; issueId: string; itemId: string; withRepository?: true },
@@ -421,28 +414,6 @@ export function* listManagedBlockerItemsSteps(
     mode: row.mode as TaskMode | null,
     ...(input.withRepository ? { repository: owner && repo ? `${owner}/${repo}` : null } : {}),
   }));
-}
-
-export function* listDelegationExternalEvidenceSteps(
-  q: Q,
-  workspaceId: string,
-  delegationId: string,
-) {
-  const { itemDependencySnapshot, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ evidence: itemDependencySnapshot.externalEvidence })
-      .from(itemDependencySnapshot)
-      .innerJoin(workItem, eq(workItem.id, itemDependencySnapshot.itemId))
-      .where(
-        and(
-          eq(itemDependencySnapshot.workspaceId, workspaceId),
-          eq(workItem.delegationId, delegationId),
-        ),
-      )
-      .orderBy(asc(itemDependencySnapshot.generation), asc(workItem.position), asc(workItem.id)),
-  );
-  return rows.map((row) => JSON.stringify(row.evidence));
 }
 
 export function* missingSnapshotTargetsSteps(q: Q) {

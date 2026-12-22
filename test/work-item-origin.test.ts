@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  insertMcpWorkOriginSteps,
   insertQueuedItem,
-  listWorkItemOriginsSteps,
-  recordWorkItemOriginSteps,
-  requestWorkItemStartSteps,
+  openMcpStartRequestSteps,
+  resolveMcpStartRequestSteps,
   type Db,
 } from "../src/db";
 import {
@@ -126,14 +126,12 @@ test("work added through MCP shows the way in, the proposer's login and the clie
   const db = await openStore();
   const itemId = await propose(db, "mcp-1", "Through MCP", true);
   await db.run((q) =>
-    recordWorkItemOriginSteps(q, {
+    insertMcpWorkOriginSteps(q, {
       itemId,
       workspaceId: "workspace",
-      via: "mcp",
       grantId: GRANT,
-      clientName: CLIENT,
-      proposedBy: "ada",
-      now: NOW - 10_000,
+      requestDigest: "digest",
+      createdAt: NOW - 10_000,
     }),
   );
 
@@ -147,7 +145,30 @@ test("work added through MCP shows the way in, the proposer's login and the clie
     client: CLIENT,
   });
 
-  await db.run((q) => requestWorkItemStartSteps(q, itemId, NOW - 5_000));
+  const ask = (requestedAt: number) =>
+    db.run((q) =>
+      openMcpStartRequestSteps(q, {
+        itemId,
+        workspaceId: "workspace",
+        grantId: GRANT,
+        userId: "ada",
+        idempotencyKey: "start-1",
+        version: 0,
+        requestedAt,
+      }),
+    );
+  await ask(NOW - 6_000);
+  await db.run((q) =>
+    resolveMcpStartRequestSteps(q, {
+      itemId,
+      resolution: "refused",
+      resolvedBy: "bo",
+      now: NOW - 5_500,
+    }),
+  );
+  expect((await detail(db, "Through MCP")).issue.start).toBeUndefined();
+
+  await ask(NOW - 5_000);
   const requested = await detail(db, "Through MCP");
   expect(requested.issue.start).toEqual({
     state: "requested",
@@ -184,30 +205,4 @@ test("work from the New work form and from Linear carries neither field", async 
     expect(raw).not.toContain('"start"');
   }
   for (const item of await listed(db)) expect(item.origin).toBeUndefined();
-});
-
-test("origins for many items come back from one read, and a second record keeps the first", async () => {
-  const db = await openStore();
-  const first = await propose(db, "mcp-a", "First", false);
-  const second = await propose(db, "mcp-b", "Second", false);
-  const record = (itemId: string, clientName: string) =>
-    db.run((q) =>
-      recordWorkItemOriginSteps(q, {
-        itemId,
-        workspaceId: "workspace",
-        via: "mcp",
-        grantId: null,
-        clientName,
-        proposedBy: "bo",
-        now: NOW,
-      }),
-    );
-  expect(await record(first, "Cursor")).toBe(true);
-  expect(await record(second, "Zed")).toBe(true);
-  expect(await record(first, "Other")).toBe(false);
-  const origins = await db.run((q) => listWorkItemOriginsSteps(q, [first, second, "missing"]));
-  expect([...origins.keys()].sort()).toEqual([first, second].sort());
-  expect(origins.get(first)).toMatchObject({ clientName: "Cursor", proposer: "Bo", owner: null });
-  expect(origins.get(second)?.clientName).toBe("Zed");
-  expect(await db.run((q) => listWorkItemOriginsSteps(q, []))).toEqual(new Map());
 });

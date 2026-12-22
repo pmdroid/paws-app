@@ -106,11 +106,6 @@ export function* lastInstanceHeartbeatSteps(q: Q) {
   return row?.at ?? null;
 }
 
-/** The latest heartbeat of any instance, stopped or not, or null when none registered. */
-export async function lastInstanceHeartbeat(store: Db): Promise<number | null> {
-  return store.run((q) => lastInstanceHeartbeatSteps(q));
-}
-
 export function* liveInstancesSteps(q: Q, now: number) {
   const { instance } = q.t;
   const rows = yield* q.all(
@@ -121,10 +116,6 @@ export function* liveInstancesSteps(q: Q, now: number) {
       .orderBy(desc(instance.heartbeatAt), instance.id),
   );
   return rows as Instance[];
-}
-
-export async function liveInstances(store: Db, now: number): Promise<Instance[]> {
-  return store.run((q) => liveInstancesSteps(q, now));
 }
 
 export function* ownerGoneSteps(q: Q, self: string | undefined, now: number) {

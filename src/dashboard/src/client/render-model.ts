@@ -32,6 +32,8 @@ export interface RenderModel {
   needsInput?: NeedsInputResponse | null;
   question?: QuestionDetailResponse | null;
   missingQuestion?: string | null;
+  /** The row the keyboard is on while no question is open. */
+  questionCursor?: string | null;
   evidenceList?: EvidenceListResponse | null;
   evidence?: EvidenceMetadataResponse | null;
   missingEvidence?: string | null;

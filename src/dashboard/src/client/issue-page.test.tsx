@@ -790,3 +790,30 @@ test("Closeout renders a single summary, passing check chips and the pull reques
   expect(section).toContain(">PR #479</a>");
   expect(section).not.toContain('class="closeout-result');
 });
+
+test("the issue layout puts the outcome in the main column and Closeout, merge and PR in the rail", () => {
+  const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
+  const html = render({
+    phase: "ready",
+    error: null,
+    engineUrl: null,
+    ...data,
+    issueViewMode: "detailed",
+  }).content;
+  const doc = new Window().document;
+  doc.body.innerHTML = html;
+  const main = doc.querySelector('[data-issue-slot="main"]')!;
+  const rail = doc.querySelector('[data-issue-slot="rail"]')!;
+  const outcome = main.querySelector("#issue-outcome");
+  expect(outcome?.getAttribute("data-outcome")).toBeTruthy();
+  expect(outcome?.querySelector("h2 [data-issue-glyph]")).not.toBeNull();
+  expect(main.querySelector("#issue-closeout")).toBeNull();
+  expect(main.querySelector("#issue-merge-progress")).toBeNull();
+  expect(main.querySelector("[data-result-pull]")).toBeNull();
+  expect(doc.querySelector('[data-issue-slot="next"]')?.innerHTML).toBe("");
+  const closeout = rail.querySelector("#issue-closeout");
+  expect(closeout?.querySelector("h2")?.textContent).toMatch(/^Checks /);
+  expect(closeout?.querySelectorAll("details.issue-fold > summary").length).toBeGreaterThan(0);
+  expect(rail.querySelector("#issue-pr-heading")?.textContent).toBe("Pull request #479");
+  expect(rail.textContent).toContain("Source");
+});

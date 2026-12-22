@@ -208,7 +208,6 @@ export function* itemsForLinearIssueSteps(q: Q, issueId: string) {
   );
 }
 
-/** The issue's items created by `createdBy`, oldest first, with each one's Linear organization. */
 /**
  * The work items of one source issue created by `createdBy`, oldest first. A Linear issue also
  * matches by its Linear id, which every Linear item has.

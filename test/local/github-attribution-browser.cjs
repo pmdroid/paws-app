@@ -89,9 +89,7 @@ async function openSettings(page) {
     );
     await section.getByRole("button", { name: "Refresh attribution" }).click();
     await section
-      .getByText(
-        "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.",
-      )
+      .getByText("The Paws operator has not configured the GitHub App on this server.")
       .waitFor();
     assert.equal(
       await section.getByRole("button", { name: "Link GitHub identity" }).isDisabled(),

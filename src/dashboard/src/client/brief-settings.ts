@@ -1,6 +1,10 @@
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { instructionsLoading } from "./instructions-markup";
+import { settingsStatus, settingsTable } from "./settings-markup";
+import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type Settings = {
   template: string | null;
@@ -9,6 +13,26 @@ type Settings = {
 };
 type Preview = { text: string; total: number; sections: { name: string; characters: number }[] };
 
+type Action = "load" | "save" | "reset" | "preview";
+
+const BUSY: Record<Action, string> = {
+  load: "Loading brief settings…",
+  save: "Saving the template…",
+  reset: "Restoring the built-in template…",
+  preview: "Preparing the preview…",
+};
+
+function previewMarkup(preview: Preview): string {
+  return `<div>${preview.total} characters in total</div>${settingsTable({
+    label: "Preview sections",
+    columns: [{ label: "Section" }, { label: "Characters", end: true }],
+    rows: preview.sections.map((section) => ({
+      cells: [esc(section.name), String(section.characters)],
+    })),
+    empty: "The template has no sections.",
+  })}<pre>${esc(preview.text)}</pre>`;
+}
+
 export function createBriefSettings() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
@@ -16,33 +40,52 @@ export function createBriefSettings() {
   let identifier = "";
   let template = "";
   let error = "";
+  let previewError = "";
   let message = "";
   let preview: Preview | null = null;
-  let busy = false;
+  let busy: Action | null = null;
   let generation = 0;
   const effective = () => data?.template ?? data?.defaultTemplate ?? "";
-  const paint = () => {
+  const paintBar = () => {
+    if (root?.isConnected)
+      paintSaveBar("brief", data && { busy: busy && BUSY[busy], error, saved: message });
+  };
+  const paint = (preserveEdits = true) => {
     if (!root) return;
-    if (!data) {
-      renderMarkup(
-        root,
-        `<section class="settings-section"><p role="${error ? "alert" : "status"}">${esc(error || "Loading brief settings…")}</p></section>`,
-      );
-      return;
-    }
-    const custom = data.template !== null;
+    const heading = settingsSection("Agent brief");
+    const disabled = busy ? " disabled" : "";
+    const custom = data !== null && data.template !== null;
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Agent brief</h2></div><div class="col">
-      <p>${custom ? "Customized for this workspace" : "Built-in default"}</p>
-      <details id="brief-editor"><summary class="btn">Edit brief</summary><div class="col">
-      <label for="brief-template">Template</label><textarea id="brief-template" name="brief-template" rows="18">${esc(template)}</textarea>
-      <small class="sub">Placeholders: ${data.placeholders.map((p) => esc(`{{${p}}}`)).join(", ")}</small>
-      <div class="row"><button class="btn" data-brief="save" ${busy ? "disabled" : ""}>Save</button>${custom ? `<button class="btn" data-brief="reset" ${busy ? "disabled" : ""}>Reset to built-in</button>` : ""}</div>
-      <h3>Preview</h3><p class="sub">Uses the unsaved template. Run-only sections use marked samples.</p><label>Linear issue identifier <input name="brief-identifier" value="${esc(identifier)}" placeholder="PAS-864"></label><div><button class="btn" data-brief="preview" ${busy ? "disabled" : ""}>Preview</button></div>
-      ${preview ? `<p>Total: ${preview.total} characters</p><ul>${preview.sections.map((s) => `<li>${esc(s.name)}: ${s.characters} characters</li>`).join("")}</ul><pre>${esc(preview.text)}</pre>` : ""}</div></details>
-      ${error ? `<p role="alert" class="err">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</div></section>`,
+      data
+        ? `<section>${heading}<form id="brief-settings-form"><fieldset${disabled}>${settingsRow(
+            {
+              label: "Template",
+              controlId: "brief-template",
+              hint: "Every coding agent starts from this text.",
+            },
+            `<textarea id="brief-template" name="brief-template" rows="14" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
+          )}${
+            data.placeholders.length
+              ? settingsRow(
+                  {
+                    label: "Placeholders",
+                    hint: "Paws replaces each one when it writes the brief.",
+                  },
+                  `<div class="settings-placeholders">${data.placeholders.map((name) => `<span class="mono">${esc(`{{${name}}}`)}</span>`).join(" ")}</div>`,
+                )
+              : ""
+          }</fieldset></form><form id="brief-preview-form"><fieldset${disabled}>${settingsRow(
+            {
+              label: "Preview",
+              hint: "Uses the text above, saved or not. Run-only sections use marked samples.",
+            },
+            `<input name="brief-identifier" aria-label="Linear issue identifier" value="${esc(identifier)}" placeholder="Linear issue, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
+          )}</fieldset></form></section>`
+        : `<section>${heading}${instructionsLoading(error || null, BUSY.load, "data-brief")}</section>`,
+      { preserveEdits },
     );
+    paintBar();
   };
   const request = async (path: string, method = "GET", body?: unknown) => {
     const response = await fetch(new URL(path, engine!), {
@@ -60,63 +103,88 @@ export function createBriefSettings() {
     if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
     return result;
   };
-  const run = async (action: string) => {
+  const run = async (action: Action) => {
     if (!engine || busy) return;
     const started = generation;
-    busy = true;
+    busy = action;
     error = "";
+    previewError = "";
     message = "";
     paint();
+    let replaced = false;
     try {
       if (action === "load") {
         data = await request("/api/settings/brief");
         template = effective();
       } else if (action === "preview") {
-        preview = await request("/api/settings/brief/preview", "POST", {
-          template,
-          identifier,
-        });
+        preview = await request("/api/settings/brief/preview", "POST", { template, identifier });
       } else {
         data = await request("/api/settings/brief", "PUT", {
           template: action === "reset" ? null : template,
         });
         template = effective();
         preview = null;
+        replaced = true;
         message =
           action === "reset"
             ? "Workspace template cleared. Using the built-in default."
             : "Template saved.";
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : "Could not load brief settings.";
+      const problem = e instanceof Error ? e.message : "Could not load brief settings.";
+      if (action === "preview") previewError = problem;
+      else error = problem;
     }
     if (started !== generation) return;
-    busy = false;
-    paint();
+    busy = null;
+    paint(!replaced);
   };
   const input = (event: Event) => {
     const target = event.target as HTMLInputElement;
-    if (target.name === "brief-template") template = target.value;
+    if (target.name === "brief-template") {
+      template = target.value;
+      if (message || error) {
+        message = error = "";
+        paintBar();
+      }
+    }
     if (target.name === "brief-identifier") identifier = target.value;
+  };
+  const submit = (event: Event) => {
+    event.preventDefault();
+    void run((event.target as HTMLFormElement).id === "brief-preview-form" ? "preview" : "save");
+  };
+  const reset = (event: Event) => {
+    if ((event.target as HTMLFormElement).id !== "brief-settings-form") return;
+    event.preventDefault();
+    if (busy) return;
+    template = effective();
+    error = message = "";
+    paint(false);
   };
   const click = (event: Event) => {
     const action = (event.target as Element).closest<HTMLElement>("[data-brief]")?.dataset.brief;
-    if (action) void run(action);
+    if (action === "reset") void run("reset");
+    if (action === "reload") void run("load");
   };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("input", input);
       root?.removeEventListener("click", click);
+      root?.removeEventListener("submit", submit);
+      root?.removeEventListener("reset", reset);
       if (engine !== nextEngine) {
         generation++;
         data = null;
-        busy = false;
+        busy = null;
       }
       root = next;
       engine = nextEngine;
       root.addEventListener("input", input);
       root.addEventListener("click", click);
+      root.addEventListener("submit", submit);
+      root.addEventListener("reset", reset);
       if (!engine) {
         error = "Connect to your Paws dashboard to manage brief settings.";
         paint();

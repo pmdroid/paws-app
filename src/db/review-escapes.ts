@@ -100,13 +100,6 @@ export function* recordReviewEscapeSteps(q: Q, candidate: ReviewEscapeCandidate)
   return inserted.length > 0;
 }
 
-export async function recordReviewEscape(
-  store: Db,
-  candidate: ReviewEscapeCandidate,
-): Promise<boolean> {
-  return store.run((q) => recordReviewEscapeSteps(q, candidate));
-}
-
 /** This item's candidates whose fix Closeout has not accepted yet, oldest first. */
 export function* openReviewEscapesSteps(q: Q, itemId: string): Steps<ReviewEscapeRecord[]> {
   const { reviewEscape } = q.t;
@@ -149,14 +142,6 @@ export function* settleReviewEscapeSteps(
       .returning({ id: reviewEscape.id }),
   );
   return changed.length > 0;
-}
-
-export async function settleReviewEscape(
-  store: Db,
-  id: number,
-  settlement: ReviewEscapeSettlement,
-): Promise<boolean> {
-  return store.run((q) => settleReviewEscapeSteps(q, id, settlement));
 }
 
 /** Every candidate recorded at or after `since`, oldest first. */

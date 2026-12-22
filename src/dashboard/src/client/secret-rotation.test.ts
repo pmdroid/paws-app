@@ -80,7 +80,7 @@ test("a failed rotation shows its reason and keeps the stored value shown as cur
   await settleReactWork();
   expect(posts).toEqual([{ clientSecret: "synthetic-marker" }]);
   expect(text("[data-rotation-result]")).toBe("Failed: Saving failed.");
-  expect(text("[data-rotation-current]")).toBe("Stored encrypted in Settings");
+  expect(text("[data-rotation-current]")).toBe("Set");
 });
 
 test("an environment-set value names its variable and has no Rotate action", async () => {
@@ -102,7 +102,7 @@ test("a pending GitHub rotation shows since when and retries", async () => {
   const { container, submit } = mount([], true);
   submit();
   await settleReactWork();
-  expect(text("[data-rotation-pending]")).toMatch(/^Rotation pending since \d\d:\d\dRetry$/);
+  expect(text("[data-rotation-pending]")).toMatch(/^Rotation pending since \d\d:\d\d$/);
   fire(container.querySelector("[data-rotation-retry]"));
   await settleReactWork();
   expect(posts).toEqual([{}, {}]);

@@ -481,18 +481,6 @@ export type AcceptedCloseoutReviews = {
   reviews: Array<Pick<CloseoutStepRecord, "id" | "attempt" | "failOn" | "preExisting">>;
 };
 
-/**
- * The latest applicable Closeout run, only if accepted. Prefer `head` when recorded;
- * otherwise a head rebased after acceptance can carry the latest run.
- */
-export async function acceptedCloseoutReviews(
-  store: Db,
-  itemId: string,
-  head: string | null,
-): Promise<AcceptedCloseoutReviews | null> {
-  return store.run((q) => acceptedCloseoutReviewsSteps(q, itemId, head));
-}
-
 export function* acceptedCloseoutReviewsSteps(
   q: Q,
   itemId: string,
@@ -518,37 +506,6 @@ export function* acceptedCloseoutReviewsSteps(
   return { taskId: run.taskId, head: run.head, reviews: yield* reviewStepsSteps(q, run.id) };
 }
 
-/** An accepted Closeout run with its review steps and when Closeout finished it. */
-export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
-
-export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
-  const { closeoutProgress } = q.t;
-  const at = sql`COALESCE(${closeoutProgress.finishedAt}, ${closeoutProgress.updatedAt})`;
-  const runs = yield* q.all(
-    q.orm
-      .select({
-        id: closeoutProgress.id,
-        itemId: closeoutProgress.itemId,
-        taskId: closeoutProgress.taskId,
-        head: closeoutProgress.head,
-        at: at.mapWith(Number),
-      })
-      .from(closeoutProgress)
-      .where(eq(closeoutProgress.decision, "accepted"))
-      .orderBy(at, closeoutProgress.id),
-  );
-  const accepted: AcceptedCloseoutRun[] = [];
-  for (const run of runs)
-    accepted.push({
-      itemId: run.itemId,
-      taskId: run.taskId,
-      head: run.head,
-      at: run.at,
-      reviews: yield* reviewStepsSteps(q, run.id),
-    });
-  return accepted;
-}
-
 function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutReviews["reviews"]> {
   const { closeoutStep } = q.t;
   const steps = yield* q.all(
@@ -569,14 +526,6 @@ function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutRevi
     failOn: step.failOn as CloseoutStepRecord["failOn"],
     preExisting: indexes(step.preExisting),
   }));
-}
-
-/** When Closeout first evaluated each head of the item, by head. */
-export async function closeoutHeadsStarted(
-  store: Db,
-  itemId: string,
-): Promise<Map<string, number>> {
-  return store.run((q) => closeoutHeadsStartedSteps(q, itemId));
 }
 
 export function* closeoutHeadsStartedSteps(q: Q, itemId: string) {

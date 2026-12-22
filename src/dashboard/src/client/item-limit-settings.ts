@@ -1,157 +1,197 @@
 import { journalCaught } from "../journal";
-import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { loadDetail, loadFailed } from "./agent-settings";
+import {
+  focusFirstProblem,
+  limitRequest,
+  limitRow,
+  limitText,
+  showLimitProblems,
+} from "./limit-fields";
+import { paintSettingsActions, settingsTag } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
+import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
+import { settingsSection } from "./ui/design-markup";
 
 type Limits = { turns: number; spendUsd: number };
 type Field = keyof Limits;
 export type ItemLimitSettings = { saved: Partial<Limits> };
 type ItemLimitView = {
   data: ItemLimitSettings | null;
-  draft: Partial<Record<Field, string>>;
-  busy: string | null;
-  error: string | null;
-  saved: boolean;
-};
+  draft: Record<Field, string>;
+  loadError: string | null;
+} & SaveBarState;
 
 const PATH = "/api/settings/item-limits";
-const FIELDS: [Field, string, string, string][] = [
-  ["turns", "Agent turns per issue", "item-limit-turns", "an issue has used this many turns"],
-  ["spendUsd", "Agent spend per issue, USD", "item-limit-spend", "its spend reaches this"],
+const FIELDS: { field: Field; label: string; hint: string; id: string; unit: string }[] = [
+  {
+    field: "turns",
+    label: "Agent turns per issue",
+    hint: "When an issue has used this many turns, Paws asks before starting another agent turn.",
+    id: "item-limit-turns",
+    unit: "turns",
+  },
+  {
+    field: "spendUsd",
+    label: "Agent spend per issue",
+    hint: "When an issue's spend reaches this, Paws asks before starting another agent turn.",
+    id: "item-limit-spend",
+    unit: "USD",
+  },
 ];
 
-const shown = (field: Field, value: number | undefined) =>
-  !value ? "No limit" : field === "spendUsd" ? `$${value}` : `${value} turns`;
+const draftOf = ({ saved }: ItemLimitSettings): Record<Field, string> => ({
+  turns: String(saved.turns ?? ""),
+  spendUsd: String(saved.spendUsd ?? ""),
+});
 
-const fieldText = (view: ItemLimitView, field: Field) =>
-  view.draft[field] ??
-  (view.data?.saved[field] === undefined ? "" : String(view.data.saved[field]));
-
-function itemLimitBody(view: ItemLimitView): Partial<Limits> {
+function itemLimitBody(draft: Record<Field, string>): Partial<Limits> {
   return Object.fromEntries(
-    FIELDS.flatMap(([field]) => {
-      const text = fieldText(view, field).trim();
-      return text === "" ? [] : [[field, Number(text)]];
-    }),
+    FIELDS.flatMap(({ field }) => (draft[field] === "" ? [] : [[field, Number(draft[field])]])),
+  );
+}
+
+/** The largest allowed values are the server's to check; its message shows in the save bar. */
+function itemLimitProblems(draft: Record<Field, string>): Record<string, string | undefined> {
+  return Object.fromEntries(
+    FIELDS.map(({ field, id }) => [
+      id,
+      /^\d*$/.test(draft[field])
+        ? undefined
+        : "Enter a whole number, or leave it empty for no limit.",
+    ]),
   );
 }
 
 function renderItemLimitSettings(view: ItemLimitView, admin: boolean): string {
-  const data = view.data;
-  if (!data)
-    return `<section><div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading item limits…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-item-limits="reload">Try again</button></div>' : ""}</div></section>`;
-  const off = admin ? "" : " disabled";
-  const fields = FIELDS.map(([field, label, id, help]) => {
-    const value = fieldText(view, field);
-    return `<div class="settings-field"><label class="basis-full" for="${id}">${label}</label><input id="${id}" name="${field}" type="number" inputmode="numeric" min="0" step="1" value="${esc(value)}" placeholder="No limit" aria-describedby="${id}-current ${id}-help"${off}><span class="sub" id="${id}-current">Now: ${shown(field, data.saved[field])}</span><small class="sub basis-full" id="${id}-help">When ${help}, Paws asks before starting another agent turn. Leave it empty or enter 0 for no limit. While a limit is on, a value in a repository's <code>.agents/paws.yaml</code> wins for that repository.</small></div>`;
-  }).join("");
-  const feedback = view.error
-    ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
-    : view.busy
-      ? `<p class="settings-message" role="status">${esc(view.busy)}</p>`
-      : view.saved
-        ? '<p class="settings-message" role="status">Saved</p>'
-        : "";
-  const save = admin
-    ? `<div class="row"><button class="btn" type="submit"${view.busy ? " disabled" : ""}>Save item limits</button></div>`
-    : '<p class="sub">Only workspace admins can change item limits.</p>';
-  return `<section><form id="item-limit-form" class="col" novalidate>
-    <div class="grid min-w-0 max-w-3xl grid-cols-1 items-start gap-4 sm:grid-cols-2">${fields}</div>${feedback}${save}</form></section>`;
-}
-
-async function itemLimitRequest(engine: string, body?: unknown): Promise<ItemLimitSettings> {
-  const response = await fetch(new URL(PATH, engine), {
-    method: body ? "PUT" : "GET",
-    cache: "no-store",
-    headers: {
-      Accept: "application/json",
-      ...(body
-        ? { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) }
-        : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  const data = await response.json().catch((error) => {
-    journalCaught(error, "item-limit-settings.itemLimitRequest.json", null);
-    return {};
-  });
-  if (!response.ok)
-    throw new Error(
-      typeof data.error === "string" ? data.error : `Request failed (${response.status}).`,
-    );
-  return data as ItemLimitSettings;
+  if (!view.data)
+    return view.loadError === null
+      ? '<p class="settings-empty" role="status">Loading item limits…</p>'
+      : loadFailed("item limits", "data-item-limits-reload", view.loadError);
+  const rows = FIELDS.map(({ field, label, hint, id, unit }) =>
+    limitRow(label, hint, {
+      id,
+      name: field,
+      value: view.draft[field],
+      unit,
+      min: 0,
+      step: 1,
+      disabled: !admin,
+      hint: "Default no limit (empty or 0)",
+    }),
+  ).join("");
+  return `<form id="item-limits-settings-form" class="settings-limits" novalidate>${settingsSection("Limits per issue")}${rows}<p class="ds-hint">While a limit is on, a value in a repository's <span class="mono">.agents/paws.yaml</span> wins for that repository.${admin ? "" : " Only workspace admins can change item limits."}</p></form>`;
 }
 
 export function createItemLimitSettings(): {
-  mount(root: HTMLElement, engine: string | null): void;
+  mount(root: HTMLElement | null, engine: string | null): void;
 } {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let generation = 0;
   const fresh = (): ItemLimitView => ({
     data: null,
-    draft: {},
+    draft: { turns: "", spendUsd: "" },
+    loadError: null,
     busy: null,
     error: null,
-    saved: false,
+    saved: null,
   });
   let view = fresh();
+  const paintBar = () =>
+    paintSaveBar("item-limits", view.data && settingsAreEditable() ? view : null);
   const paint = () => {
-    if (root) renderMarkup(root, renderItemLimitSettings(view, settingsAreEditable()));
+    if (!root) return;
+    const admin = settingsAreEditable();
+    paintSettingsActions(admin ? "" : settingsTag("View only"));
+    // The draft holds every edit, so the markup never has to be patched from the old inputs.
+    renderMarkup(root, renderItemLimitSettings(view, admin), { preserveEdits: false });
+    showLimitProblems(root, itemLimitProblems(view.draft));
+    paintBar();
   };
-  const run = async (busy: string, body?: Partial<Limits>) => {
+  const run = async (body?: Partial<Limits>) => {
     if (!engine) return;
     const started = generation;
-    Object.assign(view, { busy, error: null, saved: false });
-    paint();
+    const sent = { ...view.draft };
+    Object.assign(view, {
+      busy: body ? "Saving item limits…" : "Loading item limits…",
+      loadError: null,
+      error: null,
+      saved: null,
+    });
+    if (body) paintBar();
+    else paint();
     try {
-      const data = await itemLimitRequest(engine, body);
+      const data = await limitRequest<ItemLimitSettings>(engine, PATH, body);
       if (started !== generation) return;
-      Object.assign(view, { data, draft: {}, saved: body !== undefined });
+      const typedSince = FIELDS.filter(({ field }) => view.draft[field] !== sent[field]).map(
+        ({ field }) => [field, view.draft[field]],
+      );
+      Object.assign(view, {
+        data,
+        draft: { ...draftOf(data), ...Object.fromEntries(typedSince) },
+        saved: body ? "Item limits saved." : null,
+      });
     } catch (error) {
       journalCaught(error, "item-limit-settings.createItemLimitSettings.request", null);
       if (started !== generation) return;
-      view.error = error instanceof Error ? error.message : "Could not save item limits.";
+      if (!body) view.loadError = loadDetail(error);
+      else view.error = error instanceof Error ? error.message : "Could not save item limits.";
     }
     view.busy = null;
     paint();
   };
-  const change = (event: Event) => {
-    const input = event.target as HTMLInputElement;
-    if (!input.closest("#item-limit-form")) return;
-    if (input.name === "turns" || input.name === "spendUsd") view.draft[input.name] = input.value;
-    view.saved = false;
+  const input = () => {
+    if (!root || !view.data) return;
+    for (const { field, id } of FIELDS) view.draft[field] = limitText(root, id);
+    if (!view.busy) Object.assign(view, { error: null, saved: null });
+    showLimitProblems(root, itemLimitProblems(view.draft));
+    paintBar();
   };
   const click = (event: Event) => {
-    const button = (event.target as Element).closest<HTMLButtonElement>("[data-item-limits]");
-    if (button && !view.busy) void run("Loading item limits…");
+    if ((event.target as Element).closest("[data-item-limits-reload]") && !view.busy) void run();
   };
   const submit = (event: Event) => {
-    if ((event.target as Element).id !== "item-limit-form") return;
     event.preventDefault();
-    if (!view.data || view.busy || !settingsAreEditable()) return;
-    void run("Saving item limits…", itemLimitBody(view));
+    if (!root || !view.data || view.busy || !settingsAreEditable()) return;
+    const problems = itemLimitProblems(view.draft);
+    if (Object.values(problems).some(Boolean)) {
+      Object.assign(view, { error: "Not saved. Fix the marked field.", saved: null });
+      paintBar();
+      return focusFirstProblem(root, problems);
+    }
+    void run(itemLimitBody(view.draft));
   };
+  const reset = (event: Event) => {
+    event.preventDefault();
+    if (!view.data || view.busy) return;
+    Object.assign(view, { draft: draftOf(view.data), error: null, saved: null });
+    paint();
+  };
+  const listeners = { click, input, submit, reset };
   return {
     mount(next, nextEngine) {
       if (root === next && engine === nextEngine) return;
-      root?.removeEventListener("click", click);
-      root?.removeEventListener("change", change);
-      root?.removeEventListener("submit", submit);
+      for (const [type, listener] of Object.entries(listeners))
+        root?.removeEventListener(type, listener);
       if (engine !== nextEngine) {
         generation += 1;
         view = fresh();
       }
       root = next;
       engine = nextEngine;
-      root.addEventListener("click", click);
-      root.addEventListener("change", change);
-      root.addEventListener("submit", submit);
+      if (!root) return paintSaveBar("item-limits", null);
+      for (const [type, listener] of Object.entries(listeners))
+        root.addEventListener(type, listener);
       if (!engine) {
-        view.error = "Connect to your Paws dashboard to manage item limits.";
-        paint();
-      } else if (!view.data && !view.busy) void run("Loading item limits…");
+        renderMarkup(
+          root,
+          '<p class="settings-empty" role="alert">Connect to your Paws dashboard to manage item limits.</p>',
+        );
+        return;
+      }
+      if (!view.busy) view.saved = null;
+      if (!view.data && !view.busy && view.loadError === null) void run();
       else paint();
     },
   };

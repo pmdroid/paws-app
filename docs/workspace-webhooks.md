@@ -60,7 +60,9 @@ that person is a member of more than one workspace, Paws sends no events for it.
 | `item.cancelled`      | `url` (Linear or Paws)                                               | The work was cancelled.                                                                                                                                                                                                                                           |
 
 A subscription receives only the types it selected. New types may be added to version 1, so ignore
-types you do not handle.
+types you do not handle. Question events describe a change in question state in the work's
+current session. A question event is not proof that the question is still open, and not
+permission to answer it.
 
 Events do not include issue descriptions, question or answer text, failure text, transcripts, or
 credentials. Runtime delivery is asynchronous and can be duplicated or reordered. Paws attempts

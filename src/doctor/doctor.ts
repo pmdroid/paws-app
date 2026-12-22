@@ -66,17 +66,17 @@ const FIX = {
     "Set LINEAR_WEBHOOK_SECRET to the Linear webhook signing secret, or enter it through the setup link.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
-    "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Settings > Integrations (docs/github-app.md).",
+    "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
   githubInstallation:
-    "Install the GitHub App on the repository and connect it in Settings > Integrations (docs/github-app.md).",
+    "Install the GitHub App on the repository and connect it in Workspace > Integrations (docs/github-app.md).",
   githubPush:
     "Give the GitHub App Contents, Pull requests and Issues write permission and accept the new permissions on the installation (docs/github-app.md).",
   githubRate: "Wait for the GitHub rate limit to recover.",
   exeDev:
-    "Generate an exe.dev API token that may run new, ls, ssh and rm, and save it on Settings › Runner VMs (docs/create-vm.md).",
-  boat: "Create a boat API key and save it on Settings › Runner VMs (docs/create-vm.md).",
+    "Generate an exe.dev API token that may run new, ls, ssh and rm, and save it on Workspace › Runner VMs (docs/create-vm.md).",
+  boat: "Create a boat API key and save it on Workspace › Runner VMs (docs/create-vm.md).",
   tailscaleAuthKey:
-    "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Settings › Runner VMs (docs/create-vm.md).",
+    "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Workspace › Runner VMs (docs/create-vm.md).",
   githubWebhook:
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
   githubEvents:

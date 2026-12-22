@@ -270,6 +270,24 @@ describe("issue VM runtime", () => {
     expect(priced.issue.vm.status).toBe("reported");
   });
 
+  test("names each distinct hourly rate the VM runtime was priced at", () => {
+    const awake = [
+      { id: "a", startedAt: T0, endedAt: T0 + HOUR, hourlyUsd: 0.6 },
+      { id: "b", startedAt: T0 + 2 * HOUR, endedAt: T0 + 3 * HOUR, hourlyUsd: 1.2 },
+      { id: "c", startedAt: T0 + 4 * HOUR, endedAt: T0 + 5 * HOUR, hourlyUsd: 0.6 },
+    ];
+    const model = timeCostFor(
+      [subject([])],
+      { ...none, vms: [vm("vm", awake)] },
+      T0 + 6 * HOUR,
+      issueVmRate,
+    );
+    expect(model.issue.vm.rates).toEqual([
+      { currency: "USD", hourlyMicros: 600_000 },
+      { currency: "USD", hourlyMicros: 1_200_000 },
+    ]);
+  });
+
   test("time Paws can't price is unreported, never zero; host time is a runner charge", () => {
     const awake = [{ id: "a", startedAt: T0, endedAt: T0 + HOUR, hourlyUsd: null }];
     const hetzner = timeCostFor(
@@ -285,6 +303,7 @@ describe("issue VM runtime", () => {
       status: "unreported",
     });
     expect(hetzner.issue.combined.complete).toBe(false);
+    expect(hetzner.issue.vm.rates).toEqual([]);
     const host = timeCostFor(
       [subject([])],
       {
@@ -306,6 +325,8 @@ describe("issue VM runtime", () => {
       issueVmRate,
     );
     expect(host.issue.vm).toMatchObject({ runtimeMs: HOUR, unpricedMs: 0, status: "none" });
+    // A host VM is runner time, so it has no VM rate either.
+    expect(host.issue.vm.rates).toEqual([]);
     expect(host.issue.runner).toEqual({
       amounts: [{ currency: "USD", micros: 500_000, estimatedMicros: 0 }],
       ms: HOUR,

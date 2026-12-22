@@ -7,7 +7,7 @@ import {
   ELICITATION_REASK_SUFFIX,
   OutboxDispatcher,
   QUESTION_LINKS,
-  deadDeliveryIsFinalStop,
+  deadDeliveryIsFinalStopSteps,
   getOutboxSteps,
   redeliverQuestion,
   claimNextJob,
@@ -20,7 +20,7 @@ import {
   listDeadDeliveries,
   listJobs,
   listOutbox,
-  recordQuestionReask,
+  recordQuestionReaskSteps,
   retryDeadDelivery,
   setJournalSink,
   pgSchema,
@@ -219,7 +219,7 @@ describe("dead outbox rows and jobs", () => {
     const q2Job = (await listJobs(db)).find(
       (job) => job.jobKey === `${JOB_KIND.reaskQuestion}:q2`,
     )!;
-    await recordQuestionReask(db, q2Job.id, "q3");
+    await db.run((q) => recordQuestionReaskSteps(q, q2Job.id, "q3"));
     await settle("q2");
     await question("q3");
     lines = [];
@@ -447,8 +447,14 @@ describe("dead outbox rows and jobs", () => {
       payload: { itemId: "item-q", kind: "response", body: "Stopped." },
     });
     await markDead(db, [question, stop]);
-    expect(await deadDeliveryIsFinalStop(db, { kind: "outbox", id: stop })).toBe(true);
-    expect(await deadDeliveryIsFinalStop(db, { kind: "outbox", id: question })).toBe(false);
-    expect(await deadDeliveryIsFinalStop(db, { kind: "job", id: stop })).toBe(false);
+    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: stop }))).toBe(
+      true,
+    );
+    expect(
+      await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: question })),
+    ).toBe(false);
+    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "job", id: stop }))).toBe(
+      false,
+    );
   });
 });

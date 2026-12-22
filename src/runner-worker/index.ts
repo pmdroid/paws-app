@@ -55,7 +55,6 @@ import {
 import { hostname } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { executeRetroCommand, type RetroTranscriptRead, type RetroWorkerResult } from "./retro";
 import { missingToolchainQuestion } from "./toolchain";
 import {
   collectOpenCodeCredential,
@@ -1215,7 +1214,7 @@ async function partialSnapshotClone(
 function refuseSignIn(
   options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
   executionId: string,
-  command: Exclude<RunnerJob["command"], { type: "retro" | "checks" }>,
+  command: Exclude<RunnerJob["command"], { type: "checks" }>,
   errorMessage?: string,
 ): RunnerWorkerResult {
   const agent = command.type === "login_check" ? command.agent : command.profile.agent;
@@ -1244,7 +1243,6 @@ export async function executeRunnerCommand(
 ): Promise<RunnerWorkerResult> {
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
-  if (command.type === "retro") throw new Error("Retro jobs run through executeRetroCommand");
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
   const checks = command.type === "checks";
   if (checks) {
@@ -3311,7 +3309,7 @@ export async function runRunnerWorker(options: {
   signal?: AbortSignal;
   resume?: boolean;
   skills?: string;
-}): Promise<RunnerWorkerResult | RetroWorkerResult> {
+}): Promise<RunnerWorkerResult> {
   if (process.getuid?.() === 0 || process.getuid?.() !== options.results.agentUid)
     throw new Error("Runner worker identity is invalid");
   const spool = options.spool;
@@ -3323,70 +3321,6 @@ export async function runRunnerWorker(options: {
     binding && !job.credentials
       ? `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`
       : undefined;
-  if (job.command.type === "retro") {
-    const command = job.command;
-    const inputs = readRunnerJobInputs(spool, options.executionId).retro;
-    if (!inputs) throw new Error("Runner retro inputs are missing");
-    const recipient = job.credentials?.certificate;
-    return executeRetroCommand({
-      executionId: options.executionId,
-      signInError,
-      ...(recipient && command.account
-        ? {
-            returnCredentials: (home: string) =>
-              returnRunnerAgentCredentials(home, command.profile.agent, job.executionId, (files) =>
-                returnSealed(
-                  { outputDirectory, resultsGid: options.results.resultsGid },
-                  home,
-                  job.executionId,
-                  sealForRunner(
-                    recipient,
-                    JSON.stringify(files),
-                    agentCredentialReturnContext(job.executionId),
-                  ),
-                ),
-              ),
-          }
-        : {}),
-      command,
-      expected: {
-        runnerId: command.runnerId,
-        workspaceId: command.workspaceId,
-        attempt: command.attempt,
-        settingsRevision: command.settingsRevision,
-      },
-      readTranscript: (request, signal) =>
-        relayRetroTranscript(
-          {
-            spool,
-            executionId: options.executionId,
-            outputDirectory,
-            resultsGid: options.results.resultsGid,
-          },
-          request,
-          signal,
-        ),
-      fetchInput: async (request) => {
-        const bytes = Buffer.from(inputs[request.kind]).subarray(
-          request.offset,
-          request.offset + request.length,
-        );
-        return {
-          commandId: command.id,
-          kind: request.kind,
-          offset: request.offset,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          data: bytes.toString("base64"),
-        };
-      },
-      outputDirectory,
-      workRoot: options.workRoot,
-      home: options.home,
-      resultsGid: options.results.resultsGid,
-      owners,
-      signal: options.signal,
-    });
-  }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
       { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
@@ -3489,49 +3423,3 @@ export async function runRunnerWorker(options: {
     },
   });
 }
-
-const retroJournals = new Map<string, number>();
-
-export async function relayRetroTranscript(
-  target: { spool: RunnerSpool; executionId: string; outputDirectory: string; resultsGid: number },
-  request: Parameters<RetroTranscriptRead>[0],
-  signal: AbortSignal,
-): Promise<unknown> {
-  let journal = retroJournals.get(target.outputDirectory);
-  if (journal === undefined) {
-    journal = createJournal(target);
-    retroJournals.set(target.outputDirectory, journal);
-  }
-  const requestId = randomUUID();
-  writeFileSync(
-    journal,
-    `${JSON.stringify({ type: "retro_transcript", requestId, ...request, t: new Date().toISOString() })}\n`,
-  );
-  fsyncSync(journal);
-  for (;;) {
-    signal.throwIfAborted();
-    const published = readRunnerAnswer(target.spool, target.executionId, requestId);
-    if (published) {
-      const decoded = JSON.parse(published.answer) as { range?: unknown; error?: unknown };
-      if (typeof decoded.error === "string") throw new Error(decoded.error);
-      return decoded.range;
-    }
-    await delay(250, undefined, { signal });
-  }
-}
-
-export {
-  downloadRetroInput,
-  executeRetroCommand,
-  readRetroResult,
-  recordRetroResult,
-  RETRO_DIGEST_FILE,
-  RETRO_RESULT_FILE,
-  RetroCommandMismatchError,
-  RetroInputIntegrityError,
-  RetroResultConflictError,
-  type RetroInputFetch,
-  type RetroTranscriptRead,
-  type RetroWorkerOptions,
-  type RetroWorkerResult,
-} from "./retro";

@@ -9,7 +9,7 @@ import {
   getWorkItem,
   getLinearSessionGeneration,
   getWorkItemRepository,
-  taskRequiresRepository,
+  taskRequiresRepositorySteps,
   type Db,
 } from "../src/db";
 import {
@@ -294,7 +294,7 @@ test.each(
       await f.jobs.tick();
       expect((await getWorkItem(db, itemId))?.state).toBe("completed");
       expect(await getWorkItemRepository(db, itemId)).toEqual(repository);
-      expect(await taskRequiresRepository(db, itemId)).toBe(true);
+      expect(await db.run((q) => taskRequiresRepositorySteps(q, itemId))).toBe(true);
       expect(purposes).toEqual(
         scenario === "clarify"
           ? ["classify", "classify", mode]

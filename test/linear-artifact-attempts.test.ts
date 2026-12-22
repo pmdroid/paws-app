@@ -5,13 +5,13 @@ import { runAgent } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import {
   artifactPublicationReady,
-  beginArtifactAttempt,
+  beginArtifactAttemptSteps,
   claimOutboxHeads,
   enqueueOutbox,
   listOutbox,
   OutboxDispatcher,
   stopOutboxSession,
-  completeArtifactAttempt,
+  completeArtifactAttemptSteps,
   insertQueuedItem,
   listArtifacts,
   openPawsStore,
@@ -190,13 +190,13 @@ test("a failed PUT at an old path is superseded by the same named deliverable at
 test("a late earlier success does not resolve a newer failed invocation of the same deliverable", async () => {
   const f = await setup();
   try {
-    const first = await beginArtifactAttempt(f.db, "item", "same-identity");
-    const retry = await beginArtifactAttempt(f.db, "item", "same-identity");
-    await completeArtifactAttempt(f.db, "item", "same-identity", first);
+    const first = await f.db.run((q) => beginArtifactAttemptSteps(q, "item", "same-identity"));
+    const retry = await f.db.run((q) => beginArtifactAttemptSteps(q, "item", "same-identity"));
+    await f.db.run((q) => completeArtifactAttemptSteps(q, "item", "same-identity", first));
     expect(await artifactPublicationReady(f.db, "item")).toBe(false);
     await f.reopen();
     expect(await artifactPublicationReady(f.db, "item")).toBe(false);
-    await completeArtifactAttempt(f.db, "item", "same-identity", retry);
+    await f.db.run((q) => completeArtifactAttemptSteps(q, "item", "same-identity", retry));
     expect(await artifactPublicationReady(f.db, "item")).toBe(true);
   } finally {
     await f.close();

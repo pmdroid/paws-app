@@ -107,7 +107,7 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
   });
   const html = renderSettingsPage("brief");
   expect(html).toContain(
-    '<p class="sub">What coding agents are told: the brief, skills and hooks.</p>',
+    '<p class="settings-lede">What coding agents are told: the brief, skills and hooks.</p>',
   );
   const order = MOVED.map((id) => html.indexOf(`id="${id}"`));
   expect(order.every((at) => at >= 0)).toBe(true);
@@ -121,9 +121,7 @@ test("every Settings and Workspace page shows its title and description with no 
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(page.name);
-    expect(doc.querySelector("h1 + p, h1 + .settings-body > p")?.textContent).toBe(
-      page.description,
-    );
+    expect(doc.querySelector("h1 + p")?.textContent).toBe(page.description);
   }
 });
 
@@ -172,8 +170,7 @@ test("a member can open Repositories and lands on Your account for admin pages",
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(account.name);
-    expect(doc.querySelector(".settings-body > p")?.textContent).toBe(account.description);
-    expect(doc.querySelector("#issue-view-mode")).not.toBeNull();
+    expect(doc.querySelector("h1 + p")?.textContent).toBe(account.description);
   }
   const route = { view: "workspace", page: "merging" } as const;
   expect(render({ route, phase: "ready", error: null, engineUrl: ENGINE }).title).toBe(
@@ -313,9 +310,13 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
     { method: "GET", path: "/api/settings/hooks" },
   ]);
   expect(root("brief-settings").textContent).toContain("Customized for this workspace");
-  expect(root("brief-settings").querySelector("#brief-editor [data-brief='reset']")).not.toBeNull();
+  expect(root("brief-settings").querySelector("[data-brief='reset']")).not.toBeNull();
   requests = [];
-  for (const button of ['[data-brief="save"]', '[data-skill="remove"]', '[data-hook="remove"]']) {
+  root("brief-settings")
+    .querySelector("#brief-settings-form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  for (const button of ['[data-skill="remove"]', '[data-hook="remove"]']) {
     (window.document.querySelector(button) as unknown as HTMLButtonElement).click();
     await settle();
   }
@@ -345,10 +346,10 @@ test("Agent instructions leads with the brief source and keeps Hooks usable when
   };
   await until(() => !!root("hook-settings").querySelector("#hook-add"));
   await until(() => !!root("skill-settings").querySelector('[role="alert"]'));
-  await until(() => !!root("brief-settings").querySelector("#brief-editor"));
+  await until(() => !!root("brief-settings").querySelector("#brief-template"));
   const brief = root("brief-settings");
   expect(brief.textContent).toContain("Built-in default");
-  expect(brief.querySelector<HTMLDetailsElement>("#brief-editor")!.open).toBe(false);
+  expect(brief.querySelector("details")).toBeNull();
   expect(brief.querySelector('[data-brief="reset"]')).toBeNull();
   expect(root("skill-settings").textContent).toContain("Skills could not be read");
   const hooks = root("hook-settings");

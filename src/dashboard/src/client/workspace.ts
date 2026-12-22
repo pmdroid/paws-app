@@ -1,18 +1,17 @@
+import { initializeAccountSettings } from "./account-settings";
+import { initializeIssueViewPreference } from "./issue-view-preference";
 import { clearRepositorySettings } from "./repository-settings";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
-import { initializeWorkspaceAttribution } from "./workspace-attribution";
-import { initializeLinearSettings } from "./linear-settings";
-import { initializeMcpConnections } from "./mcp-connections-settings";
-import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
 import { latestDoctorChecks } from "./doctor-checks";
 import { mountSecretRotations } from "./secret-rotation";
+import { settingsStatus } from "./settings-markup";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
   userId?: string;
@@ -32,6 +31,13 @@ let signedInReader = "";
 
 export function workspaceReader(): string {
   return signedInReader;
+}
+
+/** The signed-in person's id, or null when this Paws has no workspace sign-in. */
+export function workspaceUserId(): string | null {
+  return signedInReader.startsWith("[")
+    ? ((JSON.parse(signedInReader) as (string | null)[])[0] ?? "")
+    : null;
 }
 
 /** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
@@ -99,9 +105,9 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       root.dataset.loaded = "true";
       renderMarkup(
         root,
-        '<p data-settings-page="integrations">Configure workspace sign-in to manage service connections.</p><p data-settings-page="members">Configure workspace sign-in to manage members.</p>' +
-          '<p data-settings-page="audit">Configure workspace sign-in to view workspace changes.</p>',
+        `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">Configure workspace sign-in to manage service connections.</p></section>`,
       );
+      initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
     }
     return true;
   }
@@ -212,38 +218,19 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const workspaceName =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ??
     "Workspace";
-  const role = session.role.charAt(0).toUpperCase() + session.role.slice(1);
   renderMarkup(
     root,
-    `<section data-settings-page="account" class="settings-section"><h2>${linear ? "Linear account" : "Your account"}</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? (linear ? "Linear account" : "Your account"))}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linear ? linearConnectionMarkup(workspaceName) : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(workspaceName) : ""}`,
   );
-  async function report(action: () => Promise<void>) {
-    const feedback = root!.querySelector("#workspace-feedback");
-    try {
-      await action();
-    } catch (error) {
-      journalCaught(error, "workspace.report.action", null);
-      if (feedback !== null)
-        feedback.textContent =
-          error instanceof Error ? error.message : "The change could not be saved.";
-    }
-  }
-  root.querySelector("#workspace-signout")?.addEventListener(
-    "click",
-    () =>
-      void report(async () => {
-        await signOut(session.csrfToken);
-      }),
+  initializeAccountSettings(
+    root.querySelector<HTMLElement>("#account-settings")!,
+    { ...session, workspace: workspaceName, linear },
+    () => signOut(session.csrfToken),
   );
-  initializeWorkspaceMembers(root, session);
-  // Linear updates, the Linear connection and its secrets only apply while Linear is connected.
-  if (linear) initializeLinearSettings(root, session.csrfToken, session.role === "admin");
-  initializeWorkspaceAttribution(root, session.csrfToken);
-  initializeMcpConnections(root, session.csrfToken);
   if (session.role === "admin") {
+    // The Linear connection and its secrets only apply while Linear is connected.
     if (linear) initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, true, linear);
-    initializeWorkspaceAudit(root);
+    initializeWorkspaceGitHub(root, session.csrfToken, linear);
   }
   showWorkspaceSettingsPage(page());
   return true;
@@ -263,8 +250,8 @@ const LINEAR_ENVIRONMENT = [
 ] as const;
 
 function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
-  const account = root.querySelector('[data-settings-page="integrations"] .settings-account');
-  const rotations = mountSecretRotations(account, csrfToken, [
+  const section = root.querySelector("#workspace-linear-integration");
+  const rotations = mountSecretRotations(section, csrfToken, [
     {
       id: "linear-client",
       label: "OAuth client",
@@ -295,7 +282,10 @@ function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
 }
 
 export function linearConnectionMarkup(name: string): string {
-  return `<section data-settings-page="integrations" class="settings-section"><div><h2>Linear</h2><p class="sub">Work, planning, and questions stay in Linear.</p></div><div class="settings-account"><div class="row"><span class="pill ok">Connected</span><span>${escapeHtml(name)}</span></div></div></section>`;
+  return `<section data-settings-page="integrations" id="workspace-linear-integration">${settingsSection("Linear")}${settingsRow(
+    { label: "Connection", hint: "Work, planning and questions stay in Linear." },
+    settingsStatus("ok", `Connected · ${name}`),
+  )}</section>`;
 }
 
 function escapeHtml(value: string): string {

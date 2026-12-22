@@ -6,6 +6,7 @@ export {
   approveWorkSteps,
   dismissWork,
   dismissWorkSteps,
+  retryRacedWrite,
   reviseWork,
   reviseWorkSteps,
   saveAndStartWork,

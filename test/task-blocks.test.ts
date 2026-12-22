@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
-import { listTaskBlockers, listTaskBlocks, saveTaskBlocks, type TaskBlock } from "../src/db";
+import { listTaskBlockers, listTaskBlocksSteps, saveTaskBlocks, type TaskBlock } from "../src/db";
 import { rows, tempStore } from "./pglite";
 
 function edge(blockerLinearIssueId: string, blockedLinearIssueId: string): TaskBlock {
@@ -28,7 +28,9 @@ describe("task blocks", () => {
     expect(await listTaskBlockers(db, "a")).toEqual(["y"]);
     expect(await listTaskBlockers(db, "b")).toEqual(["z"]);
     expect(
-      (await listTaskBlocks(db)).toSorted((x, y) => x.blocked.localeCompare(y.blocked)),
+      (await db.run((q) => listTaskBlocksSteps(q))).toSorted((x, y) =>
+        x.blocked.localeCompare(y.blocked),
+      ),
     ).toEqual([
       { blocker: "y", blocked: "a" },
       { blocker: "z", blocked: "b" },
