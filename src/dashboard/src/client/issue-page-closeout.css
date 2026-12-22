@@ -104,8 +104,9 @@
   font-size: var(--t-meta);
   letter-spacing: 0;
 }
+/* Block flow, as the mock's aside: the shared flex list put space above each fold. */
 .issue-layout .issue-folds {
-  gap: 0;
+  display: block;
 }
 .issue-layout .issue-fold {
   border-bottom: 1px solid var(--g3);
