@@ -303,9 +303,10 @@ export function createRunnerResults(options: {
         );
       });
     },
-    async deliverFollowUp(itemId: string, body: string): Promise<boolean> {
+    async deliverFollowUp(itemId: string, body: string, key?: string): Promise<boolean> {
       const text = z.string().min(1).max(65536).safeParse(body);
-      if (!text.success) return false;
+      const stableKey = key === undefined ? undefined : z.string().min(1).max(512).safeParse(key);
+      if (!text.success || (stableKey !== undefined && !stableKey.success)) return false;
       return store.transaction(function* (q) {
         const row = yield* itemRunnerFollowUpTargetSteps(q, itemId, runnerLeaseCutoff(now()));
         if (!row || !followUpsSupported(row.version)) return false;
@@ -320,6 +321,7 @@ export function createRunnerResults(options: {
           generation: row.generation,
           body: text.data,
           createdAt: now(),
+          ...(stableKey?.success ? { key: stableKey.data } : {}),
         });
         return true;
       });

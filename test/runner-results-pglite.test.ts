@@ -174,12 +174,34 @@ describePglite((connect) => {
     await db.run((q) =>
       insertRunnerFollowUpSteps(q, { runId: "run", generation: 2, body: "other", createdAt: 3 }),
     );
+    expect(
+      await db.run((q) =>
+        insertRunnerFollowUpSteps(q, {
+          ...key,
+          body: "third",
+          createdAt: 4,
+          key: "message-1",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      await db.run((q) =>
+        insertRunnerFollowUpSteps(q, {
+          ...key,
+          body: "third",
+          createdAt: 5,
+          key: "message-1",
+        }),
+      ),
+    ).toBe(false);
     expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 0))).toEqual([
       { sequence: 1, body: "first" },
       { sequence: 2, body: "second" },
+      { sequence: 3, body: "third" },
     ]);
     expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 1))).toEqual([
       { sequence: 2, body: "second" },
+      { sequence: 3, body: "third" },
     ]);
   });
 });

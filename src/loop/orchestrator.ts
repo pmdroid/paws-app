@@ -1148,7 +1148,7 @@ export type OrchestratorOptions = {
     issueRead: boolean,
   ) => Promise<IntakeDecision>;
   recheckLinearEvent?: (event: AcceptedLinearEvent) => boolean | Promise<boolean>;
-  remoteFollowUp?: (itemId: string, body: string) => boolean | Promise<boolean>;
+  remoteFollowUp?: (itemId: string, body: string, key?: string) => boolean | Promise<boolean>;
   linearComments?: LinearCommentPolicy;
   conversations?: () => Promise<LinearConversations | null>;
   outboxWaitMs?: number;
@@ -1570,7 +1570,7 @@ export class Orchestrator {
       }
       if (stored?.state !== "delivering" && item.state === "running")
         await this.deliverPendingSessionMessages(item.id);
-      return (await this.followUpRunningAgent(item.id, body)) ? "sent" : "not_running";
+      return (await this.followUpRunningAgent(item.id, body, input.key)) ? "sent" : "not_running";
     }
     const sessionId = item.sessionKey;
     if (sessionId === null) return "rejected";
@@ -14162,10 +14162,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return outcome;
   }
 
-  async followUpRunningAgent(itemId: string, body: string): Promise<boolean> {
+  async followUpRunningAgent(itemId: string, body: string, key?: string): Promise<boolean> {
     if (!this.options.remoteFollowUp) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    return item?.state === "running" && (await this.options.remoteFollowUp(item.id, body));
+    return item?.state === "running" && (await this.options.remoteFollowUp(item.id, body, key));
   }
 
   private async forwardFollowUp(
@@ -14179,7 +14179,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     if (live.length !== 1) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, live[0]!.itemId));
-    if (item?.state !== "running" || !(await this.options.remoteFollowUp(item.id, turn.body)))
+    if (
+      item?.state !== "running" ||
+      !(await this.options.remoteFollowUp(item.id, turn.body, turn.eventKey))
+    )
       return false;
     const now = () => this.now();
     await this.store.transaction(function* (q) {

@@ -1151,6 +1151,69 @@ test("lost access and a replaced session prevent delivery", async () => {
   }
 });
 
+test("a denied sender's message is refused without blocking the next one", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-denied");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const followUps: { itemId: string; body: string }[] = [];
+    const orchestrator = orchestratorFor(db, followUps);
+    const send = (input: Parameters<SendSessionMessage>[0]) => orchestrator.sendFromPaws(input);
+    const queued = await handleSessionMessage(
+      message({ itemId: item.id, message: "A", requestId: "r-a" }),
+      {
+        store: db,
+        principal: PAT,
+        sessionIds: [],
+        send,
+        now: () => NOW + 5,
+      },
+    );
+    expect(queued?.status).toBe(202);
+    await syncWorkspaceMember(db, {
+      workspaceId: "ws",
+      userId: "user-2",
+      role: "member",
+      active: false,
+      teamIds: [],
+      now: NOW + 6,
+    });
+    const next = await handleSessionMessage(
+      message({ itemId: item.id, message: "B", requestId: "r-b" }),
+      {
+        store: db,
+        principal: { workspaceId: "ws", userId: "user-1" },
+        sessionIds: [],
+        send,
+        now: () => NOW + 7,
+      },
+    );
+    expect(next?.status).toBe(202);
+    await applyWorkItemEvent(db, item.id, "answer_received");
+    await orchestrator.reconcileExecution();
+    expect(followUps).toEqual([{ itemId: item.id, body: "B" }]);
+    // Restoring the sender's access does not revive the refused message.
+    await syncWorkspaceMember(db, {
+      workspaceId: "ws",
+      userId: "user-2",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: NOW + 8,
+    });
+    await orchestrator.reconcileExecution();
+    expect(followUps).toEqual([{ itemId: item.id, body: "B" }]);
+    const activities = (await sessionTimeline(db, item.id)).activities.map((entry) => entry.body);
+    expect(activities).toContain(
+      "Pat's message was not delivered: A (The sender can no longer reach this work.)",
+    );
+    expect(activities).toContain("Sam sent a message: B");
+  } finally {
+    await close();
+  }
+});
+
 test("a queued worker message delivers A then B once across startup", async () => {
   const { db, close } = await tempStore();
   try {

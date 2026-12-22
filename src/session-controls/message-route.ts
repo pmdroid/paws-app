@@ -468,22 +468,15 @@ export async function drainPendingSessionMessages(
       principal,
       sessionIds,
     );
-    if (permission.status === "missing") {
-      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
-      await recordRefusedMessage(
-        store,
-        next,
-        item,
-        name,
-        "The sender can no longer reach this work.",
-        at,
-      );
-      return "rejected";
-    }
-    if (permission.status === "refused") {
-      await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
-      await recordRefusedMessage(store, next, item, name, SESSION_MESSAGE_REFUSED, at);
-      return "refused";
+    if (permission.status === "missing" || permission.status === "refused") {
+      const reason =
+        permission.status === "missing"
+          ? "The sender can no longer reach this work."
+          : SESSION_MESSAGE_REFUSED;
+      const changed = await finishSessionMessage(store, next.id, "refused", reason, at);
+      if (changed) await recordRefusedMessage(store, next, item, name, reason, at);
+      last = "refused";
+      continue;
     }
     if (permission.status !== "allowed") {
       await store.run((q) => releaseSessionMessageSteps(q, next.id, at));
