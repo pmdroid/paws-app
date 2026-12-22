@@ -124,7 +124,7 @@ import {
 } from "./ui/design-markup";
 
 /** The Findings page loads its own data into this root. */
-const FINDINGS_ROOT = `${pageHeading("findings")}<div id="findings-page"></div>`;
+const FINDINGS_ROOT = '<div id="findings-page"></div>';
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
   notebooks: `<div class="notebooks-page"><h1>${PAGES.notebooks.title}</h1><p class="notebooks-lede">${PAGES.notebooks.description}</p><div id="notebooks-page"></div></div>`,
 };

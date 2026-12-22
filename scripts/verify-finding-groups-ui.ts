@@ -142,33 +142,36 @@ try {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme as "light" | "dark", reducedMotion: "reduce" });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/findings`);
+      await page.getByRole("button", { name: "Change", exact: true }).click();
       await expect(page.getByRole("switch")).toBeChecked();
       await page.screenshot({ path: join(output, `grouping-${theme}-${width}.png`) });
-      await page.getByRole("button", { name: "Groups", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await page.locator("[data-findings-mode=groups]").click();
       await expect(
-        page.getByRole("heading", { name: "Use constant-time comparisons for secrets" }),
+        page.getByRole("button", { name: "Use constant-time comparisons for secrets" }),
       ).toBeVisible();
-      await page.getByText("Show findings", { exact: true }).click();
+      await page.getByRole("button", { name: "Use constant-time comparisons for secrets" }).click();
       await expect(page.getByRole("link", { name: "src/auth/token.ts:12-14" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
       await page.screenshot({ path: join(output, `groups-${theme}-${width}.png`), fullPage: true });
       await page.getByRole("link", { name: "src/auth/token.ts:12-14" }).click();
-      await expect(page.locator("#finding-1")).toBeVisible();
+      await expect(page.locator("#finding-1 .findings-detail")).toBeVisible();
       await page.screenshot({
         path: join(output, `findings-${theme}-${width}.png`),
         fullPage: true,
       });
     }
-  await page.getByRole("button", { name: "Groups", exact: true }).click();
+  await page.locator("[data-findings-mode=groups]").click();
+  await expect(page.locator("#group-test-group .findings-detail")).toHaveCount(0);
+  await page.getByRole("button", { name: "Use constant-time comparisons for secrets" }).click();
   await page.getByRole("button", { name: "File as one issue", exact: true }).click();
   await expect.poll(() => actions.length).toBe(1);
   await expect(page.getByRole("status").filter({ hasText: "Group updated." })).toBeVisible();
   await page.getByRole("button", { name: "Add to PAS-892", exact: true }).click();
   await expect.poll(() => actions.length).toBe(2);
   await expect(page.getByRole("status").filter({ hasText: "Group updated." })).toBeVisible();
-  await page.getByText("Dismiss group", { exact: true }).first().click();
   await page.getByLabel("Why dismiss this group?").fill("Already tracked in the security work.");
   await page.getByRole("button", { name: "Dismiss group", exact: true }).click();
   await expect.poll(() => actions.length).toBe(3);
@@ -184,12 +187,19 @@ try {
   await expect(page.locator("[data-findings-severity=P1]")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/severity=P1/);
   expect(groupsReads).toBe(beforeFilters);
-  await page.getByRole("button", { name: "Groups", exact: true }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "security-review", exact: true }).click();
+  await expect(page).toHaveURL(/review=security-review/);
+  await page.keyboard.press("j");
+  await expect(page.locator("#finding-1 .ds-row")).toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#finding-1 .findings-detail")).toBeVisible();
+  await page.locator("[data-findings-mode=groups]").click();
   await expect(page.getByRole("alert")).toContainText("Could not load groups");
   failGroups = false;
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Use constant-time comparisons for secrets" }),
+    page.getByRole("button", { name: "Use constant-time comparisons for secrets" }),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   groups.lastRun = {
@@ -203,7 +213,7 @@ try {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme as "light" | "dark", reducedMotion: "reduce" });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/findings`);
-      await page.getByRole("button", { name: "Groups", exact: true }).click();
+      await page.locator("[data-findings-mode=groups]").click();
       await expect(
         page.getByRole("status").filter({ hasText: "Skipped: No findings changed" }),
       ).toBeVisible();
