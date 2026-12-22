@@ -7,6 +7,7 @@ import {
   linearSessionClientIdSteps,
   workspaceMember,
   workspaceMemberUsable,
+  workspaceReachesItemSteps,
   workspaceSessionIdsSteps,
   type Db,
   type Job,
@@ -89,7 +90,8 @@ export async function sessionMessagePermission(
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
   const pawsOnly = pawsOnlySession(item);
-  if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
+  const viewer = { workspaceId: principal.workspaceId, sessionIds };
+  if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "missing" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   if (!workspaceMemberUsable(member)) return { status: "missing" };
