@@ -3655,7 +3655,7 @@ body:has(.questions-page > .ds-keyboard-footer)
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   gap: var(--s-3);
-  align-items: center;
+  align-items: baseline;
   min-height: var(--control);
   padding-block: var(--s-1);
 }

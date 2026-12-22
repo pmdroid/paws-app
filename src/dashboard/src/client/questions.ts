@@ -79,7 +79,7 @@ export function renderQuestions(view: QuestionsView): string {
       PAGES.questions.title,
       "",
       `<span class="questions-order">Oldest first</span><a class="questions-back" href="${routeHref({ view: "questions", id: null })}" data-issue-link>All questions</a>`,
-      view.list && tally(view.list.questions),
+      view.list ? tally(rows) : undefined,
     )}<div class="questions-body">${view.list || view.detail || view.missing ? listContent(view, mine, others, current?.key, now) : pending(view.error)}</div></div>
     ${rail && `<aside class="questions-rail" aria-label="Selected question">${rail}</aside>`}
     ${rows.length ? keyboardFooter({ shortcuts: shortcuts(current) }) : ""}</div>`;
@@ -105,9 +105,9 @@ function questionRows(view: QuestionsView): { mine: Row[]; others: Row[] } {
   return { mine, others: [...open.values()].map((question) => ({ key: question.id, question })) };
 }
 
-function tally(questions: readonly QuestionCard[]): string {
-  const blocking = questions.filter((question) => question.urgency === "blocking").length;
-  return `<div class="questions-tally"><span><b>${questions.length}</b> open</span>${blocking ? `<span class="questions-wait"><b>${blocking}</b> blocking</span>` : ""}</div>`;
+function tally(rows: readonly Row[]): string {
+  const blocking = rows.filter((row) => row.wait || row.question.urgency === "blocking").length;
+  return `<div class="questions-tally"><span><b>${rows.length}</b> open</span>${blocking ? `<span class="questions-wait"><b>${blocking}</b> blocking</span>` : ""}</div>`;
 }
 
 const COLUMNS = ["", "Issue", "Question", "Why it stopped", "Agent", "Age"]
@@ -221,7 +221,7 @@ function shortcuts(current: Row | undefined): [string, string][] {
   return [
     ["j k", "move"],
     ["↵", "open"],
-    ["a", linear ? "answer in Linear" : "answer"],
+    ...(current ? [["a", linear ? "answer in Linear" : "answer"] as [string, string]] : []),
     ["?", "all shortcuts"],
   ];
 }

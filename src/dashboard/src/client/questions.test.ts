@@ -253,6 +253,7 @@ describe("question list and rail", () => {
     const html = renderQuestions(view({ list: list("q-1", "q-2"), needsInput }));
     const start = `wait-PAS-7-start-${Date.parse("2026-11-02T08:30:00.000Z")}`;
     expect(rows(html)).toEqual(["q-2", start, "q-1"]);
+    expect(html).toContain("<b>3</b> open");
     expect(html.indexOf("Needs your input")).toBeLessThan(html.indexOf("Other questions"));
     const shown = renderQuestions(view({ list: list("q-1"), needsInput, cursor: start }));
     expect(shown).toContain(
