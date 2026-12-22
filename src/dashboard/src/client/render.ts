@@ -59,7 +59,12 @@ import {
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl, plainTask } from "./format";
 import { issueVmProperty } from "./issue-vms";
-import { issueVmSetupSection, issueVmSetupView } from "./issue-vm-setup";
+import {
+  issueVmPageSlots,
+  issueVmPageView,
+  issueVmSetupSection,
+  issueVmSetupView,
+} from "./issue-vm-setup";
 import {
   attemptsOf,
   checkFailed,
@@ -602,12 +607,20 @@ function issuePage(
       visualReview: Boolean(item.visualReviews?.length),
       ci: Boolean(ciWait),
       merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
-    }).map((stage) =>
-      // No agent work shows before the issue VM's runner is online and the agent starts.
-      vmSetup?.settingUp && stage.id === "implementation" && stage.state === "current"
-        ? { ...stage, glyph: "queued" as const, text: "Setting up VM" }
-        : stage,
-    );
+    });
+    // While the issue VM is set up, the VM view replaces agent work: no agent work shows
+    // before the VM's runner is online and the agent starts.
+    const vmPage = vmSetup?.settingUp
+      ? issueVmPageView({
+          state: item.state,
+          issueVm: snapshot.issueVm,
+          attempts: snapshot.issueVmAttempts ?? [],
+          run,
+          generatedAt: snapshot.generatedAt,
+          timeline: item.timeline,
+          stateTimes: item.stateTimes,
+        })
+      : null;
     const titleLink = item.pr && safeHref(item.pr.url);
     const current = splitParked
       ? "Waiting for its sub-issues to merge"
@@ -767,6 +780,7 @@ function issuePage(
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
         ${recent}${transcript}${direct}${sessionSection(snapshot.session, { form: !steer })}${workFilesSlot(snapshot)}`,
       rail: issueProperties(snapshot, item, run, linear, null, `${issueLimits(asked)}${checks}`),
+      ...(vmPage && issueVmLayout(issueVmPageSlots(vmPage, detailed), snapshot, item, asks)),
     })}`;
   }
   const closeoutHtml = closeoutSection(
@@ -946,6 +960,20 @@ function splitWaitNext(wait: SplitWait): string {
 
 function waitingCiStatus(): string {
   return `<span class="ds-status issue-ci-status"><span aria-hidden="true">${detailGlyph("verifying")}</span>Waiting for CI</span>`;
+}
+
+/** The VM view's slots, keeping the notices that apply to an item before its agent starts. */
+function issueVmLayout(
+  slots: ReturnType<typeof issueVmPageSlots>,
+  snapshot: IssueDetailResponse,
+  item: StatusItem,
+  asks: string,
+) {
+  return {
+    ...slots,
+    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}
+        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
+  };
 }
 
 function issueProperties(
