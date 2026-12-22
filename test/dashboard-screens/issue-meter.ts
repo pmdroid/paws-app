@@ -23,9 +23,9 @@ const iso = (at: number) => new Date(at).toISOString();
 type Change = TimeCostSubject["events"][number];
 const change = (
   minutesAgo: number,
-  fromState: string,
-  toState: string,
-  event: string,
+  fromState: Change["fromState"],
+  toState: Change["toState"],
+  event: Change["event"],
   extra: Partial<Change> = {},
 ): Change => ({
   at: ago(minutesAgo),
@@ -43,7 +43,7 @@ function subject(key: string, createdMinutesAgo: number, events: Change[]): Time
     role: "issue",
     key,
     title: key,
-    state: (events.at(-1)?.toState ?? "queued") as TimeCostSubject["state"],
+    state: events.at(-1)?.toState ?? "queued",
     createdAt: ago(createdMinutesAgo),
     events,
   };
@@ -111,7 +111,10 @@ function issueApi(
 const running = issueApi(fullStatusFixture(), "ENG-102", {
   subject: subject("ENG-102", 47, [
     change(35, "queued", "running", "dispatched"),
-    change(23, "running", "awaiting_input", "ask", { kind: "ask", reason: "question" }),
+    change(23, "running", "awaiting_input", "blocking_question", {
+      kind: "ask",
+      reason: "question",
+    }),
     change(17, "awaiting_input", "running", "answer_received"),
   ]),
   records: {
@@ -131,7 +134,10 @@ const mergedFull = fullStatusFixture();
 const merged = issueApi(mergedFull, "ENG-99", {
   subject: subject("ENG-99", 180, [
     change(172, "queued", "running", "dispatched"),
-    change(140, "running", "awaiting_input", "ask", { kind: "ask", reason: "question" }),
+    change(140, "running", "awaiting_input", "blocking_question", {
+      kind: "ask",
+      reason: "question",
+    }),
     change(118, "awaiting_input", "running", "answer_received"),
     change(96, "running", "verifying", "turn_ended"),
     change(88, "verifying", "running", "restart", { kind: "restart", reason: "findings" }),
@@ -231,5 +237,41 @@ export default [
     widths,
     ready: METER,
     act: detailed,
+  },
+  {
+    name: "issue-meter-zz-probe",
+    path: "/issues/ENG-102",
+    api: running,
+    widths: [1440],
+    ready: METER,
+    act: async (page: Page) => {
+      await detailed(page);
+      await page.evaluate(`(() => {
+        const box = (el) => {
+          if (!el) return "none";
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return Math.round(r.top) + "-" + Math.round(r.bottom) + " d=" + cs.display + " rows=" + cs.gridTemplateRows + " pad=" + cs.padding + " mar=" + cs.margin;
+        };
+        const d = document.querySelector(".issue-meter");
+        const s = d.querySelector("summary");
+        const slot = document.querySelector('[data-issue-slot="summary"]');
+        const lines = [
+          "details " + box(d),
+          "summary " + box(s),
+          ...[...s.children].map((c, i) => "child" + i + " " + box(c)),
+          "after " + getComputedStyle(s, "::after").display + " " + getComputedStyle(s, "::after").gridArea,
+          "table " + box(d.querySelector(".issue-meter-table")),
+          "note " + box(d.querySelector(".issue-meter-billnote")),
+          "slot " + box(slot) + " kids=" + slot.children.length + " " + [...slot.children].map((c) => c.tagName).join(","),
+          "stages " + box(document.querySelector(".issue-stages")),
+          "ua " + navigator.userAgent,
+        ];
+        const out = document.createElement("pre");
+        out.textContent = lines.join("\\n");
+        out.style.cssText = "position:fixed;left:0;top:0;z-index:9999;background:#fff;color:#000;font:11px monospace;padding:8px;white-space:pre-wrap;width:1440px";
+        document.body.append(out);
+      })()`);
+    },
   },
 ] satisfies Screen[];

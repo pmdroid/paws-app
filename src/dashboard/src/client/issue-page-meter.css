@@ -99,6 +99,7 @@
 .issue-layout .issue-meter-columns {
   border-bottom: 1px solid var(--g3);
   color: var(--g7);
+  white-space: nowrap;
 }
 .issue-layout .issue-meter-scale {
   display: block;
