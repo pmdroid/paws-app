@@ -29,7 +29,7 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.issue-page :is(.issue-family, .issue-family-rail) [data-issue-glyph] svg {
+.issue-page :is(.issue-family, .issue-family-rail) svg.ds-glyph {
   width: 16px;
   height: 16px;
 }
@@ -63,6 +63,9 @@
 }
 
 /* Sub-issue cards. */
+.issue-page .issue-family {
+  padding-top: var(--s-5);
+}
 .issue-page .issue-family .issue-family-heading {
   margin-top: 0;
 }
@@ -133,7 +136,7 @@
   color: inherit;
   font-weight: 400;
 }
-.issue-page .issue-family-stages [data-issue-glyph] svg {
+.issue-page .issue-family-stages svg.ds-glyph {
   width: 14px;
   height: 14px;
 }
@@ -174,15 +177,13 @@
 .issue-page .issue-family-event:last-child::before {
   display: none;
 }
-.issue-page .issue-family-event > [data-issue-glyph] {
+.issue-page .issue-family-event > svg.ds-glyph {
   position: absolute;
   top: 0;
   left: 0;
-  display: grid;
   width: 19px;
   height: 20px;
-  place-items: center;
-  color: var(--g7);
+  padding: 1px;
 }
 .issue-page .issue-family-event b {
   font-weight: 600;
@@ -196,9 +197,14 @@
 
 /* Replying to a sub-issue's question, and the reply once sent. */
 .issue-page .issue-ask-child {
+  /* The shared markup renderer lays every form out as a spaced column; the mock stacks blocks. */
+  display: block;
   margin: 0 0 20px;
   padding: 0 0 20px;
   border-bottom: 1px solid var(--g3);
+}
+.issue-page form.issue-ask-child > p {
+  margin-bottom: var(--s-2);
 }
 .issue-page .issue-family .issue-ask-child h2 {
   margin-bottom: var(--s-1);
@@ -206,6 +212,7 @@
 .issue-page .issue-ask-child label {
   display: block;
   margin-top: var(--s-3);
+  font-size: var(--t-body);
   font-weight: 600;
 }
 .issue-page .issue-ask-child .opts {
@@ -226,6 +233,9 @@
 .issue-page .issue-ask-child-box textarea {
   flex: 1;
   min-width: 0;
+  min-height: 48px;
+  border-radius: 0;
+  box-shadow: none;
   padding: var(--s-1);
   border: none;
   outline: none;
@@ -259,8 +269,19 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* Dismiss reads as a quiet text action, not a bordered button; the mock has none. */
 .issue-page .issue-ask-child .issue-text-action {
+  min-height: 0;
   margin-top: var(--s-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-ask-child .issue-text-action:hover {
+  background: none;
+  text-decoration: underline;
 }
 
 /* The rail: split details on the parent, issue details and sibling links on a sub-issue. */
@@ -295,6 +316,9 @@
   padding: 10px 0;
   border-bottom: 1px solid var(--g3);
 }
+.issue-page .issue-family-side code {
+  color: var(--accent);
+}
 .issue-page .issue-family-side p {
   font-weight: 400;
 }
@@ -324,10 +348,14 @@
   padding-left: var(--s-4);
   color: var(--g8);
   line-height: 1.9;
+  list-style: disc;
+}
+.issue-page .issue-family-description li {
+  padding: 0;
 }
 
 @media (max-width: 580px) {
-  .issue-page .issue-family-stage-rule {
+  .issue-page .issue-family-stages > .issue-family-stage-rule {
     display: none;
   }
   .issue-page .issue-family-stages {

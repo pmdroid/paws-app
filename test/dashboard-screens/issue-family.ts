@@ -187,6 +187,8 @@ const reply = async (page: Page) => {
   await page.locator(`#reply-${QUESTION}`).fill(REPLY);
   await page.locator(`form[data-question-answer="${QUESTION}"] button[type="submit"]`).click();
   await page.locator(`[data-replied-question="${QUESTION}"]`).waitFor();
+  // Leave no sub-issue card under the pointer, so none shows its hover state.
+  await page.mouse.move(0, 0);
 };
 
 const WIDTHS = [1440, 390];
