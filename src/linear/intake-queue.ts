@@ -74,6 +74,7 @@ export function createIntakeQueue(options: {
     signal: AbortSignal,
   ) => Promise<void | boolean>;
   acknowledge?: (event: AcceptedLinearEvent, signal: AbortSignal) => Promise<void | boolean>;
+  sessionFinished?: (sessionId: string) => Promise<boolean>;
   ledger?: LinearLedger;
   concurrency?: number;
   deadline?: (ms: number) => AbortSignal;
@@ -192,6 +193,14 @@ export function createIntakeQueue(options: {
         const started = now();
         let outcome = "handled";
         try {
+          if (
+            queued.nextAttemptAt !== null &&
+            event.sessionId !== null &&
+            (await options.sessionFinished?.(event.sessionId))
+          ) {
+            await finish(event.dedupeKey).markHandled(event.dedupeKey);
+            return;
+          }
           const duplicate = await store.duplicateOf(event.dedupeKey);
           if (duplicate !== null) {
             outcome = "coalesced";
@@ -344,6 +353,7 @@ export function createLinearIntake(options: {
   ownedElsewhere?: (event: AcceptedLinearEvent) => Promise<boolean>;
   /** The session already has an item in flight, so a failed follow-up retries quietly. */
   sessionBusy?: (sessionId: string) => Promise<boolean>;
+  sessionFinished?: (sessionId: string) => Promise<boolean>;
   signal: AbortSignal;
   ledger?: LinearLedger;
   concurrency?: number;
@@ -404,11 +414,18 @@ export function createLinearIntake(options: {
           : tracker;
         if (mode.phase === "arrive" || (early && !checked)) {
           const activityRequest = initialActivityRequest(event, signal);
-          await acknowledgeNewSession(acknowledger, event, undefined, activityRequest, {
-            acknowledged,
-            now: options.now,
-            signal,
-          });
+          const accepted = await acknowledgeNewSession(
+            acknowledger,
+            event,
+            undefined,
+            activityRequest,
+            {
+              acknowledged,
+              now: options.now,
+              signal,
+            },
+          );
+          if (accepted === false) return false;
           if (mode.phase === "arrive") {
             arrived.add(event.dedupeKey);
             return true;
@@ -472,6 +489,7 @@ export function createLinearIntake(options: {
       ? { acknowledge: (event, deadline) => run(event, { phase: "arrive", attempts: 0, deadline }) }
       : {}),
     deliver: (event, attempts, deadline) => run(event, { phase: "intake", attempts, deadline }),
+    sessionFinished: options.sessionFinished,
     ledger: options.ledger,
     concurrency: options.concurrency,
     deadline: options.deadline,

@@ -80,12 +80,21 @@ export class UnreadBlockersError extends Error {
     this.name = "UnreadBlockersError";
   }
 }
+
+export class ReconciliationAuthorityChangedError extends Error {
+  override readonly name = "ReconciliationAuthorityChangedError";
+
+  constructor() {
+    super("Item reconciliation authority changed");
+  }
+}
+
 type Target = { itemId: string; workspaceId: string; signal?: AbortSignal; known?: IntakeReads };
 type IssueChange = { issueId: string; organizationId: string; parentIssueId?: string | null };
 
 function* authoritySteps(q: Q, target: Target) {
   const row = yield* readReconciliationIdentitySteps(q, target.itemId, target.workspaceId);
-  if (!row) throw new Error("Item reconciliation authority changed");
+  if (!row) throw new ReconciliationAuthorityChangedError();
   const { delegationId, ...identity } = row;
   const items = yield* listReconciliationItemsSteps(q, delegationId);
   const active = items.filter((item) => item.present !== 0);
@@ -244,7 +253,7 @@ export function createItemReconciler(input: {
     target.signal?.throwIfAborted();
     const publication = await store.transaction(function* (q) {
       if ((yield* authoritySteps(q, target)).token !== initial.token)
-        throw new Error("Item reconciliation authority changed");
+        throw new ReconciliationAuthorityChangedError();
       const currentRequests = yield* listItemReconciliationRequestsSteps(q, initial.delegationId);
       if (
         JSON.stringify(currentRequests) !== JSON.stringify(captured) ||

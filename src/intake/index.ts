@@ -26,6 +26,7 @@ export type { ReadinessHold, ReadinessPhase } from "./readiness";
 export {
   BLOCKED_RELATIONS_POLL_MS,
   createItemReconciler,
+  ReconciliationAuthorityChangedError,
   RELATIONS_POLL_MS,
   SWEEP_FULL_REFRESH_MS,
 } from "./reconciliation";
