@@ -1,8 +1,8 @@
 /*
  * Issue page: Issue VM setup view (issue-vm-setup.ts `issueVmPageSlots`), drawn while the
  * issue's VM is being set up. Mock values without a token: the 38px stage tab, the 36px
- * setup row with its 18px / 90px / 56px columns, 6px row and heading gaps, 10px fact rows
- * and the 2px failure border.
+ * setup row with its 18px / 90px / 56px columns, 6px row and heading gaps, 10px fact rows,
+ * the 2px failure border and the stacked rail's 28px bottom padding.
  */
 
 /* Stage strip: a tab row with hairlines above and below, the current stage underlined. */
@@ -63,8 +63,12 @@
   border-left: 2px solid var(--bad);
   padding-left: var(--s-3);
 }
+.issue-vm-diagnostic details {
+  margin: 0;
+}
 .issue-vm-diagnostic summary {
   display: flex;
+  margin: 0;
   align-items: center;
   gap: var(--s-2);
   min-height: var(--row);
@@ -95,8 +99,11 @@
   outline: 2px solid var(--accent);
 }
 .issue-vm-diagnostic pre {
+  max-height: none;
   margin: 0;
   padding: var(--s-2) var(--s-3);
+  border: 0;
+  border-radius: 0;
   background: var(--g1);
   color: var(--g8);
   font: var(--t-meta) / 1.65 var(--font-mono);
@@ -167,7 +174,6 @@
   display: grid;
   grid-template-columns: 1fr auto;
   row-gap: 10px;
-  column-gap: var(--s-2);
   margin: 0;
 }
 .issue-vm-facts dt {
@@ -192,6 +198,18 @@
   display: none;
 }
 
+/* The mock hides the keyboard footer while the VM is set up. */
+body:has([data-issue-vm-page]) .issue-page-footer {
+  display: none;
+}
+
+/* Where the rail stacks under the page, the mock draws it flush, with no rule above. */
+@container issue-detail (max-width: 759.98px) {
+  .issue-page .issue-vm-rail {
+    padding: var(--s-5) var(--s-4) 28px;
+    border-top: 0;
+  }
+}
 @container issue-detail (max-width: 850px) {
   .issue-layout .issue-vm-stages .issue-stage-name {
     gap: var(--s-1);
