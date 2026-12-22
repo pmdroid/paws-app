@@ -1,5 +1,5 @@
 {
-  "id": "8e490100-bced-4525-b5b6-e14a3e6aa470",
+  "id": "fdd9f744-35ff-415b-93cc-ddf2a30e0359",
   "prevId": "b7c4e2a1-5d3f-4e8a-9c16-0f2a7d91e364",
   "version": "7",
   "dialect": "postgresql",
@@ -24060,15 +24060,33 @@
           "primaryKey": false,
           "notNull": true
         },
-        "source_version": {
-          "name": "source_version",
-          "type": "bigint",
+        "title": {
+          "name": "title",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "snapshot": {
-          "name": "snapshot",
-          "type": "jsonb",
+        "brief": {
+          "name": "brief",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "acceptance_criteria": {
+          "name": "acceptance_criteria",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repository": {
+          "name": "repository",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -24102,8 +24120,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "next_due_at": {
-          "name": "next_due_at",
+        "next_occurrence": {
+          "name": "next_occurrence",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
@@ -24113,18 +24131,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
         }
       },
       "indexes": {
@@ -24190,18 +24196,6 @@
         "work_schedule_state": {
           "name": "work_schedule_state",
           "value": "state IN ('active', 'paused', 'ended')"
-        },
-        "work_schedule_weekday": {
-          "name": "work_schedule_weekday",
-          "value": "weekday BETWEEN 0 AND 6"
-        },
-        "work_schedule_local_time": {
-          "name": "work_schedule_local_time",
-          "value": "local_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'"
-        },
-        "work_schedule_next_due": {
-          "name": "work_schedule_next_due",
-          "value": "(state = 'active') = (next_due_at IS NOT NULL)"
         }
       },
       "isRLSEnabled": false

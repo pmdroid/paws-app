@@ -1,401 +1,377 @@
-import { JOB_KIND, ulid } from "../core";
-import {
-  WORK_SCHEDULE_FREQUENCIES,
-  emitJobReady,
-  enqueueJobOnceSteps,
-  getWorkItemSteps,
-  insertWorkScheduleSteps,
-  proposalVisibleSteps,
-  updateWorkScheduleSteps,
-  workScheduleSteps,
-  workSchedulesForUserSteps,
-  workStartSteps,
-  type Db,
-  type Job,
-  type NewJob,
-  type Q,
-  type Steps,
-  type WorkScheduleFrequency,
-  type WorkScheduleRecord,
-  type WorkScheduleSnapshot,
-} from "../db";
+import { JOB_KIND, ulid, type TaskMode } from "../core";
+import * as db from "../db";
 import { actorRefusalSteps, saveWorkSteps, type StartActor, type StartRefusal } from "./start";
-import {
-  isValidTimeZone,
-  localWeekday,
-  nextWorkScheduleOccurrence,
-  parseLocalTime,
-  workScheduleOccurrenceOnLocalDay,
-  type WorkScheduleOccurrence,
-} from "./schedule-time";
 
-export const WORK_SCHEDULE_QUEUE = JOB_KIND.workSchedule;
+type Frequency = "daily" | "weekly";
+type Occurrence = { localDate: string; at: number };
+type Recurrence = { frequency: Frequency; localTime: string; timeZone: string; weekday: number };
+type LocalTime = { hour: number; minute: number; text: string };
 
-/** The saved work key of one occurrence. Safe to retry: the same schedule and day saves one item. */
-export function workScheduleOccurrenceKey(scheduleId: string, localDate: string): string {
-  return `schedule:${scheduleId}:${localDate}`;
-}
-
-function workScheduleJobKey(scheduleId: string, localDate: string): string {
-  return `${WORK_SCHEDULE_QUEUE}:${scheduleId}:${localDate}`;
-}
-
-function occurrenceJob(
-  scheduleId: string,
-  occurrence: WorkScheduleOccurrence,
-  now: number,
-): NewJob {
+function localParts(instant: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(instant));
+  const v = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  const [year, month, day, hour, minute, second] = [
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute",
+    "second",
+  ].map(v);
   return {
-    queue: WORK_SCHEDULE_QUEUE,
-    jobKey: workScheduleJobKey(scheduleId, occurrence.localDate),
+    year: year!,
+    month: month!,
+    day: day!,
+    hour: hour! % 24,
+    minute: minute!,
+    second: second!,
+  };
+}
+
+/** Canonical IANA time zone; fixed offsets such as +05:30 are refused. */
+function validTimeZone(timeZone: string): boolean {
+  if (timeZone.trim() !== timeZone || timeZone.length === 0) return false;
+  try {
+    const resolved = new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+    return resolved === timeZone && !/^[+-]/.test(timeZone);
+  } catch {
+    return false;
+  }
+}
+
+function parseTime(value: string): LocalTime | null {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  return { hour, minute: Number(match[2]), text: `${String(hour).padStart(2, "0")}:${match[2]}` };
+}
+
+const localDay = (instant: number, timeZone: string) => {
+  const { year, month, day } = localParts(instant, timeZone);
+  return { year, month, day, weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay() };
+};
+const dateText = (y: number, m: number, d: number) =>
+  `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+function offsetMs(timeZone: string, instant: number): number {
+  const p = localParts(instant, timeZone);
+  return (
+    Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) -
+    Math.floor(instant / 1000) * 1000
+  );
+}
+
+/** Local wall time to UTC; null when clocks jump past it, first instant when clocks repeat it. */
+function instantOf(
+  timeZone: string,
+  day: { year: number; month: number; day: number },
+  hour: number,
+  minute: number,
+): number | null {
+  const wall = Date.UTC(day.year, day.month - 1, day.day, hour, minute);
+  const offsets = new Set(
+    [-24, 0, 24].map((hours) => offsetMs(timeZone, wall + hours * 3_600_000)),
+  );
+  const matches: number[] = [];
+  for (const offset of offsets) {
+    const at = wall - offset;
+    const p = localParts(at, timeZone);
+    if (
+      [p.year, p.month, p.day, p.hour, p.minute, p.second].join() ===
+      [day.year, day.month, day.day, hour, minute, 0].join()
+    )
+      matches.push(at);
+  }
+  return matches.length === 0 ? null : Math.min(...matches);
+}
+
+/** The next occurrence strictly after `after`; skipped local times and dates are passed over. */
+function nextOccurrence(input: Recurrence & { after: number }): Occurrence | null {
+  const time = parseTime(input.localTime);
+  if (!time) return null;
+  const start = localDay(input.after, input.timeZone);
+  const startUtc = Date.UTC(start.year, start.month - 1, start.day);
+  for (let offset = 0; offset <= 400; offset++) {
+    const date = new Date(startUtc + offset * 86_400_000);
+    if (input.frequency === "weekly" && date.getUTCDay() !== input.weekday) continue;
+    const day = {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    };
+    const at = instantOf(input.timeZone, day, time.hour, time.minute);
+    if (at !== null && at > input.after)
+      return { localDate: dateText(day.year, day.month, day.day), at };
+  }
+  return null;
+}
+
+function occurrenceOnDay(input: Recurrence, now: number): Occurrence | null {
+  const time = parseTime(input.localTime);
+  if (!time) return null;
+  const day = localDay(now, input.timeZone);
+  if (input.frequency === "weekly" && day.weekday !== input.weekday) return null;
+  const at = instantOf(input.timeZone, day, time.hour, time.minute);
+  return at === null ? null : { localDate: dateText(day.year, day.month, day.day), at };
+}
+
+const QUEUE = JOB_KIND.workSchedule;
+const refuse = (reason: StartRefusal["reason"], message: string) =>
+  ({ ok: false, refusal: { reason, message } }) as const;
+const recurrenceOf = (s: db.WorkScheduleRecord): Recurrence => ({
+  frequency: s.frequency as Frequency,
+  localTime: s.localTime,
+  timeZone: s.timeZone,
+  weekday: s.weekday,
+});
+
+function occurrenceJob(scheduleId: string, occurrence: Occurrence, now: number): db.NewJob {
+  return {
+    queue: QUEUE,
+    jobKey: `${QUEUE}:${scheduleId}:${occurrence.localDate}`,
     payload: { scheduleId, localDate: occurrence.localDate },
     runAt: occurrence.at,
     now,
   };
 }
 
-/** One schedule as the API returns it, including its next occurrence and why one failed. */
-export type WorkScheduleView = {
-  id: string;
-  itemId: string;
-  title: string;
-  brief: string;
-  acceptanceCriteria: string | null;
-  repository: string | null;
-  mode: string;
-  frequency: WorkScheduleFrequency;
-  localTime: string;
-  timeZone: string;
-  state: WorkScheduleRecord["state"];
-  nextOccurrence: number | null;
-  failureReason: string | null;
-  createdAt: number;
-  updatedAt: number;
-};
-
-export function scheduleView(schedule: WorkScheduleRecord): WorkScheduleView {
-  return {
-    id: schedule.id,
-    itemId: schedule.sourceItemId,
-    title: schedule.snapshot.title,
-    brief: schedule.snapshot.brief,
-    acceptanceCriteria: schedule.snapshot.acceptanceCriteria,
-    repository: schedule.snapshot.repository,
-    mode: schedule.snapshot.mode,
-    frequency: schedule.frequency,
-    localTime: schedule.localTime,
-    timeZone: schedule.timeZone,
-    state: schedule.state,
-    nextOccurrence: schedule.nextDueAt,
-    failureReason: schedule.failureReason,
-    createdAt: schedule.createdAt,
-    updatedAt: schedule.updatedAt,
-  };
-}
-
-export type CreateWorkScheduleInput = {
-  actor: StartActor;
-  itemId: string;
-  version: number;
-  frequency: string;
-  localTime: string;
-  timeZone: string;
-  sessionIds?: readonly string[];
-  now?: number;
-};
-
-export type WorkScheduleResult =
-  | { ok: true; schedule: WorkScheduleRecord }
-  | { ok: false; refusal: StartRefusal };
-
-type InternalScheduleResult = WorkScheduleResult & { enqueued?: boolean };
-
-export function* createWorkScheduleSteps(
-  q: Q,
-  input: CreateWorkScheduleInput,
-): Steps<InternalScheduleResult> {
-  const refuse = (reason: StartRefusal["reason"], message: string) =>
-    ({ ok: false, refusal: { reason, message } }) as const;
-  const frequency = WORK_SCHEDULE_FREQUENCIES.find((known) => known === input.frequency);
-  if (!frequency) return refuse("invalid", "Choose a daily or weekly schedule.");
-  const time = parseLocalTime(input.localTime);
-  if (!time) return refuse("invalid", "Give the local time as HH:MM, such as 09:30.");
-  if (!isValidTimeZone(input.timeZone))
-    return refuse("invalid", "Choose a valid IANA time zone, such as Europe/Berlin.");
-  if (!input.itemId.trim()) return refuse("invalid", "Choose a saved proposal to schedule.");
-  if (!Number.isInteger(input.version) || input.version < 0)
-    return refuse("invalid", "Send the proposal version you saw.");
-  const actor = yield* actorRefusalSteps(q, input.actor);
-  if (actor) return { ok: false, refusal: actor };
-  const start = yield* workStartSteps(q, input.itemId);
-  const item = yield* getWorkItemSteps(q, input.itemId);
-  if (
-    start === null ||
-    item === null ||
-    start.workspaceId !== input.actor.workspaceId ||
-    !(yield* proposalVisibleSteps(q, input.itemId, input.sessionIds ?? []))
-  )
-    return refuse("not_found", "Paws has no such work in this workspace.");
-  if (item.state !== "proposed" || start.startedAt !== null)
-    return refuse("not_proposed", "Only work that has not started can be scheduled.");
-  if (start.version !== input.version)
-    return refuse("changed", "The work changed after you looked at it. Check it again first.");
-  const brief = item.brief?.issue;
-  if (!brief) return refuse("not_proposed", "Only a saved brief can be scheduled.");
-  const snapshot: WorkScheduleSnapshot = {
-    title: item.title,
-    brief: brief.description ?? "",
-    acceptanceCriteria: brief.acceptanceCriteria ?? null,
-    repository: start.repository,
-    mode: start.mode,
-  };
-  const now = input.now ?? Date.now();
-  const weekday = localWeekday(now, input.timeZone);
-  const next = nextWorkScheduleOccurrence({
-    frequency,
-    localTime: time.text,
-    timeZone: input.timeZone,
-    weekday,
-    after: now,
-  });
-  if (!next) return refuse("invalid", "Paws could not find a next occurrence for that schedule.");
-  const id = ulid(now);
-  const schedule = yield* insertWorkScheduleSteps(q, {
-    id,
-    workspaceId: input.actor.workspaceId,
-    userId: input.actor.userId,
-    sourceItemId: input.itemId,
-    sourceVersion: input.version,
-    snapshot,
-    frequency,
-    localTime: time.text,
-    timeZone: input.timeZone,
-    weekday,
-    nextDueAt: next.at,
-    now,
-  });
-  const job = yield* enqueueJobOnceSteps(q, occurrenceJob(id, next, now));
-  return { ok: true, schedule, enqueued: job.inserted };
-}
+export const scheduleView = (s: db.WorkScheduleRecord) => ({ ...s, itemId: s.sourceItemId });
 
 export async function createWorkSchedule(
-  store: Db,
-  input: CreateWorkScheduleInput,
-): Promise<WorkScheduleResult> {
-  const outcome = await store.transaction(function* (q) {
-    const result = yield* createWorkScheduleSteps(q, input);
-    return { result, enqueued: result.ok && result.enqueued === true };
-  });
-  if (outcome.enqueued) emitJobReady(store);
-  if (!outcome.result.ok) return outcome.result;
-  return { ok: true, schedule: outcome.result.schedule };
-}
-
-export type UpdateWorkScheduleInput = {
-  actor: StartActor;
-  id: string;
-  action: "pause" | "resume" | "end";
-  now?: number;
-};
-
-export type UpdateWorkScheduleResult =
-  | { ok: true; schedule: WorkScheduleRecord }
-  | { ok: false; refusal: StartRefusal };
-
-type InternalUpdateResult = UpdateWorkScheduleResult & { enqueued?: boolean };
-
-function* changeWorkScheduleSteps(
-  q: Q,
-  input: UpdateWorkScheduleInput,
-): Steps<InternalUpdateResult> {
-  const refuse = (reason: StartRefusal["reason"], message: string) =>
-    ({ ok: false, refusal: { reason, message } }) as const;
-  const actor = yield* actorRefusalSteps(q, input.actor);
-  if (actor) return { ok: false, refusal: actor };
-  const schedule = yield* workScheduleSteps(q, input.id, true);
-  if (
-    schedule === null ||
-    schedule.workspaceId !== input.actor.workspaceId ||
-    schedule.userId !== input.actor.userId
-  )
-    return refuse("not_found", "Paws has no such schedule.");
-  const now = input.now ?? Date.now();
-  if (input.action === "pause") {
-    if (schedule.state === "ended")
-      return refuse("not_proposed", "This schedule has ended and cannot be paused.");
-    if (schedule.state === "paused") return { ok: true, schedule };
-    const updated = yield* updateWorkScheduleSteps(q, schedule.id, {
-      state: "paused",
-      nextDueAt: null,
-      updatedAt: now,
+  store: db.Db,
+  input: {
+    actor: StartActor;
+    itemId: string;
+    version: number;
+    frequency: string;
+    localTime: string;
+    timeZone: string;
+    sessionIds?: readonly string[];
+    now?: number;
+  },
+) {
+  const result = await store.transaction(function* (q) {
+    const frequency = (["daily", "weekly"] as const).find((known) => known === input.frequency);
+    if (!frequency) return refuse("invalid", "Choose a daily or weekly schedule.");
+    const time = parseTime(input.localTime);
+    if (!time) return refuse("invalid", "Give the local time as HH:MM, such as 09:30.");
+    if (!validTimeZone(input.timeZone))
+      return refuse("invalid", "Choose a valid IANA time zone, such as Europe/Berlin.");
+    const actor = yield* actorRefusalSteps(q, input.actor);
+    if (actor) return { ok: false as const, refusal: actor };
+    const start = yield* db.workStartSteps(q, input.itemId, true);
+    const item = yield* db.getWorkItemSteps(q, input.itemId);
+    if (
+      start === null ||
+      item === null ||
+      start.workspaceId !== input.actor.workspaceId ||
+      !(yield* db.proposalVisibleSteps(q, input.itemId, input.sessionIds ?? []))
+    )
+      return refuse("not_found", "Paws has no such work in this workspace.");
+    if (item.state !== "proposed" || start.startedAt !== null)
+      return refuse("not_proposed", "Only work that has not started can be scheduled.");
+    if (start.version !== input.version)
+      return refuse("changed", "The work changed after you looked at it. Check it again first.");
+    const brief = item.brief?.issue;
+    if (!brief) return refuse("not_proposed", "Only a saved brief can be scheduled.");
+    const now = input.now ?? Date.now();
+    const recurrence = {
+      frequency,
+      localTime: time.text,
+      timeZone: input.timeZone,
+      weekday: localDay(now, input.timeZone).weekday,
+    };
+    const next = nextOccurrence({ ...recurrence, after: now });
+    if (!next) return refuse("invalid", "Paws could not find a next occurrence for that schedule.");
+    const id = ulid(now);
+    const schedule = yield* db.insertWorkScheduleSteps(q, {
+      ...recurrence,
+      id,
+      workspaceId: input.actor.workspaceId,
+      userId: input.actor.userId,
+      sourceItemId: input.itemId,
+      title: item.title,
+      brief: brief.description ?? "",
+      acceptanceCriteria: brief.acceptanceCriteria ?? null,
+      repository: start.repository,
+      mode: start.mode,
+      nextOccurrence: next.at,
     });
-    return { ok: true, schedule: updated! };
-  }
-  if (input.action === "end") {
-    if (schedule.state === "ended") return { ok: true, schedule };
-    const updated = yield* updateWorkScheduleSteps(q, schedule.id, {
-      state: "ended",
-      nextDueAt: null,
-      updatedAt: now,
-    });
-    return { ok: true, schedule: updated! };
-  }
-  if (schedule.state === "ended")
-    return refuse("not_proposed", "This schedule has ended and cannot be resumed.");
-  if (schedule.state === "active") return { ok: true, schedule };
-  const next = nextWorkScheduleOccurrence({
-    frequency: schedule.frequency,
-    localTime: schedule.localTime,
-    timeZone: schedule.timeZone,
-    weekday: schedule.weekday,
-    after: now,
+    yield* db.enqueueJobOnceSteps(q, occurrenceJob(id, next, now));
+    return { ok: true as const, schedule };
   });
-  if (!next) return refuse("invalid", "Paws could not find a next occurrence for that schedule.");
-  const updated = yield* updateWorkScheduleSteps(q, schedule.id, {
-    state: "active",
-    nextDueAt: next.at,
-    updatedAt: now,
-  });
-  const job = yield* enqueueJobOnceSteps(q, occurrenceJob(schedule.id, next, now));
-  return { ok: true, schedule: updated!, enqueued: job.inserted };
+  if (result.ok) db.emitJobReady(store);
+  return result;
 }
 
 export async function updateWorkSchedule(
-  store: Db,
-  input: UpdateWorkScheduleInput,
-): Promise<UpdateWorkScheduleResult> {
-  const outcome = await store.transaction(function* (q) {
-    const result = yield* changeWorkScheduleSteps(q, input);
-    return { result, enqueued: result.ok && result.enqueued === true };
+  store: db.Db,
+  input: { actor: StartActor; id: string; action: "pause" | "resume" | "end"; now?: number },
+) {
+  const result = await store.transaction(function* (q) {
+    const actor = yield* actorRefusalSteps(q, input.actor);
+    if (actor) return { ok: false as const, refusal: actor };
+    const s = yield* db.workScheduleSteps(q, input.id, true);
+    if (s === null || s.workspaceId !== input.actor.workspaceId || s.userId !== input.actor.userId)
+      return refuse("not_found", "Paws has no such schedule.");
+    if (s.state === "ended" && input.action !== "end")
+      return refuse(
+        "not_proposed",
+        `This schedule has ended and cannot be ${input.action === "pause" ? "paused" : "resumed"}.`,
+      );
+    if (
+      (input.action === "pause" && s.state === "paused") ||
+      (input.action === "resume" && s.state === "active") ||
+      (input.action === "end" && s.state === "ended")
+    )
+      return { ok: true as const, schedule: s };
+    const now = input.now ?? Date.now();
+    const next =
+      input.action === "resume" ? nextOccurrence({ ...recurrenceOf(s), after: now }) : null;
+    if (input.action === "resume" && !next)
+      return refuse("invalid", "Paws could not find a next occurrence for that schedule.");
+    const state = input.action === "pause" ? "paused" : input.action === "end" ? "ended" : "active";
+    const updated = yield* db.updateWorkScheduleSteps(q, s.id, {
+      state,
+      nextOccurrence: next?.at ?? null,
+    });
+    if (next) yield* db.enqueueJobOnceSteps(q, occurrenceJob(s.id, next, now));
+    return { ok: true as const, schedule: updated! };
   });
-  if (outcome.enqueued) emitJobReady(store);
-  if (!outcome.result.ok) return outcome.result;
-  return { ok: true, schedule: outcome.result.schedule };
+  if (result.ok) db.emitJobReady(store);
+  return result;
 }
 
-export async function listWorkSchedules(
-  store: Db,
+export const listWorkSchedules = (
+  store: db.Db,
   workspaceId: string,
   userId: string,
-): Promise<WorkScheduleRecord[]> {
-  return store.run((q) => workSchedulesForUserSteps(q, workspaceId, userId));
+): Promise<db.WorkScheduleRecord[]> =>
+  store.run((q) => db.workSchedulesForUserSteps(q, workspaceId, userId));
+
+function* advance(
+  q: db.Q,
+  schedule: db.WorkScheduleRecord,
+  next: Occurrence | null,
+  now: number,
+  failureReason?: string | null,
+) {
+  const updated = yield* db.updateWorkScheduleSteps(q, schedule.id, {
+    ...(next ? { nextOccurrence: next.at } : { state: "ended" as const, nextOccurrence: null }),
+    ...(failureReason !== undefined ? { failureReason } : {}),
+  });
+  if (next) yield* db.enqueueJobOnceSteps(q, occurrenceJob(schedule.id, next, now));
+  return updated;
 }
 
-export type WorkScheduleRunResult = {
-  status: "created" | "existing" | "refused" | "skipped" | "missing";
-  scheduleId: string;
-  itemId?: string;
-  refusal?: StartRefusal;
-  nextOccurrence?: number | null;
-};
-
-type InternalRunResult = { result: WorkScheduleRunResult; enqueued: boolean };
-
-function* runWorkScheduleSteps(
-  q: Q,
-  input: { scheduleId: string; now: number },
-): Steps<InternalRunResult> {
-  const schedule = yield* workScheduleSteps(q, input.scheduleId, true);
-  if (schedule === null)
-    return { result: { status: "missing", scheduleId: input.scheduleId }, enqueued: false };
-  if (schedule.state !== "active")
-    return { result: { status: "skipped", scheduleId: schedule.id }, enqueued: false };
-  const now = input.now;
-  const recurrence = {
-    frequency: schedule.frequency,
-    localTime: schedule.localTime,
-    timeZone: schedule.timeZone,
-    weekday: schedule.weekday,
-  };
-  const today = workScheduleOccurrenceOnLocalDay(recurrence, now);
-  // Skip missed dates older than today: an occurrence only runs on its own local day at or
-  // after its local time, and a schedule that was offline catches up with today alone.
-  const occurrence = today !== null && today.at <= now ? today : null;
-  if (occurrence === null) {
-    const next = nextWorkScheduleOccurrence({ ...recurrence, after: now });
-    const updated = yield* updateWorkScheduleSteps(q, schedule.id, {
-      ...(next ? { nextDueAt: next.at } : { state: "ended", nextDueAt: null }),
-      updatedAt: now,
-    });
-    let enqueued = false;
-    if (next) {
-      const job = yield* enqueueJobOnceSteps(q, occurrenceJob(schedule.id, next, now));
-      enqueued = job.inserted;
-    }
-    return {
-      result: {
-        status: "skipped",
+export async function runWorkScheduleOccurrence(
+  store: db.Db,
+  input: { scheduleId: string; now?: number },
+) {
+  const result = await store.transaction(function* (q) {
+    const schedule = yield* db.workScheduleSteps(q, input.scheduleId, true);
+    if (schedule === null) return { status: "missing" as const, scheduleId: input.scheduleId };
+    const now = input.now ?? Date.now();
+    if (
+      schedule.state !== "active" ||
+      schedule.nextOccurrence === null ||
+      schedule.nextOccurrence > now
+    )
+      return { status: "skipped" as const, scheduleId: schedule.id };
+    const recurrence = recurrenceOf(schedule);
+    const today = occurrenceOnDay(recurrence, now);
+    const occurrence = today !== null && today.at <= now ? today : null;
+    if (occurrence === null) {
+      const updated = yield* advance(
+        q,
+        schedule,
+        nextOccurrence({ ...recurrence, after: now }),
+        now,
+      );
+      return {
+        status: "skipped" as const,
         scheduleId: schedule.id,
-        nextOccurrence: updated?.nextDueAt ?? null,
-      },
-      enqueued,
-    };
-  }
-  const saved = yield* saveWorkSteps(q, {
-    actor: { workspaceId: schedule.workspaceId, userId: schedule.userId },
-    title: schedule.snapshot.title,
-    brief: schedule.snapshot.brief,
-    acceptanceCriteria: schedule.snapshot.acceptanceCriteria,
-    repository: schedule.snapshot.repository,
-    mode: schedule.snapshot.mode,
-    idempotencyKey: workScheduleOccurrenceKey(schedule.id, occurrence.localDate),
-    needsApproval: false,
-    now,
-  });
-  const next = nextWorkScheduleOccurrence({ ...recurrence, after: occurrence.at });
-  const updated = yield* updateWorkScheduleSteps(q, schedule.id, {
-    ...(next ? { nextDueAt: next.at } : { state: "ended", nextDueAt: null }),
-    failureReason: saved.ok ? null : saved.refusal.message,
-    updatedAt: now,
-  });
-  let enqueued = false;
-  if (next) {
-    const job = yield* enqueueJobOnceSteps(q, occurrenceJob(schedule.id, next, now));
-    enqueued = job.inserted;
-  }
-  const nextOccurrence = updated?.nextDueAt ?? null;
-  if (!saved.ok)
-    return {
-      result: {
-        status: "refused",
+        nextOccurrence: updated?.nextOccurrence ?? null,
+      };
+    }
+    const saved = yield* saveWorkSteps(q, {
+      actor: { workspaceId: schedule.workspaceId, userId: schedule.userId },
+      title: schedule.title,
+      brief: schedule.brief,
+      acceptanceCriteria: schedule.acceptanceCriteria,
+      repository: schedule.repository,
+      mode: schedule.mode as TaskMode,
+      idempotencyKey: `schedule:${schedule.id}:${occurrence.localDate}`,
+      needsApproval: false,
+      now,
+    });
+    if (saved.ok && saved.created) {
+      for (const origin of yield* db.filedIssueOriginsSteps(
+        q,
+        db.ITEM_DEPENDENCY,
+        schedule.sourceItemId,
+      ))
+        yield* db.recordItemFiledIssueSteps(q, {
+          ...origin,
+          sourceRef: saved.item.id,
+          identifier: saved.item.key,
+          title: saved.item.title,
+          started: false,
+          runId: null,
+          filedAt: now,
+        });
+    }
+    const next = nextOccurrence({ ...recurrence, after: occurrence.at });
+    const updated = yield* advance(q, schedule, next, now, saved.ok ? null : saved.refusal.message);
+    const nextAt = updated?.nextOccurrence ?? null;
+    if (!saved.ok)
+      return {
+        status: "refused" as const,
         scheduleId: schedule.id,
         refusal: saved.refusal,
-        nextOccurrence,
-      },
-      enqueued,
-    };
-  return {
-    result: {
-      status: saved.created ? "created" : "existing",
+        nextOccurrence: nextAt,
+      };
+    return {
+      status: saved.created ? ("created" as const) : ("existing" as const),
       scheduleId: schedule.id,
       itemId: saved.item.id,
-      nextOccurrence,
-    },
-    enqueued,
-  };
+      nextOccurrence: nextAt,
+    };
+  });
+  db.emitJobReady(store);
+  return result;
 }
 
-/** Create this schedule's proposal for its current local occurrence, at most once per date. */
-export async function runWorkScheduleOccurrence(
-  store: Db,
-  input: { scheduleId: string; now?: number },
-): Promise<WorkScheduleRunResult> {
-  const now = input.now ?? Date.now();
-  const outcome = await store.transaction((q) =>
-    runWorkScheduleSteps(q, { scheduleId: input.scheduleId, now }),
-  );
-  if (outcome.enqueued) emitJobReady(store);
-  return outcome.result;
-}
-
-/** The job handler that runs one due schedule occurrence. */
 export function workScheduleJobHandler(
-  store: Db,
+  store: db.Db,
   now: () => number = Date.now,
-): (job: Job) => Promise<void> {
+): (job: db.Job) => Promise<void> {
   return async (job) => {
     const payload = job.payload as { scheduleId?: unknown } | null;
     if (typeof payload?.scheduleId !== "string") return;
-    await runWorkScheduleOccurrence(store, { scheduleId: payload.scheduleId, now: now() });
+    try {
+      await runWorkScheduleOccurrence(store, { scheduleId: payload.scheduleId, now: now() });
+    } catch (error) {
+      if (job.attempts < job.maxAttempts) throw error;
+      const at = now();
+      const reason = error instanceof Error ? error.message : String(error);
+      await store.transaction(function* (q) {
+        const s = yield* db.workScheduleSteps(q, payload.scheduleId as string, true);
+        if (s?.state !== "active" || s.nextOccurrence === null || s.nextOccurrence > at) return;
+        const next = nextOccurrence({ ...recurrenceOf(s), after: Math.max(at, s.nextOccurrence) });
+        yield* advance(q, s, next, at, reason);
+      });
+      db.emitJobReady(store);
+      throw error;
+    }
   };
 }
