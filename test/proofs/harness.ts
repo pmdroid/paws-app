@@ -549,6 +549,13 @@ export type ProofContext = {
     sentAt?: number,
   ): Promise<void>;
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
+  /** Answer an open question from the item's Paws session, as the session page route does. */
+  answerQuestionInPaws(input: {
+    questionId: string;
+    answer: string;
+    answeredBy: string;
+    answeredByName: string;
+  }): Promise<"answered" | "rejected">;
   /** Send a message from the item's Paws session page, as the session message route does. */
   sendFromPaws(
     body: string,
@@ -996,6 +1003,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     decideLinkAsk(input, effects) {
       act(`Choose ${input.decision} on the item page`);
       return orchestrator.decideLinkAsk(input, effects);
+    },
+    answerQuestionInPaws(input) {
+      act(`Answer on the Paws session page: ${input.answer}`);
+      return orchestrator.answerFromPaws(input);
     },
     async sendFromPaws(body, { issue = ACME, actorId = "acme-user", startFresh } = {}) {
       act(

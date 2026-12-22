@@ -201,20 +201,35 @@ test("a draft shows only the sections the stored proposal holds", () => {
   expect(html).toContain("Acceptance criteria It works.");
 });
 
-test("with no Linear source the split cannot be approved and nothing names Linear", () => {
+test("native work can be approved without a Linear source and nothing names Linear", () => {
   const html = splitCard({
     split: split(),
     identifier: "PAWS-7",
     question: question(1, { links: [] }),
     linear: false,
+    native: true,
   });
-  expect(html).not.toContain("Approve split");
+  expect(html).toContain('name="option" value="Split into 1 sub-issue"');
+  expect(html).toContain("Approve split</button>");
   expect(html).not.toContain("Linear");
   expect(text(html)).toContain(
-    "No connected issue source can file sub-issues for this issue, so the split cannot be approved here.",
+    "Approving creates the sub-issue and assigns it to an agent. PAWS-7 waits for it to merge.",
   );
   expect(html).toContain("Keep as one issue</button>");
   expect(html).toContain("Send feedback</button>");
+});
+
+test("an item with neither Linear nor native eligibility cannot approve a split", () => {
+  const html = splitCard({
+    split: split(),
+    identifier: "ENG-102",
+    question: question(1, { links: [] }),
+    linear: false,
+    native: false,
+  });
+  expect(html).not.toContain("Approve split");
+  expect(text(html)).toContain("This split cannot be approved here.");
+  expect(html).toContain("Keep as one issue</button>");
 });
 
 test("a question answered only in the source conversation shows no form", () => {

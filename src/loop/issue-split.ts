@@ -10,22 +10,36 @@ import {
   applyWorkItemEventSteps,
   approvedSplitCountSteps,
   cancelAdvancingJobsSteps,
+  connectedRepositorySteps,
   decideIssueSplitSteps,
   enqueueOutboxOnceSteps,
+  getIssueSplitSteps,
+  getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
+  listUserWorkspacesSteps,
+  listWorkspaceIdsSteps,
   markRunSteps,
+  ownerWorkspaceSteps,
+  recordSplitFiledSteps,
   splitPartOfIssueSteps,
+  splitPartsSteps,
   unfiledAutoSplitSteps,
+  workStartSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  workspaceUserIdForLinearUserSteps,
   type Db,
   type IssueSplit,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { saveAndStartSplitChildrenSteps } from "../follow-ups";
 import type { TrackerAdapter } from "../linear";
 import type { StoredQuestion } from "../questions";
+import { questionSession } from "./item-reads";
 import { delegatorSteps, type HostTools } from "./linear-tools";
 import { askSteps, restartSteps } from "./operations";
 
@@ -33,10 +47,13 @@ export const SPLIT_TOOL = "propose_split";
 
 const text = (description: string) => ({ type: "string", description });
 
-function definition(settings: SplitSettings) {
+function definition(settings: SplitSettings, native: boolean) {
+  const filing = native
+    ? "Paws creates the sub-issues as work items in Paws that block this issue and starts them, after a person approves when the workspace asks for that."
+    : "Paws files the sub-issues as Linear children that block this issue and delegates them, after a person approves when the workspace asks for that.";
   return {
     name: SPLIT_TOOL,
-    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues. Fill every section. Each title is one line of at most 255 characters and starts with an imperative verb. Include a change line starting with "decided:", describe the hard cases or explain why they do not apply, and give a size budget of 1 to 1000 changed lines. Paws files the sub-issues as Linear children that block this issue and delegates them, after a person approves when the workspace asks for that. This issue then stops its own work. End your turn after a successful call.`,
+    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues. Fill every section. Each title is one line of at most 255 characters and starts with an imperative verb. Include a change line starting with "decided:", describe the hard cases or explain why they do not apply, and give a size budget of 1 to 1000 changed lines. ${filing} This issue then stops its own work. End your turn after a successful call.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -104,6 +121,7 @@ export async function isSubIssue(
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
 ): Promise<boolean> {
+  if (await store.run((q) => splitPartOfIssueSteps(q, item.id))) return true;
   const issueId = item.linearIssueId;
   if (issueId === null) return false;
   if (await store.run((q) => splitPartOfIssueSteps(q, issueId))) return true;
@@ -121,9 +139,10 @@ export async function splitLimit(
   /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
   settings: SplitSettings,
 ): Promise<number> {
-  return tracker?.createSubIssues && settings.enabled && !(await isSubIssue(store, tracker, item))
-    ? settings.maxSubIssues
-    : 0;
+  if (!settings.enabled || (await isSubIssue(store, tracker, item))) return 0;
+  // Native work keeps its children in Paws; Linear work files them through the tracker.
+  if (item.linearIssueId === null) return settings.maxSubIssues;
+  return tracker?.createSubIssues ? settings.maxSubIssues : 0;
 }
 
 export function splitDrafts(args: Record<string, unknown>, max: number): SubIssueDraft[] {
@@ -150,7 +169,11 @@ export const splitApprove = (count: number) =>
   `Split into ${count} sub-issue${count === 1 ? "" : "s"}`;
 export const SPLIT_REJECT = "Keep as one issue";
 
-export function splitQuestionBody(identifier: string, drafts: readonly SubIssueDraft[]): string {
+export function splitQuestionBody(
+  identifier: string,
+  drafts: readonly SubIssueDraft[],
+  native = false,
+): string {
   const lines = [`The agent proposes splitting ${identifier}:`];
   for (const [index, draft] of drafts.entries()) {
     lines.push("", `**${index + 1}. ${draft.title}**`);
@@ -159,7 +182,9 @@ export function splitQuestionBody(identifier: string, drafts: readonly SubIssueD
   }
   lines.push(
     "",
-    `${splitApprove(drafts.length)} files them under ${identifier}, blocking it, and delegates them; ${identifier} then waits and is Done when they merge. ${SPLIT_REJECT} sends the agent back to the work. Any other reply goes to the agent as a change to the proposal.`,
+    native
+      ? `${splitApprove(drafts.length)} creates them as work in Paws under ${identifier}, blocking it, and starts them; ${identifier} then waits and is Done when they merge. ${SPLIT_REJECT} sends the agent back to the work. Any other reply goes to the agent as a change to the proposal.`
+      : `${splitApprove(drafts.length)} files them under ${identifier}, blocking it, and delegates them; ${identifier} then waits and is Done when they merge. ${SPLIT_REJECT} sends the agent back to the work. Any other reply goes to the agent as a change to the proposal.`,
   );
   return lines.join("\n");
 }
@@ -178,11 +203,12 @@ export type SplitToolsInput = {
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
   const { store, tracker, item, runId, settings } = input;
-  const sessionId = item.sessionKey;
-  const parentIssueId = item.linearIssueId;
-  // A split files Linear sub-issues, so only an item from a Linear issue can split.
-  if (!tracker?.createSubIssues || sessionId === null || parentIssueId === null) return undefined;
   if (!settings.enabled) return undefined;
+  const native = item.linearIssueId === null;
+  const sessionId = native ? questionSession(item) : item.sessionKey;
+  const parentIssueId = item.linearIssueId ?? item.id;
+  // Tracker-backed splitting files Linear sub-issues. Native work keeps its children in Paws.
+  if (sessionId === null || (!native && !tracker?.createSubIssues)) return undefined;
   let proposed = false;
   const propose = async (args: Record<string, unknown>): Promise<string> => {
     if (proposed) throw new Error("This turn already proposed a split.");
@@ -193,7 +219,11 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.currentRunId !== runId)
         throw new Error("This turn is no longer current.");
-      const workspaceId = (yield* delegatorSteps(q, current))?.workspaceId ?? null;
+      const workspaces = yield* listWorkspaceIdsSteps(q);
+      const workspaceId =
+        (yield* delegatorSteps(q, current))?.workspaceId ??
+        (yield* ownerWorkspaceSteps(q, current.id)) ??
+        (workspaces.length === 1 ? workspaces[0]! : null);
       const automatic =
         (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic
@@ -202,7 +232,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
             q,
             { itemId: item.id, runId, sessionId, version: current.version },
             "split",
-            splitQuestionBody(current.key, drafts),
+            splitQuestionBody(current.key, drafts, native),
             {
               options: [splitApprove(drafts.length), SPLIT_REJECT],
               reason: "split",
@@ -213,7 +243,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
         id: ulid(input.now()),
         itemId: item.id,
         workspaceId,
-        parentIssueId,
+        parentIssueId: current.linearIssueId ?? parentIssueId,
         parentIdentifier: current.key,
         repository: input.repository,
         drafts,
@@ -230,7 +260,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       : "The split is posted for approval. End your turn now without further changes; you will be resumed if the team wants something else.";
   };
   return {
-    definitions: [definition(settings)],
+    definitions: [definition(settings, native)],
     async call(name, args) {
       if (name !== SPLIT_TOOL) return { text: `Unknown tool ${name}.`, isError: true };
       try {
@@ -242,10 +272,77 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
   };
 }
 
+function* resolveNativeSplitActorSteps(
+  q: Q,
+  item: WorkItemRecord,
+  decidedBy: string | null,
+): Steps<{ workspaceId: string; userId: string } | null> {
+  const owner = yield* ownerWorkspaceSteps(q, item.id);
+  const start = yield* workStartSteps(q, item.id);
+  if (decidedBy !== null) {
+    let userId: string | null = null;
+    if (decidedBy.startsWith("paws:")) userId = decidedBy.slice("paws:".length);
+    else {
+      userId = yield* workspaceUserIdForLinearUserSteps(q, decidedBy);
+      if (userId === null) {
+        const workspaces = yield* listUserWorkspacesSteps(q, decidedBy);
+        if (workspaces.length === 1) userId = decidedBy;
+      }
+    }
+    if (userId === null) return null;
+    let workspaceId = owner;
+    if (workspaceId === null) {
+      const workspaces = yield* listUserWorkspacesSteps(q, userId);
+      if (workspaces.length === 1) workspaceId = workspaces[0]!.id;
+    }
+    if (workspaceId === null) return null;
+    const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+    if (!member || !workspaceMemberUsable(member)) return null;
+    return { workspaceId, userId };
+  }
+  if (start !== null)
+    return { workspaceId: start.workspaceId, userId: start.startedBy ?? start.proposedBy };
+  return null;
+}
+
 function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: number) {
-  yield* applyWorkItemEventSteps(q, item.id, "answer_completed", { now });
+  if (item.state === "awaiting_input" || item.state === "running" || item.state === "verifying")
+    yield* applyWorkItemEventSteps(q, item.id, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
   yield* cancelAdvancingJobsSteps(q, item.id, "split", now);
+  if (item.linearIssueId === null) {
+    const current = (yield* getIssueSplitSteps(q, split.id)) ?? split;
+    if (current.status !== "approved" && current.status !== "auto")
+      throw new Error("The split is not approved.");
+    const actor = yield* resolveNativeSplitActorSteps(q, item, current.decidedBy);
+    if (actor === null) throw new Error("Paws could not tell who may start this split's work.");
+    const bound = yield* getWorkItemRepositorySteps(q, item.id);
+    const start = yield* workStartSteps(q, item.id);
+    const candidate = bound
+      ? `${bound.owner}/${bound.repo}`
+      : (start?.repository ?? current.repository);
+    const repository =
+      candidate && (yield* connectedRepositorySteps(q, actor.workspaceId, candidate))
+        ? candidate
+        : null;
+    const saved = yield* saveAndStartSplitChildrenSteps(q, {
+      originItemId: item.id,
+      splitId: current.id,
+      drafts: current.drafts,
+      actor,
+      repository,
+      runId: item.currentRunId,
+      now,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    yield* recordSplitFiledSteps(
+      q,
+      current.id,
+      saved.items.map((entry) => ({ id: entry.id, identifier: entry.identifier, url: null })),
+      now,
+    );
+    return;
+  }
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.split",
@@ -268,11 +365,30 @@ export function* fileAutoSplitSteps(q: Q, itemId: string, now: number): Steps<bo
 export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   const split = yield* issueSplitForQuestionSteps(q, question.id);
   const item = yield* getWorkItemSteps(q, question.itemId);
-  if (!split || split.status !== "asked" || !item) return;
-  if (item.state !== "awaiting_input" || item.cancelRequested) return;
+  if (!split || split.questionId !== question.id || !item || item.cancelRequested) return;
   const answer = (question.answer ?? "").trim().replace(/[.!]$/, "").toLowerCase();
-  const approve = splitApprove(split.drafts.length).toLowerCase();
-  if (answer === approve || answer === "split" || answer === "approve") {
+  const approved =
+    answer === splitApprove(split.drafts.length).toLowerCase() ||
+    answer === "split" ||
+    answer === "approve";
+  if (split.status !== "asked") {
+    // A repeated acceptance of the same revision finishes a native split a partial attempt left
+    // undone; any other stale decision does nothing.
+    if (
+      approved &&
+      split.status === "approved" &&
+      item.linearIssueId === null &&
+      item.state !== "cancelled" &&
+      item.state !== "failed"
+    ) {
+      const parts = yield* splitPartsSteps(q, split.id);
+      if (split.filedAt === null || parts.length < split.drafts.length)
+        yield* startSplitSteps(q, split, item, now);
+    }
+    return;
+  }
+  if (item.state !== "awaiting_input") return;
+  if (approved) {
     yield* decideIssueSplitSteps(q, split.id, "approved", question.answeredBy);
     yield* startSplitSteps(q, split, item, now);
     return;

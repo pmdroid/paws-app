@@ -5,7 +5,9 @@ import {
   ensureLinearSessionSteps,
   getWorkItemSteps,
   insertRunSteps,
+  listItemBlockerNodesSteps,
   listOutboxSteps,
+  listWorkGroupChildrenSteps,
   putWorkspaceUserSteps,
   recordConfirmedRemoteMerge,
   recordSplitFiledSteps,
@@ -96,7 +98,63 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
     return { record, run, tools, asked, propose };
   };
-  return { db, tracker, item, settings };
+  const native = async (id: string) => {
+    await db.run(function* (q) {
+      yield* insertWorkItemSteps(q, id);
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            linearIssueId: null,
+            linearIdentifier: null,
+            sessionKey: null,
+            ownerUserId: "ann",
+            title: id,
+          })
+          .where(eq(q.t.workItem.id, id)),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.workStart).values({
+          itemId: id,
+          workspaceId: "ws",
+          idempotencyKey: `native:${id}`,
+          mode: "code",
+          repository: null,
+          proposedBy: "ann",
+          proposedAt: 0,
+          startedBy: "ann",
+          startedAt: 1,
+        }),
+      );
+    });
+    const run = await db.run((q) => insertRunSteps(q, { itemId: id, now: 0 }));
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "running", currentRunId: run.id })
+          .where(eq(q.t.workItem.id, id)),
+      ),
+    );
+    const record = (await db.run((q) => getWorkItemSteps(q, id)))!;
+    const asked: string[] = [];
+    const tools = await splitToolsFor({
+      ...{
+        store: db,
+        tracker: null,
+        item: record,
+        runId: run.id,
+        repository: "acme/app",
+        settings,
+      },
+      now: () => 10,
+      onProposed: (runId) => asked.push(runId),
+    });
+    const propose = (titles: string[]) =>
+      tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
+    return { record, run, tools, asked, propose };
+  };
+  return { db, tracker, item, native, settings };
 }
 
 const splitOf = (db: Db, itemId: string) =>
@@ -233,4 +291,100 @@ test("the parent is Done with links once every sub-issue merged", async () => {
   expect((done!.payload as { body: string }).body).toContain(
     "[one](<https://linear.app/x/one>), two",
   );
+});
+
+test("native split retries safely", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native");
+  expect((await parent.propose(["Add the sort key", "Sort the list"])).isError).toBeUndefined();
+  expect(parent.asked).toEqual([parent.run.id]);
+  const [split] = await splitOf(db, "native");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  const answer = () =>
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 20),
+    );
+  await answer();
+  await answer();
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, "native"));
+  expect(children).toHaveLength(2);
+  const records = await Promise.all(
+    children.map((child) => db.run((q) => getWorkItemSteps(q, child.id))),
+  );
+  expect(records.map((record) => record!.state)).toEqual(["queued", "queued"]);
+  expect(
+    records.every(
+      (record) =>
+        record!.linearIssueId === null && record!.sessionKey === null && record!.issue === null,
+    ),
+  ).toBe(true);
+  expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: children[1]!.id }))).toEqual([
+    { kind: "item", ref: children[0]!.id },
+  ]);
+  const outbox = await db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+  expect(outbox).toEqual([]);
+  const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  expect(items).toHaveLength(3);
+});
+
+test("a rejected native split creates no children and a stale acceptance does nothing", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-reject");
+  await parent.propose(["One", "Two"]);
+  const [split] = await splitOf(db, "native-reject");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: "Keep as one issue", answeredBy: "ann" }, 20),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-reject"))).toEqual([]);
+  expect((await db.run((q) => getWorkItemSteps(q, "native-reject")))!.state).toBe("queued");
+  // A late approval of the superseded proposal does nothing.
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 30),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-reject"))).toEqual([]);
+});
+
+test("a native split parent closes only after every child merges", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-parent");
+  await parent.propose(["One", "Two"]);
+  const [split] = await splitOf(db, "native-parent");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 20),
+  );
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, "native-parent"));
+  expect(children).toHaveLength(2);
+  const closedAt = () =>
+    db.run((q) =>
+      q.one(
+        q.orm
+          .select({ closedAt: q.t.issueSplit.closedAt })
+          .from(q.t.issueSplit)
+          .where(eq(q.t.issueSplit.id, split!.id)),
+      ),
+    );
+  for (const [index, child] of children.entries()) {
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "merge_queue" })
+          .where(eq(q.t.workItem.id, child.id)),
+      ),
+    );
+    await recordConfirmedRemoteMerge(db, {
+      ...{
+        itemId: child.id,
+        repositoryOwner: "acme",
+        repositoryName: "app",
+        pullNumber: index + 1,
+      },
+      ...{ pullUrl: null, mergeSha: "abc", confirmedAt: 50 },
+    });
+    await completeMergedItem(db, { itemId: child.id, now: 60 });
+    if (index === 0) expect((await closedAt())?.closedAt).toBeNull();
+  }
+  expect((await closedAt())?.closedAt).toBe(60);
 });
