@@ -93,7 +93,10 @@ const file: EvidenceMetadataResponse = {
   related: SHOWN.toReversed(),
 };
 const pictures = Object.fromEntries(
-  SHOWN.map((entry, index) => [`/api/evidence/${entry.id}`, drawing(DRAWINGS[index]!)]),
+  EVIDENCE.filter((entry) => entry.kind === "image").map((entry, index) => [
+    `/api/evidence/${entry.id}`,
+    drawing(DRAWINGS[index % DRAWINGS.length]!),
+  ]),
 );
 const api = statusApi();
 
@@ -170,7 +173,12 @@ const review = {
 };
 
 export default [
-  { name: "evidence", path: "/evidence", api: { ...api, "/api/evidence": list(EVIDENCE) } },
+  {
+    name: "evidence",
+    path: "/evidence",
+    api: { ...api, "/api/evidence": list(EVIDENCE) },
+    pictures,
+  },
   { name: "evidence-empty", path: "/evidence", api: { ...api, "/api/evidence": list([]) } },
   {
     name: "evidence-file",
