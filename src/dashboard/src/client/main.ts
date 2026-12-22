@@ -1022,6 +1022,8 @@ function onClick(event: MouseEvent): void {
   if (dismissClosedQuestionClick(event)) return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
+  // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
+  if (target.closest("summary[data-action]")) event.preventDefault();
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
@@ -1135,7 +1137,9 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-check-select") {
     if (closeoutChecks(itemId, attempt).some((check) => check.id === checkId)) {
-      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = checkId;
+      // An open fold closes: "" keeps every check of that attempt folded.
+      const open = holder?.getAttribute("data-open") === "true";
+      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = open ? "" : checkId;
       paint();
     }
   }
@@ -1190,7 +1194,7 @@ function loadOpenLogs(refreshLive = false): boolean {
   if (openIssue(currentRoute()) === null) return false;
   let started = false;
   const rows = document.querySelectorAll<HTMLElement>(
-    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][aria-pressed="true"]',
+    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][data-open="true"]',
   );
   for (const row of rows) {
     const itemId = row.dataset.item ?? "";
