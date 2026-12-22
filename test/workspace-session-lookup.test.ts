@@ -15,6 +15,7 @@ import {
   holdWorkspaceSessionSteps,
   issueWorkspaceSession,
   requestWorkspaceSession,
+  requestWorkspaceSessionSteps,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
 import { pgliteServer, sqlRows } from "./pglite";
@@ -250,27 +251,25 @@ test("a membership Linear reported changed, or six hours old, is read again befo
 test("a sign-out waits for a write that was checked against the session", async () => {
   const checked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const order: string[] = [];
+  let signedOut = false;
   const queries = await queriesDuring(f.db, async () => {
-    const write = f.db
-      .transaction(function* (q) {
-        const access = yield* holdWorkspaceSessionSteps(q, f.request("member"), f.now());
-        checked.resolve();
-        yield* q.exec(release.promise);
-        return access;
-      })
-      .then((access) => {
-        order.push("write");
-        return access;
-      });
+    const write = f.db.transaction(function* (q) {
+      const access = yield* holdWorkspaceSessionSteps(q, f.request("member"), f.now());
+      checked.resolve();
+      yield* q.exec(release.promise);
+      const beforeCommit = yield* requestWorkspaceSessionSteps(q, f.request("member"), f.now());
+      return [access?.principal.userId, beforeCommit?.principal.userId];
+    });
     await checked.promise;
     const signOut = deleteWorkspaceSession(f.other, f.sessions["member"]!.session.tokenHash).then(
-      () => order.push("sign-out"),
+      () => {
+        signedOut = true;
+      },
     );
     if (process.env["PAWS_TEST_DATABASE_URL"])
       await waitFor(
         async () =>
-          order.length > 0 ||
+          signedOut ||
           (
             await sqlRows(
               f.other,
@@ -279,10 +278,9 @@ test("a sign-out waits for a write that was checked against the session", async 
           ).length > 0,
       );
     release.resolve();
-    expect((await write)?.principal.userId).toBe("member");
+    expect(await write).toEqual(["member", "member"]);
     await signOut;
   });
   expect(queries[0]).toEndWith("for no key update");
-  expect(order).toEqual(["write", "sign-out"]);
   expect(await requestWorkspaceSession(f.db, f.request("member"), f.now())).toBeNull();
 });
