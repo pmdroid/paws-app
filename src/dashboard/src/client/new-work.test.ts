@@ -244,4 +244,57 @@ describe("New work panel", () => {
     expect(html).toContain("&lt;b&gt;leads.csv");
     expect(html).toContain("3 KB");
   });
+
+  test("a saved proposal edits with a disconnected repository and saves without starting", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: "Old criteria",
+      repository: "gone/repo",
+      mode: "code",
+    };
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        if (body["action"] === "revise")
+          return Response.json({
+            ...proposal,
+            ...(body["fields"] as Record<string, unknown>),
+            version: 1,
+          });
+        return Response.json(proposal);
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const select = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
+    expect(select.value).toBe("gone/repo");
+    expect(
+      [...select.options].some(
+        (option) => option.value === "gone/repo" && option.textContent?.includes("not connected"),
+      ),
+    ).toBe(true);
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Changed brief";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => calls.length > 0);
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
+    expect(calls).toEqual([
+      expect.objectContaining({
+        action: "revise",
+        fields: expect.objectContaining({ repository: "gone/repo", brief: "Changed brief" }),
+      }),
+    ]);
+  });
 });

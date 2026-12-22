@@ -18,6 +18,8 @@ import {
   reviseProposedWorkSteps,
   saveTaskModeSteps,
   workspaceMemberSteps,
+  claimProposedWorkSteps,
+  resolveMcpStartRequestSteps,
   workStartForKeySteps,
   workStartSteps,
   WorkStartKeyTakenError,
@@ -271,6 +273,8 @@ export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartW
 export type ReviseWorkInput = {
   actor: StartActor;
   itemId: string;
+  /** The request version the caller saw. An edit of a changed request writes nothing. */
+  expectedVersion?: number;
   title?: string;
   brief?: string;
   acceptanceCriteria?: string | null;
@@ -289,6 +293,11 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     return refuse("not_proposed", "Only work that has not started can change.");
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
+  const member = yield* workspaceMemberSteps(q, input.actor.workspaceId, input.actor.userId);
+  if (member === null || (member.role !== "admin" && saved.start.proposedBy !== input.actor.userId))
+    return refuse("actor", "Only the proposer or an admin can change this work.");
+  if (input.expectedVersion !== undefined && input.expectedVersion !== saved.start.version)
+    return refuse("changed", "The work changed after you looked at it. Check it again first.");
   const current = saved.item.brief?.issue;
   const next = {
     title: input.title ?? saved.item.title,
@@ -307,13 +316,19 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   if (invalid) return { ok: false, refusal: invalid };
   const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, next.repository ?? null);
   if (!checked.ok) return checked;
-  const changed = yield* reviseProposedWorkSteps(q, input.itemId, {
-    title: next.title.trim(),
-    brief: workBrief(input.itemId, next),
-    repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
-    mode: next.mode,
-  });
-  if (!changed) return refuse("not_proposed", "Only work that has not started can change.");
+  const changed = yield* reviseProposedWorkSteps(
+    q,
+    input.itemId,
+    {
+      title: next.title.trim(),
+      brief: workBrief(input.itemId, next),
+      repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
+      mode: next.mode,
+    },
+    input.expectedVersion ?? saved.start.version,
+  );
+  if (!changed)
+    return refuse("changed", "The work changed after you looked at it. Check it again first.");
   const latest = (yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId))!;
   return { ok: true, started: false, ...latest };
 }
@@ -347,7 +362,14 @@ export function* approveWorkSteps(
  */
 export function* dismissWorkSteps(
   q: Q,
-  input: { actor: StartActor; itemId: string; now?: number },
+  input: {
+    actor: StartActor;
+    itemId: string;
+    expectedVersion?: number;
+    /** Native proposals may only be dismissed by their proposer or an admin. */
+    requireProposer?: boolean;
+    now?: number;
+  },
 ): Steps<StartWorkResult> {
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
@@ -357,10 +379,25 @@ export function* dismissWorkSteps(
     return refuse("not_proposed", "Only work that has not started can be dismissed.");
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
-  const item = yield* applyWorkItemEventSteps(q, input.itemId, "cancel", {
-    now: input.now ?? Date.now(),
+  if (input.requireProposer) {
+    const member = yield* workspaceMemberSteps(q, input.actor.workspaceId, input.actor.userId);
+    if (
+      member === null ||
+      (member.role !== "admin" && saved.start.proposedBy !== input.actor.userId)
+    )
+      return refuse("actor", "Only the proposer or an admin can dismiss this work.");
+  }
+  if (!(yield* claimProposedWorkSteps(q, input.itemId, input.expectedVersion)))
+    return refuse("changed", "The work changed after you looked at it. Check it again first.");
+  const now = input.now ?? Date.now();
+  const item = yield* applyWorkItemEventSteps(q, input.itemId, "cancel", { now });
+  yield* resolveMcpStartRequestSteps(q, {
+    itemId: input.itemId,
+    resolution: "dismissed",
+    resolvedBy: input.actor.userId,
+    now,
   });
-  return { ok: true, started: false, item, start: saved.start };
+  return { ok: true, started: false, item, start: (yield* workStartSteps(q, input.itemId))! };
 }
 
 /**
@@ -405,7 +442,13 @@ export function approveWork(
 
 export function dismissWork(
   store: Db,
-  input: { actor: StartActor; itemId: string; now?: number },
+  input: {
+    actor: StartActor;
+    itemId: string;
+    expectedVersion?: number;
+    requireProposer?: boolean;
+    now?: number;
+  },
 ): Promise<StartWorkResult> {
   return store.transaction((q) => dismissWorkSteps(q, input));
 }

@@ -26,7 +26,7 @@ import {
   workFileName,
   workFileServedType,
 } from "../src/work-files";
-import { handleWorkRequest, WORK_API_PATH } from "../src/work-start";
+import { handleWorkRequest, WORK_API_PATH, WORK_PROPOSALS_PATH } from "../src/work-start";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { rows, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -782,6 +782,30 @@ describe("removing an item's files", () => {
     expect(new TextDecoder().decode((await readWorkItemFile(db, storage, file!.id))!.bytes)).toBe(
       "notes.txt",
     );
+  });
+
+  test("dismissing a proposal removes its files", async () => {
+    const { db, storage } = await withObjects();
+    const options = { store: db, principal: ADA, files: workFormFiles(db, storage) };
+    const send = (body: unknown) =>
+      handleWorkRequest(
+        new Request(`http://paws.test${WORK_PROPOSALS_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        options,
+      );
+    const saved = await send({ ...work("dismiss-token"), repository: null });
+    expect(saved!.status).toBe(201);
+    const { itemId } = (await saved!.json()) as { itemId: string };
+    const uploaded = await handleWorkFilesRequest(
+      upload(itemId, [{ name: "notes.txt", bytes: text("notes") }]),
+      { store: db, storage, principal: ADA },
+    );
+    expect(uploaded!.status).toBe(201);
+    expect((await send({ itemId, version: 0, action: "dismiss" }))!.status).toBe(200);
+    expect(await listWorkItemFiles(db, itemId)).toEqual([]);
   });
 });
 
