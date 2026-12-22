@@ -51,8 +51,7 @@ try {
       await page.emulateMedia({ colorScheme: "light" });
       await page.goto(`http://127.0.0.1:${server.port}${path}`);
       const notice = page.getByText(reason, { exact: false }).first();
-      if (name === "merge-queue" && width === 390) await expect(notice).toBeAttached();
-      else await expect(notice).toBeVisible();
+      await expect(notice).toBeVisible();
       if (name === "issue")
         await expect(page.locator("[data-host-disk-full]")).toContainText(
           "Paws retries when space is free.",
