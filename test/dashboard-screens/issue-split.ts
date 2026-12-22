@@ -129,7 +129,12 @@ export default [
       await detailed(page);
       await page
         .locator("#issue-split .issue-split-choices")
-        .evaluate((row) => row.scrollIntoView({ block: "center" }));
+        // The server's type check has no DOM types; the row is an element in the browser.
+        .evaluate((row) =>
+          (row as unknown as { scrollIntoView(options: object): void }).scrollIntoView({
+            block: "center",
+          }),
+        );
     },
   },
   {
