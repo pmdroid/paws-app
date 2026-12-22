@@ -221,8 +221,11 @@ export function writeTextDraft(target: DraftTarget, text: string | null): void {
   flush();
 }
 
-/** Removes every draft for one form target in the current workspace and user. */
-export function clearTextDrafts(form: string, targetId: string): void {
+/**
+ * Removes drafts for one form target in the current workspace and user. With `itemId`, an
+ * unbound legacy entry and that item's entries are removed, while another item's stay.
+ */
+export function clearTextDrafts(form: string, targetId: string, itemId?: string): void {
   const state = readState();
   const [workspaceId, userId] = identityKey();
   let changed = false;
@@ -233,7 +236,8 @@ export function clearTextDrafts(form: string, targetId: string): void {
       scope.workspaceId !== workspaceId ||
       scope.userId !== userId ||
       scope.form !== form ||
-      scope.targetId !== targetId
+      scope.targetId !== targetId ||
+      (itemId !== undefined && scope.itemId !== "" && scope.itemId !== itemId)
     )
       continue;
     delete state[key];

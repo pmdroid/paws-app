@@ -219,12 +219,14 @@ export function createNewWorkSubmit(
         const answer: unknown = await response.json().catch(() => null);
         const record =
           typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
-        if (!response.ok)
+        if (!response.ok) {
+          if (response.status === 401) clearAllTextDrafts();
           return {
             ok: false as const,
             error:
               typeof record["error"] === "string" ? record["error"] : "The work could not start.",
           };
+        }
         if (typeof record["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;

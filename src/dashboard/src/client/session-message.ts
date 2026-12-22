@@ -57,7 +57,7 @@ export function setSessionMessageDraft(itemId: string, message: string | null): 
   const target = messageTarget(itemId);
   const legacy = legacyMessageTarget(itemId);
   if (message === null || message === "") {
-    clearTextDrafts("message", itemId);
+    clearTextDrafts("message", itemId, target?.itemId);
     return;
   }
   if (target) {

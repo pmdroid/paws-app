@@ -687,13 +687,13 @@ export function bypassReason(questionId: string, checkId: string): string {
 
 /** Keeps what a person typed across repaints. */
 export function setLinkAskDraft(questionId: string, note: string | null): void {
+  const target = linkAskTarget(questionId, "note");
   if (note === null) {
-    clearTextDrafts("link-ask", questionId);
+    clearTextDrafts("link-ask", questionId, target?.itemId);
     selections.delete(questionId);
     bypassModes.delete(questionId);
     return;
   }
-  const target = linkAskTarget(questionId, "note");
   const legacy = legacyLinkTarget(questionId, "note");
   if (target) {
     writeTextDraft(target, note);

@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import { dismissClosedQuestion } from "./issue-questions";
 import {
@@ -133,6 +134,7 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const message = serverError(body) ?? "The decision was not sent. Refresh and try again.";
+        if (response.status === 401) clearAllTextDrafts();
         // A refusal keeps the typed note and locks the buttons: retrying would be refused again.
         if (response.status === 403) setLinkAskStatus(questionId, message, false, "refused");
         else setLinkAskStatus(questionId, message, false, "failed");

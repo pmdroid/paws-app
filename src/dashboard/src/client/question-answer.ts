@@ -68,7 +68,10 @@ export function setQuestionAnswerDraft(questionId: string, answer: string | null
   const target = answerTarget(questionId);
   const legacy = legacyAnswerTarget(questionId);
   if (answer === null || answer === "") {
-    clearTextDrafts("answer", questionId);
+    if (target) {
+      writeTextDraft(target, null);
+      writeTextDraft(legacy, null);
+    } else clearTextDrafts("answer", questionId);
     return;
   }
   if (target) {

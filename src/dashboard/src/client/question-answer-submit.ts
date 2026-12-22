@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import { splitDecisionWord } from "./issue-split";
 import {
@@ -68,12 +69,14 @@ async function postAnswer(questionId: string, answer: string): Promise<void> {
     body: JSON.stringify({ questionId, answer }),
   });
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401) clearAllTextDrafts();
     throw new Error(
       typeof body === "object" && body && "error" in body && typeof body.error === "string"
         ? body.error
         : "The answer was not sent. Refresh and try again.",
     );
+  }
 }
 
 /** A picked choice and any typed context, as one answer. */

@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import {
   sessionMessageSending,
@@ -91,6 +92,9 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
         }),
       });
       const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 401) clearAllTextDrafts();
+      }
       if (!response.ok)
         throw new Error(
           typeof body === "object" && body && "error" in body && typeof body.error === "string"
