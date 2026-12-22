@@ -3,11 +3,14 @@
  * Values follow the reference mock (#decision, #usage, #steer fieldsets, #failure). Mock values
  * with no design token: the decision block's 20px bottom padding and margin, the 6px legend gap,
  * the 10px button padding, the 1.65 code line height and the 2px failure rule.
+ *
+ * The decision block, the question form, a failed check's log and Issue limits are plain markup
+ * (data-design-primitive), so these rules style their buttons, fields and text directly.
  */
 
 /* Decision block: a limit or question decision, no box, a hairline under it. */
 .issue-page .issue-decision {
-  margin: 0 0 20px;
+  margin: var(--s-5) 0 20px;
   border-bottom: 1px solid var(--g3);
   padding: 0 0 20px;
 }
@@ -43,12 +46,7 @@
   gap: var(--s-2);
   margin-top: var(--s-3);
 }
-.issue-page .issue-decision-actions .btn {
-  height: var(--control);
-  padding: 0 10px;
-  white-space: nowrap;
-}
-.issue-page .issue-decision-actions .btn:disabled {
+.issue-page .issue-decision-actions button:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -60,6 +58,76 @@
 }
 .issue-page .issue-decision .link-ask-form [role="status"]:empty {
   display: none;
+}
+.issue-page :is(.issue-decision, .issue-ask, .issue-failure) .muted {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page :is(.issue-decision, .issue-ask, .issue-failure, .issue-limits) .mono {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-decision b {
+  font-weight: 600;
+}
+.issue-page .issue-decision label.field {
+  display: block;
+  margin-top: var(--s-2);
+}
+.issue-page .issue-decision label.field > span {
+  display: block;
+  font-weight: 500;
+}
+.issue-page .issue-decision label.field textarea {
+  width: 100%;
+  margin-top: var(--s-1);
+  border: 1px solid var(--g5);
+  border-radius: var(--radius-s);
+  padding: var(--s-2);
+  background: var(--g0);
+  color: inherit;
+  font: var(--t-body) / 20px var(--font-sans);
+  resize: vertical;
+}
+.issue-page .issue-decision label.field textarea:focus {
+  outline: 1px solid var(--accent);
+}
+
+/* Buttons in the decision block and the question form: the mock's 28px buttons. */
+.issue-page :is(.issue-decision, .issue-ask) button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--control);
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-s);
+  padding: 0 10px;
+  background: var(--g0);
+  color: var(--g9);
+  font: 500 var(--t-body) / 1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.issue-page :is(.issue-decision, .issue-ask) button:hover {
+  background: var(--g2);
+}
+.issue-page :is(.issue-decision, .issue-ask) button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.issue-page :is(.issue-decision, .issue-ask) button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.issue-page :is(.issue-decision, .issue-ask) button.primary:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+.issue-page :is(.issue-decision, .issue-ask) a {
+  color: var(--accent);
+}
+.issue-page :is(.issue-decision, .issue-ask) a:hover {
+  text-decoration: underline;
 }
 
 /* Folds inside a decision: open findings, round history, the optional note, a failed check. */
@@ -169,6 +237,9 @@
   border-bottom: 1px solid var(--g3);
   font-size: var(--t-body);
 }
+.issue-page .issue-limit > div {
+  display: flex;
+}
 .issue-page .issue-limit-value {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
@@ -178,7 +249,7 @@
 /* Questions: the steer form with a fieldset of radios per question and one reply box. */
 .issue-page .issue-ask {
   display: block;
-  margin: 0 0 20px;
+  margin: var(--s-5) 0 20px;
 }
 .issue-page .issue-ask-prompt {
   margin: 0;
@@ -261,12 +332,11 @@
 .issue-page .issue-ask-box textarea::placeholder {
   color: var(--g7);
 }
-.issue-page .issue-ask-box .btn.primary {
-  height: var(--control);
+.issue-page .issue-ask-box button.primary {
+  flex: none;
   border: none;
-  padding: 0 10px;
 }
-.issue-page .issue-ask-box .btn.primary:disabled {
+.issue-page .issue-ask-box button.primary:disabled {
   background: var(--g2);
   color: var(--g7);
   cursor: default;
@@ -289,7 +359,7 @@
   .issue-page .issue-ask-box textarea {
     flex-basis: 100%;
   }
-  .issue-page .issue-ask-box .btn.primary {
+  .issue-page .issue-ask-box button.primary {
     margin-left: auto;
   }
 }

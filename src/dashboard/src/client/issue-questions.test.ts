@@ -62,7 +62,7 @@ const SPEND = { spentUsd: 61.5, budgetUsd: 60, stepUsd: 60, runs: 2, split: true
 function limits(html: string): string[] {
   return [
     ...html.matchAll(
-      /<div class="issue-limit" data-limit="([a-z]+)"( data-reached="")?>(?:<span data-issue-glyph="awaiting_input"><\/span>)?<span>([^<]+)<\/span><span class="issue-limit-value">([^<]+)<\/span>/g,
+      /<div class="issue-limit" data-limit="([a-z]+)"( data-reached="")?>(?:<div data-design-primitive=""><svg [^>]*aria-label="Limit reached">.*?<\/svg><\/div>)?<span>([^<]+)<\/span><span class="issue-limit-value">([^<]+)<\/span>/g,
     ),
   ].map(([, limit, reached, label, value]) => `${reached ? "!" : ""}${limit}:${label}:${value}`);
 }
@@ -439,4 +439,16 @@ test("the issue layout puts Issue limits first in the rail, and the decision has
     expect(card).not.toContain("issue-limit");
     expect(html.match(/class="issue-limits"/g)).toHaveLength(1);
   }
+});
+
+test("the question form, limit decision and Issue limits render as plain markup, with no banner above", () => {
+  const asked = withQuestion({ id: "Q-P1", answerable: true, options: ["CSV", "JSON"] });
+  const form = page(asked, "simple");
+  expect(form).toContain('<div data-design-primitive=""><form class="issue-ask question-answer"');
+  expect(form).not.toContain("Waiting for your input");
+  const spend = page(spendAsk("Q-P2", { ...SPEND }), "detailed");
+  expect(spend).toContain('<div data-design-primitive=""><section id="spend-budget"');
+  expect(spend).toContain('<div data-design-primitive=""><section class="issue-limits"');
+  expect(spend).not.toContain("Waiting for your input");
+  expect(spend).not.toContain("Paws is waiting for your decision.");
 });

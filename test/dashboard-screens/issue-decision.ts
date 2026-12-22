@@ -198,41 +198,7 @@ const SIMPLE = new Set(["questions", "turns", "failed"]);
 export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
   const base = { path: `/issues/${ITEM}`, api: statusApi(full), widths: [1440, 390], ready };
   return [
-    ...(SIMPLE.has(scenario)
-      ? [
-          {
-            ...base,
-            name: `issue-decision-${scenario}-simple`,
-            ...(scenario === "questions" ? { act: debugStyles } : {}),
-          },
-        ]
-      : []),
+    ...(SIMPLE.has(scenario) ? [{ ...base, name: `issue-decision-${scenario}-simple` }] : []),
     { ...base, name: `issue-decision-${scenario}-detailed`, act: detailed },
   ];
 }) satisfies Screen[];
-
-// DEBUG: prints the questions form's computed layout and the rules that match it.
-const DEBUG_SELECTORS = [
-  "#questions fieldset",
-  "#questions fieldset label",
-  "#questions fieldset input",
-  ".issue-ask-box",
-  ".issue-ask-box textarea",
-  "[data-issue-slot=next]",
-];
-const DEBUG_SCRIPT = `(() => {
-  const rules = [];
-  const walk = (list) => { for (const rule of Array.from(list)) { if (rule.selectorText) rules.push(rule); if (rule.cssRules) walk(rule.cssRules); } };
-  for (const sheet of Array.from(document.styleSheets)) walk(sheet.cssRules);
-  return ${JSON.stringify(DEBUG_SELECTORS)}.map((selector) => {
-    const el = document.querySelector(selector);
-    if (!el) return selector + ": missing";
-    const cs = getComputedStyle(el);
-    const box = el.getBoundingClientRect();
-    const matched = rules.filter((rule) => { try { return el.matches(rule.selectorText); } catch { return false; } }).map((rule) => rule.cssText.slice(0, 160));
-    return selector + ": display=" + cs.display + " width=" + cs.width + " height=" + cs.height + " margin=" + cs.margin + " minh=" + cs.minHeight + " font=" + cs.font + " box=" + Math.round(box.width) + "x" + Math.round(box.height) + "\\n  " + matched.join("\\n  ");
-  }).join("\\n");
-})()`;
-export async function debugStyles(page: Page): Promise<void> {
-  console.log(`DEBUG-DECISION\n${String(await page.evaluate(DEBUG_SCRIPT))}`);
-}

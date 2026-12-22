@@ -1,6 +1,6 @@
 import type { StatusQuestion } from "../contract";
 import { esc, linkList, plainTask } from "./format";
-import { detailGlyph } from "./issue-detail";
+import { statusGlyph } from "./ui/design-markup";
 import {
   linkAskCard,
   linkAskDraft,
@@ -199,7 +199,8 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
       ? '<small class="issue-ask-note">Answering here also posts your answer in Linear.</small>'
       : "";
   const attr = group ? `data-question-group="${esc(key)}"` : `data-question-answer="${id}"`;
-  return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
+  // Plain markup: the dashboard's element styles would stack the radios and space the form out.
+  return `<div data-design-primitive=""><form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form></div>`;
 }
 
 /** The rail's Issue limits: used against configured for the open limit decision, if any. */
@@ -209,12 +210,12 @@ export function issueLimits(questions: readonly StatusQuestion[]): string {
   )?.linkAsk;
   const rows = ask ? linkAskLimitRows(ask) : [];
   if (!rows.length) return "";
-  return `<section class="issue-limits" aria-labelledby="issue-limits-heading"><h2 id="issue-limits-heading">Issue limits</h2>${rows
+  return `<div data-design-primitive=""><section class="issue-limits" aria-labelledby="issue-limits-heading"><h2 id="issue-limits-heading">Issue limits</h2>${rows
     .map(
       (row) =>
-        `<div class="issue-limit" data-limit="${row.limit}"${row.reached ? ' data-reached=""' : ""}>${row.reached ? detailGlyph("awaiting_input") : ""}<span>${esc(row.label)}</span><span class="issue-limit-value">${esc(row.value)}</span></div>`,
+        `<div class="issue-limit" data-limit="${row.limit}"${row.reached ? ' data-reached=""' : ""}>${row.reached ? statusGlyph({ state: "awaiting_input", glyphOnly: true, label: "Limit reached" }) : ""}<span>${esc(row.label)}</span><span class="issue-limit-value">${esc(row.value)}</span></div>`,
     )
-    .join("")}</section>`;
+    .join("")}</section></div>`;
 }
 
 /**

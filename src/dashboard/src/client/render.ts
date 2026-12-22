@@ -598,7 +598,10 @@ function issuePage(
       splitParked && waitingSplit
         ? splitWaitNext(waitingSplit)
         : layoutStatus.kind === "decision"
-          ? blocking || line("Paws is waiting for your decision.", "It is below.")
+          ? // A question answered on this page, or a decision card, is the next step itself.
+            openQuestion?.linkAsk || openQuestion?.answerable
+            ? ""
+            : blocking || line("Paws is waiting for your decision.", "It is below.")
           : layoutStatus.kind === "failed"
             ? `<aside class="issue-blocking" data-issue-next="failed">${detailGlyph("needs_human")}<div><strong>Work failed</strong><p>${esc(
                 verdict?.decision === "rejected"

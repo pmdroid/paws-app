@@ -160,7 +160,8 @@ export function linkAskCard(question: StatusQuestion, options: LinkAskCardOption
     ? `<details class="issue-decision-note"${draft ? " open" : ""}><summary>Add a note for the agent</summary>${textarea}</details>`
     : `<label class="field"><span>${NOTE_LABELS[ask.kind]}</span>${textarea}</label>`;
   const who = `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
-  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="issue-decision link-ask" aria-labelledby="link-ask-${esc(id)}" aria-describedby="link-ask-kind-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><h2 id="link-ask-${esc(id)}">${heading}</h2><span class="sr-only" id="link-ask-kind-${esc(id)}">${ask.spend ? spendKind(ask.spend) : HEADINGS[ask.kind]}</span>${lead}${ask.rounds ? roundsFolds(ask.rounds) : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${note}<div class="row wrap issue-decision-actions">${buttons}</div><small class="issue-decision-who">${who}</small><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></section>`;
+  // Plain markup: the dashboard's element styles would turn the form into a spaced column.
+  return `<div data-design-primitive=""><section id="${LINK_ASK_ANCHORS[ask.kind]}" class="issue-decision link-ask" aria-labelledby="link-ask-${esc(id)}" aria-describedby="link-ask-kind-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><h2 id="link-ask-${esc(id)}">${heading}</h2><span class="sr-only" id="link-ask-kind-${esc(id)}">${ask.spend ? spendKind(ask.spend) : HEADINGS[ask.kind]}</span>${lead}${ask.rounds ? roundsFolds(ask.rounds) : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${note}<div class="row wrap issue-decision-actions">${buttons}</div><small class="issue-decision-who">${who}</small><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></section></div>`;
 }
 
 /**
@@ -449,7 +450,7 @@ function checkState(check: StatusBypassAsk["checks"][number]): string {
 function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string {
   const finding = check.finding.trimEnd();
   const summary = `<summary><span class="mono">${esc(check.id)}</span><small class="end">${esc(checkState(check))}</small></summary>`;
-  return `<details class="issue-failure" id="bypass-log-${esc(id)}-${esc(check.id)}" open>${summary}${finding.trim() ? `<pre>${esc(finding)}</pre>` : '<p class="muted">The check left no output.</p>'}</details>`;
+  return `<div data-design-primitive=""><details class="issue-failure" id="bypass-log-${esc(id)}-${esc(check.id)}" open>${summary}${finding.trim() ? `<pre>${esc(finding)}</pre>` : '<p class="muted">The check left no output.</p>'}</details></div>`;
 }
 
 function bypassCard(
