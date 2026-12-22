@@ -178,7 +178,12 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
   let result: Awaited<ReturnType<VisualReviewChanges>> = "answered";
   const send = async (
     form: FormData,
-    sendOptions: { sessionIds?: string[]; signedIn?: boolean; userId?: string } = {},
+    sendOptions: {
+      sessionIds?: string[];
+      signedIn?: boolean;
+      userId?: string;
+      workspaceId?: string;
+    } = {},
   ) => {
     const encoded = new Response(form);
     const type = encoded.headers.get("content-type")!;
@@ -198,7 +203,10 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
         principal:
           sendOptions.signedIn === false
             ? undefined
-            : { workspaceId: "ws-1", userId: sendOptions.userId ?? userId },
+            : {
+                workspaceId: sendOptions.workspaceId ?? "ws-1",
+                userId: sendOptions.userId ?? userId,
+              },
         sessionIds: sendOptions.sessionIds ?? (native ? [] : ["ses_1"]),
         submit: async (submission) => {
           calls.push(submission);
@@ -476,6 +484,74 @@ describe("POST /api/visual-review-changes", () => {
       marks: [],
       binding: { headCommit: HEAD },
     });
+  });
+
+  test("native marks reject another workspace's review and evidence", async () => {
+    const h = await harness({ native: true });
+    await seed(
+      h.db,
+      (q) =>
+        q.orm.insert(q.t.workspace).values({
+          id: "ws-2",
+          linearOrganizationId: null,
+          name: "Other workspace",
+          createdAt: 1,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "user-out",
+          githubId: 104,
+          name: "Outsider",
+          email: "outsider@example.invalid",
+        }),
+    );
+    await syncWorkspaceMember(h.db, {
+      workspaceId: "ws-2",
+      userId: "user-out",
+      role: "admin",
+      active: true,
+      teamIds: [],
+      now: 1,
+    });
+    await seed(h.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          linearIssueId: null,
+          linearIdentifier: null,
+          issueProvider: null,
+          issueExternalId: null,
+          issueKey: null,
+          pawsKey: "PAWS-2",
+          ownerUserId: "user-out",
+          sessionKey: null,
+          sessionId: "ses-foreign",
+        })
+        .where(eq(q.t.workItem.id, "foreign")),
+    );
+    const outside = await h.send(
+      h.form({
+        questionId: h.questionId,
+        note: "Change it",
+        [`mark:${h.first.id}`]: MARKED,
+      }),
+      { userId: "user-out", workspaceId: "ws-2" },
+    );
+    expect(outside.status).toBe(409);
+    await seed(h.db, (q) =>
+      q.orm
+        .update(q.t.visualReview)
+        .set({ evidenceIds: [h.first.id, h.second.id, h.foreign.id] })
+        .where(eq(q.t.visualReview.questionId, h.questionId)),
+    );
+    expect(
+      (await h.send(h.form({ questionId: h.questionId, [`mark:${h.foreign.id}`]: MARKED }))).status,
+    ).toBe(400);
+    expect(
+      (await h.send(h.form({ questionId: h.questionId, note: "Cross workspace" }))).status,
+    ).toBe(409);
+    expect(h.calls).toHaveLength(0);
+    expect(h.markFiles()).toEqual([]);
   });
 
   test("native marks reject foreign evidence and a stale head without storing files", async () => {
