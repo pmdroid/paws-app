@@ -75,7 +75,7 @@ async function capture(
       }
       if (build !== null && url.pathname.startsWith("/dashboard/assets/"))
         return await route.fulfill({ path: join(build, "assets", basename(url.pathname)) });
-      const answer = screen.api?.[url.pathname];
+      const answer = screen.api?.[url.pathname + url.search] ?? screen.api?.[url.pathname];
       if (answer !== undefined && route.request().method() === "GET")
         return await route.fulfill({ json: answer });
       if (url.pathname !== "/api/auth/session") return await route.continue();

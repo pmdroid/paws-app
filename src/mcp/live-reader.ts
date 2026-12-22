@@ -83,8 +83,8 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   const now = options.now ?? (() => new Date());
 
   async function sessionsOf(scope: RuntimeReadScope): Promise<string[]> {
-    const clientId = await options.linearClientId();
-    if (clientId === null || clientId === "") return [];
+    // With no Linear app, only the keys of work with no session come back.
+    const clientId = (await options.linearClientId()) ?? "";
     const ids = await store.run((q) =>
       workspaceSessionIdsSteps(q, scope.workspaceId, scope.userId, clientId),
     );
@@ -93,8 +93,8 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   }
 
   /**
-   * Work saved with no Linear session, such as work an MCP client added, in this scope's
-   * repositories. Work with no repository yet shows to the member who proposed it.
+   * Work with no Linear session in this scope's repositories, by its stored request, for work
+   * no repository is bound to yet. Without a repository it shows to the member who proposed it.
    */
   async function nativeOf(scope: RuntimeReadScope): Promise<WorkFacts[]> {
     if (scope.sessions !== null) return [];
@@ -152,9 +152,8 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     async listWork(scope) {
       const generatedAt = now().toISOString();
       if (scope.repositories.length === 0) return { generatedAt, items: [] };
-      const native = await nativeOf(scope);
       const sessionIds = await sessionsOf(scope);
-      if (sessionIds.length === 0) return { generatedAt, items: native };
+      if (sessionIds.length === 0) return { generatedAt, items: [] };
       const [list, bindings] = await Promise.all([
         provider(sessionIds).issues(),
         bindingsOf(sessionIds),
@@ -166,7 +165,9 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         const url = item.pullNumber === undefined ? null : pullUrl(binding, item.pullNumber);
         items.push(url === null ? item : { ...item, pr: { number: item.pullNumber!, url } });
       }
-      return { generatedAt: list.generatedAt, items: [...items, ...native] };
+      const listed = new Set(items.map((item) => item.id));
+      const unbound = (await nativeOf(scope)).filter((item) => !listed.has(item.id));
+      return { generatedAt: list.generatedAt, items: [...items, ...unbound] };
     },
 
     async getWork(scope, id) {
@@ -174,17 +175,18 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
       const own = (await nativeOf(scope)).find(
         (item) => item.id.toLowerCase() === id.toLowerCase(),
       );
-      if (own !== undefined) return { issue: own, blocks: [], verdicts: [], followUps: [] };
+      const bare: IssueDetail | null =
+        own === undefined ? null : { issue: own, blocks: [], verdicts: [], followUps: [] };
       const sessionIds = await sessionsOf(scope);
-      if (sessionIds.length === 0) return null;
-      const detail = await provider(sessionIds).issue(id);
-      if (detail === null) return null;
+      if (sessionIds.length === 0) return bare;
+      const detail = await provider(sessionIds).issue(own?.id ?? id);
+      if (detail === null) return bare;
       const itemId = detail.issue.workItemId;
       const binding =
         itemId === undefined
           ? (await bindingsOf(sessionIds)).get(detail.issue.id)
           : (await store.run((q) => listWorkItemRepositoriesSteps(q, [itemId]))).get(itemId);
-      if (!inScope(scope, binding)) return null;
+      if (!inScope(scope, binding)) return binding === undefined ? bare : null;
       const result: IssueDetail = {
         issue: detail.issue,
         blocks: detail.blocks,

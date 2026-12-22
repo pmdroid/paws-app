@@ -1,11 +1,5 @@
 import { isBlockerSatisfied } from "../core";
-import {
-  listDelegationExternalEvidenceSteps,
-  listManagedBlockerItemsSteps,
-  type Q,
-  type Steps,
-  type Db,
-} from "../db";
+import { listManagedBlockerItemsSteps, type Q, type Steps } from "../db";
 
 type Target = { workspaceId: string; itemId: string };
 export type MergeEvidence = {
@@ -50,17 +44,3 @@ export type BlockerEvidence = {
   release?: string | null;
   deployed?: boolean;
 };
-
-export async function readExternalBlockerEvidence(
-  store: Db,
-  target: { workspaceId: string; delegationId: string },
-): Promise<Record<string, BlockerEvidence>> {
-  const saved = await store.run((q) =>
-    listDelegationExternalEvidenceSteps(q, target.workspaceId, target.delegationId),
-  );
-  const evidence: Record<string, BlockerEvidence> = {};
-  for (const json of saved)
-    for (const [id, entry] of Object.entries(JSON.parse(json) as Record<string, BlockerEvidence>))
-      if (!evidence[id] || entry.checkedAt >= evidence[id].checkedAt) evidence[id] = entry;
-  return evidence;
-}

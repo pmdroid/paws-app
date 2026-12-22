@@ -5,10 +5,9 @@ import { join } from "node:path";
 import {
   moveCredentialGrants,
   readScopedCredentialSteps,
-  removeScopedCredentialSteps,
-  scopedCredentialsSteps,
   writeSecretFile,
 } from "../src/credentials";
+import { clearCredentialCiphertextSteps } from "../src/db";
 import { readStoredToken, writeStoredToken } from "../src/linear";
 import { tempStore } from "./pglite";
 
@@ -83,11 +82,10 @@ test("a grant whose move fails stays in credential and is still read, written an
   const slack = { kind: "slack" as const, workspace: "W1" };
   const held = await db.run((q) => readScopedCredentialSteps(q, dir, slack));
   expect(held).toMatchObject({ version: 0, updatedAt: 1234 });
-  expect(await db.run((q) => scopedCredentialsSteps(q, dir, "slack"))).toEqual([held!]);
 
   expect(await writeStoredToken(db, dir, { ...linear, accessToken: "marker-next" })).toBe(true);
   expect(await readStoredToken(db, dir)).toMatchObject({ accessToken: "marker-next" });
-  expect(await db.run((q) => removeScopedCredentialSteps(q, slack, 0))).toBe(true);
+  expect(await db.run((q) => clearCredentialCiphertextSteps(q, slack))).toBe(true);
   expect(await db.run((q) => readScopedCredentialSteps(q, dir, slack))).toBeNull();
   expect((await rows()).map((row) => row.ciphertext)).toEqual(["", ""]);
 });

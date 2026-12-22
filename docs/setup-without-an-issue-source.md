@@ -14,7 +14,7 @@ An App you already use with Paws needs only the sign-in callback added.
 
 ## Configure Paws
 
-Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Settings › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
+Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Workspace › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
 
 Then start Paws with the public dashboard and `PAWS_SIGN_IN=github`:
 
@@ -63,7 +63,7 @@ Open **Workspace › Integrations**, select **Connect GitHub**, and choose the r
 
 ## Pair a runner
 
-Work runs on a runner. Add a VM host or a cloud provider in Settings › Issue VMs so each piece of work gets a VM of its own ([Issue VMs](create-vm.md#issue-vms)), or pair a runner of your own ([Enroll a remote Linux runner](runner-enrollment.md)). Add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
+Work runs on a runner. Add a VM host or a cloud provider in Workspace › Issue VMs so each piece of work gets a VM of its own ([Issue VMs](create-vm.md#issue-vms)), or pair a runner of your own ([Enroll a remote Linux runner](runner-enrollment.md)). Add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
 
 ## Start the first work item
 

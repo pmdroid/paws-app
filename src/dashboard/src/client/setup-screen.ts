@@ -46,7 +46,6 @@ export function renderSetupScreen(
     initializeWorkspaceGitHub(
       content.querySelector<HTMLElement>("[data-setup-github]")!,
       options.csrfToken,
-      true,
       linear,
     );
     document.addEventListener("paws:github-access-changed", () => location.reload(), {

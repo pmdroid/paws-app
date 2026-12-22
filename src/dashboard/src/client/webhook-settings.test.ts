@@ -137,9 +137,10 @@ test("Hoot is the only create flow, even with no mapped Linear projects", async 
   expect(root.querySelector("#webhook-setup-form")).not.toBeNull();
   expect(root.querySelector("#webhook-form, #webhook-url, #webhook-setup-project")).toBeNull();
   expect(root.textContent).toContain("Connect Hoot");
-  expect(root.querySelector('section[aria-label="Webhook for All projects"] h3')?.textContent).toBe(
-    "All projects",
-  );
+  expect(
+    root.querySelector('section[aria-label="Webhook for All projects"] .ds-setting span')
+      ?.textContent,
+  ).toBe("All projects");
   expect(root.textContent).toContain("Subscriptions");
   chooseSetupEvent();
   await submitSetup();
@@ -181,6 +182,46 @@ test("admins can still test, enable, disable, rotate, and remove an existing web
   await press(action("remove"));
   await press("[data-webhook-confirm]");
   expect(root.textContent).toContain("No subscriptions configured.");
+});
+
+test("a subscription shows its state, its message and its deliveries in its own row", async () => {
+  await useExisting();
+  const row = () => root.querySelector('section[aria-label="Webhook for Sample Project"]')!;
+  expect(row().querySelector(".ds-hint")?.textContent).toBe("Blocking question opened");
+  expect(row().querySelector(".ds-status")?.textContent).toBe("Unverified");
+  expect(row().textContent).toContain("No deliveries yet.");
+  await press(action("test"));
+  expect(row().querySelector('[role="status"]')?.textContent).toBe(
+    "The endpoint accepted the test event.",
+  );
+  expect([...row().querySelectorAll("tbody td")].map((cell) => cell.textContent)).toEqual([
+    "Endpoint test",
+    "Delivered",
+    expect.stringMatching(/^1 Jan, \d\d:\d\d$/),
+  ]);
+  await press(action("remove"));
+  expect(root.querySelector("[data-webhook-confirm]")?.textContent).toBe("Remove");
+  await press("[data-webhook-confirm]");
+  expect(root.querySelector('[role="status"]')?.textContent).toBe("Webhook removed.");
+});
+
+test("Refresh deliveries sits in the page header and Try again shows after a failed read", async () => {
+  const header = document.createElement("div");
+  header.id = "settings-head-actions";
+  document.body.prepend(header);
+  failedRead = true;
+  await useExisting();
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t load webhooks.");
+  expect(root.querySelector("[data-webhook-refresh]")?.textContent).toBe("Try again");
+  failedRead = false;
+  await press("[data-webhook-refresh]");
+  expect(root.querySelector("[data-webhook-refresh]")).toBeNull();
+  const refresh = header.querySelector<HTMLButtonElement>("[data-webhook-refresh]")!;
+  expect(refresh.textContent).toBe("Refresh deliveries");
+  const reads = calls.length;
+  refresh.click();
+  await settleReactWork();
+  expect(calls).toHaveLength(reads + 1);
 });
 
 test("a refresh failure after rotation doesn’t lose the one-time secret, and leaving clears it", async () => {

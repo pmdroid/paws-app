@@ -92,13 +92,19 @@ function view({ workspaceId: _workspaceId, ...grant }: IssueVmGrant): IssueVmGra
 
 function* membersSteps(q: Q, workspaceId: string, at: number) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
-  const defaultLimit = issueVmSettings(configFromSections(sections).issueVm).perMember;
+  const {
+    perMember: defaultLimit,
+    workspaceMax,
+    deleteAfterHours,
+  } = issueVmSettings(configFromSections(sections).issueVm);
   const members = (yield* listWorkspaceMembersSteps(q, workspaceId)).filter(workspaceMemberUsable);
   const grants = yield* activeIssueVmGrantsSteps(q, { workspaceId, at });
   const counts = yield* issueVmStateCountsSteps(q, workspaceId);
   const failingDeletes = yield* failingIssueVmDeletesSteps(q, workspaceId);
   return {
     defaultLimit,
+    workspaceMax,
+    deleteAfterHours,
     failingDeletes,
     members: members.map((member): IssueVmMemberView => {
       const inUse = { creating: 0, awake: 0, asleep: 0, total: 0 };
@@ -221,6 +227,8 @@ export async function handleIssueVmGrantRequest(
     if (admin) return json(listing);
     return json({
       defaultLimit: listing.defaultLimit,
+      workspaceMax: listing.workspaceMax,
+      deleteAfterHours: listing.deleteAfterHours,
       failingDeletes: listing.failingDeletes.filter((vm) => vm.memberUserId === principal.userId),
       members: listing.members.filter((member) => member.userId === principal.userId),
     });

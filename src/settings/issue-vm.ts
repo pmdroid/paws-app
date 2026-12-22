@@ -47,7 +47,7 @@ export async function handleIssueVmSettingsRequest(
       isRecord(body) &&
       (Object.hasOwn(body, "exeDevImage") || Object.hasOwn(body, "exeDevStandalone"))
     )
-      throw new Error("Change provider options in Settings › Runner VMs.");
+      throw new Error("Change provider options in Workspace › Runner VMs.");
     settings = parseIssueVmSettings(body);
   } catch (error) {
     journalCaught(error, "issue-vm.handleIssueVmSettingsRequest.parse", null);

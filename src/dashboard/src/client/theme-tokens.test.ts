@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const css = readFileSync(join(import.meta.dir, "theme.css"), "utf8");
+const settingsCss = readFileSync(join(import.meta.dir, "settings.css"), "utf8").replace(
+  /\/\*[^]*?\*\//g,
+  "",
+);
 
 function tokens(selector: string): Map<string, string> {
   const match = new RegExp(`^${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`, "m").exec(css);
@@ -92,8 +96,8 @@ test("dashboard design rules use tokens for color, type, radii and shadows", () 
     /var\(--(?:g[0-9]|accent(?:-bg|-fg|-hover)?|on-accent|wait(?:-bg|-text)?|ok(?:-text)?|bad(?:-bg|-text)?)\)/g;
   const typeToken = /var\(--t-(?:meta|body|head|title)\)/;
   const inspected = [];
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (!selector?.includes(".ds-") || !body) continue;
+  for (const [, selector, body] of `${css}${settingsCss}`.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/\.(?:ds|settings)-/.test(selector ?? "") || !body) continue;
     inspected.push(selector);
     for (const declaration of body.split(";")) {
       const [property, value] = declaration.trim().split(/:\s*/, 2);

@@ -1,6 +1,6 @@
 export const AGENT_ACCOUNT_SHORTCUTS = [
   ["j k", "move"],
-  ["Enter", "manage"],
+  ["↵", "manage"],
   ["n", "add account"],
 ] as const;
 

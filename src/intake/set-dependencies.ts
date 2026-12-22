@@ -1,8 +1,8 @@
 import { isTerminalWorkItemState, type WorkItemState } from "../core";
 import {
   ITEM_DEPENDENCY,
+  itemDependencyCycleSteps,
   keyedWorkItemsSteps,
-  openItemBlockersSteps,
   saveItemDependenciesSteps,
   type KeyedWorkItem,
   type Q,
@@ -29,18 +29,6 @@ export type SetWorkDependenciesResult =
   | { ok: true; itemId: string; blockers: { key: string; state: WorkItemState }[] }
   | { ok: false; reason: WorkDependenciesRefusal };
 
-function* reachesSteps(q: Q, target: string, from: readonly string[]): Steps<boolean> {
-  const seen = new Set<string>();
-  let frontier = [...new Set(from)];
-  while (frontier.length > 0) {
-    if (frontier.includes(target)) return true;
-    for (const id of frontier) seen.add(id);
-    const edges = yield* openItemBlockersSteps(q, frontier);
-    frontier = [...new Set(edges.map((edge) => edge.blocker))].filter((id) => !seen.has(id));
-  }
-  return false;
-}
-
 export function* setWorkDependenciesSteps(
   q: Q,
   input: SetWorkDependenciesInput,
@@ -59,7 +47,7 @@ export function* setWorkDependenciesSteps(
   const blockers = wanted.map((key) => found.get(key));
   if (!blockers.every(visible)) return { ok: false, reason: "not_found" };
   const ids = blockers.map((blocker) => blocker.itemId);
-  if (ids.includes(target.itemId) || (yield* reachesSteps(q, target.itemId, ids)))
+  if (yield* itemDependencyCycleSteps(q, target.itemId, ids))
     return { ok: false, reason: "dependency_cycle" };
   yield* saveItemDependenciesSteps(
     q,

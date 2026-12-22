@@ -9,6 +9,5 @@ export type {
   SessionMirrorActs,
   SessionMirrorOptions,
   SessionMirrorPerson,
-  SessionMirrorService,
 } from "./mirror";
 export { sessionPageActs } from "./acts";

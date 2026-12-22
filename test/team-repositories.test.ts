@@ -4,9 +4,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createWorkspaceGitHubActivation } from "../src/auth";
 import {
-  listTeamRepositories,
+  listTeamRepositoriesSteps,
   refreshRepositoryCatalog,
-  teamRepositoryAllowed,
+  teamRepositoryAllowedSteps,
   type Db,
 } from "../src/db";
 import { seed as insert } from "./pglite-fixtures";
@@ -37,7 +37,7 @@ async function seed() {
 }
 
 function allowed(db: Db, team: string, repository: string): Promise<boolean> {
-  return teamRepositoryAllowed(db, "ws", team, repository.toLowerCase());
+  return db.run((q) => teamRepositoryAllowedSteps(q, "ws", team, repository.toLowerCase()));
 }
 
 test("a team with linked repositories may only use those", async () => {
@@ -126,8 +126,10 @@ test("a session's team links are the repositories it may choose from", async () 
         { sessionId: "open-session", organizationId: "org", teamId: "open", createdAt: 0 },
       ]),
     );
-    expect(await listTeamRepositories(db, "limited-session")).toEqual(["acme/linked"]);
-    expect(await listTeamRepositories(db, "open-session")).toEqual([]);
+    expect(await db.run((q) => listTeamRepositoriesSteps(q, "limited-session"))).toEqual([
+      "acme/linked",
+    ]);
+    expect(await db.run((q) => listTeamRepositoriesSteps(q, "open-session"))).toEqual([]);
   } finally {
     await closers.get(db)!();
   }

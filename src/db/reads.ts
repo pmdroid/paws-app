@@ -46,10 +46,6 @@ export function* listWorkItemFactsSteps(q: Q, itemIds?: readonly string[]) {
   }));
 }
 
-export async function listWorkItemFacts(store: Db): Promise<WorkItemFact[]> {
-  return store.run((q) => listWorkItemFactsSteps(q));
-}
-
 export function* listOpenQuestionsSteps(q: Q) {
   const { question } = q.t;
   const rows = yield* q.all(
@@ -122,17 +118,6 @@ function stringList(value: string): string[] {
     journalCaught(caughtError1, "reads.stringList.parse", null);
     return [];
   }
-}
-
-export function* openQuestionKindSteps(q: Q, id: string) {
-  const { question } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ kind: question.kind })
-      .from(question)
-      .where(and(eq(question.id, id), eq(question.status, "open"), isNull(question.cancelledAt))),
-  );
-  return row?.kind ?? null;
 }
 
 export function* openQuestionKindsSteps(q: Q, ids: readonly string[]) {

@@ -168,7 +168,9 @@ test("a workspace without Linear leaves out the Linear account, connection and u
       : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
   expect(await initializeWorkspaceAccess(() => null)).toBe(true);
   const root = window.document.querySelector("#workspace-access")!;
-  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe("Your account");
+  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe(
+    "GitHub account",
+  );
   expect(root.querySelector("#linear-updates-title")).toBeNull();
   expect([...root.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain("Linear");
 });

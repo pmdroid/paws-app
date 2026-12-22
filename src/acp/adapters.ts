@@ -10,15 +10,9 @@ export interface AdapterCommand {
   args: string[];
 }
 
-/** Package that ships the `claude-agent-acp` bin. The Zed package name is deprecated. */
-export const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
-/** Package that ships the `codex-acp` bin. The Zed package name is deprecated. */
-export const CODEX_ACP_PACKAGE = "@agentclientprotocol/codex-acp";
-
 export const CLAUDE_AGENT_ACP_BIN = "claude-agent-acp";
 export const CODEX_ACP_BIN = "codex-acp";
 
-export const OPENCODE_PACKAGE = "@opencode/cli";
 export const OPENCODE_ACP_BIN = "opencode";
 
 /**
@@ -34,23 +28,9 @@ export const OPENCODE_AGENT_ARGS = ["acp"] as const;
 
 const AUTO_APPROVE = new Set(["--always-approve", "--yolo"]);
 
-const PINS: Record<AgentRole, { bin: string; packageName: string }> = {
-  implementer: { bin: CLAUDE_AGENT_ACP_BIN, packageName: CLAUDE_AGENT_ACP_PACKAGE },
-  reviewer: { bin: CODEX_ACP_BIN, packageName: CODEX_ACP_PACKAGE },
-};
-
-export type AdapterVersions = {
-  claudeAgentAcp: string;
-  codexAcp: string;
-  opencode?: string;
-};
-
-export type AdapterPin = {
-  role: AgentRole;
-  bin: string;
-  packageName: string;
-  version: string;
-  command: string;
+const BINS: Record<AgentRole, string> = {
+  implementer: CLAUDE_AGENT_ACP_BIN,
+  reviewer: CODEX_ACP_BIN,
 };
 
 export type GrokCommand = {
@@ -103,7 +83,7 @@ export function adapterBinPath(
   root: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
 ): string {
-  const bin = PINS[role].bin;
+  const bin = BINS[role];
   return installedLauncher(root, bin, runnerBase) ?? join(root, "node_modules", ".bin", bin);
 }
 
@@ -118,24 +98,6 @@ export function providerCliPath(
   runnerBase: string = RUNNER_BASE,
 ): string {
   return installedLauncher(root, cli, runnerBase) ?? cli;
-}
-
-/** Versions installed by `bun install`, for doctor. */
-export function adapterVersions(root: string = pawsPackageRoot()): AdapterVersions {
-  const opencode = installedVersionOrNull(root, OPENCODE_PACKAGE);
-  return {
-    claudeAgentAcp: installedVersion(root, CLAUDE_AGENT_ACP_PACKAGE, CLAUDE_AGENT_ACP_BIN),
-    codexAcp: installedVersion(root, CODEX_ACP_PACKAGE, CODEX_ACP_BIN),
-    ...(opencode === null ? {} : { opencode }),
-  };
-}
-
-export function pinnedAdapters(root: string = pawsPackageRoot()): Record<AgentRole, AdapterPin> {
-  const versions = adapterVersions(root);
-  return {
-    implementer: pin("implementer", versions.claudeAgentAcp, root),
-    reviewer: pin("reviewer", versions.codexAcp, root),
-  };
 }
 
 /**
@@ -253,43 +215,6 @@ function grokPlatformDir(packageRoot: string): string {
     "@xai-official",
     `grok-${process.platform}-${process.arch}`,
   );
-}
-
-function pin(role: AgentRole, version: string, root: string): AdapterPin {
-  const spec = PINS[role];
-  return {
-    role,
-    bin: spec.bin,
-    packageName: spec.packageName,
-    version,
-    command: adapterBinPath(role, root),
-  };
-}
-
-function installedVersion(root: string, packageName: string, bin: string): string {
-  const manifestPath = join(root, "node_modules", packageName, "package.json");
-  if (!existsSync(manifestPath)) {
-    const expected = join(root, "node_modules", ".bin", bin);
-    throw new Error(
-      `${bin} is not installed at ${expected}. ` +
-        "Run bun install in the paws checkout. " +
-        "Paws resolves this adapter from node_modules/.bin and does not search PATH.",
-    );
-  }
-  const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (!isRecord(parsed) || typeof parsed.version !== "string" || parsed.version.length === 0) {
-    throw new Error(`${packageName} package.json has no version`);
-  }
-  return parsed.version;
-}
-
-function installedVersionOrNull(root: string, packageName: string): string | null {
-  const manifestPath = join(root, "node_modules", packageName, "package.json");
-  if (!existsSync(manifestPath)) return null;
-  const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-  return isRecord(parsed) && typeof parsed.version === "string" && parsed.version.length > 0
-    ? parsed.version
-    : null;
 }
 
 function isPawsPackage(value: unknown): boolean {

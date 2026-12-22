@@ -9,7 +9,6 @@ export default [
   "runner-worker",
   "runner-runtime",
   "runner-health-runtime",
-  "runner-retro-runtime",
   "storage-cleanup",
   "storage-usage",
 ];

@@ -4,9 +4,7 @@ import { WORK_ITEM_STATES, ulid } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   beginImplementRun,
-  beginItemPhaseObservationSteps,
   itemPhaseOperation,
-  endItemPhaseObservationSteps,
   itemPhaseObservationsSteps,
   saveItemHolds,
   syncSteps,
@@ -239,26 +237,6 @@ test("reads skip other workspaces and use the same queries for 1 or 20 items", a
   const one = await count(ids.slice(0, 1));
   expect(await count(ids)).toEqual(one);
   expect(one.writes).toBe(0);
-});
-
-test("ending an old operation leaves the newer one", async () => {
-  const { db, queue } = await world();
-  await queue("item");
-  const begin = (code: string, now: number) => (q: Q) =>
-    beginItemPhaseObservationSteps(q, {
-      itemId: "item",
-      source: "start",
-      code,
-      itemVersion: 1,
-      context: {},
-      now,
-    });
-  const first = await db.transaction(begin("cloning", NOW));
-  const second = await db.transaction(begin("installing", NOW + 1));
-  await db.transaction((q) => endItemPhaseObservationSteps(q, "item", first));
-  expect(await db.run((q) => itemPhaseObservationsSteps(q, ["item"]))).toMatchObject([
-    { operationId: second, code: "installing", startedAt: NOW + 1 },
-  ]);
 });
 
 async function runningItem() {

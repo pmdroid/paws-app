@@ -6,4 +6,3 @@ export {
   type SaveFollowUpsInput,
   type SaveFollowUpsResult,
 } from "./save";
-export { workVisibleSteps, type WorkViewer } from "./visible";

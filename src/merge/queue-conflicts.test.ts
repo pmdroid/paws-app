@@ -8,7 +8,7 @@ import {
   listMergeQueues,
   listOutbox,
   recordRebaseReturn,
-  returnToMergeQueue,
+  returnToMergeQueueSteps,
 } from "../db";
 import { findOpenQuestion } from "../questions";
 import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
@@ -120,7 +120,7 @@ describe("queued pull requests that conflict with main", () => {
 
     // Back in the queue on the same head: main moves again and it still conflicts.
     await h.requeue("ENG-3");
-    await returnToMergeQueue(h.db, "ENG-3");
+    await h.db.run((q) => returnToMergeQueueSteps(q, "ENG-3"));
     const again = await h.moveMain("README.md", "main again\n");
     expect(await h.sweep(again)).toEqual([]);
     expect((await getWorkItem(h.db, "ENG-3"))?.state).toBe("merge_queue");
@@ -159,7 +159,7 @@ describe("queued pull requests that conflict with main", () => {
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-4"]);
 
     await h.requeue("ENG-3");
-    await returnToMergeQueue(h.db, "ENG-3");
+    await h.db.run((q) => returnToMergeQueueSteps(q, "ENG-3"));
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4"]);
     expect(await h.pass("ENG-3")).toMatchObject({
       kind: "wait",
@@ -172,7 +172,7 @@ describe("queued pull requests that conflict with main", () => {
     await seed(h.db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "ENG-3")),
     );
-    await returnToMergeQueue(h.db, "ENG-3");
+    await h.db.run((q) => returnToMergeQueueSteps(q, "ENG-3"));
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-4"]);
   });
 

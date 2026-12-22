@@ -244,7 +244,7 @@ async function verifyRepositories() {
   }
   expect(errors).toEqual([]);
   console.log(
-    `PASS: Settings › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
+    `PASS: Workspace › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
   );
 }
 
@@ -852,9 +852,10 @@ async function verifyCosts() {
     await page.getByRole("link", { name: "Costs", exact: true }).click();
     await first;
     await expect(page).toHaveURL(/\/dashboard\/costs$/);
-    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(admin ? 1 : 0);
-    const group = page.getByRole("combobox", { name: "Group by" });
-    await expect(group.locator("option")).toHaveText([
+    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(1);
+    const group = page.getByRole("group", { name: "Group by" });
+    const groupBy = (name: string) => group.getByRole("button", { name, exact: true }).click();
+    await expect(group.getByRole("button")).toHaveText([
       "Day",
       "Project",
       "Repository",
@@ -868,17 +869,17 @@ async function verifyCosts() {
     await expect(totals).toContainText("$12.40");
     await expect(totals).toContainText("EUR 2.50");
     await expect(totals).toContainText("1.4M");
-    await expect(page.getByText("Unused runner time · $0.75")).toHaveCount(admin ? 1 : 0);
+    await expect(page.getByText("$0.75 unused runner time")).toHaveCount(admin ? 1 : 0);
     for (const currency of ["USD", "EUR"])
       await expect(
-        page.getByRole("img", { name: new RegExp(`stacked cost bars in ${currency}`) }),
+        page.getByRole("img", { name: new RegExp(`cost bars in ${currency}`) }),
       ).toBeVisible();
     const table = page.getByRole("table", { name: "Cost breakdown" });
     await expect(table).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-${width}.png`), animations: "disabled" });
     if (admin) {
-      await group.selectOption("member");
+      await groupBy("Member");
       await expect(table.getByRole("rowheader")).toHaveText([
         "Unassigned",
         "Ada",
@@ -890,21 +891,21 @@ async function verifyCosts() {
         animations: "disabled",
       });
     }
-    await group.selectOption("item");
+    await groupBy("Issue");
     const issueRow = table.getByRole("rowheader", { name: `${issueId} · Add cost totals` });
     await expect(issueRow.getByRole("link", { name: issueId })).toHaveAttribute(
       "href",
       `/dashboard/issues/${issueId}`,
     );
     const project = requestFor("project", 30);
-    await group.selectOption("project");
+    await groupBy("Project");
     await project;
     await expect(table.getByRole("rowheader").first()).toContainText("Release");
     await expect(table.getByText("Project total")).toHaveCount(admin ? 0 : 1);
     await expect(table.getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
     await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(0);
     const short = requestFor("project", 7);
-    await page.getByRole("combobox", { name: "Date range" }).selectOption("7");
+    await page.getByRole("button", { name: "7 days", exact: true }).click();
     await short;
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
@@ -1046,7 +1047,7 @@ async function verifyCostsSettings() {
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(toggle).toBeDisabled();
     await expect(form.getByRole("alert")).toHaveText(
-      "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
+      "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
     );
     await page.screenshot({ path: join(out, `costs-settings-local-${width}.png`) });
     await storageLink.click();
@@ -1568,7 +1569,12 @@ async function verifyDashboard() {
       ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
-      ["question", "/dashboard/questions/q-PAS-1", "Questions", ["/api/questions/q-PAS-1"]],
+      [
+        "question",
+        "/dashboard/questions/q-PAS-1",
+        "Questions",
+        ["/api/questions/q-PAS-1", "/api/questions"],
+      ],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
       ["evidence", "/dashboard/evidence", "Evidence", ["/api/evidence"]],
       [
@@ -1639,9 +1645,11 @@ async function verifyDashboard() {
       await route.fulfill({ json: { grouping: true, groupingTime } });
     });
     await visit(admin, width, "findings-editable", "/dashboard/findings", "Findings");
+    await admin.getByRole("button", { name: "Change", exact: true }).click();
     await admin.locator("#grouping-time").fill("13:45");
     await admin.getByRole("button", { name: "Save time", exact: true }).click();
     await expect(admin.locator("[data-findings-message]")).toContainText("Grouping time saved.");
+    await expect(admin.getByText("Grouping daily at 13:45 UTC")).toBeVisible();
     await admin.screenshot({ path: join(out, `findings-editable-${width}.png`), fullPage: true });
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
@@ -1666,11 +1674,6 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", vmRunners);
     await admin.route("**/api/settings/issue-vm", async (route) => {
       const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
-      if (body && body.workspaceMax > 500) {
-        const error = "issue_vm.workspace_max must be a whole number from 1 to 500";
-        await route.fulfill({ status: 400, json: { error } });
-        return;
-      }
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
     });
@@ -1696,50 +1699,43 @@ async function verifyDashboard() {
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
-    await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
+    await expect(admin.locator("#issue-vm-deleteAfterHours")).toHaveValue("1");
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
     await expect(admin.locator("#issue-vm-settings [role=switch]")).toHaveCount(0);
-    await admin.locator("#issue-vm-limits-edit > summary").click();
-    await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
-      "max",
-      "1440",
-    );
-    await admin.locator("#issue-vm-workspaceMax").fill("900");
-    await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.locator('[data-note="limits"]')).toContainText("from 1 to 500");
+    const saveVms = async () => {
+      await admin.locator("#issue-vm-save").click();
+      await expect(admin.locator("#issue-vm-feedback")).toHaveText("Issue VM settings saved.");
+    };
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
       ["deleteAfterHours", "14"],
-    ])
-      await admin.locator(`#issue-vm-${key}`).fill(value);
-    await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("Limits saved.");
+    ] as const)
+      await admin.locator(`#issue-vm-${key}`).selectOption(value);
+    await saveVms();
     expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
     await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin
       .locator("#issue-vm-grant-ends")
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
-    await admin.getByRole("button", { name: "Add grant", exact: true }).click();
+    await admin.getByRole("button", { name: "Give grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
     await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
     await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
-    await admin.getByRole("button", { name: "Save VM size", exact: true }).click();
-    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
-      "3 slots, limited by vCPUs",
+    await saveVms();
+    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toContainText(
+      "3 slots, limited by vCPU",
     );
-    const snapshots = admin.locator("#vm-sizes");
-    await expect(snapshots.locator("[data-vm-size], select")).toHaveCount(0);
-    await expect(snapshots.locator("#issue-vm-snapshots-edit")).toHaveCount(1);
+    await expect(admin.locator("#vm-sizes :is(select, input, button)")).toHaveCount(0);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
     await expect(admin.locator("#vm-sizes")).toBeInViewport();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
-    await admin.getByRole("button", { name: "Revoke", exact: true }).click();
+    await admin.locator("[data-revoke]").click();
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
-    await expect(admin.getByRole("button", { name: "Revoke", exact: true })).toHaveCount(0);
+    await expect(admin.locator("[data-revoke]")).toHaveCount(0);
     await admin.unroute("**/api/runners", vmRunners);
     let splits = { enabled: true, maxSubIssues: 2, approvalsBeforeAuto: 2 };
     const splitRoute = async (route: Route) => {
@@ -1790,34 +1786,14 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(9);
-    await expect(switches.filter({ hasText: "MCP servers" })).toHaveCount(0);
+    await expect(switches).toHaveCount(4);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
-    for (const [name, done] of [
-      ["Planning sessions", "Planning sessions setting saved."],
-      ["Pull request label tool", "Pull request label tool setting saved."],
-      ["Standalone VMs", "Standalone VMs setting saved."],
-    ]) {
-      await admin.getByRole("switch", { name, exact: true }).check();
-      await expect(admin.locator("#experimental-settings")).toContainText(done);
-      await expect(admin.getByRole("switch", { name, exact: true })).toBeChecked();
-    }
-    expect(planning).toEqual({ enabled: true });
+    const labelTool = admin.locator("#experimental-pr-label-tool");
+    await labelTool.check();
+    await expect(admin.locator("#experimental-settings").getByRole("status")).toHaveText("Saved");
+    await expect(labelTool).toBeChecked();
     expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
-    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    await expect(admin.getByRole("switch", { name: "Connections", exact: true })).toHaveCount(0);
-    offProviders = ["exe-dev"];
-    await visit(
-      admin,
-      width,
-      "experimental-no-exe",
-      "/dashboard/workspace/experimental",
-      "Experimental",
-    );
-    await expect(admin.getByRole("switch", { name: "Runner image", exact: true })).toBeVisible();
-    await expect(admin.getByRole("switch", { name: "Standalone VMs", exact: true })).toHaveCount(0);
-    offProviders = [];
     const splitMember = await open(width);
     await splitMember.route("**/api/settings/splits", splitRoute);
     await splitMember.route("**/api/settings/experimental", experimentalRoute);
@@ -1835,8 +1811,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(7);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(7);
+    await expect(memberSwitches).toHaveCount(4);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(4);
     await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
@@ -1889,7 +1865,19 @@ async function verifyDashboard() {
           ...providers,
           [body.provider]: { ...(providers[body.provider] as object), off: body.off },
         };
-      await route.fulfill({ json: providers });
+      const plugins = ["exe-dev", "boat"].map((id) => ({
+        id,
+        label: id === "boat" ? "Boat" : "exe.dev",
+        credential: {
+          key: id === "boat" ? "boat" : "exeDev",
+          label: `${id} key`,
+          help: "Paste the key.",
+        },
+        canCheck: true,
+        canPlace: true,
+        status: providers[id],
+      }));
+      await route.fulfill({ json: { ...providers, plugins } });
     });
     await admin.route("**/api/settings/runner-vm-keys*", async (route) => {
       if (route.request().method() === "DELETE") {
@@ -1903,9 +1891,9 @@ async function verifyDashboard() {
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
     await visit(admin, width, "runner-vms", "/dashboard/workspace/runner-vms", "Runner VMs");
     await expect(admin.locator("[data-provider-state]")).toHaveText([
-      "✓Working",
-      "✕Key rejected",
-      "✓Working",
+      /^Working/,
+      /^Key rejected/,
+      /^Working/,
     ]);
     await expect(admin.locator('[data-vm-provider="boat"] [role="alert"]')).toHaveText(
       "boat answered 401: the key was revoked.",
@@ -1916,20 +1904,23 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-check="boat"]').click();
     await expect(admin.locator('[data-vm-provider="boat"] [data-provider-state]')).toHaveText(
-      "✓Working",
+      /^Working/,
     );
-    await admin.locator('[data-provider-on="exe-dev"]').click();
+    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
+    await admin.locator("#runner-vms-save").click();
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
-      "○Off",
+      /^Off/,
     );
-    await admin.locator('[data-vm-provider="boat"] details > summary').click();
     await admin.locator('[data-clear="boat"]').click();
-    await admin.locator('[data-connect-open="boat"]').click();
+    await admin.locator("#runner-vm-connect-boat").click();
     await admin.locator("#runner-vm-boat").fill("boat-synthetic");
     await admin.locator('[data-runner-vm-key="boat"] button[type="submit"]').click();
-    await expect(admin.locator("[data-connect-result]")).toContainText("boat accepted the key.");
+    await expect(admin.locator('[data-vm-provider="boat"] [role="status"]')).toHaveText(
+      "boat accepted the key.",
+    );
     await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
@@ -2041,13 +2032,10 @@ async function verifyDashboard() {
     );
     await visit(admin, width, "storage-local", "/dashboard/workspace/storage", "Storage");
     await expect(admin.locator("#storage-kind")).toHaveValue("local");
-    await expect(admin.locator("#storage-summary")).toHaveText("Local · Keep forever");
-    await expect(admin.locator("#storage-days")).toBeHidden();
-    await admin.locator("#storage-edit > summary").click();
+    await expect(admin.locator("#storage-days")).toHaveValue("0");
     await admin.locator("#storage-days").fill("14");
-    await admin.getByRole("button", { name: "Save storage settings" }).click();
+    await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
-    await expect(admin.locator("#storage-summary")).toHaveText("Local · 14 days");
     await expect(admin.getByText("Restart Paws to apply the storage settings.")).toBeVisible();
     await admin.reload();
     await expect(admin.locator("#storage-days")).toHaveValue("14");
@@ -2063,16 +2051,18 @@ async function verifyDashboard() {
     } as typeof storage;
     await admin.reload();
     await expect(admin.locator("#storage-bucket")).toHaveValue("paws-evidence");
+    await expect(
+      admin.getByText("Access key exam…ey · secret set · session token set"),
+    ).toBeVisible();
+    await admin.getByRole("button", { name: "Replace credentials" }).click();
     await expect(admin.locator("#storage-secretAccessKey")).toHaveValue("");
     await expect(admin.locator("#storage-sessionToken")).toHaveAttribute(
       "placeholder",
       "Saved, enter a new one to replace it",
     );
-    await expect(admin.locator("#storage-summary")).toHaveText("S3 · paws-evidence · 14 days");
-    await admin.locator("#storage-edit > summary").click();
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
-    await admin.getByRole("button", { name: "Save storage settings" }).click();
+    await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `storage-s3-${width}.png`), fullPage: true });
     Object.assign(storage, {
@@ -2080,7 +2070,6 @@ async function verifyDashboard() {
       sources: { bucket: { source: "environment", variable: "PAWS_S3_BUCKET" } },
     });
     await admin.reload();
-    await admin.locator("#storage-edit > summary").click();
     await expect(admin.getByText("Set by PAWS_S3_BUCKET in the service environment")).toBeVisible();
     await expect(admin.locator("#storage-bucket")).toHaveAttribute("readonly", "");
     await expect(admin.locator("#storage-kind")).toBeDisabled();
@@ -2105,39 +2094,6 @@ async function verifyDashboard() {
         Object.entries(categories).map(([key, gb]) => [key, { bytes: gb * GB, files: 10 }]),
       ),
     });
-    const cleanups = [
-      {
-        id: "cleanup-1",
-        machine: "server",
-        actor: "schedule",
-        startedAt: Date.now() - 86_400_000,
-        finishedAt: Date.now() - 86_399_000,
-        categories: ["temporary"],
-        deleted: [
-          {
-            category: "temporary",
-            ref: "paws-closeout-01J0000000000000000000000A-x",
-            bytes: 2 * GB,
-          },
-        ],
-        skipped: [
-          {
-            category: "temporary",
-            ref: "paws-agent-01J0000000000000000000000B-y",
-            reason: "owner is running",
-          },
-        ],
-        freedBytes: 2 * GB,
-        error: null,
-      },
-    ];
-    let cleanupRules = {
-      schedule: { enabled: true, timeUtc: "03:00", machines: ["server"] },
-      categories: {
-        temporary: { enabled: true, olderThanHours: 24 },
-        closeout_logs: { enabled: true },
-      },
-    };
     await admin.route("**/api/settings/storage-usage", (route) =>
       route.fulfill({
         json: {
@@ -2190,88 +2146,16 @@ async function verifyDashboard() {
         },
       }),
     );
-    await admin.route("**/api/settings/storage-cleanup", async (route) => {
-      if (route.request().method() === "PUT") cleanupRules = route.request().postDataJSON();
-      await route.fulfill({ json: cleanupRules });
-    });
-    await admin.route("**/api/settings/storage-cleanup/history", (route) =>
-      route.fulfill({ json: cleanups }),
-    );
-    await admin.route("**/api/settings/storage-cleanup/preview", (route) =>
-      route.fulfill({
-        json: {
-          id: "preview-1",
-          expiresAt: Date.now() + 900_000,
-          items: [
-            {
-              category: "temporary",
-              ref: "paws-closeout-01J0000000000000000000000C-a",
-              bytes: 4 * GB,
-            },
-            {
-              category: "temporary",
-              ref: "paws-agent-01J0000000000000000000000D-b",
-              bytes: 1.5 * GB,
-            },
-            { category: "closeout_logs", ref: "closeout_step/p1/s1", bytes: 0.2 * GB },
-          ],
-          kept: [{ category: "temporary", reason: "owner is running", count: 2 }],
-        },
-      }),
-    );
-    let ranWith: unknown = null;
-    await admin.route("**/api/settings/storage-cleanup/run", (route) => {
-      ranWith = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          ...cleanups[0],
-          id: "cleanup-2",
-          actor: "admin",
-          deleted: [],
-          skipped: [],
-          freedBytes: 5.7 * GB,
-        },
-      });
-    });
     await admin.reload();
     await expect(admin.getByText("Update the runner to see disk use")).toBeVisible();
-    await expect(
-      admin.getByText("/tmp is more than 80% full on the server (88%)", { exact: false }),
-    ).toBeVisible();
-    await expect(admin.getByText("/tmp (memory)").first()).toBeVisible();
+    await expect(admin.getByText("/tmp (memory) is 88% full")).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
-    await expect(admin.locator("#cleanup-summary")).toHaveText(
-      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours and Closeout logs past retention",
+    await admin.getByText("By category", { exact: true }).click();
+    await expect(admin.getByRole("region", { name: "By category", exact: true })).toContainText(
+      "Repository mirrors",
     );
-    await expect(admin.locator("#cleanup-form")).toBeHidden();
     await admin.screenshot({ path: join(out, `storage-disk-${width}.png`), fullPage: true });
-    await admin.locator("#cleanup-rules > summary").click();
-    await admin.locator("#cleanup-hours").fill("48");
-    await admin.getByRole("button", { name: "Save rules" }).click();
-    await expect(admin.getByText("Cleanup rules saved.")).toBeVisible();
-    expect(cleanupRules.categories.temporary.olderThanHours).toBe(48);
-    await admin
-      .locator("#cleanup-form")
-      .screenshot({ path: join(out, `storage-rules-${width}.png`) });
-    await admin.getByRole("button", { name: "Preview cleanup" }).click();
-    await expect(admin.getByRole("dialog")).toContainText("Clean up the Paws server");
-    await admin.screenshot({ path: join(out, `storage-preview-${width}.png`) });
-    await admin.getByRole("button", { name: "Delete 3 items" }).click();
-    await expect(admin.getByRole("dialog")).toHaveCount(0);
-    expect(ranWith).toEqual({ previewId: "preview-1" });
-    await admin.locator("#cleanup-history > summary").click();
-    await admin.getByRole("button", { name: "Show items" }).first().click();
-    await expect(admin.getByText("owner is running").first()).toBeVisible();
-    await admin.locator("#cleanup-history").scrollIntoViewIfNeeded();
-    await admin.screenshot({ path: join(out, `storage-history-${width}.png`) });
-    for (const path of [
-      "storage-usage",
-      "storage-cleanup",
-      "storage-cleanup/history",
-      "storage-cleanup/preview",
-      "storage-cleanup/run",
-    ])
-      await admin.unroute(`**/api/settings/${path}`);
+    await admin.unroute("**/api/settings/storage-usage");
     await admin.unroute("**/api/settings/storage");
     await admin.unroute("**/api/settings/storage/check");
     const telemetrySignal = (enabled: boolean, rest: Record<string, unknown>) => ({
@@ -2312,25 +2196,20 @@ async function verifyDashboard() {
       route.fulfill({ json: { ok: false, status: 401, error: "Unauthorized" } }),
     );
     await visit(admin, width, "telemetry-off", "/dashboard/workspace/telemetry", "Telemetry");
-    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
-    await expect(admin.locator("#telemetry-destination")).toHaveCount(0);
-    await admin.getByRole("button", { name: "Configure destination" }).click();
-    await expect(admin.locator("#telemetry-headerValue")).toHaveAttribute(
-      "placeholder",
-      "Stored as a secret",
-    );
-    await admin.getByRole("switch", { name: "Traces" }).click();
+    await expect(admin.locator("[data-telemetry-status]")).toHaveCount(0);
+    await expect(admin.locator("#telemetry-headerValue")).toHaveCount(0);
+    await admin.locator("#telemetry-replace").click();
+    await expect(admin.locator("#telemetry-headerValue")).toHaveValue("");
+    await admin.locator(".ds-choice", { hasText: "Traces" }).click();
     await admin.locator("#telemetry-endpoint").fill("https://otel.example.test");
-    await admin.getByText("Protocol and environment").click();
-    await admin.getByLabel("gRPC").check();
+    await admin.locator("#telemetry-protocol").selectOption("grpc");
     await admin.getByRole("button", { name: "Send test" }).click();
     await expect(admin.getByRole("alert")).toHaveText("Test export failed (401): Unauthorized");
-    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
     await admin.screenshot({ path: join(out, `telemetry-configure-${width}.png`), fullPage: true });
-    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
-    await admin.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(admin.getByText("Telemetry settings saved.", { exact: true })).toBeVisible();
-    await expect(admin.locator("[data-telemetry-status]")).toContainText("Exporting · last export");
+    await admin.locator(".ds-choice", { hasText: "Export telemetry" }).click();
+    await admin.locator("#telemetry-save").click();
+    await expect(admin.getByText("Telemetry settings saved.")).toBeVisible();
+    await expect(admin.locator("[data-telemetry-status]")).toContainText("Metrics exported");
     await expect(admin.locator("#telemetry-traces-slowHours")).toBeVisible();
     expect(telemetry).toMatchObject({ enabled: true, protocol: "grpc", traces: { enabled: true } });
     await admin.screenshot({ path: join(out, `telemetry-on-${width}.png`), fullPage: true });
@@ -2474,15 +2353,15 @@ async function verifyDashboard() {
       "/dashboard/workspace/performance",
       "Performance",
     );
-    for (const name of ["work", "responsiveness", "queues", "services"])
+    for (const name of ["services", "work", "responsiveness", "calls"])
       await expect(admin.locator(`[data-perf-section="${name}"]`)).toBeVisible();
-    await expect(admin.locator("[data-perf-tile]")).toHaveCount(4);
+    await expect(admin.locator("[data-perf-reading]")).toHaveCount(2);
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
     const before = metricCalls.length;
-    await admin.getByRole("button", { name: "1 h", exact: true }).click();
-    await expect(admin.getByText("No data in this range")).toBeVisible();
+    await admin.getByRole("button", { name: "1h", exact: true }).click();
+    await expect(admin.getByText("Shown as sparklines once data exists.")).toBeVisible();
     expect(metricCalls.length).toBe(before + 1);
     await admin.screenshot({ path: join(out, `settings-performance-empty-${width}.png`) });
     await admin.unroute("**/api/metrics?**");
@@ -2516,8 +2395,8 @@ async function verifyDashboard() {
       "/dashboard/workspace/performance",
       "Performance",
     );
-    await expect(admin.locator("[data-perf-section]")).toHaveCount(1);
-    await expect(admin.locator("[data-perf-tile]")).toHaveCount(0);
+    await expect(admin.locator("[data-perf-section]")).toHaveCount(2);
+    await expect(admin.locator("[data-perf-chart]")).toHaveCount(0);
     await expect(admin.locator("[data-perf-unavailable]")).toHaveCount(1);
     await expect(admin.locator('[data-perf-section="work"] a').first()).toBeInViewport();
     await admin.screenshot({ path: join(out, `settings-performance-partial-view-${width}.png`) });
@@ -2568,7 +2447,7 @@ async function verifyDashboard() {
     await expect(admin.locator("#preset-0-name")).toHaveValue("Opus");
     await expect(admin.locator("#preset-1-name")).toHaveValue("Codex");
     if (width === 1440) {
-      await expect(admin.getByText("Edit implementer", { exact: true })).toBeInViewport();
+      await expect(admin.getByLabel("Implementer", { exact: true }).first()).toBeInViewport();
       await expect(admin.getByRole("button", { name: "Add preset", exact: true })).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-agents-summary-${width}.png`) });
@@ -2608,7 +2487,7 @@ async function verifyDashboard() {
       expect(body).not.toHaveProperty("opencode");
       await route.fulfill({ json: body });
     });
-    await admin.getByRole("button", { name: "Save settings", exact: true }).click();
+    await admin.locator("#agent-save").click();
     await expect(
       admin.getByText("Agent settings saved. New work will use these profiles."),
     ).toBeVisible();
@@ -2624,14 +2503,14 @@ async function verifyDashboard() {
     await expect(admin.getByText("Couldn't load agent settings.")).toBeVisible();
     await expect(admin.getByText("Bad gateway")).toHaveCount(0);
     await admin.screenshot({ path: join(out, `agent-settings-failed-${width}.png`) });
-    const timeLimits = { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 30 };
+    const timeLimits = { implementationMinutes: 120 };
     let timeLimitPuts = 0;
     await admin.route("**/api/settings/time-limits", (route) => {
       if (route.request().method() === "PUT") timeLimitPuts++;
-      return route.fulfill({ json: { configured: true, default: timeLimits } });
+      return route.fulfill({ json: { configured: true, default: timeLimits, unset: timeLimits } });
     });
     await admin.goto(`${f.origin}/dashboard/workspace/limits`);
-    const queueFailure = admin.locator("#queue-settings").getByRole("alert");
+    const queueFailure = admin.locator("#limit-settings").getByRole("alert");
     await expect(queueFailure).toContainText("Couldn't load queue settings.");
     await expect(queueFailure).not.toContainText("Bad gateway");
     const retry = queueFailure.getByRole("button", { name: "Retry" });
@@ -2646,8 +2525,9 @@ async function verifyDashboard() {
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await admin.getByRole("button", { name: "Save time limits" }).click();
-    await expect(admin.locator("#time-limit-settings").getByText("Saved")).toBeVisible();
+    await admin.locator("#time-default-implementation").fill("90");
+    await admin.locator("#limits-save").click();
+    await expect(admin.locator("#limits-feedback")).toHaveText("Queue and limits saved.");
     expect(timeLimitPuts).toBe(1);
     await admin.screenshot({
       path: join(out, `queue-settings-failed-${width}.png`),
@@ -2713,28 +2593,33 @@ async function verifyDashboard() {
             notebook,
           },
         });
+      if (path.includes("/user/"))
+        return route.fulfill({
+          json: { kind: "user", id: "u1", size: 0, limit: 4_000, entries: [], changes: [] },
+        });
       return route.fulfill({ json: notebook });
     });
     await follow(member, "/dashboard/workspace/notebook", "/dashboard/notebooks", "Your notebook");
     if (width > 390) await expect(member.getByRole("link", { name: "Notebooks" })).toBeVisible();
     await visit(member, width, "notebook-list", "/dashboard/notebooks", "Notebooks");
-    await expect(member.locator("#notebooks-page h2")).toHaveText([
-      "Your notebook",
-      "Projects",
-      "Repositories",
+    await expect(member.locator("[data-notebook-tab]")).toHaveText([
+      "Yours",
+      "Projects 1",
+      "Repositories 1",
     ]);
-    await expect(member.locator("#notebooks-page")).toContainText(
-      "Only you can see this notebook.",
-    );
-    await member.getByRole("button", { name: "acme/app" }).click();
+    await expect(member.locator("#notebooks-page")).toContainText("Only you can see it.");
+    await expect(member.locator("#notebooks-page")).toContainText("No changes yet.");
+    await member.getByRole("button", { name: "Repositories 1" }).click();
+    await member.locator("#notebooks-page summary").filter({ hasText: "acme/app" }).click();
     await expect(member.locator("#content")).toContainText("11,890 of 12,000 characters");
-    await member.getByRole("button", { name: "Remove" }).first().click();
-    await expect(member.locator("#content")).toContainText("Remove this entry?");
-    await member.getByLabel("New entry").fill("Tailscale serves the live preview.");
-    await member.getByRole("button", { name: "Add", exact: true }).click();
+    const notes = member.getByLabel("Notes", { exact: true });
+    await notes.fill(`${await notes.inputValue()}\n\nTailscale serves the live preview.`);
+    await expect(member.locator("#page-chrome")).toContainText("Unsaved changes in acme/app");
+    await notes.press("Control+s");
     await expect(member.getByRole("alert")).toHaveText(
-      "This notebook is full. Remove or shorten an entry first.",
+      "This notebook is full. Remove or shorten a note first.",
     );
+    await expect(notes).toHaveValue(/Tailscale serves the live preview\.$/);
     if (width <= 390)
       for (const control of await member.locator("#notebooks-page button, textarea").all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -3015,7 +2900,7 @@ async function verifyDashboard() {
       fullPage: true,
     });
     await visit(page, width, "issue-vms-member", "/dashboard/workspace/issue-vms", "Issue VMs");
-    await expect(page.locator("#issue-vm-settings tbody tr")).toHaveCount(1);
+    await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
     await admin.route("**/api/workspaces/github-connect", (route) =>
       route.fulfill({
@@ -3052,8 +2937,7 @@ async function verifyDashboard() {
       "Integrations",
     );
     const github = admin.locator("#workspace-github-integration");
-    await expect(github.locator(".pill")).toHaveText("Connected");
-    await expect(github).toContainText("acme");
+    await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
     await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
     await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
     await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();

@@ -56,7 +56,7 @@ export function createMemberVmProvisioning(
         : null;
     if (tailnetUrl !== null && authKey() === null)
       throw new Error(
-        `Create VM needs a Tailscale auth key: ${tailnetUrl} is on a tailnet (.ts.net), so the VM must join it to reach this Paws. Save the key on Settings › Runner VMs.`,
+        `Create VM needs a Tailscale auth key: ${tailnetUrl} is on a tailnet (.ts.net), so the VM must join it to reach this Paws. Save the key on Workspace › Runner VMs.`,
       );
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");

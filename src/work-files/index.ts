@@ -15,7 +15,6 @@ export {
   addWorkItemFile,
   checkWorkFileInputs,
   createFakeWorkFileStorage,
-  createFakeWorkItemFileRemoval,
   listWorkItemFiles,
   readWorkItemFile,
   readWorkItemFileStart,

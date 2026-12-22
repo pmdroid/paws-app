@@ -346,30 +346,29 @@ export function* dismissWorkSteps(
  * Two calls with the same key, or two starts of the same item, can race. The loser's write
  * fails; it rolls back and reads what the winner stored.
  */
-async function settled<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
+export async function retryRacedWrite<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
   try {
     return await store.transaction(steps);
   } catch (error) {
-    if (!(error instanceof WorkStartKeyTakenError) && !racedWrite(error)) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    const raced =
+      error instanceof WorkStartKeyTakenError ||
+      /changed before work_started|duplicate key|unique constraint/i.test(message);
+    if (!raced) throw error;
     return await store.transaction(steps);
   }
 }
 
-function racedWrite(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /changed before work_started|duplicate key|unique constraint/i.test(message);
-}
-
 export function saveWork(store: Db, input: SaveWorkInput): Promise<SaveWorkResult> {
-  return settled(store, (q) => saveWorkSteps(q, input));
+  return retryRacedWrite(store, (q) => saveWorkSteps(q, input));
 }
 
 export function startWork(store: Db, input: StartWorkInput): Promise<StartWorkResult> {
-  return settled(store, (q) => startWorkSteps(q, input));
+  return retryRacedWrite(store, (q) => startWorkSteps(q, input));
 }
 
 export function saveAndStartWork(store: Db, input: SaveWorkInput): Promise<StartWorkResult> {
-  return settled(store, (q) => saveAndStartWorkSteps(q, input));
+  return retryRacedWrite(store, (q) => saveAndStartWorkSteps(q, input));
 }
 
 export function reviseWork(store: Db, input: ReviseWorkInput): Promise<StartWorkResult> {
