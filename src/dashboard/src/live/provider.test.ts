@@ -1457,9 +1457,9 @@ describe("live status provider", () => {
     expect(parsed.response.issues.map((issue) => issue.id).sort()).toEqual(["ENG-21", "ENG-22"]);
     const html = renderMergeQueue(parsed.response);
     expect(html.match(/data-merge-lane=/g)).toHaveLength(1);
-    expect(html).toContain(">pmdroid/paws-app</span>");
+    expect(html).toContain(" · pmdroid/paws-app</span>");
     expect(html).not.toContain("unknown");
-    expect(html).not.toContain("Repository not known");
+    expect(html).not.toContain("repository not known");
   });
 
   test("Closeout checks leave out policy items that did not apply to the change", async () => {
