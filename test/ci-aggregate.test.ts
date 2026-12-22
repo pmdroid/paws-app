@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ciPattern } from "../src/closeout-spec";
+import { CI_TEST_SHARDS } from "../src/github";
 
 type Step = { shell?: string; name?: string; run?: string; env?: Record<string, string> };
 const workflow = Bun.YAML.parse(
@@ -334,3 +336,14 @@ for (const [event, server, postgres, passes] of [
     expect(run.exitCode === 0).toBe(passes);
   });
 }
+
+test("Closeout takes the test result from CI when the Postgres shards are skipped", () => {
+  const policy = Bun.YAML.parse(
+    readFileSync(join(import.meta.dir, "../.agents/closeout.yaml"), "utf8"),
+  ) as { items: { id: string; ci?: string }[] };
+  const pattern = ciPattern(policy.items.find((item) => item.id === "test")!.ci!);
+  const skipped = workflow.jobs["test-postgres"]!.name;
+  expect(skipped).toBe("${{ format('test (postgres {0}/6)', matrix.shard) }}");
+  expect(pattern.test(skipped)).toBe(false);
+  for (const name of CI_TEST_SHARDS) expect(pattern.test(name)).toBe(true);
+});

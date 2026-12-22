@@ -73,7 +73,9 @@ jobs:
           overwrite: true
 
   test-postgres:
-    name: test (postgres ${{ matrix.shard }}/6)
+    # GitHub shows a skipped matrix job under this unexpanded text, which `test (*)` in
+    # .agents/closeout.yaml must not match: a skipped match makes Closeout run `test` again.
+    name: ${{ format('test (postgres {0}/6)', matrix.shard) }}
     needs: [test-timing-snapshot, select-changed-tests]
     if: &server-changed ${{ !cancelled() && needs.select-changed-tests.outputs.server != 'false' }}
     runs-on: ubuntu-latest

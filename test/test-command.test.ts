@@ -24,7 +24,7 @@ test("CI gives each test shard 20 minutes", () => {
     ci.indexOf("  test-postgres:\n"),
     ci.indexOf("  select-changed-tests:\n"),
   );
-  expect(postgres).toContain("name: test (postgres ${{ matrix.shard }}/6)");
+  expect(postgres).toContain("name: ${{ format('test (postgres {0}/6)', matrix.shard) }}");
   expect(postgres).toContain("shard: [1, 2, 3, 4, 5, 6]");
   expect(postgres).toContain("--balance-shard=${{ matrix.shard }}/6");
   expect(postgres).not.toContain("./src/db/ $(cat");

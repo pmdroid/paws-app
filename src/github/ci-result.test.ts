@@ -49,7 +49,9 @@ test("CI_TEST_SHARDS matches the test and test-postgres matrices in .github/work
   const expand = (jobId: string) => {
     const job = workflow.jobs[jobId]!;
     return (job.strategy?.matrix?.shard ?? []).map((shard) =>
-      job.name.replace("${{ matrix.shard }}", String(shard)),
+      job.name
+        .replace(/^\$\{\{ format\('(.*)', matrix\.shard\) \}\}$/, "$1")
+        .replace(/\$\{\{ matrix\.shard \}\}|\{0\}/, String(shard)),
     );
   };
   expect(CI_TEST_SHARDS).toEqual([...expand("test"), ...expand("test-postgres")]);
