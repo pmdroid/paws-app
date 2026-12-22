@@ -1790,34 +1790,14 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(9);
-    await expect(switches.filter({ hasText: "MCP servers" })).toHaveCount(0);
+    await expect(switches).toHaveCount(4);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
-    for (const [name, done] of [
-      ["Planning sessions", "Planning sessions setting saved."],
-      ["Pull request label tool", "Pull request label tool setting saved."],
-      ["Standalone VMs", "Standalone VMs setting saved."],
-    ]) {
-      await admin.getByRole("switch", { name, exact: true }).check();
-      await expect(admin.locator("#experimental-settings")).toContainText(done);
-      await expect(admin.getByRole("switch", { name, exact: true })).toBeChecked();
-    }
-    expect(planning).toEqual({ enabled: true });
+    const labelTool = admin.locator("#experimental-pr-label-tool");
+    await labelTool.check();
+    await expect(admin.locator("#experimental-settings").getByRole("status")).toHaveText("Saved");
+    await expect(labelTool).toBeChecked();
     expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
-    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    await expect(admin.getByRole("switch", { name: "Connections", exact: true })).toHaveCount(0);
-    offProviders = ["exe-dev"];
-    await visit(
-      admin,
-      width,
-      "experimental-no-exe",
-      "/dashboard/workspace/experimental",
-      "Experimental",
-    );
-    await expect(admin.getByRole("switch", { name: "Runner image", exact: true })).toBeVisible();
-    await expect(admin.getByRole("switch", { name: "Standalone VMs", exact: true })).toHaveCount(0);
-    offProviders = [];
     const splitMember = await open(width);
     await splitMember.route("**/api/settings/splits", splitRoute);
     await splitMember.route("**/api/settings/experimental", experimentalRoute);
@@ -1835,8 +1815,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(7);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(7);
+    await expect(memberSwitches).toHaveCount(4);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(4);
     await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );

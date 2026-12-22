@@ -8,6 +8,7 @@ let window: Window;
 const realFetch = globalThis.fetch;
 const saved = new Map<string, unknown>();
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+let failing: boolean;
 let requests: { method: string; path: string; body: unknown }[];
 
 const SWITCHES = [
@@ -26,11 +27,13 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
+  failing = false;
   let flags = { prLabelTool: true, linkedPullRequests: false };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path, body });
+    if (failing) return Response.json({ error: "The setting was not saved." }, { status: 500 });
     if (path === "/api/settings/experimental" && body) flags = { ...flags, ...body };
     return Response.json(flags);
   }) as typeof fetch;
@@ -59,10 +62,14 @@ async function mounted(wait = "#experimental-pr-label-tool") {
 const toggle = (root: HTMLElement, id: string) =>
   root.querySelector<HTMLInputElement>(`#experimental-${id}[role="switch"]`);
 
+const note = (root: HTMLElement, id: string) =>
+  toggle(root, id)!.closest(".ds-setting")?.querySelector('[role="status"], [role="alert"]')
+    ?.textContent;
+
 async function flip(root: HTMLElement, id: string, done: string) {
   toggle(root, id)!.checked = true;
   toggle(root, id)!.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
-  await until(() => root.textContent?.includes(done) ?? false);
+  await until(() => note(root, id) === done);
   expect(toggle(root, id)!.checked).toBe(true);
   return requests.at(-1);
 }
@@ -81,21 +88,17 @@ test("an admin sees every switch with its stored value and each sends its own PU
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
-  expect(
-    await flip(root, "linked-pull-requests", "Continue linked pull requests setting saved."),
-  ).toEqual({
+  expect(await flip(root, "linked-pull-requests", "Saved")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",
     body: { linkedPullRequests: true },
   });
-  expect(
-    await flip(root, "pull-request-artifacts", "Pull request artifacts setting saved."),
-  ).toEqual({
+  expect(await flip(root, "pull-request-artifacts", "Saved")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pullRequestArtifacts: true },
   });
-  expect(await flip(root, "plugin-system", "Plugin system setting saved.")).toEqual({
+  expect(await flip(root, "plugin-system", "Saved. Restart Paws to apply it.")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pluginSystem: true },
@@ -110,6 +113,33 @@ test("old provider controls are absent and experimental shutdown leaves VM clean
   expect(root.querySelector("#experimental-plugin-system-hint")?.textContent).toContain(
     "cleaning up existing VMs",
   );
+});
+
+test("a save that fails puts the switch back and says why in its row", async () => {
+  setSettingsAdmin(true);
+  const root = await mounted();
+  failing = true;
+  toggle(root, "plugin-system")!.checked = true;
+  toggle(root, "plugin-system")!.dispatchEvent(
+    new window.Event("change", { bubbles: true }) as never,
+  );
+  await until(() => note(root, "plugin-system") === "The setting was not saved.");
+  expect(toggle(root, "plugin-system")!.checked).toBe(false);
+  expect(toggle(root, "plugin-system")!.disabled).toBe(false);
+  expect(note(root, "pr-label-tool")).toBeUndefined();
+});
+
+test("settings that could not load offer another try", async () => {
+  setSettingsAdmin(true);
+  failing = true;
+  const root = await mounted("[data-experimental-reload]");
+  expect(root.querySelector('[role="alert"]')?.textContent).toBe("The setting was not saved.");
+  failing = false;
+  root
+    .querySelector("[data-experimental-reload]")!
+    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+  await until(() => toggle(root, "pr-label-tool") !== null);
+  expect(root.querySelector('[role="alert"]')).toBeNull();
 });
 
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {

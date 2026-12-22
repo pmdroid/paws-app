@@ -575,7 +575,7 @@ test("Issue VMs never loads the Debug tool", async () => {
 test("debug capability is hidden when disabled and is not queried for a member", async () => {
   const root = await mountDebug();
   expect(root.querySelector("#issue-vm-debug")).toBeNull();
-  expect(root.textContent).toContain("diagnostics are not enabled");
+  expect(root.textContent).toContain("Not enabled for this workspace");
   const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
   debug = () => Response.json({});
   const memberRoot = await mountDebug(false);
@@ -665,10 +665,10 @@ test("tracking errors and unsafe response links do not leave a misleading run li
   const panel = () => root.querySelector("#issue-vm-debug")!;
   type(root, "#issue-vm-test-identifier", "TEST-123");
   await submit(root, "[data-vm-debug]");
-  expect(panel().textContent).toContain("No Issue VM lifecycle has been reported yet.");
+  expect(panel().textContent).toContain("No issue VM has been reported yet.");
   expect(panel().querySelector("a")).toBeNull();
   debug = () => Response.json({ error: "The issue is out of scope." }, { status: 403 });
   await submit(root, "[data-vm-debug]");
   expect(panel().querySelector('[role="alert"]')?.textContent).toBe("The issue is out of scope.");
-  expect(panel().textContent).not.toContain("Delegated to Paws.");
+  expect(panel().textContent).not.toContain("Delegated to Paws");
 });
