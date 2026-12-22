@@ -43,7 +43,8 @@ export const LINEAR_SOURCE_ENV = {
   clientId: "LINEAR_CLIENT_ID",
   clientSecret: "LINEAR_CLIENT_SECRET",
   webhookSecret: "LINEAR_WEBHOOK_SECRET",
-  webhooks: "LINEAR_WEBHOOKS",
+  /** The switch that also turns the webhook routes on. */
+  webhooks: "PAWS_WEBHOOKS",
   /** `LINEAR_TEAM_ID` wins over `LINEAR_TEAM`, as it does on the built-in path. */
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
@@ -84,7 +85,7 @@ export const linearSourceDefinition = definePlugin({
       webhooks: {
         type: "boolean",
         title: "Take webhooks",
-        description: "Off: Paws polls Linear and checks no webhook.",
+        description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
       },
       team: {
         type: "string",
