@@ -215,7 +215,12 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
-import { handleWorkRequest, WORK_API_PATH } from "../work-start";
+import {
+  createWorkRelationsRoute,
+  handleWorkRequest,
+  WORK_API_PATH,
+  WORK_RELATIONS_API_PATH,
+} from "../work-start";
 import {
   handleWorkFilesRequest,
   isWorkFilesPath,
@@ -959,6 +964,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           principal: access.principal,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
         }))!;
+      if (path === WORK_RELATIONS_API_PATH)
+        return (await createWorkRelationsRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        }))!;
       if (isWorkFilesPath(path))
         return (await handleWorkFilesRequest(request, {
           store,
@@ -1548,6 +1560,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     resourceCache: dashboardResources,
     ...(secrets.dashboardNow ? { now: secrets.dashboardNow } : {}),
     ...(sessionIds === undefined ? {} : { sessionIds }),
+    ...(principal === undefined ? {} : { viewerId: principal.userId }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(secrets.readLinearArtifact
       ? {

@@ -293,8 +293,18 @@ test("start requests list the member's pending starts, and a decision needs a kn
   expect(await response.json()).toEqual({ startRequests: [] });
   const decide = (body: string) =>
     call("ada", { method: "POST", path: "/api/mcp-connections/start-requests/decide", body });
-  expect((await decide('{"itemId":"missing","decision":"approve"}'))!.status).toBe(404);
-  expect((await decide('{"itemId":"missing","decision":"maybe"}'))!.status).toBe(400);
+  const request = {
+    itemId: "missing",
+    connectionId: "ada-write",
+    version: 0,
+    requestedAt: new Date(NOW).toISOString(),
+    decision: "approve",
+  };
+  expect((await decide(JSON.stringify(request)))!.status).toBe(404);
+  expect((await decide(JSON.stringify({ ...request, decision: "maybe" })))!.status).toBe(400);
+  expect((await decide(JSON.stringify({ itemId: "missing", decision: "approve" })))!.status).toBe(
+    400,
+  );
   expect((await decide("{}"))!.status).toBe(400);
   expect((await call("ada", { path: "/api/mcp-connections/start-requests/decide" }))!.status).toBe(
     405,

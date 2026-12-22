@@ -3,6 +3,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
+  MANAGED_KINDS,
   recordItemFiledIssueSteps,
   saveItemDependenciesSteps,
   setWorkGroupParentSteps,
@@ -86,9 +87,8 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
       items[earlier] ? [{ kind: ITEM_DEPENDENCY, ref: items[earlier]!.id }] : [],
     );
     if (blockers.length) yield* saveItemDependenciesSteps(q, item.id, blockers);
-    yield* recordItemFiledIssueSteps(q, {
+    const filed = {
       itemId: origin.id,
-      sourceKind: ITEM_DEPENDENCY,
       sourceRef: item.id,
       identifier: item.key,
       title: item.title,
@@ -96,7 +96,12 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
       started: false,
       runId: input.runId ?? null,
       filedAt: input.now + index,
-    });
+    };
+    const mark = (sourceKind: string, sourceRef: string) =>
+      recordItemFiledIssueSteps(q, { ...filed, itemId: item.id, sourceKind, sourceRef });
+    yield* recordItemFiledIssueSteps(q, { ...filed, sourceKind: ITEM_DEPENDENCY });
+    if (input.kind === "plan") yield* mark(MANAGED_KINDS[0], origin.id);
+    if (blockers.length) yield* mark(MANAGED_KINDS[1], blockers.map((b) => b.ref).join(","));
   }
   return {
     ok: true,

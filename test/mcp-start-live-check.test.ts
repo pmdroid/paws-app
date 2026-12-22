@@ -6,8 +6,10 @@ import {
   mcpStartRequestSteps,
   pendingMcpStartRequestsSteps,
   workspaceMemberSteps,
+  workspaceSessionIds,
   type Db,
 } from "../src/db";
+import { setWorkRelationsSteps } from "../src/intake";
 import {
   createLiveWorkWriter,
   decideMcpStart,
@@ -416,4 +418,78 @@ test("a refused start ends the request, starts nothing and can't be approved aft
   expect((await audits(store)).map((row) => [row.userId, row.action, row.subject.reason])).toEqual([
     ["bo", "mcp.start.denied", "declined"],
   ]);
+});
+
+test("an approval refuses a replacement request opened after the GitHub check began", async () => {
+  const store = await openStore();
+  const { key, itemId } = await pendingStart(store);
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 300 });
+  const blocker = await writer.addWork(scope("bo"), {
+    ...work,
+    title: "Blocker",
+    idempotencyKey: "blocker-1",
+  });
+  if ("refused" in blocker) throw new Error(blocker.message);
+  const sessionIds = await workspaceSessionIds(store, "workspace", "bo", "client");
+  const gh = github(async () => {
+    const edited = await store.transaction((q) =>
+      setWorkRelationsSteps(q, {
+        workspaceId: "workspace",
+        userId: "bo",
+        sessionIds,
+        key,
+        version: 0,
+        dependsOn: [blocker.id],
+        parentKey: null,
+        now: 150,
+      }),
+    );
+    if (!edited.ok) throw new Error(edited.reason);
+    const replacement = await writer.startWork(scope("bo"), { id: key, idempotencyKey: "s2" });
+    expect(replacement.status).toBe("requested");
+    return true;
+  });
+  expect(await decide(store, itemId, gh.read)).toMatchObject({ ok: false, status: 409 });
+  expect(await state(store, itemId)).toBe("proposed");
+  expect(await store.run((q) => mcpStartRequestSteps(q, itemId))).toMatchObject({
+    version: 1,
+    idempotencyKey: "s2",
+    resolution: null,
+  });
+  expect(await audits(store)).toEqual([]);
+});
+
+test("a decision for a different request than the one shown is refused before GitHub", async () => {
+  const store = await openStore();
+  const { itemId } = await pendingStart(store);
+  const gh = readable();
+  const shown = {
+    connectionId: "grant-bo",
+    version: 0,
+    requestedAt: new Date(100).toISOString(),
+  };
+  expect(
+    await decideMcpStart(store, {
+      workspaceId: "workspace",
+      deciderId: "ada",
+      itemId,
+      decision: "approve",
+      expected: { ...shown, version: 1 },
+      readRepository: gh.read,
+      now: 200,
+    }),
+  ).toMatchObject({ ok: false, status: 409 });
+  expect(gh.calls).toEqual([]);
+  expect(await resolution(store, itemId)).toBeNull();
+  expect(
+    await decideMcpStart(store, {
+      workspaceId: "workspace",
+      deciderId: "ada",
+      itemId,
+      decision: "approve",
+      expected: shown,
+      readRepository: gh.read,
+      now: 200,
+    }),
+  ).toMatchObject({ ok: true, item: { state: "queued" } });
 });

@@ -1,8 +1,15 @@
-import { and, eq, isNull, like, or, sql } from "drizzle-orm";
-import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
+import { and, eq, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import {
+  JOB_KIND,
+  type IssueRef,
+  type RepositoryBinding,
+  type TaskMode,
+  type WorkBrief,
+} from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { nativeWorkItemKeySteps } from "./paws-keys";
+import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
 
 /** The start request stored beside a work item that came in through the start command. */
@@ -49,10 +56,50 @@ function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord
   };
 }
 
-export function* workStartSteps(q: Q, itemId: string): Steps<WorkStartRecord | null> {
+export function* workStartSteps(q: Q, itemId: string, lock = false): Steps<WorkStartRecord | null> {
   const { workStart } = q.t;
-  const row = yield* q.one(q.orm.select().from(workStart).where(eq(workStart.itemId, itemId)));
+  const query = q.orm.select().from(workStart).where(eq(workStart.itemId, itemId));
+  const row = yield* q.one(lock ? query.for("update") : query);
   return row ? startRecordOf(row) : null;
+}
+
+export function* bumpWorkRelationsVersionSteps(
+  q: Q,
+  itemId: string,
+  now = Date.now(),
+): Steps<void> {
+  const { workStart, workItem } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(workStart)
+      .set({ version: sql`${workStart.version} + 1` })
+      .where(eq(workStart.itemId, itemId)),
+  );
+  const bumped = yield* q.all(
+    q.orm
+      .update(workItem)
+      .set({ version: sql`${workItem.version} + 1` })
+      .where(eq(workItem.id, itemId))
+      .returning({ version: workItem.version, state: workItem.state }),
+  );
+  const next = bumped[0];
+  if (next && (next.state === "verifying" || next.state === "merge_queue")) {
+    const { job } = q.t;
+    yield* q.exec(
+      q.orm
+        .update(job)
+        .set({ itemVersion: next.version })
+        .where(
+          and(
+            eq(job.queue, JOB_KIND.reverify),
+            inArray(job.status, ["pending", "running"]),
+            isNotNull(job.itemVersion),
+            sql`${job.payload} ->> 'itemId' = ${itemId}`,
+          ),
+        ),
+    );
+  }
+  yield* resolveMcpStartRequestSteps(q, { itemId, resolution: "changed", resolvedBy: null, now });
 }
 
 export function* workStartForKeySteps(
@@ -234,7 +281,11 @@ export function* markWorkStartedSteps(
   const changed = yield* q.all(
     q.orm
       .update(workStart)
-      .set({ startedBy: input.startedBy, startedAt: input.now })
+      .set({
+        startedBy: input.startedBy,
+        startedAt: input.now,
+        version: sql`${workStart.version} + 1`,
+      })
       .where(
         and(
           eq(workStart.itemId, input.itemId),
