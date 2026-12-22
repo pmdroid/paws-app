@@ -153,8 +153,6 @@ import {
   handleExperimentalSettingsRequest,
   handleLinearSessionSettingsRequest,
   LINEAR_SESSION_SETTINGS_PATH,
-  handleCloseoutSummaryRequest,
-  CLOSEOUT_SUMMARY_PATH,
   handleStorageSettingsRequest,
   STORAGE_CHECK_PATH,
   STORAGE_SETTINGS_PATH,
@@ -1154,17 +1152,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           subject,
           now: Date.now(),
         }),
-    }))!;
-  }
-  if (path === CLOSEOUT_SUMMARY_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    return (await handleCloseoutSummaryRequest(request, {
-      store,
-      workspaceId,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
   if ((path === METRICS_PATH || path === METRICS_STAGES_PATH) && secrets.store)

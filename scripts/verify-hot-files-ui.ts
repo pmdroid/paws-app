@@ -122,9 +122,7 @@ try {
       return { group, section };
     };
     await page.goto(merging);
-    await expect(page.locator("#merge-repository-settings")).toHaveText(
-      "Set for each repository, under merge: in its .agents/paws.yaml.",
-    );
+    await expect(page.locator("#merge-settings-form")).toBeVisible();
     const { group, section } = await open();
     await expect(section).toContainText("src/dashboard/src/live/provider.ts");
     await expect(section).toContainText("4 conflicts in 7 days");

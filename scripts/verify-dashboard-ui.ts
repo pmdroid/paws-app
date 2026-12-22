@@ -25,7 +25,6 @@ import {
 } from "../src/db";
 
 const args = process.argv.slice(2);
-const repositoriesOnly = args.includes("--repositories");
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
@@ -164,69 +163,6 @@ async function verifyAlerts() {
     await admin.screenshot({ path: join(out, `settings-alerts-${width}.png`) });
     await admin.context().close();
   }
-}
-
-const PAWS_YAML_LINE =
-  "VM size, Rulecheck mode and description are set in each repository's .agents/paws.yaml.";
-const REMOVED_REPOSITORY_SETTINGS = /\/api\/settings\/repository-(vm|rules|descriptions)(\?|$)/;
-
-async function verifyRepositories() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [{ repository: "acme/app", teamId: "team" }],
-    now: Date.now(),
-  });
-  const path = "/dashboard/workspace/repositories";
-  for (const width of [1440, 390]) {
-    const removed: string[] = [];
-    const admin = await open(width, f.adminCookie);
-    admin.on("request", (request) => {
-      const url = new URL(request.url());
-      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
-    });
-    await admin.goto(`${f.origin}${path}`);
-    const root = admin.locator("#repositories-settings");
-    await expect(root.getByRole("heading", { name: "GitHub access" })).toBeVisible();
-    await expect(root.getByText(PAWS_YAML_LINE)).toBeVisible();
-    await expect(root.locator("code")).toHaveText(".agents/paws.yaml");
-    await expect(root.locator('[role="alert"]')).toHaveCount(0);
-    await expect(root.getByLabel("Agents may read the repository")).toBeChecked();
-    await root.getByLabel("Use local mirrors").check();
-    await root.getByRole("button", { name: "Save GitHub access" }).click();
-    await expect(root.getByText("Settings saved.")).toBeVisible();
-    await admin.reload();
-    await expect(root.getByLabel("Use local mirrors")).toBeChecked();
-    await root.getByLabel("Use local mirrors").uncheck();
-    await root.getByRole("button", { name: "Save GitHub access" }).click();
-    await expect(root.getByText("Settings saved.")).toBeVisible();
-    for (const label of ["VM cap", "VM pin"]) await expect(admin.getByLabel(label)).toHaveCount(0);
-    for (const name of ["Save VM settings", "Rules", "Save rule settings", "Add description"])
-      await expect(admin.getByRole("button", { name, exact: true })).toHaveCount(0);
-    await expect(admin.locator(".repository-description")).toHaveCount(0);
-    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await admin.screenshot({ path: join(out, `repositories-${width}.png`), fullPage: true });
-    const member = await open(width);
-    member.on("request", (request) => {
-      const url = new URL(request.url());
-      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
-    });
-    await member.goto(`${f.origin}${path}`);
-    await expect(member).toHaveURL(`${f.origin}${path}`);
-    if (width > 390)
-      await expect(member.getByRole("link", { name: "Repositories", exact: true })).toBeVisible();
-    await expect(member.locator("#repositories-settings").getByText(PAWS_YAML_LINE)).toBeVisible();
-    await expect(member.locator("#repositories-settings form")).toHaveCount(0);
-    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await member.screenshot({ path: join(out, `repositories-member-${width}.png`) });
-    await member.context().close();
-    await admin.context().close();
-    expect(removed).toEqual([]);
-  }
-  expect(errors).toEqual([]);
-  console.log(
-    `PASS: Workspace › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
-  );
 }
 
 const REFUSAL = "Your GitHub account can't read acme/widgets.";
@@ -596,7 +532,6 @@ try {
   } else if (args.includes("--merge-ci")) await verifyMergeCi();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (args.includes("--runner-packages")) await verifyRunnerPackages();
-  else if (repositoriesOnly) await verifyRepositories();
   else {
     await prepareDashboard();
     await verifyAlerts();
@@ -2561,106 +2496,6 @@ async function verifyDashboard() {
     await summary.click();
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/agent-accounts`);
     await page.unroute("**/api/runners/agent-accounts");
-    for (const viewer of [admin, page]) {
-      let saved: unknown = { agentRead: true, mirrors: false };
-      await viewer.route("**/api/settings/github-access", async (route) => {
-        if (route.request().method() === "PUT")
-          saved = { ...route.request().postDataJSON(), restartRequired: true };
-        await route.fulfill({ json: saved });
-      });
-    }
-    await visit(
-      admin,
-      width,
-      "settings-repositories",
-      "/dashboard/workspace/repositories",
-      "Repositories",
-    );
-    await expect(admin.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
-    await admin.getByLabel("Use local mirrors").check();
-    await admin.getByRole("button", { name: "Save GitHub access" }).click();
-    await expect(
-      admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
-    ).toBeVisible();
-    await expect(admin.getByText(PAWS_YAML_LINE)).toBeVisible();
-    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(0);
-    await admin.screenshot({
-      path: join(out, `settings-repositories-${width}.png`),
-      fullPage: true,
-    });
-    await visit(
-      page,
-      width,
-      "settings-repositories-member",
-      "/dashboard/workspace/repositories",
-      "Repositories",
-    );
-    await expect(page.locator("#repositories-settings form")).toHaveCount(0);
-    await expect(page.getByText(PAWS_YAML_LINE)).toBeVisible();
-    const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
-    await admin.route("**/api/settings/closeout-summary", (route) =>
-      route.fulfill({
-        json: {
-          repositories: [
-            {
-              repository: "pmdroid/paws-app",
-              commit,
-              rerun: {
-                conflict: { run: ["lint", "typecheck"], reviews: false },
-                ci: { run: "failed" },
-              },
-              checks: [
-                { id: "lint", ci: "lint*" },
-                { id: "typecheck", ci: "lint*" },
-                {
-                  id: "test",
-                  ci: "test (*",
-                  since: ["bun", "scripts/test-since.ts", "{since}"],
-                  select: {
-                    runner: "bun",
-                    always: ["test/boundaries.test.ts"],
-                    full_on: ["bun.lock", "package.json"],
-                    max_selected: 120,
-                  },
-                },
-              ],
-            },
-            {
-              repository: "pmdroid/docs",
-              commit,
-              rerun: null,
-              checks: [{ id: "lint" }, { id: "test", since: ["bun", "test", "{since}"] }],
-            },
-            {
-              repository: "pmdroid/raspair",
-              commit,
-              error: "/rerun/ci/run must be equal to one of the allowed values",
-            },
-          ],
-        },
-      }),
-    );
-    const closeoutSeen = await visit(
-      admin,
-      width,
-      "settings-closeout",
-      "/dashboard/workspace/closeout",
-      "Closeout",
-    );
-    await expect(admin.locator("[data-closeout-repo], [data-closeout-error]")).toHaveCount(3);
-    await expect(admin.locator("[data-reviews-skipped]")).toBeVisible();
-    await expect(admin.getByText("Paws applies the policy once it has read it.")).toBeVisible();
-    expect(
-      closeoutSeen.filter((r) => r.path.startsWith("/api/settings")).map((r) => r.path),
-    ).toEqual(["/api/settings/closeout-summary"]);
-    await visit(
-      page,
-      width,
-      "settings-closeout-member",
-      "/dashboard/workspace/closeout",
-      "Your account",
-    );
-    await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     for (const [name, path, heading] of [
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
       ["settings-workspace", "/dashboard/workspace/workspace", "Integrations"],

@@ -77,20 +77,20 @@ export default [
     path,
     api,
     ready,
-    act: open("#merge-repository-settings"),
+    act: open("#merge-pull-request-checks-group"),
   },
   {
     name: "workspace-merging-open",
     path,
     api,
     ready,
-    act: open("#merge-repository-settings", "merge-pull-request-checks", "merge-session"),
+    act: open("#merge-session-group", "merge-pull-request-checks", "merge-session"),
   },
   {
     name: "workspace-merging-files",
     path,
     api,
     ready,
-    act: open("#merge-repository-settings", "merge-hot-files"),
+    act: open("#merge-hot-files-group", "merge-hot-files"),
   },
 ] satisfies Screen[];

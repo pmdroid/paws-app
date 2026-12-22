@@ -558,7 +558,7 @@ export type PolicySummary =
   | { ok: true; commit: string; rerun: RerunPolicy | null; checks: PolicySummaryCheck[] }
   | { ok: false; commit?: string; message: string };
 
-export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
+const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
 export async function policySummary(
   repo: string,

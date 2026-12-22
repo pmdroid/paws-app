@@ -3,7 +3,6 @@ import { Window } from "happy-dom";
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
-import { createCloseoutSettings } from "./closeout-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
@@ -13,7 +12,6 @@ import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
 import { unmountReactRoots } from "./react-roots";
-import { mountRepositorySettings } from "./repository-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { settingsPageShown } from "./settings-loads";
 import { SETTINGS_PAGES, renderSettingsPage } from "./settings-pages";
@@ -106,7 +104,6 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "performance-settings": createPerformance,
   "debug-settings": createDebugSettings,
   "issue-vm-settings": createIssueVmSettings,
-  "closeout-settings": createCloseoutSettings,
   "runner-vm-keys": createRunnerVmKeys,
   "issue-sources": createIssueSources,
   "doctor-checks": createDoctorChecks,
@@ -184,7 +181,6 @@ test("no settings page repeats its title in a visible section heading", async ()
       const root = document.querySelector<HTMLElement>(`#${id}`);
       if (root) create().mount(root, ENGINE);
     }
-    mountRepositorySettings(ENGINE);
     settingsPageShown(page.id);
     showWorkspaceSettingsPage(page.id);
     await settleReactWork();

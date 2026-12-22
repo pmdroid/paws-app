@@ -127,9 +127,7 @@ test("drafts survive server validation, and the saved body leaves repository set
   const root = mount();
   await settle();
   expect(root.querySelector("textarea")).toBeNull();
-  expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
-    "Set for each repository, under merge: in its .agents/paws.yaml.",
-  );
+  expect(root.querySelector("#merge-repository-settings")).toBeNull();
   expect(root.querySelector("#project-lane-0")).toBeNull();
   setValue(root, "default-main", "green");
   submit(root);
