@@ -71,6 +71,10 @@
 }
 
 /* The rail's checks (mock aside: Checks, Closeout or Verification, Merge, Pull request). */
+/* The shared #issue-closeout grid gap belongs to the page without the issue layout. */
+.issue-layout #issue-closeout.issue-checks-group {
+  display: block;
+}
 .issue-layout .issue-checks-group + .issue-checks-group {
   margin-top: var(--s-5);
 }
