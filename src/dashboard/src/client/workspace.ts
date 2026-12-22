@@ -28,6 +28,7 @@ type BrowserSession = {
 const SIGN_IN_RETURN = "paws.signInReturn";
 
 let signedInReader = "";
+let signedInWorkspace: string | null = null;
 
 export function workspaceReader(): string {
   return signedInReader;
@@ -38,6 +39,11 @@ export function workspaceUserId(): string | null {
   return signedInReader.startsWith("[")
     ? ((JSON.parse(signedInReader) as (string | null)[])[0] ?? "")
     : null;
+}
+
+/** The name of the signed-in reader's workspace, or null without workspace sign-in. */
+export function workspaceName(): string | null {
+  return signedInWorkspace;
 }
 
 /** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
@@ -72,6 +78,7 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
     if (!ready) {
       clearRepositorySettings();
       signedInReader = "";
+      signedInWorkspace = null;
       setSettingsAdmin(false);
     }
   }
@@ -191,6 +198,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const session = (await response.json()) as BrowserSession;
   const linear = session.signIn !== "github";
   signedInReader = JSON.stringify([session.userId ?? null, session.workspaceId, session.role]);
+  signedInWorkspace =
+    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setSettingsAdmin(session.role === "admin");
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
@@ -215,16 +224,14 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
-  const workspaceName =
-    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ??
-    "Workspace";
+  const named = signedInWorkspace ?? "Workspace";
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(workspaceName) : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named) : ""}`,
   );
   initializeAccountSettings(
     root.querySelector<HTMLElement>("#account-settings")!,
-    { ...session, workspace: workspaceName, linear },
+    { ...session, workspace: named, linear },
     () => signOut(session.csrfToken),
   );
   if (session.role === "admin") {
