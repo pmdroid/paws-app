@@ -22,7 +22,7 @@ import {
 } from "./finding-groups";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
-import { startWorkFromIssue } from "./work-start";
+import { startWorkFromIssue, workScheduleJobHandler } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
@@ -3699,6 +3699,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: 60_000,
         now: Date.now(),
       });
+      created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
       created.jobs.register("worktree.sweep", (_job, context) =>
         attached.sweepWorktrees(context.signal),
       );

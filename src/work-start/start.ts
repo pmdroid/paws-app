@@ -261,7 +261,10 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   if (start.needsApproval && start.approvedVersion !== start.version) {
     if (start.approvedVersion !== null)
       return refuse("changed", "The work changed after it was approved. It needs a new approval.");
-    if (input.fromDashboardProposals && start.idempotencyKey.startsWith("proposal:")) {
+    if (
+      input.fromDashboardProposals &&
+      (start.idempotencyKey.startsWith("proposal:") || start.idempotencyKey.startsWith("schedule:"))
+    ) {
       const approved = yield* approveProposedWorkSteps(q, {
         itemId: start.itemId,
         approvedBy: input.actor.userId,

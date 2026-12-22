@@ -39,6 +39,7 @@ export * from "./issue-providers";
 export * from "./issue-sources";
 export * from "./mcp-writes";
 export * from "./work-start";
+export * from "./work-schedules";
 export * from "./session-activity";
 export * from "./session-mirror";
 export * from "./linear-plugin-path";

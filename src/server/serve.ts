@@ -215,7 +215,12 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
-import { handleWorkRequest, WORK_API_PATH, WORK_PROPOSALS_PATH } from "../work-start";
+import {
+  handleWorkRequest,
+  isWorkSchedulesPath,
+  WORK_API_PATH,
+  WORK_PROPOSALS_PATH,
+} from "../work-start";
 import {
   handleWorkFilesRequest,
   isWorkFilesPath,
@@ -953,7 +958,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
-      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH)
+      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH || isWorkSchedulesPath(path))
         return (await handleWorkRequest(request, {
           store,
           principal: access.principal,

@@ -15,6 +15,7 @@ import {
   saveWork,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
+  WORK_SCHEDULES_PATH,
 } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -416,6 +417,147 @@ test("a text-only edit keeps a saved repository that is no longer connected", as
   expect(
     (await call({ itemId, version: 1, action: "start" }, { store, principal: ADA })).status,
   ).toBe(400);
+});
+
+test("schedules save a snapshot, list only your own, and pause, resume or end", async () => {
+  const store = await openStore();
+  const saved = await call({ ...draft, clientToken: "schedule-source" }, { store, principal: ADA });
+  expect(saved.status).toBe(201);
+  const { itemId, version } = (await saved.json()) as { itemId: string; version: number };
+  const { session } = await issueWorkspaceSession(store, {
+    workspaceId: "workspace",
+    userId: "ada",
+    now: 1,
+  });
+  const now = Date.UTC(2026, 11, 22, 12, 0, 0);
+  const options = {
+    store,
+    principal: ADA,
+    session,
+    origin: "https://paws.test",
+    now: () => now,
+  };
+  const headers = {
+    "content-type": "application/json",
+    origin: "https://paws.test",
+    "x-paws-csrf": session.csrfToken,
+  };
+  const body = {
+    itemId,
+    version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+  };
+  const send = (
+    path: string,
+    method: string,
+    payload: unknown,
+    extra: Record<string, string> = {},
+  ) =>
+    new Request(`http://paws.test${path}`, {
+      method,
+      headers: { ...headers, ...extra },
+      body: JSON.stringify(payload),
+    });
+  expect((await handleWorkRequest(send(WORK_SCHEDULES_PATH, "POST", body), options))!.status).toBe(
+    201,
+  );
+  expect(
+    (await handleWorkRequest(
+      new Request(`http://paws.test${WORK_SCHEDULES_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      options,
+    ))!.status,
+  ).toBe(403);
+  expect(
+    (await handleWorkRequest(
+      send(WORK_SCHEDULES_PATH, "POST", { ...body, timeZone: "Nowhere" }),
+      options,
+    ))!.status,
+  ).toBe(400);
+  expect(
+    (await handleWorkRequest(
+      send(WORK_SCHEDULES_PATH, "POST", { ...body, frequency: "monthly" }),
+      options,
+    ))!.status,
+  ).toBe(400);
+  expect(
+    (await handleWorkRequest(
+      send(WORK_SCHEDULES_PATH, "POST", { ...body, version: version + 1 }),
+      options,
+    ))!.status,
+  ).toBe(409);
+
+  const listAda = await handleWorkRequest(
+    new Request(`http://paws.test${WORK_SCHEDULES_PATH}`),
+    options,
+  );
+  expect(listAda!.status).toBe(200);
+  const created = (await listAda!.json()) as {
+    schedules: {
+      id: string;
+      itemId: string;
+      title: string;
+      frequency: string;
+      localTime: string;
+      timeZone: string;
+      state: string;
+      nextOccurrence: number | null;
+      failureReason: string | null;
+    }[];
+  };
+  expect(created.schedules).toHaveLength(1);
+  expect(created.schedules[0]).toMatchObject({
+    itemId,
+    title: "Sort widgets",
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+    state: "active",
+    nextOccurrence: Date.UTC(2026, 11, 22, 14, 0, 0),
+    failureReason: null,
+  });
+  const scheduleId = created.schedules[0]!.id;
+  const listBea = await handleWorkRequest(new Request(`http://paws.test${WORK_SCHEDULES_PATH}`), {
+    ...options,
+    principal: BEA,
+  });
+  expect(await listBea!.json()).toEqual({ schedules: [] });
+  const otherPatch = await handleWorkRequest(
+    send(`${WORK_SCHEDULES_PATH}/${scheduleId}`, "PATCH", { action: "pause" }),
+    { ...options, principal: BEA },
+  );
+  expect(otherPatch!.status).toBe(404);
+  const paused = await handleWorkRequest(
+    send(`${WORK_SCHEDULES_PATH}/${scheduleId}`, "PATCH", { action: "pause" }),
+    options,
+  );
+  expect(paused!.status).toBe(200);
+  expect(await paused!.json()).toMatchObject({ state: "paused", nextOccurrence: null });
+  const resumed = await handleWorkRequest(
+    send(`${WORK_SCHEDULES_PATH}/${scheduleId}`, "PATCH", { state: "active" }),
+    { ...options, now: () => now + 86_400_000 },
+  );
+  expect(resumed!.status).toBe(200);
+  expect(await resumed!.json()).toMatchObject({
+    state: "active",
+    nextOccurrence: Date.UTC(2026, 11, 23, 14, 0, 0),
+  });
+  const ended = await handleWorkRequest(
+    send(`${WORK_SCHEDULES_PATH}/${scheduleId}`, "PATCH", { action: "end" }),
+    options,
+  );
+  expect(ended!.status).toBe(200);
+  expect(await ended!.json()).toMatchObject({ state: "ended", nextOccurrence: null });
+  const afterEnd = await handleWorkRequest(
+    send(`${WORK_SCHEDULES_PATH}/${scheduleId}`, "PATCH", { action: "resume" }),
+    options,
+  );
+  expect(afterEnd!.status).toBe(409);
 });
 
 test("a proposal change ends another member's pending start request without recording a decider", async () => {

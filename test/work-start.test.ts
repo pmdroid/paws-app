@@ -1,22 +1,33 @@
 import { afterEach, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import {
+  claimNextJob,
   getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
+  JobLoop,
+  listJobs,
   listWorkItemEventRowsSteps,
+  workScheduleSteps,
   workStartSteps,
   type Db,
 } from "../src/db";
+import { FakeClock } from "../src/core";
 import { type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
+  createWorkSchedule,
   handleWorkRequest,
   reviseWork,
+  runWorkScheduleOccurrence,
   saveAndStartWork,
   saveWork,
   startWork,
+  updateWorkSchedule,
   WORK_PROPOSALS_PATH,
+  WORK_SCHEDULE_QUEUE,
+  workScheduleJobHandler,
   type SaveWorkInput,
   type StartActor,
 } from "../src/work-start";
@@ -368,6 +379,256 @@ test("save then revise and start once", async () => {
   expect(row).toMatchObject({ proposedBy: "bo", startedBy: "ada" });
   const events = await db.run((q) => listWorkItemEventRowsSteps(q, created.itemId));
   expect(events.filter((event) => event.event === "work_started")).toHaveLength(1);
+});
+
+test("one proposal per local occurrence", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12, 0, 0));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const created = await createWorkSchedule(db, {
+    actor: ADA,
+    itemId: saved.item.id,
+    version: saved.start.version,
+    frequency: "daily",
+    localTime: "01:30",
+    timeZone: "America/New_York",
+    now: clock.now(),
+  });
+  if (!created.ok) throw new Error(created.refusal.message);
+  const { schedule } = created;
+  // The first 01:30 on the fall-back day is EDT (05:30 UTC), not the repeated EST one.
+  expect(schedule.nextDueAt).toBe(Date.UTC(2026, 10, 1, 5, 30, 0));
+
+  clock.advance(schedule.nextDueAt! - clock.now());
+  const crashed = await claimNextJob(db, {
+    now: clock.now(),
+    queues: [WORK_SCHEDULE_QUEUE],
+    leaseMs: 60_000,
+    workerId: "first",
+  });
+  expect(crashed?.queue).toBe(WORK_SCHEDULE_QUEUE);
+
+  // Restart at the repeated local 01:30, after the crashed worker's lease expired.
+  clock.advance(Date.UTC(2026, 10, 1, 6, 30, 0) - clock.now());
+  const worker = new JobLoop(db, clock, { workerId: "second" });
+  worker.register(
+    WORK_SCHEDULE_QUEUE,
+    workScheduleJobHandler(db, () => clock.now()),
+  );
+  const ran = await worker.tick([WORK_SCHEDULE_QUEUE]);
+  expect(ran?.id).toBe(crashed?.id);
+  // A retry at the same repeated local time still finds the one saved occurrence.
+  const retried = await runWorkScheduleOccurrence(db, {
+    scheduleId: schedule.id,
+    now: clock.now(),
+  });
+  expect(retried.status).toBe("existing");
+
+  const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  expect(items).toHaveLength(2);
+  const proposal = items.find((item) => item.id !== saved.item.id)!;
+  expect(proposal.state).toBe("proposed");
+  expect(proposal.sessionId).toBe(proposal.id);
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, proposal.id))).toBeNull();
+  const starts = await db.run((q) => q.all(q.orm.select().from(q.t.workStart)));
+  expect(starts.find((start) => start.itemId === proposal.id)).toMatchObject({
+    idempotencyKey: `schedule:${schedule.id}:2026-11-01`,
+    needsApproval: 0,
+    approvedBy: null,
+    approvedVersion: null,
+    startedAt: null,
+  });
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.run)))).toEqual([]);
+  expect((await db.run((q) => workScheduleSteps(q, schedule.id)))?.nextDueAt).toBe(
+    Date.UTC(2026, 10, 2, 6, 30, 0),
+  );
+  const scheduleJobs = (await listJobs(db)).filter((job) => job.queue === WORK_SCHEDULE_QUEUE);
+  expect(
+    scheduleJobs.filter(
+      (job) => String((job.payload as { localDate?: string }).localDate) === "2026-11-01",
+    ),
+  ).toHaveLength(1);
+
+  const started = await startWork(db, { actor: ADA, itemId: proposal.id, now: clock.now() });
+  if (!started.ok) throw new Error(started.refusal.message);
+  expect(started.started).toBe(true);
+  expect(started.item.state).toBe("queued");
+  expect(started.item.sessionId).not.toBe(proposal.id);
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, proposal.id))).toBe("ada");
+});
+
+test("a disabled member, paused schedule and ended schedule save nothing", async () => {
+  const db = await openStore();
+  const saved = await saveWork(db, request());
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const created = await createWorkSchedule(db, {
+    actor: BO,
+    itemId: saved.item.id,
+    version: saved.start.version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+    now: Date.UTC(2026, 11, 22, 12, 0, 0),
+  });
+  if (!created.ok) throw new Error(created.refusal.message);
+  const { schedule } = created;
+  const due = schedule.nextDueAt!;
+  expect(due).toBe(Date.UTC(2026, 11, 22, 14, 0, 0));
+
+  const paused = await updateWorkSchedule(db, {
+    actor: BO,
+    id: schedule.id,
+    action: "pause",
+    now: due - 1_000,
+  });
+  expect(paused.ok && paused.schedule.nextDueAt).toBeNull();
+  expect((await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: due })).status).toBe(
+    "skipped",
+  );
+  const resumed = await updateWorkSchedule(db, {
+    actor: BO,
+    id: schedule.id,
+    action: "resume",
+    now: due,
+  });
+  expect(resumed.ok).toBe(true);
+  if (!resumed.ok) throw new Error(resumed.refusal.message);
+  const nextDue = resumed.schedule.nextDueAt!;
+  expect(nextDue).toBe(Date.UTC(2026, 11, 23, 14, 0, 0));
+
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(
+          and(
+            eq(q.t.workspaceMember.workspaceId, "workspace"),
+            eq(q.t.workspaceMember.userId, "bo"),
+          ),
+        ),
+    ),
+  );
+  const refused = await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: nextDue });
+  expect(refused.status).toBe("refused");
+  expect(refused.refusal?.reason).toBe("actor");
+  const disabledSchedule = await db.run((q) => workScheduleSteps(q, schedule.id));
+  expect(disabledSchedule?.failureReason).toBe("Your Paws workspace membership is not active.");
+  expect(
+    (await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).filter(
+      (item) => item.id !== saved.item.id,
+    ),
+  ).toEqual([]);
+
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 1 })
+        .where(
+          and(
+            eq(q.t.workspaceMember.workspaceId, "workspace"),
+            eq(q.t.workspaceMember.userId, "bo"),
+          ),
+        ),
+    ),
+  );
+  const ended = await updateWorkSchedule(db, {
+    actor: BO,
+    id: schedule.id,
+    action: "end",
+  });
+  expect(ended.ok && ended.schedule.state).toBe("ended");
+  const before = (await listJobs(db)).length;
+  const afterEnd = await runWorkScheduleOccurrence(db, {
+    scheduleId: schedule.id,
+    now: nextDue + 86_400_000,
+  });
+  expect(afterEnd.status).toBe("skipped");
+  expect((await listJobs(db)).length).toBe(before);
+});
+
+test("a missing local time is skipped and missed dates save only the current one", async () => {
+  const db = await openStore();
+  const spring = await saveWork(db, request({ now: Date.UTC(2026, 2, 7, 12, 0, 0) }));
+  if (!spring.ok) throw new Error(spring.refusal.message);
+  const springSchedule = await createWorkSchedule(db, {
+    actor: ADA,
+    itemId: spring.item.id,
+    version: spring.start.version,
+    frequency: "daily",
+    localTime: "02:30",
+    timeZone: "America/New_York",
+    now: Date.UTC(2026, 2, 7, 12, 0, 0),
+  });
+  if (!springSchedule.ok) throw new Error(springSchedule.refusal.message);
+  expect(springSchedule.schedule.nextDueAt).toBe(Date.UTC(2026, 2, 9, 6, 30, 0));
+
+  const missed = await saveWork(
+    db,
+    request({ now: Date.UTC(2026, 11, 20, 12, 0, 0), idempotencyKey: "missed-days" }),
+  );
+  if (!missed.ok) throw new Error(missed.refusal.message);
+  const missedSchedule = await createWorkSchedule(db, {
+    actor: ADA,
+    itemId: missed.item.id,
+    version: missed.start.version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+    now: Date.UTC(2026, 11, 20, 12, 0, 0),
+  });
+  if (!missedSchedule.ok) throw new Error(missedSchedule.refusal.message);
+  const ran = await runWorkScheduleOccurrence(db, {
+    scheduleId: missedSchedule.schedule.id,
+    now: Date.UTC(2026, 11, 22, 15, 0, 0),
+  });
+  expect(ran.status).toBe("created");
+  const starts = await db.run((q) => q.all(q.orm.select().from(q.t.workStart)));
+  expect(
+    starts
+      .map((start) => start.idempotencyKey)
+      .filter((key) => key.startsWith(`schedule:${missedSchedule.schedule.id}:`)),
+  ).toEqual([`schedule:${missedSchedule.schedule.id}:2026-12-22`]);
+  expect((await db.run((q) => workScheduleSteps(q, missedSchedule.schedule.id)))?.nextDueAt).toBe(
+    Date.UTC(2026, 11, 23, 14, 0, 0),
+  );
+});
+
+test("an occurrence refused for a disconnected repository saves nothing and shows why", async () => {
+  const db = await openStore();
+  const saved = await saveWork(db, request());
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const created = await createWorkSchedule(db, {
+    actor: ADA,
+    itemId: saved.item.id,
+    version: saved.start.version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+    now: Date.UTC(2026, 11, 22, 12, 0, 0),
+  });
+  if (!created.ok) throw new Error(created.refusal.message);
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .delete(q.t.repositoryCatalog)
+        .where(eq(q.t.repositoryCatalog.repository, "acme/widgets")),
+    ),
+  );
+  const due = created.schedule.nextDueAt!;
+  const ran = await runWorkScheduleOccurrence(db, {
+    scheduleId: created.schedule.id,
+    now: due,
+  });
+  expect(ran.status).toBe("refused");
+  expect(ran.refusal?.reason).toBe("repository");
+  const after = await db.run((q) => workScheduleSteps(q, created.schedule.id));
+  expect(after?.failureReason).toBe(
+    "acme/widgets is not a repository this workspace has connected.",
+  );
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(1);
 });
 
 test("a cancelled proposal does not start", async () => {

@@ -25,6 +25,12 @@ import {
   type StartRefusal,
   type StartWorkResult,
 } from "./start";
+import {
+  createWorkSchedule,
+  listWorkSchedules,
+  scheduleView,
+  updateWorkSchedule,
+} from "./schedules";
 
 /**
  * `GET /api/work`: whether the signed-in person may start work, and the repositories and modes
@@ -39,6 +45,12 @@ import {
  */
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
+export const WORK_SCHEDULES_PATH = "/api/work/schedules";
+
+/** Whether a path is a lifecycle request for one schedule, or the schedule collection. */
+export function isWorkSchedulesPath(path: string): boolean {
+  return path === WORK_SCHEDULES_PATH || path.startsWith(`${WORK_SCHEDULES_PATH}/`);
+}
 
 /** What the New work form needs before it is shown. */
 export type WorkFormOptions = {
@@ -108,6 +120,7 @@ export async function handleWorkRequest(
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
+  if (isWorkSchedulesPath(path)) return handleSchedulesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
@@ -145,6 +158,7 @@ function internalStartKey(key: string): boolean {
   return (
     key.startsWith("form-files:") ||
     key.startsWith("proposal:") ||
+    key.startsWith("schedule:") ||
     key.startsWith("mcp:") ||
     key.startsWith("session.start_fresh:")
   );
@@ -321,6 +335,98 @@ async function handleProposalsRequest(
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
   return jsonResponse(proposalView(dismissed.item, dismissed.start));
+}
+
+function scheduleAction(raw: unknown): "pause" | "resume" | "end" | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const value = record["action"] ?? record["state"];
+  if (typeof value !== "string") return null;
+  if (value === "pause" || value === "paused") return "pause";
+  if (value === "resume" || value === "resumed" || value === "active") return "resume";
+  if (value === "end" || value === "ended") return "end";
+  return null;
+}
+
+async function handleSchedulesRequest(
+  request: Request,
+  options: WorkRequestOptions,
+): Promise<Response | null> {
+  const { store, principal } = options;
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const path = new URL(request.url).pathname;
+  const method = request.method;
+  if (path === WORK_SCHEDULES_PATH) {
+    if (method !== "GET" && method !== "POST")
+      return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+    if (method === "POST" && !csrfAllowed(request, options)) return deniedWrite();
+    const allowed = await store.run((q) => startAllowedSteps(q, principal));
+    if (allowed !== null)
+      return method === "POST" ? deniedWrite(allowed) : jsonResponse({ error: allowed }, 403);
+    if (method === "GET") {
+      const schedules = await listWorkSchedules(store, principal.workspaceId, principal.userId);
+      return jsonResponse({ schedules: schedules.map(scheduleView) });
+    }
+    const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      return jsonResponse({ error: "Send the schedule as JSON." }, 400);
+    const record = body as Record<string, unknown>;
+    const itemId = record["itemId"];
+    const version = record["version"];
+    const frequency = record["frequency"];
+    const localTime = record["localTime"];
+    const timeZone = record["timeZone"];
+    if (
+      typeof itemId !== "string" ||
+      typeof version !== "number" ||
+      typeof frequency !== "string" ||
+      typeof localTime !== "string" ||
+      typeof timeZone !== "string"
+    )
+      return jsonResponse(
+        { error: "Send itemId, version, frequency, localTime and timeZone." },
+        400,
+      );
+    const now = options.now?.();
+    const result = await createWorkSchedule(store, {
+      actor: { workspaceId: principal.workspaceId, userId: principal.userId },
+      itemId,
+      version,
+      frequency,
+      localTime,
+      timeZone,
+      sessionIds: options.sessionIds ?? [],
+      ...(now !== undefined ? { now } : {}),
+    });
+    return result.ok
+      ? jsonResponse(scheduleView(result.schedule), 201)
+      : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+  }
+  const rawId = path.slice(WORK_SCHEDULES_PATH.length + 1);
+  let id: string;
+  try {
+    id = decodeURIComponent(rawId);
+  } catch {
+    return jsonResponse({ error: "Paws has no such schedule." }, 404);
+  }
+  if (!id || id.includes("/")) return jsonResponse({ error: "Paws has no such schedule." }, 404);
+  if (method !== "PATCH") return new Response(null, { status: 405, headers: { allow: "PATCH" } });
+  if (!csrfAllowed(request, options)) return deniedWrite();
+  const allowed = await store.run((q) => startAllowedSteps(q, principal));
+  if (allowed !== null) return deniedWrite(allowed);
+  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
+  const action = scheduleAction(body);
+  if (action === null) return jsonResponse({ error: "Choose pause, resume or end." }, 400);
+  const now = options.now?.();
+  const result = await updateWorkSchedule(store, {
+    actor: { workspaceId: principal.workspaceId, userId: principal.userId },
+    id,
+    action,
+    ...(now !== undefined ? { now } : {}),
+  });
+  return result.ok
+    ? jsonResponse(scheduleView(result.schedule))
+    : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
 }
 
 /**
