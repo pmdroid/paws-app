@@ -355,13 +355,6 @@ export function* reviewFindingItemsSteps(
   return byFinding;
 }
 
-export async function reviewFindingItems(
-  store: Db,
-  ids: readonly number[],
-): Promise<Map<number, ReviewFindingItem[]>> {
-  return store.run((q) => reviewFindingItemsSteps(q, ids));
-}
-
 type ReviewFindingStatusChange =
   | { id: number; status: "dismissed"; reason: string; by: string; now: number }
   | { id: number; status: "open"; by: string; now: number };

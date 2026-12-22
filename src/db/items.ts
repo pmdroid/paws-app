@@ -623,10 +623,6 @@ export async function saveCheckpoint(
   await store.run((q) => saveCheckpointSteps(q, id, checkpoint));
 }
 
-export function* setRecoveryAttemptsSteps(q: Q, id: string, attempts: number) {
-  yield* setItemSteps(q, id, { recoveryAttempts: attempts });
-}
-
 export function* forgetRecoveryAttemptSteps(q: Q, id: string) {
   yield* setItemSteps(q, id, { recoveryAttempts: 0 });
 }
@@ -645,10 +641,6 @@ export async function setCurrentRun(store: Db, id: string, runId: string | null)
 
 export function* syncClockSteps(q: Q, id: string, mono: number) {
   yield* setItemSteps(q, id, { lastMonoMs: mono });
-}
-
-export async function syncClock(store: Db, id: string, mono: number): Promise<void> {
-  await store.run((q) => syncClockSteps(q, id, mono));
 }
 
 export type CapOutcome = {
@@ -2087,25 +2079,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-/** The Linear session key of each of these work items that exists. */
-export async function workItemSessionKeys(
-  store: Db,
-  ids: readonly string[],
-): Promise<{ id: string; sessionKey: string | null }[]> {
-  return store.run((q) => workItemSessionKeysSteps(q, ids));
-}
-
-export function* workItemSessionKeysSteps(q: Q, ids: readonly string[]) {
-  if (ids.length === 0) return [];
-  const { workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, sessionKey: workItem.sessionKey })
-      .from(workItem)
-      .where(inArray(workItem.id, [...ids])),
-  );
 }
 
 export function* runSessionKeysSteps(q: Q, runIds: readonly string[]) {

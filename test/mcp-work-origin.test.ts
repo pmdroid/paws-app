@@ -3,8 +3,8 @@ import {
   applyWorkItemEventSteps,
   createMcpGrantSteps,
   insertMcpWorkOriginSteps,
+  listMcpWorkOriginViewsSteps,
   mcpWorkOriginSteps,
-  mcpWorkOriginsSteps,
   revokeMcpGrantSteps,
   unfinishedMcpWorkCountSteps,
   upsertMcpClientSteps,
@@ -141,7 +141,7 @@ test("work from the New work form has no MCP origin", async () => {
   const saved = await saveWork(db, request("form-token"));
   if (!saved.ok) throw new Error(saved.refusal.message);
   expect(await db.run((q) => mcpWorkOriginSteps(q, saved.item.id))).toBeNull();
-  expect((await db.run((q) => mcpWorkOriginsSteps(q, [saved.item.id]))).size).toBe(0);
+  expect((await db.run((q) => listMcpWorkOriginViewsSteps(q, [saved.item.id]))).size).toBe(0);
 });
 
 test("the client name is still returned after the connection is revoked", async () => {
@@ -184,9 +184,16 @@ test("the many-items reader answers a page of items with one query", async () =>
   const form = await saveWork(db, request("form-token"));
   if (!form.ok) throw new Error(form.refusal.message);
   const { value, queries } = await db.run(
-    counted((q) => mcpWorkOriginsSteps(q, [...ids, form.item.id])),
+    counted((q) => listMcpWorkOriginViewsSteps(q, [...ids, form.item.id])),
   );
   expect(queries).toBe(1);
   expect([...value.keys()].sort()).toEqual([...ids].sort());
-  expect(value.get(ids[2]!)?.userId).toBe("bo");
+  expect(value.get(ids[0]!)).toEqual({
+    clientName: "Example agent",
+    proposer: "Ada",
+    startRequestedAt: null,
+    owner: null,
+    startedAt: null,
+  });
+  expect(value.get(ids[2]!)?.proposer).toBe("Bo");
 });

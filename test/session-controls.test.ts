@@ -18,12 +18,9 @@ import { attachOrchestrator } from "../src/loop";
 import {
   LINK_ASK_ANSWER_PATH,
   QUESTION_ANSWER_PATH,
-  SESSION_TIMELINE_PATH,
   getQuestion,
   handleLinkAskAnswer,
   handleQuestionAnswer,
-  handleSessionTimeline,
-  type SessionTimeline,
 } from "../src/questions";
 import {
   SESSION_MESSAGE_JOB,
@@ -37,6 +34,7 @@ import {
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { sessionTimeline } from "./session-timeline";
 
 const NOW = 1_700_000_000_000;
 const PAT = { workspaceId: "ws", userId: "user-2" };
@@ -105,12 +103,6 @@ const message = (body: Record<string, unknown>) =>
     body: JSON.stringify(body),
   });
 
-const timeline = async (db: Db, itemId: string) =>
-  (await (await handleSessionTimeline(
-    new Request(`https://paws.example${SESSION_TIMELINE_PATH}?item=${itemId}`),
-    { store: db, principal: PAT, sessionIds: [] },
-  ))!.json()) as SessionTimeline;
-
 const audit = (db: Db) =>
   db.run((q) =>
     q.all(
@@ -144,7 +136,7 @@ test("a message from the session page reaches the running agent and names who se
     );
     expect(response?.status).toBe(200);
     expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
-    const body = await timeline(db, item.id);
+    const body = await sessionTimeline(db, item.id);
     expect(body.activities.map((entry) => [entry.kind, entry.body])).toContainEqual([
       "action",
       "Pat sent a message: Use the blue palette.",
@@ -183,9 +175,9 @@ test("a message to idle work with no Linear session says it waits for a running 
     expect(fresh?.status).toBe(409);
     expect(((await fresh!.json()) as { error: string }).error).toBe(START_FRESH_NEEDS_SESSION);
     expect(followUps).toEqual([]);
-    expect((await timeline(db, item.id)).activities.some((entry) => entry.kind === "action")).toBe(
-      false,
-    );
+    expect(
+      (await sessionTimeline(db, item.id)).activities.some((entry) => entry.kind === "action"),
+    ).toBe(false);
   } finally {
     await close();
   }
@@ -277,7 +269,7 @@ test("Stop from the session page reaches work with no Linear session and names w
     );
     expect(stop?.status).toBe(200);
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
-    expect((await timeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
+    expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
       "Pat stopped the work.",
     );
     expect((await audit(db)).map((row) => [row.userId, row.action])).toContainEqual([

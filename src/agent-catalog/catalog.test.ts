@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agentCatalogSummary, listAgentVersions, readAgentVersion } from "../db";
+import { agentCatalogSummarySteps, listAgentVersions, readAgentVersion } from "../db";
 import {
   AGENT_CATALOG_REFRESH_MS,
   createAgentCatalog,
@@ -565,7 +565,7 @@ describe("agent catalog summary", () => {
     await catalog.refresh();
     npm.replaceIntegrity("demo-agent", "1.2.0", sha(4));
     await catalog.refresh();
-    expect(await agentCatalogSummary(db)).toEqual([
+    expect(await db.run((q) => agentCatalogSummarySteps(q))).toEqual([
       {
         agent: "demo",
         offered: "1.10.0",

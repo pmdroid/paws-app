@@ -1,9 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 
-/** The source name the Linear plugin's install uses. */
-export const LINEAR_SOURCE = "linear";
-
 /**
  * Copy what Paws stores about a workspace's Linear connection into the storage the Linear source
  * plugin owns, and return the install it went to. Migration 0175 runs this once for every

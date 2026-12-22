@@ -33,7 +33,7 @@ import {
   closeoutFinishLine,
   closeoutStopCommand,
   closeoutStopScript,
-  codexConfigWithStopHook,
+  codexConfigWithTrustedHooks,
   codexStopHookTrustHash,
   installCloseoutStopHook,
   installCodexRunHome,
@@ -117,27 +117,20 @@ test("codex stop trust hash matches the 0.159.3 command fingerprint", () => {
 test("codex overlay config forces hooks on and records only the stop hook trust", () => {
   const key = "/tmp/run/codex-home/hooks.json:stop:0:0";
   const hash = "sha256:abc";
-  const patched = codexConfigWithStopHook(
-    'model = "gpt"\n[features]\nhooks = false\n\n[sandbox]\nhooks = false\n',
-    key,
-    hash,
-  );
+  const config = (source: string) => codexConfigWithTrustedHooks(source, [{ key, hash }]);
+  const patched = config('model = "gpt"\n[features]\nhooks = false\n\n[sandbox]\nhooks = false\n');
   expect(patched).toContain('model = "gpt"');
   expect(patched).toContain("hooks = true");
   expect(patched).toContain("[sandbox]\nhooks = false");
   expect(patched).toContain(`[hooks.state."${key}"]`);
   expect(patched).toContain(`trusted_hash = "${hash}"`);
   expect(patched).toContain("enabled = true");
-  expect(codexConfigWithStopHook("features.hooks = false\n", key, hash)).toContain(
-    "features.hooks = true",
+  expect(config("features.hooks = false\n")).toContain("features.hooks = true");
+  expect(config('features = { sandbox = "workspace-write" }\n')).toContain(
+    'features = { sandbox = "workspace-write", hooks = true }',
   );
-  expect(
-    codexConfigWithStopHook('features = { sandbox = "workspace-write" }\n', key, hash),
-  ).toContain('features = { sandbox = "workspace-write", hooks = true }');
-  expect(codexConfigWithStopHook("features = { hooks = false }\n", key, hash)).toContain(
-    "features = { hooks = true }",
-  );
-  expect(codexConfigWithStopHook("", key, hash)).toContain("[features]\nhooks = true");
+  expect(config("features = { hooks = false }\n")).toContain("features = { hooks = true }");
+  expect(config("")).toContain("[features]\nhooks = true");
 });
 
 test("Grok skips file-based stop hook installation", async () => {

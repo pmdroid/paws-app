@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { LINEAR_PROVIDER } from "../core";
 import { journalCaught } from "../journal";
 import {
   definePlugin,
@@ -37,15 +38,13 @@ import { isRecord, readString } from "./read";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
 
-/** The source plugin's name: its settings, install and linked identities are kept under it. */
-export const LINEAR_SOURCE = "linear";
-
 /** The environment variables the Linear source reads. Each one wins over the saved setting. */
 export const LINEAR_SOURCE_ENV = {
   clientId: "LINEAR_CLIENT_ID",
   clientSecret: "LINEAR_CLIENT_SECRET",
   webhookSecret: "LINEAR_WEBHOOK_SECRET",
-  webhooks: "LINEAR_WEBHOOKS",
+  /** The switch that also turns the webhook routes on. */
+  webhooks: "PAWS_WEBHOOKS",
   /** `LINEAR_TEAM_ID` wins over `LINEAR_TEAM`, as it does on the built-in path. */
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
@@ -58,7 +57,8 @@ const TEXT = { type: "string", minLength: 1, maxLength: 4096, pattern: "^\\S+$" 
 
 export const linearSourceDefinition = definePlugin({
   kind: "issue-provider",
-  name: LINEAR_SOURCE,
+  // Its settings, install and linked identities are kept under this name.
+  name: LINEAR_PROVIDER,
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
@@ -85,7 +85,7 @@ export const linearSourceDefinition = definePlugin({
       webhooks: {
         type: "boolean",
         title: "Take webhooks",
-        description: "Off: Paws polls Linear and checks no webhook.",
+        description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
       },
       team: {
         type: "string",
@@ -242,7 +242,7 @@ export type LinearSource = IssueSource & {
 
 export function isLinearSource(source: IssueSource): source is LinearSource {
   return (
-    source.definition.name === LINEAR_SOURCE &&
+    source.definition.name === LINEAR_PROVIDER &&
     typeof (source as Partial<LinearSource>).signedIn === "function"
   );
 }

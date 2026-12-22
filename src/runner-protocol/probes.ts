@@ -25,5 +25,4 @@ export const RunnerProbeResultSchema = z.strictObject({
   entry: RunnerProbeEntrySchema.strict(),
 });
 
-export type RunnerProbeEntry = z.infer<typeof RunnerProbeEntrySchema>;
 export type RunnerProbeResult = z.infer<typeof RunnerProbeResultSchema>;

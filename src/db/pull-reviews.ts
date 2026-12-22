@@ -93,10 +93,6 @@ export function* getPullReviewSteps(q: Q, reviewId: number) {
   return row === undefined ? null : mapRow(row);
 }
 
-export async function getPullReview(store: Db, reviewId: number): Promise<PullReviewRecord | null> {
-  return store.run((q) => getPullReviewSteps(q, reviewId));
-}
-
 /** Changes-requested reviews of this item that have not reached the agent or the team yet. */
 export function* pendingChangeRequestsSteps(q: Q, itemId: string) {
   const { pullReview } = q.t;

@@ -82,7 +82,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
 | `src/process`                                            | Owned child processes and process anchors                             |
-| `src/project-context`                                    | Context token estimates and secret-free text for prompts and notes    |
+| `src/project-context`                                    | Secret-free text for prompts and notes                                |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
 | `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
@@ -111,7 +111,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-repository-access`                           | Runner repository credential access                                   |
 | `src/runner-repository-commands`                         | Runner repository commands: storage, delivery, grant and result       |
 | `src/runner-results`                                     | Runner command results and lifecycle                                  |
-| `src/runner-retro-runtime`                               | Retro commands on the runner: admit, run, report or tear down         |
 | `src/runner-runtime`                                     | Runner agent and runtime installation                                 |
 | `src/runner-transcript-config`                           | Runner transcript configuration                                       |
 | `src/runner-transcripts`                                 | Transcript persistence, object storage and HTTP access                |

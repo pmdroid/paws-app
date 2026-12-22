@@ -8,6 +8,7 @@ import {
   linearSessionClientIdSteps,
   sourcelessItemDeciderSteps,
   workspaceMember,
+  workspaceReachesItemSteps,
   workspaceSessionIdsSteps,
   type Db,
   type Job,
@@ -83,7 +84,8 @@ async function answerPermission(
   if (question?.status !== "open" || item === null) return { status: "waiting" };
   // Work with no Linear session is answered on the Paws session page.
   const pawsOnly = pawsOnlySession(item);
-  if (!pawsOnly && (item.sessionKey == null || !sessionIds.includes(item.sessionKey)))
+  const viewer = { workspaceId: principal.workspaceId, sessionIds };
+  if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "waiting" };
   const kind = question.kind;
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };

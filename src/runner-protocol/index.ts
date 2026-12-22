@@ -42,10 +42,8 @@ export {
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerCommand,
-  type RunnerHook,
   type RunnerRuntime,
   type RunnerInstalledRuntime,
-  type RunnerRepository,
   type RunnerProfile,
   type SignedRunnerCommand,
 } from "./commands";
@@ -97,7 +95,6 @@ export {
   RUNNER_PROBE_DIRECTORY,
   RunnerProbeEntrySchema,
   RunnerProbeResultSchema,
-  type RunnerProbeEntry,
   type RunnerProbeResult,
 } from "./probes";
 export {
@@ -273,39 +270,6 @@ export {
 } from "./agent-credentials";
 
 export { RunnerTerminationSchema, type RunnerTermination } from "./teardown";
-
-export {
-  RUNNER_RETRO_CAPABILITY,
-  RUNNER_RETRO_INPUTS,
-  RUNNER_RETRO_LIMITS,
-  RUNNER_RETRO_SLOT_RELEASES,
-  RunnerRetroCommandSchema,
-  RunnerRetroInputRequestSchema,
-  RunnerRetroInputSchema,
-  RunnerRetroResultSchema,
-  RunnerRetroTranscriptRequestSchema,
-  acceptRetroResult,
-  authorizeRetroInput,
-  authorizeRetroTranscript,
-  runnerRetroInputGrant,
-  runnerRetroSlot,
-  runnerRetroSlotKey,
-  signRunnerRetroCommand,
-  verifyRunnerRetroCommand,
-  type RunnerRetroCommand,
-  type RunnerRetroCommandRejection,
-  type RunnerRetroCommandVerifier,
-  type RunnerRetroInput,
-  type RunnerRetroInputDenial,
-  type RunnerRetroInputGrant,
-  type RunnerRetroInputKind,
-  type RunnerRetroInputRequest,
-  type RunnerRetroResult,
-  type RunnerRetroResultRejection,
-  type RunnerRetroTranscriptRequest,
-  type RunnerRetroSlot,
-  type RunnerRetroSlotRelease,
-} from "./retro";
 
 export {
   RUNNER_HOST_METRICS_INTERVAL_MS,

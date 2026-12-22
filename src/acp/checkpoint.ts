@@ -1,4 +1,3 @@
-import { journalCaught } from "../journal";
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -13,13 +12,7 @@ import {
 } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-  appBotCommitIdentity,
-  commitPolicyMessage,
-  commitIdentityEnv,
-  type GitCommitIdentity,
-  type GitCommitPolicy,
-} from "../core";
+import { commitIdentityEnv, type GitCommitIdentity } from "../core";
 import { git } from "./git";
 import { LINEAR_INPUT_DIRECTORY } from "./input-exclude";
 
@@ -270,53 +263,6 @@ export async function snapshotWorktree(
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
-}
-
-/**
- * Same commit as `commitCheckpoint`, run synchronously so SIGTERM can finish
- * it before exit. A missing worktree records nothing.
- */
-export function commitCheckpointSync(
-  tree: string,
-  message = "wip: shutdown",
-  identity: GitCommitIdentity = DEFAULT_IDENTITY,
-  policy?: GitCommitPolicy,
-): CheckpointResult {
-  if (policy) {
-    identity = appBotCommitIdentity(policy.bot);
-    message = commitPolicyMessage(message, policy);
-  }
-  const commitEnv = commitIdentityEnv(identity);
-  if (!existsSync(tree)) return { committed: false, message };
-  let status: string;
-  try {
-    status = gitSync(["-C", tree, "status", "--porcelain"]).trim();
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "checkpoint.commitCheckpointSync.trim", null);
-    return { committed: false, message };
-  }
-  if (!status) return { committed: false, message };
-  gitSync(["-C", tree, "add", "-A"]);
-  gitSync(commitArgs(tree, message), { ...process.env, ...commitEnv });
-  const sha = gitSync(["-C", tree, "rev-parse", "HEAD"]).trim();
-  return { committed: true, sha, message };
-}
-
-function commitArgs(tree: string, message: string): string[] {
-  return [
-    "-C",
-    tree,
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "user.name=Paws",
-    "-c",
-    "user.email=paws@localhost",
-    "commit",
-    "--no-verify",
-    "-m",
-    message,
-  ];
 }
 
 function gitSync(args: string[], env?: NodeJS.ProcessEnv): string {

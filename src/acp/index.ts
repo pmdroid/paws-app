@@ -1,33 +1,13 @@
 export {
-  adapterBinPath,
-  adapterVersions,
-  CLAUDE_AGENT_ACP_BIN,
-  CLAUDE_AGENT_ACP_PACKAGE,
-  CODEX_ACP_BIN,
-  CODEX_ACP_PACKAGE,
   GROK_AGENT_ARGS,
   GROK_LOGIN_MESSAGE,
-  OPENCODE_AGENT_ARGS,
-  OPENCODE_ACP_BIN,
-  pawsPackageRoot,
-  pinnedAdapters,
   providerCliPath,
-  rejectAutoApprove,
   resolveAdapter,
-  resolveGrokCommand,
   resolveOpencodeCommand,
-  selectGrokAuthMethod,
-  type AdapterCommand,
-  type AdapterPin,
-  type AdapterVersions,
   type AgentRole,
-  type GrokCommand,
-  type OpencodeCommand,
 } from "./adapters";
 export {
-  POST_UPDATE_INTERVAL_MS,
   createUpdateLimiter,
-  parsePostUpdate,
   parsePullRequest,
   REPLY_MAX_LENGTH,
   REPLIES_PER_TURN,
@@ -36,61 +16,35 @@ export {
   encodePolicyFiles,
   encodePolicyChunk,
   decodePolicyChunk,
-  type AskTeamBridge,
   type AskTeamContext,
   type AskTeamHook,
-  type AskTeamOption,
-  type AskTeamRequest,
-  type AskTeamResponse,
   type CloseoutCarry,
   type CloseoutProgressHook,
-  type PlanStep,
-  type PlanStepStatus,
   type PullRequestDescription,
   type PullRequestHook,
   type PostUpdateHook,
-  type PostUpdateResult,
   type ReplyHook,
   type UpdatePlanHook,
 } from "./ask-team";
 export {
   ArtifactRejectedError,
-  DEFAULT_MAX_ARTIFACT_BYTES,
-  EVIDENCE_ARTIFACT_LIMITS,
-  snapshotArtifactFile,
-  type ArtifactEvidence,
-  type ArtifactLimits,
   type ArtifactSnapshot,
   type PublishedArtifact,
   type PublishArtifactContext,
   type PublishArtifactHook,
   type PublishArtifactRequest,
 } from "./artifacts";
-export {
-  AUTH_REQUIRED_MESSAGE,
-  summarizeAuth,
-  type AuthCheckResult,
-  type AuthMethodSummary,
-} from "./auth";
-export {
-  commitCheckpoint,
-  commitCheckpointSync,
-  snapshotWorktree,
-  type CheckpointResult,
-  type WorktreeSnapshot,
-} from "./checkpoint";
+export { commitCheckpoint, snapshotWorktree } from "./checkpoint";
 export {
   AcpCleanupError,
   recoverAcpConversation,
   createAcpPromptLifecycle,
   reconstructAcpPrompt,
-  replayHistory,
   requestText,
   currentRequest,
   type AcpConversationEntry,
-  type AcpPromptLifecycle,
 } from "./lifecycle";
-export { accountAgentEnv, accountHomeEnv, isBlockedEnv, minimalAgentEnv } from "./env";
+export { accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
 export { executeItem } from "./executor";
 export {
   readGoogleAiPlanCredential,
@@ -108,43 +62,21 @@ export {
   runDir,
   worktreePath,
 } from "./paths";
+export { runAgent } from "./run";
+export { SHELL_RESTART_NOTICE, runWithShellRecovery } from "./shell-health";
 export {
-  decidePermission,
-  type GuardContext,
-  type GuardDecision,
-  type PermissionSubject,
-} from "./permissions";
-export { probeAgentProfile } from "./probe";
-export { checkOwnLogin, runAgent } from "./run";
-export {
-  SHELL_BREAK_LIMIT,
-  SHELL_RESTART_NOTICE,
-  classifyExecuteResult,
-  createShellBreakDetector,
-  runWithShellRecovery,
-  type ShellBreak,
-  type ShellRecoveryHooks,
-} from "./shell-health";
-export type { CheckOwnLoginOptions } from "./run";
-export {
-  DEFAULT_CANCEL_GRACE_MS,
   DEFAULT_RUN_TIMEOUT_MS,
   FOLLOW_UP_INTERRUPTION,
   type AcpEvent,
   type AgentIdentity,
-  type AcpEventListener,
   type AcpEventOrigin,
-  type ExecuteItemOptions,
-  type ExecuteItemResult,
   type RunAgentOptions,
   type RunAgentResult,
-  type RunOutcome,
   type ReviewFindingGroup,
   type SuggestedFindingLine,
 } from "./types";
 export {
   createWorktree,
-  createItemCheckout,
   ensureBareMirror,
   ensureCandidateCommits,
   mergeBaseOf,
@@ -155,7 +87,6 @@ export {
   resolveStartRef,
   restoreCandidateRef,
   worktreeMergedInto,
-  type CandidateHead,
   type Mirror,
   type Worktree,
 } from "./worktree";

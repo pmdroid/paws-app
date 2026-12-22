@@ -16,6 +16,7 @@ import {
   itemIdsWithLinearIdentifierSteps,
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
+  pawsWorkInWorkspaceSteps,
   recordSessionActivitySteps,
   resumeUsagePauseNowSteps,
   retryDeadDeliverySteps,
@@ -62,8 +63,8 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
 /**
- * Work with no source: no Linear issue and no Linear agent session. Every active member sees it
- * on the Paws session page, so every active member may control it.
+ * Work with no source: no Linear issue and no Linear agent session. Every active member of its
+ * workspace sees it on the Paws session page, so every one of them may control it.
  */
 const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean =>
   item.linearIssueId === null && item.sessionKey === null;
@@ -171,7 +172,11 @@ export function createExecutionControls(input: {
     options: { stoppedSession?: boolean },
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    if (pawsOnly(item)) return workspaceMemberUsable(member) ? item : null;
+    if (pawsOnly(item))
+      return workspaceMemberUsable(member) &&
+        (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId))
+        ? item
+        : null;
     const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
     const workspace = yield* getWorkspaceSteps(q, principal.workspaceId);
     const clientId = session ? yield* linearSessionClientIdSteps(q, session.sessionId) : null;

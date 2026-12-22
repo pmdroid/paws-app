@@ -8,7 +8,6 @@ import {
   completeJob,
   listJobs,
   rearmDeadJobSteps,
-  secretsNamedSteps,
   type Db,
 } from "../src/db";
 import { refreshCredential } from "../src/credentials";
@@ -271,7 +270,7 @@ test("a killed refresh process replays the consumed Linear token after restart a
     expect(jobs.map((job) => ({ status: job.status, attempts: job.attempts }))).toEqual([
       { status: "done", attempts: 2 },
     ]);
-    const credentials = await db.run((q) => secretsNamedSteps(q, "oauth-linear-"));
+    const credentials = await db.run((q) => q.all(q.orm.select().from(q.t.secret)));
     expect(credentials).toHaveLength(1);
     const artifacts = [
       JSON.stringify(credentials),

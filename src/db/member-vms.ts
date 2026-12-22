@@ -107,14 +107,6 @@ export function* memberVmForMemberSteps(q: Q, workspaceId: string, userId: strin
   return (yield* memberVmsForMemberSteps(q, workspaceId, userId))[0] ?? null;
 }
 
-export async function memberVmForMember(
-  store: Db,
-  workspaceId: string,
-  userId: string,
-): Promise<MemberVm | null> {
-  return store.run((q) => memberVmForMemberSteps(q, workspaceId, userId));
-}
-
 export function* workspaceMemberVmsSteps(q: Q, workspaceId: string) {
   const { memberVm: m } = q.t;
   const rows = yield* q.all(
@@ -207,10 +199,6 @@ export function* memberVmProvidersSteps(q: Q) {
   const { memberVm: m } = q.t;
   const rows = yield* q.all(q.orm.selectDistinct({ provider: m.provider }).from(m));
   return rows.map((row) => row.provider as MemberVmProvider);
-}
-
-export async function insertMemberVm(store: Db, input: NewMemberVm): Promise<void> {
-  await store.run((q) => insertMemberVmSteps(q, input));
 }
 
 export function* returnMemberVmToEnrollSteps(q: Q, id: string, now: number) {
@@ -345,13 +333,6 @@ export function* failMemberVmStepSteps(
       .set({ failure: input.failure, updatedAt: input.now })
       .where(and(eq(m.id, input.id), eq(m.step, input.step), isNull(m.deleteStep))),
   );
-}
-
-export async function failMemberVmStep(
-  store: Db,
-  input: { id: string; step: string; failure: string; now: number },
-): Promise<void> {
-  await store.run((q) => failMemberVmStepSteps(q, input));
 }
 
 export function* beginMemberVmDeleteSteps(

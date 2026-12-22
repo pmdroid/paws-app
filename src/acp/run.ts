@@ -46,7 +46,7 @@ import {
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
 import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
-import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth, type AuthCheckResult } from "./auth";
+import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
 import { accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
@@ -73,48 +73,6 @@ const grokStopRequest = z.object({
 const grokHookCapabilities = z.object({ blockingEvents: z.array(z.string()) });
 
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
-
-export interface CheckOwnLoginOptions {
-  role: AgentRole;
-  command?: string;
-  args?: string[];
-  env?: NodeJS.ProcessEnv;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-/**
- * Spawn the adapter, read `initialize` / `authMethods`, and close.
- * Does not call `authenticate` and does not read credential files.
- */
-export async function checkOwnLogin(options: CheckOwnLoginOptions): Promise<AuthCheckResult> {
-  const adapter = options.command
-    ? { command: options.command, args: options.args ?? [] }
-    : resolveAdapter(options.role, options.env);
-  const child = spawnAgent(adapter.command, adapter.args, minimalAgentEnv(options.env));
-  const stderr = captureStderr(child);
-  try {
-    return await withConnection(child, async (ctx) => {
-      const response = await withTimeout(
-        ctx.request(methods.agent.initialize, {
-          protocolVersion: PROTOCOL_VERSION,
-          clientInfo: CLIENT_INFO,
-          clientCapabilities: clientCapabilities(),
-        }),
-        options.timeoutMs ?? 30_000,
-        "initialize",
-        options.signal,
-      );
-      return summarizeAuth(response as InitializeResponse);
-    });
-  } catch (error) {
-    const detail = stderr.text().trim();
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(detail ? `${message}\n${detail}` : message, { cause: error });
-  } finally {
-    await stopChild(child, 500);
-  }
-}
 
 /**
  * `session/new` + `session/prompt` against the selected implementer
@@ -1085,22 +1043,6 @@ function clientCapabilities(terminal = true) {
     fs: { readTextFile: true, writeTextFile: true },
     terminal,
   };
-}
-
-async function withConnection<T>(
-  child: OwnedProcess,
-  op: (ctx: ClientContext) => Promise<T>,
-): Promise<T> {
-  if (!child.stdin || !child.stdout) throw new Error("agent stdio pipes were not created");
-  const stream = ndJsonStream(
-    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-    Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
-  );
-  const app = client({ name: "paws" });
-  const spawnError = new Promise<never>((_, reject) => {
-    child.once("error", reject);
-  });
-  return Promise.race([spawnError, app.connectWith(stream, op)]);
 }
 
 export function withTimeout<T>(

@@ -36,8 +36,7 @@ import {
   saveRunResult,
   saveTaskMode,
   submitCommand,
-  syncClock,
-  takeOverItem,
+  syncClockSteps,
   TransitionRejectedError,
   type Db,
 } from "./index";
@@ -690,7 +689,7 @@ describe("hard caps", () => {
     await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
     await applyWorkItemEvent(db, item.id, "blocking_question");
     clock.advance(10_000);
-    await syncClock(db, item.id, clock.mono());
+    await db.run((q) => syncClockSteps(q, item.id, clock.mono()));
     await applyWorkItemEvent(db, item.id, "answer_received");
     clock.advance(100);
     expect(
@@ -984,27 +983,6 @@ describe("linear commands", () => {
       "Closed: the issue was canceled in Linear.",
       "Closed: the issue was canceled in Linear. Branch paws/eng-8 has 2 commits; no PR was opened.",
     ]);
-  });
-
-  test("a take over ends the session with who took it and the manual title", async () => {
-    const { db, clock } = await harness();
-    await insertQueuedItem(db, { id: "eng-9", sessionKey: "ses", now: clock.now() });
-    const identifier = (await getWorkItem(db, "eng-9"))!.linearIdentifier;
-    await beginImplementRun(db, "eng-9", clock.now());
-    expect((await takeOverItem(db, "eng-9", "Ada", clock.now())).applied).toBe(false);
-    await applyWorkItemEvent(db, "eng-9", "run_failed");
-    const version = (await getWorkItem(db, "eng-9"))!.version;
-    expect((await takeOverItem(db, "eng-9", "Ada", clock.now())).applied).toBe(true);
-    expect(await getWorkItem(db, "eng-9")).toMatchObject({ state: "manual" });
-    expect((await getWorkItem(db, "eng-9"))!.version).toBeGreaterThan(version + 1);
-    const stop = (await listOutbox(db)).filter((row) => row.delivery === "stop");
-    expect(stop.find((row) => row.op === "activity")?.payload).toMatchObject({
-      kind: "response",
-      body: `Taken over by Ada. Paws will not restart, verify or merge ${identifier}.`,
-    });
-    expect(stop.find((row) => row.op === "linear.session.plan")?.payload).toMatchObject({
-      summary: `${identifier}: manual`,
-    });
   });
 
   test("a shared session receives one final stop acknowledgement", async () => {

@@ -17,7 +17,6 @@ import {
   type RunnerDaemon,
 } from "../runner-daemon";
 import { openRunnerHealthRuntime } from "../runner-health-runtime";
-import { openRunnerRetroRuntime } from "../runner-retro-runtime";
 import {
   RUNNER_AGENT_ENV_ROOT,
   RUNNER_WORK_SWEEP_EVERY_MS,
@@ -104,7 +103,7 @@ export async function runPairedDaemon(
   if (daemon.status().phase !== "paired") throw new Error("Runner must be paired");
   repairRunnerOwnedAgentFiles("/var/lib/paws-agent", ids.runnerUid);
   const root = "/var/lib/paws-runner";
-  for (const name of ["runtime", "health", "retro", "repositories", "skills"]) {
+  for (const name of ["runtime", "health", "repositories", "skills"]) {
     const path = join(root, name);
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const info = lstatSync(path);
@@ -151,14 +150,12 @@ export async function runPairedDaemon(
   const storage = createRunnerStorageReporter({ root, daemon });
   const hostMetrics = createRunnerHostMetricsReporter({ daemon });
   let health: Awaited<ReturnType<typeof openRunnerHealthRuntime>> | undefined;
-  let retro: Awaited<ReturnType<typeof openRunnerRetroRuntime>> | undefined;
   let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ??= (async () => {
       const results = await Promise.allSettled([
         runtime.stop(),
         health?.stop(),
-        retro?.stop(),
         storage.stop(),
         hostMetrics.stop(),
       ]);
@@ -177,21 +174,19 @@ export async function runPairedDaemon(
       conversations: () => daemon.conversationCapacity(),
     });
     signal.throwIfAborted();
-    retro = await openRunnerRetroRuntime({ ...shared, root: join(root, "retro") });
-    signal.throwIfAborted();
     signal.addEventListener("abort", interrupt, { once: true });
-    const [healthNow, retroNow] = [health, retro];
+    const healthNow = health;
     const cleanups = createRunnerStorageCleaner({
       root,
       daemon,
-      workers: () => [runtime.workerLogs, healthNow.workerLogs, retroNow.workerLogs],
+      workers: () => [
+        runtime.workerLogs,
+        healthNow.workerLogs,
+        // Logs an older runner's retros left here.
+        { root: join(root, "retro", "workers"), finished: () => undefined },
+      ],
     });
-    const holds = () =>
-      new Set([
-        ...runtime.holds(),
-        ...healthNow.holds(),
-        ...retroNow.status().active.map((entry) => entry.executionId),
-      ]);
+    const holds = () => new Set([...runtime.holds(), ...healthNow.holds()]);
     const queueSweep = (name: string, held: () => boolean) =>
       new Promise<Awaited<ReturnType<typeof startAgentSweep>> | undefined>((resolve, reject) => {
         sweeps.push(async (closing) => {
@@ -256,7 +251,6 @@ export async function runPairedDaemon(
           });
         if (!signal.aborted) await runtime.tick(!sweeping);
         if (!signal.aborted) await health.tick(!sweeping);
-        if (!signal.aborted) await retro.tick();
         if (!signal.aborted) await storage.tick();
         if (!signal.aborted) hostMetrics.tick();
         if (!signal.aborted) await cleanups.tick();

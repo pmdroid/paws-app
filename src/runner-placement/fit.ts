@@ -103,7 +103,6 @@ type SignInInput = {
   bindingId?: string;
   role?: "implementer" | "reviewer";
   catalog?: boolean;
-  homeReported?: boolean;
   checkPaused?: boolean;
 };
 
@@ -238,12 +237,6 @@ function* googleAiPlanRefusalSteps(
   return null;
 }
 
-export const RETRO_ACCOUNT_CHECKS = {
-  purpose: "work",
-  catalog: false,
-  homeReported: true,
-} as const satisfies Partial<SignInInput>;
-
 export function* resolveRunnerAccountSteps(
   q: Q,
   runner: SignInRunner,
@@ -282,12 +275,10 @@ export function* resolveRunnerAccountSteps(
       refusals.push(planRefusal);
       continue;
     }
-    const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent, {
-      reported: input.homeReported,
-    });
+    const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent);
     if (homeless) {
       refusals.push(
-        !input.homeReported && homeless === "The runner has not reported this account binding"
+        homeless === "The runner has not reported this account binding"
           ? { reason: "agent not signed in", code: "not_signed_in" }
           : { reason: homeless, code: "account-home" },
       );

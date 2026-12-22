@@ -122,10 +122,6 @@ export function versionedModel(id: string) {
   if (named) return { family: named[1]!, version: named[2]!.split("-").map(BigInt) };
 }
 
-export function modelMatches(id: string, selection: string): boolean {
-  return id === selection || versionedModel(id)?.family === selection.toLowerCase();
-}
-
 const settingsSchema = z.strictObject({
   defaults: z.strictObject({
     implementer: profileSchema,

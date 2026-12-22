@@ -7,7 +7,6 @@ import {
   applyCommandRowsSteps,
   pauseFromLinearSteps,
   getWorkItemSteps,
-  takeOverItem,
   submitCommandSteps,
   drainCommandsSteps,
 } from "../src/db";
@@ -54,7 +53,7 @@ describePglite((open) => {
   test("command transactions pause, cancel and take over on PGlite", async () => {
     const { db, close } = await open();
     try {
-      for (const id of ["pause", "cancel", "manual"]) await insertWorkItem(db, id);
+      for (const id of ["pause", "cancel"]) await insertWorkItem(db, id);
       const stop = (itemId: string): LinearCommand => ({
         type: "stop",
         itemId,
@@ -75,13 +74,6 @@ describePglite((open) => {
         ),
       ).toEqual({ applied: true });
       expect((await db.run((q) => getWorkItemSteps(q, "cancel")))?.state).toBe("cancelled");
-      await db.run((q) =>
-        q.exec(
-          q.orm.update(q.t.workItem).set({ state: "failed" }).where(eq(q.t.workItem.id, "manual")),
-        ),
-      );
-      expect(await takeOverItem(db, "manual", "Person", 13)).toEqual({ applied: true });
-      expect((await db.run((q) => getWorkItemSteps(q, "manual")))?.state).toBe("manual");
     } finally {
       await close();
     }

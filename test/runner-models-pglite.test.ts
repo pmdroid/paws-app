@@ -2,7 +2,6 @@ import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   agentModelSourcesSteps,
-  bindingRunningCountSteps,
   cachedAgentModelsSteps,
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
@@ -15,11 +14,10 @@ import {
   runnerLeaseCutoff,
   runnerNamedBindingsSteps,
   saveAgentModelCatalogSteps,
-  storedAgentBindingIdSteps,
   type Db,
   type Q,
 } from "../src/db";
-import { describeSharedPglite, json, seed } from "./pglite-fixtures";
+import { describeSharedPglite, seed } from "./pglite-fixtures";
 import { seedRun, seedRunner, seedWork } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -48,18 +46,6 @@ const helper =
       expiresAt: NOW + 1_000,
       ...row,
     });
-
-const account = (runId: string, bindingId: string) => (q: Q) =>
-  q.orm.insert(q.t.runnerCommandAccount).values({
-    commandId: runId,
-    workspaceId: "acme",
-    runnerId: "box",
-    agent: "codex",
-    accountId: "account",
-    bindingId,
-    named: 1,
-    recordedAt: NOW,
-  });
 
 async function seedOwnerMember(db: Db, revokedAt: number | null = null) {
   await seed(db, (q) =>
@@ -328,8 +314,6 @@ describeSharedPglite((store) => {
       binding("b-removed", "dropped", { removedAt: NOW }),
       binding("b-gone-account", "gone"),
     );
-    expect(await db.run((q) => storedAgentBindingIdSteps(q, "b-first"))).toBe("b-first");
-    expect(await db.run((q) => storedAgentBindingIdSteps(q, "missing"))).toBeNull();
     expect(await db.run((q) => runnerNamedBindingsSteps(q, "box", "acme"))).toEqual([
       {
         bindingId: "b-first",
@@ -347,46 +331,6 @@ describeSharedPglite((store) => {
       },
     ]);
     expect(await db.run((q) => runnerNamedBindingsSteps(q, "box", "other"))).toEqual([]);
-  });
-
-  test("work and helpers count against a binding only while they are live", async () => {
-    const db = store();
-    const leased = runnerLeaseCutoff(NOW) + 1;
-    await seedRun(db, "live", "item-1");
-    await seedRun(db, "stale", "item-2");
-    await seedWork(db, "live", "box", {
-      commandId: "live",
-      leaseUntil: leased,
-    });
-    await seedWork(db, "stale", "box", {
-      commandId: "stale",
-      leaseUntil: leased - 1,
-    });
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.agentAccountBinding).values({
-          id: "binding",
-          workspaceId: "acme",
-          accountId: "account",
-          agent: "codex",
-          runnerId: "box",
-          quotaScope: "unknown",
-          createdAt: NOW,
-        }),
-      helper("helper-live", {}),
-      helper("helper-ended", { endedAt: NOW }),
-      (q) => helper("helper-answered", { result: json(db, { ok: true }) })(q),
-      helper("helper-expired", { expiresAt: NOW }),
-      account("live", "binding"),
-      account("stale", "binding"),
-      account("helper-live", "binding"),
-      account("helper-ended", "binding"),
-      account("helper-answered", "binding"),
-      account("helper-expired", "binding"),
-    );
-    expect(await db.run((q) => bindingRunningCountSteps(q, "binding", NOW))).toBe(2);
-    expect(await db.run((q) => bindingRunningCountSteps(q, "other", NOW))).toBe(0);
   });
 
   test("open work counts per agent within the lease grace", async () => {

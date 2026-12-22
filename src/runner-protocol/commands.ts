@@ -603,9 +603,7 @@ export function isLeasedRunnerCommand(
 ): command is Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }> {
   return ["run", "review", "task", "checks"].includes(command.type);
 }
-export type RunnerRepository = z.infer<typeof RunnerRepositorySchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
-export type RunnerHook = z.infer<typeof RunnerHookSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;
 export type SignedRunnerCommand = z.infer<typeof SignedRunnerCommandSchema>;

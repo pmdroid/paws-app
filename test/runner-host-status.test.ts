@@ -7,11 +7,11 @@ import { count, eq } from "drizzle-orm";
 import {
   consumeWorkspaceBootstrap,
   listRunnerRuntimes,
-  listRunnerSkills,
+  listRunnerSkillsSteps,
   type RunnerRuntimeStatus,
-  skillRollouts,
+  skillRolloutsSteps,
   type RunnerSkillView,
-  markSkillRemoved,
+  markSkillRemovedSteps,
   putWorkspaceUser,
   saveSkill,
   type Q,
@@ -558,7 +558,7 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
   };
   await saveSkill(runner.db, pin);
   await saveSkill(runner.db, { ...pin, name: "gone", version: "1.0.0" });
-  await markSkillRemoved(runner.db, "gone", runner.now());
+  await runner.db.run((q) => markSkillRemovedSteps(q, "gone", runner.now()));
 
   const older = (await (await runner.heartbeat({}))!.json()) as Record<string, unknown>;
   expect(older.skills).toBeUndefined();
@@ -578,7 +578,7 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
       agents: ["claude", "codex"],
     },
   ]);
-  expect(await listRunnerSkills(runner.db, runner.runnerId)).toEqual([
+  expect(await runner.db.run((q) => listRunnerSkillsSteps(q, runner.runnerId))).toEqual([
     { ...installed[0]!, status: "installed", error: null, waiting: null, reportedAt: runner.now() },
   ]);
   const refused = {
@@ -589,7 +589,7 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
     error: "Skill impeccable 2.4.1 failed its checksum and was not installed.",
   };
   expect((await runner.heartbeat({ skills: [refused] }))!.status).toBe(200);
-  expect(await listRunnerSkills(runner.db, runner.runnerId)).toEqual([
+  expect(await runner.db.run((q) => listRunnerSkillsSteps(q, runner.runnerId))).toEqual([
     { ...refused, status: "refused", waiting: null, reportedAt: runner.now() },
   ]);
 
@@ -682,12 +682,12 @@ test("a runner waiting on running tasks says how many still hold the earlier ver
     runners: { skills: RunnerSkillView[] }[];
   };
   expect(list.runners[0]!.skills[0]).toMatchObject({ state: "installing", waiting: 2 });
-  expect((await skillRollouts(runner.db))[0]).toMatchObject({
+  expect((await runner.db.run((q) => skillRolloutsSteps(q)))[0]).toMatchObject({
     installing: [],
     waiting: [{ runner: "Host VM", tasks: 2 }],
   });
   expect((await runner.heartbeat({ skills: [pending] }))?.status).toBe(200);
-  expect((await skillRollouts(runner.db))[0]).toMatchObject({
+  expect((await runner.db.run((q) => skillRolloutsSteps(q)))[0]).toMatchObject({
     installing: ["Host VM"],
     waiting: [],
   });
@@ -772,7 +772,12 @@ test("the runner list shows each registered skill as up to date, installing, out
       reportedAt: runner.now(),
     },
   ]);
-  expect((await skillRollouts(runner.db)).map(({ name, ...rollout }) => [name, rollout])).toEqual([
+  expect(
+    (await runner.db.run((q) => skillRolloutsSteps(q))).map(({ name, ...rollout }) => [
+      name,
+      rollout,
+    ]),
+  ).toEqual([
     ["current", { total: 1, upToDate: 1, installing: [], waiting: [], outOfDate: [], failed: [] }],
     [
       "failing",

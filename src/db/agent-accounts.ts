@@ -31,7 +31,6 @@ import {
   type RunnerAccountCapability,
   type RunnerCodingAgent,
   type RunnerCommand,
-  type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
@@ -829,7 +828,6 @@ export function* runnerAccountUnsupportedSteps(
   runnerId: string,
   target: string | { accountId: string },
   agent: RunnerCodingAgent,
-  options: { reported?: boolean } = {},
 ) {
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
@@ -853,8 +851,7 @@ export function* runnerAccountUnsupportedSteps(
       ? null
       : "The runner has not reported this account binding";
   const bindingId = target;
-  if (!options.reported && (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)))
-    return null;
+  if (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)) return null;
   const capability = RunnerAccountCapabilitySchema.safeParse({
     protocol: row.protocol,
     bindings: JSON.parse(row.bindings),
@@ -869,17 +866,13 @@ export function* runnerAccountUnsupportedSteps(
   return null;
 }
 
-function commandAgent(command: RunnerCommand | RunnerRetroCommand): RunnerCodingAgent | null {
+function commandAgent(command: RunnerCommand): RunnerCodingAgent | null {
   if ("profile" in command) return command.profile.agent;
   if ("agent" in command) return command.agent;
   return null;
 }
 
-export function* recordCommandAccountSteps(
-  q: Q,
-  command: RunnerCommand | RunnerRetroCommand,
-  at: number,
-) {
+export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: number) {
   const agent = commandAgent(command);
   if (!agent) return null;
   const named = "account" in command ? command.account : undefined;
@@ -915,7 +908,7 @@ export function* recordCommandAccountSteps(
 
 export async function recordCommandAccount(
   store: Db,
-  command: RunnerCommand | RunnerRetroCommand,
+  command: RunnerCommand,
   at: number,
 ): Promise<CommandAccount | null> {
   return store.transaction((q) => recordCommandAccountSteps(q, command, at));
@@ -942,17 +935,6 @@ export function* liveAccountBindingSteps(q: Q, runnerId: string, accountId: stri
       .limit(1),
   );
   return row ? binding(row) : null;
-}
-
-export function* agentAccountConcurrencySteps(q: Q, accountId: string) {
-  const { agentAccount } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ concurrency: agentAccount.concurrency })
-      .from(agentAccount)
-      .where(eq(agentAccount.id, accountId)),
-  );
-  return row?.concurrency ?? null;
 }
 
 export function* accountSlotsInUseSteps(
@@ -1015,21 +997,6 @@ export function* accountSlotsInUseSteps(
   return usage!.count + helpers!.count;
 }
 
-export async function accountSlotsInUse(
-  store: Db,
-  accountId: string,
-  at: number,
-  exceptCommandId: string | null = null,
-): Promise<number> {
-  return store.run((q) => accountSlotsInUseSteps(q, accountId, at, exceptCommandId));
-}
-
-export function* storedAgentBindingIdSteps(q: Q, id: string) {
-  const { agentAccountBinding: b } = q.t;
-  const row = yield* q.one(q.orm.select({ id: b.id }).from(b).where(eq(b.id, id)));
-  return row?.id ?? null;
-}
-
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
@@ -1069,29 +1036,6 @@ export async function runnerNamedBindings(
   workspaceId: string,
 ): Promise<RunnerNamedBinding[]> {
   return store.run((q) => runnerNamedBindingsSteps(q, runnerId, workspaceId));
-}
-
-export function* bindingRunningCountSteps(q: Q, bindingId: string, at: number) {
-  const { runnerWork: w, runnerHelper: h, runnerCommandAccount: c } = q.t;
-  const work = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(w)
-      .innerJoin(c, eq(c.commandId, w.commandId))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(at))),
-      ),
-  );
-  const helpers = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(h)
-      .innerJoin(c, eq(c.commandId, h.id))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(h.endedAt), isNull(h.result), gt(h.expiresAt, at)),
-      ),
-  );
-  return work!.count + helpers!.count;
 }
 
 export function* activeAccountRunnerWorkSteps(

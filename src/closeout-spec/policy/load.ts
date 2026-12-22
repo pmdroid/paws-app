@@ -21,9 +21,6 @@ import {
   unknownKeysWarning,
 } from "./resolve";
 
-/** Decision message when the remote entry is absent. */
-export const NO_CLOSEOUT_POLICY = "no closeout policy";
-
 export type PolicyLoadOutcome =
   | { ok: true; policy: ResolvedPolicy; warnings: DecisionWarning[] }
   | Extract<PolicyLoadResult, { ok: false }>;
@@ -110,7 +107,7 @@ export function treeFiles(root: string): PolicyFilesLoad {
   };
 }
 
-/** Largest repository-root file {@link loadOriginMainRootFiles} reads. */
+/** Largest repository-root file {@link loadRootFilesAt} reads. */
 export const ROOT_FILE_MAX_BYTES = 65_536;
 
 export type RootFilesLoad =
@@ -118,21 +115,10 @@ export type RootFilesLoad =
   | { ok: false; message: string };
 
 /**
- * Read the named files at the repository root of `origin/main`, through the
- * same confirmed fetch and `ls-remote` answer as the Closeout policy. The work
- * tree and local refs are not read. A name that is absent is left out of the
- * result. A name that is a symlink, a directory or larger than
- * {@link ROOT_FILE_MAX_BYTES} fails the load.
+ * Read the named files at the repository root of `commit`. The work tree is not
+ * read. A name that is absent is left out of the result. A name that is a
+ * symlink, a directory or larger than {@link ROOT_FILE_MAX_BYTES} fails the load.
  */
-export async function loadOriginMainRootFiles(
-  input: Pick<LoadPolicyInput, "repo" | "git">,
-  names: readonly string[],
-): Promise<RootFilesLoad> {
-  const confirmed = await confirmedOriginMain(input);
-  if (!confirmed.ok) return confirmed;
-  return filled(input, () => loadRootFilesAt(input, confirmed.commit, names));
-}
-
 export async function loadRootFilesAt(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   commit: string,
