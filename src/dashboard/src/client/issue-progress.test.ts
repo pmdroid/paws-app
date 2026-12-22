@@ -641,3 +641,26 @@ test("the rail lists the merge steps, a blocked merge and the pull request's com
   );
   expect(open).toContain("<dt>Verified commit</dt><dd><code>aaaaaaa</code></dd>");
 });
+
+test("the rail's conflict fold reads Conflict check, with a rebasing row while the agent fixes it", () => {
+  const restart = event({
+    kind: "restart",
+    from: "merge_queue",
+    to: "queued",
+    event: "restart",
+    reason: "conflict",
+  });
+  const held = { reason: "overlap" as const, blockers: ["ENG-0"], files: ["notebook.ts"] };
+  const doc = new Window().document;
+  doc.body.innerHTML = rail(mergeProgress(input({ state: "running", timeline: [restart], held })));
+  expect(doc.querySelector("summary .issue-fold-label")?.textContent).toBe("Conflict check");
+  expect(doc.querySelector("summary small")?.textContent).toBe("1 file");
+  expect(doc.querySelector('[data-progress-step="rebase"]')?.textContent).toBe(
+    "Rebasing onto main",
+  );
+  doc.body.innerHTML = rail(
+    mergeProgress(input({ state: "merge_queue", timeline: [restart, restart, event({})], held })),
+  );
+  expect(doc.querySelector("summary small")?.textContent).toBe("1 file · attempt 2");
+  expect(doc.querySelector('[data-progress-step="rebase"]')).toBeNull();
+});

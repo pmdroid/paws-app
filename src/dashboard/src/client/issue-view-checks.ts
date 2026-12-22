@@ -171,6 +171,8 @@ export function issueViewChecks(
           )
           .join("")}</div>`
       : "";
+  // Simple lists only what fails or still runs: with nothing to list, the group is left out.
+  if (!detailed && !rows) return "";
   const closeout = context.group === "closeout";
   const accepted = attempt.decision === "accepted" && !stale;
   const heading = closeout

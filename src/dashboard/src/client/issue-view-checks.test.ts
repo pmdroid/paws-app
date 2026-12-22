@@ -174,3 +174,11 @@ test("both issue modes retain the real pull request and important decision UI", 
     expect(html).toContain("Issue stages");
   }
 });
+
+test("simple leaves the checks group out when every check passed", () => {
+  const passed = verdict([check("test", { state: "passed" }), check("lint", { state: "passed" })]);
+  expect(issueViewChecks(passed, emptyCloseoutView(), null, generatedAt, false)).toBe("");
+  expect(issueViewChecks(passed, emptyCloseoutView(), null, generatedAt, true)).toContain(
+    "2 of 2 passed",
+  );
+});

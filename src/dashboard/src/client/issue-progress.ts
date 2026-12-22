@@ -611,9 +611,16 @@ export function mergeRailSection(
             : "";
       const attrs = `data-progress-step="${step.kind}" data-progress-state="${step.state}"${step.state === "current" ? ' aria-current="step"' : ""}`;
       if (step.kind === "conflict" && step.files?.length) {
+        // Mock: a "Conflict check" fold with the files, then "Rebasing onto main" while it runs.
         const key = `conflict:${input.itemId}`;
         const open = input.open(key);
-        return `<details class="issue-fold" ${attrs}${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}">${detailGlyph(GLYPHS[step.state])}<span class="issue-fold-label">${esc(step.title)}</span><small>${step.files.length === 1 ? "1 file" : `${step.files.length} files`}</small></summary>${open ? `<pre aria-label="Conflicting files">${esc(step.files.join("\n"))}</pre>` : ""}</details>${note}`;
+        const attempt = /attempt (\d+)$/.exec(step.title)?.[1];
+        const count = `${step.files.length === 1 ? "1 file" : `${step.files.length} files`}${attempt && attempt !== "1" ? ` · attempt ${attempt}` : ""}`;
+        const current = step.state === "current";
+        const fold = `<details class="issue-fold" ${attrs}${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}">${detailGlyph(current ? "needs_human" : GLYPHS[step.state])}<span class="issue-fold-label">Conflict check</span><small>${esc(count)}</small></summary>${open ? `<pre aria-label="Conflicting files">${esc(step.files.join("\n"))}</pre>` : ""}</details>`;
+        return current
+          ? `${fold}<div class="issue-fold-row" data-progress-step="rebase" data-progress-state="current">${detailGlyph("running")}<span class="issue-fold-label">Rebasing onto main</span></div>`
+          : `${fold}${note}`;
       }
       return `<div class="issue-fold-row" ${attrs}>${detailGlyph(GLYPHS[step.state])}<span class="issue-fold-label">${esc(step.title)}</span><small>${esc(end)}</small></div>${note}`;
     });
