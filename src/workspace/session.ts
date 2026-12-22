@@ -10,6 +10,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  type WorkspaceMember,
   type WorkspaceRole,
   type WorkspaceSession,
 } from "../db";
@@ -88,17 +89,27 @@ export async function issueWorkspaceSession(
   return { token, session };
 }
 
-type RequestedWorkspaceSession = { principal: WorkspacePrincipal; session: WorkspaceSession };
+export type RequestedWorkspaceSession = {
+  principal: WorkspacePrincipal;
+  session: WorkspaceSession;
+};
 
-export function* requestWorkspaceSessionSteps(
+type SignedInMember = { member: WorkspaceMember; session: WorkspaceSession };
+
+export function* signedInMemberSteps(
   q: Q,
   request: Request,
-  now = Date.now(),
-): Steps<RequestedWorkspaceSession | null> {
+  now: number,
+  hold = false,
+): Steps<SignedInMember | null> {
   const token = cookieValue(request, WORKSPACE_COOKIE);
   if (token === null || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  const session = yield* q.transaction((tx) =>
-    readWorkspaceSessionSteps(tx, workspaceTokenHash(token), now, WORKSPACE_SESSION_MS),
+  const session = yield* readWorkspaceSessionSteps(
+    q,
+    workspaceTokenHash(token),
+    now,
+    WORKSPACE_SESSION_MS,
+    hold,
   );
   if (session === null) return null;
   const member = yield* workspaceMemberSteps(q, session.workspaceId, session.userId);
@@ -106,6 +117,10 @@ export function* requestWorkspaceSessionSteps(
     yield* deleteWorkspaceSessionSteps(q, session.tokenHash);
     return null;
   }
+  return { member, session };
+}
+
+export function requestedSession({ member, session }: SignedInMember): RequestedWorkspaceSession {
   return {
     session,
     principal: {
@@ -116,6 +131,25 @@ export function* requestWorkspaceSessionSteps(
       authenticatedAt: session.authenticatedAt,
     },
   };
+}
+
+export function* requestWorkspaceSessionSteps(
+  q: Q,
+  request: Request,
+  now = Date.now(),
+): Steps<RequestedWorkspaceSession | null> {
+  const signedIn = yield* signedInMemberSteps(q, request, now);
+  return signedIn && requestedSession(signedIn);
+}
+
+/** The same lookup for a write in the same transaction: a sign-out waits until it commits. */
+export function* holdWorkspaceSessionSteps(
+  q: Q,
+  request: Request,
+  now: number,
+): Steps<RequestedWorkspaceSession | null> {
+  const signedIn = yield* signedInMemberSteps(q, request, now, true);
+  return signedIn && requestedSession(signedIn);
 }
 
 export function requestWorkspaceSession(

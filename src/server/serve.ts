@@ -755,8 +755,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         path === "/auth/github-app/callback") &&
       secrets.store
     ) {
+      let signedIn;
       try {
-        await workspace.authenticate(request);
+        signedIn = await workspace.authenticate(request);
       } catch (caughtError1) {
         journalCaught(caughtError1, "serve.route.authenticate", null);
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
@@ -771,7 +772,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
         cache: secrets.githubStatus,
         installations: secrets.installations,
-      })(request);
+      })(request, signedIn);
       if (setup) return setup;
       return (await createHostedGitHubConnect({
         store: secrets.store,
@@ -779,7 +780,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         env,
         origin: workspace.origin,
         cache: secrets.githubStatus,
-      })(request))!;
+      })(request, signedIn))!;
     }
     if (path.startsWith("/api/")) {
       let access;

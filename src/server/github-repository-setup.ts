@@ -32,7 +32,13 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { readWorkspaceJson, requestWorkspaceSessionSteps, validWorkspaceCsrf } from "../workspace";
+import {
+  holdWorkspaceSessionSteps,
+  readWorkspaceJson,
+  requestWorkspaceSessionSteps,
+  validWorkspaceCsrf,
+  type RequestedWorkspaceSession,
+} from "../workspace";
 import { discoverGitHubInstallation } from "./github-connect-status";
 import type { GitHubStatusCache } from "./github-status-cache";
 import { githubRepositoryChoices } from "./github-repository-choices";
@@ -82,7 +88,10 @@ export function createGitHubRepositorySetup(options: {
   const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
   const origin = new URL(options.origin).origin;
   if (!origin.startsWith("https://")) throw new Error("GitHub setup requires HTTPS.");
-  return async (request: Request): Promise<Response | null> => {
+  return async (
+    request: Request,
+    signedInAs?: RequestedWorkspaceSession | null,
+  ): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== START && url.pathname !== CALLBACK) return null;
     const state = url.searchParams.get("state");
@@ -93,7 +102,8 @@ export function createGitHubRepositorySetup(options: {
         !(await store.run((q) => githubOAuthStateExistsSteps(q, hash(state), KIND))))
     )
       return null;
-    const access = await store.run((q) => requestWorkspaceSessionSteps(q, request, now()));
+    const access =
+      signedInAs ?? (await store.run((q) => requestWorkspaceSessionSteps(q, request, now())));
     const denied = () =>
       reply(
         {
@@ -106,7 +116,7 @@ export function createGitHubRepositorySetup(options: {
         403,
       );
     function* permittedSteps(q: Q) {
-      const current = yield* requestWorkspaceSessionSteps(q, request, now());
+      const current = yield* holdWorkspaceSessionSteps(q, request, now());
       return (
         access &&
         current?.session.tokenHash === access.session.tokenHash &&

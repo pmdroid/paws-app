@@ -41,6 +41,8 @@ export function membershipFresh(member: WorkspaceMember, now: number): boolean {
 
 export type WorkspaceSession = typeof workspaceSession.$inferSelect;
 
+const SESSION_SEEN_INTERVAL_MS = 60_000;
+
 function* findWorkspaceSteps(q: Q, column: "id" | "linearOrganizationId", value: string) {
   const { workspace } = q.t;
   const row = yield* q.one(
@@ -385,25 +387,40 @@ export async function saveWorkspaceSession(store: Db, session: WorkspaceSession)
   await store.run((q) => saveWorkspaceSessionSteps(q, session));
 }
 
-export function* readWorkspaceSessionSteps(q: Q, tokenHash: string, now: number, lifetime: number) {
+/**
+ * `hold` locks the row until the surrounding transaction ends, so a sign-out waits for a write
+ * that was checked against this session.
+ */
+export function* readWorkspaceSessionSteps(
+  q: Q,
+  tokenHash: string,
+  now: number,
+  lifetime: number,
+  hold = false,
+) {
   const { workspaceSession } = q.t;
-  const session = yield* q.one(
-    q.orm
-      .select()
-      .from(workspaceSession)
-      .where(and(eq(workspaceSession.tokenHash, tokenHash), gt(workspaceSession.expiresAt, now))),
-  );
+  const live = q.orm
+    .select()
+    .from(workspaceSession)
+    .where(and(eq(workspaceSession.tokenHash, tokenHash), gt(workspaceSession.expiresAt, now)));
+  const session = yield* q.one(hold ? live.for("no key update") : live);
   if (session === undefined) {
     yield* deleteWorkspaceSessionSteps(q, tokenHash);
     return null;
   }
   if (now < session.authenticatedAt) return null;
+  if (now - session.lastSeenAt < SESSION_SEEN_INTERVAL_MS) return session;
   const expiresAt = now + lifetime;
   yield* q.exec(
     q.orm
       .update(workspaceSession)
       .set({ lastSeenAt: now, expiresAt })
-      .where(eq(workspaceSession.tokenHash, tokenHash)),
+      .where(
+        and(
+          eq(workspaceSession.tokenHash, tokenHash),
+          eq(workspaceSession.lastSeenAt, session.lastSeenAt),
+        ),
+      ),
   );
   return { ...session, lastSeenAt: now, expiresAt };
 }
