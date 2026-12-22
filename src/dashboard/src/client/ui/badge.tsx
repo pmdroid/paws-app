@@ -15,7 +15,6 @@ const badgeVariants = cva(
       variant: {
         default: "bg-accent text-foreground",
         neutral: "bg-transparent text-muted-foreground",
-        outline: "bg-transparent text-muted-foreground",
       },
     },
     defaultVariants: {
@@ -46,4 +45,4 @@ function Badge({
   });
 }
 
-export { Badge, badgeVariants };
+export { Badge };

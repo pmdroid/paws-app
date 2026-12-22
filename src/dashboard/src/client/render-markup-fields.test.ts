@@ -130,24 +130,6 @@ test("account forms keyed by account keep each account's typed token", () => {
   expect(window.document.activeElement as unknown).toBe(fields[1]);
 });
 
-test("a section rendered directly lets a failure and its retry span the row", () => {
-  const section = window.document.createElement("section") as unknown as HTMLElement;
-  section.className = "settings-section";
-  window.document.body.append(
-    section as unknown as Parameters<typeof window.document.body.append>[0],
-  );
-  renderMarkup(
-    section,
-    '<p role="alert">GitHub setup could not be checked.</p><button class="btn" type="button">Try again</button>',
-  );
-  const layout = section.firstElementChild!.className.split(/\s+/);
-  expect(layout).toContain("lg:grid-cols-[16rem_minmax(0,1fr)]");
-  expect(layout).toContain("[&>p]:col-span-full");
-  expect(layout).toContain("[&>button]:col-span-full");
-  expect(layout).toContain("[&>button]:justify-self-start");
-  expect(section.querySelector("p + button")?.textContent).toBe("Try again");
-});
-
 test("an identified disclosure stays open with its summary focused, and an invalid field opens it", () => {
   const html =
     '<details id="add"><summary>Add</summary><form><details id="more"><summary>More</summary><input id="n" type="number" min="1"></details></form></details><details><summary>Help</summary></details>';

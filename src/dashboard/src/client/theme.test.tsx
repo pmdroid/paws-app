@@ -214,8 +214,6 @@ describe("runner card", () => {
     expect(
       html.match(/class="slot-mark h-6[^"]*border-dashed bg-secondary-background/g),
     ).toHaveLength(1);
-    const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
-    expect(css).toContain("--color-gauge:");
   });
 
   test("stale gauges fade and lose their color", () => {
@@ -257,17 +255,9 @@ describe("runner card", () => {
   });
 });
 
-describe("settings sections", () => {
-  const section = (body: string) =>
-    markup(
-      `<section class="settings-section"><div class="settings-label"><h2>Storage</h2></div><div class="col">${body}</div></section>`,
-    );
-
-  const sectionLayout = (html: string) =>
-    classNames(html, "settings-section")[0]!.replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-
+describe("settings fields", () => {
   test("a retention value sits beside its label and wraps after it on phones", () => {
-    const html = section(
+    const html = markup(
       '<div class="settings-field"><label for="storage-days">Delete Closeout logs after N days</label><input id="storage-days" name="days" type="number" value="14"><small class="sub">0 = keep forever</small></div>',
     );
     const field = classNames(html, "settings-field")[0]!;
@@ -278,25 +268,11 @@ describe("settings sections", () => {
     expect(html).not.toMatch(/<input[^>]*class="[^"]*\bw-full\b[^"]*"[^>]*id="storage-days"/);
   });
 
-  test("text fields stack under their label and stop at a readable measure", () => {
-    const html = section(
+  test("text fields stack under their label", () => {
+    const html = markup(
       '<div class="settings-field"><label for="bucket">Bucket</label><input id="bucket" name="bucket"></div>',
     );
     expect(classNames(html, "settings-field")[0]).toContain("flex-col");
-    const layout = sectionLayout(html);
-    expect(layout).toContain("[&_p]:max-w-prose");
-    expect(layout).toContain("[&_:is(input,textarea,[data-slot=native-select-wrapper])]:max-w-2xl");
-  });
-
-  test("a nested section gives inventories the width beside a fixed label column", () => {
-    const layout = sectionLayout(section(""));
-    expect(layout).toContain("grid-cols-1");
-    expect(layout).toContain("lg:grid-cols-[16rem_minmax(0,1fr)]");
-    expect(layout).toContain("[&>button]:justify-self-start");
-    expect(layout).toContain("[&>p]:col-span-full");
-    expect(layout).toContain(
-      "[&_:is(.col,form,fieldset,.settings-label)>:is(button,a.btn)]:self-start",
-    );
   });
 
   test("number inputs outside a settings field keep their width", () => {

@@ -238,40 +238,4 @@ export default [
     ready: METER,
     act: detailed,
   },
-  {
-    name: "issue-meter-zz-probe",
-    path: "/issues/ENG-102",
-    api: running,
-    widths: [1440],
-    ready: METER,
-    act: async (page: Page) => {
-      await detailed(page);
-      await page.evaluate(`(() => {
-        const box = (el) => {
-          if (!el) return "none";
-          const r = el.getBoundingClientRect();
-          const cs = getComputedStyle(el);
-          return Math.round(r.top) + "-" + Math.round(r.bottom) + " d=" + cs.display + " rows=" + cs.gridTemplateRows + " pad=" + cs.padding + " mar=" + cs.margin;
-        };
-        const d = document.querySelector(".issue-meter");
-        const s = d.querySelector("summary");
-        const slot = document.querySelector('[data-issue-slot="summary"]');
-        const lines = [
-          "details " + box(d),
-          "summary " + box(s),
-          ...[...s.children].map((c, i) => "child" + i + " " + box(c)),
-          "after " + getComputedStyle(s, "::after").display + " " + getComputedStyle(s, "::after").gridArea,
-          "table " + box(d.querySelector(".issue-meter-table")),
-          "note " + box(d.querySelector(".issue-meter-billnote")),
-          "slot " + box(slot) + " kids=" + slot.children.length + " " + [...slot.children].map((c) => c.tagName).join(","),
-          "stages " + box(document.querySelector(".issue-stages")),
-          "ua " + navigator.userAgent,
-        ];
-        const out = document.createElement("pre");
-        out.textContent = lines.join("\\n");
-        out.style.cssText = "position:fixed;left:0;top:0;z-index:9999;background:#fff;color:#000;font:11px monospace;padding:8px;white-space:pre-wrap;width:1440px";
-        document.body.append(out);
-      })()`);
-    },
-  },
 ] satisfies Screen[];

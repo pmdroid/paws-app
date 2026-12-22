@@ -6,20 +6,6 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
-  font-family: "Bricolage";
-  src: url("../fonts/bricolage.woff2") format("woff2");
-  font-weight: 400 800;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "DM Mono";
-  src: url("../fonts/dm-mono.woff2") format("woff2");
-  font-weight: 400 500;
-  font-display: swap;
-}
-
-@font-face {
   font-family: "Inter";
   src: url("../fonts/inter.woff2") format("woff2");
   font-weight: 100 900;
@@ -105,7 +91,6 @@
   --state-ok: var(--ok-text);
   --state-failed: var(--bad-text);
   --state-recovering: var(--wait-text);
-  --state-live: var(--ok-text);
   --state-warn: var(--wait-text);
 }
 
@@ -178,9 +163,7 @@ html.dark {
   --color-state-ok: var(--state-ok);
   --color-state-failed: var(--state-failed);
   --color-state-recovering: var(--state-recovering);
-  --color-state-live: var(--state-live);
   --color-state-warn: var(--state-warn);
-  --color-gauge: var(--accent);
   --spacing-sidebar: 216px;
   --radius-base: var(--radius-m);
   --font-weight-base: 400;
@@ -467,18 +450,13 @@ a.evidence-thumb:focus-visible {
   outline-offset: 4px;
 }
 
-.run-page,
 .closeout-section,
-.run-activity,
 .check-list,
 .run-heading {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 1rem;
-}
-.run-page {
-  gap: 1.5rem;
 }
 .run-heading h1 {
   line-height: 1.15;
@@ -539,28 +517,6 @@ a.evidence-thumb:focus-visible {
 .journey-activity {
   margin: 0;
   font-size: 0.875rem;
-}
-.journey-needs b {
-  color: var(--state-awaiting);
-}
-.journey-failed b {
-  color: var(--state-failed);
-}
-.issue-card {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1rem 1.25rem;
-  background: var(--secondary-background);
-}
-.issue-card > h2,
-.issue-card > .between h2 {
-  font-size: 1rem;
-  font-weight: 600;
-}
-.issue-card .results-card {
-  border: 0;
-  padding: 0;
-  background: transparent;
 }
 .history-transcript {
   font-weight: 600;
@@ -818,15 +774,11 @@ a.evidence-thumb:focus-visible {
   }
 }
 @media (max-width: 500px) {
-  .issue-card {
-    padding: 0.875rem;
-  }
   .closeout-result {
     align-items: start;
   }
 }
 
-.run-page > .crumbs,
 #page-content > div > .crumbs {
   display: none;
 }
@@ -932,8 +884,7 @@ dialog.review-draw {
 }
 .issue-results,
 .item-timeline,
-.fix-rounds,
-.issue-relations {
+.fix-rounds {
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -1199,12 +1150,6 @@ dialog.review-draw {
   gap: 0.5rem;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.merge-steps > li[data-step="run"] .merge-step-mark {
-  color: var(--main);
-}
-.merge-steps > li[data-step="done"] .merge-step-mark {
-  color: var(--state-ok);
 }
 /* Findings in rule and risk decisions. */
 .bypass-finding {
