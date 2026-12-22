@@ -298,14 +298,6 @@ export function linearConnectionMarkup(name: string): string {
   )}</section>`;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 async function signOut(csrfToken: string) {
   const response = await fetch("/api/auth/logout", {
     method: "POST",
