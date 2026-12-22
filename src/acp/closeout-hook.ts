@@ -118,14 +118,6 @@ export function codexHookHash(body: Record<string, unknown>): string {
   return `sha256:${createHash("sha256").update(canonicalJson(body)).digest("hex")}`;
 }
 
-export function codexConfigWithStopHook(
-  source: string,
-  stateKey: string,
-  trustedHash: string,
-): string {
-  return codexConfigWithTrustedHooks(source, [{ key: stateKey, hash: trustedHash }]);
-}
-
 /** Turn hooks on and trust each listed hook, the same way for Closeout's and the workspace's. */
 export function codexConfigWithTrustedHooks(
   source: string,

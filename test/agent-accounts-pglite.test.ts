@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import {
   AgentAccountError,
   accountSlotsInUseSteps,
-  agentAccountConcurrencySteps,
   bindAgentAccountSteps,
   commandAccountSteps,
   createAgentAccountSteps,
@@ -190,8 +189,6 @@ describePglite((connect) => {
         }),
       ),
     ).toBe(3);
-    expect(await db.run((q) => agentAccountConcurrencySteps(q, a.id))).toBe(3);
-    expect(await db.run((q) => agentAccountConcurrencySteps(q, b.id))).toBeNull();
     expect(await code(db.run((q) => getAgentAccountSteps(q, "other", a.id)))).toBe(
       "foreign_workspace",
     );

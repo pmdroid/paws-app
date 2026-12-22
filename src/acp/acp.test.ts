@@ -7,8 +7,7 @@ import { git } from "./git";
 import * as gitCommands from "./git";
 import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
-import { probeAgentProfile } from "./probe";
-import { checkOwnLogin, runAgent, withTimeout } from "./run";
+import { runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
 import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import * as closeoutSpec from "../closeout-spec";
@@ -65,19 +64,25 @@ test("initialize reports auth methods and does not call authenticate", async () 
     steps: [],
   };
   const files = await writeScript(layout.root, script);
-  const auth = await checkOwnLogin({
+  const { auth } = await runAgent({
     role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "auth-methods",
+    prompt: "",
+    prepareOnly: true,
+    checkpoint: false,
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
     command: process.execPath,
     args: fakeAgentArgs(files),
-    env: agentEnv(),
   });
-  expect(auth.authenticateCalled).toBe(false);
-  expect(auth.credentialsRead).toBe(false);
-  expect(auth.terminalAuthAdvertised).toBe(true);
-  expect(auth.protocolAuthAdvertised).toBe(true);
-  expect(auth.authMethods.map((method) => method.id)).toEqual(["claude-ai-login", "api-key"]);
+  expect(auth!.authenticateCalled).toBe(false);
+  expect(auth!.credentialsRead).toBe(false);
+  expect(auth!.terminalAuthAdvertised).toBe(true);
+  expect(auth!.protocolAuthAdvertised).toBe(true);
+  expect(auth!.authMethods.map((method) => method.id)).toEqual(["claude-ai-login", "api-key"]);
   const trace = await readResult(files.resultPath);
-  expect(trace.methods).toEqual(["initialize"]);
   expect(trace.methods).not.toContain("authenticate");
 });
 
@@ -1781,7 +1786,6 @@ test("grok with no auth method posts the login line and does not hang", async ()
   ).toBe(true);
   expect(events.some((event) => event.type === "session_started")).toBe(false);
   const trace = await readResult(files.resultPath);
-  expect(trace.methods).toEqual(["initialize"]);
   expect(trace.authenticate).toBeUndefined();
 });
 
@@ -2495,41 +2499,7 @@ test("a read-only reviewer refused a terminal tool with only allow options keeps
   ]);
 });
 
-test("connection probe verifies the model in a disposable session", async () => {
-  const layout = await layoutRepo();
-  const files = await writeScript(layout.root, {
-    model: "gpt-model-a",
-    models: ["gpt-model-a", "gpt-model-b"],
-    efforts: ["low", "medium", "high"],
-    steps: [{ type: "end" }],
-  });
-  const prior = process.env.PAWS_CODEX_ACP;
-  process.env.PAWS_CODEX_ACP = `${process.execPath} ${fakeAgent} ${files.resultPath} ${files.scriptPath}`;
-  try {
-    const result = await probeAgentProfile({
-      profile: { agent: "codex", model: "gpt-model-b" },
-      pawsRoot: layout.pawsRoot,
-      worktree: layout.worktree,
-    });
-    expect(result.ok).toBe(true);
-    expect(result.model).toBe("gpt-model-b");
-    expect(result.models.map((model) => model.id)).toEqual(["gpt-model-a", "gpt-model-b"]);
-    expect(result.effort).toBe("medium");
-    expect(result.efforts.map((effort) => effort.id)).toEqual(["low", "medium", "high"]);
-    expect(result.fast).toBe(false);
-    expect((await readResult(files.resultPath)).methods).toEqual([
-      "initialize",
-      "session/new",
-      "session/set_config_option",
-      "session/prompt",
-    ]);
-  } finally {
-    if (prior === undefined) delete process.env.PAWS_CODEX_ACP;
-    else process.env.PAWS_CODEX_ACP = prior;
-  }
-});
-
-test("connection probe reports fast for the models that offer it", async () => {
+test("ACP reports fast for the models that offer it", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, {
     model: "gpt-model-a",
@@ -2539,44 +2509,24 @@ test("connection probe reports fast for the models that offer it", async () => {
     fastId: "fast-mode",
     steps: [{ type: "end" }],
   });
-  const prior = process.env.PAWS_CODEX_ACP;
-  process.env.PAWS_CODEX_ACP = `${process.execPath} ${fakeAgent} ${files.resultPath} ${files.scriptPath}`;
-  try {
-    for (const [model, fast] of [
-      ["gpt-model-a", false],
-      ["gpt-model-b", true],
-    ] as const) {
-      const result = await probeAgentProfile({
-        profile: { agent: "codex", model },
-        pawsRoot: layout.pawsRoot,
-        worktree: layout.worktree,
-      });
-      expect(result.ok).toBe(true);
-      expect(result.fast).toBe(fast);
-    }
-  } finally {
-    if (prior === undefined) delete process.env.PAWS_CODEX_ACP;
-    else process.env.PAWS_CODEX_ACP = prior;
-  }
-});
-
-test("connection probe fails when the agent cannot identify its default model", async () => {
-  const layout = await layoutRepo();
-  const files = await writeScript(layout.root, { model: null, steps: [{ type: "end" }] });
-  const prior = process.env.PAWS_CODEX_ACP;
-  process.env.PAWS_CODEX_ACP = `${process.execPath} ${fakeAgent} ${files.resultPath} ${files.scriptPath}`;
-  try {
-    const result = await probeAgentProfile({
-      profile: { agent: "codex", model: null },
+  for (const [model, fast] of [
+    ["gpt-model-a", false],
+    ["gpt-model-b", true],
+  ] as const) {
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "codex", model },
+      itemId: "ENG-1",
+      runId: `fast-${model}`,
+      prompt: "implement",
+      worktreePath: layout.worktree,
       pawsRoot: layout.pawsRoot,
-      worktree: layout.worktree,
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+      checkpoint: false,
     });
-    expect(result.ok).toBe(false);
-    expect(result.model).toBeNull();
-    expect(result.message).toContain("model");
-  } finally {
-    if (prior === undefined) delete process.env.PAWS_CODEX_ACP;
-    else process.env.PAWS_CODEX_ACP = prior;
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.fast).toBe(fast);
   }
 });
 

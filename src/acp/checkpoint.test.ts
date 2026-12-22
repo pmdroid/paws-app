@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { commitCheckpoint, commitCheckpointSync } from "./checkpoint";
+import { commitCheckpoint } from "./checkpoint";
 import { git } from "./git";
 import * as gitCommands from "./git";
 import { createWorktree, ensureBareMirror } from "./worktree";
@@ -14,23 +14,22 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-test("shutdown commits dirty files onto the item branch", async () => {
+test("a checkpoint commits dirty files onto the item branch", async () => {
   const layout = await itemWorktree("ENG-21");
   await writeFile(join(layout.worktree.path, "notes.txt"), "dirty\n");
 
-  const checkpoint = commitCheckpointSync(layout.worktree.path);
+  const checkpoint = await commitCheckpoint(layout.worktree.path);
   expect(checkpoint.committed).toBe(true);
   expect(checkpoint.sha).toBe(
     (await git(["-C", layout.worktree.path, "rev-parse", "HEAD"])).trim(),
   );
   expect((await git(["-C", layout.worktree.path, "log", "-1", "--format=%s"])).trim()).toBe(
-    "wip: shutdown",
+    "wip: checkpoint",
   );
   expect((await git(["-C", layout.worktree.path, "branch", "--show-current"])).trim()).toBe(
     "paws/eng-21",
   );
-  expect(commitCheckpointSync(layout.worktree.path).committed).toBe(false);
-  expect(commitCheckpointSync(join(layout.root, "missing")).committed).toBe(false);
+  expect((await commitCheckpoint(layout.worktree.path)).committed).toBe(false);
 }, 20_000);
 
 test("checkpoint excludes exact private paths despite ignore negation and force-added index entries", async () => {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   insertQueuedItem,
-  listWorkItemFacts,
+  listWorkItemFactsSteps,
   putWorkspaceUser,
   saveWorkItemProject,
   type Db,
@@ -39,7 +39,7 @@ test("lists each item's owner, Linear project, and creation time", async () => {
   });
   await owner(db, userId, older.id);
 
-  expect(await listWorkItemFacts(db)).toEqual([
+  expect(await db.run((q) => listWorkItemFactsSteps(q))).toEqual([
     {
       itemId: solo.id,
       owner: null,

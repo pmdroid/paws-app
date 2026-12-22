@@ -1,5 +1,5 @@
 import { eq, inArray, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export function* recordBlockerChecksSteps(q: Q, itemIds: readonly string[], at: number) {
   const { itemBlockerCheck } = q.t;
@@ -25,10 +25,6 @@ export function* blockerCheckedAtSteps(q: Q, itemId: string) {
       .where(eq(itemBlockerCheck.itemId, itemId)),
   );
   return row?.at ?? null;
-}
-
-export async function blockerCheckedAt(store: Db, itemId: string): Promise<number | null> {
-  return store.run((q) => blockerCheckedAtSteps(q, itemId));
 }
 
 export function* blockerCheckedAtForItemsSteps(q: Q, itemIds: readonly string[]) {

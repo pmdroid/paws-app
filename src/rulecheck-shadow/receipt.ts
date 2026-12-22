@@ -42,7 +42,6 @@ const receiptSchema = z.looseObject({
 
 export type RulecheckReceipt = z.infer<typeof receiptSchema>;
 export type RulecheckPhase = z.infer<typeof phaseSchema>;
-export type RulecheckOutcome = z.infer<typeof outcomeSchema>;
 
 export function parseRulecheckReceipt(
   text: string,

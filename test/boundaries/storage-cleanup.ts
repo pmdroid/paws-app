@@ -1,1 +1,1 @@
-export default ["config", "db", "journal", "runner-protocol", "storage-usage", "webhook-body"];
+export default ["config", "db", "journal", "runner-protocol"];

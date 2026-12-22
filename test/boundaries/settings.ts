@@ -1,9 +1,7 @@
 export default [
-  "alerts",
   "agent-catalog",
   "runner-placement",
   "repository-config",
-  "acp",
   "metrics",
   "closeout-spec",
   "journal",
@@ -14,8 +12,6 @@ export default [
   "db",
   "skills",
   "workspace",
-  "worktree-checkout",
   "runner-transcript-config",
-  "runner-protocol",
   "telemetry",
 ];

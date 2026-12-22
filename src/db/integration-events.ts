@@ -60,12 +60,6 @@ export function* latestGitHubDeliverySteps(q: Q) {
   return row ?? null;
 }
 
-export async function latestGitHubDelivery(
-  store: Db,
-): Promise<Pick<IntegrationEvent, "event" | "receivedAt"> | null> {
-  return store.run((q) => latestGitHubDeliverySteps(q));
-}
-
 export function* githubDeliveryRecordedSteps(q: Q, deliveryId: string) {
   const { githubDelivery } = q.t;
   const row = yield* q.one(

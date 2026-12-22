@@ -7,7 +7,6 @@ import {
   missingResultReason,
   loggedSessionCloseout,
   readSessionCloseout,
-  sessionCloseoutAccepted,
   sessionCloseoutResult,
   writeSessionCloseout,
 } from "./session-report";
@@ -42,14 +41,6 @@ test("a clear closeout session report accepts command checks for that commit", (
     blocked: null,
     bypassed: false,
   });
-  expect(sessionCloseoutAccepted(clear)).toBe(true);
-  expect(sessionCloseoutAccepted(JSON.stringify({ pending: ["test"], blocked: null }))).toBe(false);
-  expect(
-    sessionCloseoutAccepted(
-      JSON.stringify({ pending: [], blocked: "changed paths are unavailable" }),
-    ),
-  ).toBe(false);
-  expect(sessionCloseoutAccepted(undefined)).toBe(false);
   const root = mkdtempSync(join(tmpdir(), "paws-session-closeout-"));
   roots.push(root);
   const path = join(root, "closeout-session.json");

@@ -91,8 +91,6 @@ export {
   VISUAL_REVIEW_ANSWERERS,
   VISUAL_REVIEW_OPTIONS,
   VISUAL_REVIEW_QUESTION,
-  VISUAL_REVIEW_REMINDER,
-  VISUAL_REVIEW_REMINDER_MS,
   type StoredVisualReview,
   type VisualReviewAnswer,
   type VisualReviewCarry,

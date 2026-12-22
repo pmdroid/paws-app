@@ -1,58 +1,50 @@
-export { classifyTask, parseTaskClassification, type TaskClassification } from "./task-classifier";
-export { parsePlanResult, planDecision, type PlanDecision, type PlanResult } from "./plan-proposal";
-export { classifyCandidateRisk, highRiskPathsFileAt, type RiskGit } from "./candidate-risk";
+export { classifyTask, parseTaskClassification } from "./task-classifier";
+export { parsePlanResult, planDecision } from "./plan-proposal";
+export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,
   activityFromAcpEvent,
   createAcpActivityReporter,
 } from "./activity";
-export { deliverLinearOutbox, type EvidenceUploads } from "./dispatch";
+export { deliverLinearOutbox } from "./dispatch";
 export { activityDetail } from "./activity-policy";
-export { hintedRepository, repositoryAnswer, rankRepositories } from "./repository-selection";
+export { hintedRepository, repositoryAnswer } from "./repository-selection";
 export {
   GitHubInstallationCheck,
-  noRepositoryDenial,
   notTeamMemberDenial,
-  unmappedRepositoryDenial,
   type GitHubDenial,
   type GitHubIntegration,
-  type GitHubInstallationPhase,
 } from "./github-integration";
 export { FakeGitHubIntegration } from "./fake-installation";
 export {
   issueTeamNameSteps,
   teamMemberDenialSteps,
   teamRepositoryDenial,
-  workspaceAdministratorNames,
-  type TeamScope,
 } from "./repository-access";
 export {
   createAcpCodexReviewer,
   createReviewCommandReviewer,
-  hiddenPathsPrompt,
   implementPrompt,
   parseFindings,
   type AgentLaunch,
-  type AgentPurpose,
 } from "./agents";
 export {
   Orchestrator,
-  workContextValuesSteps,
   attachOrchestrator,
   type OrchestratorOptions,
   type ExecutionChanges,
   type RepositoryBinding,
 } from "./orchestrator";
 export { itemPathId, worktreeBranch } from "./sources";
-export { askCloseoutHelp, type CloseoutHelp, type CloseoutHelpCheck } from "./closeout-help";
+export { askCloseoutHelp } from "./closeout-help";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
 export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
 export { HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS } from "./hand-merges";
 
 export { handleLinearAdministration, stopUndelegatedIssue } from "./linear-administration";
-export { closeClosedIssueTasks, issueClosedResponse, type ClosedIssueTask } from "./issue-closed";
+export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
 export {
   FAILED_ISSUE_SWEEP_JOB,
   FAILED_ISSUE_SWEEP_MS,
@@ -71,13 +63,11 @@ export {
   evidenceSectionUrl,
   evidenceThoughts,
   createLinearArtifactPublisher,
-  EVIDENCE_INLINE_LIMITS,
   createLinearArtifactReader,
   backfillLinearSnapshots,
   importLinearUploadManifests,
   unimportedLinearUploadManifests,
   type LinearSnapshotBackfill,
-  type EvidenceSink,
   type LinearArtifactObjects,
 } from "./artifacts";
 
@@ -86,23 +76,9 @@ export { refreshLinearNotificationContext } from "./linear-notification-context"
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
-export { LinearAccessRemovedError } from "./linear-task-access";
 export { authorizeLinearTask } from "./linear-task-access";
 export { restart, halt, askSteps } from "./operations";
-export {
-  closeLinkAsksOnHead,
-  decideLinkAsk,
-  guideLinkAsk,
-  LINK_ASK_NEEDS_PUBLIC_URL,
-  linkAskAvailable,
-  linkAskUrl,
-  remindLinkAsk,
-  reverifyBypassedSteps,
-  BYPASS_REPLY_NOTE,
-  RULE_REPLY_NOTE,
-  type LinkAskBypass,
-  type LinkAskEffects,
-} from "./link-ask";
+export { decideLinkAsk, remindLinkAsk } from "./link-ask";
 export { VISUAL_REVIEW_NEEDS_LINK, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
 export {
   failedReviewFindings,
@@ -112,7 +88,6 @@ export {
   pawsIssueUrl,
   reviewFindingGroups,
   type OpenFinding,
-  type OpenItems,
 } from "./open-findings";
 export { parseFindingDecisions } from "./review-replies";
 export {
@@ -126,9 +101,7 @@ export {
   askRiskApproval,
   riskApprovalFor,
   riskGateOn,
-  RISK_ANSWERERS,
   RISK_GATE_NEEDS_PUBLIC_URL,
-  RISK_REPLY_NOTE,
 } from "./risk-approval";
 
 export { RiskDisplayReader } from "./risk-display";
@@ -140,7 +113,6 @@ export {
   deliverLinearComments,
   linearCommentBrief,
   type LinearCommentPolicy,
-  type LinearConversations,
 } from "./linear-comments";
 
 export { repositoryAtPath } from "./repository-location";

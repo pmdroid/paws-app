@@ -76,14 +76,6 @@ export type GitExec = (
   options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
 
-export type AppCredentials = {
-  appId: string;
-  installationId: string;
-  privateKeyPem: string;
-  owner: string;
-  repo: string;
-};
-
 export class GitHubTokenError extends Error {
   readonly body?: unknown;
   readonly status?: number;

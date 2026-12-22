@@ -49,7 +49,6 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
-  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   removeLinkAskUrlSteps,
@@ -61,7 +60,6 @@ import {
   VISUAL_REVIEW_ROUNDS,
   type StoredQuestion,
   type StoredVisualReview,
-  VISUAL_REVIEW_REMINDER,
 } from "../questions";
 
 type DueReview = { requirement: ResolvedEvidence; evidenceIds: string[] } | null;
@@ -302,43 +300,6 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
 /** Why a localhost-only Paws leaves a human visual review unapproved. */
 export const VISUAL_REVIEW_NEEDS_LINK =
   "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
-
-/** Posts the one reminder while the review is still open and the task still waits on it. */
-export async function remindVisualReview(
-  store: Db,
-  questionId: string,
-  now: number,
-): Promise<boolean> {
-  const question = await store.run((q) => getQuestionSteps(q, questionId));
-  if (
-    question === null ||
-    question.status !== "open" ||
-    !(await store.run((q) => getVisualReviewSteps(q, questionId)))
-  )
-    return false;
-  const item = await store.run((q) => getWorkItemSteps(q, question.itemId));
-  if (item === null || item.state !== "awaiting_input" || item.cancelRequested) return false;
-  // Work with no Linear session shows the review on its Paws session page; Linear gets no reminder.
-  if (pawsOnlySession(item)) return false;
-  await store.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: question.sessionId,
-      delivery: "ordered",
-      idempotencyKey: `visual-review-reminder:${questionId}`,
-      payload: {
-        id: randomUUID(),
-        sessionId: question.sessionId,
-        questionId,
-        body: VISUAL_REVIEW_REMINDER,
-        options: [],
-      },
-      now,
-    }),
-  );
-  return true;
-}
 
 /** A thought on the session while the task waits, when progress posts are held back. */
 export function* postNoteSteps(

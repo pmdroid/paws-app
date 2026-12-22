@@ -1,7 +1,7 @@
 import {
   emitJobReady,
   markReviewReplyPostedSteps,
-  recordReviewReplies,
+  recordReviewRepliesSteps,
   getRunSteps,
   getWorkItemSteps,
   markRunSteps,
@@ -285,7 +285,9 @@ export async function recordReplyTargets(
   targets: readonly NewReviewReply[],
   now: number,
 ): Promise<void> {
-  await recordReviewReplies(store, { itemId, restartKey, replies: targets, now });
+  await store.run((q) =>
+    recordReviewRepliesSteps(q, { itemId, restartKey, replies: targets, now }),
+  );
 }
 
 const LINE =

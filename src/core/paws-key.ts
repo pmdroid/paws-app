@@ -31,12 +31,6 @@ export function pawsKey(prefix: string, n: number): string {
   return `${prefix}-${n}`;
 }
 
-/** What comes before the last dash of a key, or `null` for a key without one. */
-export function workKeyPrefix(key: string): string | null {
-  const dash = key.lastIndexOf("-");
-  return dash > 0 ? key.slice(0, dash) : null;
-}
-
 /**
  * The prefixes Paws may use, in order: the preferred one, then `<preferred>_2`, `<preferred>_3`
  * and so on, each kept within the prefix format.

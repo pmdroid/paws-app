@@ -260,14 +260,6 @@ export function* setFindingGroupingSteps(q: Q, workspaceId: string, on: boolean)
   );
 }
 
-export async function setFindingGrouping(
-  store: Db,
-  workspaceId: string,
-  on: boolean,
-): Promise<void> {
-  await store.run((q) => setFindingGroupingSteps(q, workspaceId, on));
-}
-
 export type FindingGroupRunCursor = {
   fingerprint: string;
   findingCursor: number;

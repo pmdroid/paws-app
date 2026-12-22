@@ -153,10 +153,6 @@ export function* markSkillRemovedSteps(q: Q, name: string, now: number) {
   );
 }
 
-export async function markSkillRemoved(store: Db, name: string, now: number): Promise<void> {
-  await store.run((q) => markSkillRemovedSteps(q, name, now));
-}
-
 /** A skill as a runner last reported it in its heartbeat. */
 export type RunnerSkillStatus = {
   name: string;
@@ -277,10 +273,6 @@ export function* listRunnerSkillsSteps(q: Q, runnerId: string) {
   return rows as RunnerSkillStatus[];
 }
 
-export async function listRunnerSkills(store: Db, runnerId: string): Promise<RunnerSkillStatus[]> {
-  return store.run((q) => listRunnerSkillsSteps(q, runnerId));
-}
-
 export type RunnerSkillState = "up_to_date" | "installing" | "out_of_date" | "failed";
 
 export type RunnerSkillView = {
@@ -380,13 +372,6 @@ export function* skillRolloutsSteps(q: Q, pins?: readonly SkillPin[]): Steps<Ski
   return [...rollouts.values()];
 }
 
-export async function skillRollouts(
-  store: Db,
-  pins?: readonly SkillPin[],
-): Promise<SkillRollout[]> {
-  return store.run((q) => skillRolloutsSteps(q, pins));
-}
-
 export type RunHook = { name: string; event: HookEvent };
 
 export type RunAgentSetup = {
@@ -470,8 +455,4 @@ export function* runAgentSetupsSteps(
           ],
     ),
   );
-}
-
-export async function runAgentSetup(store: Db, runId: string): Promise<RunAgentSetup | null> {
-  return store.run((q) => runAgentSetupSteps(q, runId));
 }

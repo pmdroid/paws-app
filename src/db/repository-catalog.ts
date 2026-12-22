@@ -10,10 +10,6 @@ export type CatalogEntry = {
   defaultBranch: string;
 };
 
-export async function listRepositoryCatalog(store: Db): Promise<CatalogEntry[]> {
-  return store.run((q) => listRepositoryCatalogSteps(q));
-}
-
 export function* listRepositoryCatalogSteps(q: Q): Steps<CatalogEntry[]> {
   const { repositoryCatalog } = q.t;
   return yield* q.all(
@@ -84,10 +80,6 @@ export function teamRepositoryAllowedSql(
   repositorySql: string,
 ): string {
   return `(EXISTS (SELECT 1 FROM workspace_repository scope_link WHERE scope_link.workspace_id = ${workspaceSql} AND scope_link.team_id = ${teamSql} AND lower(scope_link.repository) = ${repositorySql}) OR (NOT EXISTS (SELECT 1 FROM workspace_repository scope_team WHERE scope_team.workspace_id = ${workspaceSql} AND scope_team.team_id = ${teamSql}) AND EXISTS (SELECT 1 FROM repository_catalog scope_catalog WHERE scope_catalog.repository = ${repositorySql})))`;
-}
-
-export async function listTeamRepositories(store: Db, sessionId: string): Promise<string[]> {
-  return store.run((q) => listTeamRepositoriesSteps(q, sessionId));
 }
 
 export async function listRepositoryCandidates(
@@ -182,13 +174,4 @@ export function* teamRepositoryAllowedSteps(
       .limit(1),
   );
   return cataloged !== undefined;
-}
-
-export async function teamRepositoryAllowed(
-  store: Db,
-  workspaceId: string,
-  teamId: string,
-  repository: string,
-): Promise<boolean> {
-  return store.run((q) => teamRepositoryAllowedSteps(q, workspaceId, teamId, repository));
 }
