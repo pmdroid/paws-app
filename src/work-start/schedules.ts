@@ -181,6 +181,11 @@ export async function createWorkSchedule(
       return refuse("not_proposed", "Only work that has not started can be scheduled.");
     if (start.version !== input.version)
       return refuse("changed", "The work changed after you looked at it. Check it again first.");
+    if (
+      item.issue != null ||
+      (yield* db.filedIssueOriginsSteps(q, db.ITEM_DEPENDENCY, item.id)).length
+    )
+      return refuse("not_found", "Choose a standalone native saved proposal.");
     const brief = item.brief?.issue;
     if (!brief) return refuse("not_proposed", "Only a saved brief can be scheduled.");
     const now = input.now ?? Date.now();
@@ -275,7 +280,7 @@ function* advance(
 
 export async function runWorkScheduleOccurrence(
   store: db.Db,
-  input: { scheduleId: string; now?: number },
+  input: { scheduleId: string; localDate?: string; now?: number },
 ) {
   const result = await store.transaction(function* (q) {
     const schedule = yield* db.workScheduleSteps(q, input.scheduleId, true);
@@ -288,6 +293,12 @@ export async function runWorkScheduleOccurrence(
     )
       return { status: "skipped" as const, scheduleId: schedule.id };
     const recurrence = recurrenceOf(schedule);
+    const expectedDay = localDay(schedule.nextOccurrence, schedule.timeZone);
+    if (
+      input.localDate !== undefined &&
+      input.localDate !== dateText(expectedDay.year, expectedDay.month, expectedDay.day)
+    )
+      return { status: "skipped" as const, scheduleId: schedule.id };
     const today = occurrenceOnDay(recurrence, now);
     const occurrence = today !== null && today.at <= now ? today : null;
     if (occurrence === null) {
@@ -311,25 +322,9 @@ export async function runWorkScheduleOccurrence(
       repository: schedule.repository,
       mode: schedule.mode as TaskMode,
       idempotencyKey: `schedule:${schedule.id}:${occurrence.localDate}`,
-      needsApproval: false,
+      needsApproval: true,
       now,
     });
-    if (saved.ok && saved.created) {
-      for (const origin of yield* db.filedIssueOriginsSteps(
-        q,
-        db.ITEM_DEPENDENCY,
-        schedule.sourceItemId,
-      ))
-        yield* db.recordItemFiledIssueSteps(q, {
-          ...origin,
-          sourceRef: saved.item.id,
-          identifier: saved.item.key,
-          title: saved.item.title,
-          started: false,
-          runId: null,
-          filedAt: now,
-        });
-    }
     const next = nextOccurrence({ ...recurrence, after: occurrence.at });
     const updated = yield* advance(q, schedule, next, now, saved.ok ? null : saved.refusal.message);
     const nextAt = updated?.nextOccurrence ?? null;
@@ -356,17 +351,23 @@ export function workScheduleJobHandler(
   now: () => number = Date.now,
 ): (job: db.Job) => Promise<void> {
   return async (job) => {
-    const payload = job.payload as { scheduleId?: unknown } | null;
-    if (typeof payload?.scheduleId !== "string") return;
+    const payload = job.payload as { scheduleId?: unknown; localDate?: unknown } | null;
+    if (typeof payload?.scheduleId !== "string" || typeof payload.localDate !== "string") return;
     try {
-      await runWorkScheduleOccurrence(store, { scheduleId: payload.scheduleId, now: now() });
+      await runWorkScheduleOccurrence(store, {
+        scheduleId: payload.scheduleId,
+        localDate: payload.localDate,
+        now: now(),
+      });
     } catch (error) {
       if (job.attempts < job.maxAttempts) throw error;
       const at = now();
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = "Paws could not save this occurrence after retrying.";
       await store.transaction(function* (q) {
         const s = yield* db.workScheduleSteps(q, payload.scheduleId as string, true);
         if (s?.state !== "active" || s.nextOccurrence === null || s.nextOccurrence > at) return;
+        const day = localDay(s.nextOccurrence, s.timeZone);
+        if (payload.localDate !== dateText(day.year, day.month, day.day)) return;
         const next = nextOccurrence({ ...recurrenceOf(s), after: Math.max(at, s.nextOccurrence) });
         yield* advance(q, s, next, at, reason);
       });

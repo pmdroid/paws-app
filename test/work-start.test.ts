@@ -428,7 +428,7 @@ test("one proposal per local occurrence", async () => {
     expect.objectContaining({
       itemId: proposal.id,
       idempotencyKey: `schedule:${schedule.id}:2026-11-01`,
-      needsApproval: 0,
+      needsApproval: 1,
       approvedBy: null,
       startedAt: null,
     }),
@@ -437,7 +437,14 @@ test("one proposal per local occurrence", async () => {
   expect(
     (await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() })).status,
   ).toBe("skipped");
-  const started = await startWork(db, { actor: ADA, itemId: proposal.id, now: clock.now() });
+  const denied = await startWork(db, { actor: ADA, itemId: proposal.id, now: clock.now() });
+  expect(!denied.ok && denied.refusal.reason).toBe("approval");
+  const started = await startWork(db, {
+    actor: ADA,
+    itemId: proposal.id,
+    now: clock.now(),
+    fromDashboardProposals: true,
+  });
   if (!started.ok) throw new Error(started.refusal.message);
   expect(await db.run((q) => itemOwnerUserIdSteps(q, proposal.id))).toBe("ada");
 });
@@ -489,6 +496,37 @@ test("paused, ended and disabled schedules save nothing and show why", async () 
     (await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: due + 172_800_000 }))
       .status,
   ).toBe("skipped");
+});
+
+test("spring gap is skipped and stale job retries cannot consume the next date", async () => {
+  const db = await openStore();
+  const now = Date.UTC(2026, 2, 7, 18);
+  const saved = await saveWork(db, request({ now }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now, localTime: "02:30" });
+  expect(schedule.nextOccurrence).toBe(Date.UTC(2026, 2, 9, 6, 30));
+  const due = schedule.nextOccurrence!;
+  expect(
+    (
+      await runWorkScheduleOccurrence(db, {
+        scheduleId: schedule.id,
+        localDate: "2026-03-08",
+        now: due,
+      })
+    ).status,
+  ).toBe("skipped");
+  const result = await Promise.all(
+    [1, 2].map(() =>
+      runWorkScheduleOccurrence(db, {
+        scheduleId: schedule.id,
+        localDate: "2026-03-09",
+        now: due,
+      }),
+    ),
+  );
+  expect(result.map((r) => r.status).sort()).toEqual(["created", "skipped"]);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.run)))).toEqual([]);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
 });
 
 test("a cancelled proposal does not start", async () => {

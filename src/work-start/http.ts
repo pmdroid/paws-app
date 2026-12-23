@@ -351,6 +351,8 @@ async function handleSchedulesRequest(
       status: 405,
       headers: { allow: collection ? "GET, POST" : "PATCH" },
     });
+  const allowed = await store.run((q) => startAllowedSteps(q, principal));
+  if (allowed !== null) return deniedWrite(allowed);
   if (method === "GET")
     return jsonResponse({
       schedules: (await listWorkSchedules(store, principal.workspaceId, principal.userId)).map(
