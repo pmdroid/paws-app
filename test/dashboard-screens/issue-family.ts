@@ -7,7 +7,7 @@ import type {
   StatusSplitDraft,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The parent of an approved split and one of its sub-issues, as the mock's `approved`, `partial`,
 // `finished`, `childask` and `childreply` scenarios show them. ENG-102 is the parent; ENG-101
@@ -163,8 +163,7 @@ function subIssueApi(): Record<string, unknown> {
 }
 
 const detailed = async (page: Page) => {
-  await page.locator("#issue-view-detailed").click();
-  await page.locator('#issue-view-detailed[aria-pressed="true"]').waitFor();
+  await showIssueView(page, "detailed");
 };
 
 /**
