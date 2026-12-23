@@ -65,6 +65,7 @@ import {
   type WorkItemState,
   type WorkBrief,
   type IssueRef,
+  type ProposedPriority,
   type RunnerCapacityWait,
   type SubIssueDraft,
 } from "../core";
@@ -129,6 +130,8 @@ export type WorkItemRecord = {
   maxCloseoutMs: number;
   /** The project the item belongs to, from its source or set when work starts. */
   projectId?: string | null;
+  /** A saved proposal's rank before start; null and normal are the same rank. */
+  proposedPriority?: ProposedPriority | null;
   /** The head Closeout last accepted. Cleared when a later verdict on that work retires it. */
   acceptedHead: string | null;
   agentMs: number;
@@ -2050,6 +2053,7 @@ function mapItem({
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
     projectId: row.projectId ?? null,
+    proposedPriority: (row.proposedPriority as ProposedPriority | null) ?? null,
     acceptedHead: row.acceptedHead ?? null,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,

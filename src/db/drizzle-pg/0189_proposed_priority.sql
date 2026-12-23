@@ -1,0 +1,2 @@
+ALTER TABLE "work_item" ADD COLUMN "proposed_priority" text;--> statement-breakpoint
+ALTER TABLE "work_item" ADD CONSTRAINT "work_item_proposed_priority" CHECK (proposed_priority IS NULL OR proposed_priority IN ('high', 'normal', 'low'));

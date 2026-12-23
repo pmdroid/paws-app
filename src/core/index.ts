@@ -17,9 +17,11 @@ export {
   type SourceIssue,
 } from "./source-events";
 export {
+  PROPOSED_PRIORITIES,
   TASK_MODES,
   isReadOnlyTaskMode,
   isResponseTaskMode,
+  type ProposedPriority,
   type ResponseTaskMode,
   type TaskMode,
 } from "./task";
