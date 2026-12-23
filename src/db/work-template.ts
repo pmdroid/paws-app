@@ -24,6 +24,22 @@ export type WorkTemplateRecord = WorkTemplateFields & {
 const owned = (table: typeof workTemplate, workspaceId: string, userId: string, id: string) =>
   and(eq(table.id, id), eq(table.workspaceId, workspaceId), eq(table.userId, userId));
 
+/** Hold membership steady until the private template operation commits. */
+export function* lockWorkTemplateMemberSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+): Steps<void> {
+  const { workspaceMember: member } = q.t;
+  yield* q.one(
+    q.orm
+      .select({ userId: member.userId })
+      .from(member)
+      .where(and(eq(member.workspaceId, workspaceId), eq(member.userId, userId)))
+      .for("share"),
+  );
+}
+
 export function* workTemplatesForUserSteps(
   q: Q,
   workspaceId: string,

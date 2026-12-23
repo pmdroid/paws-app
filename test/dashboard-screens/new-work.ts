@@ -28,6 +28,40 @@ async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
 export default [
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
   {
+    name: "new-work-template",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work": {
+        canStart: true,
+        repositories: ["acme/platform", "acme/web"],
+        modes: ["code", "answer", "plan"],
+      },
+      "/api/work/templates": {
+        templates: [
+          {
+            id: "template-weekly-usage",
+            name: "Weekly usage summary",
+            title: "Review weekly repository usage",
+            brief: "Summarize usage for the last seven days and identify meaningful changes.",
+            acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
+            repository: "acme/platform",
+            mode: "answer",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-template-action="reuse"]').click();
+      await page.waitForFunction(() => {
+        const title = document.querySelector<HTMLInputElement>('[name="title"]');
+        const mode = document.querySelector<HTMLSelectElement>('[name="mode"]');
+        return title?.value === "Review weekly repository usage" && mode?.value === "answer";
+      });
+    },
+  },
+  {
     name: "new-work-error",
     path: "/issues",
     api,

@@ -348,7 +348,7 @@ function templateReuse(template: WorkTemplate, options: NewWorkOptions): NewWork
   const repository = wanted
     ? (options.repositories.find((entry) => entry.toLowerCase() === wanted) ?? "")
     : "";
-  const mode = options.modes.includes(template.mode) ? template.mode : (options.modes[0] ?? "code");
+  const mode = template.mode;
   return {
     title: template.title,
     brief: template.brief,
@@ -403,6 +403,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   let visible = true;
   let saveToken: string | null = null;
   let changes = 0;
+  let templateChanges = 0;
   let busy = false;
   const submit = createNewWorkSubmit(
     (path, init) => fetch(path, init),
@@ -516,8 +517,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         button.closest<HTMLElement>("[data-template-item]")?.dataset["templateItem"];
       if (!templateAction || !templateId) return;
       event.preventDefault();
-      if (templateAction === "edit") editTemplate(templateId);
-      else if (templateAction === "reuse") void reuseTemplate(templateId);
+      if (templateAction === "edit" || templateAction === "reuse")
+        void loadTemplate(templateId, templateAction === "edit");
       else if (templateAction === "remove") void removeTemplate(templateId);
     });
   }
@@ -552,12 +553,15 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   }
 
   async function loadTemplates(): Promise<void> {
+    const before = templateChanges;
     const response = await fetch(NEW_WORK_TEMPLATES_PATH, {
       cache: "no-store",
       headers: { Accept: "application/json" },
     }).catch(() => null);
     if (!response?.ok) return;
-    templates = parseTemplates(await response.json().catch(() => null));
+    const list = parseTemplates(await response.json().catch(() => null));
+    if (before !== templateChanges) return;
+    templates = list;
     paintTemplates();
   }
 
@@ -567,6 +571,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   }
 
   function updateTemplate(next: WorkTemplate, remove = false): void {
+    templateChanges++;
     templates = remove
       ? templates.filter((entry) => entry.id !== next.id)
       : templates.some((entry) => entry.id === next.id)
@@ -595,28 +600,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     submit.reset();
   }
 
-  function editTemplate(itemId: string): void {
-    if (busy) return;
-    const template = templates.find((entry) => entry.id === itemId);
-    const form = root?.querySelector<HTMLFormElement>("form");
-    if (!template || !form) return;
-    editing = null;
-    editingTemplate = template;
-    loadFields(
-      form,
-      {
-        ...template,
-        acceptanceCriteria: template.acceptanceCriteria ?? "",
-        repository: template.repository ?? "",
-      },
-      template.name,
-    );
-    showError(null);
-    showStatus("");
-    form.querySelector<HTMLElement>('[name="title"]')?.focus();
-  }
-
-  async function reuseTemplate(itemId: string): Promise<void> {
+  async function loadTemplate(itemId: string, edit: boolean): Promise<void> {
     if (busy) return;
     const form = root?.querySelector<HTMLFormElement>("form");
     if (!root || !form) return;
@@ -651,14 +635,35 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         showError("Could not check your repositories and modes. Try again.");
         return;
       }
+      if (!local || root?.querySelector("form") !== form) return;
+      if (!fresh.modes.includes(template.mode)) {
+        showError("This template's mode is no longer available. Your draft has not changed.");
+        return;
+      }
+      templateChanges++;
       templates = freshTemplates;
       paintTemplates();
       options = fresh;
       const fields = templateReuse(template, fresh);
+      // Use the current choices, not the selects rendered at initial mount.
+      const option = (label: string, value: string) => {
+        const entry = document.createElement("option");
+        entry.textContent = label;
+        entry.value = value;
+        return entry;
+      };
+      const repository = form.querySelector<HTMLSelectElement>('[name="repository"]');
+      repository?.replaceChildren(
+        option("Choose later", ""),
+        ...fresh.repositories.map((name) => option(name, name)),
+      );
+      form
+        .querySelector<HTMLSelectElement>('[name="mode"]')
+        ?.replaceChildren(...fresh.modes.map((mode) => option(MODE_LABELS[mode] ?? mode, mode)));
       editing = null;
-      editingTemplate = null;
-      loadFields(form, fields);
-      showStatus("Template loaded. Review it before starting.");
+      editingTemplate = edit ? template : null;
+      loadFields(form, fields, edit ? template.name : "");
+      showStatus(edit ? "Editing template." : "Template loaded. Review it before starting.");
       form.querySelector<HTMLElement>('[name="title"]')?.focus();
     } finally {
       setBusy(false);
@@ -733,6 +738,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     const proposal = proposals.find((entry) => entry.itemId === itemId);
     const form = root?.querySelector<HTMLFormElement>("form");
     if (!proposal || !form) return;
+    editingTemplate = null;
+    setField(form, "templateName", "");
     editing = proposal;
     const select = repositorySelect(form);
     for (const old of form.querySelectorAll("option[data-proposal-repository]")) old.remove();

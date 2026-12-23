@@ -4,6 +4,7 @@ import {
   connectedRepositorySteps,
   deleteWorkTemplateSteps,
   insertWorkTemplateSteps,
+  lockWorkTemplateMemberSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
   updateWorkTemplateSteps,
@@ -379,6 +380,8 @@ function templateFields(raw: unknown): WorkTemplateFields | string {
   if (rawRepository !== null && typeof rawRepository !== "string")
     return "The repository must be text.";
   const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
+  if (value["mode"] !== undefined && value["mode"] !== null && typeof value["mode"] !== "string")
+    return "The mode must be text.";
   const mode = text("mode") ?? "code";
   if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
   return { name, title, brief, acceptanceCriteria, repository, mode: mode as TaskMode };
@@ -400,63 +403,58 @@ async function handleTemplatesRequest(
   if (collection ? method !== "GET" && method !== "POST" : method !== "PUT" && method !== "DELETE")
     return new Response(null, { status: 405, headers: { allow: methods } });
   if (method !== "GET" && !csrfAllowed(request, options)) return deniedWrite();
-  const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null)
-    return method === "GET" ? jsonResponse({ error: allowed }, 403) : deniedWrite(allowed);
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
-  if (collection && method === "GET") {
-    const templates = await store.run(function* (q) {
+  const body =
+    method === "POST" || method === "PUT"
+      ? await readBoundedJson(request, MAX_BODY).catch(() => null)
+      : null;
+  return store.transaction(function* (q) {
+    yield* lockWorkTemplateMemberSteps(q, actor.workspaceId, actor.userId);
+    const allowed = yield* startAllowedSteps(q, principal);
+    if (allowed !== null)
+      return templateId !== null
+        ? jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404)
+        : deniedWrite(allowed);
+    if (method === "GET") {
       const connected = new Set(
-        (yield* connectedRepositoriesSteps(q, principal.workspaceId)).map((name) =>
-          name.toLowerCase(),
-        ),
+        (yield* connectedRepositoriesSteps(q, actor.workspaceId)).map((name) => name.toLowerCase()),
       );
-      const rows = yield* workTemplatesForUserSteps(q, principal.workspaceId, principal.userId);
-      return rows.map((row) => templateView(row, connected));
-    });
-    return jsonResponse({ templates });
-  }
-  if (method === "DELETE") {
-    const removed = await store.run((q) =>
-      deleteWorkTemplateSteps(q, { ...actor, id: templateId! }),
-    );
-    return removed ? jsonResponse({ ok: true }) : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-  }
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  const fields = templateFields(body);
-  if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
-  const now = options.now?.() ?? Date.now();
-  const saved = await store.run(function* (q) {
+      const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
+      return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
+    }
+    if (method === "DELETE") {
+      const removed = yield* deleteWorkTemplateSteps(q, { ...actor, id: templateId! });
+      return removed
+        ? jsonResponse({ ok: true })
+        : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    }
     if (
       templateId !== null &&
-      !(yield* workTemplateExistsSteps(q, principal.workspaceId, principal.userId, templateId))
+      !(yield* workTemplateExistsSteps(q, actor.workspaceId, actor.userId, templateId))
     )
-      return { ok: false as const, missing: true, error: TEMPLATE_NOT_FOUND };
+      return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const fields = templateFields(body);
+    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
     let repository = fields.repository;
     if (repository !== null) {
-      const binding = yield* connectedRepositorySteps(q, principal.workspaceId, repository);
+      const binding = yield* connectedRepositorySteps(q, actor.workspaceId, repository);
       if (binding === null)
-        return {
-          ok: false as const,
-          missing: false,
-          error: `${repository} is not a repository this workspace has connected.`,
-        };
+        return jsonResponse(
+          { error: `${repository} is not a repository this workspace has connected.` },
+          400,
+        );
       repository = `${binding.owner}/${binding.repo}`;
     }
+    const now = options.now?.() ?? Date.now();
     const input = { ...fields, repository, ...actor, now };
-    if (templateId === null)
-      return {
-        ok: true as const,
-        row: yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) }),
-      };
-    const row = yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
-    return row === null
-      ? { ok: false as const, missing: true, error: TEMPLATE_NOT_FOUND }
-      : { ok: true as const, row };
+    const row =
+      templateId === null
+        ? yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) })
+        : yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
+    if (row === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
+    return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
   });
-  if (!saved.ok) return jsonResponse({ error: saved.error }, saved.missing ? 404 : 400);
-  const names = new Set(saved.row.repository ? [saved.row.repository.toLowerCase()] : []);
-  return jsonResponse(templateView(saved.row, names), templateId === null ? 201 : 200);
 }
 
 /**

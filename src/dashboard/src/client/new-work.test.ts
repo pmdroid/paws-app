@@ -416,6 +416,46 @@ describe("New work panel", () => {
       });
   });
 
+  test("template edit and reuse recheck access and refresh the form choices", async () => {
+    const template = { id: "tpl-1", name: "Widget sort", ...fields, repository: "acme/new" };
+    let canStart = true;
+    let checks = 0;
+    let modes = ["code"];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      expect(init?.method ?? "GET").toBe("GET");
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates")) return Response.json({ templates: [template] });
+      checks++;
+      return Response.json({
+        canStart,
+        repositories: checks === 1 ? ["acme/old"] : ["acme/new"],
+        modes,
+      });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const repository = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
+    title.value = "My unsent draft";
+    canStart = false;
+    root.querySelector<HTMLButtonElement>('[data-template-action="edit"]')!.click();
+    await until(() => checks === 2 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    canStart = true;
+    modes = ["answer"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 3 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    modes = ["code"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 4 && !title.disabled);
+    expect(title.value).toBe(fields.title);
+    expect(repository.value).toBe("acme/new");
+    expect([...repository.options].map((option) => option.value)).toEqual(["", "acme/new"]);
+    expect(opened).toEqual([]);
+  });
+
   test("a save in flight locks the fields so late edits are not discarded", async () => {
     let finish!: (response: Response) => void;
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {

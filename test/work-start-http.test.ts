@@ -563,6 +563,9 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
     expect(await response.text()).not.toContain(templateDraft.brief);
   };
   await missing("PUT", { store, principal: BEA, session });
+  const foreignMalformed = await send(updatePath, "PUT", {}, { store, principal: BEA, session });
+  expect(foreignMalformed.status).toBe(404);
+  expect((await send(templatesPath, "POST", { ...templateDraft, mode: 42 })).status).toBe(400);
   const updated = await send(updatePath, "PUT", {
     ...templateDraft,
     name: "Renamed",
@@ -580,6 +583,24 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
     templates: { repository: string | null }[];
   };
   expect(after.templates[0]?.repository).toBeNull();
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: 100 })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    ),
+  );
+  await missing("PUT");
+  await missing("DELETE");
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: null })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    ),
+  );
   expect((await send(updatePath, "DELETE")).status).toBe(200);
   await missing("PUT");
 });
