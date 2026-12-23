@@ -1,23 +1,32 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
+  claimNextJob,
   getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
+  JobLoop,
   listWorkItemEventRowsSteps,
   proposedWorkSteps,
+  workScheduleSteps,
   workStartSteps,
   type Db,
 } from "../src/db";
+import { FakeClock, JOB_KIND } from "../src/core";
 import { type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
+  createWorkSchedule,
   handleWorkRequest,
   reviseWork,
+  runWorkScheduleOccurrence,
   saveAndStartWork,
   saveWork,
   startWork,
+  updateWorkSchedule,
   WORK_PROPOSALS_PATH,
+  workScheduleJobHandler,
   type SaveWorkInput,
   type StartActor,
 } from "../src/work-start";
@@ -455,6 +464,156 @@ test("proposal priority edits keep proposer permission and approval checks", asy
   expect(revised.start.version).toBe(saved.start.version + 1);
   const staleStart = await startWork(db, { actor: ADA, itemId: saved.item.id });
   expect(!staleStart.ok && staleStart.refusal.reason).toBe("changed");
+});
+
+async function scheduleFor(
+  db: Db,
+  saved: { item: { id: string }; start: { version: number } },
+  overrides: Partial<Parameters<typeof createWorkSchedule>[1]> = {},
+) {
+  const result = await createWorkSchedule(db, {
+    actor: ADA,
+    itemId: saved.item.id,
+    version: saved.start.version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+    now: Date.UTC(2026, 11, 22, 12),
+    ...overrides,
+  });
+  if (!result.ok) throw new Error(result.refusal.message);
+  return result.schedule;
+}
+
+test("one proposal per local occurrence", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { localTime: "01:30", now: clock.now() });
+  expect(schedule.nextOccurrence).toBe(Date.UTC(2026, 10, 1, 5, 30));
+  clock.advance(schedule.nextOccurrence! - clock.now());
+  const crashed = await claimNextJob(db, {
+    now: clock.now(),
+    queues: [JOB_KIND.workSchedule],
+    leaseMs: 60_000,
+    workerId: "first",
+  });
+  clock.advance(Date.UTC(2026, 10, 1, 6, 30) - clock.now());
+  const worker = new JobLoop(db, clock, { workerId: "second" });
+  worker.register(
+    JOB_KIND.workSchedule,
+    workScheduleJobHandler(db, () => clock.now()),
+  );
+  expect((await worker.tick([JOB_KIND.workSchedule]))?.id).toBe(crashed?.id);
+  const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  const proposal = items.find((item) => item.id !== saved.item.id)!;
+  expect(items).toHaveLength(2);
+  expect(proposal).toMatchObject({ state: "proposed", sessionId: proposal.id });
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, proposal.id))).toBeNull();
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workStart)))).toContainEqual(
+    expect.objectContaining({
+      itemId: proposal.id,
+      idempotencyKey: `schedule:${schedule.id}:2026-11-01`,
+      needsApproval: 1,
+      approvedBy: null,
+      startedAt: null,
+    }),
+  );
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.run)))).toEqual([]);
+  expect(
+    (await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() })).status,
+  ).toBe("skipped");
+  const denied = await startWork(db, { actor: ADA, itemId: proposal.id, now: clock.now() });
+  expect(!denied.ok && denied.refusal.reason).toBe("approval");
+  const started = await startWork(db, {
+    actor: ADA,
+    itemId: proposal.id,
+    now: clock.now(),
+    fromDashboardProposals: true,
+  });
+  if (!started.ok) throw new Error(started.refusal.message);
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, proposal.id))).toBe("ada");
+});
+
+test("paused, ended and disabled schedules save nothing and show why", async () => {
+  const db = await openStore();
+  const source = await saveWork(db, request());
+  if (!source.ok) throw new Error(source.refusal.message);
+  const schedule = await scheduleFor(db, source, { actor: BO });
+  const due = schedule.nextOccurrence!;
+  const change = (action: "pause" | "resume" | "end", now = due) =>
+    updateWorkSchedule(db, { actor: BO, id: schedule.id, action, now });
+  expect((await change("pause", due - 1_000)).ok).toBe(true);
+  expect((await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: due })).status).toBe(
+    "skipped",
+  );
+  const resumed = await change("resume");
+  if (!resumed.ok) throw new Error(resumed.refusal.message);
+  expect(resumed.schedule.nextOccurrence).toBe(Date.UTC(2026, 11, 23, 14));
+  expect((await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: due })).status).toBe(
+    "skipped",
+  );
+  const setActive = (active: number) =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workspaceMember)
+          .set({ active })
+          .where(eq(q.t.workspaceMember.userId, "bo")),
+      ),
+    );
+  await setActive(0);
+  expect(
+    await runWorkScheduleOccurrence(db, {
+      scheduleId: schedule.id,
+      now: resumed.schedule.nextOccurrence!,
+    }),
+  ).toMatchObject({
+    status: "refused",
+    refusal: { reason: "actor" },
+  });
+  expect((await db.run((q) => workScheduleSteps(q, schedule.id)))?.failureReason).toBe(
+    "Your Paws workspace membership is not active.",
+  );
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(1);
+  await setActive(1);
+  expect((await change("end")).ok).toBe(true);
+  expect(
+    (await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: due + 172_800_000 }))
+      .status,
+  ).toBe("skipped");
+});
+
+test("spring gap is skipped and stale job retries cannot consume the next date", async () => {
+  const db = await openStore();
+  const now = Date.UTC(2026, 2, 7, 18);
+  const saved = await saveWork(db, request({ now }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now, localTime: "02:30" });
+  expect(schedule.nextOccurrence).toBe(Date.UTC(2026, 2, 9, 6, 30));
+  const due = schedule.nextOccurrence!;
+  expect(
+    (
+      await runWorkScheduleOccurrence(db, {
+        scheduleId: schedule.id,
+        localDate: "2026-03-08",
+        now: due,
+      })
+    ).status,
+  ).toBe("skipped");
+  const result = await Promise.all(
+    [1, 2].map(() =>
+      runWorkScheduleOccurrence(db, {
+        scheduleId: schedule.id,
+        localDate: "2026-03-09",
+        now: due,
+      }),
+    ),
+  );
+  expect(result.map((r) => r.status).sort()).toEqual(["created", "skipped"]);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.run)))).toEqual([]);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
 });
 
 test("a cancelled proposal does not start", async () => {

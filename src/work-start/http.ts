@@ -43,6 +43,12 @@ import {
   type StartRefusal,
   type StartWorkResult,
 } from "./start";
+import {
+  createWorkSchedule,
+  listWorkSchedules,
+  scheduleView,
+  updateWorkSchedule,
+} from "./schedules";
 
 /**
  * `GET /api/work`: whether the signed-in person may start work, and the repositories and modes
@@ -64,6 +70,12 @@ export const WORK_TEMPLATES_PATH = "/api/work/templates";
 const WORK_TEMPLATE_ROUTE = /^\/api\/work\/templates\/([a-z0-9_-]+)$/i;
 const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
 const MAX_NAME = 200;
+export const WORK_SCHEDULES_PATH = "/api/work/schedules";
+
+/** Whether a path is a lifecycle request for one schedule, or the schedule collection. */
+export function isWorkSchedulesPath(path: string): boolean {
+  return path === WORK_SCHEDULES_PATH || path.startsWith(`${WORK_SCHEDULES_PATH}/`);
+}
 
 /** What the New work form needs before it is shown. */
 export type WorkFormOptions = {
@@ -135,6 +147,7 @@ export async function handleWorkRequest(
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
   if (path === WORK_TEMPLATES_PATH || path.startsWith(`${WORK_TEMPLATES_PATH}/`))
     return handleTemplatesRequest(request, options);
+  if (isWorkSchedulesPath(path)) return handleSchedulesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
@@ -172,6 +185,7 @@ function internalStartKey(key: string): boolean {
   return (
     key.startsWith("form-files:") ||
     key.startsWith("proposal:") ||
+    key.startsWith("schedule:") ||
     key.startsWith("mcp:") ||
     key.startsWith("session.start_fresh:")
   );
@@ -507,6 +521,71 @@ async function handleTemplatesRequest(
     const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
     return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
   });
+}
+
+async function handleSchedulesRequest(
+  request: Request,
+  options: WorkRequestOptions,
+): Promise<Response | null> {
+  const { store, principal } = options;
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const path = new URL(request.url).pathname;
+  const method = request.method;
+  const collection = path === WORK_SCHEDULES_PATH;
+  if (collection ? method !== "GET" && method !== "POST" : method !== "PATCH")
+    return new Response(null, {
+      status: 405,
+      headers: { allow: collection ? "GET, POST" : "PATCH" },
+    });
+  const allowed = await store.run((q) => startAllowedSteps(q, principal));
+  if (allowed !== null) return deniedWrite(allowed);
+  if (method === "GET")
+    return jsonResponse({
+      schedules: (await listWorkSchedules(store, principal.workspaceId, principal.userId)).map(
+        scheduleView,
+      ),
+    });
+  if (!csrfAllowed(request, options)) return deniedWrite();
+  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    return jsonResponse({ error: "Send the schedule as JSON." }, 400);
+  const record = body as Record<string, unknown>;
+  const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
+  const now = options.now?.();
+  const timing = now === undefined ? {} : { now };
+  if (collection) {
+    const { itemId, version, frequency, localTime, timeZone } = record;
+    if (
+      ![itemId, frequency, localTime, timeZone].every((value) => typeof value === "string") ||
+      typeof version !== "number"
+    )
+      return jsonResponse(
+        { error: "Send itemId, version, frequency, localTime and timeZone." },
+        400,
+      );
+    const result = await createWorkSchedule(store, {
+      actor,
+      itemId: itemId as string,
+      version,
+      frequency: frequency as string,
+      localTime: localTime as string,
+      timeZone: timeZone as string,
+      sessionIds: options.sessionIds ?? [],
+      ...timing,
+    });
+    return result.ok
+      ? jsonResponse(scheduleView(result.schedule), 201)
+      : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+  }
+  const id = path.slice(WORK_SCHEDULES_PATH.length + 1);
+  if (!id || id.includes("/")) return jsonResponse({ error: "Paws has no such schedule." }, 404);
+  const action = record["action"];
+  if (action !== "pause" && action !== "resume" && action !== "end")
+    return jsonResponse({ error: "Choose pause, resume or end." }, 400);
+  const result = await updateWorkSchedule(store, { actor, id, action, ...timing });
+  return result.ok
+    ? jsonResponse(scheduleView(result.schedule))
+    : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
 }
 
 /**

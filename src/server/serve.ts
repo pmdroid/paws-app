@@ -219,6 +219,7 @@ import {
   createWorkArchiveRoute,
   createWorkRelationsRoute,
   handleWorkRequest,
+  isWorkSchedulesPath,
   WORK_API_PATH,
   WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
@@ -978,7 +979,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         path === WORK_API_PATH ||
         path === WORK_PROPOSALS_PATH ||
         path === WORK_TEMPLATES_PATH ||
-        path.startsWith(`${WORK_TEMPLATES_PATH}/`)
+        path.startsWith(`${WORK_TEMPLATES_PATH}/`) ||
+        isWorkSchedulesPath(path)
       )
         return (await handleWorkRequest(request, {
           store,

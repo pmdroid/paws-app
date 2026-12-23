@@ -12,12 +12,25 @@ import { closeWorkPanel, focusOnOpen, offerWorkPanel, showPanelError } from "./w
 export const NEW_WORK_API_PATH = "/api/work";
 export const NEW_WORK_PROPOSALS_PATH = "/api/work/proposals";
 export const NEW_WORK_TEMPLATES_PATH = "/api/work/templates";
+const SCHEDULES_PATH = "/api/work/schedules";
+
+type Schedule = {
+  id: string;
+  title: string;
+  frequency: string;
+  localTime: string;
+  timeZone: string;
+  state: string;
+  nextOccurrence: number | null;
+  failureReason: string | null;
+};
 
 export type NewWorkOptions = {
   repositories: string[];
   modes: string[];
   proposals?: ProposedWork[];
   templates?: WorkTemplate[];
+  schedules?: Schedule[];
 };
 
 export type NewWorkFields = {
@@ -238,6 +251,29 @@ export function renderProposalList(proposals: readonly ProposedWork[]): string {
   return `<section data-proposals aria-label="Saved proposals"><h3>Saved proposals</h3>${rows}</section>`;
 }
 
+function renderSchedules(
+  proposals: readonly ProposedWork[],
+  schedules: readonly Schedule[],
+): string {
+  const choices = proposals
+    .map((p) => `<option value="${esc(p.itemId)}">${esc(p.title)}</option>`)
+    .join("");
+  const rows = schedules
+    .map((s) => {
+      const next =
+        s.nextOccurrence === null
+          ? "Not scheduled"
+          : new Date(s.nextOccurrence).toLocaleString("en-US", { timeZone: s.timeZone });
+      const buttons =
+        s.state === "ended"
+          ? ""
+          : `<button class="btn sm" type="button" data-schedule-action="${s.state === "active" ? "pause" : "resume"}">${s.state === "active" ? "Pause" : "Resume"}</button><button class="btn sm" type="button" data-schedule-action="end">End</button>`;
+      return `<li class="row" data-schedule-id="${esc(s.id)}"><div><strong>${esc(s.title)}</strong><p class="muted">${esc(s.state)} · ${esc(s.frequency)} at ${esc(s.localTime)} (${esc(s.timeZone)})</p><p>Next occurrence: ${esc(next)}</p>${s.failureReason ? `<p role="alert">${esc(s.failureReason)}</p>` : ""}</div><div class="row wrap">${buttons}</div></li>`;
+    })
+    .join("");
+  return `<section class="mt-4 flex flex-col gap-3" aria-label="Recurring proposals"><h3>Recurring proposals</h3><p class="muted">Save a new proposal each time. A person still has to start it.</p>${rows ? `<ul role="list" class="flex flex-col gap-3">${rows}</ul>` : '<p class="muted">No recurring proposals yet.</p>'}${choices ? `<div class="grid gap-2"><label class="grid gap-1">Saved proposal <select data-schedule-source>${choices}</select></label><label class="grid gap-1">Repeat <select data-schedule-frequency><option value="daily">Daily</option><option value="weekly">Weekly on today's local weekday</option></select></label><label class="grid gap-1">Local time <input type="time" value="09:00" data-schedule-time></label><label class="grid gap-1">Time zone <input data-schedule-zone value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label><button class="btn" type="button" data-schedule-action="create">Schedule proposal</button></div>` : ""}</section>`;
+}
+
 export function renderNewWork(options: NewWorkOptions): string {
   const repositories = options.repositories
     .map((repository) => `<option value="${esc(repository)}">${esc(repository)}</option>`)
@@ -311,6 +347,7 @@ export function renderNewWork(options: NewWorkOptions): string {
       ),
       `<div data-new-work-proposals>${proposals}</div>`,
       `<div data-new-work-templates>${templates}</div>`,
+      `<div data-new-work-schedules>${renderSchedules(options.proposals ?? [], options.schedules ?? [])}</div>`,
     ].join(""),
   });
 }
@@ -515,6 +552,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   let options: NewWorkOptions | null = null;
   let proposals: ProposedWork[] = [];
   let templates: WorkTemplate[] = [];
+  let schedules: Schedule[] = [];
   let editing: ProposedWork | null = null;
   let editingTemplate: WorkTemplate | null = null;
   let local = false;
@@ -554,6 +592,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
           offer();
           void loadProposals();
           void loadTemplates();
+          void loadSchedules();
         })
         .catch((caughtError1) => {
           journalCaught(caughtError1, "new-work.mount.then", null);
@@ -586,7 +625,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   }
 
   function attach(element: HTMLElement, shown: NewWorkOptions): void {
-    renderMarkup(element, renderNewWork({ ...shown, proposals, templates }));
+    renderMarkup(element, renderNewWork({ ...shown, proposals, templates, schedules }));
     focusOnOpen(element);
     const form = element.querySelector<HTMLFormElement>("form");
     const discard = element.querySelector<HTMLButtonElement>("[data-new-work-discard]");
@@ -647,6 +686,14 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       if (button.hasAttribute("data-new-work-template")) {
         event.preventDefault();
         void saveTemplate();
+        return;
+      }
+      const scheduleAction = button.dataset["scheduleAction"];
+      if (scheduleAction) {
+        void changeSchedule(
+          scheduleAction,
+          button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
+        );
         return;
       }
       const action = button.dataset["proposalAction"];
@@ -714,6 +761,68 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   function paintProposals(): void {
     const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
     if (list) renderMarkup(list, renderProposalList(proposals));
+    paintSchedules();
+  }
+
+  function paintSchedules(): void {
+    const list = root?.querySelector<HTMLElement>("[data-new-work-schedules]");
+    if (list) renderMarkup(list, renderSchedules(proposals, schedules));
+  }
+
+  async function loadSchedules(): Promise<void> {
+    try {
+      const response = await fetch(SCHEDULES_PATH, { cache: "no-store" });
+      if (!response.ok) return;
+      const body = (await response.json()) as { schedules?: Schedule[] };
+      schedules = Array.isArray(body.schedules) ? body.schedules : [];
+      paintSchedules();
+    } catch (error) {
+      journalCaught(error, "new-work.schedules.load", null);
+    }
+  }
+
+  async function changeSchedule(action: string, id?: string): Promise<void> {
+    if (busy || !root) return;
+    const value = (name: string) =>
+      root?.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-schedule-${name}]`)?.value ??
+      "";
+    const source = proposals.find((p) => p.itemId === value("source"));
+    if (action === "create" && !source) return;
+    if (action !== "create" && !id) return;
+    const body =
+      action === "create" && source
+        ? {
+            itemId: source.itemId,
+            version: source.version,
+            frequency: value("frequency"),
+            localTime: value("time"),
+            timeZone: value("zone"),
+          }
+        : { action };
+    showError(null);
+    setBusy(true);
+    try {
+      const response = await fetch(
+        action === "create" ? SCHEDULES_PATH : `${SCHEDULES_PATH}/${encodeURIComponent(id!)}`,
+        {
+          method: action === "create" ? "POST" : "PATCH",
+          headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!response.ok) {
+        const error = (await response.json().catch(() => null)) as { error?: string } | null;
+        showError(error?.error ?? "Paws could not save the schedule.");
+        return;
+      }
+      await loadSchedules();
+      showStatus("Schedule saved.");
+    } catch (error) {
+      journalCaught(error, "new-work.schedules.save", null);
+      showError("Could not reach Paws. Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function loadTemplates(): Promise<void> {

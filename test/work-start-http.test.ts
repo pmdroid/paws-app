@@ -15,6 +15,7 @@ import {
   saveWork,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
+  WORK_SCHEDULES_PATH,
 } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -468,6 +469,57 @@ test("a text-only edit keeps a saved repository that is no longer connected", as
   expect(
     (await call({ itemId, version: 1, action: "start" }, { store, principal: ADA })).status,
   ).toBe(400);
+});
+
+test("schedules require CSRF, list only your own and pause, resume or end", async () => {
+  const store = await openStore();
+  const saved = await call({ ...draft, clientToken: "schedule-source" }, { store, principal: ADA });
+  const { itemId, version } = (await saved.json()) as { itemId: string; version: number };
+  const { session } = await issueWorkspaceSession(store, {
+    workspaceId: "workspace",
+    userId: "ada",
+    now: 1,
+  });
+  const now = Date.UTC(2026, 11, 22, 12);
+  const options = { store, principal: ADA, session, origin: "https://paws.test", now: () => now };
+  const send = (method: string, path: string, body?: unknown, csrf = true) =>
+    new Request(`http://paws.test${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        origin: "https://paws.test",
+        ...(csrf ? { "x-paws-csrf": session.csrfToken } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const body = {
+    itemId,
+    version,
+    frequency: "daily",
+    localTime: "09:00",
+    timeZone: "America/New_York",
+  };
+  const schedulePost = (payload: unknown, csrf = true, opts = options) =>
+    handleWorkRequest(send("POST", WORK_SCHEDULES_PATH, payload, csrf), opts);
+  expect((await schedulePost(body, false))!.status).toBe(403);
+  expect((await schedulePost({ ...body, timeZone: "+05:30" }))!.status).toBe(400);
+  expect((await schedulePost(body))!.status).toBe(201);
+  const { schedules } = (await (await handleWorkRequest(
+    send("GET", WORK_SCHEDULES_PATH),
+    options,
+  ))!.json()) as {
+    schedules: { id: string; itemId: string; nextOccurrence: number }[];
+  };
+  expect(schedules[0]).toMatchObject({ itemId, nextOccurrence: Date.UTC(2026, 11, 22, 14) });
+  const patch = (action: string, opts = options) =>
+    handleWorkRequest(
+      send("PATCH", `${WORK_SCHEDULES_PATH}/${schedules[0]!.id}`, { action }),
+      opts,
+    );
+  expect((await patch("pause"))!.status).toBe(200);
+  expect((await patch("resume", { ...options, now: () => now + 86_400_000 }))!.status).toBe(200);
+  expect((await patch("end"))!.status).toBe(200);
+  expect((await patch("resume"))!.status).toBe(409);
 });
 
 test("a proposal change ends another member's pending start request without recording a decider", async () => {

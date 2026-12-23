@@ -354,6 +354,66 @@ describe("New work panel", () => {
     ]);
   });
 
+  test("schedules a saved brief, displays next occurrence and pauses without starting", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 3,
+      title: "Weekly review",
+      brief: "Review widgets",
+      acceptanceCriteria: null,
+      repository: "acme/web",
+      mode: "plan",
+    };
+    const schedule = {
+      id: "schedule-1",
+      title: proposal.title,
+      frequency: "weekly",
+      localTime: "09:00",
+      timeZone: "America/New_York",
+      state: "active",
+      nextOccurrence: Date.UTC(2026, 11, 23, 14),
+      failureReason: null,
+    };
+    const writes: { url: string; body: unknown }[] = [];
+    let current: typeof schedule | null = null;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      if (init?.method === "POST" || init?.method === "PATCH") {
+        writes.push({ url, body: JSON.parse(init.body as string) });
+        current = init.method === "POST" ? schedule : { ...schedule, state: "paused" };
+        return Response.json(current);
+      }
+      return Response.json({ schedules: current ? [current] : [] });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-schedule-source]") !== null);
+    root.querySelector<HTMLSelectElement>("[data-schedule-frequency]")!.value = "weekly";
+    root.querySelector<HTMLInputElement>("[data-schedule-zone]")!.value = "America/New_York";
+    root.querySelector<HTMLButtonElement>('[data-schedule-action="create"]')!.click();
+    await until(() => root.querySelector('[data-schedule-action="pause"]') !== null);
+    expect(root.textContent).toContain("Next occurrence:");
+    root.querySelector<HTMLButtonElement>('[data-schedule-action="pause"]')!.click();
+    await until(() => root.querySelector('[data-schedule-action="resume"]') !== null);
+    expect(writes).toEqual([
+      {
+        url: "/api/work/schedules",
+        body: {
+          itemId: proposal.itemId,
+          version: 3,
+          frequency: "weekly",
+          localTime: "09:00",
+          timeZone: "America/New_York",
+        },
+      },
+      { url: "/api/work/schedules/schedule-1", body: { action: "pause" } },
+    ]);
+    expect(opened).toEqual([]);
+  });
+
   test("closing an edit clears the proposal binding before the next save", async () => {
     const proposal = {
       itemId: "01J",
@@ -544,6 +604,7 @@ describe("New work panel", () => {
       expect(init?.method ?? "GET").toBe("GET");
       const url = String(input);
       if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/schedules")) return Response.json({ schedules: [] });
       if (url.endsWith("/api/work/templates")) return Response.json({ templates: [template] });
       checks++;
       return Response.json({

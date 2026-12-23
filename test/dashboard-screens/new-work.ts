@@ -26,6 +26,45 @@ async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
 }
 
 export default [
+  {
+    name: "new-work-schedules",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work/proposals": {
+        proposals: [
+          {
+            itemId: "proposal-1",
+            key: "PAWS-101",
+            version: 1,
+            title: "Review weekly repository usage",
+            brief: "Summarize runner usage",
+            acceptanceCriteria: null,
+            repository: "acme/platform",
+            mode: "plan",
+          },
+        ],
+      },
+      "/api/work/schedules": {
+        schedules: [
+          {
+            id: "schedule-1",
+            title: "Review weekly repository usage",
+            frequency: "weekly",
+            localTime: "09:00",
+            timeZone: "America/New_York",
+            state: "active",
+            nextOccurrence: Date.parse("2026-10-12T13:00:00Z"),
+            failureReason: null,
+          },
+        ],
+      },
+    },
+    act: async (page: Page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-schedule-action="create"]').scrollIntoViewIfNeeded();
+    },
+  },
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
   {
     name: "new-work-proposals",

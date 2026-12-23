@@ -23,6 +23,7 @@ export const JOB_KIND = {
   /** Written when a redelivered elicitation dies too; the loop re-asks through ask(). */
   reaskQuestion: "question.reask",
   itemLimitsSaved: "item.limits_saved",
+  workSchedule: "work.schedule",
   /** One pending job per hold owner, queued by runner writes that may give a held owner a runner. */
   runnerSetupCheck: "runner_setup.check",
   runnerRepositoryCheck: "runner_repository.check",

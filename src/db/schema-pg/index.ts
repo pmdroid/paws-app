@@ -40,6 +40,7 @@ export * from "./issue-sources";
 export * from "./mcp-writes";
 export * from "./work-start";
 export * from "./work-template";
+export * from "./work-schedules";
 export * from "./session-activity";
 export * from "./session-messages";
 export * from "./session-mirror";

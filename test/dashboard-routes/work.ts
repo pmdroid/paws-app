@@ -7,6 +7,13 @@ export const WORK_ROUTES: RouteEntry[] = [
   api("GET POST", "/api/work/proposals", "canonical", "PAS-4450", {
     sample: "/api/work/proposals",
   }),
+  api("GET POST", "/api/work/schedules", "canonical", "PAS-4460", {
+    sample: "/api/work/schedules",
+  }),
+  api("PATCH", "/api/work/schedules/:id", "canonical", "PAS-4460", {
+    via: "/api/work/schedules",
+    sample: "/api/work/schedules/01JWXRKF11E000000000000000",
+  }),
   api("GET POST", "/api/work/templates", "canonical", "PAS-4459", {
     sample: "/api/work/templates",
   }),
