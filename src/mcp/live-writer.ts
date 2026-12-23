@@ -5,6 +5,7 @@ import {
   connectedRepositorySteps,
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
+  lockWorkRelationsSteps,
   mcpWorkOriginSteps,
   mcpStartRequestSteps,
   openMcpStartRequestSteps,
@@ -214,6 +215,7 @@ function* startSteps(
   /** The repository the live check read before this transaction, for an advance start. */
   checkedRepository: string | null,
 ): Steps<StartWorkResult> {
+  yield* lockWorkRelationsSteps(q, scope.workspaceId);
   const found = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
   if (found === null) return refused(input.id, NOT_FOUND);
   const start = yield* workStartSteps(q, found.itemId, true);
@@ -488,6 +490,8 @@ type DecisionInput = {
   deciderId: string;
   itemId: string;
   decision: StartDecision;
+  /** The pending request the dashboard showed the person deciding. */
+  expected?: { connectionId: string; version: number; requestedAt: string };
   /** Reads live whether the GitHub App can still read the repository. */
   readRepository: ReadRepositoryAccess;
   now?: number;
@@ -518,18 +522,52 @@ function* decisionAuditSteps(
   });
 }
 
+function sameRequest(left: McpStartRequestRow, right: McpStartRequestRow): boolean {
+  return (
+    left.itemId === right.itemId &&
+    left.workspaceId === right.workspaceId &&
+    left.grantId === right.grantId &&
+    left.userId === right.userId &&
+    left.idempotencyKey === right.idempotencyKey &&
+    left.version === right.version &&
+    left.requestedAt === right.requestedAt
+  );
+}
+
 /**
  * The checks a decision reads now, before an approval writes anything: the request still waits,
  * the decider is the member who asked or an admin and is still an active member, and the
  * repository is still connected. A refusal of a visible request is audited; a refuse decision
  * ends the request here.
  */
-function* decisionCheckSteps(q: Q, input: DecisionInput, now: number): Steps<DecisionCheck> {
+function* decisionCheckSteps(
+  q: Q,
+  input: DecisionInput,
+  now: number,
+  expected?: McpStartRequestRow,
+): Steps<DecisionCheck> {
+  yield* lockWorkRelationsSteps(q, input.workspaceId);
   const request = yield* mcpStartRequestSteps(q, input.itemId);
   if (request === null || request.workspaceId !== input.workspaceId)
     return { done: denied(404, "Paws has no such start request.") };
   if (request.resolution !== null)
     return { done: denied(409, "This start request already ended.") };
+  if (expected !== undefined && !sameRequest(request, expected))
+    return {
+      done: denied(
+        409,
+        "The start request changed while it was being approved. Ask to start it again.",
+      ),
+    };
+  if (expected === undefined && input.expected !== undefined) {
+    const shown = input.expected;
+    if (
+      request.grantId !== shown.connectionId ||
+      request.version !== shown.version ||
+      request.requestedAt !== Date.parse(shown.requestedAt)
+    )
+      return { done: denied(409, "The start request changed. Refresh and try again.") };
+  }
   const decider = yield* workspaceMemberSteps(q, input.workspaceId, input.deciderId);
   const refuse = function* (status: 403 | 404 | 409, reason: string, message: string) {
     yield* decisionAuditSteps(q, input, request, reason, now);
@@ -606,7 +644,7 @@ export async function decideMcpStart(
   }
   try {
     return await store.transaction(function* (q): Steps<StartDecisionResult> {
-      const check = yield* decisionCheckSteps(q, input, now);
+      const check = yield* decisionCheckSteps(q, input, now, first.request);
       if ("done" in check) return check.done;
       if (check.start.repository !== repository)
         return denied(409, "The work changed after the start was asked for. Ask again.");

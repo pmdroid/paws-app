@@ -216,10 +216,15 @@ import {
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
 import {
+  createWorkArchiveRoute,
+  createWorkRelationsRoute,
   handleWorkRequest,
   isWorkSchedulesPath,
   WORK_API_PATH,
+  WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
+  WORK_RELATIONS_API_PATH,
+  WORK_TEMPLATES_PATH,
 } from "../work-start";
 import {
   handleWorkFilesRequest,
@@ -958,13 +963,38 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
-      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH || isWorkSchedulesPath(path))
+      if (path === WORK_ARCHIVE_PATH) {
+        const response = await createWorkArchiveRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
+        if (response !== null) {
+          if (response.status === 200) dashboardResources.clear();
+          return response;
+        }
+      }
+      if (
+        path === WORK_API_PATH ||
+        path === WORK_PROPOSALS_PATH ||
+        path === WORK_TEMPLATES_PATH ||
+        path.startsWith(`${WORK_TEMPLATES_PATH}/`) ||
+        isWorkSchedulesPath(path)
+      )
         return (await handleWorkRequest(request, {
           store,
           principal: access.principal,
           session: access.session,
           sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+        }))!;
+      if (path === WORK_RELATIONS_API_PATH)
+        return (await createWorkRelationsRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
         }))!;
       if (isWorkFilesPath(path))
         return (await handleWorkFilesRequest(request, {
@@ -1555,6 +1585,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     resourceCache: dashboardResources,
     ...(secrets.dashboardNow ? { now: secrets.dashboardNow } : {}),
     ...(sessionIds === undefined ? {} : { sessionIds }),
+    ...(principal === undefined ? {} : { viewerId: principal.userId }),
+    ...(principal === undefined
+      ? {}
+      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(secrets.readLinearArtifact
       ? {

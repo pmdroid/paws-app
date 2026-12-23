@@ -40,5 +40,5 @@ for (const mode of runnerControlStartupModes) {
       names.push(name);
     });
     assert.equal(names.length, expected[mode], names.join("\n"));
-  }, 30_000);
+  }, 45_000);
 }

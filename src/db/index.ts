@@ -94,8 +94,10 @@ export * from "./settings";
 export * from "./linear-context";
 export * from "./linear-sessions";
 export * from "./session-activity";
+export * from "./session-messages";
 export * from "./session-mirror";
 export * from "./work-item-files";
+export * from "./work-archive";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
@@ -189,6 +191,7 @@ export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
 export * from "./work-start";
+export * from "./work-template";
 export * from "./work-schedules";
 export * from "./work-dependencies";
 export {

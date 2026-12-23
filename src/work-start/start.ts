@@ -1,8 +1,10 @@
 import {
   isTerminalWorkItemState,
+  PROPOSED_PRIORITIES,
   TASK_MODES,
   ulid,
   type IssueRef,
+  type ProposedPriority,
   type RepositoryBinding,
   type TaskMode,
   type WorkBrief,
@@ -65,6 +67,8 @@ export type SaveWorkInput = {
   createOnly?: boolean;
   /** The start waits for an approval of the saved request. */
   needsApproval?: boolean;
+  /** How a saved proposal is ranked while it waits; null means normal. */
+  proposedPriority?: ProposedPriority | null;
   now?: number;
 };
 
@@ -145,6 +149,15 @@ function invalidSave(input: SaveWorkInput): StartRefusal | null {
     return { reason: "invalid", message: "The request has no usable idempotency key." };
   if (!(TASK_MODES as readonly string[]).includes(input.mode))
     return { reason: "invalid", message: `Paws has no ${input.mode} mode.` };
+  if (
+    input.proposedPriority !== undefined &&
+    input.proposedPriority !== null &&
+    !(PROPOSED_PRIORITIES as readonly string[]).includes(input.proposedPriority)
+  )
+    return {
+      reason: "invalid",
+      message: "Priority must be high, normal or low, or null for normal.",
+    };
   if (input.repository && !REPOSITORY.test(input.repository))
     return { reason: "invalid", message: "Name the repository as owner/repo." };
   return null;
@@ -182,6 +195,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     issue: input.source ?? null,
     needsApproval: input.needsApproval === true,
     proposedBy: input.actor.userId,
+    proposedPriority: input.proposedPriority ?? null,
     now,
   });
   return { ok: true, created: true, ...saved };
@@ -342,6 +356,7 @@ export type ReviseWorkInput = {
   acceptanceCriteria?: string | null;
   repository?: string | null;
   mode?: TaskMode;
+  proposedPriority?: ProposedPriority | null;
   now?: number;
 };
 
@@ -371,6 +386,10 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
         : (current?.acceptanceCriteria ?? null),
     repository: input.repository !== undefined ? input.repository : saved.start.repository,
     mode: input.mode ?? saved.start.mode,
+    proposedPriority:
+      input.proposedPriority !== undefined
+        ? input.proposedPriority
+        : (saved.item.proposedPriority ?? null),
     source: saved.item.issue,
     idempotencyKey: saved.start.idempotencyKey,
     actor: input.actor,
@@ -384,6 +403,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     repository = checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null;
   }
   const now = input.now ?? Date.now();
+  const expectedVersion = input.expectedVersion ?? saved.start.version;
   const changed = yield* reviseProposedWorkSteps(
     q,
     input.itemId,
@@ -392,11 +412,32 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
       brief: workBrief(input.itemId, next),
       repository,
       mode: next.mode,
+      ...(input.proposedPriority !== undefined ? { proposedPriority: input.proposedPriority } : {}),
+      actorId: input.actor.userId,
     },
-    input.expectedVersion ?? saved.start.version,
+    expectedVersion,
   );
-  if (!changed)
+  if (!changed) {
+    const latest = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
+    if (
+      latest !== null &&
+      latest.item.state === "proposed" &&
+      latest.start.startedAt === null &&
+      latest.start.version === expectedVersion
+    ) {
+      const latestMember = yield* workspaceMemberSteps(
+        q,
+        input.actor.workspaceId,
+        input.actor.userId,
+      );
+      if (
+        latestMember === null ||
+        (latestMember.role !== "admin" && latest.start.proposedBy !== input.actor.userId)
+      )
+        return refuse("actor", "Only the proposer or an admin can change this work.");
+    }
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
+  }
   const latest = (yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId))!;
   yield* resolveSupersededStartRequestSteps(q, {
     actor: input.actor,

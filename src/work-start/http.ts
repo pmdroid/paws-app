@@ -1,17 +1,35 @@
-import { TASK_MODES, type TaskMode } from "../core";
 import {
+  PROPOSED_PRIORITIES,
+  TASK_MODES,
+  ulid,
+  type ProposedPriority,
+  type TaskMode,
+} from "../core";
+import {
+  auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
+  connectedRepositorySteps,
+  deleteWorkTemplateSteps,
+  insertWorkTemplateSteps,
+  lockWorkTemplateMemberSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
+  updateWorkTemplateSteps,
   workspaceMemberSteps,
+  workspaceMemberNamesSteps,
   workStartForKeySteps,
+  workTemplateExistsSteps,
+  workTemplatesForUserSteps,
   type Db,
   type Q,
   type Steps,
   type WorkItemRecord,
   type WorkStartRecord,
+  type WorkTemplateFields,
+  type WorkTemplateRecord,
   type WorkspaceSession,
 } from "../db";
+import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
 import { journalCaught } from "../journal";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
@@ -42,9 +60,16 @@ import {
  * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
  * read. Neither saves or starts work.
  * `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals.
+ * `/api/work/templates` lists and saves the caller's brief templates and
+ * `/api/work/templates/:id` updates and removes them.
  */
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
+export const WORK_TEMPLATES_PATH = "/api/work/templates";
+
+const WORK_TEMPLATE_ROUTE = /^\/api\/work\/templates\/([a-z0-9_-]+)$/i;
+const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
+const MAX_NAME = 200;
 export const WORK_SCHEDULES_PATH = "/api/work/schedules";
 
 /** Whether a path is a lifecycle request for one schedule, or the schedule collection. */
@@ -120,6 +145,8 @@ export async function handleWorkRequest(
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
+  if (path === WORK_TEMPLATES_PATH || path.startsWith(`${WORK_TEMPLATES_PATH}/`))
+    return handleTemplatesRequest(request, options);
   if (isWorkSchedulesPath(path)) return handleSchedulesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
@@ -192,7 +219,10 @@ function deniedWrite(error = "A valid CSRF token is required."): Response {
   return jsonResponse({ error }, 403);
 }
 
-function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
+async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
+  const proposer = await store.run((q) =>
+    workspaceMemberSteps(q, start.workspaceId, start.proposedBy),
+  );
   const brief = item.brief?.issue;
   return {
     itemId: item.id,
@@ -203,11 +233,20 @@ function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
     acceptanceCriteria: brief?.acceptanceCriteria ?? null,
     repository: start.repository,
     mode: start.mode,
+    proposedPriority:
+      item.proposedPriority === "high" || item.proposedPriority === "low"
+        ? item.proposedPriority
+        : "normal",
+    proposedBy: start.proposedBy,
+    proposedByName: proposer?.name ?? null,
   };
 }
 
 type ProposalFields = Partial<
-  Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "repository" | "mode">
+  Pick<
+    SaveWorkInput,
+    "title" | "brief" | "acceptanceCriteria" | "repository" | "mode" | "proposedPriority"
+  >
 >;
 
 function proposalFields(raw: unknown): ProposalFields | string {
@@ -215,7 +254,14 @@ function proposalFields(raw: unknown): ProposalFields | string {
     return "Send the proposal fields as an object.";
   const value = raw as Record<string, unknown>;
   const fields: ProposalFields = {};
-  for (const key of ["title", "brief", "acceptanceCriteria", "repository", "mode"] as const) {
+  for (const key of [
+    "title",
+    "brief",
+    "acceptanceCriteria",
+    "repository",
+    "mode",
+    "proposedPriority",
+  ] as const) {
     if (!(key in value)) continue;
     const entry = value[key];
     if (entry !== null && typeof entry !== "string") return `The ${key} must be text.`;
@@ -223,6 +269,15 @@ function proposalFields(raw: unknown): ProposalFields | string {
       if (!(TASK_MODES as readonly string[]).includes(entry as string))
         return `Paws has no ${entry} mode.`;
       fields.mode = entry as TaskMode;
+    } else if (key === "proposedPriority") {
+      if (entry === null) {
+        fields.proposedPriority = null;
+        continue;
+      }
+      const priority = entry.trim();
+      if (!(PROPOSED_PRIORITIES as readonly string[]).includes(priority))
+        return "Priority must be high, normal or low, or null for normal.";
+      fields.proposedPriority = priority as ProposedPriority;
     } else if (key === "title" || key === "brief") {
       if (typeof entry !== "string") return `The ${key} must be text.`;
       fields[key] = entry;
@@ -253,9 +308,16 @@ async function handleProposalsRequest(
     return jsonResponse({
       proposals: await store.run(function* (q) {
         const rows = yield* proposedWorkSteps(q, principal.workspaceId);
+        const names = new Map(
+          (yield* workspaceMemberNamesSteps(q, principal.workspaceId)).map(({ id, name }) => [
+            id,
+            name,
+          ]),
+        );
         const visible = [];
         for (const row of rows)
-          if (yield* proposalVisibleSteps(q, row.itemId, sessionIds)) visible.push(row);
+          if (yield* proposalVisibleSteps(q, row.itemId, sessionIds))
+            visible.push({ ...row, proposedByName: names.get(row.proposedBy) ?? null });
         return visible;
       }),
     });
@@ -288,7 +350,10 @@ async function handleProposalsRequest(
       !(await store.run((q) => proposalVisibleSteps(q, saved.item.id, sessionIds)))
     )
       return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
-    return jsonResponse(proposalView(saved.item, saved.start), saved.created ? 201 : 200);
+    return jsonResponse(
+      await proposalView(store, saved.item, saved.start),
+      saved.created ? 201 : 200,
+    );
   }
   const version = record["version"];
   if (typeof itemId !== "string" || itemId.length === 0)
@@ -311,7 +376,9 @@ async function handleProposalsRequest(
       ...fields,
       ...nowField,
     });
-    return revised.ok ? jsonResponse(proposalView(revised.item, revised.start)) : refused(revised);
+    return revised.ok
+      ? jsonResponse(await proposalView(store, revised.item, revised.start))
+      : refused(revised);
   }
   if (action === "start") {
     const started = await startWork(store, {
@@ -322,7 +389,10 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return started.ok
-      ? jsonResponse(proposalView(started.item, started.start), started.started ? 201 : 200)
+      ? jsonResponse(
+          await proposalView(store, started.item, started.start),
+          started.started ? 201 : 200,
+        )
       : refused(started);
   }
   const dismissed = await dismissWork(store, {
@@ -334,7 +404,123 @@ async function handleProposalsRequest(
   });
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
-  return jsonResponse(proposalView(dismissed.item, dismissed.start));
+  return jsonResponse(await proposalView(store, dismissed.item, dismissed.start));
+}
+
+function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
+  return {
+    id: row.id,
+    name: row.name,
+    title: row.title,
+    brief: row.brief,
+    acceptanceCriteria: row.acceptanceCriteria,
+    repository:
+      row.repository !== null && connected.has(row.repository.toLowerCase())
+        ? row.repository
+        : null,
+    mode: (TASK_MODES as readonly string[]).includes(row.mode) ? row.mode : "code",
+  };
+}
+
+function templateFields(raw: unknown): WorkTemplateFields | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    return "Send the template as JSON.";
+  const value = raw as Record<string, unknown>;
+  const text = (key: string) =>
+    typeof value[key] === "string" ? (value[key] as string).trim() : null;
+  const name = text("name");
+  if (!name || name.length > MAX_NAME) return `Add a template name under ${MAX_NAME} characters.`;
+  const title = text("title");
+  if (!title || title.length > MAX_NAME) return `Add a title under ${MAX_NAME} characters.`;
+  const brief = text("brief");
+  if (!brief || brief.length > MAX_TEXT)
+    return `Describe the work under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
+  const rawCriteria = value["acceptanceCriteria"] ?? value["criteria"] ?? null;
+  if (rawCriteria !== null && typeof rawCriteria !== "string")
+    return "The acceptance criteria must be text.";
+  const acceptanceCriteria =
+    typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : null;
+  if ((acceptanceCriteria ?? "").length > MAX_TEXT)
+    return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
+  const rawRepository = value["repository"] ?? null;
+  if (rawRepository !== null && typeof rawRepository !== "string")
+    return "The repository must be text.";
+  const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
+  if (value["mode"] !== undefined && value["mode"] !== null && typeof value["mode"] !== "string")
+    return "The mode must be text.";
+  const mode = text("mode") ?? "code";
+  if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
+  return { name, title, brief, acceptanceCriteria, repository, mode: mode as TaskMode };
+}
+
+async function handleTemplatesRequest(
+  request: Request,
+  options: WorkRequestOptions,
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const collection = path === WORK_TEMPLATES_PATH;
+  const match = collection ? null : WORK_TEMPLATE_ROUTE.exec(path);
+  const { store, principal } = options;
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  if (!collection && match === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+  const templateId = match ? decodeURIComponent(match[1]!) : null;
+  const method = request.method;
+  const methods = collection ? "GET, POST" : "PUT, DELETE";
+  if (collection ? method !== "GET" && method !== "POST" : method !== "PUT" && method !== "DELETE")
+    return new Response(null, { status: 405, headers: { allow: methods } });
+  if (method !== "GET" && !csrfAllowed(request, options)) return deniedWrite();
+  const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
+  const body =
+    method === "POST" || method === "PUT"
+      ? await readBoundedJson(request, MAX_BODY).catch(() => null)
+      : null;
+  return store.transaction(function* (q) {
+    yield* lockWorkTemplateMemberSteps(q, actor.workspaceId, actor.userId);
+    const allowed = yield* startAllowedSteps(q, principal);
+    if (allowed !== null)
+      return templateId !== null
+        ? jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404)
+        : deniedWrite(allowed);
+    if (method === "GET") {
+      const connected = new Set(
+        (yield* connectedRepositoriesSteps(q, actor.workspaceId)).map((name) => name.toLowerCase()),
+      );
+      const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
+      return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
+    }
+    if (method === "DELETE") {
+      const removed = yield* deleteWorkTemplateSteps(q, { ...actor, id: templateId! });
+      return removed
+        ? jsonResponse({ ok: true })
+        : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    }
+    if (
+      templateId !== null &&
+      !(yield* workTemplateExistsSteps(q, actor.workspaceId, actor.userId, templateId))
+    )
+      return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const fields = templateFields(body);
+    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+    let repository = fields.repository;
+    if (repository !== null) {
+      const binding = yield* connectedRepositorySteps(q, actor.workspaceId, repository);
+      if (binding === null)
+        return jsonResponse(
+          { error: `${repository} is not a repository this workspace has connected.` },
+          400,
+        );
+      repository = `${binding.owner}/${binding.repo}`;
+    }
+    const now = options.now?.() ?? Date.now();
+    const input = { ...fields, repository, ...actor, now };
+    const row =
+      templateId === null
+        ? yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) })
+        : yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
+    if (row === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
+    return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
+  });
 }
 
 async function handleSchedulesRequest(
@@ -541,6 +727,7 @@ type WorkInput = {
   acceptanceCriteria: string | null;
   repository: string | null;
   mode: TaskMode;
+  proposedPriority: ProposedPriority | null;
 };
 
 /** The form's fields, or what is wrong with them. */
@@ -559,15 +746,22 @@ function workInput(body: unknown): WorkInput | string {
   const acceptanceCriteria = text("acceptanceCriteria");
   const repository = text("repository");
   const mode = text("mode") ?? "code";
+  const proposedPriority = text("proposedPriority");
   if (!clientToken) return "Reload the dashboard and try again.";
   if (title === undefined || brief === undefined || acceptanceCriteria === undefined)
     return "Title, brief and acceptance criteria must be text.";
-  if (repository === undefined || mode === undefined) return "Choose a repository and a mode.";
+  if (repository === undefined || mode === undefined || proposedPriority === undefined)
+    return "Choose a repository, a mode and a priority.";
   if ((brief ?? "").length > MAX_TEXT)
     return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
     return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
+  if (
+    proposedPriority !== null &&
+    !(PROPOSED_PRIORITIES as readonly string[]).includes(proposedPriority)
+  )
+    return "Priority must be high, normal or low, or null for normal.";
   return {
     idempotencyKey: clientToken,
     title: title ?? "",
@@ -575,6 +769,7 @@ function workInput(body: unknown): WorkInput | string {
     acceptanceCriteria: acceptanceCriteria?.trim() ? acceptanceCriteria : null,
     repository: repository?.trim() ? repository.trim() : null,
     mode: mode as TaskMode,
+    proposedPriority: proposedPriority as ProposedPriority | null,
   };
 }
 
@@ -583,4 +778,81 @@ function refusalStatus(refusal: StartRefusal): number {
   if (refusal.reason === "actor") return 403;
   if (refusal.reason === "not_found") return 404;
   return 409;
+}
+
+export const WORK_RELATIONS_API_PATH = "/api/work/relations";
+export type WorkRelationsAccess = {
+  principal: WorkspacePrincipal;
+  session: WorkspaceSession;
+  origin: string;
+  sessionIds: readonly string[];
+};
+const RELATION_REFUSALS: Record<WorkRelationsRefusal, [number, string]> = {
+  not_found: [404, "Paws has no such work in this workspace."],
+  actor: [403, "Only active workspace members can change relationships."],
+  work_finished: [409, "Finished work can't change its relationships."],
+  dependency_cycle: [409, "These blockers would make a cycle."],
+  too_many_dependencies: [400, "A work item can wait for at most 20 others."],
+  managed_relation: [409, "This relationship is managed by an issue source or split."],
+  parent_cycle: [409, "A work item can't be its own parent or join a group below it."],
+  stale_version: [409, "The work changed after you looked at it. Check it again first."],
+  unsafe_change: [409, "The work is in progress and can't change its relationships safely."],
+};
+export function createWorkRelationsRoute(options: { db: Db; now?: () => number }) {
+  const now = options.now ?? Date.now;
+  return async (request: Request, access: WorkRelationsAccess | undefined) => {
+    if (new URL(request.url).pathname !== WORK_RELATIONS_API_PATH) return null;
+    if (!access) return jsonResponse({ error: "Sign in to Paws." }, 401);
+    if (request.method !== "PUT")
+      return new Response(null, { status: 405, headers: { allow: "PUT" } });
+    const { principal } = access;
+    if (
+      request.headers.get("origin") !== access.origin ||
+      !validWorkspaceCsrf(request, access.session)
+    ) {
+      await options.db.run((q) =>
+        auditWorkspaceAccessSteps(q, {
+          workspaceId: principal.workspaceId,
+          userId: principal.userId,
+          action: "access.denied",
+          subject: WORK_RELATIONS_API_PATH,
+          now: now(),
+        }),
+      );
+      return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+    }
+    const ok = (v: unknown): v is string =>
+      typeof v === "string" && v.length > 0 && v.length <= 200;
+    const raw = await readBoundedJson(request, 16 * 1024).catch(() => null);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      return jsonResponse({ error: "Send the relationships as JSON." }, 400);
+    const { key, version, dependsOn, parentKey } = raw as Record<string, unknown>;
+    if (
+      !ok(key) ||
+      typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 0 ||
+      !Array.isArray(dependsOn) ||
+      !dependsOn.every(ok) ||
+      (parentKey !== null && !ok(parentKey))
+    )
+      return jsonResponse({ error: "Send key, version, blockers and parentKey." }, 400);
+    const result = await options.db.transaction((q) =>
+      setWorkRelationsSteps(q, {
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+        sessionIds: access.sessionIds,
+        key,
+        version,
+        dependsOn,
+        parentKey,
+        now: now(),
+      }),
+    );
+    if (!result.ok) {
+      const [status, error] = RELATION_REFUSALS[result.reason];
+      return jsonResponse({ error, reason: result.reason }, status);
+    }
+    return jsonResponse({ ...result });
+  };
 }

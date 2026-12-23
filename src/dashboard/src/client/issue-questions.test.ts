@@ -1,8 +1,10 @@
 import { openedView, fullStatusFixture, pageData, type FullStatus } from "../../test/fixtures";
 import { expect, test } from "bun:test";
-import type { StatusLinkAsk, StatusQuestion, StatusSpendAsk } from "../contract";
+import type { StatusLinkAsk, StatusQuestion, StatusSpendAsk, StatusSplit } from "../contract";
 import { parseIssueDetailResponse } from "../contract";
-import { dismissClosedQuestion, uniqueQuestions } from "./issue-questions";
+import { dismissClosedQuestion, issueQuestions, uniqueQuestions } from "./issue-questions";
+import { clearAllTextDrafts } from "./draft-store";
+import { splitCard } from "./issue-split";
 import {
   keepGoingLabel,
   linkAskLocked,
@@ -11,6 +13,7 @@ import {
   spendLimits,
 } from "./link-ask";
 import {
+  resetQuestionAnswerStateForTest,
   setQuestionAnswerDraft,
   setQuestionAnswerStatus,
   setQuestionChoice,
@@ -438,5 +441,71 @@ test("the issue layout puts Issue limits first in the rail, and the decision has
     const card = html.slice(html.indexOf('id="spend-budget"'), html.indexOf("</section>"));
     expect(card).not.toContain("issue-limit");
     expect(html.match(/class="issue-limits"/g)).toHaveLength(1);
+  }
+});
+
+function fakeTabStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => (data.has(key) ? data.get(key)! : null),
+    setItem: (key: string, value: string) => void data.set(key, String(value)),
+    removeItem: (key: string) => void data.delete(key),
+    clear: () => data.clear(),
+    key: (index: number) => [...data.keys()][index] ?? null,
+    get length() {
+      return data.size;
+    },
+  } as Storage;
+}
+
+test("recover only the matching draft", () => {
+  const storage = fakeTabStorage();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage });
+  try {
+    const child = withQuestion({
+      id: "Q-CHILD-RECOVER",
+      itemId: "ENG-201",
+      title: "Which reader should win?",
+      answerable: true,
+    }).questions[0]!;
+    const split: StatusSplit = {
+      id: "split-recover",
+      status: "approved",
+      questionId: null,
+      stale: false,
+      revision: 1,
+      proposedAt: "2026-12-21T10:00:00.000Z",
+      filedAt: "2026-12-21T10:05:00.000Z",
+      closedAt: null,
+      drafts: [{ title: "Move the reader", acceptance: ["It works."], waitsFor: [] }],
+      children: [
+        {
+          position: 0,
+          identifier: "ENG-201",
+          url: null,
+          merged: false,
+          path: "/dashboard/issues/ENG-201",
+          state: "awaiting_input",
+          questions: [child],
+        },
+      ],
+    };
+    const parent = () => splitCard({ split, identifier: "ENG-102", linear: false });
+    expect(parent()).toContain('data-question-answer="Q-CHILD-RECOVER"');
+    setQuestionAnswerDraft("Q-CHILD-RECOVER", "Keep the reader's");
+    // A reload drops the client's in-memory targets but keeps this tab's storage.
+    resetQuestionAnswerStateForTest();
+    expect(parent()).toContain("Keep the reader&#39;s</textarea>");
+    expect(issueQuestions("ENG-201", [child], { linear: false })).toContain(
+      "Keep the reader&#39;s</textarea>",
+    );
+    const other = { ...child, id: "Q-OTHER-RECOVER", itemId: "ENG-202" };
+    expect(issueQuestions("ENG-202", [other], { linear: false })).not.toContain("Keep the reader");
+  } finally {
+    resetQuestionAnswerStateForTest();
+    clearAllTextDrafts();
+    if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
   }
 });

@@ -6,7 +6,9 @@ import {
   createNewWorkSubmit,
   NEW_WORK_API_PATH,
   parseNewWorkOptions,
+  parseProposals,
   renderChosenFiles,
+  renderProposalList,
   renderNewWork,
   createNewWork,
   type NewWorkFields,
@@ -63,6 +65,59 @@ describe("New work form", () => {
     expect(html).toContain('<option selected value="acme/widgets">');
   });
 
+  test("offers the proposal priority and orders proposals high to low, then key", () => {
+    const html = renderNewWork({ repositories: ["acme/widgets"], modes: ["code"] });
+    expect(html).toContain("Priority");
+    expect(html).toContain('<option value="high">High</option>');
+    expect(html).toContain('<option value="normal" selected>Normal</option>');
+    expect(html).toContain('<option value="low">Low</option>');
+    const proposals = parseProposals({
+      proposals: [
+        {
+          itemId: "01C",
+          key: "PAWS-3",
+          version: 0,
+          title: "Low one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "low",
+          proposedByName: "Bo",
+        },
+        {
+          itemId: "01B",
+          key: "PAWS-2",
+          version: 0,
+          title: "Normal one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "normal",
+          proposedByName: "Bo",
+        },
+        {
+          itemId: "01A",
+          key: "PAWS-1",
+          version: 0,
+          title: "High one",
+          brief: "b",
+          acceptanceCriteria: null,
+          repository: null,
+          mode: "code",
+          proposedPriority: "high",
+          proposedByName: "Ada",
+        },
+      ],
+    });
+    expect(proposals.map((proposal) => proposal.itemId)).toEqual(["01A", "01B", "01C"]);
+    const rendered = renderProposalList(proposals);
+    expect(rendered).toContain("Proposed by Ada");
+    expect(rendered.indexOf("01A")).toBeLessThan(rendered.indexOf("01B"));
+    expect(rendered.indexOf("01B")).toBeLessThan(rendered.indexOf("01C"));
+  });
+
   test("a double submit sends one request with the CSRF header and the client token", async () => {
     let finish: (response: Response) => void = () => undefined;
     const { sent, send } = stubFetch([
@@ -88,6 +143,7 @@ describe("New work form", () => {
       acceptanceCriteria: null,
       repository: "acme/widgets",
       mode: "code",
+      proposedPriority: "normal",
     });
   });
 
@@ -410,6 +466,174 @@ describe("New work panel", () => {
     expect(calls).toEqual([expect.objectContaining({ title: "Fresh work", brief: "Fresh brief" })]);
     expect(calls[0]!["action"]).toBeUndefined();
     expect(calls[0]!["itemId"]).toBeUndefined();
+  });
+
+  test("row Start respects unsaved edits and does not start after a refused revision", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: null,
+      repository: "acme/web",
+      mode: "code",
+      proposedPriority: "low",
+      proposedByName: "Ada",
+    };
+    const calls: Record<string, unknown>[] = [];
+    let allowRevision = false;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        if (allowRevision) {
+          return Response.json({
+            ...proposal,
+            version: 1,
+            proposedPriority: "high",
+          });
+        }
+        return Response.json(
+          { error: "The work changed after you looked at it." },
+          { status: 409 },
+        );
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
+    expect(priority.value).toBe("low");
+    priority.value = "high";
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    await until(() => calls.length > 0);
+    await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
+    expect(priority.value).toBe("high");
+    expect(calls).toHaveLength(1);
+    expect(opened).toEqual([]);
+    expect(calls[0]).toMatchObject({
+      action: "revise",
+      fields: expect.objectContaining({ proposedPriority: "high" }),
+    });
+
+    allowRevision = true;
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    await until(() => opened.length === 1);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toMatchObject({ action: "revise", version: 0 });
+    expect(calls[2]).toMatchObject({ action: "start", version: 1 });
+  });
+
+  test("template creates a clean brief", async () => {
+    const template = { id: "tpl-1", name: "Widget sort", ...fields, acceptanceCriteria: null };
+    const { sent, send } = stubFetch([
+      json({ itemId: "01J", key: "PAWS-1", created: true }, 201),
+      json({ itemId: "01K", key: "PAWS-2", created: true }, 201),
+    ]);
+    let optionChecks = 0;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates") && (!init?.method || init.method === "GET"))
+        return Response.json({ templates: [template] });
+      if (url.endsWith("/api/work") && (!init?.method || init.method === "GET")) {
+        optionChecks++;
+        return Response.json({
+          canStart: true,
+          repositories: [fields.repository],
+          modes: ["code"],
+        });
+      }
+      if (url.endsWith("/api/work") && init?.method === "POST") return send(url, init);
+      return Response.json({}, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const brief = root.querySelector<HTMLTextAreaElement>('[name="brief"]')!;
+    const reuseButton = () =>
+      root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!;
+    title.value = "Draft to replace";
+    reuseButton().click();
+    await until(() => title.value === fields.title && optionChecks === 2);
+    reuseButton().click();
+    await until(() => optionChecks === 3 && !reuseButton().disabled);
+    expect(sent).toHaveLength(0);
+    expect(brief.value).toBe(fields.brief);
+    expect(root.querySelector<HTMLSelectElement>('[name="repository"]')!.value).toBe(
+      fields.repository,
+    );
+    start(root);
+    await until(() => opened.length === 1);
+    expect(sent).toHaveLength(1);
+    reuseButton().click();
+    await until(() => title.value === fields.title && optionChecks === 4);
+    await until(() => !reuseButton().disabled);
+    expect(sent).toHaveLength(1);
+    start(root);
+    await until(() => opened.length === 2);
+    expect(sent).toHaveLength(2);
+    expect(opened).toEqual(["PAWS-1", "PAWS-2"]);
+    const bodies = sent.map((entry) => JSON.parse(entry.init.body as string));
+    expect(bodies.every((body) => typeof body.clientToken === "string")).toBe(true);
+    expect(bodies[0].clientToken).not.toBe(bodies[1].clientToken);
+    for (const body of bodies)
+      expect(body).toMatchObject({
+        title: fields.title,
+        brief: fields.brief,
+        acceptanceCriteria: null,
+        repository: fields.repository,
+        mode: fields.mode,
+      });
+  });
+
+  test("template edit and reuse recheck access and refresh the form choices", async () => {
+    const template = { id: "tpl-1", name: "Widget sort", ...fields, repository: "acme/new" };
+    let canStart = true;
+    let checks = 0;
+    let modes = ["code"];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      expect(init?.method ?? "GET").toBe("GET");
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/schedules")) return Response.json({ schedules: [] });
+      if (url.endsWith("/api/work/templates")) return Response.json({ templates: [template] });
+      checks++;
+      return Response.json({
+        canStart,
+        repositories: checks === 1 ? ["acme/old"] : ["acme/new"],
+        modes,
+      });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const repository = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
+    title.value = "My unsent draft";
+    canStart = false;
+    root.querySelector<HTMLButtonElement>('[data-template-action="edit"]')!.click();
+    await until(() => checks === 2 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    canStart = true;
+    modes = ["answer"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 3 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    modes = ["code"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 4 && !title.disabled);
+    expect(title.value).toBe(fields.title);
+    expect(repository.value).toBe("acme/new");
+    expect([...repository.options].map((option) => option.value)).toEqual(["", "acme/new"]);
+    expect(opened).toEqual([]);
   });
 
   test("a save in flight locks the fields so late edits are not discarded", async () => {

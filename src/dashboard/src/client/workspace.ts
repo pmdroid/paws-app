@@ -1,4 +1,6 @@
 import { initializeAccountSettings } from "./account-settings";
+import { clearAllTextDrafts } from "./draft-store";
+import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
@@ -27,19 +29,9 @@ type BrowserSession = {
 
 const SIGN_IN_RETURN = "paws.signInReturn";
 
-let signedInReader = "";
 let signedInWorkspace: string | null = null;
 
-export function workspaceReader(): string {
-  return signedInReader;
-}
-
-/** The signed-in person's id, or null when this Paws has no workspace sign-in. */
-export function workspaceUserId(): string | null {
-  return signedInReader.startsWith("[")
-    ? ((JSON.parse(signedInReader) as (string | null)[])[0] ?? "")
-    : null;
-}
+export { workspaceReader, workspaceUserId } from "./workspace-identity";
 
 /** The name of the signed-in reader's workspace, or null without workspace sign-in. */
 export function workspaceName(): string | null {
@@ -76,7 +68,7 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
     return ready;
   } finally {
     if (!ready) {
-      signedInReader = "";
+      setWorkspaceReader("");
       signedInWorkspace = null;
       setSettingsAdmin(false);
     }
@@ -105,7 +97,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     return false;
   }
   if (response.status === 404) {
-    signedInReader = "local";
+    setWorkspaceReader("local");
     setSettingsAdmin(true);
     if (root) {
       root.dataset.loaded = "true";
@@ -117,7 +109,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     }
     return true;
   }
-  if (response.status === 401) {
+  if (response.status === 401 || response.status === 403) {
+    clearAllTextDrafts();
     const state = (await response.json().catch((caughtError4) => {
       journalCaught(caughtError4, "workspace.initializeWorkspaceAccess.json", null);
       return null;
@@ -197,7 +190,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   const session = (await response.json()) as BrowserSession;
   const linear = session.signIn !== "github";
-  signedInReader = JSON.stringify([session.userId ?? null, session.workspaceId, session.role]);
+  setWorkspaceReader(JSON.stringify([session.userId ?? null, session.workspaceId, session.role]));
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setSettingsAdmin(session.role === "admin");
@@ -302,6 +295,7 @@ async function signOut(csrfToken: string) {
     headers: { "x-paws-csrf": csrfToken },
   });
   if (!response.ok) throw new Error("Sign-out failed. Reload to try again.");
+  clearAllTextDrafts();
   location.reload();
 }
 

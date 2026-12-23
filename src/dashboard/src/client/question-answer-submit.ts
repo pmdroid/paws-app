@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import { splitDecisionWord } from "./issue-split";
 import {
@@ -68,12 +69,14 @@ async function postAnswer(questionId: string, answer: string): Promise<void> {
     body: JSON.stringify({ questionId, answer }),
   });
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401) clearAllTextDrafts();
     throw new Error(
       typeof body === "object" && body && "error" in body && typeof body.error === "string"
         ? body.error
         : "The answer was not sent. Refresh and try again.",
     );
+  }
 }
 
 /** A picked choice and any typed context, as one answer. */
@@ -115,6 +118,12 @@ function submitQuestionGroup(form: HTMLFormElement, reload: () => Promise<void>)
     show("Answer every question.", false);
     return;
   }
+  if (context !== "") setQuestionAnswerDraft(key, context);
+  for (const set of form.querySelectorAll<HTMLFieldSetElement>("fieldset[data-question]")) {
+    const id = set.dataset["question"] ?? "";
+    const typed = set.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "";
+    if (id && typed !== "") setQuestionAnswerDraft(id, typed);
+  }
   setControls(form, true);
   show("Sending…", true);
   void (async () => {
@@ -147,6 +156,31 @@ function submitQuestionGroup(form: HTMLFormElement, reload: () => Promise<void>)
     }
     await reload();
   })();
+}
+
+/** Clears a question answer draft and its matching field when Discard draft is pressed. */
+export function discardQuestionAnswerClick(event: MouseEvent): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const button = target.closest<HTMLButtonElement>("[data-discard-question-answer]");
+  const key = button?.dataset["discardQuestionAnswer"];
+  if (!button || !key) return false;
+  setQuestionAnswerDraft(key, null);
+  const form = button.closest<HTMLFormElement>("form");
+  if (form) {
+    for (const area of form.querySelectorAll<HTMLTextAreaElement>("textarea")) {
+      if (
+        area.dataset["questionDraft"] === key ||
+        area.name === `answer-${key}` ||
+        (area.name === "answer" &&
+          (form.dataset["questionAnswer"] === key || form.dataset["questionGroup"] === key))
+      )
+        area.value = "";
+    }
+    syncSend(form);
+  }
+  button.remove();
+  return true;
 }
 
 export function submitQuestionAnswer(event: SubmitEvent, reload: () => Promise<void>): boolean {
@@ -184,6 +218,7 @@ export function submitQuestionAnswer(event: SubmitEvent, reload: () => Promise<v
     show("Use the buttons to decide. Feedback is a note for the agent.", false);
     return true;
   }
+  if (typed !== "") setQuestionAnswerDraft(questionId, typed);
   setControls(form, true);
   show("Sending…", true);
   void (async () => {

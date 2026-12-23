@@ -1,5 +1,5 @@
 {
-  "id": "fdd9f744-35ff-415b-93cc-ddf2a30e0359",
+  "id": "d7ed8ea1-5531-4ffc-8b12-97ae720003f3",
   "prevId": "b7c4e2a1-5d3f-4e8a-9c16-0f2a7d91e364",
   "version": "7",
   "dialect": "postgresql",
@@ -6190,6 +6190,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "checkpoint": {
           "name": "checkpoint",
@@ -24028,174 +24034,6 @@
         "work_start_started": {
           "name": "work_start_started",
           "value": "(started_by IS NULL) = (started_at IS NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.work_schedule": {
-      "name": "work_schedule",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_item_id": {
-          "name": "source_item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "brief": {
-          "name": "brief",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "acceptance_criteria": {
-          "name": "acceptance_criteria",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "repository": {
-          "name": "repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mode": {
-          "name": "mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "frequency": {
-          "name": "frequency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "local_time": {
-          "name": "local_time",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "time_zone": {
-          "name": "time_zone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "weekday": {
-          "name": "weekday",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "next_occurrence": {
-          "name": "next_occurrence",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "failure_reason": {
-          "name": "failure_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "work_schedule_owner": {
-          "name": "work_schedule_owner",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "work_schedule_workspace_id_workspace_id_fk": {
-          "name": "work_schedule_workspace_id_workspace_id_fk",
-          "tableFrom": "work_schedule",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "work_schedule_user_id_workspace_user_id_fk": {
-          "name": "work_schedule_user_id_workspace_user_id_fk",
-          "tableFrom": "work_schedule",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["user_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "work_schedule_source_item_id_work_item_id_fk": {
-          "name": "work_schedule_source_item_id_work_item_id_fk",
-          "tableFrom": "work_schedule",
-          "tableTo": "work_item",
-          "columnsFrom": ["source_item_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "work_schedule_frequency": {
-          "name": "work_schedule_frequency",
-          "value": "frequency IN ('daily', 'weekly')"
-        },
-        "work_schedule_state": {
-          "name": "work_schedule_state",
-          "value": "state IN ('active', 'paused', 'ended')"
         }
       },
       "isRLSEnabled": false

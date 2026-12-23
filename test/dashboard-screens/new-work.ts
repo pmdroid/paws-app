@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
 import type { Screen } from "./screen";
@@ -66,6 +66,102 @@ export default [
     },
   },
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
+  {
+    name: "new-work-proposals",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work/proposals": {
+        proposals: [
+          {
+            itemId: "proposal-1",
+            key: "PAWS-1",
+            title: "Refresh documentation links",
+            brief: "Check docs",
+            version: 0,
+            repository: "acme/web",
+            mode: "code",
+            proposedPriority: "low",
+            proposedByName: "Aisha Khan",
+          },
+          {
+            itemId: "proposal-2",
+            key: "PAWS-2",
+            title: "Fix missing audit events",
+            brief: "Check audit",
+            version: 0,
+            repository: "acme/platform",
+            mode: "code",
+            proposedPriority: "high",
+            proposedByName: "Jordan Lee",
+          },
+          {
+            itemId: "proposal-3",
+            key: "PAWS-3",
+            title: "Review dashboard loading states",
+            brief: "Review loading",
+            version: 0,
+            repository: "acme/web",
+            mode: "plan",
+            proposedPriority: "normal",
+            proposedByName: "Aisha Khan",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('[data-panel-open="new-work-panel"]').click();
+      await page.locator('[data-proposal-item="proposal-2"] [data-proposal-action="edit"]').click();
+      await page.locator("[data-proposals]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "new-work-recovered-draft",
+    path: "/issues",
+    api,
+    act: async (page) => {
+      await fillIn(page);
+      await page.reload();
+      await page.locator('[data-panel-open="new-work-panel"]').first().click();
+      const form = page.locator("#new-work");
+      if ((await form.locator('[name="title"]').inputValue()) !== "Email a weekly usage summary")
+        throw new Error("The private draft did not survive the page reload");
+      if ((await form.locator('[name="file"]').inputValue()) !== "")
+        throw new Error("An attachment unexpectedly survived the page reload");
+      await form.locator("[data-new-work-discard]").waitFor();
+    },
+  },
+  {
+    name: "new-work-template",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work": {
+        canStart: true,
+        repositories: ["acme/platform", "acme/web"],
+        modes: ["code", "answer", "plan"],
+      },
+      "/api/work/templates": {
+        templates: [
+          {
+            id: "template-weekly-usage",
+            name: "Weekly usage summary",
+            title: "Review weekly repository usage",
+            brief: "Summarize usage for the last seven days and identify meaningful changes.",
+            acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
+            repository: "acme/platform",
+            mode: "answer",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-template-action="reuse"]').click();
+      await expect(page.locator('[name="title"]')).toHaveValue("Review weekly repository usage");
+      await expect(page.locator('[name="mode"]')).toHaveValue("answer");
+    },
+  },
   {
     name: "new-work-error",
     path: "/issues",

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createResourceCache, handleStatusRequest, RESOURCE_REUSE_MS } from "./handler";
 import { emptyOverview } from "../live/overview";
+import { emptyIssueList } from "../live/provider";
 import { recordPushOutage } from "../../../db";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
@@ -126,6 +127,55 @@ describe("dashboard resource cache", () => {
     await handleStatusRequest(poll(), { provider, resourceCache, sessionIds: ["b"] });
     await handleStatusRequest(poll(), { provider, resourceCache, sessionIds: ["a"] });
     expect(builds).toBe(3);
+  });
+
+  test("viewers sharing a reader share non-issue resources but not archive controls", async () => {
+    let overviews = 0;
+    let issues = 0;
+    const provider = {
+      overview() {
+        overviews += 1;
+        return emptyOverview();
+      },
+      issues() {
+        issues += 1;
+        return emptyIssueList();
+      },
+    };
+    const resourceCache = createResourceCache({ now: () => 0 });
+    const one = { workspaceId: "w", userId: "one" };
+    const two = { workspaceId: "w", userId: "two" };
+    await handleStatusRequest(poll(), {
+      provider,
+      resourceCache,
+      sessionIds: ["s"],
+      viewer: one,
+    });
+    await handleStatusRequest(poll(), {
+      provider,
+      resourceCache,
+      sessionIds: ["s"],
+      viewer: two,
+    });
+    await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), {
+      provider,
+      resourceCache,
+      sessionIds: ["s"],
+      viewer: one,
+    });
+    await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), {
+      provider,
+      resourceCache,
+      sessionIds: ["s"],
+      viewer: two,
+    });
+    await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), {
+      provider,
+      resourceCache,
+      sessionIds: ["s"],
+      viewer: one,
+    });
+    expect([overviews, issues]).toEqual([1, 2]);
   });
 
   test("without a cache every poll builds the payload", async () => {

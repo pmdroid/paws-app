@@ -267,6 +267,58 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   expect((await call({ itemId: id, version: 1, action: "start" }, mine)).status).toBe(409);
 });
 
+test("saved proposals rank by priority, clear to normal, and keep the proposer", async () => {
+  const store = await openStore();
+  const mine = { store, principal: ADA };
+  const first = await call({ ...draft, clientToken: "rank-1" }, mine);
+  const second = await call({ ...draft, clientToken: "rank-2", title: "Second" }, mine);
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  const one = (await first.json()) as { itemId: string; version: number };
+  const two = (await second.json()) as { itemId: string; version: number };
+  expect(await (await call(undefined, mine)).json()).toMatchObject({
+    proposals: [
+      expect.objectContaining({ itemId: one.itemId, proposedPriority: "normal" }),
+      expect.objectContaining({ itemId: two.itemId, proposedPriority: "normal" }),
+    ],
+  });
+
+  const ranked = await call(
+    { itemId: two.itemId, version: 0, action: "revise", fields: { proposedPriority: "high" } },
+    mine,
+  );
+  expect(ranked.status).toBe(200);
+  expect(await ranked.json()).toMatchObject({
+    itemId: two.itemId,
+    version: 1,
+    proposedPriority: "high",
+    proposedBy: "ada",
+    proposedByName: "Ada",
+  });
+  const listed = (await (await call(undefined, mine)).json()) as {
+    proposals: { itemId: string; proposedPriority: string }[];
+  };
+  expect(listed.proposals.map((proposal) => proposal.itemId)).toEqual([two.itemId, one.itemId]);
+  expect(listed.proposals[0]).toMatchObject({ proposedPriority: "high", proposedByName: "Ada" });
+
+  const refused = await call(
+    { itemId: two.itemId, version: 1, action: "revise", fields: { proposedPriority: "urgent" } },
+    mine,
+  );
+  expect(refused.status).toBe(400);
+  const cleared = await call(
+    { itemId: two.itemId, version: 1, action: "revise", fields: { proposedPriority: null } },
+    mine,
+  );
+  expect(cleared.status).toBe(200);
+  expect(await cleared.json()).toMatchObject({ proposedPriority: "normal", version: 2 });
+  const afterClear = (await (await call(undefined, mine)).json()) as {
+    proposals: { itemId: string; proposedPriority: string }[];
+  };
+  expect(afterClear.proposals.map((proposal) => proposal.itemId)).toEqual([one.itemId, two.itemId]);
+  expect(afterClear.proposals[1]?.proposedPriority).toBe("normal");
+});
+
 test("proposal list hides follow-ups whose origin the member cannot see", async () => {
   const store = await openStore();
   const save = (key: string) =>
@@ -543,4 +595,116 @@ test("a proposal change ends another member's pending start request without reco
     resolution: "dismissed",
     resolvedBy: null,
   });
+});
+
+const templatesPath = "/api/work/templates";
+const templateDraft = {
+  name: "Widget brief",
+  title: "Sort widgets",
+  brief: "Add a colour sort.",
+  acceptanceCriteria: "Grey last.",
+  repository: "Acme/Gadgets",
+  mode: "code",
+};
+const templateRequest = (path: string, method: string, body?: unknown, headers = {}) =>
+  new Request(`http://paws.test${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+test("templates scope to the caller, require CSRF, ignore execution fields and recheck access", async () => {
+  const store = await openStore();
+  const { session } = await issueWorkspaceSession(store, {
+    workspaceId: "workspace",
+    userId: "ada",
+    now: 1,
+  });
+  const options = { store, principal: ADA, session };
+  const headers = { origin: "https://paws.test", "x-paws-csrf": session.csrfToken };
+  const send = async (
+    path: string,
+    method: string,
+    body?: unknown,
+    opts: WorkOptions = options,
+    extra: Record<string, string> = headers,
+  ) => (await handleWorkRequest(templateRequest(path, method, body, extra), opts))!;
+  expect((await send(templatesPath, "POST", templateDraft, options, {})).status).toBe(403);
+  expect((await send(templatesPath, "POST", templateDraft, { store, principal: OLA })).status).toBe(
+    403,
+  );
+  const created = await send(templatesPath, "POST", {
+    ...templateDraft,
+    id: "forged",
+    itemId: "01J",
+    files: [{ name: "secret.txt" }],
+    approvals: ["ada"],
+    conversation: ["private"],
+  });
+  expect(created.status).toBe(201);
+  const template = (await created.json()) as Record<string, unknown> & { id: string };
+  expect(Object.keys(template)).toHaveLength(7);
+  expect(template).toMatchObject(templateDraft);
+  expect(template.id).not.toBe("forged");
+  expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
+  const listed = (await (await send(templatesPath, "GET")).json()) as {
+    templates: { id: string }[];
+  };
+  expect(listed.templates.map((entry) => entry.id)).toEqual([template.id]);
+  const theirs = (await (
+    await send(templatesPath, "GET", undefined, { store, principal: BEA })
+  ).json()) as { templates: unknown[] };
+  expect(theirs.templates).toEqual([]);
+  const updatePath = `${templatesPath}/${template.id}`;
+  const missing = async (method: string, opts = options) => {
+    const response = await send(
+      updatePath,
+      method,
+      method === "PUT" ? templateDraft : undefined,
+      opts,
+    );
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(templateDraft.brief);
+  };
+  await missing("PUT", { store, principal: BEA, session });
+  const foreignMalformed = await send(updatePath, "PUT", {}, { store, principal: BEA, session });
+  expect(foreignMalformed.status).toBe(404);
+  expect((await send(templatesPath, "POST", { ...templateDraft, mode: 42 })).status).toBe(400);
+  const updated = await send(updatePath, "PUT", {
+    ...templateDraft,
+    name: "Renamed",
+    mode: "plan",
+  });
+  expect(updated.status).toBe(200);
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .delete(q.t.workspaceRepository)
+        .where(eq(q.t.workspaceRepository.workspaceId, "workspace")),
+    ),
+  );
+  const after = (await (await send(templatesPath, "GET")).json()) as {
+    templates: { repository: string | null }[];
+  };
+  expect(after.templates[0]?.repository).toBeNull();
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: 100 })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    ),
+  );
+  await missing("PUT");
+  await missing("DELETE");
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: null })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    ),
+  );
+  expect((await send(updatePath, "DELETE")).status).toBe(200);
+  await missing("PUT");
 });

@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
-import type { Q, Steps } from "./db";
+import type { Db, Q, Steps } from "./db";
+import { auditWorkspaceAccessSteps } from "./workspace";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
 import { readSettingSectionsSteps } from "./settings";
 
@@ -103,4 +104,46 @@ export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
     section !== null &&
     (section as Record<string, unknown>)["mirror_questions"] === false
   );
+}
+
+/** The source key of a person's action on the session timeline. */
+const SESSION_ACTION_KEY = "paws-action:";
+
+type SessionAction = {
+  item: { id: string; sessionId: string; key: string };
+  workspaceId: string;
+  userId: string;
+  /** The Audit history action, such as `session.message`. */
+  action: string;
+  /** The timeline line, which names the person. */
+  body: string;
+  /** Unique for this action, so a replay records it once. */
+  key: string;
+  now: number;
+};
+
+/**
+ * Records a person's action on the Paws session timeline with who did it, and its Audit history
+ * row, in one transaction.
+ */
+export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<void> {
+  yield* recordSessionActivitySteps(q, {
+    sessionId: input.item.sessionId,
+    itemId: input.item.id,
+    kind: "action",
+    body: input.body,
+    sourceKey: `${SESSION_ACTION_KEY}${input.key}`,
+    now: input.now,
+  });
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    action: input.action,
+    subject: `${input.item.key} ${input.key}`,
+    now: input.now,
+  });
+}
+
+export async function recordSessionAction(store: Db, input: SessionAction): Promise<void> {
+  await store.transaction((q) => recordSessionActionSteps(q, input));
 }

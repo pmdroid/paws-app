@@ -3055,8 +3055,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         ...(placeOnRunner
           ? {
-              remoteFollowUp: async (itemId: string, body: string) =>
-                (await runnerReady)?.results.deliverFollowUp(itemId, body) ?? false,
+              remoteFollowUp: async (itemId: string, body: string, key?: string) =>
+                (await runnerReady)?.results.deliverFollowUp(itemId, body, key) ?? false,
               conversations: () => conversations,
               ownerHasRunner: (q: Q, itemId: string, agent: string, now: number) =>
                 itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
@@ -3440,6 +3440,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       });
       orchestrator = attached;
+      // Native messages that waited while no worker was up reach their agent once a worker starts.
+      void attached
+        .deliverPendingSessionMessages()
+        .catch((error: unknown) => journalCaught(error, "index.startPendingSessionMessages", null));
       const controls = createExecutionControls({
         db: store,
         bus: attached.bus,

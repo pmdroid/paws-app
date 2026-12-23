@@ -5,6 +5,7 @@ import {
   questionAnswerDraft,
   questionAnswerLocked,
   questionAnswerMessage,
+  rememberQuestionTarget,
 } from "./question-answer";
 
 /** The issue page's anchor for the split card. */
@@ -32,6 +33,8 @@ export interface SplitCardInput {
   question?: StatusQuestion;
   /** Whether the issue has a Linear source that can file sub-issues. */
   linear: boolean;
+  /** Whether this is native work in Paws that can keep its split children in Paws. */
+  native?: boolean;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -97,6 +100,7 @@ export function splitCard(input: SplitCardInput): string {
     return `<section id="${SPLIT_ANCHOR}" class="issue-family" aria-label="Sub-issues" data-split="${esc(split.id)}" data-split-status="${split.status}">${splitChildren(split, identifier, input.linear)}</section>`;
   const count = split.drafts.length;
   const pending = split.status === "asked" && !split.stale && input.question !== undefined;
+  if (pending) rememberQuestionTarget({ ...input.question!, revision: split.revision });
   const heading = pending
     ? "Review the proposed split"
     : split.status === "rejected"
@@ -276,10 +280,11 @@ function decisionForm(input: SplitCardInput): string {
   const disabled = locked ? ' disabled=""' : "";
   const approve = question.options.find((option) => /^split into /i.test(option));
   const keep = question.options.find((option) => option === KEEP_OPTION);
-  const canApprove = approve !== undefined && linear;
+  const native = input.native === true;
+  const canApprove = approve !== undefined && (linear || native);
   const explain = canApprove
     ? approveLine(count, identifier, linear)
-    : "No connected issue source can file sub-issues for this issue, so the split cannot be approved here.";
+    : "This split cannot be approved here.";
   const open = feedbackShown(id);
   const draft = questionAnswerDraft(id);
   const sendDisabled = locked || draft.trim() === "" ? ' disabled=""' : "";
@@ -292,7 +297,7 @@ function decisionForm(input: SplitCardInput): string {
       : "",
     `<button class="issue-split-link" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="true"${disabled}>Suggest edits</button>`,
   ].join("");
-  return `<form class="question-answer issue-split-decision" data-question-answer="${esc(id)}" data-split-feedback=""><p>${esc(explain)}</p><div class="row wrap issue-split-choices"${open ? " hidden" : ""}>${buttons}</div><div class="issue-split-feedback"${open ? "" : " hidden"}><textarea name="answer" rows="2" maxlength="10000" aria-label="Proposal feedback" placeholder="What should the agent change in these drafts?"${disabled}>${esc(draft)}</textarea><div class="row wrap"><button class="btn" type="submit" data-split-send=""${sendDisabled}>Send feedback</button><button class="btn" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="false"${disabled}>Cancel</button></div></div><p class="muted" role="status">${esc(questionAnswerMessage(id))}</p></form>`;
+  return `<form class="question-answer issue-split-decision" data-question-answer="${esc(id)}" data-split-feedback=""><p>${esc(explain)}</p><div class="row wrap issue-split-choices"${open ? " hidden" : ""}>${buttons}</div><div class="issue-split-feedback"${open ? "" : " hidden"}><textarea name="answer" rows="2" maxlength="10000" aria-label="Proposal feedback" placeholder="What should the agent change in these drafts?"${disabled}>${esc(draft)}</textarea><div class="row wrap"><button class="btn" type="submit" data-split-send=""${sendDisabled}>Send feedback</button><button class="btn" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="false"${disabled}>Cancel</button>${draft ? `<button class="btn" type="button" data-discard-question-answer="${esc(id)}">Discard draft</button>` : ""}</div></div><p class="muted" role="status">${esc(questionAnswerMessage(id))}</p></form>`;
 }
 
 /**

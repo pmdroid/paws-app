@@ -2795,7 +2795,7 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : runCommand && (options.followUp || runCommand.closeoutCheckResults)
+        : (runCommand || task) && (options.followUp || runCommand?.closeoutCheckResults)
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     const { usage: promptUsage, ...initialRun } = turn;

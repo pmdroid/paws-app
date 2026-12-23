@@ -8,6 +8,9 @@ export type KeyedWorkItem = {
   key: string;
   state: WorkItemState;
   repository: string | null;
+  linearIssueId: string | null;
+  issueProvider: string | null;
+  sessionKey: string | null;
   proposedBy: string;
   startedBy: string | null;
 };
@@ -33,6 +36,9 @@ export function* keyedWorkItemsSteps(
         requested: workStart.repository,
         proposedBy: workStart.proposedBy,
         startedBy: workStart.startedBy,
+        linearIssueId: workItem.linearIssueId,
+        issueProvider: workItem.issueProvider,
+        sessionKey: workItem.sessionKey,
       })
       .from(workStart)
       .innerJoin(workItem, eq(workItem.id, workStart.itemId))

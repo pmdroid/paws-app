@@ -3325,10 +3325,10 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 .issue-grid {
   container: issue-grid / inline-size;
-  min-width: 640px;
+  min-width: 732px;
 }
 .issue-columns {
-  grid-template-columns: 16px 72px minmax(0, 1fr) 140px 72px minmax(270px, 0.5fr) 48px;
+  grid-template-columns: 16px 72px minmax(0, 1fr) 140px 72px minmax(270px, 0.5fr) 76px 48px;
 }
 .issue-row {
   color: var(--g9);
@@ -3388,9 +3388,18 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .issue-id,
 .issue-meta,
 .issue-age,
+.issue-action,
 .issue-more {
   color: var(--g7);
   font-size: var(--t-meta);
+}
+.issue-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.issue-action .btn {
+  white-space: nowrap;
 }
 .issue-id {
   font-family: var(--font-mono);
@@ -3440,7 +3449,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 @container issue-grid (width < 1100px) {
   .issue-columns {
-    grid-template-columns: 16px 64px minmax(0, 1fr) 96px 56px 208px 44px;
+    grid-template-columns: 16px 64px minmax(0, 1fr) 96px 56px 208px 76px 44px;
   }
 }
 .issue-more {

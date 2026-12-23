@@ -8,7 +8,7 @@ import type {
 } from "../contract";
 import { ago, esc, linkButtons } from "./format";
 import { evidenceFileUrl, evidencePageHref, evidenceVersions, thumbnailMedia } from "./evidence";
-import { linkAskDraft, linkAskMessage, linkAskPending } from "./link-ask";
+import { linkAskDraft, linkAskMessage, linkAskPending, rememberLinkAskTarget } from "./link-ask";
 import { drawnMarkCount, drawnStrokes, strokesOverlay } from "./review-marks";
 import { statusGlyph } from "./ui/design-markup";
 
@@ -166,6 +166,7 @@ function askCard(
 ): string {
   const { question, review } = ask;
   const linkAsk = question.linkAsk!;
+  rememberLinkAskTarget(question);
   const id = question.id;
   const commit = linkAsk.head.slice(0, 7);
   const carried = new Set((review.carried ?? []).map((entry) => entry.evidenceId));
@@ -210,7 +211,8 @@ function askCard(
   const stop = stopItemId
     ? `<details class="visual-review-stop"><summary class="btn">Stop</summary><p>Stop this item and keep its branch?</p><button class="btn sm" type="button" data-visual-review-stop="${esc(stopItemId)}"${busy}>Confirm stop</button></details>`
     : "";
-  return `<section id="visual-review" class="visual-review visual-review-ask" aria-labelledby="visual-review-heading"><div class="visual-review-line"><h2 id="visual-review-heading">Visual review</h2>${statusGlyph({ state: "awaiting_input", label: "Needs you" })}<span>${esc(review.checkId)}</span><span>Round ${review.round}</span><span class="evidence-mono">${esc(commit)}</span></div><p>Look at the ${files.length === 1 ? "changed screen" : `${files.length} changed screens`} of <span class="mono">${esc(commit)}</span>. Draw on a screenshot to show what to change.</p>${shots ? `<ul class="visual-review-shots" role="list">${shots}</ul>` : ""}${carriedNames.length ? `<p class="muted">Unchanged since an earlier approval, so not asked again: ${esc(carriedNames.join(", "))}.</p>` : ""}${earlier ? `<ul class="visual-review-earlier" role="list">${earlier}</ul>` : ""}<p class="muted">${esc(owner)} and the project lead can answer here. A reply in Linear never approves; it requests changes.</p><form class="link-ask-form" data-visual-review-ask="${esc(id)}"><label class="field"><span>What to change</span><textarea name="note" rows="3" maxlength="10000">${esc(linkAskDraft(id))}</textarea></label><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve ${esc(commit)}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes${count ? ` (${marksLabel(count)})` : ""}</button>${stop}</div><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form><p class="muted">The approval covers commit <span class="mono">${esc(commit)}</span> and these screenshots. A rebase that keeps the same patch keeps it; any other new commit asks again.</p></section>`;
+  const draft = linkAskDraft(id);
+  return `<section id="visual-review" class="visual-review visual-review-ask" aria-labelledby="visual-review-heading"><div class="visual-review-line"><h2 id="visual-review-heading">Visual review</h2>${statusGlyph({ state: "awaiting_input", label: "Needs you" })}<span>${esc(review.checkId)}</span><span>Round ${review.round}</span><span class="evidence-mono">${esc(commit)}</span></div><p>Look at the ${files.length === 1 ? "changed screen" : `${files.length} changed screens`} of <span class="mono">${esc(commit)}</span>. Draw on a screenshot to show what to change.</p>${shots ? `<ul class="visual-review-shots" role="list">${shots}</ul>` : ""}${carriedNames.length ? `<p class="muted">Unchanged since an earlier approval, so not asked again: ${esc(carriedNames.join(", "))}.</p>` : ""}${earlier ? `<ul class="visual-review-earlier" role="list">${earlier}</ul>` : ""}<p class="muted">${esc(owner)} and the project lead can answer here. A reply in Linear never approves; it requests changes.</p><form class="link-ask-form" data-visual-review-ask="${esc(id)}"><label class="field"><span>What to change</span><textarea name="note" rows="3" maxlength="10000">${esc(draft)}</textarea></label><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve ${esc(commit)}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes${count ? ` (${marksLabel(count)})` : ""}</button>${stop}${draft ? `<button class="btn" type="button" data-discard-link-ask="${esc(id)}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form><p class="muted">The approval covers commit <span class="mono">${esc(commit)}</span> and these screenshots. A rebase that keeps the same patch keeps it; any other new commit asks again.</p></section>`;
 }
 
 function earlierRound(review: StatusVisualReview, next: StatusVisualReview): string {
