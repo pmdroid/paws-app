@@ -1,6 +1,4 @@
-import { X509Certificate } from "node:crypto";
 import { loadRunnerControl, loadRuntime, type EnvSource } from "../config";
-import { journal } from "../journal";
 import {
   certificateCovers,
   loadPublicTls,
@@ -62,7 +60,4 @@ export async function reloadPublicTls(
   }
   const reloaded = handlers.reload(pairs);
   if (reloaded instanceof Promise) await reloaded;
-  const tls = pairs.publicTls ?? pairs.runnerTls;
-  if (tls !== undefined)
-    journal(`TLS certificate reloaded; valid until ${new X509Certificate(tls.cert).validTo}`);
 }

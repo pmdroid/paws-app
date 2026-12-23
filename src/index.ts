@@ -28,6 +28,7 @@ import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
 import { runRunnerCli } from "./runner-cli";
 import { createAccountManagement } from "./account-management";
+import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -3896,8 +3897,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const failures: unknown[] = [];
       if (pairs.publicTls !== undefined && tls !== undefined)
         await server.reloadTls(pairs.publicTls).catch((error: unknown) => failures.push(error));
-      if (pairs.runnerTls !== undefined && runnerHttp !== undefined)
-        await runnerHttp.reloadTls(pairs.runnerTls).catch((error: unknown) => failures.push(error));
+      if (pairs.runnerTls !== undefined && runnerConfig !== null) {
+        try {
+          await runnerReady;
+          if (runnerHttp === undefined) throw new Error("Runner listener is unavailable.");
+          await runnerHttp.reloadTls(pairs.runnerTls);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
       if (failures.length > 0) throw failures[0];
     },
     catchUp: async () => {
@@ -4442,7 +4450,11 @@ if (import.meta.main || compiled()) {
   const reloadTls = (pairs: TlsRenewal) => {
     const operation = tlsReloads.then(async () => {
       const started = paws ?? (await starting);
-      if (!exiting) await started.reloadTls(pairs);
+      if (exiting) return;
+      await started.reloadTls(pairs);
+      const tls = pairs.publicTls ?? pairs.runnerTls;
+      if (tls !== undefined)
+        journal(`TLS certificate reloaded; valid until ${new X509Certificate(tls.cert).validTo}`);
     });
     tlsReloads = operation.catch(() => undefined);
     return operation;

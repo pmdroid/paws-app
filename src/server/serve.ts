@@ -410,6 +410,13 @@ export type TlsServer = Bun.Server<undefined> & {
   reloadTls(tls: { key: string; cert: string }): Promise<void>;
 };
 
+type ServerState = {
+  live: () => Bun.Server<undefined>;
+  draining: Set<Bun.Server<undefined>>;
+  cancel: () => void;
+};
+const serverStates = new WeakMap<Bun.Server<undefined>, ServerState>();
+
 function withReloadTls(
   server: Bun.Server<undefined>,
   reloadTls: TlsServer["reloadTls"],
@@ -636,7 +643,12 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       return new Response("Internal Server Error", { status: 500 });
     },
   };
-  const server = options.server ?? Bun.serve(serveOptions);
+  const inherited = options.server === undefined ? undefined : serverStates.get(options.server);
+  if (inherited) {
+    inherited.cancel();
+    serverStates.delete(options.server!);
+  }
+  const server = inherited?.live() ?? options.server ?? Bun.serve(serveOptions);
   if (options.server) server.reload(serveOptions);
   const fixedOrigin = { protocol: server.protocol, hostname: server.hostname, port: server.port };
   for (const key of ["protocol", "hostname", "port"] as const)
@@ -649,7 +661,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   const stopServer = (target: Bun.Server<undefined>, closeActiveConnections?: boolean) =>
     target === server ? stop(closeActiveConnections) : target.stop(closeActiveConnections);
   let current = server;
-  const draining = new Set<Bun.Server<undefined>>();
+  const draining = inherited?.draining ?? new Set<Bun.Server<undefined>>();
   let tlsReloads = Promise.resolve();
   const reloadTls = (tls: { key: string; cert: string }): Promise<void> => {
     if (!options.tls) return Promise.reject(new Error("Server does not serve TLS."));
@@ -668,9 +680,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       }
       current = next;
       draining.add(old);
-      void Promise.resolve(stopServer(old, false)).catch((error: unknown) => {
-        journalCaught(error, "serve.reloadTls.stopOld", null);
-      });
+      void Promise.resolve(stopServer(old, false))
+        .catch((error: unknown) => journalCaught(error, "serve.reloadTls.stopOld", null))
+        .finally(() => draining.delete(old));
     });
     tlsReloads = operation.catch(() => undefined);
     return operation;
@@ -683,6 +695,11 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     );
     await Promise.allSettled([...requests]);
   };
+  serverStates.set(server, {
+    live: () => current,
+    draining,
+    cancel: () => clearInterval(sweep),
+  });
   return withReloadTls(server, reloadTls);
 }
 

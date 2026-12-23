@@ -255,8 +255,13 @@ export async function startRunnerListener<Runner>(options: {
       if (stopped) throw new Error("Runner listener is stopped");
       const operation = lifecycle.then(async () => {
         if (stopped) return;
-        createSecureContext({ ...tls });
-        server.setSecureContext({ key: tls.key, cert: tls.cert, ca: tls.ca });
+        createSecureContext({ ...tls, minVersion: "TLSv1.3" });
+        server.setSecureContext({
+          key: tls.key,
+          cert: tls.cert,
+          ca: tls.ca,
+          minVersion: "TLSv1.3",
+        });
       });
       lifecycle = operation.catch((caughtError5) => {
         journalCaught(caughtError5, "listener.reload", null);
