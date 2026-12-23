@@ -1,4 +1,4 @@
-export { serverStore, startServer } from "./serve";
+export { serverStore, startServer, type TlsServer } from "./serve";
 export type { ServerOptions } from "./serve";
 export { createHootIntegration, loadHootIntegration } from "./hoot-integration";
 export { createHostedGitHubConnect } from "./github-connect";

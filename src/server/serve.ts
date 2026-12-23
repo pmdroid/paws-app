@@ -25,7 +25,7 @@ import {
 import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
 import {
   createLiveAttachmentStore,
@@ -406,15 +406,36 @@ export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | 
   return options.store ?? options.db;
 }
 
-export function startServer(options: ServerOptions = {}): Bun.Server<undefined> {
+export type TlsServer = Bun.Server<undefined> & {
+  reloadTls(tls: { key: string; cert: string }): Promise<void>;
+};
+
+type ServerState = {
+  live: () => Bun.Server<undefined>;
+  draining: Set<Bun.Server<undefined>>;
+  cancel: () => void;
+};
+const serverStates = new WeakMap<Bun.Server<undefined>, ServerState>();
+
+function withReloadTls(
+  server: Bun.Server<undefined>,
+  reloadTls: TlsServer["reloadTls"],
+): TlsServer {
+  return Object.assign(server, { reloadTls });
+}
+
+export function startServer(options: ServerOptions = {}): TlsServer {
   if (options.healthOnly)
-    return startHealthServer({
-      ...(serverStore(options) ? { store: serverStore(options) } : {}),
-      ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
-      ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
-      ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
-      ...(options.role === undefined ? {} : { role: options.role }),
-    });
+    return withReloadTls(
+      startHealthServer({
+        ...(serverStore(options) ? { store: serverStore(options) } : {}),
+        ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
+        ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
+        ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+        ...(options.role === undefined ? {} : { role: options.role }),
+      }),
+      () => Promise.reject(new Error("Server does not serve TLS.")),
+    );
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
   const linearSecret = options.linearWebhookSecret ?? null;
@@ -519,7 +540,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const serveOptions = {
     hostname,
     port,
-    ...(options.tls ? { tls: options.tls, development: false } : {}),
+    ...(options.tls ? { tls: options.tls, development: false, reusePort: true } : {}),
     fetch(received: Request, current?: Bun.Server<undefined>) {
       if (stopping) return new Response("Paws is stopping.", { status: 503 });
       const peer = current?.requestIP(received)?.address ?? null;
@@ -622,16 +643,66 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       return new Response("Internal Server Error", { status: 500 });
     },
   };
-  const server = options.server ?? Bun.serve(serveOptions);
+  const inherited = options.server === undefined ? undefined : serverStates.get(options.server);
+  if (inherited) {
+    inherited.cancel();
+    serverStates.delete(options.server!);
+  }
+  const server = inherited?.live() ?? options.server ?? Bun.serve(serveOptions);
   if (options.server) server.reload(serveOptions);
+  const fixedOrigin = { protocol: server.protocol, hostname: server.hostname, port: server.port };
+  for (const key of ["protocol", "hostname", "port"] as const)
+    Object.defineProperty(server, key, {
+      configurable: true,
+      enumerable: true,
+      get: () => fixedOrigin[key],
+    });
   const stop = server.stop.bind(server);
+  const stopServer = (target: Bun.Server<undefined>, closeActiveConnections?: boolean) =>
+    target === server ? stop(closeActiveConnections) : target.stop(closeActiveConnections);
+  let current = server;
+  const draining = inherited?.draining ?? new Set<Bun.Server<undefined>>();
+  let tlsReloads = Promise.resolve();
+  const reloadTls = (tls: { key: string; cert: string }): Promise<void> => {
+    if (!options.tls) return Promise.reject(new Error("Server does not serve TLS."));
+    const operation = tlsReloads.then(async () => {
+      if (stopping) throw new Error("Server is stopping.");
+      const old = current;
+      const listenPort = old.port ?? serveOptions.port;
+      let next: Bun.Server<undefined>;
+      try {
+        next = Bun.serve({ ...serveOptions, port: listenPort, tls });
+      } catch (error) {
+        journal(
+          `TLS certificate reload failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      }
+      current = next;
+      draining.add(old);
+      const drained = () => draining.delete(old);
+      void Promise.resolve(stopServer(old, false)).then(drained, (error: unknown) => {
+        journalCaught(error, "serve.reloadTls.stopOld", null);
+        drained();
+      });
+    });
+    tlsReloads = operation.catch(() => undefined);
+    return operation;
+  };
   server.stop = async (closeActiveConnections) => {
     stopping = true;
     clearInterval(sweep);
-    await stop(closeActiveConnections);
+    await Promise.allSettled(
+      [current, ...draining].map((target) => stopServer(target, closeActiveConnections)),
+    );
     await Promise.allSettled([...requests]);
   };
-  return server;
+  serverStates.set(server, {
+    live: () => current,
+    draining,
+    cancel: () => clearInterval(sweep),
+  });
+  return withReloadTls(server, reloadTls);
 }
 
 function publicRequest(request: Request): Request {

@@ -3,9 +3,9 @@ import { ensureRunnerCoordinator } from "./runner-coordinator";
 import type { PawsProcess } from "./index";
 import { ensureLayout, loadRunnerControl, pawsPaths, type RuntimeConfig } from "./config";
 import { workspaceOrganizationIds, type PawsStore } from "./db";
-import { publicTlsProxy, type PublicTls } from "./deployment";
+import { publicTlsProxy, type PublicTls, type TlsRenewal } from "./deployment";
 import { createBrowserOnboarding, setupToken as savedSetupToken } from "./onboarding";
-import { startServer } from "./server";
+import { startServer, type TlsServer } from "./server";
 import { isDashboardPage } from "./dashboard-links";
 
 const SETUP_OPEN = 'Setup is open: run "paws setup-link" to get the link';
@@ -13,7 +13,7 @@ const SETUP_OPEN = 'Setup is open: run "paws setup-link" to get the link';
 export async function startBrowserOnboarding(
   runtime: RuntimeConfig,
   tls: PublicTls | undefined,
-  start: (server: Bun.Server<undefined>) => Promise<PawsProcess>,
+  start: (server: TlsServer) => Promise<PawsProcess>,
   source: Record<string, string | undefined>,
   database: PawsStore,
   reconnect = false,
@@ -25,6 +25,7 @@ export async function startBrowserOnboarding(
   let active: PawsProcess | undefined;
   let stopping = false;
   let switching: Promise<void> | undefined;
+  let activeAssigned: Promise<void> | undefined;
   let closed = false;
   let failed = false;
   const requests = new Set<Promise<Response>>();
@@ -59,12 +60,18 @@ export async function startBrowserOnboarding(
     installed() {
       setTimeout(() => {
         if (stopping || switching) return;
+        const assigned = Promise.withResolvers<void>();
+        activeAssigned = assigned.promise;
         switching = (async () => {
-          await Promise.allSettled([...requests]);
-          if (stopping) return;
-          await closeDatabase();
-          active = await start(server);
-          await active.ready;
+          try {
+            await Promise.allSettled([...requests]);
+            if (stopping) return;
+            await closeDatabase();
+            active = await start(server);
+          } finally {
+            assigned.resolve();
+          }
+          await active?.ready;
         })().catch((caughtError1) => {
           journalCaught(caughtError1, "Paws could not start after Linear authorization.", null);
           failed = true;
@@ -93,6 +100,13 @@ export async function startBrowserOnboarding(
     env: runtime.env,
     paths,
     server,
+    async reloadTls(pairs: TlsRenewal) {
+      if (active === undefined && activeAssigned !== undefined) await activeAssigned;
+      if (active) return active.reloadTls(pairs);
+      if (pairs.publicTls === undefined) return false;
+      await server.reloadTls(pairs.publicTls);
+      return true;
+    },
     get store() {
       return active?.store ?? db;
     },

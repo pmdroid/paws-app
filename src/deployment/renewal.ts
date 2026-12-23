@@ -7,7 +7,7 @@ import {
   type PublicTls,
 } from "./tls";
 
-export const PUBLIC_TLS_RESTART_EXIT = 75;
+export type TlsRenewal = { publicTls: PublicTls | undefined; runnerTls: PublicTls | undefined };
 
 export function validatePublicTls(source: EnvSource): PublicTls {
   if (source.PAWS_PUBLIC_DASHBOARD !== "1")
@@ -36,22 +36,28 @@ export function validatePublicTlsFiles(source: EnvSource): PublicTls {
   return tls;
 }
 
-export function validateTlsRenewal(source: EnvSource): void {
+export function validateTlsRenewal(source: EnvSource): TlsRenewal {
   const proxy = publicTlsProxy(source);
   const publicTls = proxy ? undefined : validatePublicTls(source);
   const control = loadRunnerControl(source, loadRuntime(source).env);
-  if (control !== null) loadRunnerTls(control, publicTls, proxy);
+  const runnerTls = control === null ? undefined : loadRunnerTls(control, publicTls, proxy);
+  return { publicTls, runnerTls };
 }
 
-export function reloadPublicTls(
+export async function reloadPublicTls(
   source: EnvSource,
-  handlers: { restart: () => void; rejected: (error: unknown) => void },
-): void {
+  handlers: {
+    reload: (pairs: TlsRenewal) => void | Promise<void>;
+    rejected: (error: unknown) => void;
+  },
+): Promise<void> {
+  let pairs: TlsRenewal;
   try {
-    validateTlsRenewal(source);
+    pairs = validateTlsRenewal(source);
   } catch (error) {
     handlers.rejected(error);
     return;
   }
-  handlers.restart();
+  const reloaded = handlers.reload(pairs);
+  if (reloaded instanceof Promise) await reloaded;
 }
