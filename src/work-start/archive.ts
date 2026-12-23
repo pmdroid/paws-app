@@ -25,7 +25,7 @@ import type { StartActor } from "./start";
 
 export const WORK_ARCHIVE_PATH = "/api/work/archive";
 
-type ArchiveRefusal = { status: 400 | 403 | 404 | 409; message: string };
+type ArchiveRefusal = { status: 400 | 403 | 404 | 409; message: string; stale?: true };
 type ArchiveWorkInput = {
   actor: StartActor;
   itemId: string;
@@ -44,6 +44,8 @@ const refuse = (status: ArchiveRefusal["status"], message: string) =>
 const ACTOR =
   "Only the person who started this work and workspace admins can archive or restore it.";
 const CHANGED = "This work changed after you looked at it. Check it again first.";
+const refuseStale = () =>
+  ({ ok: false, refusal: { status: 409, message: CHANGED, stale: true } }) as const;
 const INVALID = "Send the work item, its version and whether to archive it.";
 
 function* resolveSteps(
@@ -75,7 +77,7 @@ export function* archiveWorkSteps(q: Q, input: ArchiveWorkInput): Steps<ArchiveW
     return refuse(403, ACTOR);
   if (!isNativeWorkItem(item)) return refuse(409, "Only work started in Paws can be archived.");
   if ((item.archivedAt !== null) === input.archived) return { ok: true, item };
-  if (item.version !== input.version) return refuse(409, CHANGED);
+  if (item.version !== input.version) return refuseStale();
   if (!isTerminalWorkItemState(item.state))
     return refuse(409, "Only finished work can be archived.");
   if (yield* itemHasOpenDecisionsSteps(q, item.id))
@@ -89,7 +91,7 @@ export function* archiveWorkSteps(q: Q, input: ArchiveWorkInput): Steps<ArchiveW
     archived: input.archived,
     now,
   });
-  if (version === null) return refuse(409, CHANGED);
+  if (version === null) return refuseStale();
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: input.actor.workspaceId,
     userId: input.actor.userId,
@@ -164,7 +166,10 @@ export function createWorkArchiveRoute(options: { db: Db; now?: () => number }) 
       now: now(),
     });
     if (!result.ok)
-      return Response.json({ error: result.refusal.message }, { status: result.refusal.status });
+      return Response.json(
+        { error: result.refusal.message, ...(result.refusal.stale ? { stale: true } : {}) },
+        { status: result.refusal.status },
+      );
     return Response.json({
       itemId: result.item.id,
       archived: result.item.archivedAt !== null,

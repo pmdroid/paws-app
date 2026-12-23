@@ -15,6 +15,12 @@ import {
   type Db,
 } from "../src/db";
 import {
+  freezeBulkArchive,
+  retryBulkArchive,
+  runBulkArchive,
+  type BulkArchiveTarget,
+} from "../src/dashboard/src/bulk-archive";
+import {
   parseIssueDetailResponse,
   parseIssueListResponse,
   type IssueListItem,
@@ -522,6 +528,144 @@ test("archive route checks access, guards and preserves related records", async 
     expect(response?.status).toBe(409);
     expect((await db.run((q) => getWorkItemSteps(q, itemId)))?.archivedAt).toBeNull();
   }
+});
+
+test("bulk archive keeps partial success", async () => {
+  const db = await openStore();
+  const handle = createWorkArchiveRoute({ db, now: () => NOW });
+  const CY: StartActor = { workspaceId: "workspace", userId: "cy" };
+  const finishedByCy = async (key: string, title: string) => {
+    const saved = await saveWork(db, {
+      actor: CY,
+      title,
+      brief: "A member's own finished work.",
+      mode: "answer",
+      idempotencyKey: key,
+      now: NOW - 10_000,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    const itemId = saved.item.id;
+    const started = await startWork(db, { actor: CY, itemId, now: NOW - 9_000 });
+    if (!started.ok) throw new Error(started.refusal.message);
+    await db.run((q) => applyWorkItemEventSteps(q, itemId, "dispatched", { now: NOW - 8_000 }));
+    await db.run((q) =>
+      applyWorkItemEventSteps(q, itemId, "answer_completed", { now: NOW - 7_000 }),
+    );
+    return (await db.run((q) => getWorkItemSteps(q, itemId)))!;
+  };
+  const a = await finishedByCy("bulk-a", "Bulk A");
+  const b = await finishedByCy("bulk-b", "Bulk B");
+  const c = await finishedByCy("bulk-c", "Secret C");
+  await finishedNative(db, "bulk-hidden", "Hidden match");
+  const read = (id: string) => db.run((q) => getWorkItemSteps(q, id));
+  const history = await Promise.all(
+    [a, b].map((item) => db.run((q) => listWorkItemEventRowsSteps(q, item.id))),
+  );
+
+  const shown = await listed(db, NOW, CY);
+  const selected = [a.key, b.key, c.key];
+  const byId = (x: BulkArchiveTarget, y: BulkArchiveTarget) => x.itemId.localeCompare(y.itemId);
+  const targets = freezeBulkArchive(shown, selected, true).sort(byId);
+  expect(targets).toEqual([
+    { itemId: a.key, version: a.version },
+    { itemId: b.key, version: b.version },
+    { itemId: c.key, version: c.version },
+  ]);
+
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ version: b.version + 1 })
+        .where(eq(q.t.workItem.id, b.id)),
+    (q) =>
+      q.orm
+        .update(q.t.workStart)
+        .set({ startedBy: "ada", proposedBy: "ada" })
+        .where(eq(q.t.workStart.itemId, c.id)),
+  );
+  const before = { b: await read(b.id), c: await read(c.id) };
+
+  const sent: (BulkArchiveTarget & { archived: boolean })[] = [];
+  const bodies: string[] = [];
+  const access = await accessFor(db, "cy");
+  const send = async (body: BulkArchiveTarget & { archived: boolean }) => {
+    sent.push(body);
+    const response = (await handle(archiveRequest(body, access), access))!;
+    const text = await response.text();
+    bodies.push(text);
+    const json = JSON.parse(text) as { stale?: boolean };
+    return { status: response.status, ...(json.stale ? { stale: true } : {}) };
+  };
+
+  const first = await runBulkArchive(targets, true, send);
+  expect(first).toEqual({
+    archived: true,
+    succeeded: [a.key],
+    stale: [{ itemId: b.key, version: b.version }],
+    failed: [{ itemId: c.key, version: c.version }],
+  });
+  expect((await read(a.id))?.archivedAt).toBe(NOW);
+  expect({ b: await read(b.id), c: await read(c.id) }).toEqual(before);
+  expect(JSON.stringify(first)).not.toContain("Secret C");
+  for (const body of bodies) expect(body).not.toContain("Secret C");
+  expect(
+    (await listed(db)).find((entry) => entry.title === "Hidden match")?.archivedAt,
+  ).toBeUndefined();
+
+  const refreshed = await listed(db, NOW, CY);
+  expect(refreshed.find((entry) => entry.id === c.key)?.archivable).toBeUndefined();
+  const retry = retryBulkArchive(first, refreshed);
+  expect(retry).toEqual([{ itemId: b.key, version: b.version + 1 }]);
+  sent.length = 0;
+  const second = await runBulkArchive(retry, true, send);
+  expect(second).toEqual({ archived: true, succeeded: [b.key], stale: [], failed: [] });
+  expect(sent.map((body) => body.itemId)).toEqual([b.key]);
+  expect((await read(b.id))?.archivedAt).toBe(NOW);
+  expect((await read(c.id))?.archivedAt).toBeNull();
+
+  const restore = freezeBulkArchive(await listed(db, NOW, CY), selected, false).sort(byId);
+  expect(restore.map((target) => target.itemId)).toEqual([a.key, b.key]);
+  const restored = await runBulkArchive(restore, false, send);
+  expect(restored.succeeded).toEqual([a.key, b.key]);
+  for (const [index, item] of [a, b].entries()) {
+    expect(await read(item.id)).toMatchObject({ archivedAt: null, state: "completed" });
+    expect(await db.run((q) => listWorkItemEventRowsSteps(q, item.id))).toEqual(history[index]!);
+  }
+  const audit = await db.run((q) =>
+    listWorkspaceAuditSteps(q, "workspace", Number.MAX_SAFE_INTEGER),
+  );
+  expect(
+    audit.entries
+      .filter((row) => row.action.startsWith("work."))
+      .map((row) => [row.subject, row.action])
+      .sort(),
+  ).toEqual(
+    [
+      [a.id, "work.archived"],
+      [b.id, "work.archived"],
+      [a.id, "work.restored"],
+      [b.id, "work.restored"],
+    ].sort(),
+  );
+});
+
+test("bulk archive sends at most four requests at once", async () => {
+  const targets = Array.from({ length: 10 }, (_, index) => ({ itemId: `T-${index}`, version: 1 }));
+  let running = 0;
+  let most = 0;
+  const outcome = await runBulkArchive(targets, true, async (body) => {
+    running += 1;
+    most = Math.max(most, running);
+    await Promise.resolve();
+    running -= 1;
+    if (body.itemId === "T-3") throw new Error("offline");
+    return { status: 200 };
+  });
+  expect(most).toBe(4);
+  expect(outcome.succeeded).toHaveLength(9);
+  expect(outcome.failed).toEqual([{ itemId: "T-3", version: 1 }]);
 });
 
 test("work from the New work form and from Linear carries neither field", async () => {
