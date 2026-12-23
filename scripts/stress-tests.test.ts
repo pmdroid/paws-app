@@ -218,6 +218,7 @@ test("server-only failure propagates through the stress process to the required 
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
+          NATIVE_PROOF_RESULT: "success",
           SELECTION_RESULT: "success",
           STRESS_RESULT: result.status === 0 ? "success" : "failure",
         },
