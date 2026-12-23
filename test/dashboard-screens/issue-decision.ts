@@ -6,7 +6,7 @@ import type {
   StatusSpendAsk,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 const ITEM = "ENG-103";
 const ASKED_AT = "2026-10-09T22:01:00.000Z";
@@ -190,7 +190,7 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
 
 /** Switches to Detailed the way a person does. */
 async function detailed(page: Page): Promise<void> {
-  await page.locator("#issue-view-detailed").click();
+  await showIssueView(page, "detailed");
 }
 
 const SIMPLE = new Set(["questions", "turns", "failed"]);

@@ -12,7 +12,7 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
-import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+import { SCREEN_NOW, showIssueView, statusApi, type Screen } from "./screen";
 
 const MIN = 60_000;
 const NOW = Date.parse(SCREEN_NOW);
@@ -199,7 +199,7 @@ const setup = issueApi(
 );
 
 const detailed = async (page: Page) => {
-  await page.locator("#issue-view-detailed").click();
+  await showIssueView(page, "detailed");
   await page.locator(".issue-meter[open]").waitFor();
 };
 

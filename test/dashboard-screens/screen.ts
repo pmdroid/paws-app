@@ -33,6 +33,17 @@ export interface Screen {
   act?(page: Page): Promise<void>;
 }
 
+/** Select the desired issue view using the header's single directional toggle. */
+export async function showIssueView(page: Page, mode: "simple" | "detailed"): Promise<void> {
+  const layout = page.locator(".issue-layout[data-issue-view]");
+  await layout.waitFor();
+  if ((await layout.getAttribute("data-issue-view")) !== mode)
+    await page.locator(`#issue-view-toggle[data-action="issue-mode"][data-mode="${mode}"]`).click();
+  await page
+    .locator(`.issue-layout[data-issue-view="${mode}"]:not([data-issue-full="true"])`)
+    .waitFor();
+}
+
 export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
 const GIB = 1024 ** 3;

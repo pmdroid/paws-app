@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The issue page's frame (header crumb and view button, intro, stage strip, rail, footer) on a
 // running item and a merged one, in Simple, Detailed and the full transcript mode.
@@ -11,8 +11,7 @@ const api = statusApi(full);
 const widths = [1440, 390];
 
 async function detailed(page: Page): Promise<void> {
-  await page.locator("#issue-view-toggle").click();
-  await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
+  await showIssueView(page, "detailed");
 }
 
 async function fullTranscript(page: Page): Promise<void> {
