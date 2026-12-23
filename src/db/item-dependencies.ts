@@ -537,6 +537,8 @@ export type DependencyBlockerItem = {
   mode: TaskMode | null;
   cancelRequested: number;
   mergeSha: string | null;
+  /** The item's native split closed after every child merged. */
+  splitClosed: boolean;
 };
 
 /** The key of a dependency end, for maps. */
@@ -583,12 +585,32 @@ export function* listDependencyBlockerItemsSteps(q: Q, nodes: readonly Dependenc
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
+  const { issueSplit } = q.t;
+  const closedSplits =
+    rows.length === 0
+      ? []
+      : yield* q.all(
+          q.orm
+            .select({ itemId: issueSplit.itemId })
+            .from(issueSplit)
+            .where(
+              and(
+                inArray(
+                  issueSplit.itemId,
+                  rows.map((row) => row.id),
+                ),
+                isNotNull(issueSplit.closedAt),
+              ),
+            ),
+        );
+  const splitClosed = new Set(closedSplits.map((row) => row.itemId));
   const wanted = new Set(itemIds);
   for (const { issueProvider, issueExternalId, ...row } of rows) {
     const item: DependencyBlockerItem = {
       ...row,
       state: row.state as WorkItemState,
       mode: row.mode as TaskMode | null,
+      splitClosed: splitClosed.has(row.id),
     };
     const keys = [
       ...(wanted.has(row.id) ? [dependencyNodeKey({ kind: ITEM_DEPENDENCY, ref: row.id })] : []),

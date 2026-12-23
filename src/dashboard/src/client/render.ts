@@ -573,6 +573,7 @@ function issuePage(
           ? { question: splitQuestion }
           : {}),
         linear: linear !== null,
+        native: sourcelessItem(item),
       })
     : "";
   const looseSplit = splitQuestion ? "" : splitHtml;

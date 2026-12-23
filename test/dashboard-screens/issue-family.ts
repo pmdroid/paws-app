@@ -201,7 +201,48 @@ const scenarios = [
   ["childask", parentApi(asking)],
 ] as const;
 
+function nativeProposalApi(): Record<string, unknown> {
+  const full = family();
+  const native = full.items.find((item) => item.id === PARENT)!;
+  native.id = "PAWS-102";
+  native.state = "awaiting_input";
+  native.links = [];
+  delete native.session;
+  const id = "Q-NATIVE-SPLIT";
+  full.questions.push({
+    ...question,
+    id,
+    itemId: native.id,
+    runId: null,
+    title: "The agent proposes splitting PAWS-102",
+    body: "",
+    options: ["Split into 2 sub-issues", "Keep as one issue"],
+    links: [],
+  });
+  const api = statusApi(full);
+  return {
+    ...api,
+    ["/api/issues/PAWS-102"]: {
+      ...issue(api, native.id),
+      split: { ...approved, status: "asked", questionId: id, filedAt: null, children: [] },
+    },
+  };
+}
+
 export default [
+  {
+    name: "native-split-proposal",
+    path: "/issues/PAWS-102",
+    widths: [1440],
+    api: nativeProposalApi(),
+    ready: '[data-question-answer="Q-NATIVE-SPLIT"]',
+    act: async (page) => {
+      const approve = page.locator(
+        '[data-question-answer="Q-NATIVE-SPLIT"] button[value="Split into 2 sub-issues"]',
+      );
+      await approve.scrollIntoViewIfNeeded();
+    },
+  },
   ...scenarios.map(([scenario, api]) => ({
     ...parent,
     name: `issue-family-${scenario}-detailed`,

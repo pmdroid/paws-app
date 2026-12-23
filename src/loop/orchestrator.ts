@@ -4731,7 +4731,7 @@ export class Orchestrator {
     turn = false,
     spent?: SpendHold,
   ): Promise<boolean> {
-    if (!this.options.remoteExecution || item.sessionKey === null) return false;
+    if (!this.options.remoteExecution || this.questionSession(item) === null) return false;
     const hold = spent ?? (await this.spendHold(item, payload, turn));
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
@@ -8937,7 +8937,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     help: CloseoutHelp,
     stop: { early: number | null; seen: string[] } | null = null,
   ): Promise<boolean> {
-    if (!linkAskAvailable(this.options.publicUrl) || item.sessionKey !== sessionId) return false;
+    if (!linkAskAvailable(this.options.publicUrl) || this.questionSession(item) !== sessionId)
+      return false;
     await this.pullCloseoutEvidence(item);
     let rounds: ReviewRounds;
     try {

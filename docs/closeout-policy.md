@@ -205,7 +205,7 @@ merge:
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
-The optional `splits` section decides whether an agent may propose splitting a too-big issue into sub-issues. Paws files the sub-issues as Linear children that block the issue and delegates them.
+The optional `splits` section decides whether an agent may propose splitting a too-big issue or native work item into sub-issues. For Linear work Paws files the sub-issues as Linear children that block the issue and delegates them; for native work Paws creates child work items in the parent's group, links their dependencies, and starts them.
 
 ```yaml
 splits:
