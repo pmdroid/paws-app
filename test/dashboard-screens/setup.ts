@@ -166,6 +166,6 @@ export default [
       ...api,
       "/api/merge-queue": { ...mergeQueueOf(fullStatusFixture()), entries: [], history: [] },
     },
-    ready: "#content .empty",
+    ready: '#content .mq-empty[role="status"]:has-text("Nothing is waiting to merge.")',
   },
 ] satisfies Screen[];

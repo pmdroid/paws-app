@@ -280,11 +280,12 @@ jobs:
             test "$POSTGRES_RESULT" = success
           fi
           test "$CHECKS_RESULT" = success
-          test "$NATIVE_PROOF_RESULT" = success || test "$NATIVE_PROOF_RESULT" = skipped
           if [ "$EVENT_NAME" != pull_request ]; then
+            test "$NATIVE_PROOF_RESULT" = skipped
             test "$SELECTION_RESULT" = skipped
             test "$STRESS_RESULT" = skipped
           else
+            test "$NATIVE_PROOF_RESULT" = success
             test "$SELECTION_RESULT" = success
             test "$STRESS_RESULT" = success
           fi
