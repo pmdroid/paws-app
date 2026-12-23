@@ -3,6 +3,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
+  MANAGED_KINDS,
   ownerWorkspaceSteps,
   recordItemFiledIssueSteps,
   saveItemDependenciesSteps,
@@ -100,9 +101,8 @@ function* groupDraftItemsSteps(
       items[earlier] ? [{ kind: ITEM_DEPENDENCY, ref: items[earlier]!.id }] : [],
     );
     if (blockers.length) yield* saveItemDependenciesSteps(q, item.id, blockers);
-    yield* recordItemFiledIssueSteps(q, {
+    const filed = {
       itemId: originItemId,
-      sourceKind: ITEM_DEPENDENCY,
       sourceRef: item.id,
       identifier: item.key,
       title: item.title,
@@ -110,7 +110,18 @@ function* groupDraftItemsSteps(
       started: input.started,
       runId: input.runId,
       filedAt: input.now + index,
-    });
+    };
+    yield* recordItemFiledIssueSteps(q, { ...filed, sourceKind: ITEM_DEPENDENCY });
+    const mark = (sourceKind: string, sourceRef: string) =>
+      recordItemFiledIssueSteps(q, {
+        ...filed,
+        itemId: item.id,
+        started: false,
+        sourceKind,
+        sourceRef,
+      });
+    if (input.group) yield* mark(MANAGED_KINDS[0], originItemId);
+    if (blockers.length) yield* mark(MANAGED_KINDS[1], blockers.map((b) => b.ref).join(","));
   }
 }
 

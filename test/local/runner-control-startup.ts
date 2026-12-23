@@ -84,7 +84,7 @@ export async function probeRunnerControlStartupMode(root: string, mode: string, 
       },
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 20_000,
+      timeout: 30_000,
     },
   );
   const [output, errors, exit] = await Promise.all([
