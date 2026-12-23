@@ -216,9 +216,11 @@ import {
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
 import {
+  createWorkArchiveRoute,
   createWorkRelationsRoute,
   handleWorkRequest,
   WORK_API_PATH,
+  WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
   WORK_RELATIONS_API_PATH,
 } from "../work-start";
@@ -959,6 +961,18 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === WORK_ARCHIVE_PATH) {
+        const response = await createWorkArchiveRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
+        if (response !== null) {
+          if (response.status === 200) dashboardResources.clear();
+          return response;
+        }
+      }
       if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH)
         return (await handleWorkRequest(request, {
           store,
@@ -1564,6 +1578,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(secrets.dashboardNow ? { now: secrets.dashboardNow } : {}),
     ...(sessionIds === undefined ? {} : { sessionIds }),
     ...(principal === undefined ? {} : { viewerId: principal.userId }),
+    ...(principal === undefined
+      ? {}
+      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(secrets.readLinearArtifact
       ? {

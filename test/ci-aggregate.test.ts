@@ -31,6 +31,7 @@ test("the existing required aggregate waits for stress even when dependencies fa
     "select-changed-tests",
     "changed-tests",
     "checks",
+    "native-work-proof",
   ]);
   expect(aggregate.if).toBe("always()");
   expect(gate.env).toEqual({
@@ -38,6 +39,7 @@ test("the existing required aggregate waits for stress even when dependencies fa
     TEST_RESULT: "${{ needs.test.result }}",
     POSTGRES_RESULT: "${{ needs.test-postgres.result }}",
     CHECKS_RESULT: "${{ needs.checks.result }}",
+    NATIVE_PROOF_RESULT: "${{ needs.native-work-proof.result }}",
     SELECTION_RESULT: "${{ needs.select-changed-tests.result }}",
     STRESS_RESULT: "${{ needs.changed-tests.result }}",
     SERVER_CHANGED: "${{ needs.select-changed-tests.outputs.server }}",
@@ -75,6 +77,7 @@ for (const event of ["pull_request", "push"]) {
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
+          NATIVE_PROOF_RESULT: event === "push" ? "skipped" : "success",
           SELECTION_RESULT: event === "push" ? "skipped" : "success",
           STRESS_RESULT: stress,
         },
@@ -94,6 +97,7 @@ for (const job of ["TEST_RESULT", "POSTGRES_RESULT", "CHECKS_RESULT"]) {
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
+          NATIVE_PROOF_RESULT: "skipped",
           SELECTION_RESULT: "skipped",
           STRESS_RESULT: "skipped",
           [job]: status,
@@ -106,6 +110,7 @@ for (const job of ["TEST_RESULT", "POSTGRES_RESULT", "CHECKS_RESULT"]) {
 
 test("stress is intentionally skipped only outside pull requests", () => {
   expect(workflow.jobs["changed-tests"]!.if).toBe("github.event_name == 'pull_request'");
+  expect(workflow.jobs["native-work-proof"]!.if).toBe("github.event_name == 'pull_request'");
 });
 
 for (const status of ["failure", "cancelled", "skipped"]) {
@@ -116,6 +121,8 @@ for (const status of ["failure", "cancelled", "skipped"]) {
         EVENT_NAME: "pull_request",
         TEST_RESULT: "success",
         POSTGRES_RESULT: "success",
+        CHECKS_RESULT: "success",
+        NATIVE_PROOF_RESULT: "success",
         SELECTION_RESULT: status,
         STRESS_RESULT: "success",
       },
@@ -124,10 +131,31 @@ for (const status of ["failure", "cancelled", "skipped"]) {
   });
 }
 
+for (const event of ["pull_request", "push"]) {
+  for (const proof of ["success", "failure", "cancelled", "skipped", ""]) {
+    test(`${event} aggregate with native proof ${proof || "missing"}`, () => {
+      const selection = event === "push" ? "skipped" : "success";
+      const result = Bun.spawnSync(["bash", "-e", "-c", gate.run!], {
+        env: {
+          ...process.env,
+          EVENT_NAME: event,
+          TEST_RESULT: "success",
+          POSTGRES_RESULT: "success",
+          CHECKS_RESULT: "success",
+          NATIVE_PROOF_RESULT: proof,
+          SELECTION_RESULT: selection,
+          STRESS_RESULT: selection,
+        },
+      });
+      expect(result.exitCode === 0).toBe(proof === selection);
+    });
+  }
+}
+
 const result = workflow.jobs["ci-result"]!;
 const resultNeeds = [result.needs!].flat();
 const needs = Object.fromEntries(resultNeeds.map((job) => [job, { result: "success" }]));
-for (const failing of [undefined, "needs", "shard"] as const) {
+for (const failing of [undefined, "needs", "shard", "proof-failed", "proof-cancelled"] as const) {
   test(`ci-result gate ${failing ? `fails on a failing ${failing}` : "passes when every job succeeded"}`, () => {
     const dir = mkdtempSync(join(tmpdir(), "ci-result-"));
     const jobs = [{ name: "test (3/6)", conclusion: failing === "shard" ? "failure" : "success" }];
@@ -138,6 +166,8 @@ for (const failing of [undefined, "needs", "shard"] as const) {
       "test-timing-snapshot": { result: "failure" },
     };
     if (failing === "needs") gateNeeds["test-postgres"] = { result: "failure" };
+    if (failing === "proof-failed") gateNeeds["native-work-proof"] = { result: "failure" };
+    if (failing === "proof-cancelled") gateNeeds["native-work-proof"] = { result: "cancelled" };
     const run = Bun.spawnSync(["bash", "-e", "-c", result.steps.at(-1)!.run!], {
       cwd: dir,
       env: { ...process.env, NEEDS: JSON.stringify(gateNeeds) },
@@ -307,6 +337,7 @@ for (const [event, server, postgres, passes] of [
         TEST_RESULT: "success",
         POSTGRES_RESULT: postgres,
         CHECKS_RESULT: "success",
+        NATIVE_PROOF_RESULT: selection,
         SELECTION_RESULT: selection,
         STRESS_RESULT: selection,
         SERVER_CHANGED: server,

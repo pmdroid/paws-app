@@ -40,3 +40,4 @@ export type {
   WorkRelationsAccess,
   WorkRequestOptions,
 } from "./http";
+export { archiveWork, createWorkArchiveRoute, WORK_ARCHIVE_PATH } from "./archive";

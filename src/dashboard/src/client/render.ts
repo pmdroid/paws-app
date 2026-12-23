@@ -258,13 +258,16 @@ function viewIssues(
   const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
   const issues = list.issues.map((item) => ({ ...item, mergePhase: phases.get(item.id) }));
   const waitsForCi = issues.some((item) => issueGroup(item) === "ci");
+  const archived = (item: IssueListItem) => item.archivedAt !== undefined;
   const tabs = ISSUE_TABS.map(([state, label]) =>
     filterTab({
       label,
-      count: issues.filter(
-        (item) =>
-          state === "all" ||
-          (state === "ci" ? issueGroup(item) === "ci" : issueBucket(item) === state),
+      count: issues.filter((item) =>
+        state === "archived"
+          ? archived(item)
+          : !archived(item) &&
+            (state === "all" ||
+              (state === "ci" ? issueGroup(item) === "ci" : issueBucket(item) === state)),
       ).length,
       active: state === "all",
       hidden: state === "ci" && !waitsForCi,
@@ -296,12 +299,13 @@ function viewIssues(
     "aria-keyshortcuts": "/",
     ...{ "data-issue-search-field": "" },
   });
-  const columns = ["", "ID", "Title", "Project", "Agent", "Status detail", "Age"]
+  const columns = ["", "ID", "Title", "Project", "Agent", "Status detail", "", "Age"]
     .map((label) => `<span role="columnheader">${label}</span>`)
     .join("");
   const groups = ISSUE_GROUPS.map(([key, name, state]) => {
     const items = issues.filter((item) => issueGroup(item) === key);
     if (!items.length) return "";
+    const current = items.filter((item) => !archived(item));
     const more =
       key === "done"
         ? gridRow(
@@ -309,8 +313,8 @@ function viewIssues(
             '<button class="issue-more" type="button" data-action="issue-more" aria-expanded="false"></button>',
           )
         : "";
-    return `<section role="rowgroup" data-issue-group="${key}">
-      ${groupHeader({ state, name, count: items.length })}
+    return `<section role="rowgroup" data-issue-group="${key}"${current.length ? "" : " hidden"}>
+      ${groupHeader({ state, name, count: current.length })}
       ${items.map((item) => issueRow(list.generatedAt, item, waits, merge?.generatedAt)).join("")}
       ${more}
     </section>`;
@@ -338,6 +342,7 @@ const ISSUE_TABS = [
   ["ci", "Waiting for CI"],
   ["needs", "Needs you"],
   ["done", "Done"],
+  ["archived", "Archived"],
 ] as const;
 
 function issuePicker(kind: "project" | "agent", choices: Map<string, string>): string {
@@ -444,10 +449,17 @@ function issueRow(
   const detail = time
     ? `<span class="phase-text">${esc(shortIssueIds(status))}</span><span class="phase-time">${time}</span>`
     : esc(shortIssueIds(status));
+  const isArchived = item.archivedAt !== undefined;
+  const archiveAction = item.archivable
+    ? isArchived
+      ? `<button class="btn sm ghost" type="button" data-action="work-archive" data-work-archive="restore" data-work-item="${esc(item.id)}" data-version="${item.version ?? ""}">Restore</button>`
+      : `<button class="btn sm ghost" type="button" data-action="work-archive" data-work-archive="archive" data-work-item="${esc(item.id)}" data-version="${item.version ?? ""}">Archive</button>`
+    : "";
   return gridRow(
     {
       className: "issue-columns issue-row",
       role: "row",
+      hidden: isArchived,
       ...{
         "data-issue-state": issueBucket(item),
         "data-issue-id": item.id,
@@ -455,6 +467,7 @@ function issueRow(
         "data-issue-agent": item.agent ?? "",
         "data-issue-owner-id": item.ownerId,
         "data-issue-search": issueSearchText(item),
+        ...(isArchived ? { "data-issue-archived": "true" } : {}),
       },
     },
     `
@@ -464,6 +477,7 @@ function issueRow(
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(agentName(item.agent) || "—")}</span>
     <span role="cell" class="issue-detail${time ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(full)}" data-wait-reason>${detail}</span>
+    <span role="cell" class="issue-action">${archiveAction}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
 }
