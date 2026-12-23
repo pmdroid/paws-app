@@ -71,6 +71,8 @@ export interface StatusProvider {
 
 export interface StatusServerOptions {
   sessionIds?: readonly string[];
+  /** The signed-in member reading the dashboard, so native work shows whether they may edit it. */
+  viewerId?: string;
   trustedOrigin?: string;
   /**
    * Live reader for the dashboard resources.
@@ -207,6 +209,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
   if (options.store) {
     return createLiveStatusProvider(options.store, {
       ...(options.sessionIds === undefined ? {} : { sessionIds: options.sessionIds }),
+      ...(options.viewerId === undefined ? {} : { viewerId: options.viewerId }),
       ...(options.env ? { env: options.env } : {}),
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
       ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
@@ -333,7 +336,7 @@ const EMPTY_SOURCE = {};
 
 function cacheKey(resource: string, parameters: string, options: StatusServerOptions): string {
   const reader = options.sessionIds === undefined ? null : [...options.sessionIds].sort();
-  return JSON.stringify([resource, parameters, reader]);
+  return JSON.stringify([resource, parameters, reader, options.viewerId ?? null]);
 }
 
 async function diagnosticCacheKey(resource: string, options: StatusServerOptions): Promise<string> {

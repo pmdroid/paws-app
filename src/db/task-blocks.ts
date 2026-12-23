@@ -278,6 +278,16 @@ export function* listItemBlockerNodesSteps(
   }) satisfies DependencyNode[];
 }
 
+/** Serializes relationship edits in one workspace, so two edits cannot make a cycle together. */
+export function* lockWorkRelationsSteps(q: Q, workspaceId: string) {
+  const key = `work-relations:${workspaceId}`;
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 /**
  * Replaces the blockers of work item `itemId` with `blockers`, which are work items or outside
  * issues. Refuses an edge to the item itself and any set that would close a cycle through edges

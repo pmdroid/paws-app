@@ -80,7 +80,7 @@ const entries: TranscriptEntry[] = LINES.map(([minutesAgo, session, kind, text])
 const transcript = {
   path: "/runs/r-101/transcript",
   api: { "/api/runs/transcript": entries },
-  ready: "main ol, main li",
+  ready: "main .issue-feed-entry",
 };
 
 export default [
@@ -89,6 +89,6 @@ export default [
     ...transcript,
     name: "transcript-empty",
     api: { "/api/runs/transcript": [] },
-    ready: "main > *",
+    ready: 'main .transcript-note:has-text("Waiting for agent output.")',
   },
 ] satisfies Screen[];

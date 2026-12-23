@@ -66,12 +66,8 @@ function mounted(itemId: string, reload: () => Promise<void> = async () => {}) {
 }
 
 test("the line names the client in quotes, or an external agent without a name", () => {
-  expect(startRequestLine({ requestedAt: "", client: "Cursor" })).toBe(
-    "Start requested through “Cursor”",
-  );
-  expect(startRequestLine({ requestedAt: "", client: null })).toBe(
-    "Start requested through an external agent",
-  );
+  expect(startRequestLine({ client: "Cursor" })).toBe("Start requested through “Cursor”");
+  expect(startRequestLine({ client: null })).toBe("Start requested through an external agent");
 });
 
 test("a pending request shows the client's name as text, in quotes, with Start and Dismiss", async () => {
@@ -115,7 +111,13 @@ test("Start and Dismiss post the item and decision with the CSRF token, then rel
     const post = calls.find((call) => call.url === "/api/mcp-connections/start-requests/decide")!;
     const init = post.init!;
     expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({ itemId: "wi1", decision });
+    expect(JSON.parse(String(init.body))).toEqual({
+      itemId: "wi1",
+      connectionId: "g1",
+      version: 0,
+      requestedAt: "2026-12-21T10:00:00.000Z",
+      decision,
+    });
     expect((init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf-token");
     root.remove();
   }
