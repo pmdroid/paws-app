@@ -94,8 +94,11 @@ export async function startBrowserOnboarding(
     paths,
     server,
     async reloadTls(pairs: TlsRenewal) {
+      await switching;
       if (active) return active.reloadTls(pairs);
-      if (pairs.publicTls) await server.reloadTls(pairs.publicTls);
+      if (pairs.publicTls === undefined) return false;
+      await server.reloadTls(pairs.publicTls);
+      return true;
     },
     get store() {
       return active?.store ?? db;

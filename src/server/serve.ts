@@ -680,9 +680,11 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       }
       current = next;
       draining.add(old);
-      void Promise.resolve(stopServer(old, false))
-        .catch((error: unknown) => journalCaught(error, "serve.reloadTls.stopOld", null))
-        .finally(() => draining.delete(old));
+      const drained = () => draining.delete(old);
+      void Promise.resolve(stopServer(old, false)).then(drained, (error: unknown) => {
+        journalCaught(error, "serve.reloadTls.stopOld", null);
+        drained();
+      });
     });
     tlsReloads = operation.catch(() => undefined);
     return operation;

@@ -610,7 +610,7 @@ export type PawsProcess = {
   paths: PawsPaths;
   store: Db;
   server: TlsServer;
-  reloadTls: (pairs: TlsRenewal) => Promise<void>;
+  reloadTls: (pairs: TlsRenewal) => Promise<boolean>;
   catchUp: () => Promise<void>;
   ready: Promise<void>;
   stop: () => Promise<void>;
@@ -3895,18 +3895,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     sharedObjects,
     async reloadTls(pairs) {
       const failures: unknown[] = [];
-      if (pairs.publicTls !== undefined && tls !== undefined)
-        await server.reloadTls(pairs.publicTls).catch((error: unknown) => failures.push(error));
-      if (pairs.runnerTls !== undefined && runnerConfig !== null) {
+      const publicPair =
+        pairs.publicTls !== undefined && tls !== undefined ? pairs.publicTls : undefined;
+      if (publicPair !== undefined)
+        await server.reloadTls(publicPair).catch((error: unknown) => failures.push(error));
+      const runnerPair =
+        pairs.runnerTls !== undefined && runnerConfig !== null ? pairs.runnerTls : undefined;
+      if (runnerPair !== undefined) {
         try {
           await runnerReady;
           if (runnerHttp === undefined) throw new Error("Runner listener is unavailable.");
-          await runnerHttp.reloadTls(pairs.runnerTls);
+          await runnerHttp.reloadTls(runnerPair);
         } catch (error) {
           failures.push(error);
         }
       }
       if (failures.length > 0) throw failures[0];
+      return publicPair !== undefined || runnerPair !== undefined;
     },
     catchUp: async () => {
       await running.catchUp();
@@ -4451,7 +4456,7 @@ if (import.meta.main || compiled()) {
     const operation = tlsReloads.then(async () => {
       const started = paws ?? (await starting);
       if (exiting) return;
-      await started.reloadTls(pairs);
+      if (!(await started.reloadTls(pairs))) return;
       const tls = pairs.publicTls ?? pairs.runnerTls;
       if (tls !== undefined)
         journal(`TLS certificate reloaded; valid until ${new X509Certificate(tls.cert).validTo}`);
