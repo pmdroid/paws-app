@@ -292,12 +292,13 @@ test("saved proposals rank by priority, clear to normal, and keep the proposer",
     version: 1,
     proposedPriority: "high",
     proposedBy: "ada",
+    proposedByName: "Ada",
   });
   const listed = (await (await call(undefined, mine)).json()) as {
     proposals: { itemId: string; proposedPriority: string }[];
   };
   expect(listed.proposals.map((proposal) => proposal.itemId)).toEqual([two.itemId, one.itemId]);
-  expect(listed.proposals[0]?.proposedPriority).toBe("high");
+  expect(listed.proposals[0]).toMatchObject({ proposedPriority: "high", proposedByName: "Ada" });
 
   const refused = await call(
     { itemId: two.itemId, version: 1, action: "revise", fields: { proposedPriority: "urgent" } },

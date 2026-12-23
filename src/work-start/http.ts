@@ -4,6 +4,7 @@ import {
   proposalVisibleSteps,
   proposedWorkSteps,
   workspaceMemberSteps,
+  workspaceMemberNamesSteps,
   workStartForKeySteps,
   type Db,
   type Q,
@@ -178,7 +179,10 @@ function deniedWrite(error = "A valid CSRF token is required."): Response {
   return jsonResponse({ error }, 403);
 }
 
-function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
+async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
+  const proposer = await store.run((q) =>
+    workspaceMemberSteps(q, start.workspaceId, start.proposedBy),
+  );
   const brief = item.brief?.issue;
   return {
     itemId: item.id,
@@ -194,6 +198,7 @@ function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
         ? item.proposedPriority
         : "normal",
     proposedBy: start.proposedBy,
+    proposedByName: proposer?.name ?? null,
   };
 }
 
@@ -263,9 +268,16 @@ async function handleProposalsRequest(
     return jsonResponse({
       proposals: await store.run(function* (q) {
         const rows = yield* proposedWorkSteps(q, principal.workspaceId);
+        const names = new Map(
+          (yield* workspaceMemberNamesSteps(q, principal.workspaceId)).map(({ id, name }) => [
+            id,
+            name,
+          ]),
+        );
         const visible = [];
         for (const row of rows)
-          if (yield* proposalVisibleSteps(q, row.itemId, sessionIds)) visible.push(row);
+          if (yield* proposalVisibleSteps(q, row.itemId, sessionIds))
+            visible.push({ ...row, proposedByName: names.get(row.proposedBy) ?? null });
         return visible;
       }),
     });
@@ -298,7 +310,10 @@ async function handleProposalsRequest(
       !(await store.run((q) => proposalVisibleSteps(q, saved.item.id, sessionIds)))
     )
       return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
-    return jsonResponse(proposalView(saved.item, saved.start), saved.created ? 201 : 200);
+    return jsonResponse(
+      await proposalView(store, saved.item, saved.start),
+      saved.created ? 201 : 200,
+    );
   }
   const version = record["version"];
   if (typeof itemId !== "string" || itemId.length === 0)
@@ -321,7 +336,9 @@ async function handleProposalsRequest(
       ...fields,
       ...nowField,
     });
-    return revised.ok ? jsonResponse(proposalView(revised.item, revised.start)) : refused(revised);
+    return revised.ok
+      ? jsonResponse(await proposalView(store, revised.item, revised.start))
+      : refused(revised);
   }
   if (action === "start") {
     const started = await startWork(store, {
@@ -332,7 +349,10 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return started.ok
-      ? jsonResponse(proposalView(started.item, started.start), started.started ? 201 : 200)
+      ? jsonResponse(
+          await proposalView(store, started.item, started.start),
+          started.started ? 201 : 200,
+        )
       : refused(started);
   }
   const dismissed = await dismissWork(store, {
@@ -344,7 +364,7 @@ async function handleProposalsRequest(
   });
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
-  return jsonResponse(proposalView(dismissed.item, dismissed.start));
+  return jsonResponse(await proposalView(store, dismissed.item, dismissed.start));
 }
 
 /**

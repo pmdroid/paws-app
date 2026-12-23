@@ -38,7 +38,7 @@ export type ProposedWork = {
   repository: string | null;
   mode: string;
   proposedPriority?: ProposedPriority;
-  proposedBy?: string | null;
+  proposedByName?: string | null;
 };
 
 const MODE_LABELS: Record<string, string> = {
@@ -102,7 +102,7 @@ function parsedProposal(value: unknown): ProposedWork | null {
     repository: text("repository"),
     mode: text("mode") ?? "code",
     proposedPriority: priorityOf(value["proposedPriority"] ?? value["priority"]),
-    proposedBy: text("proposedBy"),
+    proposedByName: text("proposedByName"),
   };
 }
 
@@ -120,8 +120,8 @@ export function renderProposalList(proposals: readonly ProposedWork[]): string {
   const item = (proposal: ProposedWork) => {
     const priority = priorityOf(proposal.proposedPriority);
     const proposer =
-      typeof proposal.proposedBy === "string" && proposal.proposedBy.length > 0
-        ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedBy)}</p>`
+      typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
+        ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
         : "";
     return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(proposal.repository ?? "Choose later")} · ${esc(MODE_LABELS[proposal.mode] ?? proposal.mode)}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
   };
@@ -633,6 +633,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
 
   async function decideProposal(itemId: string, action: string): Promise<void> {
     if (busy) return;
+    // Starting the row being edited must submit the same versioned edits as the form.
+    if (action === "start" && editing?.itemId === itemId) return sendFields("start");
     const proposal = proposals.find((entry) => entry.itemId === itemId);
     if (!proposal) return;
     showError(null);

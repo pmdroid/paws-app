@@ -83,7 +83,7 @@ describe("New work form", () => {
           repository: null,
           mode: "code",
           proposedPriority: "low",
-          proposedBy: "bo",
+          proposedByName: "Bo",
         },
         {
           itemId: "01B",
@@ -95,7 +95,7 @@ describe("New work form", () => {
           repository: null,
           mode: "code",
           proposedPriority: "normal",
-          proposedBy: "bo",
+          proposedByName: "Bo",
         },
         {
           itemId: "01A",
@@ -107,13 +107,13 @@ describe("New work form", () => {
           repository: null,
           mode: "code",
           proposedPriority: "high",
-          proposedBy: "ada",
+          proposedByName: "Ada",
         },
       ],
     });
     expect(proposals.map((proposal) => proposal.itemId)).toEqual(["01A", "01B", "01C"]);
     const rendered = renderProposalList(proposals);
-    expect(rendered).toContain("Proposed by ada");
+    expect(rendered).toContain("Proposed by Ada");
     expect(rendered.indexOf("01A")).toBeLessThan(rendered.indexOf("01B"));
     expect(rendered.indexOf("01B")).toBeLessThan(rendered.indexOf("01C"));
   });
@@ -408,7 +408,7 @@ describe("New work panel", () => {
     expect(calls[0]!["itemId"]).toBeUndefined();
   });
 
-  test("an edit keeps its priority selection when the save is refused", async () => {
+  test("row Start respects unsaved edits and does not start after a refused revision", async () => {
     const proposal = {
       itemId: "01J",
       key: "PAWS-1",
@@ -419,15 +419,24 @@ describe("New work panel", () => {
       repository: "acme/web",
       mode: "code",
       proposedPriority: "low",
-      proposedBy: "ada",
+      proposedByName: "Ada",
     };
     const calls: Record<string, unknown>[] = [];
+    let allowRevision = false;
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
         return Response.json({ proposals: [proposal] });
       if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
-        calls.push(JSON.parse(init.body as string) as Record<string, unknown>);
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        if (allowRevision) {
+          return Response.json({
+            ...proposal,
+            version: 1,
+            proposedPriority: "high",
+          });
+        }
         return Response.json(
           { error: "The work changed after you looked at it." },
           { status: 409 },
@@ -443,14 +452,23 @@ describe("New work panel", () => {
     const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
     expect(priority.value).toBe("low");
     priority.value = "high";
-    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
     await until(() => calls.length > 0);
     await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
     expect(priority.value).toBe("high");
+    expect(calls).toHaveLength(1);
+    expect(opened).toEqual([]);
     expect(calls[0]).toMatchObject({
       action: "revise",
       fields: expect.objectContaining({ proposedPriority: "high" }),
     });
+
+    allowRevision = true;
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    await until(() => opened.length === 1);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toMatchObject({ action: "revise", version: 0 });
+    expect(calls[2]).toMatchObject({ action: "start", version: 1 });
   });
 
   test("a save in flight locks the fields so late edits are not discarded", async () => {
