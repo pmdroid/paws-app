@@ -2020,7 +2020,11 @@ export async function openRunnerRuntime(options: {
       publishRunnerAnswer(options.spool, entry.execution.id, { requestId, answer: answer.answer });
       journal.answered(entry.execution.id, answer.sequence);
     }
-    if (entry.execution.command.type !== "run" || !options.daemon.followUps) return;
+    if (
+      (entry.execution.command.type !== "run" && entry.execution.command.type !== "task") ||
+      !options.daemon.followUps
+    )
+      return;
     const followUps = await withGrant(entry, (token) =>
       options.daemon.followUps!(
         entry.execution.command.runId,

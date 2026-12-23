@@ -30,7 +30,10 @@ import {
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
   pawsSessionForLinearSessionSteps,
+  getSessionMessageByKeySteps,
+  pendingSessionMessageItemIds,
 } from "../db";
+import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
 import { routeChoiceSteps } from "./route-selection";
@@ -1148,7 +1151,7 @@ export type OrchestratorOptions = {
     issueRead: boolean,
   ) => Promise<IntakeDecision>;
   recheckLinearEvent?: (event: AcceptedLinearEvent) => boolean | Promise<boolean>;
-  remoteFollowUp?: (itemId: string, body: string) => boolean | Promise<boolean>;
+  remoteFollowUp?: (itemId: string, body: string, key?: string) => boolean | Promise<boolean>;
   linearComments?: LinearCommentPolicy;
   conversations?: () => Promise<LinearConversations | null>;
   outboxWaitMs?: number;
@@ -1560,7 +1563,26 @@ export class Orchestrator {
     if (item === null || body === "") return "rejected";
     if (pawsOnlySession(item)) {
       if (input.startFresh) return "rejected";
-      return (await this.followUpRunningAgent(item.id, body)) ? "sent" : "not_running";
+      const stored = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
+      if (stored?.state === "delivered") return "sent";
+      if (stored?.state === "refused") return "rejected";
+      if (stored && (stored.itemId !== item.id || stored.sessionId !== item.sessionId))
+        return "rejected";
+      if (item.cancelRequested || item.state !== "running") return "not_running";
+      if (stored?.state === "pending") {
+        await this.deliverPendingSessionMessages(item.id);
+        const latest = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
+        return latest?.state === "delivered"
+          ? "sent"
+          : latest?.state === "refused"
+            ? "rejected"
+            : "not_running";
+      }
+      if (stored?.state !== "delivering") {
+        const outcome = await this.deliverPendingSessionMessages(item.id);
+        if (outcome === "queued" || outcome === "rejected") return "not_running";
+      }
+      return (await this.followUpRunningAgent(item.id, body, input.key)) ? "sent" : "not_running";
     }
     const sessionId = item.sessionKey;
     if (sessionId === null) return "rejected";
@@ -5404,6 +5426,7 @@ export class Orchestrator {
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profile = (await this.profileSnapshot(run.id)).implementer;
     const live = await this.beginLive(item.id, run.id);
+    if (pawsOnlySession(item)) await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
     const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -5640,6 +5663,7 @@ export class Orchestrator {
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
+    if (pawsOnlySession(item)) await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     const posts = this.progressPostState();
@@ -11954,6 +11978,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (this.options.executes === false) return;
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
+    await this.deliverPendingSessionMessages();
     await this.dispatch();
   }
 
@@ -13369,6 +13394,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const payload = (this.leasedJobs.get(itemId)?.payload ?? {}) as Record<string, unknown>;
     yield* dispatchSpendSplitSteps(q, itemId, payload, this.now());
     yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
+    afterCommit(q, () => {
+      void this.deliverPendingSessionMessages(itemId).catch((error: unknown) =>
+        journalCaught(
+          error,
+          "orchestrator.dispatchedSteps.pendingMessages",
+          itemId,
+          undefined,
+          this.options.journal,
+        ),
+      );
+    });
   }
 
   private remoteAgentForItem(itemId: string) {
@@ -14118,10 +14154,45 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return main;
   }
 
-  async followUpRunningAgent(itemId: string, body: string): Promise<boolean> {
+  /**
+   * Sends an item's pending Paws-session messages in order while its native agent is available.
+   * Each delivery rechecks the sender and the target; paused or idle work keeps its messages.
+   */
+  async deliverPendingSessionMessages(
+    itemId?: string,
+  ): Promise<"sent" | "queued" | "rejected" | "refused" | "none"> {
+    const ids = itemId ? [itemId] : await pendingSessionMessageItemIds(this.store);
+    let outcome: "sent" | "queued" | "rejected" | "refused" | "none" = "none";
+    for (const id of ids) {
+      if (this.shuttingDown) return outcome;
+      const result = await drainPendingSessionMessages(
+        this.store,
+        id,
+        (input) => this.sendFromPaws(input),
+        () => this.now(),
+      ).catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.deliverPendingSessionMessages",
+          id,
+          undefined,
+          this.options.journal,
+        );
+        return "rejected" as const;
+      });
+      if (result !== "none") outcome = result;
+    }
+    return outcome;
+  }
+
+  async followUpRunningAgent(itemId: string, body: string, key?: string): Promise<boolean> {
     if (!this.options.remoteFollowUp) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    return item?.state === "running" && (await this.options.remoteFollowUp(item.id, body));
+    return (
+      item?.state === "running" &&
+      !item.cancelRequested &&
+      (await this.options.remoteFollowUp(item.id, body, key))
+    );
   }
 
   private async forwardFollowUp(
@@ -14135,7 +14206,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     if (live.length !== 1) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, live[0]!.itemId));
-    if (item?.state !== "running" || !(await this.options.remoteFollowUp(item.id, turn.body)))
+    if (
+      item?.state !== "running" ||
+      !(await this.options.remoteFollowUp(item.id, turn.body, turn.eventKey))
+    )
       return false;
     const now = () => this.now();
     await this.store.transaction(function* (q) {

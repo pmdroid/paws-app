@@ -210,7 +210,11 @@ export {
   type RunnerInstalledAgent,
 } from "./agents";
 
-export { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
+export {
+  MINIMUM_RUNNER_VERSION,
+  TASK_FOLLOW_UPS_RUNNER_VERSION,
+  type RunnerVersion,
+} from "./versions";
 export {
   CONTROL_PLANE_PROTOCOL_LEVEL,
   takeRejectedFields,

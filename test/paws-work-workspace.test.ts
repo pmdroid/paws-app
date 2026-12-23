@@ -135,7 +135,7 @@ const messageAs = async (
     post(SESSION_MESSAGE_PATH, {
       itemId,
       message: "Check the tests",
-      requestId: `r-${principal.userId}`,
+      requestId: `r-${principal.userId}${queue ? "-queued" : ""}`,
     }),
     { store: db, principal, sessionIds: [], send, queue, now: () => NOW + 5 },
   ))!;

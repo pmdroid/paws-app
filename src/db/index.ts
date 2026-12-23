@@ -94,6 +94,7 @@ export * from "./settings";
 export * from "./linear-context";
 export * from "./linear-sessions";
 export * from "./session-activity";
+export * from "./session-messages";
 export * from "./session-mirror";
 export * from "./work-item-files";
 export * from "./work-archive";

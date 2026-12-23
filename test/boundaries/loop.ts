@@ -29,4 +29,5 @@ export default [
   "run-files",
   "follow-ups",
   "work-files",
+  "session-controls",
 ];

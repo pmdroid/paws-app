@@ -66,6 +66,7 @@ import { workspaceAdmission } from "../fake-workspace";
 import { linkReviewers } from "../linked-reviewers";
 import { tempStore } from "../pglite";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { SESSION_MESSAGE_PATH, handleSessionMessage } from "../../src/session-controls";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
@@ -561,6 +562,13 @@ export type ProofContext = {
     body: string,
     options?: { issue?: ProofIssue; actorId?: string; startFresh?: boolean },
   ): Promise<"sent" | "not_running" | "rejected">;
+  /** Send a message through the session page's route, as a signed-in workspace member. */
+  sendSessionMessage(input: {
+    itemId: string;
+    message: string;
+    requestId?: string;
+    principal: { workspaceId: string; userId: string };
+  }): Promise<Response>;
   /** Press Stop on the item's Paws session page, as the execution controls do. */
   stopFromPaws(issue?: ProofIssue): Promise<boolean>;
   /** The dashboard's execution controls over the running orchestrator, as Paws wires them. */
@@ -610,6 +618,7 @@ export type Proof = {
   secondRepository?: string;
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
   remoteExecution?: (db: Db) => OrchestratorOptions["remoteExecution"];
+  remoteFollowUp?: OrchestratorOptions["remoteFollowUp"];
   readRepositoryConfig?: OrchestratorOptions["readRepositoryConfig"];
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
   itemRunners?: OrchestratorOptions["itemRunners"];
@@ -757,6 +766,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       linearSessionDetail: proof.linearSessionDetail,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
+      ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
       readRepositoryConfig: proof.readRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
@@ -1023,6 +1033,26 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         ...(startFresh ? { startFresh: true } : {}),
         requestedAt: Date.now(),
       });
+    },
+    async sendSessionMessage({ itemId, message, requestId, principal }) {
+      act(`Send a message on the Paws session page: ${message}`);
+      return (await handleSessionMessage(
+        new Request(`https://paws.example${SESSION_MESSAGE_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            itemId,
+            message,
+            ...(requestId === undefined ? {} : { requestId }),
+          }),
+        }),
+        {
+          store: db,
+          principal,
+          sessionIds: [],
+          send: (input) => orchestrator.sendFromPaws(input),
+        },
+      ))!;
     },
     async stopFromPaws(issue = ACME) {
       act(`Press Stop on the ${issue.identifier} Paws session page`);
