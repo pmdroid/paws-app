@@ -28,6 +28,22 @@ async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
 export default [
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
   {
+    name: "new-work-recovered-draft",
+    path: "/issues",
+    api,
+    act: async (page) => {
+      await fillIn(page);
+      await page.reload();
+      await page.locator('[data-panel-open="new-work-panel"]').first().click();
+      const form = page.locator("#new-work");
+      if ((await form.locator('[name="title"]').inputValue()) !== "Email a weekly usage summary")
+        throw new Error("The private draft did not survive the page reload");
+      if ((await form.locator('[name="file"]').inputValue()) !== "")
+        throw new Error("An attachment unexpectedly survived the page reload");
+      await form.locator("[data-new-work-discard]").waitFor();
+    },
+  },
+  {
     name: "new-work-error",
     path: "/issues",
     api,

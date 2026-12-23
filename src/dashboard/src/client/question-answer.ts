@@ -17,7 +17,7 @@ interface QuestionTarget {
   head: string;
 }
 
-export interface QuestionTargetInput {
+interface QuestionTargetInput {
   id: string;
   itemId: string;
   title: string;
@@ -78,11 +78,6 @@ export function setQuestionAnswerDraft(questionId: string, answer: string | null
     writeTextDraft(target, answer);
     writeTextDraft(legacy, null);
   } else writeTextDraft(legacy, answer);
-}
-
-/** Explicitly discards the matching answer draft without touching any other draft. */
-export function discardQuestionAnswerDraft(questionId: string): void {
-  setQuestionAnswerDraft(questionId, null);
 }
 
 /** Drops the client's in-memory targets while keeping sessionStorage intact. */
@@ -156,15 +151,19 @@ export function rememberQuestionGroupTarget(
 ): void {
   const first = questions[0];
   if (!first) return;
-  const previous = targets.get(key);
   const own = targets.get(first.id);
   rememberQuestionTarget({
     id: key,
     itemId: first.itemId,
     title: key,
-    sessionId: previous?.sessionId ?? own?.sessionId ?? first.runId ?? "",
-    revision: previous?.revision ?? own?.revision ?? "",
-    linkAsk: { head: previous?.head ?? own?.head ?? first.linkAsk?.head ?? "" },
+    sessionId: own?.sessionId ?? first.runId ?? "",
+    revision: JSON.stringify(
+      questions.map((q) => {
+        const target = targets.get(q.id);
+        return [target?.sessionId, target?.revision, target?.head];
+      }),
+    ),
+    linkAsk: { head: own?.head ?? first.linkAsk?.head ?? "" },
   });
 }
 

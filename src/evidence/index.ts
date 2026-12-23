@@ -3,7 +3,7 @@ export type { EvidenceInput, EvidenceStore, EvidenceStoreOptions } from "./store
 export { handleEvidenceRequest, isEvidenceFilePath, parseRange } from "./route";
 export { sniffMedia } from "./media";
 export { handleVisualReviewChanges, VISUAL_REVIEW_CHANGES_PATH } from "./review-marks";
-export type { VisualReviewChanges } from "./review-marks";
+export type { VisualReviewBinding, VisualReviewChanges } from "./review-marks";
 export { readEvidenceBytes, uploadLocalEvidence } from "./objects";
 export type { EvidenceObjects, EvidenceStorage } from "./objects";
 export {

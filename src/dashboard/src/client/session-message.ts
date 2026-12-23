@@ -93,10 +93,14 @@ export function setSessionMessageStatus(itemId: string, message: string, busy: b
  * The message box under the Session section. A message reaches a running agent, answers an open
  * question or starts the conversation helper, the same as a prompt in the Linear agent session.
  */
-export function sessionMessageForm(itemId: string, startFresh: boolean): string {
+export function sessionMessageForm(
+  itemId: string,
+  startFresh: boolean,
+  { send = true }: { send?: boolean } = {},
+): string {
   ensureSessionMessageTarget(itemId);
   const id = esc(itemId);
   const disabled = sending.has(itemId) ? " disabled" : "";
   const draft = sessionMessageDraft(itemId);
-  return `<form class="question-answer" data-session-message="${id}"><label class="field"><span>Message</span><textarea name="message" rows="3" maxlength="10000"${disabled}>${esc(draft)}</textarea></label><div class="row wrap"><button class="btn primary" type="submit" name="send" value="message"${disabled}>Send</button>${startFresh ? `<button class="btn" type="submit" name="send" value="fresh"${disabled}>Start fresh</button>` : ""}${draft ? `<button class="btn" type="button" data-discard-session-message="${id}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(statuses.get(itemId) ?? "")}</p></form>`;
+  return `<form class="question-answer" data-session-message="${id}"><label class="field"><span>Message</span><textarea name="message" rows="3" maxlength="10000"${disabled}>${esc(draft)}</textarea></label><div class="row wrap">${send ? `<button class="btn primary" type="submit" name="send" value="message"${disabled}>Send</button>` : ""}${startFresh ? `<button class="btn${send ? "" : " primary"}" type="submit" name="send" value="fresh"${disabled}>Start fresh</button>` : ""}${draft ? `<button class="btn" type="button" data-discard-session-message="${id}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(statuses.get(itemId) ?? "")}</p></form>`;
 }

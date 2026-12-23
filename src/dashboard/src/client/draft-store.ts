@@ -39,6 +39,7 @@ interface ParsedKey {
 }
 
 const cache = new Map<string, StoredEntry>();
+const unbound = new Map<string, StoredEntry>();
 const dirty = new Set<string>();
 const tombstones = new Set<string>();
 const clearListeners = new Set<() => void>();
@@ -62,7 +63,7 @@ function parseState(raw: string | null): StoredState | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    const state: StoredState = {};
+    const state: StoredState = Object.create(null);
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof value !== "object" || value === null) continue;
       const entry = value as Record<string, unknown>;
@@ -117,6 +118,12 @@ function draftKey(target: DraftTarget): string {
   ]);
 }
 
+// A draft written before an authoritative identity or target is available is only in memory.
+function mayPersist(target: DraftTarget): boolean {
+  const [workspace, user] = identityKey();
+  return !!workspace && !!user && (target.form === "new-work" || !!target.itemId);
+}
+
 function rememberState(state: StoredState): void {
   cache.clear();
   for (const [key, entry] of Object.entries(state)) cache.set(key, entry);
@@ -141,7 +148,7 @@ function readState(): StoredState {
       journalCaught(error, "draft-store.read", null);
     }
   }
-  const fallback: StoredState = {};
+  const fallback: StoredState = Object.create(null);
   for (const [key, entry] of cache) if (!tombstones.has(key)) fallback[key] = entry;
   return fallback;
 }
@@ -192,11 +199,11 @@ function removeKey(key: string): void {
 /** The stored text for `target`, after checking its session, revision and head still match. */
 export function readTextDraft(target: DraftTarget): string {
   const key = draftKey(target);
-  const state = readState();
-  const entry = state[key];
+  const entry = mayPersist(target) ? readState()[key] : unbound.get(key);
   if (!entry) return "";
   if (!matches(entry, target)) {
-    removeKey(key);
+    unbound.delete(key);
+    if (mayPersist(target)) removeKey(key);
     return "";
   }
   return entry.text;
@@ -206,7 +213,8 @@ export function readTextDraft(target: DraftTarget): string {
 export function writeTextDraft(target: DraftTarget, text: string | null): void {
   const key = draftKey(target);
   if (text === null || text === "") {
-    removeKey(key);
+    unbound.delete(key);
+    if (mayPersist(target)) removeKey(key);
     return;
   }
   const entry: StoredEntry = {
@@ -215,6 +223,10 @@ export function writeTextDraft(target: DraftTarget, text: string | null): void {
     revision: target.revision ?? "",
     head: target.head ?? "",
   };
+  if (!mayPersist(target)) {
+    unbound.set(key, entry);
+    return;
+  }
   cache.set(key, entry);
   tombstones.delete(key);
   dirty.add(key);
@@ -229,7 +241,7 @@ export function clearTextDrafts(form: string, targetId: string, itemId?: string)
   const state = readState();
   const [workspaceId, userId] = identityKey();
   let changed = false;
-  for (const key of Object.keys(state)) {
+  for (const key of [...Object.keys(state), ...unbound.keys()]) {
     const scope = parseKey(key);
     if (
       !scope ||
@@ -240,6 +252,7 @@ export function clearTextDrafts(form: string, targetId: string, itemId?: string)
       (itemId !== undefined && scope.itemId !== "" && scope.itemId !== itemId)
     )
       continue;
+    unbound.delete(key);
     delete state[key];
     cache.delete(key);
     dirty.delete(key);
@@ -258,7 +271,7 @@ export function pruneTextDrafts(
   const state = readState();
   const [workspaceId, userId] = identityKey();
   let changed = false;
-  for (const key of Object.keys(state)) {
+  for (const key of [...Object.keys(state), ...unbound.keys()]) {
     const scope = parseKey(key);
     if (
       !scope ||
@@ -269,6 +282,7 @@ export function pruneTextDrafts(
       keep(scope.targetId)
     )
       continue;
+    unbound.delete(key);
     delete state[key];
     cache.delete(key);
     dirty.delete(key);
@@ -281,6 +295,7 @@ export function pruneTextDrafts(
 /** Clears every private draft in this tab, on logout or revoked access. */
 export function clearAllTextDrafts(): void {
   cache.clear();
+  unbound.clear();
   dirty.clear();
   tombstones.clear();
   for (const listener of clearListeners) listener();

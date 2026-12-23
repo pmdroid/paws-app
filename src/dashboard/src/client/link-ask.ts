@@ -99,7 +99,7 @@ interface LinkAskTarget {
   revision: string;
 }
 
-export interface LinkAskTargetInput {
+interface LinkAskTargetInput {
   id: string;
   itemId: string;
   runId?: string | null;

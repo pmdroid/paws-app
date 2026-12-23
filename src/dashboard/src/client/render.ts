@@ -487,7 +487,7 @@ function issuePage(
   full = false,
 ): string {
   const item = snapshot.issue;
-  const itemSession = item.session?.id ?? item.workItemId ?? item.runId ?? "";
+  const itemSession = item.session?.id ?? item.runId ?? item.workItemId ?? "";
   for (const question of snapshot.questions) {
     const sessionId = question.runId || itemSession;
     const revision =

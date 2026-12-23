@@ -213,10 +213,12 @@ describe("private drafts across reloads", () => {
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     }
     const realFetch = globalThis.fetch;
-    let requests = 0;
+    let writes = 0;
     globalThis.fetch = (async (_url: URL | string, init?: RequestInit) => {
-      requests += 1;
-      if (init?.method === "POST") return Response.json({ error: "Try again" }, { status: 503 });
+      if (init?.method === "POST") {
+        writes++;
+        return Response.json({ error: "Try again" }, { status: 503 });
+      }
       return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
     }) as unknown as typeof fetch;
     try {
@@ -263,7 +265,7 @@ describe("private drafts across reloads", () => {
       expect(
         nextRoot.querySelector<HTMLTextAreaElement>('[name="acceptanceCriteria"]')!.value,
       ).toBe("Sorts are stable.");
-      expect(requests).toBe(2);
+      expect(writes).toBe(0);
       nextRoot
         .querySelector("form")!
         .dispatchEvent(

@@ -1,7 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Db } from "../src/db";
-import type { WorkspacePrincipal } from "../src/workspace";
-import { handleWorkRequest, WORK_API_PATH } from "../src/work-start";
+import { eq } from "drizzle-orm";
+import {
+  getWorkItemSteps,
+  mcpStartRequestSteps,
+  openMcpStartRequestSteps,
+  workStartForKeySteps,
+  type Db,
+} from "../src/db";
+import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
+import {
+  approveWork,
+  handleWorkRequest,
+  saveAndStartWork,
+  saveWork,
+  WORK_API_PATH,
+  WORK_PROPOSALS_PATH,
+} from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -18,6 +32,7 @@ const principal = (userId: string, role: string): WorkspacePrincipal => ({
   teamIds: [],
 });
 const ADA = principal("ada", "member");
+const BEA = principal("bea", "member");
 const OLA = principal("ola", "observer");
 
 async function openStore(): Promise<Db> {
@@ -32,6 +47,7 @@ async function openStore(): Promise<Db> {
     (q) =>
       q.orm.insert(q.t.workspaceUser).values([
         { id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.test" },
+        { id: "bea", linearUserId: "linear-bea", name: "Bea", email: "bea@example.test" },
         { id: "ola", linearUserId: "linear-ola", name: "Ola", email: "ola@example.test" },
       ]),
     (q) =>
@@ -39,6 +55,14 @@ async function openStore(): Promise<Db> {
         {
           workspaceId: "workspace",
           userId: "ada",
+          role: "member",
+          source: "manual",
+          active: 1,
+          checkedAt: 1,
+        },
+        {
+          workspaceId: "workspace",
+          userId: "bea",
           role: "member",
           source: "manual",
           active: 1,
@@ -123,6 +147,10 @@ test("a double submit with the same client token creates one work item", async (
   expect([first!.status, second!.status].sort()).toEqual([200, 201]);
   const items = await store.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(items).toHaveLength(1);
+  const data = new FormData();
+  data.set("work", JSON.stringify(form));
+  const multipart = new Request(`http://paws.test${WORK_API_PATH}`, { method: "POST", body: data });
+  expect((await handleWorkRequest(multipart, { store, principal: ADA }))!.status).toBe(200);
 });
 
 test("an empty repository leaves the choice for later", async () => {
@@ -172,4 +200,295 @@ test("the form is refused without a sign-in, without a token, and for a reposito
   });
   const other = new Request("http://paws.test/api/workers");
   expect(await handleWorkRequest(other, { store, principal: ADA })).toBeNull();
+});
+
+const proposals = (body?: unknown, headers: Record<string, string> = {}) =>
+  new Request(
+    `http://paws.test${WORK_PROPOSALS_PATH}`,
+    body === undefined
+      ? undefined
+      : {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        },
+  );
+type WorkOptions = Parameters<typeof handleWorkRequest>[1];
+const call = async (body: unknown, options: WorkOptions, headers: Record<string, string> = {}) =>
+  (await handleWorkRequest(proposals(body, headers), options))!;
+const draft = {
+  clientToken: "draft-1",
+  title: "Sort widgets",
+  brief: "Add a colour sort.",
+  acceptanceCriteria: "Grey last.",
+  repository: "acme/widgets",
+  mode: "code",
+};
+
+test("proposals refuse outsiders and bad CSRF, and recheck repository and approval", async () => {
+  const store = await openStore();
+  const mine = { store, principal: ADA };
+  expect((await call(draft, { store, principal: OLA })).status).toBe(403);
+  expect((await call(undefined, { store, principal: OLA })).status).toBe(403);
+  const { session } = await issueWorkspaceSession(store, {
+    workspaceId: "workspace",
+    userId: "ada",
+    now: 1,
+  });
+  const options = { ...mine, session, origin: "https://paws.test" };
+  const headers = { origin: "https://paws.test", "x-paws-csrf": session.csrfToken };
+  expect((await call(draft, options, { origin: "https://paws.test" })).status).toBe(403);
+  const saved = await call({ ...draft, repository: "Acme/Gadgets" }, options, headers);
+  expect(saved.status).toBe(201);
+  const { itemId } = (await saved.json()) as { itemId: string };
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .delete(q.t.workspaceRepository)
+        .where(eq(q.t.workspaceRepository.workspaceId, "workspace")),
+    ),
+  );
+  expect((await call({ itemId, version: 0, action: "start" }, mine)).status).toBe(400);
+  const approval = await saveWork(store, {
+    actor: ADA,
+    ...form,
+    mode: "code",
+    idempotencyKey: "mcp-like",
+    needsApproval: true,
+    now: 2,
+  });
+  if (!approval.ok) throw new Error(approval.refusal.message);
+  const id = approval.item.id;
+  expect((await call({ itemId: id, version: 0, action: "start" }, mine)).status).toBe(409);
+  await approveWork(store, { actor: ADA, itemId: id, version: 0, now: 3 });
+  const revise = { itemId: id, version: 0, action: "revise", fields: { title: "Changed" } };
+  expect((await call(revise, mine)).status).toBe(200);
+  expect((await call({ itemId: id, version: 1, action: "start" }, mine)).status).toBe(409);
+});
+
+test("proposal list hides follow-ups whose origin the member cannot see", async () => {
+  const store = await openStore();
+  const save = (key: string) =>
+    saveWork(store, {
+      actor: ADA,
+      ...form,
+      repository: null,
+      mode: "code",
+      idempotencyKey: `proposal:${key}`,
+    });
+  const origin = await save("origin");
+  const hidden = await save("hidden");
+  if (!origin.ok || !hidden.ok) throw new Error("save failed");
+  await seed(store, (q) =>
+    q.orm.insert(q.t.itemFiledIssue).values({
+      itemId: origin.item.id,
+      sourceKind: "item",
+      sourceRef: hidden.item.id,
+      identifier: hidden.item.key,
+      title: "Follow-up",
+      started: false,
+      filedAt: 1,
+    }),
+  );
+  const options = { store, principal: ADA, sessionIds: [] };
+  expect(await (await call(undefined, options)).json()).toEqual({
+    proposals: [expect.objectContaining({ itemId: origin.item.id })],
+  });
+  const start = { itemId: hidden.item.id, version: 0, action: "start" };
+  expect((await call(start, options)).status).toBe(404);
+  expect((await call({ ...draft, clientToken: "hidden" }, options)).status).toBe(404);
+});
+
+test("dismissal needs the proposer or an admin and advances the version", async () => {
+  const store = await openStore();
+  const saved = await call({ ...draft, clientToken: "dismiss-key" }, { store, principal: ADA });
+  expect(saved.status).toBe(201);
+  const { itemId, version } = (await saved.json()) as { itemId: string; version: number };
+  expect(
+    (await call({ itemId, version, action: "dismiss" }, { store, principal: BEA })).status,
+  ).toBe(403);
+  const dismissed = await call({ itemId, version, action: "dismiss" }, { store, principal: ADA });
+  expect(dismissed.status).toBe(200);
+  expect((await dismissed.json()) as { version: number }).toMatchObject({ version: version + 1 });
+  expect((await call({ itemId, version, action: "start" }, { store, principal: ADA })).status).toBe(
+    409,
+  );
+});
+
+test("saved proposal tokens never collide with immediate keys and legacy starts replay", async () => {
+  const store = await openStore();
+  const saved = await call(
+    { ...draft, clientToken: "form-files:clash" },
+    { store, principal: ADA },
+  );
+  expect(saved.status).toBe(201);
+  const proposal = (await saved.json()) as { itemId: string; key: string; version: number };
+  const list = (await (await call(undefined, { store, principal: ADA })).json()) as {
+    proposals: { itemId: string }[];
+  };
+  expect(list.proposals.map((entry) => entry.itemId)).toContain(proposal.itemId);
+  expect(
+    (
+      await call(
+        { itemId: proposal.itemId, version: 0, action: "revise", fields: { title: "Renamed" } },
+        { store, principal: ADA },
+      )
+    ).status,
+  ).toBe(200);
+
+  const legacy = await saveAndStartWork(store, {
+    actor: ADA,
+    ...form,
+    mode: "code",
+    idempotencyKey: "legacy-token",
+    now: 5,
+  });
+  if (!legacy.ok) throw new Error(legacy.refusal.message);
+  const retried = await handleWorkRequest(
+    post({ ...form, clientToken: "legacy-token", title: "Legacy retry" }),
+    { store, principal: ADA },
+  );
+  expect(retried!.status).toBe(200);
+  expect(((await retried!.json()) as { itemId: string }).itemId).toBe(legacy.item.id);
+  expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
+});
+
+test("an immediate token naming a saved proposal starts its own brief", async () => {
+  const store = await openStore();
+  const saved = await call({ ...draft, clientToken: "reserved" }, { store, principal: ADA });
+  expect(saved.status).toBe(201);
+  const proposal = (await saved.json()) as { itemId: string; version: number };
+  const immediate = await handleWorkRequest(
+    post({ ...form, clientToken: "proposal:reserved", title: "Immediate brief" }),
+    { store, principal: ADA },
+  );
+  expect(immediate!.status).toBe(201);
+  const started = (await immediate!.json()) as { itemId: string };
+  expect(started.itemId).not.toBe(proposal.itemId);
+  expect((await store.run((q) => getWorkItemSteps(q, proposal.itemId)))?.state).toBe("proposed");
+  expect((await store.run((q) => getWorkItemSteps(q, started.itemId)))?.state).toBe("queued");
+  expect(
+    (await store.run((q) => workStartForKeySteps(q, "workspace", "proposal:reserved")))?.startedAt,
+  ).toBeNull();
+  expect(
+    (await store.run((q) => workStartForKeySteps(q, "workspace", "form-files:proposal:reserved")))
+      ?.startedAt,
+  ).not.toBeNull();
+});
+
+test("a text-only edit keeps a saved repository that is no longer connected", async () => {
+  const store = await openStore();
+  const saved = await call(
+    { ...draft, clientToken: "gone-repo", repository: "Acme/Gadgets" },
+    { store, principal: ADA },
+  );
+  expect(saved.status).toBe(201);
+  const { itemId, version } = (await saved.json()) as { itemId: string; version: number };
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .delete(q.t.workspaceRepository)
+        .where(eq(q.t.workspaceRepository.workspaceId, "workspace")),
+    ),
+  );
+  const revised = await call(
+    {
+      itemId,
+      version,
+      action: "revise",
+      fields: {
+        title: "Changed title",
+        brief: draft.brief,
+        acceptanceCriteria: draft.acceptanceCriteria,
+        repository: "Acme/Gadgets",
+        mode: "code",
+      },
+    },
+    { store, principal: ADA },
+  );
+  expect(revised.status).toBe(200);
+  expect(await revised.json()).toMatchObject({
+    itemId,
+    version: 1,
+    title: "Changed title",
+    repository: "Acme/Gadgets",
+  });
+  expect(
+    (await call({ itemId, version: 1, action: "start" }, { store, principal: ADA })).status,
+  ).toBe(400);
+});
+
+test("a proposal change ends another member's pending start request without recording a decider", async () => {
+  const store = await openStore();
+  await seed(
+    store,
+    (q) =>
+      q.orm.insert(q.t.mcpClient).values({
+        workspaceId: "workspace",
+        clientId: "client",
+        kind: "registered",
+        name: "Probe",
+        redirectUris: ["http://127.0.0.1/callback"],
+        createdAt: 1,
+      }),
+    (q) =>
+      q.orm.insert(q.t.mcpGrant).values({
+        id: "grant-ada",
+        workspaceId: "workspace",
+        userId: "ada",
+        clientId: "client",
+        label: "Probe",
+        scopes: ["paws:work:write"],
+        createdAt: 1,
+        expiresAt: 10_000_000,
+      }),
+  );
+  const saved = await call({ ...draft, clientToken: "bea-draft" }, { store, principal: BEA });
+  expect(saved.status).toBe(201);
+  const { itemId } = (await saved.json()) as { itemId: string };
+  await store.run((q) =>
+    openMcpStartRequestSteps(q, {
+      itemId,
+      workspaceId: "workspace",
+      grantId: "grant-ada",
+      userId: "ada",
+      idempotencyKey: "start-0",
+      version: 0,
+      requestedAt: 1,
+    }),
+  );
+  const revised = await call(
+    { itemId, version: 0, action: "revise", fields: { title: "Changed title" } },
+    { store, principal: BEA },
+  );
+  expect(revised.status).toBe(200);
+  expect(await store.run((q) => mcpStartRequestSteps(q, itemId))).toMatchObject({
+    version: 0,
+    resolution: "changed",
+    resolvedBy: null,
+  });
+  const reopened = await store.run((q) =>
+    openMcpStartRequestSteps(q, {
+      itemId,
+      workspaceId: "workspace",
+      grantId: "grant-ada",
+      userId: "ada",
+      idempotencyKey: "start-1",
+      version: 1,
+      requestedAt: 5,
+    }),
+  );
+  expect(reopened).toMatchObject({
+    opened: true,
+    request: { version: 1, resolution: null, resolvedBy: null },
+  });
+  const dismissed = await call(
+    { itemId, version: 1, action: "dismiss" },
+    { store, principal: BEA },
+  );
+  expect(dismissed.status).toBe(200);
+  expect(await store.run((q) => mcpStartRequestSteps(q, itemId))).toMatchObject({
+    resolution: "dismissed",
+    resolvedBy: null,
+  });
 });

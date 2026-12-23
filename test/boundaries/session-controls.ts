@@ -1,1 +1,1 @@
-export default ["core", "db", "questions", "workspace"];
+export default ["core", "db", "questions", "workspace", "work-start"];
