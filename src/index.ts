@@ -461,6 +461,7 @@ import {
   loadHootIntegration,
   parseIssueVmDebugScope,
   startServer,
+  type TlsServer,
 } from "./server";
 import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import { createStorageUsage } from "./storage-usage";
@@ -493,7 +494,7 @@ import {
   publicTlsProxy,
   validatePublicTls,
   reloadPublicTls,
-  PUBLIC_TLS_RESTART_EXIT,
+  type TlsRenewal,
 } from "./deployment";
 import {
   canAct,
@@ -607,7 +608,8 @@ export type PawsProcess = {
   env: PawsEnv;
   paths: PawsPaths;
   store: Db;
-  server: Bun.Server<undefined>;
+  server: TlsServer;
+  reloadTls: (pairs: TlsRenewal) => Promise<void>;
   catchUp: () => Promise<void>;
   ready: Promise<void>;
   stop: () => Promise<void>;
@@ -2451,7 +2453,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       })
     : undefined;
-  let server: Bun.Server<undefined>;
+  let server: TlsServer;
   try {
     server = startServer({
       ...(linearPath ? { linearPath } : {}),
@@ -3890,6 +3892,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     server,
     ready,
     sharedObjects,
+    async reloadTls(pairs) {
+      const failures: unknown[] = [];
+      if (pairs.publicTls !== undefined && tls !== undefined)
+        await server.reloadTls(pairs.publicTls).catch((error: unknown) => failures.push(error));
+      if (pairs.runnerTls !== undefined && runnerHttp !== undefined)
+        await runnerHttp.reloadTls(pairs.runnerTls).catch((error: unknown) => failures.push(error));
+      if (failures.length > 0) throw failures[0];
+    },
     catchUp: async () => {
       await running.catchUp();
     },
@@ -4427,15 +4437,25 @@ if (import.meta.main || compiled()) {
   };
   process.on("SIGINT", () => shutdown());
   process.on("SIGTERM", () => shutdown());
+  let paws: PawsProcess | undefined;
+  let tlsReloads = Promise.resolve();
+  const reloadTls = (pairs: TlsRenewal) => {
+    const operation = tlsReloads.then(async () => {
+      const started = paws ?? (await starting);
+      if (!exiting) await started.reloadTls(pairs);
+    });
+    tlsReloads = operation.catch(() => undefined);
+    return operation;
+  };
   if (process.env.PAWS_PUBLIC_DASHBOARD === "1")
     process.on("SIGHUP", () => {
       if (exiting) return;
-      reloadPublicTls(process.env, {
-        restart: () => shutdown(PUBLIC_TLS_RESTART_EXIT),
+      void reloadPublicTls(process.env, {
+        reload: reloadTls,
         rejected: (error) => journalCaught(error, "public TLS certificate renewal rejected", null),
-      });
+      }).catch(() => undefined);
     });
-  const paws = await starting.catch((error: unknown) => {
+  paws = await starting.catch((error: unknown) => {
     if (!(error instanceof UnknownDatabaseError || error instanceof SharedStorageError))
       throw error;
     console.error(error.message);

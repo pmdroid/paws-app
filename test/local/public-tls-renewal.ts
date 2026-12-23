@@ -6,12 +6,7 @@ import { get } from "node:https";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beginImplementRun, getWorkItem, insertQueuedItem } from "../../src/db";
-import {
-  loadPublicTls,
-  reloadPublicTls,
-  validatePublicTls,
-  PUBLIC_TLS_RESTART_EXIT,
-} from "../../src/deployment";
+import { loadPublicTls, reloadPublicTls, validatePublicTls } from "../../src/deployment";
 import { startServer } from "../../src/server";
 
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
@@ -142,10 +137,15 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent-verification-bus",
   };
   const cwd = fileURLToPath(new URL("../..", import.meta.url));
-  function reload() {
-    let exit = 1;
-    reloadPublicTls(env, { restart: () => (exit = 0), rejected: () => undefined });
-    return exit;
+  async function reload() {
+    let reloaded = false;
+    await reloadPublicTls(env, {
+      reload: () => {
+        reloaded = true;
+      },
+      rejected: () => undefined,
+    });
+    return reloaded;
   }
   const { db: healthDb, close: closeHealthDb } = await tempStore();
   function listen(port = 0) {
@@ -201,7 +201,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     }
     for (const [name, tls] of validPurposes) {
       stage(tls);
-      assert.equal(reload(), 0);
+      assert.equal(await reload(), true);
       assert.deepEqual(loadPublicTls(env), tls);
       const candidate = listen();
       try {
@@ -221,7 +221,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
       ...wrongPurposes,
     ] as const) {
       stage(tls);
-      assert.equal(reload(), 1);
+      assert.equal(await reload(), false);
       assert.throws(() => validatePublicTls(env));
       if (wrongPurposes.some(([purpose]) => purpose === name))
         assert.throws(() => loadPublicTls(env));
@@ -229,7 +229,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
       rejected.push(name);
     }
     stage(replacement);
-    assert.equal(reload(), 0);
+    assert.equal(await reload(), true);
     await server.stop(true);
     server = listen(port);
     const newFingerprint = await fingerprint(port);
@@ -335,41 +335,27 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
       rejectedSignals.push(name);
     }
     stage(replacement);
+    const beforeReload = running.error.length;
     child.kill("SIGHUP");
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const exit = await Promise.race([
-      child.exited,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Renewal shutdown timed out")), 15000);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    assert.equal(exit, PUBLIC_TLS_RESTART_EXIT);
+    await until(() =>
+      running.error.slice(beforeReload).includes("TLS certificate reloaded; valid until"),
+    );
+    assert.equal(child.exitCode, null);
+    assert.equal(await fingerprint(cliPort), new X509Certificate(replacement.cert).fingerprint256);
+    await assert.rejects(fingerprint(cliPort, "wrong.example.invalid"));
     const state = (await getWorkItem(database.store, itemId))?.state;
-    assert.equal(state, "recovering");
-    const restarted = runCli("cli-restarted.log");
-    try {
-      await until(() => restarted.output.includes("paws ready"));
-      const nextPort = Number(restarted.output.match(/https:\/\/127\.0\.0\.1:(\d+)/)?.[1]);
-      assert(nextPort > 0, restarted.output);
-      assert.equal(
-        await fingerprint(nextPort),
-        new X509Certificate(replacement.cert).fingerprint256,
-      );
-      await assert.rejects(fingerprint(nextPort, "wrong.example.invalid"));
-    } finally {
-      await restarted.stop();
-    }
+    assert.equal(state, "running");
     observe(
-      "normal CLI rejects invalid renewal signals and joins WIP recovery before restart exit",
+      "normal CLI rejects invalid renewal signals and reloads a valid pair without restarting",
       true,
       {
         rejectedSignals,
-        restartExit: exit,
+        keptRunning: true,
         wipCommitted: true,
         state,
         wrongHostnameStartupRejectedBeforeDatabase: true,
         verifiedNormalHttps: true,
-        replacementVerifiedAfterFreshProcess: true,
+        replacementVerifiedWithoutRestart: true,
       },
     );
   } finally {

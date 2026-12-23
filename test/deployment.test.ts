@@ -152,7 +152,7 @@ describe("public HTTPS terminated by a proxy", () => {
     });
   });
 
-  test("a reload restarts for a valid pair and keeps the current certificate otherwise", () => {
+  test("a reload hands over valid pairs and keeps the current certificate otherwise", async () => {
     const current = createPublicTlsFixture(join(root, "reload-current"));
     const other = createPublicTlsFixture(join(root, "reload-other"));
     const env: Record<string, string | undefined> = {
@@ -160,28 +160,43 @@ describe("public HTTPS terminated by a proxy", () => {
       PAWS_HOME: tempHome(),
       PAWS_PUBLIC_TLS: undefined,
       PAWS_PUBLIC_URL: "https://localhost",
+      PAWS_RUNNER_HOST: "127.0.0.1",
+      PAWS_RUNNER_URL: "https://localhost:8788",
+      PAWS_RUNNER_TLS_KEY_PATH: current.PAWS_TLS_KEY_PATH,
+      PAWS_RUNNER_TLS_CERT_PATH: current.PAWS_TLS_CERT_PATH,
       ...current,
     };
-    const reload = () => {
-      const seen: { restarted: number; rejected: string[] } = { restarted: 0, rejected: [] };
-      reloadPublicTls(env, {
-        restart: () => seen.restarted++,
+    const reload = async () => {
+      const seen: { pairs: unknown[]; rejected: string[] } = { pairs: [], rejected: [] };
+      await reloadPublicTls(env, {
+        reload: (pairs) => {
+          seen.pairs.push(pairs);
+        },
         rejected: (error) => seen.rejected.push((error as Error).message),
       });
       return seen;
     };
-    expect(reload()).toEqual({ restarted: 1, rejected: [] });
+    const currentPair = loadPublicTls(current);
+    expect(await reload()).toEqual({
+      pairs: [{ publicTls: currentPair, runnerTls: currentPair }],
+      rejected: [],
+    });
     env.PAWS_TLS_CERT_PATH = other.PAWS_TLS_CERT_PATH;
-    const broken = reload();
-    expect(broken.restarted).toBe(0);
+    const broken = await reload();
+    expect(broken.pairs).toHaveLength(0);
     expect(broken.rejected).toHaveLength(1);
     expect(broken.rejected[0]).toContain("Public TLS certificate and private key must be valid");
     env.PAWS_PUBLIC_URL = "https://paws.example";
     env.PAWS_TLS_CERT_PATH = current.PAWS_TLS_CERT_PATH;
-    expect(reload().rejected).toEqual(["Public HTTPS certificate does not match its hostname."]);
+    expect((await reload()).rejected).toEqual([
+      "Public HTTPS certificate does not match its hostname.",
+    ]);
     env.PAWS_PUBLIC_TLS = "proxy";
     env.PAWS_TLS_KEY_PATH = env.PAWS_TLS_CERT_PATH = undefined;
-    expect(reload()).toEqual({ restarted: 1, rejected: [] });
+    expect(await reload()).toEqual({
+      pairs: [{ publicTls: undefined, runnerTls: currentPair }],
+      rejected: [],
+    });
   });
 
   async function signInStarts(proxy: boolean, forwardedFor: string[]) {

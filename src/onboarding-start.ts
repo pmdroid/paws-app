@@ -3,9 +3,9 @@ import { ensureRunnerCoordinator } from "./runner-coordinator";
 import type { PawsProcess } from "./index";
 import { ensureLayout, loadRunnerControl, pawsPaths, type RuntimeConfig } from "./config";
 import { workspaceOrganizationIds, type PawsStore } from "./db";
-import { publicTlsProxy, type PublicTls } from "./deployment";
+import { publicTlsProxy, type PublicTls, type TlsRenewal } from "./deployment";
 import { createBrowserOnboarding, setupToken as savedSetupToken } from "./onboarding";
-import { startServer } from "./server";
+import { startServer, type TlsServer } from "./server";
 import { isDashboardPage } from "./dashboard-links";
 
 const SETUP_OPEN = 'Setup is open: run "paws setup-link" to get the link';
@@ -13,7 +13,7 @@ const SETUP_OPEN = 'Setup is open: run "paws setup-link" to get the link';
 export async function startBrowserOnboarding(
   runtime: RuntimeConfig,
   tls: PublicTls | undefined,
-  start: (server: Bun.Server<undefined>) => Promise<PawsProcess>,
+  start: (server: TlsServer) => Promise<PawsProcess>,
   source: Record<string, string | undefined>,
   database: PawsStore,
   reconnect = false,
@@ -93,6 +93,10 @@ export async function startBrowserOnboarding(
     env: runtime.env,
     paths,
     server,
+    async reloadTls(pairs: TlsRenewal) {
+      if (active) return active.reloadTls(pairs);
+      if (pairs.publicTls) await server.reloadTls(pairs.publicTls);
+    },
     get store() {
       return active?.store ?? db;
     },

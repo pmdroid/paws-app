@@ -403,6 +403,9 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     port: listener.port,
     control,
     agentRead,
+    async reloadTls(tls: { key: string; cert: string }) {
+      await listener.reload({ ...tls, ca: authority.certificate });
+    },
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       return (
         (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
@@ -432,6 +435,7 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
     port: http.port,
     control: http.control,
     agentRead: http.agentRead,
+    reloadTls: http.reloadTls,
     browser: http.browser,
     hostEnrollment: http.hostEnrollment,
     http,

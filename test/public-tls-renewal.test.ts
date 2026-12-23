@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probePublicTlsRenewal } from "./local/public-tls-renewal";
 
-test("public TLS validation retains live identity and normal CLI joins restart shutdown", async () => {
+test("public TLS validation retains live identity and normal CLI reloads in place", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-public-tls-renewal-"));
   try {
     await probePublicTlsRenewal(root, (name, passed) => assert(passed, name));
