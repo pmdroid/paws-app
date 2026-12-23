@@ -1,4 +1,5 @@
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
+import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
@@ -68,6 +69,69 @@ function compareProposals(left: ProposedWork, right: ProposedWork): number {
       PRIORITY_RANK[priorityOf(right.proposedPriority)] ||
     (left.key < right.key ? -1 : left.key > right.key ? 1 : 0) ||
     left.itemId.localeCompare(right.itemId)
+  );
+}
+
+type NewWorkDraft = Omit<NewWorkFields, "files">;
+
+function newWorkDraftTarget(): DraftTarget {
+  return { form: "new-work", targetId: "" };
+}
+
+function defaultNewWorkMode(options: NewWorkOptions): string {
+  return options.modes.includes("code") ? "code" : (options.modes[0] ?? "code");
+}
+
+function isNewWorkDraftEmpty(draft: NewWorkDraft, options: NewWorkOptions): boolean {
+  return (
+    draft.title === "" &&
+    draft.brief === "" &&
+    draft.acceptanceCriteria === "" &&
+    draft.repository === "" &&
+    draft.mode === defaultNewWorkMode(options) &&
+    priorityOf(draft.proposedPriority) === "normal"
+  );
+}
+
+function readNewWorkDraft(options: NewWorkOptions): NewWorkDraft | null {
+  const raw = readTextDraft(newWorkDraftTarget());
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    const text = (name: string) => (typeof record[name] === "string" ? record[name] : "");
+    const repository = text("repository");
+    const mode = text("mode");
+    const draft: NewWorkDraft = {
+      title: text("title"),
+      brief: text("brief"),
+      acceptanceCriteria: text("acceptanceCriteria"),
+      repository: options.repositories.includes(repository) ? repository : "",
+      mode: options.modes.includes(mode) ? mode : defaultNewWorkMode(options),
+      proposedPriority: priorityOf(record["proposedPriority"]),
+    };
+    return isNewWorkDraftEmpty(draft, options) ? null : draft;
+  } catch {
+    return null;
+  }
+}
+
+function writeNewWorkDraft(draft: NewWorkDraft, options: NewWorkOptions): void {
+  if (isNewWorkDraftEmpty(draft, options)) {
+    writeTextDraft(newWorkDraftTarget(), null);
+    return;
+  }
+  writeTextDraft(
+    newWorkDraftTarget(),
+    JSON.stringify({
+      title: draft.title,
+      brief: draft.brief,
+      acceptanceCriteria: draft.acceptanceCriteria,
+      repository: draft.repository,
+      mode: draft.mode,
+      proposedPriority: priorityOf(draft.proposedPriority),
+    }),
   );
 }
 
@@ -156,7 +220,8 @@ export function renderNewWork(options: NewWorkOptions): string {
     id: NEW_WORK_PANEL,
     title: "New work",
     submit: "Start work",
-    actions: '<button type="button" class="btn" data-new-work-save>Save for later</button>',
+    actions:
+      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Save for later</button>',
     rows: [
       row(
         "Title",
@@ -266,7 +331,8 @@ export function createNewWorkSubmit(
         const answer: unknown = await response.json().catch(() => null);
         const answerRecord =
           typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
-        if (!response.ok)
+        if (!response.ok) {
+          if (response.status === 401) clearAllTextDrafts();
           return {
             ok: false as const,
             error:
@@ -274,6 +340,7 @@ export function createNewWorkSubmit(
                 ? answerRecord["error"]
                 : "The work could not start.",
           };
+        }
         if (typeof answerRecord["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;
@@ -321,6 +388,7 @@ async function postProposal(
     });
     const answer: unknown = await response.json().catch(() => null);
     if (!response.ok) {
+      if (response.status === 401) clearAllTextDrafts();
       const error =
         record(answer) && typeof answer["error"] === "string"
           ? answer["error"]
@@ -409,7 +477,34 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   function attach(element: HTMLElement, shown: NewWorkOptions): void {
     renderMarkup(element, renderNewWork({ ...shown, proposals }));
     focusOnOpen(element);
-    const form = element.querySelector("form");
+    const form = element.querySelector<HTMLFormElement>("form");
+    const discard = element.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    restoreDraft(form, shown);
+    const saveDraft = () => {
+      if (!form || editing !== null || !local || !options) return;
+      const data = new FormData(form);
+      const field = (name: string) => String(data.get(name) ?? "");
+      const draft = {
+        title: field("title"),
+        brief: field("brief"),
+        acceptanceCriteria: field("acceptanceCriteria"),
+        repository: field("repository"),
+        mode: field("mode"),
+        proposedPriority: priorityOf(field("proposedPriority")),
+      };
+      writeNewWorkDraft(draft, shown);
+      if (discard) discard.hidden = isNewWorkDraftEmpty(draft, shown);
+    };
+    form?.addEventListener("input", saveDraft);
+    form?.addEventListener("change", saveDraft);
+    discard?.addEventListener("click", () => {
+      if (editing !== null) return;
+      writeTextDraft(newWorkDraftTarget(), null);
+      form?.reset();
+      showFiles([]);
+      showError(null);
+      discard.hidden = true;
+    });
     form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void sendFields("start");
@@ -444,6 +539,25 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       if (action === "edit") editProposal(itemId);
       else void decideProposal(itemId, action);
     });
+  }
+
+  function restoreDraft(form: HTMLFormElement | null, shown: NewWorkOptions): void {
+    if (!form || !local) return;
+    const draft = readNewWorkDraft(shown);
+    for (const [name, value] of Object.entries(draft ?? {})) {
+      const field = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        `[name="${name}"]`,
+      );
+      if (field && typeof value === "string") field.value = value;
+    }
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = !draft;
+  }
+
+  function clearNewDraft(): void {
+    writeTextDraft(newWorkDraftTarget(), null);
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = true;
   }
 
   function showFiles(files: readonly File[]): void {
@@ -485,6 +599,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     const form = root?.querySelector<HTMLFormElement>("form");
     if (!proposal || !form) return;
     editing = proposal;
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = true;
     const select = repositorySelect(form);
     for (const old of form.querySelectorAll("option[data-proposal-repository]")) old.remove();
     if (
@@ -522,6 +638,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     for (const old of form?.querySelectorAll("option[data-proposal-repository]") ?? [])
       old.remove();
     form?.reset();
+    if (options) restoreDraft(form ?? null, options);
   }
 
   function updateProposal(next: ProposedWork, remove = false): void {
@@ -572,6 +689,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         const result = await postProposal(newWorkBody(fields, saveToken));
         if (!result.ok) return showError(result.error);
         saveToken = null;
+        clearNewDraft();
         form.reset();
         showFiles([]);
         updateProposal(result.proposal);
@@ -621,6 +739,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       }
       const result = await submit(fields);
       if (!result.ok) return showError(result.error);
+      clearNewDraft();
       form.reset();
       showFiles([]);
       closeWorkPanel(NEW_WORK_PANEL);

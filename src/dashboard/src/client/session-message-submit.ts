@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import {
   sessionMessageSending,
@@ -35,6 +36,23 @@ export function steerShortcut(event: KeyboardEvent): boolean {
   return true;
 }
 
+/** Clears a message draft and its matching field when Discard draft is pressed. */
+export function discardSessionMessageClick(event: MouseEvent): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const button = target.closest<HTMLButtonElement>("[data-discard-session-message]");
+  const itemId = button?.dataset["discardSessionMessage"];
+  if (!button || !itemId) return false;
+  setSessionMessageDraft(itemId, null);
+  const form = button.closest<HTMLFormElement>("form");
+  const area = form?.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+  if (area) area.value = "";
+  const send = form?.querySelector<HTMLButtonElement>("button[data-steer-send]");
+  if (send && !sessionMessageSending(itemId)) send.disabled = true;
+  button.remove();
+  return true;
+}
+
 export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<void>): boolean {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset["sessionMessage"] === undefined)
@@ -55,6 +73,7 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
   }
   const startFresh =
     event.submitter instanceof HTMLButtonElement && event.submitter.value === "fresh";
+  setSessionMessageDraft(itemId, message);
   const controls = form.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>(
     "button, textarea",
   );
@@ -73,6 +92,9 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
         }),
       });
       const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 401) clearAllTextDrafts();
+      }
       if (!response.ok)
         throw new Error(
           typeof body === "object" && body && "error" in body && typeof body.error === "string"

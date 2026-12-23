@@ -1,14 +1,88 @@
-const drafts = new Map<string, string>();
+import {
+  clearTextDrafts,
+  onClearTextDrafts,
+  readTextDraft,
+  writeTextDraft,
+  type DraftTarget,
+} from "./draft-store";
+
 const messages = new Map<string, string>();
 const locked = new Set<string>();
 
+interface QuestionTarget {
+  itemId: string;
+  title: string;
+  sessionId: string;
+  revision: string;
+  head: string;
+}
+
+interface QuestionTargetInput {
+  id: string;
+  itemId: string;
+  title: string;
+  runId?: string | null;
+  linkAsk?: { head?: string; kind?: string } | null;
+  sessionId?: string;
+  revision?: string | number;
+}
+
+/** Which item, session, question and revision a painted answer belongs to. */
+const targets = new Map<string, QuestionTarget>();
+
+onClearTextDrafts(() => {
+  targets.clear();
+});
+
+function legacyAnswerTarget(questionId: string): DraftTarget {
+  return { form: "answer", itemId: "", targetId: questionId };
+}
+
+function answerTarget(questionId: string): DraftTarget | null {
+  const target = targets.get(questionId);
+  if (!target) return null;
+  return {
+    form: "answer",
+    itemId: target.itemId,
+    targetId: questionId,
+    sessionId: target.sessionId,
+    revision: target.revision,
+    head: target.head,
+  };
+}
+
 export function questionAnswerDraft(questionId: string): string {
-  return drafts.get(questionId) ?? "";
+  const target = answerTarget(questionId);
+  const legacy = legacyAnswerTarget(questionId);
+  if (!target) return readTextDraft(legacy);
+  const scoped = readTextDraft(target);
+  if (scoped !== "") return scoped;
+  const unbound = readTextDraft(legacy);
+  if (unbound === "") return "";
+  writeTextDraft(target, unbound);
+  writeTextDraft(legacy, null);
+  return unbound;
 }
 
 export function setQuestionAnswerDraft(questionId: string, answer: string | null): void {
-  if (answer === null) drafts.delete(questionId);
-  else drafts.set(questionId, answer);
+  const target = answerTarget(questionId);
+  const legacy = legacyAnswerTarget(questionId);
+  if (answer === null || answer === "") {
+    if (target) {
+      writeTextDraft(target, null);
+      writeTextDraft(legacy, null);
+    } else clearTextDrafts("answer", questionId);
+    return;
+  }
+  if (target) {
+    writeTextDraft(target, answer);
+    writeTextDraft(legacy, null);
+  } else writeTextDraft(legacy, answer);
+}
+
+/** Drops the client's in-memory targets while keeping sessionStorage intact. */
+export function resetQuestionAnswerStateForTest(): void {
+  targets.clear();
 }
 
 const choices = new Map<string, string>();
@@ -37,18 +111,60 @@ export function setQuestionAnswerStatus(questionId: string, message: string, loc
   else locked.delete(questionId);
 }
 
-/** Which item each painted question belongs to, so a reply sent on one page shows on the other. */
-const targets = new Map<string, { itemId: string; title: string }>();
 /** Replies this tab sent, by question, until the person dismisses them. */
 const sent = new Map<string, string>();
 
-/** Notes the item and title of a question a page shows with an answer form. */
-export function rememberQuestionTarget(question: {
-  id: string;
-  itemId: string;
-  title: string;
-}): void {
-  targets.set(question.id, { itemId: question.itemId, title: question.title });
+/** Notes the item, title and draft scope of a question a page shows with an answer form. */
+export function rememberQuestionTarget(question: QuestionTargetInput): void {
+  const previous = targets.get(question.id);
+  const sessionId =
+    question.sessionId !== undefined
+      ? question.sessionId
+      : question.runId
+        ? question.runId
+        : (previous?.sessionId ?? "");
+  const revision =
+    question.revision !== undefined ? String(question.revision) : (previous?.revision ?? "");
+  const head =
+    question.linkAsk !== undefined ? (question.linkAsk?.head ?? "") : (previous?.head ?? "");
+  const changed =
+    previous !== undefined &&
+    (previous.itemId !== question.itemId ||
+      previous.sessionId !== sessionId ||
+      previous.revision !== revision ||
+      previous.head !== head);
+  targets.set(question.id, {
+    itemId: question.itemId,
+    title: question.title,
+    sessionId,
+    revision,
+    head,
+  });
+  if (!changed) return;
+  clearTextDrafts("answer", question.id);
+}
+
+/** Notes the shared context box of a group of questions under its form key. */
+export function rememberQuestionGroupTarget(
+  key: string,
+  questions: readonly QuestionTargetInput[],
+): void {
+  const first = questions[0];
+  if (!first) return;
+  const own = targets.get(first.id);
+  rememberQuestionTarget({
+    id: key,
+    itemId: first.itemId,
+    title: key,
+    sessionId: own?.sessionId ?? first.runId ?? "",
+    revision: JSON.stringify(
+      questions.map((q) => {
+        const target = targets.get(q.id);
+        return [target?.sessionId, target?.revision, target?.head];
+      }),
+    ),
+    linkAsk: { head: own?.head ?? first.linkAsk?.head ?? "" },
+  });
 }
 
 export function setQuestionAnswerSent(questionId: string, answer: string): void {

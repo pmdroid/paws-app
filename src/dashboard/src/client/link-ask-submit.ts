@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { clearAllTextDrafts } from "./draft-store";
 import { readCsrfToken } from "./csrf";
 import { dismissClosedQuestion } from "./issue-questions";
 import {
@@ -116,6 +117,9 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
     if (status) status.textContent = message;
     return true;
   }
+  if (rule !== undefined) setBypassReason(questionId, rule, ruleReason);
+  else if (bypassing) setBypassReason(questionId, "", reason);
+  else setLinkAskDraft(questionId, note);
   setLinkAskStatus(questionId, "Sending…", true);
   if (status) status.textContent = "Sending…";
   void (async () => {
@@ -130,6 +134,7 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const message = serverError(body) ?? "The decision was not sent. Refresh and try again.";
+        if (response.status === 401) clearAllTextDrafts();
         // A refusal keeps the typed note and locks the buttons: retrying would be refused again.
         if (response.status === 403) setLinkAskStatus(questionId, message, false, "refused");
         else setLinkAskStatus(questionId, message, false, "failed");
@@ -191,6 +196,21 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
     if (status) status.textContent = linkAskMessage(questionId);
     await reload();
   })();
+  return true;
+}
+
+/** Clears a guidance or reason draft and its matching fields when Discard draft is pressed. */
+export function discardLinkAskClick(event: MouseEvent): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const button = target.closest<HTMLButtonElement>("[data-discard-link-ask]");
+  const questionId = button?.dataset["discardLinkAsk"];
+  if (!button || !questionId) return false;
+  setLinkAskDraft(questionId, null);
+  const form = button.closest<HTMLFormElement>("form");
+  if (form)
+    for (const area of form.querySelectorAll<HTMLTextAreaElement>("textarea")) area.value = "";
+  button.remove();
   return true;
 }
 

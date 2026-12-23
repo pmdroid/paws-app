@@ -3,6 +3,7 @@ import { clock24, esc } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
 import type { IssueStatusKind } from "./issue-status";
 import {
+  ensureSessionMessageTarget,
   sessionMessageDraft,
   sessionMessageSending,
   sessionMessageStatus,
@@ -199,11 +200,12 @@ export function steerFor(input: {
  */
 export function steerForm(view: SteerView | null): string {
   if (!view) return "";
+  ensureSessionMessageTarget(view.itemId);
   const id = esc(view.itemId);
   const draft = sessionMessageDraft(view.itemId);
   const sending = sessionMessageSending(view.itemId);
   const reason = view.reason
     ? `<p class="issue-steer-reason" id="issue-steer-reason">${esc(view.reason)}</p>`
     : "";
-  return `<div data-design-primitive><form class="issue-steer" id="issue-steer" data-session-message="${id}" data-steer><label class="issue-steer-prompt" for="issue-steer-message">${esc(view.prompt)}</label>${reason}<div class="issue-steer-box"><textarea id="issue-steer-message" name="message" rows="2" maxlength="10000" placeholder="${esc(view.placeholder)}"${reason ? ' aria-describedby="issue-steer-reason"' : ""}${sending ? " disabled" : ""}>${esc(draft)}</textarea><button class="issue-steer-send" type="submit" name="send" value="message" data-steer-send${sending || !draft.trim() ? " disabled" : ""}>Send</button></div><small class="issue-steer-notice" role="status">${esc(sessionMessageStatus(view.itemId))}</small></form></div>`;
+  return `<div data-design-primitive><form class="issue-steer" id="issue-steer" data-session-message="${id}" data-steer><label class="issue-steer-prompt" for="issue-steer-message">${esc(view.prompt)}</label>${reason}<div class="issue-steer-box"><textarea id="issue-steer-message" name="message" rows="2" maxlength="10000" placeholder="${esc(view.placeholder)}"${reason ? ' aria-describedby="issue-steer-reason"' : ""}${sending ? " disabled" : ""}>${esc(draft)}</textarea><button class="issue-steer-send" type="submit" name="send" value="message" data-steer-send${sending || !draft.trim() ? " disabled" : ""}>Send</button></div>${draft ? `<button class="btn" type="button" data-discard-session-message="${id}">Discard draft</button>` : ""}<small class="issue-steer-notice" role="status">${esc(sessionMessageStatus(view.itemId))}</small></form></div>`;
 }

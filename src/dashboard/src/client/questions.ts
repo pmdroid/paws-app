@@ -14,6 +14,7 @@ import {
   questionAnswerDraft,
   questionAnswerLocked,
   questionAnswerMessage,
+  rememberQuestionTarget,
 } from "./question-answer";
 import { routeHref } from "./route";
 import { gridRow, groupHeader, keyboardFooter, statusGlyph, toolbar } from "./ui/design-markup";
@@ -340,6 +341,8 @@ export function questionAnswerForm(
   options: string,
   disabled: string,
 ): string {
+  rememberQuestionTarget(question);
   const id = esc(question.id);
-  return `<form class="question-answer" data-question-answer="${id}">${options ? `<div class="opts">${options}</div>` : ""}<label class="field"><span>Or write an answer</span><textarea name="answer" rows="3" maxlength="10000"${disabled}>${esc(questionAnswerDraft(question.id))}</textarea></label><div class="row wrap"><button class="btn primary" type="submit"${disabled}>Answer</button></div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
+  const draft = questionAnswerDraft(question.id);
+  return `<form class="question-answer" data-question-answer="${id}">${options ? `<div class="opts">${options}</div>` : ""}<label class="field"><span>Or write an answer</span><textarea name="answer" rows="3" maxlength="10000"${disabled}>${esc(draft)}</textarea></label><div class="row wrap"><button class="btn primary" type="submit"${disabled}>Answer</button>${draft ? `<button class="btn" type="button" data-discard-question-answer="${id}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
 }

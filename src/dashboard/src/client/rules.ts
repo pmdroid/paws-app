@@ -9,7 +9,13 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { durationLabel, esc } from "./format";
-import { bypassReason, LINK_ASK_ANSWERERS, linkAskMessage, linkAskPending } from "./link-ask";
+import {
+  bypassReason,
+  LINK_ASK_ANSWERERS,
+  linkAskMessage,
+  linkAskPending,
+  rememberLinkAskTarget,
+} from "./link-ask";
 import { parseRulecheckResult, type RulecheckSummary } from "./rulecheck-result";
 
 /**
@@ -91,11 +97,11 @@ function ruleRow(
   const body = open
     ? `<div class="check-detail" id="${anchor}-out">${rulecheck ? rulecheckBlock(rulecheck) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
     : "";
-  return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule)}${body}</div>`;
+  return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule, verdict.itemId)}${body}</div>`;
 }
 
 /** Approve and Send back for a rule waiting on a person, or who decided it, why and for which commit. */
-function decision(rule: StatusCheck): string {
+function decision(rule: StatusCheck, itemId: string): string {
   const approval = rule.approval;
   if (!approval) return "";
   const commit = `<span class="mono">${esc(approval.head.slice(0, 7))}</span>`;
@@ -109,9 +115,11 @@ function decision(rule: StatusCheck): string {
   }
   const id = approval.questionId;
   if (!id) return "";
+  rememberLinkAskTarget({ id, itemId, head: approval.head, kind: "rule" });
   const busy = linkAskPending(id) ? ' disabled=""' : "";
   const field = `rule-reason-${esc(id)}-${esc(rule.id.replace(/[^A-Za-z0-9_-]/g, "_"))}`;
-  return `<form class="rule-decision link-ask-form" data-link-ask="${esc(id)}" data-rule="${esc(rule.id)}"><label class="field" for="${field}"><span>Reason</span><span class="muted">Approve accepts this break for commit ${commit} only. Send back gives the reason to the agent.</span></label><textarea id="${field}" name="reason" data-check="${esc(rule.id)}" rows="2" maxlength="10000">${esc(bypassReason(id, rule.id))}</textarea><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear never approves a rule.</p><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`;
+  const draft = bypassReason(id, rule.id);
+  return `<form class="rule-decision link-ask-form" data-link-ask="${esc(id)}" data-rule="${esc(rule.id)}"><label class="field" for="${field}"><span>Reason</span><span class="muted">Approve accepts this break for commit ${commit} only. Send back gives the reason to the agent.</span></label><textarea id="${field}" name="reason" data-check="${esc(rule.id)}" rows="2" maxlength="10000">${esc(draft)}</textarea><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button>${draft ? `<button class="btn" type="button" data-discard-link-ask="${esc(id)}">Discard draft</button>` : ""}</div><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear never approves a rule.</p><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`;
 }
 
 function rulecheckBlock(result: RulecheckSummary): string {
