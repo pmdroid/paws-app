@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
 import {
   JOB_KIND,
   type IssueRef,
@@ -7,10 +7,13 @@ import {
   type WorkBrief,
 } from "../core";
 import { type Q, type Steps } from "./db";
+import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { nativeWorkItemKeySteps } from "./paws-keys";
 import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
+import { ITEM_DEPENDENCY } from "./task-blocks";
+import { itemVisibleWith } from "./visible-items";
 
 /** The start request stored beside a work item that came in through the start command. */
 export type WorkStartRecord = {
@@ -214,6 +217,7 @@ export function* reviseProposedWorkSteps(
   q: Q,
   itemId: string,
   patch: { title?: string; brief?: WorkBrief; repository?: string | null; mode?: TaskMode },
+  expectedVersion?: number,
 ): Steps<boolean> {
   const { workItem, workStart } = q.t;
   const changed = yield* q.all(
@@ -228,22 +232,26 @@ export function* reviseProposedWorkSteps(
         and(
           eq(workStart.itemId, itemId),
           isNull(workStart.startedAt),
+          ...(expectedVersion !== undefined ? [eq(workStart.version, expectedVersion)] : []),
           sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
   );
   if (changed.length === 0) return false;
-  if (patch.title !== undefined || patch.brief !== undefined)
-    yield* q.exec(
+  if (patch.title !== undefined || patch.brief !== undefined) {
+    const updated = yield* q.all(
       q.orm
         .update(workItem)
         .set({
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.brief !== undefined ? { brief: patch.brief } : {}),
         })
-        .where(eq(workItem.id, itemId)),
+        .where(and(eq(workItem.id, itemId), eq(workItem.state, "proposed")))
+        .returning({ id: workItem.id }),
     );
+    if (updated.length === 0) return false;
+  }
   return true;
 }
 
@@ -291,6 +299,7 @@ export function* markWorkStartedSteps(
           eq(workStart.itemId, input.itemId),
           eq(workStart.version, input.version),
           isNull(workStart.startedAt),
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${input.itemId} AND ${workItem.state} = 'proposed')`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
@@ -303,6 +312,67 @@ export function* markWorkStartedSteps(
       .where(and(eq(workItem.id, input.itemId), eq(workItem.state, "proposed"))),
   );
   return true;
+}
+
+export function* claimProposedWorkSteps(q: Q, itemId: string, version?: number): Steps<boolean> {
+  const { workItem, workStart } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(workStart)
+      .set({ version: sql`${workStart.version} + 1` })
+      .where(
+        and(
+          eq(workStart.itemId, itemId),
+          isNull(workStart.startedAt),
+          ...(version !== undefined ? [eq(workStart.version, version)] : []),
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
+        ),
+      )
+      .returning({ itemId: workStart.itemId }),
+  );
+  return rows.length > 0;
+}
+
+export function* proposedWorkSteps(q: Q, workspaceId: string) {
+  const { workItem, workStart } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ item: workItem, start: workStart })
+      .from(workStart)
+      .innerJoin(workItem, eq(workItem.id, workStart.itemId))
+      .where(
+        and(
+          eq(workStart.workspaceId, workspaceId),
+          eq(workItem.state, "proposed"),
+          isNull(workStart.startedAt),
+          not(like(workStart.idempotencyKey, "form-files:%")),
+        ),
+      )
+      .orderBy(workStart.proposedAt, workStart.itemId),
+  );
+  return rows.map(({ item, start }) => {
+    const brief = (item.brief as WorkBrief | null)?.issue;
+    return {
+      itemId: item.id,
+      key: item.pawsKey ?? item.issueKey ?? item.linearIdentifier ?? item.id,
+      title: item.title,
+      brief: brief?.description ?? "",
+      acceptanceCriteria: brief?.acceptanceCriteria ?? null,
+      version: start.version,
+      repository: start.repository,
+      mode: start.mode as TaskMode,
+    };
+  });
+}
+
+export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly string[]) {
+  if ((yield* workStartSteps(q, itemId))?.idempotencyKey.startsWith("form-files:")) return false;
+  const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);
+  for (const filed of origins) {
+    const origin = yield* getWorkItemSteps(q, filed.itemId);
+    if (origin && itemVisibleWith(origin, sessionIds)) return true;
+  }
+  return origins.length === 0;
 }
 
 /**

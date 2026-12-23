@@ -219,6 +219,7 @@ import {
   createWorkRelationsRoute,
   handleWorkRequest,
   WORK_API_PATH,
+  WORK_PROPOSALS_PATH,
   WORK_RELATIONS_API_PATH,
 } from "../work-start";
 import {
@@ -958,10 +959,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
-      if (path === WORK_API_PATH)
+      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH)
         return (await handleWorkRequest(request, {
           store,
           principal: access.principal,
+          session: access.session,
+          sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
         }))!;
       if (path === WORK_RELATIONS_API_PATH)

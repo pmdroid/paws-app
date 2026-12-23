@@ -2,17 +2,31 @@ import { TASK_MODES, type TaskMode } from "../core";
 import {
   auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
+  proposalVisibleSteps,
+  proposedWorkSteps,
   workspaceMemberSteps,
+  workStartForKeySteps,
   type Db,
   type Q,
   type Steps,
+  type WorkItemRecord,
+  type WorkStartRecord,
   type WorkspaceSession,
 } from "../db";
 import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
 import { journalCaught } from "../journal";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
-import { saveAndStartWork, saveWork, startWork, type StartRefusal } from "./start";
+import {
+  dismissWork,
+  reviseWork,
+  saveAndStartWork,
+  saveWork,
+  startWork,
+  type SaveWorkInput,
+  type StartRefusal,
+  type StartWorkResult,
+} from "./start";
 
 /**
  * `GET /api/work`: whether the signed-in person may start work, and the repositories and modes
@@ -23,8 +37,10 @@ import { saveAndStartWork, saveWork, startWork, type StartRefusal } from "./star
  * in an hour, and with `retry-after: 5` and
  * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
  * read. Neither saves or starts work.
+ * `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals.
  */
 export const WORK_API_PATH = "/api/work";
+export const WORK_PROPOSALS_PATH = "/api/work/proposals";
 
 /** What the New work form needs before it is shown. */
 export type WorkFormOptions = {
@@ -69,11 +85,14 @@ export type WorkFormFiles = {
       }
     | { ok: false; error: string; retryAfterSeconds?: number }
   >;
+  remove?(itemId: string): Promise<number>;
 };
 
 export type WorkRequestOptions = {
   store: Db;
   principal: WorkspacePrincipal | undefined;
+  session?: WorkspaceSession;
+  sessionIds?: readonly string[];
   /** Without it the form takes no files. */
   files?: WorkFormFiles;
   now?: () => number;
@@ -89,15 +108,18 @@ export async function handleWorkRequest(
   request: Request,
   options: WorkRequestOptions,
 ): Promise<Response | null> {
-  if (new URL(request.url).pathname !== WORK_API_PATH) return null;
+  const path = new URL(request.url).pathname;
+  if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
+  if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   if (request.method === "GET")
     return jsonResponse(await store.run((q) => workFormOptionsSteps(q, principal)));
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  if (!csrfAllowed(request, options)) return deniedWrite();
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null) return jsonResponse({ error: allowed }, 403);
+  if (allowed !== null) return deniedWrite(allowed);
   const multipart = /^multipart\/form-data\b/i.test(request.headers.get("content-type") ?? "");
   if (multipart) return startWithFiles(request, options, principal);
   const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
@@ -106,9 +128,201 @@ export async function handleWorkRequest(
   const result = await saveAndStartWork(store, {
     actor: { workspaceId: principal.workspaceId, userId: principal.userId },
     ...input,
+    idempotencyKey: await immediateKeyFor(store, principal.workspaceId, input.idempotencyKey),
     ...(options.now ? { now: options.now() } : {}),
   });
   return startedResponse(result);
+}
+
+/** Keeps in-flight uploads unlisted and makes JSON and multipart retries share one key. */
+function immediateKey(clientToken: string): string {
+  return `form-files:${clientToken}`;
+}
+
+/**
+ * Internal key prefixes that are never a legacy raw client token. A raw fallback must not start
+ * a saved proposal, an MCP item or another keyed start whose key the caller happens to name.
+ */
+function internalStartKey(key: string): boolean {
+  return (
+    key.startsWith("form-files:") ||
+    key.startsWith("proposal:") ||
+    key.startsWith("mcp:") ||
+    key.startsWith("session.start_fresh:")
+  );
+}
+
+/**
+ * The key of an immediate start, falling back to a legacy raw client token stored before the
+ * prefixed key existed, so a retry across deployment still starts the same item once.
+ */
+async function immediateKeyFor(store: Db, workspaceId: string, clientToken: string) {
+  const key = immediateKey(clientToken);
+  if (await store.run((q) => workStartForKeySteps(q, workspaceId, key))) return key;
+  if (
+    !internalStartKey(clientToken) &&
+    (await store.run((q) => workStartForKeySteps(q, workspaceId, clientToken)))
+  )
+    return clientToken;
+  return key;
+}
+
+/** Keeps a saved proposal's key out of the immediate-start key space. */
+function proposalKey(clientToken: string): string {
+  return `proposal:${clientToken}`;
+}
+
+function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
+  return options.session === undefined || validWorkspaceCsrf(request, options.session);
+}
+
+function deniedWrite(error = "A valid CSRF token is required."): Response {
+  return jsonResponse({ error }, 403);
+}
+
+function proposalView(item: WorkItemRecord, start: WorkStartRecord) {
+  const brief = item.brief?.issue;
+  return {
+    itemId: item.id,
+    key: item.key,
+    version: start.version,
+    title: item.title,
+    brief: brief?.description ?? "",
+    acceptanceCriteria: brief?.acceptanceCriteria ?? null,
+    repository: start.repository,
+    mode: start.mode,
+  };
+}
+
+type ProposalFields = Partial<
+  Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "repository" | "mode">
+>;
+
+function proposalFields(raw: unknown): ProposalFields | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    return "Send the proposal fields as an object.";
+  const value = raw as Record<string, unknown>;
+  const fields: ProposalFields = {};
+  for (const key of ["title", "brief", "acceptanceCriteria", "repository", "mode"] as const) {
+    if (!(key in value)) continue;
+    const entry = value[key];
+    if (entry !== null && typeof entry !== "string") return `The ${key} must be text.`;
+    if (key === "mode") {
+      if (!(TASK_MODES as readonly string[]).includes(entry as string))
+        return `Paws has no ${entry} mode.`;
+      fields.mode = entry as TaskMode;
+    } else if (key === "title" || key === "brief") {
+      if (typeof entry !== "string") return `The ${key} must be text.`;
+      fields[key] = entry;
+    } else fields[key] = entry?.trim() ? (key === "repository" ? entry.trim() : entry) : null;
+  }
+  if (Object.keys(fields).length === 0) return "Send the fields to change.";
+  return (fields.brief ?? "").length > MAX_TEXT ||
+    (fields.acceptanceCriteria ?? "").length > MAX_TEXT
+    ? `Keep the brief and acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`
+    : fields;
+}
+
+async function handleProposalsRequest(
+  request: Request,
+  options: WorkRequestOptions,
+): Promise<Response | null> {
+  const { store, principal } = options;
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const method = request.method;
+  if (method !== "GET" && method !== "POST")
+    return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  if (method === "POST" && !csrfAllowed(request, options)) return deniedWrite();
+  const allowed = await store.run((q) => startAllowedSteps(q, principal));
+  if (allowed !== null)
+    return method === "POST" ? deniedWrite(allowed) : jsonResponse({ error: allowed }, 403);
+  const sessionIds = options.sessionIds ?? [];
+  if (method === "GET")
+    return jsonResponse({
+      proposals: await store.run(function* (q) {
+        const rows = yield* proposedWorkSteps(q, principal.workspaceId);
+        const visible = [];
+        for (const row of rows)
+          if (yield* proposalVisibleSteps(q, row.itemId, sessionIds)) visible.push(row);
+        return visible;
+      }),
+    });
+  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    return jsonResponse({ error: "Send the proposal as JSON." }, 400);
+  const record = body as Record<string, unknown>;
+  const action = record["action"];
+  if (action !== undefined && action !== "revise" && action !== "start" && action !== "dismiss")
+    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
+  const itemId = record["itemId"];
+  const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
+  const now = options.now?.();
+  const nowField = now !== undefined ? { now } : {};
+  if (itemId === undefined) {
+    if (action !== undefined) return jsonResponse({ error: "Send the proposal to change." }, 400);
+    const input = workInput(record);
+    if (typeof input === "string") return jsonResponse({ error: input }, 400);
+    const saved = await saveWork(store, {
+      actor,
+      ...input,
+      idempotencyKey: proposalKey(input.idempotencyKey),
+      needsApproval: true,
+      ...nowField,
+    });
+    if (!saved.ok)
+      return jsonResponse({ error: saved.refusal.message }, refusalStatus(saved.refusal));
+    if (
+      !saved.created &&
+      !(await store.run((q) => proposalVisibleSteps(q, saved.item.id, sessionIds)))
+    )
+      return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
+    return jsonResponse(proposalView(saved.item, saved.start), saved.created ? 201 : 200);
+  }
+  const version = record["version"];
+  if (typeof itemId !== "string" || itemId.length === 0)
+    return jsonResponse({ error: "Send the proposal to change." }, 400);
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
+    return jsonResponse({ error: "Send the version you saw." }, 400);
+  if (action !== "revise" && action !== "start" && action !== "dismiss")
+    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
+  if (!(await store.run((q) => proposalVisibleSteps(q, itemId, sessionIds))))
+    return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
+  const refused = (result: Extract<StartWorkResult, { ok: false }>) =>
+    jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+  if (action === "revise") {
+    const fields = proposalFields(record["fields"] !== undefined ? record["fields"] : record);
+    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+    const revised = await reviseWork(store, {
+      actor,
+      itemId,
+      expectedVersion: version,
+      ...fields,
+      ...nowField,
+    });
+    return revised.ok ? jsonResponse(proposalView(revised.item, revised.start)) : refused(revised);
+  }
+  if (action === "start") {
+    const started = await startWork(store, {
+      actor,
+      itemId,
+      expectedVersion: version,
+      fromDashboardProposals: true,
+      ...nowField,
+    });
+    return started.ok
+      ? jsonResponse(proposalView(started.item, started.start), started.started ? 201 : 200)
+      : refused(started);
+  }
+  const dismissed = await dismissWork(store, {
+    actor,
+    itemId,
+    expectedVersion: version,
+    requireProposer: true,
+    ...nowField,
+  });
+  if (!dismissed.ok) return refused(dismissed);
+  if (options.files?.remove) await options.files.remove(itemId);
+  return jsonResponse(proposalView(dismissed.item, dismissed.start));
 }
 
 /**
@@ -186,6 +400,11 @@ async function startFromForm(
   const saved = await saveWork(options.store, {
     actor,
     ...input,
+    idempotencyKey: await immediateKeyFor(
+      options.store,
+      principal.workspaceId,
+      input.idempotencyKey,
+    ),
     needsApproval: false,
     ...(now !== undefined ? { now } : {}),
   });
