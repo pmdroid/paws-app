@@ -214,15 +214,19 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
     q.orm
       .select({
         itemId: visualReview.itemId,
+        checkId: visualReview.checkId,
         evidenceIds: jsonText(visualReview.evidenceIds),
         carried: jsonText(visualReview.carried),
+        headCommit: visualReview.headCommit,
       })
       .from(visualReview)
       .innerJoin(question, eq(question.id, visualReview.questionId))
       .where(
         and(
           eq(visualReview.questionId, questionId),
+          eq(question.itemId, visualReview.itemId),
           eq(visualReview.kind, "review"),
+          isNull(visualReview.outcome),
           eq(question.status, "open"),
           isNull(question.cancelledAt),
         ),
@@ -235,6 +239,8 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
   );
   return {
     itemId: row.itemId,
+    checkId: row.checkId,
+    headCommit: row.headCommit,
     evidenceIds: (JSON.parse(row.evidenceIds) as string[]).filter((id) => !carried.has(id)),
   };
 }
@@ -242,6 +248,11 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
 export async function openVisualReviewFiles(
   store: Db,
   questionId: string,
-): Promise<{ itemId: string; evidenceIds: string[] } | null> {
+): Promise<{
+  itemId: string;
+  checkId: string;
+  headCommit: string | null;
+  evidenceIds: string[];
+} | null> {
   return store.run((q) => openVisualReviewFilesSteps(q, questionId));
 }

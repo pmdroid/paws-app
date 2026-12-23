@@ -219,6 +219,7 @@ import {
   createWorkArchiveRoute,
   handleWorkRequest,
   WORK_API_PATH,
+  WORK_PROPOSALS_PATH,
   WORK_ARCHIVE_PATH,
 } from "../work-start";
 import {
@@ -970,10 +971,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return response;
         }
       }
-      if (path === WORK_API_PATH)
+      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH)
         return (await handleWorkRequest(request, {
           store,
           principal: access.principal,
+          session: access.session,
+          sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
         }))!;
       if (isWorkFilesPath(path))
