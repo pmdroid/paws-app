@@ -5,7 +5,7 @@ import type {
   StatusSplitDraft,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The split proposal review on the parent issue, as the mock's `proposal` and `rejected`
 // scenarios show it: two drafts where the second waits for the first.
@@ -96,8 +96,7 @@ const proposal = apiFor(split({}));
 const rejected = apiFor(split({ status: "rejected", questionId: null }));
 
 const detailed = async (page: Page) => {
-  await page.locator("#issue-view-detailed").click();
-  await page.locator('#issue-view-detailed[aria-pressed="true"]').waitFor();
+  await showIssueView(page, "detailed");
 };
 
 const common = {
