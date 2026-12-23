@@ -5,7 +5,7 @@ import type {
   StatusIssueVmAttempt,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The issue VM view in each setup phase of the mockup, on fixture issue ENG-104. Times follow the
 // mockup's: queued at 21:34 UTC, each finished step taking the mockup's seconds and the current
@@ -122,7 +122,7 @@ function failed() {
   return { now, api: detail(now, issueVm, [vm]) };
 }
 
-const detailed = async (page: Page) => await page.locator("#issue-view-detailed").click();
+const detailed = async (page: Page) => await showIssueView(page, "detailed");
 const READY = "[data-issue-vm-page]";
 
 const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
