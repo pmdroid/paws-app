@@ -32,6 +32,7 @@ export {
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
   WORK_RELATIONS_API_PATH,
+  WORK_TEMPLATES_PATH,
 } from "./http";
 export type {
   StartedWork,

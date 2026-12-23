@@ -471,6 +471,110 @@ describe("New work panel", () => {
     expect(calls[2]).toMatchObject({ action: "start", version: 1 });
   });
 
+  test("template creates a clean brief", async () => {
+    const template = { id: "tpl-1", name: "Widget sort", ...fields, acceptanceCriteria: null };
+    const { sent, send } = stubFetch([
+      json({ itemId: "01J", key: "PAWS-1", created: true }, 201),
+      json({ itemId: "01K", key: "PAWS-2", created: true }, 201),
+    ]);
+    let optionChecks = 0;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates") && (!init?.method || init.method === "GET"))
+        return Response.json({ templates: [template] });
+      if (url.endsWith("/api/work") && (!init?.method || init.method === "GET")) {
+        optionChecks++;
+        return Response.json({
+          canStart: true,
+          repositories: [fields.repository],
+          modes: ["code"],
+        });
+      }
+      if (url.endsWith("/api/work") && init?.method === "POST") return send(url, init);
+      return Response.json({}, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const brief = root.querySelector<HTMLTextAreaElement>('[name="brief"]')!;
+    const reuseButton = () =>
+      root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!;
+    title.value = "Draft to replace";
+    reuseButton().click();
+    await until(() => title.value === fields.title && optionChecks === 2);
+    reuseButton().click();
+    await until(() => optionChecks === 3 && !reuseButton().disabled);
+    expect(sent).toHaveLength(0);
+    expect(brief.value).toBe(fields.brief);
+    expect(root.querySelector<HTMLSelectElement>('[name="repository"]')!.value).toBe(
+      fields.repository,
+    );
+    start(root);
+    await until(() => opened.length === 1);
+    expect(sent).toHaveLength(1);
+    reuseButton().click();
+    await until(() => title.value === fields.title && optionChecks === 4);
+    await until(() => !reuseButton().disabled);
+    expect(sent).toHaveLength(1);
+    start(root);
+    await until(() => opened.length === 2);
+    expect(sent).toHaveLength(2);
+    expect(opened).toEqual(["PAWS-1", "PAWS-2"]);
+    const bodies = sent.map((entry) => JSON.parse(entry.init.body as string));
+    expect(bodies.every((body) => typeof body.clientToken === "string")).toBe(true);
+    expect(bodies[0].clientToken).not.toBe(bodies[1].clientToken);
+    for (const body of bodies)
+      expect(body).toMatchObject({
+        title: fields.title,
+        brief: fields.brief,
+        acceptanceCriteria: null,
+        repository: fields.repository,
+        mode: fields.mode,
+      });
+  });
+
+  test("template edit and reuse recheck access and refresh the form choices", async () => {
+    const template = { id: "tpl-1", name: "Widget sort", ...fields, repository: "acme/new" };
+    let canStart = true;
+    let checks = 0;
+    let modes = ["code"];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      expect(init?.method ?? "GET").toBe("GET");
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/templates")) return Response.json({ templates: [template] });
+      checks++;
+      return Response.json({
+        canStart,
+        repositories: checks === 1 ? ["acme/old"] : ["acme/new"],
+        modes,
+      });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-template-item]") !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const repository = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
+    title.value = "My unsent draft";
+    canStart = false;
+    root.querySelector<HTMLButtonElement>('[data-template-action="edit"]')!.click();
+    await until(() => checks === 2 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    canStart = true;
+    modes = ["answer"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 3 && !title.disabled);
+    expect(title.value).toBe("My unsent draft");
+    modes = ["code"];
+    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
+    await until(() => checks === 4 && !title.disabled);
+    expect(title.value).toBe(fields.title);
+    expect(repository.value).toBe("acme/new");
+    expect([...repository.options].map((option) => option.value)).toEqual(["", "acme/new"]);
+    expect(opened).toEqual([]);
+  });
+
   test("a save in flight locks the fields so late edits are not discarded", async () => {
     let finish!: (response: Response) => void;
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {

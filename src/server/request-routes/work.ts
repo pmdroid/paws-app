@@ -5,6 +5,8 @@ export const routes: readonly string[] = `
 /api/work/files/:id
 /api/work/proposals
 /api/work/relations
+/api/work/templates
+/api/work/templates/:id
 `
   .trim()
   .split("\n");

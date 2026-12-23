@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
 import type { Screen } from "./screen";
@@ -90,6 +90,37 @@ export default [
       if ((await form.locator('[name="file"]').inputValue()) !== "")
         throw new Error("An attachment unexpectedly survived the page reload");
       await form.locator("[data-new-work-discard]").waitFor();
+    },
+  },
+  {
+    name: "new-work-template",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work": {
+        canStart: true,
+        repositories: ["acme/platform", "acme/web"],
+        modes: ["code", "answer", "plan"],
+      },
+      "/api/work/templates": {
+        templates: [
+          {
+            id: "template-weekly-usage",
+            name: "Weekly usage summary",
+            title: "Review weekly repository usage",
+            brief: "Summarize usage for the last seven days and identify meaningful changes.",
+            acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
+            repository: "acme/platform",
+            mode: "answer",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-template-action="reuse"]').click();
+      await expect(page.locator('[name="title"]')).toHaveValue("Review weekly repository usage");
+      await expect(page.locator('[name="mode"]')).toHaveValue("answer");
     },
   },
   {

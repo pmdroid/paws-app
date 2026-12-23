@@ -1,17 +1,32 @@
-import { PROPOSED_PRIORITIES, TASK_MODES, type ProposedPriority, type TaskMode } from "../core";
+import {
+  PROPOSED_PRIORITIES,
+  TASK_MODES,
+  ulid,
+  type ProposedPriority,
+  type TaskMode,
+} from "../core";
 import {
   auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
+  connectedRepositorySteps,
+  deleteWorkTemplateSteps,
+  insertWorkTemplateSteps,
+  lockWorkTemplateMemberSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
+  updateWorkTemplateSteps,
   workspaceMemberSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
+  workTemplateExistsSteps,
+  workTemplatesForUserSteps,
   type Db,
   type Q,
   type Steps,
   type WorkItemRecord,
   type WorkStartRecord,
+  type WorkTemplateFields,
+  type WorkTemplateRecord,
   type WorkspaceSession,
 } from "../db";
 import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
@@ -39,9 +54,16 @@ import {
  * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
  * read. Neither saves or starts work.
  * `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals.
+ * `/api/work/templates` lists and saves the caller's brief templates and
+ * `/api/work/templates/:id` updates and removes them.
  */
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
+export const WORK_TEMPLATES_PATH = "/api/work/templates";
+
+const WORK_TEMPLATE_ROUTE = /^\/api\/work\/templates\/([a-z0-9_-]+)$/i;
+const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
+const MAX_NAME = 200;
 
 /** What the New work form needs before it is shown. */
 export type WorkFormOptions = {
@@ -111,6 +133,8 @@ export async function handleWorkRequest(
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
+  if (path === WORK_TEMPLATES_PATH || path.startsWith(`${WORK_TEMPLATES_PATH}/`))
+    return handleTemplatesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
@@ -367,6 +391,122 @@ async function handleProposalsRequest(
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
   return jsonResponse(await proposalView(store, dismissed.item, dismissed.start));
+}
+
+function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
+  return {
+    id: row.id,
+    name: row.name,
+    title: row.title,
+    brief: row.brief,
+    acceptanceCriteria: row.acceptanceCriteria,
+    repository:
+      row.repository !== null && connected.has(row.repository.toLowerCase())
+        ? row.repository
+        : null,
+    mode: (TASK_MODES as readonly string[]).includes(row.mode) ? row.mode : "code",
+  };
+}
+
+function templateFields(raw: unknown): WorkTemplateFields | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    return "Send the template as JSON.";
+  const value = raw as Record<string, unknown>;
+  const text = (key: string) =>
+    typeof value[key] === "string" ? (value[key] as string).trim() : null;
+  const name = text("name");
+  if (!name || name.length > MAX_NAME) return `Add a template name under ${MAX_NAME} characters.`;
+  const title = text("title");
+  if (!title || title.length > MAX_NAME) return `Add a title under ${MAX_NAME} characters.`;
+  const brief = text("brief");
+  if (!brief || brief.length > MAX_TEXT)
+    return `Describe the work under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
+  const rawCriteria = value["acceptanceCriteria"] ?? value["criteria"] ?? null;
+  if (rawCriteria !== null && typeof rawCriteria !== "string")
+    return "The acceptance criteria must be text.";
+  const acceptanceCriteria =
+    typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : null;
+  if ((acceptanceCriteria ?? "").length > MAX_TEXT)
+    return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
+  const rawRepository = value["repository"] ?? null;
+  if (rawRepository !== null && typeof rawRepository !== "string")
+    return "The repository must be text.";
+  const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
+  if (value["mode"] !== undefined && value["mode"] !== null && typeof value["mode"] !== "string")
+    return "The mode must be text.";
+  const mode = text("mode") ?? "code";
+  if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
+  return { name, title, brief, acceptanceCriteria, repository, mode: mode as TaskMode };
+}
+
+async function handleTemplatesRequest(
+  request: Request,
+  options: WorkRequestOptions,
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const collection = path === WORK_TEMPLATES_PATH;
+  const match = collection ? null : WORK_TEMPLATE_ROUTE.exec(path);
+  const { store, principal } = options;
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  if (!collection && match === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+  const templateId = match ? decodeURIComponent(match[1]!) : null;
+  const method = request.method;
+  const methods = collection ? "GET, POST" : "PUT, DELETE";
+  if (collection ? method !== "GET" && method !== "POST" : method !== "PUT" && method !== "DELETE")
+    return new Response(null, { status: 405, headers: { allow: methods } });
+  if (method !== "GET" && !csrfAllowed(request, options)) return deniedWrite();
+  const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
+  const body =
+    method === "POST" || method === "PUT"
+      ? await readBoundedJson(request, MAX_BODY).catch(() => null)
+      : null;
+  return store.transaction(function* (q) {
+    yield* lockWorkTemplateMemberSteps(q, actor.workspaceId, actor.userId);
+    const allowed = yield* startAllowedSteps(q, principal);
+    if (allowed !== null)
+      return templateId !== null
+        ? jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404)
+        : deniedWrite(allowed);
+    if (method === "GET") {
+      const connected = new Set(
+        (yield* connectedRepositoriesSteps(q, actor.workspaceId)).map((name) => name.toLowerCase()),
+      );
+      const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
+      return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
+    }
+    if (method === "DELETE") {
+      const removed = yield* deleteWorkTemplateSteps(q, { ...actor, id: templateId! });
+      return removed
+        ? jsonResponse({ ok: true })
+        : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    }
+    if (
+      templateId !== null &&
+      !(yield* workTemplateExistsSteps(q, actor.workspaceId, actor.userId, templateId))
+    )
+      return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const fields = templateFields(body);
+    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+    let repository = fields.repository;
+    if (repository !== null) {
+      const binding = yield* connectedRepositorySteps(q, actor.workspaceId, repository);
+      if (binding === null)
+        return jsonResponse(
+          { error: `${repository} is not a repository this workspace has connected.` },
+          400,
+        );
+      repository = `${binding.owner}/${binding.repo}`;
+    }
+    const now = options.now?.() ?? Date.now();
+    const input = { ...fields, repository, ...actor, now };
+    const row =
+      templateId === null
+        ? yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) })
+        : yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
+    if (row === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
+    return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
+  });
 }
 
 /**

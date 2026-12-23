@@ -223,6 +223,7 @@ import {
   WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
   WORK_RELATIONS_API_PATH,
+  WORK_TEMPLATES_PATH,
 } from "../work-start";
 import {
   handleWorkFilesRequest,
@@ -973,7 +974,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return response;
         }
       }
-      if (path === WORK_API_PATH || path === WORK_PROPOSALS_PATH)
+      if (
+        path === WORK_API_PATH ||
+        path === WORK_PROPOSALS_PATH ||
+        path === WORK_TEMPLATES_PATH ||
+        path.startsWith(`${WORK_TEMPLATES_PATH}/`)
+      )
         return (await handleWorkRequest(request, {
           store,
           principal: access.principal,
