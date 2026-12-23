@@ -10,7 +10,7 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The issue page's outcome block and checks rail in each scenario of the issue page mockup:
 // Closeout running, ready to merge, in the merge queue, a merge conflict, merged, paused and
@@ -191,13 +191,12 @@ function api(scenario: Scenario): Record<string, unknown> {
 
 function view(mode: "simple" | "detailed") {
   return async (page: Page) => {
-    await page.locator(`#issue-view-${mode}`).click();
-    await page.locator(`.issue-layout[data-issue-view="${mode}"]`).waitFor();
+    await showIssueView(page, mode);
   };
 }
 
 const READY: Record<Scenario, { simple: string; detailed: string }> = {
-  closeout: { simple: "#issue-closeout", detailed: "#issue-agent-checks" },
+  closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
   ready: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   queue: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   conflict: { simple: "#issue-outcome", detailed: "#issue-outcome" },
