@@ -266,6 +266,58 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   expect((await call({ itemId: id, version: 1, action: "start" }, mine)).status).toBe(409);
 });
 
+test("saved proposals rank by priority, clear to normal, and keep the proposer", async () => {
+  const store = await openStore();
+  const mine = { store, principal: ADA };
+  const first = await call({ ...draft, clientToken: "rank-1" }, mine);
+  const second = await call({ ...draft, clientToken: "rank-2", title: "Second" }, mine);
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  const one = (await first.json()) as { itemId: string; version: number };
+  const two = (await second.json()) as { itemId: string; version: number };
+  expect(await (await call(undefined, mine)).json()).toMatchObject({
+    proposals: [
+      expect.objectContaining({ itemId: one.itemId, proposedPriority: "normal" }),
+      expect.objectContaining({ itemId: two.itemId, proposedPriority: "normal" }),
+    ],
+  });
+
+  const ranked = await call(
+    { itemId: two.itemId, version: 0, action: "revise", fields: { proposedPriority: "high" } },
+    mine,
+  );
+  expect(ranked.status).toBe(200);
+  expect(await ranked.json()).toMatchObject({
+    itemId: two.itemId,
+    version: 1,
+    proposedPriority: "high",
+    proposedBy: "ada",
+    proposedByName: "Ada",
+  });
+  const listed = (await (await call(undefined, mine)).json()) as {
+    proposals: { itemId: string; proposedPriority: string }[];
+  };
+  expect(listed.proposals.map((proposal) => proposal.itemId)).toEqual([two.itemId, one.itemId]);
+  expect(listed.proposals[0]).toMatchObject({ proposedPriority: "high", proposedByName: "Ada" });
+
+  const refused = await call(
+    { itemId: two.itemId, version: 1, action: "revise", fields: { proposedPriority: "urgent" } },
+    mine,
+  );
+  expect(refused.status).toBe(400);
+  const cleared = await call(
+    { itemId: two.itemId, version: 1, action: "revise", fields: { proposedPriority: null } },
+    mine,
+  );
+  expect(cleared.status).toBe(200);
+  expect(await cleared.json()).toMatchObject({ proposedPriority: "normal", version: 2 });
+  const afterClear = (await (await call(undefined, mine)).json()) as {
+    proposals: { itemId: string; proposedPriority: string }[];
+  };
+  expect(afterClear.proposals.map((proposal) => proposal.itemId)).toEqual([one.itemId, two.itemId]);
+  expect(afterClear.proposals[1]?.proposedPriority).toBe("normal");
+});
+
 test("proposal list hides follow-ups whose origin the member cannot see", async () => {
   const store = await openStore();
   const save = (key: string) =>

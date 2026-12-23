@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
-import { runWithFollowUps } from "../src/runner-worker";
+import type { RunnerCommand } from "../src/runner-protocol";
+import { executeRunnerCommand, runWithFollowUps } from "../src/runner-worker";
+import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const finished = (cancelled: boolean): RunAgentResult => ({
   role: "implementer",
@@ -175,4 +180,80 @@ test("check results that finished by the turn's end go into one follow-up prompt
   expect(carries[1]).toBe(carries[0]);
   expect(result.stopReason).toBe("end_turn");
   expect(result.checkResults).toBeUndefined();
+});
+
+test("a task turn receives a follow-up while it is running", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-task-follow-up-"));
+  const executionId = "0".repeat(26);
+  try {
+    const workRoot = join(root, "work");
+    const worktree = join(workRoot, executionId);
+    const outputDirectory = join(root, "output");
+    const home = join(root, "home");
+    for (const directory of [worktree, outputDirectory, home])
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+    signInRunnerAccount(home, "claude");
+    chmodSync(worktree, 0o770);
+    const command: Extract<RunnerCommand, { type: "task" }> = {
+      id: "command",
+      type: "task",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+      sessionId: "session",
+      sessionGeneration: 1,
+      taskModeGeneration: 1,
+      purpose: "answer",
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      profile: { agent: "claude", model: "fixture-model" },
+      account: RUNNER_ACCOUNT,
+      prompt: "Answer the question",
+    };
+    const prompts: string[] = [];
+    let started = () => {};
+    const running = new Promise<void>((resolve) => (started = resolve));
+    let interrupted = false;
+    const result = await executeRunnerCommand({
+      job: { executionId, command },
+      outputDirectory,
+      workRoot,
+      home,
+      resultsGid: process.getgid!(),
+      followUp: async (sequence, signal) => {
+        if (sequence === 1) {
+          await running;
+          return "Use the blue palette for empty shelves.";
+        }
+        return new Promise<string>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      },
+      runAgent: async (options) => {
+        prompts.push(options.prompt);
+        if (prompts.length > 1) return finished(false);
+        started();
+        return await new Promise<RunAgentResult>((resolve) => {
+          options.signal!.addEventListener(
+            "abort",
+            () => {
+              interrupted = true;
+              resolve({ ...finished(true), stopReason: "error", interrupted: true });
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(result.run.errorMessage).toBeUndefined();
+    expect(interrupted).toBe(true);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Use the blue palette for empty shelves.");
+    expect(prompts[1]).toContain("Answer the question");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { type Db, type Q } from "./db";
+import { itemKeySql } from "./item-key";
 
 /** A child of a work group, in the order the group runs it. */
 export type WorkGroupChild = { id: string; position: number; state: string };
@@ -50,4 +51,19 @@ export function setWorkGroupParent(
   parentItemId: string | null,
 ): Promise<void> {
   return store.transaction((q) => setWorkGroupParentSteps(q, itemId, parentItemId));
+}
+
+export function* workItemParentSteps(q: Q, itemId: string) {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ id: workItem.parentItemId }).from(workItem).where(eq(workItem.id, itemId)),
+  );
+  if (!row?.id) return null;
+  const parent = yield* q.one(
+    q.orm
+      .select({ id: workItem.id, key: itemKeySql(workItem), state: workItem.state })
+      .from(workItem)
+      .where(eq(workItem.id, row.id)),
+  );
+  return parent ?? null;
 }

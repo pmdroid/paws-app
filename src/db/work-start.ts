@@ -1,9 +1,17 @@
-import { and, eq, isNull, like, not, or, sql } from "drizzle-orm";
-import type { IssueRef, RepositoryBinding, TaskMode, WorkBrief } from "../core";
+import { and, eq, exists, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
+import {
+  JOB_KIND,
+  type IssueRef,
+  type ProposedPriority,
+  type RepositoryBinding,
+  type TaskMode,
+  type WorkBrief,
+} from "../core";
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { nativeWorkItemKeySteps } from "./paws-keys";
+import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleWith } from "./visible-items";
@@ -59,6 +67,45 @@ export function* workStartSteps(q: Q, itemId: string, lock = false): Steps<WorkS
   return row ? startRecordOf(row) : null;
 }
 
+export function* bumpWorkRelationsVersionSteps(
+  q: Q,
+  itemId: string,
+  now = Date.now(),
+): Steps<void> {
+  const { workStart, workItem } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(workStart)
+      .set({ version: sql`${workStart.version} + 1` })
+      .where(eq(workStart.itemId, itemId)),
+  );
+  const bumped = yield* q.all(
+    q.orm
+      .update(workItem)
+      .set({ version: sql`${workItem.version} + 1` })
+      .where(eq(workItem.id, itemId))
+      .returning({ version: workItem.version, state: workItem.state }),
+  );
+  const next = bumped[0];
+  if (next && (next.state === "verifying" || next.state === "merge_queue")) {
+    const { job } = q.t;
+    yield* q.exec(
+      q.orm
+        .update(job)
+        .set({ itemVersion: next.version })
+        .where(
+          and(
+            eq(job.queue, JOB_KIND.reverify),
+            inArray(job.status, ["pending", "running"]),
+            isNotNull(job.itemVersion),
+            sql`${job.payload} ->> 'itemId' = ${itemId}`,
+          ),
+        ),
+    );
+  }
+  yield* resolveMcpStartRequestSteps(q, { itemId, resolution: "changed", resolvedBy: null, now });
+}
+
 export function* workStartForKeySteps(
   q: Q,
   workspaceId: string,
@@ -105,6 +152,7 @@ export type ProposedWorkInsert = {
   issue: IssueRef | null;
   needsApproval: boolean;
   proposedBy: string;
+  proposedPriority?: ProposedPriority | null;
   now: number;
 };
 
@@ -141,6 +189,7 @@ export function* insertProposedWorkSteps(
       version: 0,
       createdAt: input.now,
       brief: input.brief,
+      proposedPriority: input.proposedPriority ?? null,
     }),
   );
   const saved = yield* q.all(
@@ -166,14 +215,42 @@ export function* insertProposedWorkSteps(
   };
 }
 
-/** Change what a proposed item asks for. Every change counts as a new version of the request. */
+/**
+ * Change what a proposed item asks for. Every change counts as a new version of the request. When
+ * `actorId` is given, the update also requires that actor to be the proposer or a workspace admin,
+ * atomically with the version and unstarted checks.
+ */
 export function* reviseProposedWorkSteps(
   q: Q,
   itemId: string,
-  patch: { title?: string; brief?: WorkBrief; repository?: string | null; mode?: TaskMode },
+  patch: {
+    title?: string;
+    brief?: WorkBrief;
+    repository?: string | null;
+    mode?: TaskMode;
+    proposedPriority?: ProposedPriority | null;
+    actorId?: string;
+  },
   expectedVersion?: number,
 ): Steps<boolean> {
-  const { workItem, workStart } = q.t;
+  const { workItem, workStart, workspaceMember } = q.t;
+  const actorAllowed =
+    patch.actorId === undefined
+      ? undefined
+      : exists(
+          q.orm
+            .select({ one: sql`1` })
+            .from(workspaceMember)
+            .where(
+              and(
+                eq(workspaceMember.workspaceId, workStart.workspaceId),
+                eq(workspaceMember.userId, patch.actorId),
+                eq(workspaceMember.active, 1),
+                isNull(workspaceMember.revokedAt),
+                or(eq(workspaceMember.role, "admin"), eq(workStart.proposedBy, patch.actorId)),
+              ),
+            ),
+        );
   const changed = yield* q.all(
     q.orm
       .update(workStart)
@@ -187,19 +264,27 @@ export function* reviseProposedWorkSteps(
           eq(workStart.itemId, itemId),
           isNull(workStart.startedAt),
           ...(expectedVersion !== undefined ? [eq(workStart.version, expectedVersion)] : []),
+          ...(actorAllowed !== undefined ? [actorAllowed] : []),
           sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
   );
   if (changed.length === 0) return false;
-  if (patch.title !== undefined || patch.brief !== undefined) {
+  if (
+    patch.title !== undefined ||
+    patch.brief !== undefined ||
+    patch.proposedPriority !== undefined
+  ) {
     const updated = yield* q.all(
       q.orm
         .update(workItem)
         .set({
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.brief !== undefined ? { brief: patch.brief } : {}),
+          ...(patch.proposedPriority !== undefined
+            ? { proposedPriority: patch.proposedPriority }
+            : {}),
         })
         .where(and(eq(workItem.id, itemId), eq(workItem.state, "proposed")))
         .returning({ id: workItem.id }),
@@ -243,7 +328,11 @@ export function* markWorkStartedSteps(
   const changed = yield* q.all(
     q.orm
       .update(workStart)
-      .set({ startedBy: input.startedBy, startedAt: input.now })
+      .set({
+        startedBy: input.startedBy,
+        startedAt: input.now,
+        version: sql`${workStart.version} + 1`,
+      })
       .where(
         and(
           eq(workStart.itemId, input.itemId),
@@ -283,6 +372,8 @@ export function* claimProposedWorkSteps(q: Q, itemId: string, version?: number):
   return rows.length > 0;
 }
 
+const PROPOSED_PRIORITY_RANK: Record<ProposedPriority, number> = { high: 0, normal: 1, low: 2 };
+
 export function* proposedWorkSteps(q: Q, workspaceId: string) {
   const { workItem, workStart } = q.t;
   const rows = yield* q.all(
@@ -300,19 +391,33 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
       )
       .orderBy(workStart.proposedAt, workStart.itemId),
   );
-  return rows.map(({ item, start }) => {
-    const brief = (item.brief as WorkBrief | null)?.issue;
-    return {
-      itemId: item.id,
-      key: item.pawsKey ?? item.issueKey ?? item.linearIdentifier ?? item.id,
-      title: item.title,
-      brief: brief?.description ?? "",
-      acceptanceCriteria: brief?.acceptanceCriteria ?? null,
-      version: start.version,
-      repository: start.repository,
-      mode: start.mode as TaskMode,
-    };
-  });
+  return rows
+    .map(({ item, start }) => {
+      const brief = (item.brief as WorkBrief | null)?.issue;
+      const proposedPriority: ProposedPriority =
+        item.proposedPriority === "high" || item.proposedPriority === "low"
+          ? item.proposedPriority
+          : "normal";
+      return {
+        itemId: item.id,
+        key: item.pawsKey ?? item.issueKey ?? item.linearIdentifier ?? item.id,
+        title: item.title,
+        brief: brief?.description ?? "",
+        acceptanceCriteria: brief?.acceptanceCriteria ?? null,
+        version: start.version,
+        repository: start.repository,
+        mode: start.mode as TaskMode,
+        proposedPriority,
+        proposedBy: start.proposedBy,
+      };
+    })
+    .sort(
+      (left, right) =>
+        PROPOSED_PRIORITY_RANK[left.proposedPriority] -
+          PROPOSED_PRIORITY_RANK[right.proposedPriority] ||
+        (left.key < right.key ? -1 : left.key > right.key ? 1 : 0) ||
+        left.itemId.localeCompare(right.itemId),
+    );
 }
 
 export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly string[]) {

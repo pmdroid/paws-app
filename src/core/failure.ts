@@ -163,6 +163,11 @@ export class RunnerUnavailableError extends Error {
   override readonly name = "RunnerUnavailableError";
 }
 
+/** A queued item became blocked before dispatch or assignment; it stays queued. */
+export class RunnerBlockedError extends Error {
+  override readonly name = "RunnerBlockedError";
+}
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(

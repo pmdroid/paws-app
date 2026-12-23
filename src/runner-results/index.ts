@@ -5,6 +5,13 @@ import { z } from "zod";
 import {
   drainRunnerOutOfMemorySteps,
   emitJobReady,
+  finishSessionMessageSteps,
+  getSessionMessageByKeySteps,
+  getWorkItemSteps,
+  recordSessionActionSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  workspaceReachesItemSteps,
   insertRunnerFollowUpSteps,
   insertRunnerQuestionAnswerSteps,
   insertRunnerResultSteps,
@@ -30,6 +37,8 @@ import {
   RunnerResultSchema,
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
+  runnerReleaseAtLeast,
+  TASK_FOLLOW_UPS_RUNNER_VERSION,
   withRejectedFields,
   type RunnerCommand,
   type RunnerResult,
@@ -303,24 +312,88 @@ export function createRunnerResults(options: {
         );
       });
     },
-    async deliverFollowUp(itemId: string, body: string): Promise<boolean> {
+    async deliverFollowUp(itemId: string, body: string, key?: string): Promise<boolean> {
       const text = z.string().min(1).max(65536).safeParse(body);
-      if (!text.success) return false;
+      const stableKey = key === undefined ? undefined : z.string().min(1).max(512).safeParse(key);
+      if (!text.success || (stableKey !== undefined && !stableKey.success)) return false;
       return store.transaction(function* (q) {
+        // A queued native message and its durable runner handoff commit together.
+        // A retry can never enqueue it for a later generation after the first commit.
+        const queued = stableKey?.success
+          ? yield* getSessionMessageByKeySteps(q, stableKey.data, true)
+          : null;
+        const item = queued ? yield* getWorkItemSteps(q, itemId, true) : null;
+        const member = queued
+          ? yield* workspaceMemberSteps(q, queued.workspaceId, queued.userId)
+          : null;
+        if (queued) {
+          if (
+            !item ||
+            queued.itemId !== itemId ||
+            queued.sessionId !== item.sessionId ||
+            queued.body !== text.data ||
+            item.linearIssueId !== null ||
+            item.sessionKey !== null
+          )
+            return false;
+          if (queued.state === "delivered") return true;
+          if (
+            queued.state !== "delivering" ||
+            item.state !== "running" ||
+            item.cancelRequested ||
+            !workspaceMemberUsable(member) ||
+            !(yield* workspaceReachesItemSteps(q, item, {
+              workspaceId: queued.workspaceId,
+              sessionIds: [],
+            }))
+          )
+            return false;
+        }
         const row = yield* itemRunnerFollowUpTargetSteps(q, itemId, runnerLeaseCutoff(now()));
-        if (!row || !followUpsSupported(row.version)) return false;
+        if (!row) return false;
+        let type: RunnerCommand["type"];
         try {
-          if ((yield* currentSteps(q, row.runId, row.generation)).type !== "run") return false;
+          type = (yield* currentSteps(q, row.runId, row.generation)).type;
         } catch (caughtError1) {
           journalCaught(caughtError1, "runner-results.deliverFollowUp.current", itemId);
           return false;
         }
+        if (type !== "run" && type !== "task") return false;
+        if (
+          type === "task"
+            ? !runnerReleaseAtLeast(row.version, TASK_FOLLOW_UPS_RUNNER_VERSION)
+            : !followUpsSupported(row.version)
+        )
+          return false;
         yield* insertRunnerFollowUpSteps(q, {
           runId: row.runId,
           generation: row.generation,
           body: text.data,
           createdAt: now(),
+          ...(stableKey?.success ? { key: stableKey.data } : {}),
         });
+        if (queued && item && member) {
+          if (
+            !(yield* finishSessionMessageSteps(
+              q,
+              queued.id,
+              "delivered",
+              null,
+              now(),
+              queued.updatedAt,
+            ))
+          )
+            throw new Error("Native guidance claim changed before the runner handoff");
+          yield* recordSessionActionSteps(q, {
+            item,
+            workspaceId: queued.workspaceId,
+            userId: queued.userId,
+            action: "session.message",
+            body: `${member.name} sent a message: ${queued.body}`,
+            key: `message:${queued.requestKey}`,
+            now: now(),
+          });
+        }
         return true;
       });
     },

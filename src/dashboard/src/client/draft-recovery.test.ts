@@ -238,6 +238,7 @@ describe("private drafts across reloads", () => {
       set("title", "Sort widgets");
       set("brief", "Add a colour sort.");
       set("acceptanceCriteria", "Sorts are stable.");
+      set("proposedPriority", "high");
       const file = new File(["secret"], "private.pdf", { type: "application/pdf" });
       const fileInput = root.querySelector<HTMLInputElement>('input[type="file"]')!;
       Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
@@ -265,6 +266,9 @@ describe("private drafts across reloads", () => {
       expect(
         nextRoot.querySelector<HTMLTextAreaElement>('[name="acceptanceCriteria"]')!.value,
       ).toBe("Sorts are stable.");
+      expect(nextRoot.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!.value).toBe(
+        "high",
+      );
       expect(writes).toBe(0);
       nextRoot
         .querySelector("form")!

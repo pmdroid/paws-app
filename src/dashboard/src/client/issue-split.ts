@@ -33,6 +33,8 @@ export interface SplitCardInput {
   question?: StatusQuestion;
   /** Whether the issue has a Linear source that can file sub-issues. */
   linear: boolean;
+  /** Whether this is native work in Paws that can keep its split children in Paws. */
+  native?: boolean;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -278,10 +280,11 @@ function decisionForm(input: SplitCardInput): string {
   const disabled = locked ? ' disabled=""' : "";
   const approve = question.options.find((option) => /^split into /i.test(option));
   const keep = question.options.find((option) => option === KEEP_OPTION);
-  const canApprove = approve !== undefined && linear;
+  const native = input.native === true;
+  const canApprove = approve !== undefined && (linear || native);
   const explain = canApprove
     ? approveLine(count, identifier, linear)
-    : "No connected issue source can file sub-issues for this issue, so the split cannot be approved here.";
+    : "This split cannot be approved here.";
   const open = feedbackShown(id);
   const draft = questionAnswerDraft(id);
   const sendDisabled = locked || draft.trim() === "" ? ' disabled=""' : "";
