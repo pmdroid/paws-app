@@ -25,6 +25,7 @@ export async function startBrowserOnboarding(
   let active: PawsProcess | undefined;
   let stopping = false;
   let switching: Promise<void> | undefined;
+  let activeAssigned: Promise<void> | undefined;
   let closed = false;
   let failed = false;
   const requests = new Set<Promise<Response>>();
@@ -59,12 +60,18 @@ export async function startBrowserOnboarding(
     installed() {
       setTimeout(() => {
         if (stopping || switching) return;
+        const assigned = Promise.withResolvers<void>();
+        activeAssigned = assigned.promise;
         switching = (async () => {
-          await Promise.allSettled([...requests]);
-          if (stopping) return;
-          await closeDatabase();
-          active = await start(server);
-          await active.ready;
+          try {
+            await Promise.allSettled([...requests]);
+            if (stopping) return;
+            await closeDatabase();
+            active = await start(server);
+          } finally {
+            assigned.resolve();
+          }
+          await active?.ready;
         })().catch((caughtError1) => {
           journalCaught(caughtError1, "Paws could not start after Linear authorization.", null);
           failed = true;
@@ -94,7 +101,7 @@ export async function startBrowserOnboarding(
     paths,
     server,
     async reloadTls(pairs: TlsRenewal) {
-      await switching;
+      if (active === undefined && activeAssigned !== undefined) await activeAssigned;
       if (active) return active.reloadTls(pairs);
       if (pairs.publicTls === undefined) return false;
       await server.reloadTls(pairs.publicTls);
