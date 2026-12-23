@@ -84,6 +84,7 @@ import {
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps } from "./issue-splits";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
+import { recordSessionActivitySteps } from "./session-activity";
 import type { workItem as pgWorkItem } from "./schema-pg";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -117,6 +118,8 @@ export type WorkItemRecord = {
   linkedPull?: LinkedPull | null;
   position: number;
   version: number;
+  /** When the finished native work was put away; null while it stays in current work. */
+  archivedAt: number | null;
   checkpoint: Checkpoint | null;
   recoveryAttempts: number;
   resumedAt: number | null;
@@ -291,7 +294,12 @@ export function* applyWorkItemEventSteps(
   if (!result.ok) {
     throw new TransitionRejectedError(result.reason);
   }
-  if (event === "take_over") yield* haltSteps(q, current, record.now ?? Date.now());
+  let expectedVersion = current.version;
+  if (event === "take_over") {
+    const halted = yield* haltSteps(q, current, record.now ?? Date.now());
+    if (halted === null) throw new Error(`work item ${id} changed before take_over`);
+    expectedVersion = halted.version;
+  }
   // A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's
   // baseline, so the next counted state starts from its own first tick. Otherwise hours in the
   // merge queue would count as agent time once a review sends the item back to the agent.
@@ -305,7 +313,13 @@ export function* applyWorkItemEventSteps(
         ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
-      .where(and(eq(workItem.id, id), eq(workItem.state, current.state)))
+      .where(
+        and(
+          eq(workItem.id, id),
+          eq(workItem.state, current.state),
+          eq(workItem.version, expectedVersion),
+        ),
+      )
       .returning({ id: workItem.id }),
   );
   if (updated.length === 0) {
@@ -1527,8 +1541,7 @@ export function* completeMergedItemSteps(
       },
       now: input.now,
     });
-  if (current.linearIssueId !== null)
-    yield* closeSplitParentSteps(q, current.linearIssueId, input.now);
+  yield* closeSplitParentSteps(q, current.linearIssueId ?? current.id, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
@@ -1549,16 +1562,29 @@ export function* completeMergedItemSteps(
   return merged;
 }
 
-function* closeSplitParentSteps(q: Q, issueId: string, now: number): Steps<void> {
-  const closed = yield* closeMergedSplitSteps(q, issueId, now);
+function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> {
+  const closed = yield* closeMergedSplitSteps(q, partId, now);
   const parent = closed && (yield* getWorkItemSteps(q, closed.split.itemId));
   if (!closed || !parent) return;
   yield* enqueueIssueStatusSteps(q, parent, "completed", now);
-  const sessionId = parent.sessionKey ?? parent.id;
-  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
+  const identifier = parent.linearIdentifier ?? parent.key;
   const links = closed.parts.map((part) =>
     part.url ? `[${part.identifier}](<${part.url}>)` : part.identifier,
   );
+  const body = `Every sub-issue of ${identifier} merged: ${links.join(", ")}. ${identifier} is Done; its branch \`${parent.branchName}\` stays.`;
+  if (parent.linearIssueId === null) {
+    yield* recordSessionActivitySteps(q, {
+      sessionId: parent.sessionId,
+      itemId: parent.id,
+      kind: "response",
+      body,
+      sourceKey: `merged:split:${closed.split.id}`,
+      now,
+    });
+    return;
+  }
+  const sessionId = parent.sessionKey ?? parent.id;
+  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",
@@ -1569,7 +1595,7 @@ function* closeSplitParentSteps(q: Q, issueId: string, now: number): Steps<void>
       sessionId,
       itemId: parent.id,
       kind: "response",
-      body: `Every sub-issue of ${parent.linearIdentifier} merged: ${links.join(", ")}. ${parent.linearIdentifier} is Done; its branch \`${parent.branchName}\` stays.`,
+      body,
     },
     now,
   });
@@ -2017,6 +2043,7 @@ function mapItem({
     linkedPull: linkedPullOf(linked),
     position: row.position,
     version: row.version,
+    archivedAt: row.archivedAt ?? null,
     checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,

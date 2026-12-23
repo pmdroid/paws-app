@@ -21,10 +21,10 @@ import {
   handleLinkAskAnswer,
   handleQuestionAnswer,
 } from "../questions";
-import { askCloseoutHelp } from "./closeout-help";
+import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps, remindLinkAsk } from "./link-ask";
 import { attachOrchestrator } from "./orchestrator";
-import { holdAtSpendSteps } from "./spend-budget";
+import { holdAtSpendSteps, type SpendHold } from "./spend-budget";
 import { askForVisualReviewSteps } from "./visual-review";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -99,7 +99,7 @@ async function noIssueItem(state: "running" | "verifying" = "verifying") {
   return { db, item, runId: run.id };
 }
 
-function orchestratorFor(db: Db) {
+function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestrator>[0]> = {}) {
   const clock = new FakeClock(NOW + 1_000);
   return attachOrchestrator({
     store: db,
@@ -108,8 +108,18 @@ function orchestratorFor(db: Db) {
     pawsRoot: "/tmp/paws-ask-without-issue",
     tracker: null,
     clock,
+    ...extra,
   });
 }
+
+const remoteExecution: NonNullable<Parameters<typeof attachOrchestrator>[0]["remoteExecution"]> = {
+  agentForSession: () => async () => {
+    throw new Error("unused");
+  },
+  agentForItem: () => async () => {
+    throw new Error("unused");
+  },
+};
 
 /** Nothing for a Linear agent session waits in the outbox. */
 async function nothingForLinear(db: Db) {
@@ -374,3 +384,68 @@ for (const [who, userId] of [
       answeredBy: `paws:${userId}`,
     });
   });
+
+test("a native item held at its spend limit still offers Split on the Paws session", async () => {
+  const { db, item } = await noIssueItem("running");
+  const orchestrator = orchestratorFor(db, {
+    publicUrl: PUBLIC_URL,
+    remoteExecution,
+  });
+  const spend: SpendHold = {
+    spentUsd: 12,
+    runs: 2,
+    budgetUsd: 10,
+    stepUsd: 5,
+    grantedUsd: 0,
+    held: { reason: "findings", handoff: "Fix.", payload: { fixRounds: 0 } },
+  };
+  const held = await (
+    orchestrator as unknown as {
+      heldAtSpend(
+        record: typeof item,
+        payload: unknown,
+        turn?: boolean,
+        spent?: SpendHold,
+      ): Promise<boolean>;
+    }
+  ).heldAtSpend(item, {}, false, spend);
+  expect(held).toBe(true);
+  const page = await sessionTimeline(db, item.id);
+  expect(page.openQuestionId).not.toBeNull();
+  const ask = await getLinkAsk(db, page.openQuestionId!);
+  expect(ask).toMatchObject({ kind: "spend" });
+  expect(ask?.spend?.split).toBe(2);
+  await nothingForLinear(db);
+});
+
+test("review rounds on work with no issue are asked on its Paws session with Split offered", async () => {
+  const { db, item } = await noIssueItem();
+  const orchestrator = orchestratorFor(db, { publicUrl: PUBLIC_URL });
+  const help: CloseoutHelp = {
+    itemId: item.id,
+    taskId: item.id,
+    base: "",
+    head: HEAD,
+    policyDigest: "digest",
+    failedChecks: ["independent-review"],
+    retryBaseline: [],
+    summary: "Closeout: exhausted",
+  };
+  const asked = await (
+    orchestrator as unknown as {
+      askReviewRounds(
+        record: typeof item,
+        sessionId: string,
+        result: undefined,
+        help: CloseoutHelp,
+      ): Promise<boolean>;
+    }
+  ).askReviewRounds(item, item.sessionId, undefined, help);
+  expect(asked).toBe(true);
+  const page = await sessionTimeline(db, item.id);
+  expect(page.openQuestionId).not.toBeNull();
+  const ask = await getLinkAsk(db, page.openQuestionId!);
+  expect(ask).toMatchObject({ kind: "rounds" });
+  expect(ask?.rounds?.split).toBe(2);
+  await nothingForLinear(db);
+});

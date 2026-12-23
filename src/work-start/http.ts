@@ -1,5 +1,6 @@
 import { PROPOSED_PRIORITIES, TASK_MODES, type ProposedPriority, type TaskMode } from "../core";
 import {
+  auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
@@ -13,6 +14,7 @@ import {
   type WorkStartRecord,
   type WorkspaceSession,
 } from "../db";
+import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
 import { journalCaught } from "../journal";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
@@ -557,4 +559,81 @@ function refusalStatus(refusal: StartRefusal): number {
   if (refusal.reason === "actor") return 403;
   if (refusal.reason === "not_found") return 404;
   return 409;
+}
+
+export const WORK_RELATIONS_API_PATH = "/api/work/relations";
+export type WorkRelationsAccess = {
+  principal: WorkspacePrincipal;
+  session: WorkspaceSession;
+  origin: string;
+  sessionIds: readonly string[];
+};
+const RELATION_REFUSALS: Record<WorkRelationsRefusal, [number, string]> = {
+  not_found: [404, "Paws has no such work in this workspace."],
+  actor: [403, "Only active workspace members can change relationships."],
+  work_finished: [409, "Finished work can't change its relationships."],
+  dependency_cycle: [409, "These blockers would make a cycle."],
+  too_many_dependencies: [400, "A work item can wait for at most 20 others."],
+  managed_relation: [409, "This relationship is managed by an issue source or split."],
+  parent_cycle: [409, "A work item can't be its own parent or join a group below it."],
+  stale_version: [409, "The work changed after you looked at it. Check it again first."],
+  unsafe_change: [409, "The work is in progress and can't change its relationships safely."],
+};
+export function createWorkRelationsRoute(options: { db: Db; now?: () => number }) {
+  const now = options.now ?? Date.now;
+  return async (request: Request, access: WorkRelationsAccess | undefined) => {
+    if (new URL(request.url).pathname !== WORK_RELATIONS_API_PATH) return null;
+    if (!access) return jsonResponse({ error: "Sign in to Paws." }, 401);
+    if (request.method !== "PUT")
+      return new Response(null, { status: 405, headers: { allow: "PUT" } });
+    const { principal } = access;
+    if (
+      request.headers.get("origin") !== access.origin ||
+      !validWorkspaceCsrf(request, access.session)
+    ) {
+      await options.db.run((q) =>
+        auditWorkspaceAccessSteps(q, {
+          workspaceId: principal.workspaceId,
+          userId: principal.userId,
+          action: "access.denied",
+          subject: WORK_RELATIONS_API_PATH,
+          now: now(),
+        }),
+      );
+      return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+    }
+    const ok = (v: unknown): v is string =>
+      typeof v === "string" && v.length > 0 && v.length <= 200;
+    const raw = await readBoundedJson(request, 16 * 1024).catch(() => null);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      return jsonResponse({ error: "Send the relationships as JSON." }, 400);
+    const { key, version, dependsOn, parentKey } = raw as Record<string, unknown>;
+    if (
+      !ok(key) ||
+      typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 0 ||
+      !Array.isArray(dependsOn) ||
+      !dependsOn.every(ok) ||
+      (parentKey !== null && !ok(parentKey))
+    )
+      return jsonResponse({ error: "Send key, version, blockers and parentKey." }, 400);
+    const result = await options.db.transaction((q) =>
+      setWorkRelationsSteps(q, {
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+        sessionIds: access.sessionIds,
+        key,
+        version,
+        dependsOn,
+        parentKey,
+        now: now(),
+      }),
+    );
+    if (!result.ok) {
+      const [status, error] = RELATION_REFUSALS[result.reason];
+      return jsonResponse({ error, reason: result.reason }, status);
+    }
+    return jsonResponse({ ...result });
+  };
 }

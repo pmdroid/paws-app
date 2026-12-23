@@ -56,9 +56,16 @@ export {
   closeoutChecksSteps,
   liftCheckHoldsSteps,
 } from "./check-hold";
-export { MAX_WORK_DEPENDENCIES, setWorkDependenciesSteps } from "./set-dependencies";
+export {
+  MAX_WORK_DEPENDENCIES,
+  setWorkDependenciesSteps,
+  setWorkRelationsSteps,
+} from "./set-dependencies";
 export type {
   SetWorkDependenciesInput,
   SetWorkDependenciesResult,
+  SetWorkRelationsInput,
+  SetWorkRelationsResult,
   WorkDependenciesRefusal,
+  WorkRelationsRefusal,
 } from "./set-dependencies";

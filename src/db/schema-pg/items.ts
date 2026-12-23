@@ -412,6 +412,7 @@ export const workItem = pgTable(
     version: bigint({ mode: "number" }).default(0).notNull(),
     taskKey: text("task_key"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    archivedAt: bigint("archived_at", { mode: "number" }),
     checkpoint: jsonb(),
     recoveryAttempts: bigint("recovery_attempts", { mode: "number" }).default(0).notNull(),
     awakeMs: bigint("awake_ms", { mode: "number" }).default(0).notNull(),
