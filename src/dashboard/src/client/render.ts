@@ -321,7 +321,10 @@ function viewIssues(
       ${more}
     </section>`;
   }).join("");
-  const actions = `${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+  const bulk = list.issues.some((item) => item.archivable)
+    ? '<button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="archive" hidden>Archive selected</button><button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="restore" hidden>Restore selected</button>'
+    : "";
+  const actions = `${bulk}${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
   const head = toolbar(
     "Issues",
     tabs,
@@ -330,6 +333,7 @@ function viewIssues(
   if (!list.issues.length)
     return `<div class="issue-list">${head}<div class="issue-filter-empty"><b>No issues yet</b><p>Work appears here as soon as Paws has it, grouped by what needs you first.</p></div></div>`;
   return `<div class="issue-list">${head}
+    <p class="issue-bulk-result muted" role="status" data-issue-bulk-result hidden><span data-issue-bulk-text></span> <button class="btn sm ghost" type="button" data-action="issue-bulk-retry" hidden>Retry failed</button></p>
     <div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
     <p class="issue-filter-empty" hidden>No issues match this filter.</p></div>`;
 }
@@ -452,6 +456,9 @@ function issueRow(
     ? `<span class="phase-text">${esc(shortIssueIds(status))}</span><span class="phase-time">${time}</span>`
     : esc(shortIssueIds(status));
   const isArchived = item.archivedAt !== undefined;
+  const pick = item.archivable
+    ? `<input type="checkbox" data-action="issue-pick" data-issue-pick="${esc(item.id)}" aria-label="Select ${esc(item.id)}">`
+    : "";
   const archiveAction = item.archivable
     ? isArchived
       ? `<button class="btn sm ghost" type="button" data-action="work-archive" data-work-archive="restore" data-work-item="${esc(item.id)}" data-version="${item.version ?? ""}">Restore</button>`
@@ -470,6 +477,9 @@ function issueRow(
         "data-issue-owner-id": item.ownerId,
         "data-issue-search": issueSearchText(item),
         ...(isArchived ? { "data-issue-archived": "true" } : {}),
+        ...(item.archivable
+          ? { "data-issue-archivable": "true", "data-issue-version": String(item.version ?? "") }
+          : {}),
       },
     },
     `
@@ -479,7 +489,7 @@ function issueRow(
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(agentName(item.agent) || "—")}</span>
     <span role="cell" class="issue-detail${time ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(full)}" data-wait-reason>${detail}</span>
-    <span role="cell" class="issue-action">${archiveAction}</span>
+    <span role="cell" class="issue-action">${pick}${archiveAction}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
 }

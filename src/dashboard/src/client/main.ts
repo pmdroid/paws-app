@@ -34,6 +34,7 @@ import { createIssueCosts } from "./costs";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
 import { readCsrfToken } from "./csrf";
+import { createBulkArchive } from "./bulk-archive";
 import {
   issueFilterFromSearch,
   issueFilterSearch,
@@ -171,6 +172,7 @@ let booted = false;
 let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
+const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => reload() });
 let currentIssueId: string | undefined;
 let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
@@ -1228,6 +1230,27 @@ function onClick(event: MouseEvent): void {
     if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
     return;
   }
+  if (action === "issue-pick") {
+    const box = target.closest<HTMLInputElement>("input[data-issue-pick]");
+    const row = box?.closest<HTMLElement>(".issue-row");
+    if (!box || !row) return;
+    if (box.checked) selectedIssueIds.add(box.dataset.issuePick ?? "");
+    else selectedIssueIds.delete(box.dataset.issuePick ?? "");
+    markIssueSelection(row);
+    bulkArchive.sync(document.querySelector(".issue-list"));
+    return;
+  }
+  if (action === "issue-bulk") {
+    const button = target.closest<HTMLButtonElement>("button[data-issue-bulk]");
+    const root = document.querySelector(".issue-list");
+    if (button && root && !button.disabled)
+      void bulkArchive.start(root, button.dataset.issueBulk === "archive");
+    return;
+  }
+  if (action === "issue-bulk-retry") {
+    void bulkArchive.retry();
+    return;
+  }
   if (action === "work-archive") {
     const button = target.closest<HTMLButtonElement>("button[data-work-archive]");
     if (button && !button.disabled)
@@ -1550,6 +1573,8 @@ function markIssueSelection(row: HTMLElement): void {
   row
     .querySelector("[data-issue-open]")
     ?.setAttribute("aria-description", selected ? "Selected" : "");
+  const box = row.querySelector<HTMLInputElement>("input[data-issue-pick]");
+  if (box) box.checked = selected;
 }
 
 const ISSUE_OWNER_STORAGE = "paws.issues.owner";
@@ -1641,6 +1666,7 @@ function applyIssueFilter(search = router.state.location.search): void {
       const show = issueRowMatches(entry, filter, viewerId);
       if (show) count += 1;
       row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
+      if (row.hidden) selectedIssueIds.delete(row.dataset.issueId ?? "");
       markIssueSelection(row);
     }
     const groupCount = group.querySelector(".ds-count");
@@ -1664,6 +1690,7 @@ function applyIssueFilter(search = router.state.location.search): void {
     if (state === "ci")
       button.hidden = filter.state !== "ci" && !root.querySelector('[data-issue-group="ci"]');
   }
+  bulkArchive.sync(root);
 }
 
 function currentEngine(): string {
