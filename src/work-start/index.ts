@@ -26,6 +26,18 @@ export type {
   StartWorkInput,
   StartWorkResult,
 } from "./start";
-export { handleWorkRequest, WORK_API_PATH, WORK_PROPOSALS_PATH } from "./http";
+export {
+  createWorkRelationsRoute,
+  handleWorkRequest,
+  WORK_API_PATH,
+  WORK_PROPOSALS_PATH,
+  WORK_RELATIONS_API_PATH,
+} from "./http";
+export type {
+  StartedWork,
+  WorkFormFiles,
+  WorkFormOptions,
+  WorkRelationsAccess,
+  WorkRequestOptions,
+} from "./http";
 export { archiveWork, createWorkArchiveRoute, WORK_ARCHIVE_PATH } from "./archive";
-export type { StartedWork, WorkFormFiles, WorkFormOptions, WorkRequestOptions } from "./http";

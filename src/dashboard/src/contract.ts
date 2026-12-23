@@ -176,6 +176,18 @@ export interface StatusItem {
   origin?: StatusItemOrigin;
   /** Where a start asked for work added through MCP stands. Absent for any other work. */
   start?: StatusItemStart;
+  relations?: StatusWorkRelations;
+}
+
+export interface StatusWorkRelations {
+  version: number;
+  dependsOn: string[];
+  parentKey: string | null;
+  parentManaged: boolean;
+  readiness: "ready" | "blocked" | "finished" | "cancelled";
+  blocking: string[];
+  canEdit: boolean;
+  reason: string | null;
 }
 
 export const ORIGIN_VIAS = ["mcp"] as const;
@@ -2629,6 +2641,27 @@ function readItem(input: unknown, index: number): StatusItem {
     ...readCurrentPhase(body, path),
     ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
     ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
+    ...(body.relations === undefined
+      ? {}
+      : { relations: readWorkRelations(body.relations, `${path}.relations`) }),
+  };
+}
+
+function readWorkRelations(input: unknown, path: string): StatusWorkRelations {
+  const body = object(input, path);
+  return {
+    version: count(body, "version", path),
+    dependsOn: stringArray(body, "dependsOn", path),
+    parentKey: nullableText(body, "parentKey", path),
+    parentManaged: boolean(body, "parentManaged", path),
+    readiness: oneOf(
+      string(body, "readiness", path),
+      ["ready", "blocked", "finished", "cancelled"],
+      `${path}.readiness`,
+    ),
+    blocking: stringArray(body, "blocking", path),
+    canEdit: boolean(body, "canEdit", path),
+    reason: nullableText(body, "reason", path),
   };
 }
 

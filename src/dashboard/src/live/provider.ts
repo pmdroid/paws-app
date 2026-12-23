@@ -49,6 +49,7 @@ import type {
   WorkItemEventRow,
   WorkItemFact,
   WorkItemRecord,
+  Steps,
 } from "../../../db";
 import {
   archiveEligibleItemIdsSteps,
@@ -94,6 +95,8 @@ import {
   listConfirmedRemoteMergesSteps,
   mergeCallInFlightSteps,
   getWorkItemSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
   latestCandidateRiskSteps,
   LINEAR_WEBHOOK_FIX,
   linearRequestsByItemSteps,
@@ -122,8 +125,13 @@ import {
   listRunsSteps,
   listTaskBlocksSteps,
   listUntrustedFeedbackSteps,
+  workStartSteps,
+  workItemParentSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
+  listItemBlockerNodesSteps,
+  listDependencyBlockerItemsSteps,
+  managedRelationsSteps,
   openQuestionKindsSteps,
   resolveDashboardAliasSteps,
   runnerCapacityWait,
@@ -215,6 +223,7 @@ import {
   type OverviewIssue,
   type StatusVisualReview,
   type StatusRiskCarryOver,
+  type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
 import type { AliasKind } from "../aliases";
@@ -259,6 +268,8 @@ const MERGE_STEPS = ["Rebase onto main", "Re-run Closeout", "Squash merge"] as c
 export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
+  /** The signed-in member reading the dashboard, so native work shows whether they may edit it. */
+  viewerId?: string;
   /** The signed-in person whose archive and restore controls the Issues list may offer. */
   viewer?: { workspaceId: string; userId: string };
   now?: () => Date;
@@ -1336,6 +1347,7 @@ async function readIssueScope(
     : await outboxForRecords(store, records);
   const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
   const itemsByIssue = latestByLinearIssue(visible, facts);
+  const visibleIds = new Set(visible.map((record) => record.id));
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const env = options.env ?? process.env;
   const storedRuns = new Map<string, StoredRun[]>();
@@ -1354,7 +1366,16 @@ async function readIssueScope(
   for (const question of openQuestions)
     if (!asked.has(question.itemId)) asked.set(question.itemId, questionLine(question.body));
   const reads = await store.run((q) =>
-    itemReadsSteps(q, records, itemsByIssue, now.getTime(), options.viewer ?? null),
+    itemReadsSteps(
+      q,
+      records,
+      itemsByIssue,
+      now.getTime(),
+      !issuesOnly,
+      visibleIds,
+      options.viewerId,
+      options.viewer ?? null,
+    ),
   );
   const items: StatusItem[] = [];
   for (const record of records) {
@@ -1392,6 +1413,7 @@ async function readIssueScope(
       record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
     );
     const ownerId = facts.get(record.id)?.ownerId;
+    const relations = reads.relations.get(record.id) ?? null;
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
@@ -1400,6 +1422,7 @@ async function readIssueScope(
       ...session,
       ...history,
       ...doing,
+      ...(relations === null ? {} : { relations }),
       stageTimes: stageTimesOf(record),
     });
   }
@@ -1716,7 +1739,10 @@ function* itemReadsSteps(
   records: readonly WorkItemRecord[],
   itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
   now: number,
-  viewer: LiveStatusOptions["viewer"] | null,
+  withRelations = false,
+  visibleIds: ReadonlySet<string> = new Set(),
+  viewerId?: string,
+  viewer: LiveStatusOptions["viewer"] | null = null,
 ) {
   const ids = records.map((record) => record.id);
   const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
@@ -1750,8 +1776,70 @@ function* itemReadsSteps(
     pauses: yield* usagePausesSteps(q, running),
     quotaChecks: yield* quotaCheckedAtSteps(q),
     origins: yield* listMcpWorkOriginViewsSteps(q, ids),
+    relations: withRelations
+      ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
+      : new Map<string, StatusWorkRelations>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
+}
+
+const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
+
+function* relationsForRecordsSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+  visibleIds: ReadonlySet<string>,
+  viewerId: string | undefined,
+): Steps<Map<string, StatusWorkRelations>> {
+  const found = new Map<string, StatusWorkRelations>();
+  for (const record of records) {
+    if (record.issue !== null || record.linearIssueId !== null) continue;
+    const start = yield* workStartSteps(q, record.id);
+    if (!start) continue;
+    const nodes = yield* listItemBlockerNodesSteps(q, { id: record.id });
+    const items = yield* listDependencyBlockerItemsSteps(q, nodes);
+    const all = nodes.flatMap((node) => {
+      const b = node.kind === "item" ? items.get(`${node.kind}:${node.ref}`)?.at(-1) : undefined;
+      if (!b) return [];
+      const unmet =
+        b.cancelRequested !== 0 ||
+        !isBlockerSatisfied({ state: b.state, mode: b.mode, mergeSha: b.mergeSha });
+      return [{ key: b.key, itemId: b.id, unmet }];
+    });
+    const shown = all.filter((blocker) => visibleIds.has(blocker.itemId));
+    const blocking = shown.filter((blocker) => blocker.unmet).map((blocker) => blocker.key);
+    const hiddenUnmet = all.some((blocker) => blocker.unmet && !visibleIds.has(blocker.itemId));
+    const parent = yield* workItemParentSteps(q, record.id);
+    const managed = yield* managedRelationsSteps(q, record.id);
+    const member =
+      viewerId === undefined ? null : yield* workspaceMemberSteps(q, start.workspaceId, viewerId);
+    const allowed = workspaceMemberUsable(member) && ["admin", "member"].includes(member.role);
+    let readiness: StatusWorkRelations["readiness"] = "ready";
+    if (blocking.length > 0 || hiddenUnmet) readiness = "blocked";
+    if (record.state === "completed" || record.state === "merged") readiness = "finished";
+    if (record.cancelRequested || record.state === "cancelled") readiness = "cancelled";
+    let reason: string | null = null;
+    if (viewerId === undefined) reason = "Sign in to Paws to edit relationships.";
+    else if (!allowed) reason = "Only active workspace members can edit relationships.";
+    else if (start.startedBy !== viewerId && start.proposedBy !== viewerId)
+      reason =
+        "Only the person who added this work, or who started it, can edit its relationships.";
+    else if (isTerminalWorkItemState(record.state))
+      reason = "Finished work can't change its relationships.";
+    else if (!EDITABLE_RELATION_STATES.has(record.state))
+      reason = "The work is in progress and can't change its relationships safely.";
+    found.set(record.id, {
+      version: start.version,
+      dependsOn: [...new Set(shown.map((blocker) => blocker.key))],
+      parentKey: parent && visibleIds.has(parent.id) ? parent.key : null,
+      parentManaged: managed.parent !== null,
+      readiness,
+      blocking,
+      canEdit: reason === null,
+      reason,
+    });
+  }
+  return found;
 }
 
 function originOf(reads: ItemReads, record: WorkItemRecord): Pick<StatusItem, "origin" | "start"> {

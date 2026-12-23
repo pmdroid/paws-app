@@ -290,7 +290,12 @@ export function* applyWorkItemEventSteps(
   if (!result.ok) {
     throw new TransitionRejectedError(result.reason);
   }
-  if (event === "take_over") yield* haltSteps(q, current, record.now ?? Date.now());
+  let expectedVersion = current.version;
+  if (event === "take_over") {
+    const halted = yield* haltSteps(q, current, record.now ?? Date.now());
+    if (halted === null) throw new Error(`work item ${id} changed before take_over`);
+    expectedVersion = halted.version;
+  }
   // A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's
   // baseline, so the next counted state starts from its own first tick. Otherwise hours in the
   // merge queue would count as agent time once a review sends the item back to the agent.
@@ -304,7 +309,13 @@ export function* applyWorkItemEventSteps(
         ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
-      .where(and(eq(workItem.id, id), eq(workItem.state, current.state)))
+      .where(
+        and(
+          eq(workItem.id, id),
+          eq(workItem.state, current.state),
+          eq(workItem.version, expectedVersion),
+        ),
+      )
       .returning({ id: workItem.id }),
   );
   if (updated.length === 0) {

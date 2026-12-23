@@ -115,6 +115,7 @@ import { originLine, originMark } from "./work-origin";
 import { NEW_WORK_PANEL, SESSION_START_PANEL, workPanelButton } from "./work-panel";
 import { LINK_ASK_ANCHORS, riskCarryOverCard } from "./link-ask";
 import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions";
+import { renderIssueRelations } from "./issue-relations";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
@@ -810,7 +811,7 @@ function issuePage(
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
-        ${recent}${transcript}${direct}${sessionSection(snapshot.session, { form: !steer })}${workFilesSlot(snapshot)}`,
+        ${recent}${transcript}${direct}${sessionSection(snapshot.session, { form: !steer })}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(
         snapshot,
         item,
@@ -873,6 +874,7 @@ function issuePage(
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${sessionSection(snapshot.session)}
     ${workFilesSlot(snapshot)}
+    ${renderIssueRelations(item.id, item.relations)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}

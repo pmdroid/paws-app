@@ -12,4 +12,7 @@ export const WORK_ROUTES: RouteEntry[] = [
     via: "/api/work/files",
     sample: "/api/work/files/01JWXRKF11E000000000000000",
   }),
+  api("PUT", "/api/work/relations", "canonical", "PAS-4455", {
+    sample: "/api/work/relations",
+  }),
 ];

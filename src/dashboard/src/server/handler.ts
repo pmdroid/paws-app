@@ -71,6 +71,8 @@ export interface StatusProvider {
 
 export interface StatusServerOptions {
   sessionIds?: readonly string[];
+  /** The signed-in member reading the dashboard, so native work shows whether they may edit it. */
+  viewerId?: string;
   /** The signed-in person whose archive and restore controls the Issues list may offer. */
   viewer?: LiveStatusOptions["viewer"];
   trustedOrigin?: string;
@@ -209,6 +211,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
   if (options.store) {
     return createLiveStatusProvider(options.store, {
       ...(options.sessionIds === undefined ? {} : { sessionIds: options.sessionIds }),
+      ...(options.viewerId === undefined ? {} : { viewerId: options.viewerId }),
       ...(options.viewer === undefined ? {} : { viewer: options.viewer }),
       ...(options.env ? { env: options.env } : {}),
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
@@ -348,7 +351,11 @@ function cacheKey(
   const reader = options.sessionIds === undefined ? null : [...options.sessionIds].sort();
   const parts: unknown[] = [resource, parameters, reader];
   if (perViewer)
-    parts.push(options.viewer ? [options.viewer.workspaceId, options.viewer.userId] : null);
+    parts.push(
+      options.viewer
+        ? [options.viewer.workspaceId, options.viewer.userId]
+        : (options.viewerId ?? null),
+    );
   return JSON.stringify(parts);
 }
 
