@@ -77,7 +77,10 @@ export function sessionSection(
   const note = mirrorNote(session);
   const form =
     withForm && session.messageItemId
-      ? sessionMessageForm(session.messageItemId, session.startFresh === true)
+      ? sessionMessageForm(session.messageItemId, session.startFresh === true, {
+          // Finished native work has no running agent to take a plain message; only Start fresh.
+          send: !(session.pawsOnly && session.startFresh === true),
+        })
       : "";
   if (!entries.length && !note && !form) return "";
   const shown = entries.slice(-SESSION_SECTION_LIMIT);

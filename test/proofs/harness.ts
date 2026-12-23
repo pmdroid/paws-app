@@ -781,6 +781,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
             },
           }
         : {}),
+      workFiles: { root: join(pawsRoot, "work-files") },
       repositories: [
         { owner, repo, remoteUrl: bare },
         ...(proof.secondRepository

@@ -23,7 +23,7 @@ export interface IssueStatusInput {
   item: Pick<StatusItem, "state" | "doing" | "mergePhase"> & {
     currentPhase?: Pick<StatusCurrentPhase, "kind"> | undefined;
   };
-  run: Pick<StatusRun, "state" | "usagePause"> | undefined;
+  run: (Pick<StatusRun, "state" | "usagePause"> & { runner?: StatusRun["runner"] }) | undefined;
   journey: Pick<Journey, "step" | "tone" | "headline">;
   needsPerson: boolean;
   verdict?: string | undefined;
@@ -39,11 +39,14 @@ export function issueStatus({
   if (item.state === "merged") return { kind: "done", glyph: "merged", label: "Merged" };
   if (item.state === "completed") return { kind: "done", glyph: "merged", label: "Done" };
   if (needsPerson || item.state === "awaiting_input")
-    return { kind: "decision", glyph: "awaiting_input", label: "Needs your decision" };
+    return { kind: "decision", glyph: "awaiting_input", label: "Input needed" };
   if (run?.usagePause || run?.state === "paused" || item.doing?.kind === "paused")
-    return { kind: "paused", glyph: "stopped", label: "Paused" };
-  if (item.state === "stopped") return { kind: "stopped", glyph: "stopped", label: "Stopped" };
-  if (item.state === "needs_human" || verdict === "rejected" || journey.tone === "failed")
+    return { kind: "paused", glyph: "stopped", label: "Agent paused" };
+  if (item.state === "stopped")
+    return { kind: "stopped", glyph: "stopped", label: "Agent stopped" };
+  if (verdict === "rejected")
+    return { kind: "failed", glyph: "needs_human", label: "Closeout check failed" };
+  if (item.state === "needs_human" || journey.tone === "failed")
     return { kind: "failed", glyph: "needs_human", label: "Failed" };
   const phase = item.currentPhase?.kind;
   if (phase === "unknown" || (item.doing?.stalled && phase !== "working" && phase !== "waiting"))
@@ -52,14 +55,16 @@ export function issueStatus({
     return item.mergePhase === "ci" || journey.step === "ci"
       ? { kind: "waiting", glyph: "verifying", label: "Waiting for CI" }
       : journey.step === "checking"
-        ? { kind: "working", glyph: "verifying", label: "Checking" }
-        : { kind: "waiting", glyph: "merge_queue", label: "Waiting to merge" };
+        ? { kind: "working", glyph: "verifying", label: "Closeout in progress" }
+        : { kind: "waiting", glyph: "merge_queue", label: "In merge queue" };
   if (item.state === "queued" || item.state === "planning" || phase === "waiting")
     return { kind: "waiting", glyph: "queued", label: "Waiting" };
+  if (item.state === "verifying")
+    return { kind: "working", glyph: "verifying", label: "Closeout in progress" };
   return {
     kind: "working",
-    glyph: item.state === "verifying" ? "verifying" : "running",
-    label: item.state === "verifying" ? "Checking" : "Working",
+    glyph: "running",
+    label: run?.runner ? `Agent working on ${run.runner}` : "Agent working",
   };
 }
 
@@ -81,7 +86,7 @@ const NAMES: Record<IssueStageId, string> = {
   implementation: "Implementation",
   fixes: "Fixes",
   review: "Visual review",
-  closeout: "Closeout",
+  closeout: "Verification",
   ci: "CI",
   merge: "Merge",
 };
@@ -150,7 +155,7 @@ export function stageStrip(stages: readonly IssueStage[]): string {
   return `<ol class="issue-stages" aria-label="Issue stages">${stages
     .map(
       (stage) =>
-        `<li data-stage="${stage.id}" data-stage-state="${stage.state}"${stage.state === "current" ? ' aria-current="step"' : ""}><span class="issue-stage-name">${detailGlyph(stage.glyph)}${esc(stage.name)}</span><span class="issue-stage-text">${esc(stage.text)}</span></li>`,
+        `<li data-stage="${stage.id}" data-stage-state="${stage.state}"${stage.state === "current" ? ' aria-current="step"' : ""}><span class="issue-stage-name">${detailGlyph(stage.glyph)}${esc(stage.name)}</span><span class="issue-stage-text sr-only">${esc(stage.text)}</span></li>`,
     )
     .join("")}</ol>`;
 }

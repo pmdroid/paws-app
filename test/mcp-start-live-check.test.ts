@@ -15,6 +15,8 @@ import {
   type ReadRepositoryAccess,
   type RuntimeReadScope,
 } from "../src/mcp";
+import { handleWorkRequest, WORK_PROPOSALS_PATH } from "../src/work-start";
+import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -416,4 +418,45 @@ test("a refused start ends the request, starts nothing and can't be approved aft
   expect((await audits(store)).map((row) => [row.userId, row.action, row.subject.reason])).toEqual([
     ["bo", "mcp.start.denied", "declined"],
   ]);
+});
+
+test("a dashboard proposal requested through MCP waits for approval before it starts", async () => {
+  const store = await openStore();
+  const principal: WorkspacePrincipal = {
+    workspaceId: "workspace",
+    userId: "ada",
+    role: "admin",
+    authenticatedAt: 1,
+    teamIds: [],
+  };
+  const saved = (await handleWorkRequest(
+    new Request(`http://paws.test${WORK_PROPOSALS_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        clientToken: "dashboard-draft",
+        title: "Sort widgets by colour",
+        brief: "Add a colour sort to the widget list.",
+        acceptanceCriteria: "",
+        repository: REPO,
+        mode: "code",
+      }),
+    }),
+    { store, principal },
+  ))!;
+  expect(saved.status).toBe(201);
+  const { itemId, key } = (await saved.json()) as { itemId: string; key: string };
+  const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
+  expect(await writer.startWork(scope("bo"), { id: key, idempotencyKey: "s-dash" })).toMatchObject({
+    status: "requested",
+    state: "proposed",
+  });
+  const [pending] = await store.run((q) => pendingMcpStartRequestsSteps(q, "workspace", "bo"));
+  expect(pending).toMatchObject({ itemId, version: 0 });
+  expect(await state(store, itemId)).toBe("proposed");
+  expect(await decide(store, itemId, readable().read)).toMatchObject({
+    ok: true,
+    item: { state: "queued" },
+  });
+  expect(await resolution(store, itemId)).toBe("approved");
 });

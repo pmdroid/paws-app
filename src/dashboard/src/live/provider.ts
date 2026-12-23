@@ -101,6 +101,7 @@ import {
   listItemCiRunsSteps,
   listAgentCloseout,
   listCloseoutBypassChecksSteps,
+  latestCloseoutDecisionsSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
   listDashboardOutboxSteps,
@@ -141,7 +142,7 @@ import {
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
-import { splitFor } from "./issue-split";
+import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -200,6 +201,7 @@ import {
   type StatusSpendAsk,
   type LinkAskDecisionName,
   type StatusSplit,
+  type StatusSplitParent,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -390,6 +392,7 @@ type ItemDetail = IssueScope &
     | "session"
     | "timeCost"
     | "split"
+    | "splitParent"
   > & {
     id: string;
     issue: StatusItem;
@@ -573,7 +576,7 @@ async function readEvidenceList(
     source: "live",
     generatedAt: now.toISOString(),
     project: projectOf(records, options.project),
-    evidence: await evidenceFor(store, records),
+    evidence: await evidenceFor(store, records, true),
   };
 }
 
@@ -589,7 +592,7 @@ async function readEvidenceMetadata(
   const records = (
     await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
   ).filter((record) => publicId(record) === issue && visibleTo(options, record));
-  const related = await evidenceFor(store, records);
+  const related = await evidenceFor(store, records, true);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
   return {
@@ -641,6 +644,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.session === undefined ? {} : { session: detail.session }),
     ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
     ...(detail.split === undefined ? {} : { split: detail.split }),
+    ...(detail.splitParent === undefined ? {} : { splitParent: detail.splitParent }),
   };
 }
 
@@ -789,6 +793,7 @@ async function readItemDetail(
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
     ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
+    ...(await splitParentProps(store, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -1622,17 +1627,24 @@ async function ciRoundsFor(
 async function evidenceFor(
   store: Db,
   records: readonly WorkItemRecord[],
+  withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs } = await store.run(function* (q) {
+  const { stored, runs, decisions } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
     );
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
-    return { stored: rows, runs: found };
+    const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
+    return { stored: rows, runs: found, decisions: decided };
   });
+  const verdictOf = (itemId: string, head: string) => {
+    const decision = decisions?.get(`${itemId} ${head}`);
+    const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
+    return verdict === null ? {} : { verdict };
+  };
   const evidence = [...stored].flatMap(([itemId, rows]) =>
     rows.map((row): StatusEvidence => ({
       id: row.id,
@@ -1647,6 +1659,7 @@ async function evidenceFor(
       headCommit: row.headCommit,
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(runs.get(row.runId)?.agent ?? "paws"),
+      ...verdictOf(itemId, row.headCommit),
     })),
   );
   return evidence.sort(
@@ -2615,6 +2628,16 @@ async function splitProps(
     return byItem;
   });
   return split === undefined ? {} : { split };
+}
+
+async function splitParentProps(
+  store: Db,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ splitParent?: StatusSplitParent }> {
+  const splitParent = await splitParentFor(store, record, visible, facts);
+  return splitParent === undefined ? {} : { splitParent };
 }
 
 const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([

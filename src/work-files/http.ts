@@ -31,6 +31,7 @@ import {
   addWorkItemFile,
   checkWorkFileInputs,
   removeAddedWorkItemFiles,
+  removeWorkItemFiles,
   type WorkFileStorage,
 } from "./store";
 import {
@@ -398,6 +399,9 @@ export function workFormFiles(
   return {
     admit(request: Request, member: UploadMember, maxBytes: number) {
       return uploads.admit(request, member, maxBytes);
+    },
+    remove(itemId: string) {
+      return removeWorkItemFiles(store, storage, itemId);
     },
     async check(form: Awaited<ReturnType<Request["formData"]>>, member: UploadMember) {
       if (form.getAll("file").length === 0) return { ok: true as const, keep: async () => null };

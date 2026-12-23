@@ -10,6 +10,7 @@ import {
 } from "../../../db";
 import { parseIssueDetailResponse, type IssueDetailResponse } from "../contract";
 import { openedView } from "../../test/fixtures";
+import { splitRail } from "../client/issue-split-progress";
 import { render } from "../client/render";
 import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
@@ -188,7 +189,7 @@ describe("the split proposal on the parent issue", () => {
       },
     ]);
     const html = page(issue);
-    expect(html).toContain("Only 1 of 2 sub-issues were filed.");
+    expect(splitRail(issue)).toContain("Only 1 of 2 sub-issues were filed.");
     expect(html).toContain('data-split-child="0"');
     expect(html).not.toContain("issue-split-decision");
   });
@@ -241,6 +242,32 @@ describe("the split proposal on the parent issue", () => {
       { position: 0, identifier: "ENG-2", url: null, merged: false },
     ]);
     expect(page(hidden)).not.toContain("q-child");
+  });
+
+  test("a filed sub-issue names its parent and reads its own draft", async () => {
+    const db = await proposed();
+    await db.run(function* (q) {
+      yield* decideIssueSplitSteps(q, "split-1", "approved", "ann");
+      yield* recordSplitFiledSteps(
+        q,
+        "split-1",
+        [{ id: "lin-item-ENG-2", identifier: "ENG-2", url: null }],
+        NOW + 3,
+      );
+    });
+    const issue = await detail(db, "ENG-2");
+    expect(issue.splitParent).toMatchObject({
+      identifier: "ENG-1",
+      path: "/dashboard/issues/ENG-1",
+      position: 0,
+      split: { id: "split-1", status: "approved" },
+    });
+    expect(issue.splitParent!.split!.drafts[0]!.problem).toBe("Move the reader is too big.");
+
+    // A viewer of the child's session alone cannot open the parent: only its identifier.
+    const hidden = await detail(db, "ENG-2", ["s2"]);
+    expect(hidden.splitParent).toEqual({ identifier: "ENG-1", position: 0 });
+    expect((await detail(db, "ENG-1")).splitParent).toBeUndefined();
   });
 
   test("an item without a split has no split", async () => {

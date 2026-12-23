@@ -13,22 +13,33 @@ function input(fields: Partial<IssueStatusInput> & { state?: string }): IssueSta
 }
 
 test("each work state gets its own status kind, glyph and text", () => {
-  expect(issueStatus(input({}))).toEqual({ kind: "working", glyph: "running", label: "Working" });
+  expect(issueStatus(input({}))).toEqual({
+    kind: "working",
+    glyph: "running",
+    label: "Agent working",
+  });
+  expect(
+    issueStatus(input({ run: { state: "running", usagePause: undefined, runner: "hetzner-02" } })),
+  ).toMatchObject({ kind: "working", label: "Agent working on hetzner-02" });
+  expect(issueStatus(input({ state: "verifying" }))).toMatchObject({
+    kind: "working",
+    label: "Closeout in progress",
+  });
   expect(issueStatus(input({ state: "queued", run: undefined }))).toMatchObject({
     kind: "waiting",
     label: "Waiting",
   });
   expect(issueStatus(input({ state: "awaiting_input" }))).toMatchObject({
     kind: "decision",
-    label: "Needs your decision",
+    label: "Input needed",
   });
   expect(issueStatus(input({ run: { state: "paused", usagePause: undefined } }))).toMatchObject({
     kind: "paused",
-    label: "Paused",
+    label: "Agent paused",
   });
   expect(issueStatus(input({ state: "stopped" }))).toMatchObject({
     kind: "stopped",
-    label: "Stopped",
+    label: "Agent stopped",
   });
   expect(issueStatus(input({ state: "needs_human" }))).toMatchObject({
     kind: "failed",
@@ -43,7 +54,7 @@ test("waiting, a required decision and a failure stay distinct", () => {
     issueStatus(
       input({ state: "merge_queue", journey: { step: "merging", tone: "now", headline: "" } }),
     ),
-  ).toMatchObject({ kind: "waiting", label: "Waiting to merge" });
+  ).toMatchObject({ kind: "waiting", label: "In merge queue" });
   const ci = issueStatus(
     input({
       item: { state: "merge_queue", doing: undefined, mergePhase: "ci" },
@@ -52,6 +63,7 @@ test("waiting, a required decision and a failure stay distinct", () => {
   );
   const decision = issueStatus(input({ needsPerson: true }));
   const failed = issueStatus(input({ verdict: "rejected" }));
+  expect(failed.label).toBe("Closeout check failed");
   expect([ci.kind, decision.kind, failed.kind]).toEqual(["waiting", "decision", "failed"]);
   expect(new Set([ci.glyph, decision.glyph, failed.glyph]).size).toBe(3);
 });
@@ -116,7 +128,8 @@ test("the stage strip writes every stage as a glyph plus text and marks the curr
     }),
   );
   expect(html).toContain('data-stage="closeout" data-stage-state="current" aria-current="step"');
-  expect(html).toContain("In progress");
+  expect(html).toContain('<span class="issue-stage-text sr-only">In progress</span>');
+  expect(html).toContain("Verification");
   expect(html.match(/data-issue-glyph=/g)?.length).toBe(3);
   expect(html).not.toContain("✓");
 });

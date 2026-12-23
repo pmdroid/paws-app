@@ -5,14 +5,18 @@ import {
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   listWorkItemEventRowsSteps,
+  workStartSteps,
   type Db,
 } from "../src/db";
+import { type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
+  handleWorkRequest,
   reviseWork,
   saveAndStartWork,
   saveWork,
   startWork,
+  WORK_PROPOSALS_PATH,
   type SaveWorkInput,
   type StartActor,
 } from "../src/work-start";
@@ -143,6 +147,21 @@ test("two calls with the same key create one work item", async () => {
   expect(other.ok).toBe(false);
 });
 
+test("createOnly refuses an existing key before starting that other item", async () => {
+  const db = await openStore();
+  const first = await saveWork(db, request());
+  if (!first.ok) throw new Error(first.refusal.message);
+  const refused = await saveAndStartWork(
+    db,
+    request({ createOnly: true, title: "Unrelated follow-up" }),
+  );
+  expect(!refused.ok && refused.refusal.reason).toBe("changed");
+  const item = (await db.run((q) => getWorkItemSteps(q, first.item.id)))!;
+  expect(item.state).toBe("proposed");
+  expect(item.title).toBe("Sort widgets by colour");
+  expect((await db.run((q) => workStartSteps(q, first.item.id)))?.startedAt).toBeNull();
+});
+
 test("a saved item started twice at the same moment gets one session and one queued run", async () => {
   const db = await openStore();
   const saved = await saveWork(db, request());
@@ -195,7 +214,7 @@ test("a start whose approval was given before the repository changed runs nothin
   });
   expect(approved.ok).toBe(true);
   const revised = await reviseWork(db, {
-    actor: BO,
+    actor: ADA,
     itemId: saved.item.id,
     repository: "acme/gadgets",
   });
@@ -286,6 +305,69 @@ test("an item with a source keeps the source's key and issue reference", async (
   expect(started.item.branchName).toBe("paws/fx-1");
   expect(started.item.issue?.url).toBe("https://issues.example.test/FX-1");
   expect(started.item.brief?.issue.source).toBe("fixture");
+});
+
+test("save then revise and start once", async () => {
+  const db = await openStore();
+  const bo = { ...BO, role: "member", authenticatedAt: 1, teamIds: [] } as WorkspacePrincipal;
+  const ada = { ...ADA, role: "admin", authenticatedAt: 1, teamIds: [] } as WorkspacePrincipal;
+  const post = (principal: WorkspacePrincipal, body: unknown) =>
+    handleWorkRequest(
+      new Request(`http://paws.test${WORK_PROPOSALS_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { store: db, principal },
+    );
+  const draft = {
+    clientToken: "form-token-1",
+    title: "Sort widgets",
+    brief: "Add a colour sort.",
+    acceptanceCriteria: "Grey sorts last.",
+    repository: "acme/widgets",
+    mode: "code",
+  };
+  const saved = await post(bo, draft);
+  expect(saved!.status).toBe(201);
+  const created = (await saved!.json()) as { itemId: string; key: string; version: number };
+  expect(created.key).toMatch(/^PAWS-\d+$/);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.job)))).toEqual([]);
+  expect((await db.run((q) => getWorkItemSteps(q, created.itemId)))?.state).toBe("proposed");
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, created.itemId))).toBeNull();
+  expect((await post(bo, { ...draft, title: "Other" }))!.status).toBe(200);
+  const revised = await post(bo, {
+    itemId: created.itemId,
+    version: 0,
+    action: "revise",
+    fields: { ...draft, title: "Sort widgets by hue", repository: "acme/gadgets", mode: "plan" },
+  });
+  expect(revised!.status).toBe(200);
+  expect(await revised!.json()).toMatchObject({
+    itemId: created.itemId,
+    key: created.key,
+    version: 1,
+  });
+  const stale = {
+    itemId: created.itemId,
+    version: 0,
+    action: "revise",
+    fields: { title: "Stale" },
+  };
+  expect((await post(bo, stale))!.status).toBe(409);
+  expect((await db.run((q) => getWorkItemSteps(q, created.itemId)))?.title).toBe(
+    "Sort widgets by hue",
+  );
+  const start = { itemId: created.itemId, version: 1, action: "start" };
+  expect((await post(ada, start))!.status).toBe(201);
+  expect((await post(ada, start))!.status).toBe(200);
+  const item = (await db.run((q) => getWorkItemSteps(q, created.itemId)))!;
+  expect(item.state).toBe("queued");
+  expect(await db.run((q) => itemOwnerUserIdSteps(q, created.itemId))).toBe("ada");
+  const row = (await db.run((q) => q.all(q.orm.select().from(q.t.workStart))))[0]!;
+  expect(row).toMatchObject({ proposedBy: "bo", startedBy: "ada" });
+  const events = await db.run((q) => listWorkItemEventRowsSteps(q, created.itemId));
+  expect(events.filter((event) => event.event === "work_started")).toHaveLength(1);
 });
 
 test("a cancelled proposal does not start", async () => {

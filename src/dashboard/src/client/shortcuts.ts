@@ -90,7 +90,7 @@ export function focusFilterOnSlash(input: HTMLInputElement | null) {
       ) ||
       document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
       input.disabled ||
-      document.querySelector(".issue-picker:popover-open") ||
+      document.querySelector(":is(.issue-picker, .work-panel):popover-open") ||
       input.getClientRects().length === 0
     )
       return;
@@ -148,6 +148,9 @@ export function createShortcuts({
 }
 
 export const ISSUE_SHORTCUTS: [string, string][] = [
+  ["J K", "Navigate entries"],
+  ["Enter", "Toggle details"],
+  ["T", "Transcript"],
   ["[ ]", "Previous / next issue"],
   ["o", "Open in Linear"],
   ["p", "Open PR"],

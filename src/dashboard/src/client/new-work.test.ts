@@ -1,9 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { unmountReactRoots } from "./react-roots";
+import { NEW_WORK_PANEL, workPanelButton } from "./work-panel";
 import {
   createNewWorkSubmit,
   NEW_WORK_API_PATH,
   parseNewWorkOptions,
+  renderChosenFiles,
   renderNewWork,
+  createNewWork,
   type NewWorkFields,
   type NewWorkSend,
 } from "./new-work";
@@ -139,6 +144,253 @@ describe("New work form", () => {
 
   test("offers a file field that takes several files", () => {
     const html = renderNewWork({ repositories: [], modes: ["code"] });
-    expect(html).toContain('<input type="file" name="file" multiple');
+    expect(html).toMatch(/<input type="file" [^>]*name="file"[^>]* multiple/);
+  });
+});
+
+describe("New work panel", () => {
+  const ENGINE = "http://127.0.0.1:8787";
+  const GLOBALS = [
+    "window",
+    "document",
+    "location",
+    "Element",
+    "HTMLElement",
+    "Event",
+    "FormData",
+  ] as const;
+  const saved = new Map<string, unknown>();
+  const realFetch = globalThis.fetch;
+  let window: Window;
+  let refuse: (() => Response) | null;
+  let opened: string[];
+
+  beforeEach(() => {
+    window = new Window({ url: `${ENGINE}/dashboard/issues` });
+    for (const name of GLOBALS) {
+      saved.set(name, (globalThis as Record<string, unknown>)[name]);
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    }
+    refuse = null;
+    opened = [];
+    globalThis.fetch = (async (_url: URL | string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? (refuse?.() ?? Response.json({ key: "PAWS-1" }, { status: 201 }))
+        : Response.json({
+            canStart: true,
+            repositories: ["acme/web"],
+            modes: ["code"],
+          })) as unknown as typeof fetch;
+  });
+
+  afterEach(async () => {
+    await unmountReactRoots();
+    globalThis.fetch = realFetch;
+    for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
+    await window.happyDOM.close();
+  });
+
+  async function until(ready: () => boolean) {
+    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  async function mounted() {
+    document.body.innerHTML = `<div id="new-work" hidden></div>${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+    const root = document.getElementById("new-work")!;
+    const button = document.querySelector<HTMLElement>("[data-panel-open]")!;
+    const form = createNewWork(async (key) => void opened.push(key));
+    form.mount(root, ENGINE, "live");
+    expect(button.hidden).toBe(true);
+    await until(() => root.querySelector("form") !== null);
+    root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Sort widgets";
+    return { root, button, form };
+  }
+
+  const start = (root: HTMLElement) =>
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+
+  test("the toolbar button opens the panel and shows only on pages that offer it", async () => {
+    const { root, button, form } = await mounted();
+    expect(button.hidden).toBe(false);
+    expect(button.getAttribute("popovertarget")).toBe(NEW_WORK_PANEL);
+    expect(root.querySelector(`#${NEW_WORK_PANEL}`)?.hasAttribute("popover")).toBe(true);
+    form.mount(root, ENGINE, "live", false);
+    expect(button.hidden).toBe(true);
+    form.mount(root, ENGINE, "live");
+    expect(button.hidden).toBe(false);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
+  });
+
+  test("a refusal shows its reason and keeps the form, and a start clears it", async () => {
+    const { root } = await mounted();
+    const error = root.querySelector<HTMLElement>("[data-panel-error]")!;
+    expect(error.hidden).toBe(true);
+    refuse = () => Response.json({ error: "Add a <b>title</b>." }, { status: 400 });
+    start(root);
+    await until(() => !error.hidden);
+    expect(error.querySelector('[role="alert"]')?.textContent).toBe("Add a <b>title</b>.");
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
+    refuse = null;
+    start(root);
+    await until(() => opened.length > 0);
+    expect(opened).toEqual(["PAWS-1"]);
+    expect(error.hidden).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+  });
+
+  test("chosen files show their name and size as text", () => {
+    const html = renderChosenFiles([{ name: "<b>leads.csv", size: 3200 }]);
+    expect(html).toContain("&lt;b&gt;leads.csv");
+    expect(html).toContain("3 KB");
+  });
+
+  test("a saved proposal edits with a disconnected repository and saves without starting", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: "Old criteria",
+      repository: "gone/repo",
+      mode: "code",
+    };
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        if (body["action"] === "revise")
+          return Response.json({
+            ...proposal,
+            ...(body["fields"] as Record<string, unknown>),
+            version: 1,
+          });
+        return Response.json(proposal);
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const select = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
+    expect(select.value).toBe("gone/repo");
+    expect(
+      [...select.options].some(
+        (option) => option.value === "gone/repo" && option.textContent?.includes("not connected"),
+      ),
+    ).toBe(true);
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Changed brief";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => calls.length > 0);
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
+    expect(calls).toEqual([
+      expect.objectContaining({
+        action: "revise",
+        fields: expect.objectContaining({ repository: "gone/repo", brief: "Changed brief" }),
+      }),
+    ]);
+  });
+
+  test("closing an edit clears the proposal binding before the next save", async () => {
+    const proposal = {
+      itemId: "01J",
+      key: "PAWS-1",
+      version: 0,
+      title: "Old title",
+      brief: "Old brief",
+      acceptanceCriteria: "Old criteria",
+      repository: "acme/web",
+      mode: "code",
+    };
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [proposal] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        calls.push(body);
+        return Response.json(
+          {
+            ...proposal,
+            itemId: "01K",
+            key: "PAWS-2",
+            title: body["title"],
+            brief: body["brief"],
+            version: 0,
+          },
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-2" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector("[data-proposal-item]") !== null);
+    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Old title");
+    const panel = root.querySelector<HTMLElement>(".work-panel")!;
+    const closed = new Event("toggle") as Event & { newState?: string };
+    Object.defineProperty(closed, "newState", { value: "closed" });
+    panel.dispatchEvent(closed);
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+    root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Fresh work";
+    root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Fresh brief";
+    root.querySelector<HTMLSelectElement>('[name="repository"]')!.value = "acme/web";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => calls.length > 0);
+    expect(calls).toEqual([expect.objectContaining({ title: "Fresh work", brief: "Fresh brief" })]);
+    expect(calls[0]!["action"]).toBeUndefined();
+    expect(calls[0]!["itemId"]).toBeUndefined();
+  });
+
+  test("a save in flight locks the fields so late edits are not discarded", async () => {
+    let finish!: (response: Response) => void;
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/work/proposals") && (!init?.method || init.method === "GET"))
+        return Response.json({ proposals: [] });
+      if (url.endsWith("/api/work/proposals") && init?.method === "POST")
+        return new Promise<Response>((resolve) => (finish = resolve));
+      if (url.endsWith("/api/work"))
+        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+      return Response.json({ key: "PAWS-1" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const { root } = await mounted();
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]') !== null);
+    const title = root.querySelector<HTMLInputElement>('[name="title"]')!;
+    const brief = root.querySelector<HTMLTextAreaElement>('[name="brief"]')!;
+    title.value = "Saved title";
+    brief.value = "Saved brief";
+    root.querySelector<HTMLSelectElement>('[name="repository"]')!.value = "acme/web";
+    root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+    await until(() => title.disabled);
+    expect(brief.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    finish(
+      Response.json(
+        {
+          itemId: "01J",
+          key: "PAWS-1",
+          version: 0,
+          title: "Saved title",
+          brief: "Saved brief",
+          acceptanceCriteria: null,
+          repository: "acme/web",
+          mode: "code",
+        },
+        { status: 201 },
+      ),
+    );
+    await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
+    expect(root.querySelector<HTMLInputElement>('[name="title"]')!.disabled).toBe(false);
   });
 });

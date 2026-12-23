@@ -118,10 +118,12 @@ describe("current phase on the dashboard", () => {
 
   test("Overview, the issue page and the merge queue show the same start", () => {
     const overview = page(snapshotWith("ENG-102", slot), { view: "overview" });
-    const row = overview.slice(overview.indexOf('data-overview-open="ENG-102"'));
-    expect(text(row.split("overview-age")[0]!)).toContain(
-      "Waiting for a test slot on hetzner-01 since 21:24 UTC · 51 min",
-    );
+    const row = overview
+      .slice(overview.indexOf('data-overview-open="ENG-102"'))
+      .split("ds-row")[0]!;
+    expect(text(row)).toContain("Waiting for a test slot on hetzner-01");
+    expect(row).toContain('title="Waiting for a test slot on hetzner-01 since 21:24 UTC (51 min)"');
+    expect(row).toMatch(/class="overview-age"[^>]*>51m</);
 
     const detail = page(snapshotWith("ENG-102", slot), { view: "issues", id: "ENG-102" });
     const lede = detail.slice(
@@ -156,7 +158,8 @@ describe("current phase on the dashboard", () => {
     });
     const next = page(snapshotWith("ENG-102", running), { view: "overview" });
     expect(text(first)).toContain("Waiting for a test slot");
-    expect(text(next)).toContain("Running tests on hetzner-01 since 22:13 UTC · 2 min");
+    expect(text(next)).toContain("Running tests on hetzner-01");
+    expect(next).toContain('title="Running tests on hetzner-01 since 22:13 UTC (2 min)');
     expect(text(next)).not.toContain("Waiting for a test slot");
   });
 });

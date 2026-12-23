@@ -402,6 +402,54 @@ test("a native split approval refuses a repository that was disconnected", async
   expect((await splitOf(db, "native-disconnected"))[0]!.status).toBe("asked");
 });
 
+test("splits do not treat an outside non-Linear issue as native work", async () => {
+  const { db, native, settings } = await workspace();
+  const parent = await native("other-source");
+  const external = {
+    ...parent.record,
+    issue: { provider: "github", externalId: "99", key: "GH-99" },
+  };
+  expect(await splitLimit(db, null, external, settings)).toBe(0);
+  expect(
+    await splitToolsFor({
+      store: db,
+      tracker: null,
+      item: external,
+      runId: parent.run.id,
+      repository: "acme/app",
+      settings,
+      now: () => 10,
+      onProposed: () => {},
+    }),
+  ).toBeUndefined();
+});
+
+test("a native split rechecks the owner or admin before creating children", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-owner");
+  await parent.propose(["One"]);
+  const [split] = await splitOf(db, "native-owner");
+  await db.run(function* (q) {
+    yield* putWorkspaceUserSteps(q, { id: "bob", linearUserId: "bob", name: "Bob", email: "b@x" });
+    yield* syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "bob",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: 1,
+    });
+  });
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await expect(
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(1), answeredBy: "paws:bob" }, 20),
+    ),
+  ).rejects.toThrow("Paws could not tell who may start this split's work.");
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-owner"))).toEqual([]);
+  expect((await splitOf(db, "native-owner"))[0]!.status).toBe("asked");
+});
+
 test("a rejected native split creates no children and a stale acceptance does nothing", async () => {
   const { db, native } = await workspace();
   const parent = await native("native-reject");

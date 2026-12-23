@@ -1,12 +1,12 @@
 import { journalCaught } from "../journal";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowDown } from "lucide-react";
 import { ACTIVITY_KINDS, type StatusActivity, type TranscriptEntry } from "../contract";
 import { initializeAppearance } from "./appearance";
 import { ansiToHtml } from "./ansi";
 import { Button } from "./ui/button";
-import { cn } from "./ui/utils";
+import { focusFilterOnSlash, typing } from "./shortcuts";
+import { FilterField, FilterTab, KeyboardFooter, StatusGlyph, Toolbar } from "./ui/design";
 import { feedDiff, feedIcon, feedKind, type FeedKind } from "./issue-feed";
 import { clock24 } from "./format";
 import { dashboardPath } from "../../../dashboard-links";
@@ -18,6 +18,59 @@ type Load =
   | { state: "loading" }
   | { state: "ready"; entries: TranscriptEntry[] }
   | { state: "failed"; message: string; entries: TranscriptEntry[] | null };
+
+const KIND_LABEL: Record<StatusActivity["kind"], string> = {
+  thought: "Thought",
+  action: "Action",
+  tool: "Tool",
+  elicitation: "Question",
+  system: "Agent",
+  ok: "Result",
+  err: "Error",
+  prompt: "Handoff",
+};
+
+/** The word a transcript line shows for its kind. */
+export function entryKind(entry: StatusActivity): string {
+  return entry.kind === "system" && entry.text.startsWith("Agent turn ended")
+    ? "Turn"
+    : KIND_LABEL[entry.kind];
+}
+
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "messages", label: "Messages" },
+  { id: "tools", label: "Tools" },
+  { id: "errors", label: "Errors" },
+] as const;
+
+export interface TranscriptFilter {
+  kind: (typeof FILTERS)[number]["id"];
+  query: string;
+}
+
+const NO_FILTER: TranscriptFilter = { kind: "all", query: "" };
+
+function filtering(filter: TranscriptFilter): boolean {
+  return filter.kind !== "all" || filter.query.trim() !== "";
+}
+
+export function matchesFilter(entry: StatusActivity, { kind, query }: TranscriptFilter): boolean {
+  const group =
+    entry.kind === "err"
+      ? "errors"
+      : entry.kind === "tool" || entry.kind === "action"
+        ? "tools"
+        : "messages";
+  return (
+    (kind === "all" || kind === group) &&
+    `${entryKind(entry)} ${entry.text}`.toLowerCase().includes(query.trim().toLowerCase())
+  );
+}
+
+function counted(count: number, noun: string): string {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
 
 export function transcriptRunId(pathname: string): string | null {
   const match = /\/runs\/([A-Za-z0-9_-]{1,128})\/transcript\/?$/.exec(pathname);
@@ -128,9 +181,7 @@ function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean 
         <details className="issue-feed-fold" open={kind.diff || open || undefined}>
           <summary>
             <span className="issue-feed-label">{kind.rest}</span>
-            <small className="issue-feed-detail">
-              {count} {count === 1 ? "line" : "lines"}
-            </small>
+            <small className="issue-feed-detail">{counted(count, "line")}</small>
           </summary>
           <pre
             aria-label={kind.rest}
@@ -149,72 +200,98 @@ function outputFold(entry: StatusActivity): boolean {
   return kind.title === null && !kind.diff && split >= 0 && entry.text.slice(split + 1) !== "";
 }
 
-function Session({ session, latest }: { session: TranscriptSession; latest: boolean }) {
+function Session({
+  session,
+  latest,
+  openOutput,
+}: {
+  session: TranscriptSession;
+  latest: boolean;
+  openOutput: boolean;
+}) {
   const at = session.entries[0]!.at;
   // As in the full view of the mockup, the latest session's last output starts open.
   const last = latest ? session.entries.findLastIndex(outputFold) : -1;
   return (
-    <section aria-label={`Session ${session.session}`} className="flex flex-col gap-2">
-      <h2 className="font-mono text-xs text-muted-foreground">
-        Session {session.session}
-        {Number.isNaN(Date.parse(at)) ? "" : `, started ${clock24(at)}`}
-      </h2>
+    <section aria-label={`Session ${session.session}`}>
+      <div className="ds-group">
+        <h2>
+          Session {session.session}
+          {Number.isNaN(Date.parse(at)) ? "" : `, started ${clock24(at)}`}
+        </h2>
+        <span className="ds-count">{counted(session.entries.length, "line")}</span>
+      </div>
       <div
         role={latest ? "log" : undefined}
         aria-label={latest ? "Agent transcript" : `Session ${session.session} transcript`}
-        className="issue-feed"
+        className="issue-feed transcript-feed"
       >
         {session.entries.map((entry, index) => (
-          <Entry key={index} entry={entry} open={index === last} />
+          <Entry key={index} entry={entry} open={openOutput || index === last} />
         ))}
       </div>
     </section>
   );
 }
 
-export function TranscriptSessions({ entries }: { entries: TranscriptEntry[] }) {
+export function TranscriptSessions({
+  entries,
+  filter = NO_FILTER,
+  openOutput = false,
+}: {
+  entries: TranscriptEntry[];
+  filter?: TranscriptFilter;
+  openOutput?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
-  const sessions = transcriptSessions(entries);
-  const latest = sessions.at(-1);
-  if (!latest) return null;
-  const earlier = sessions.slice(0, -1);
+  const filtered = filtering(filter);
+  const last = entries.at(-1)?.session;
+  const sessions = transcriptSessions(
+    filtered ? entries.filter((entry) => matchesFilter(entry, filter)) : entries,
+  );
+  if (sessions.length === 0) return <Notice>No lines match this filter.</Notice>;
+  const earlier = sessions.filter((session) => session.session !== last);
   return (
     <>
-      {earlier.length > 0 && (
-        <Button
+      {!filtered && earlier.length > 0 && (
+        <button
           type="button"
-          variant="neutral"
+          className="transcript-earlier"
           aria-expanded={expanded}
           onClick={() => setExpanded((open) => !open)}
-          className="self-start"
         >
           Earlier sessions ({earlier.length})
-        </Button>
+        </button>
       )}
-      {expanded &&
-        earlier.map((session) => (
-          <Session key={session.session} session={session} latest={false} />
-        ))}
-      <Session key={latest.session} session={latest} latest />
+      {sessions.map(
+        (session) =>
+          (expanded || filtered || session.session === last) && (
+            <Session
+              key={session.session}
+              session={session}
+              latest={session.session === last}
+              openOutput={openOutput}
+            />
+          ),
+      )}
     </>
   );
 }
 
 function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-md border border-border bg-card p-4 text-sm leading-relaxed">
-      {children}
-    </div>
-  );
+  return <p className="transcript-note">{children}</p>;
 }
 
 function TranscriptPage({ runId }: { runId: string | null }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [away, setAway] = useState(false);
   const [seen, setSeen] = useState(0);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [openOutput, setOpenOutput] = useState(false);
   const stick = useRef(true);
   const jumping = useRef(false);
   const count = useRef(0);
+  const jump = useRef(() => {});
   const entries =
     load.state === "ready" ? load.entries : load.state === "failed" ? load.entries : null;
   count.current = entries?.length ?? 0;
@@ -275,15 +352,22 @@ function TranscriptPage({ runId }: { runId: string | null }) {
     const interrupt = () => {
       jumping.current = false;
     };
+    const onKey = (event: KeyboardEvent) => {
+      interrupt();
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (typing(event.target)) return;
+      if (event.key === "o") setOpenOutput((open) => !open);
+      if (event.key === "l") jump.current();
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("wheel", interrupt, { passive: true });
     window.addEventListener("touchstart", interrupt, { passive: true });
-    window.addEventListener("keydown", interrupt);
+    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("wheel", interrupt);
       window.removeEventListener("touchstart", interrupt);
-      window.removeEventListener("keydown", interrupt);
+      window.removeEventListener("keydown", onKey);
     };
   }, []);
 
@@ -291,7 +375,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
     if (stick.current) scrollToBottom(false);
   }, [entries]);
 
-  const jump = () => {
+  jump.current = () => {
     stick.current = true;
     jumping.current = true;
     setAway(false);
@@ -299,39 +383,74 @@ function TranscriptPage({ runId }: { runId: string | null }) {
   };
 
   const fresh = Math.max(0, (entries?.length ?? 0) - seen);
-  const live = load.state === "ready";
   const sessionCount = entries?.at(-1)?.session ?? 0;
+  const outputs = entries?.filter(outputFold).length ?? 0;
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border bg-background">
-        <div className="mx-auto flex w-full max-w-[820px] flex-col gap-2 px-3 py-3 sm:px-4">
-          <h1 className="text-base font-heading tracking-tight">Full agent transcript</h1>
-          {runId && (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="transcript-page">
+      <Toolbar
+        title="Agent transcript"
+        summary={
+          runId && (
+            <div className="transcript-facts">
               {load.state !== "loading" && (
-                <span
-                  role="status"
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-current/40 px-2 py-0.5 font-mono text-xs",
-                    live ? "text-state-running" : "text-state-warn",
+                <span role="status">
+                  {load.state === "ready" ? (
+                    <StatusGlyph state="running" label="Live" />
+                  ) : (
+                    <StatusGlyph state="awaiting_input" label="Reconnecting" />
                   )}
-                >
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-                  {live ? "live" : "reconnecting"}
                 </span>
               )}
-              <p className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={runId}>
-                run {runId}
-                {sessionCount > 0 &&
-                  ` · ${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`}
-                {entries && ` · ${entries.length} ${entries.length === 1 ? "line" : "lines"}`}
-              </p>
+              <span className="transcript-run" title={runId}>
+                {runId}
+              </span>
+              {sessionCount > 0 && <span>{counted(sessionCount, "session")}</span>}
+              {entries && <span>{counted(entries.length, "line")}</span>}
             </div>
-          )}
-        </div>
-      </header>
-      <main className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-3 pb-20 pt-3 sm:px-4 sm:pt-4">
+          )
+        }
+        tabs={
+          entries?.length
+            ? FILTERS.map(({ id, label }) => (
+                <FilterTab
+                  key={id}
+                  label={label}
+                  count={
+                    entries.filter((entry) => matchesFilter(entry, { kind: id, query: "" })).length
+                  }
+                  active={filter.kind === id}
+                  onClick={() => setFilter((current) => ({ ...current, kind: id }))}
+                />
+              ))
+            : undefined
+        }
+        filters={
+          entries?.length ? (
+            <>
+              {outputs > 0 && (
+                <FilterTab
+                  label="Open output"
+                  count={outputs}
+                  active={openOutput}
+                  onClick={() => setOpenOutput((open) => !open)}
+                />
+              )}
+              <FilterField
+                label="Filter lines"
+                autoComplete="off"
+                aria-keyshortcuts="/"
+                value={filter.query}
+                onChange={(event) =>
+                  setFilter((current) => ({ ...current, query: event.target.value }))
+                }
+                ref={focusFilterOnSlash}
+              />
+            </>
+          ) : undefined
+        }
+      />
+      <main>
         {!runId && (
           <Notice>This link does not name a run. Open the transcript from a run in Paws.</Notice>
         )}
@@ -339,38 +458,32 @@ function TranscriptPage({ runId }: { runId: string | null }) {
         {load.state === "failed" && (
           <Notice>
             {load.message}{" "}
-            {load.message.startsWith("Sign in") && (
-              <a href={dashboardPath()} className="font-semibold underline underline-offset-4">
-                Open Paws
-              </a>
-            )}
+            {load.message.startsWith("Sign in") && <a href={dashboardPath()}>Open Paws</a>}
           </Notice>
         )}
         {entries && entries.length === 0 && <Notice>Waiting for agent output.</Notice>}
-        {entries && entries.length > 0 && <TranscriptSessions entries={entries} />}
+        {entries && entries.length > 0 && (
+          <TranscriptSessions entries={entries} filter={filter} openOutput={openOutput} />
+        )}
       </main>
       {away && entries && entries.length > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
-          <Button
-            type="button"
-            onClick={jump}
-            aria-label={
-              fresh > 0 ? `Jump to latest message, ${fresh} new` : "Jump to latest message"
-            }
-            className="pointer-events-auto px-4"
-          >
-            <ArrowDown aria-hidden="true" />
-            <span>
-              Latest
-              {fresh > 0 && (
-                <span className="ml-2 border-l border-current/30 pl-2 tabular-nums">
-                  {fresh} new
-                </span>
-              )}
-            </span>
-          </Button>
-        </div>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => jump.current()}
+          aria-label={fresh > 0 ? `Jump to latest message, ${fresh} new` : "Jump to latest message"}
+          className="transcript-latest"
+        >
+          {fresh > 0 ? `Latest, ${fresh} new` : "Latest"}
+        </Button>
       )}
+      <KeyboardFooter
+        shortcuts={[
+          ["/", "filter"],
+          ["o", "open output"],
+          ["l", "latest"],
+        ]}
+      />
     </div>
   );
 }

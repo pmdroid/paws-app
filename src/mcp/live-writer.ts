@@ -19,6 +19,7 @@ import {
   type WorkStartRecord,
   unfinishedMcpWorkCountSteps,
   workStartForKeySteps,
+  workStartSteps,
 } from "../db";
 import { setWorkDependenciesSteps } from "../intake";
 import {
@@ -213,8 +214,12 @@ function* startSteps(
   /** The repository the live check read before this transaction, for an advance start. */
   checkedRepository: string | null,
 ): Steps<StartWorkResult> {
-  const start = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
-  if (start === null || !visible(scope, start.repository)) return refused(input.id, NOT_FOUND);
+  const found = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
+  if (found === null) return refused(input.id, NOT_FOUND);
+  const start = yield* workStartSteps(q, found.itemId, true);
+  if (start === null || start.workspaceId !== scope.workspaceId)
+    return refused(input.id, NOT_FOUND);
+  if (!visible(scope, start.repository)) return refused(input.id, NOT_FOUND);
   if (start.repository === null)
     return refused(input.id, "Choose a repository for this work in Paws before it starts.");
   const item = yield* getWorkItemSteps(q, start.itemId);

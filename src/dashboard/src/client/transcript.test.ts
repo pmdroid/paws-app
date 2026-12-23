@@ -4,6 +4,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { TranscriptEntry } from "../contract";
 import {
+  entryKind,
+  matchesFilter,
   parseTranscript,
   transcriptFeedKind,
   TranscriptSessions,
@@ -84,6 +86,7 @@ test("each transcript line is a feed entry with the issue page's icon, title and
     expect(entries[5]!.querySelector("b")?.textContent).toBe("Read · completed");
     expect(container.querySelector(".issue-feed")?.getAttribute("role")).toBe("log");
     expect(transcriptFeedKind(line("system", "Agent turn ended: cancelled")).icon).toBe("running");
+    expect(entryKind(line("system", "Agent turn ended: cancelled"))).toBe("Turn");
     const diff = transcriptFeedKind(line("tool", "Edit\n@@ -1 +1 @@\n-a\n+b"));
     expect(diff).toMatchObject({ icon: "edit", rest: "Diff preview", diff: true });
     await act(async () => root.unmount());
@@ -137,6 +140,20 @@ test("the transcript page shows the latest session and keeps earlier ones behind
     const text = container.textContent ?? "";
     expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"));
     expect(text.indexOf("second")).toBeLessThan(text.indexOf("third"));
+    const show = async (query: string) =>
+      await act(async () =>
+        root.render(
+          createElement(TranscriptSessions, {
+            entries: [entry(1, "first"), entry(2, "second"), entry(3, "third")],
+            filter: { kind: "all", query },
+          }),
+        ),
+      );
+    await show("FIRST");
+    expect(container.querySelector("button")).toBeNull();
+    expect(headings().map((heading) => heading.split(",")[0])).toEqual(["Session 1"]);
+    await show("nothing");
+    expect(container.textContent).toBe("No lines match this filter.");
     await act(async () => root.unmount());
   } finally {
     for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
@@ -193,4 +210,18 @@ test("the full transcript colours diffs, uses the 24-hour clock and opens the la
     delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
     await window.happyDOM.close();
   }
+});
+
+test("the transcript filters split messages, tools and errors", () => {
+  const kinds = (kind: "messages" | "tools" | "errors") =>
+    (["thought", "action", "tool", "elicitation", "system", "ok", "err", "prompt"] as const).filter(
+      (entry) =>
+        matchesFilter(
+          { at: "2026-11-03T12:04:18.000Z", kind: entry, text: "" },
+          { kind, query: "" },
+        ),
+    );
+  expect(kinds("messages")).toEqual(["thought", "elicitation", "system", "ok", "prompt"]);
+  expect(kinds("tools")).toEqual(["action", "tool"]);
+  expect(kinds("errors")).toEqual(["err"]);
 });
