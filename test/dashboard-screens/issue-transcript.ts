@@ -7,7 +7,7 @@ import type {
   TranscriptEntry,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { showIssueView, statusApi, type Screen } from "./screen";
 
 // The issue page's agent transcript feed and its steer form, in the mockup's scenarios, and the
 // full transcript page. Fixture data only: the pictures are published.
@@ -122,14 +122,13 @@ async function showSteer(page: Page): Promise<void> {
 }
 
 async function detailed(page: Page): Promise<void> {
-  await page.locator("#issue-view-detailed").click();
+  await showIssueView(page, "detailed");
   await page.locator(".issue-feed-entry").first().waitFor();
   await showSteer(page);
 }
 
 async function simple(page: Page): Promise<void> {
-  await page.locator("#issue-view-simple").click();
-  await page.locator('#issue-view-simple[aria-pressed="true"]').waitFor();
+  await showIssueView(page, "simple");
   await showSteer(page);
 }
 
