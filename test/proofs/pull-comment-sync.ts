@@ -15,6 +15,7 @@ export default {
   ...mainMoved,
   covers: ["src/**/pull-comments.ts", "src/loop/orchestrator.ts", "src/merge/advance.ts"],
   summary: "GitHub feedback missed by the webhook reaches session and merge restarts.",
+  config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")
@@ -33,7 +34,7 @@ export default {
       : mainMoved.agent(input),
   readRepositoryConfig: async () =>
     parseRepositoryConfig(
-      'version: 1\nmerge:\n  review_apps: [cursor]\n  comment_quiet_seconds: 0\n  comment_max_wait_seconds: 0\n  ignore_comment_bots: ["vercel[bot]"]\n  ignore_comment_markers: ["<!-- status -->"]\n',
+      'version: 1\nmerge:\n  review_apps: [cursor]\n  ignore_comment_bots: ["vercel[bot]"]\n  ignore_comment_markers: ["<!-- status -->"]\n  comment_quiet_seconds: 0\n  comment_max_wait_seconds: 0\n',
     ),
   async run(proof) {
     proof.github.queue!.branches.clear();

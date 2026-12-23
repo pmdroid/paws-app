@@ -1,5 +1,5 @@
 {
-  "id": "4c1e875a-eedd-4dfd-a4fb-b36eb803b688",
+  "id": "d7ed8ea1-5531-4ffc-8b12-97ae720003f3",
   "prevId": "b7c4e2a1-5d3f-4e8a-9c16-0f2a7d91e364",
   "version": "7",
   "dialect": "postgresql",
@@ -6190,6 +6190,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "checkpoint": {
           "name": "checkpoint",
@@ -24160,172 +24166,6 @@
         "session_activity_kind": {
           "name": "session_activity_kind",
           "value": "kind IN ('thought', 'action', 'response', 'error')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.session_message": {
-      "name": "session_message",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "request_key": {
-          "name": "request_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "session_message_item_state": {
-          "name": "session_message_item_state",
-          "columns": [
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sequence",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "session_message_pending": {
-          "name": "session_message_pending",
-          "columns": [
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sequence",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "state IN ('pending','delivering')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "session_message_item_id_work_item_id_fk": {
-          "name": "session_message_item_id_work_item_id_fk",
-          "tableFrom": "session_message",
-          "tableTo": "work_item",
-          "columnsFrom": ["item_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "session_message_request_key_unique": {
-          "name": "session_message_request_key_unique",
-          "nullsNotDistinct": false,
-          "columns": ["request_key"]
-        },
-        "session_message_item_sequence_unique": {
-          "name": "session_message_item_sequence_unique",
-          "nullsNotDistinct": false,
-          "columns": ["item_id", "sequence"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "session_message_sequence_positive": {
-          "name": "session_message_sequence_positive",
-          "value": "sequence > 0"
-        },
-        "session_message_state": {
-          "name": "session_message_state",
-          "value": "state IN ('pending','delivering','delivered','refused')"
         }
       },
       "isRLSEnabled": false

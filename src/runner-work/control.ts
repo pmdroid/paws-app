@@ -1,8 +1,9 @@
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
-import { RunnerCapacityWait } from "../core";
+import { RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
+import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
   activeAccountRunnerWorkSteps,
@@ -39,6 +40,7 @@ import {
   lastInstanceHeartbeatSteps,
   linearSessionClientIdSteps,
   listSkillsSteps,
+  lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
   noteRunnerLiveReportSteps,
@@ -527,6 +529,7 @@ export function createRunnerWork(options: {
       command.type !== "task"
     )
       throw new Error("Work command is required.");
+    yield* lockWorkRelationsSteps(q, command.workspaceId);
     const at = now();
     const accepting = yield* runnerSteps(q, command.runnerId, true);
     if (
@@ -569,6 +572,8 @@ export function createRunnerWork(options: {
       )
         throw new Error("Run assignment repository or task changed.");
     }
+    if (item.state === "queued" && (yield* blockingIssuesSteps(q, item.id)).length > 0)
+      throw new RunnerBlockedError("Run waits for blockers.");
     const owner = yield* runTeardownOwnerSteps(q, command.runId);
     if (owner !== null) throw new RunnerTeardownPending([owner]);
     const previous = yield* runnerWorkAssignmentSteps(q, command.runId);

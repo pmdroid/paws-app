@@ -463,6 +463,7 @@ import {
   RUNNER_OVERLOADED_REASON,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
+  RunnerBlockedError,
   RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
@@ -596,6 +597,8 @@ import {
   hasLiveIssueVm,
   latestItemIssueVmSteps,
   workspaceMemberSteps,
+  lockWorkRelationsSteps,
+  workStartSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
   listPresentDelegationItemsSteps,
@@ -3607,6 +3610,12 @@ export class Orchestrator {
       if (error instanceof PolicyReadUnavailable) throw error;
       const itemId = readString(job.payload, "itemId");
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (
+        error instanceof RunnerBlockedError ||
+        (item?.state === "queued" &&
+          (await this.store.run((q) => blockingIssuesSteps(q, item!.id))).length > 0)
+      )
+        return;
       const spent = spendSplitIn(error);
       if (item && spent) {
         await settleItemAwake(waits, item.id);
@@ -4744,7 +4753,7 @@ export class Orchestrator {
     turn = false,
     spent?: SpendHold,
   ): Promise<boolean> {
-    if (!this.options.remoteExecution || item.sessionKey === null) return false;
+    if (!this.options.remoteExecution || this.questionSession(item) === null) return false;
     const hold = spent ?? (await this.spendHold(item, payload, turn));
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
@@ -4797,10 +4806,14 @@ export class Orchestrator {
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
     return this.store.transaction(function* (q) {
+      const start = yield* workStartSteps(q, item.id);
+      if (start) yield* lockWorkRelationsSteps(q, start.workspaceId);
       const current = yield* getWorkItemSteps(q, item.id);
       if (!current || current.version !== item.version || current.cancelRequested) return null;
-      if (current.state === "queued")
-        return yield* applyWorkItemEventSteps(q, item.id, "dispatched");
+      if (current.state === "queued") {
+        if ((yield* blockingIssuesSteps(q, current.id)).length > 0) return null;
+        return yield* applyWorkItemEventSteps(q, current.id, "dispatched");
+      }
       return current.state === "running" ? current : null;
     });
   }
@@ -8948,7 +8961,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     help: CloseoutHelp,
     stop: { early: number | null; seen: string[] } | null = null,
   ): Promise<boolean> {
-    if (!linkAskAvailable(this.options.publicUrl) || item.sessionKey !== sessionId) return false;
+    if (!linkAskAvailable(this.options.publicUrl) || this.questionSession(item) !== sessionId)
+      return false;
     await this.pullCloseoutEvidence(item);
     let rounds: ReviewRounds;
     try {

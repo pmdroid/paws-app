@@ -37,7 +37,12 @@ export function* itemOrderBlockersSteps(
   const unmet: ItemOrderBlocker[] = [];
   for (const node of nodes) {
     const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
-    if (blocker && !blocker.cancelRequested && isBlockerSatisfied(blocker)) continue;
+    if (
+      blocker &&
+      !blocker.cancelRequested &&
+      (isBlockerSatisfied(blocker) || (blocker.splitClosed && blocker.state === "completed"))
+    )
+      continue;
     unmet.push({ node, key: blocker?.key ?? node.ref });
   }
   return unmet;

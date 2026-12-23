@@ -97,6 +97,7 @@ export * from "./session-activity";
 export * from "./session-messages";
 export * from "./session-mirror";
 export * from "./work-item-files";
+export * from "./work-archive";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";

@@ -44,7 +44,13 @@ const DecideFileBody = z
   .object({ id: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
   .strict();
 const DecideStartBody = z
-  .object({ itemId: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
+  .object({
+    itemId: z.string().min(1).max(64),
+    connectionId: z.string().min(1).max(64),
+    version: z.number().int().nonnegative(),
+    requestedAt: z.iso.datetime(),
+    decision: z.enum(["approve", "refuse"]),
+  })
   .strict();
 
 type McpConnectionState = "active" | "expired" | "revoked";
@@ -288,6 +294,11 @@ async function decideStart(request: Request, options: McpConnectionsOptions): Pr
     deciderId: userId,
     itemId: parsed.data.itemId,
     decision: parsed.data.decision,
+    expected: {
+      connectionId: parsed.data.connectionId,
+      version: parsed.data.version,
+      requestedAt: parsed.data.requestedAt,
+    },
     readRepository: options.readRepository ?? unconfirmedRepositoryAccess,
     now,
   });

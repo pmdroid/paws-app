@@ -206,6 +206,7 @@ export default {
         ownRunnerFree: (q, itemId, profile, at) =>
           ownRunnerFreeSteps(q, store, { itemId, ...profile, now: at }),
         eligibleRunner: async () => null,
+        issueVmProvidersAvailable: () => providerEnabled,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
           if (!scope) throw new Error("No item owner");
@@ -266,7 +267,7 @@ export default {
           .where(eq(q.t.workItemRepository.itemId, itemId)),
       );
     };
-    const classifyOnStart = async (itemId: string) => {
+    const classifyOnStart = async (itemId: string, issueVmIntake: boolean) => {
       await ensureLinearSession(store, {
         sessionId: `session-${itemId}`,
         issueId: ACME.issueId,
@@ -279,7 +280,26 @@ export default {
         (q) =>
           q.orm
             .update(q.t.workItem)
-            .set({ taskKey: itemId, linearIssueId: ACME.issueId })
+            .set({
+              taskKey: itemId,
+              linearIssueId: ACME.issueId,
+              ...(issueVmIntake
+                ? {
+                    brief: {
+                      issue: {
+                        title: "Count widgets per shelf",
+                        source: "linear",
+                        issueId: ACME.issueId,
+                        identifier: ACME.identifier,
+                        description: "Write the shelf count to widgets.txt.",
+                        acceptanceCriteria: null,
+                      },
+                      epic: null,
+                      issueVmIntake: true,
+                    },
+                  }
+                : {}),
+            })
             .where(eq(q.t.workItem.id, itemId)),
       );
     };
@@ -291,7 +311,7 @@ export default {
     ) => {
       await bind(itemId);
       if (ownerUserId !== userId) await store.run((q) => setItemOwnerSteps(q, itemId, ownerUserId));
-      if (classify) await classifyOnStart(itemId);
+      if (classify) await classifyOnStart(itemId, runnerId === undefined);
       const jobId = await enqueueJob(store, {
         queue: JOB_KIND.start,
         payload: { itemId },

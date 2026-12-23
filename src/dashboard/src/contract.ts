@@ -138,6 +138,8 @@ export interface StatusItem {
   links: StatusLink[];
   /** `work_item.version`, which changes with every change of the item. */
   version?: number;
+  archivedAt?: string;
+  archivable?: boolean;
   /** `work_item.id`: one delegation of the issue, which `id` names across delegations. */
   workItemId?: string;
   /** Completed, merged, cancelled or failed with no stuck agent: no execution controls to ask for. */
@@ -174,6 +176,18 @@ export interface StatusItem {
   origin?: StatusItemOrigin;
   /** Where a start asked for work added through MCP stands. Absent for any other work. */
   start?: StatusItemStart;
+  relations?: StatusWorkRelations;
+}
+
+export interface StatusWorkRelations {
+  version: number;
+  dependsOn: string[];
+  parentKey: string | null;
+  parentManaged: boolean;
+  readiness: "ready" | "blocked" | "finished" | "cancelled";
+  blocking: string[];
+  canEdit: boolean;
+  reason: string | null;
 }
 
 export const ORIGIN_VIAS = ["mcp"] as const;
@@ -731,6 +745,8 @@ export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
 /** `POST` `{ itemId }`: dismiss a follow-up kept in Paws before it starts. */
 export const FOLLOW_UP_DISMISS_PATH = "/api/follow-ups/dismiss";
 
+export const WORK_ARCHIVE_PATH = "/api/work/archive";
+
 /** One Closeout run of a candidate (head and policy), oldest first in `StatusVerdict.attempts`. */
 export interface StatusCloseoutAttempt {
   number: number;
@@ -908,6 +924,9 @@ export type IssueListItem = Pick<
   | "ownerId"
   | "currentPhase"
   | "origin"
+  | "version"
+  | "archivedAt"
+  | "archivable"
 > & {
   agent?: string;
   finishedAt?: string;
@@ -936,6 +955,9 @@ export function issueListItem(item: StatusItem): IssueListItem {
     currentPhase,
     origin,
     session,
+    version,
+    archivedAt,
+    archivable,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -952,6 +974,9 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(held === undefined ? {} : { held }),
     ...(currentPhase === undefined ? {} : { currentPhase }),
     ...(origin === undefined ? {} : { origin }),
+    ...(version === undefined ? {} : { version }),
+    ...(archivedAt === undefined ? {} : { archivedAt }),
+    ...(archivable === true ? { archivable: true } : {}),
     ...(session === undefined ? {} : { linearUrl: session.url }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
@@ -1574,6 +1599,9 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...(body.ownerId === undefined ? {} : { ownerId: text(body, "ownerId", path) }),
     ...(body.agent === undefined ? {} : { agent: text(body, "agent", path) }),
     ...(body.finishedAt === undefined ? {} : { finishedAt: dateString(body, "finishedAt", path) }),
+    ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
+    ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
     ...(body.pullNumber === undefined ? {} : { pullNumber: count(body, "pullNumber", path) }),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
@@ -2562,6 +2590,8 @@ function readItem(input: unknown, index: number): StatusItem {
     pr: readPr(body.pr, `${path}.pr`),
     links: readLinks(body.links, `${path}.links`),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
+    ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.noControls === undefined ? {} : { noControls: boolean(body, "noControls", path) }),
     ...(body.queue === undefined ? {} : { queue: readQueue(body.queue, `${path}.queue`) }),
@@ -2611,6 +2641,27 @@ function readItem(input: unknown, index: number): StatusItem {
     ...readCurrentPhase(body, path),
     ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
     ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
+    ...(body.relations === undefined
+      ? {}
+      : { relations: readWorkRelations(body.relations, `${path}.relations`) }),
+  };
+}
+
+function readWorkRelations(input: unknown, path: string): StatusWorkRelations {
+  const body = object(input, path);
+  return {
+    version: count(body, "version", path),
+    dependsOn: stringArray(body, "dependsOn", path),
+    parentKey: nullableText(body, "parentKey", path),
+    parentManaged: boolean(body, "parentManaged", path),
+    readiness: oneOf(
+      string(body, "readiness", path),
+      ["ready", "blocked", "finished", "cancelled"],
+      `${path}.readiness`,
+    ),
+    blocking: stringArray(body, "blocking", path),
+    canEdit: boolean(body, "canEdit", path),
+    reason: nullableText(body, "reason", path),
   };
 }
 

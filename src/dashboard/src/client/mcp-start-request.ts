@@ -7,7 +7,12 @@ const REQUESTS_PATH = "/api/mcp-connections/start-requests";
 const DECIDE_PATH = "/api/mcp-connections/start-requests/decide";
 const CONNECTIONS_PATH = "/api/mcp-connections";
 
-type Pending = { requestedAt: string; client: string | null };
+type Pending = {
+  connectionId: string;
+  version: number;
+  requestedAt: string;
+  client: string | null;
+};
 type Decision = "approve" | "refuse";
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -19,7 +24,13 @@ function pendingFor(itemId: string, requests: unknown, connections: unknown): Pe
   const found = (listed?.["startRequests"] as unknown[] | undefined)?.find(
     (entry) => record(entry) && entry["itemId"] === itemId,
   );
-  if (!record(found) || typeof found["requestedAt"] !== "string") return null;
+  if (
+    !record(found) ||
+    typeof found["connectionId"] !== "string" ||
+    typeof found["version"] !== "number" ||
+    typeof found["requestedAt"] !== "string"
+  )
+    return null;
   const connection =
     record(connections) && Array.isArray(connections["connections"])
       ? (connections["connections"] as unknown[]).find(
@@ -30,11 +41,16 @@ function pendingFor(itemId: string, requests: unknown, connections: unknown): Pe
     record(connection) && typeof connection["client"] === "string" && connection["client"].trim()
       ? connection["client"]
       : null;
-  return { requestedAt: found["requestedAt"], client };
+  return {
+    connectionId: found["connectionId"],
+    version: found["version"],
+    requestedAt: found["requestedAt"],
+    client,
+  };
 }
 
 /** The line a pending request shows. The client's name is untrusted: text only, in quotes. */
-export function startRequestLine(pending: Pending): string {
+export function startRequestLine(pending: Pick<Pending, "client">): string {
   return pending.client === null
     ? "Start requested through an external agent"
     : `Start requested through “${pending.client}”`;
@@ -89,6 +105,7 @@ export function createMcpStartRequest(reload: () => Promise<void>) {
   async function decide(decision: Decision) {
     if (busy || !itemId || !pending) return;
     const target = itemId;
+    const waiting = pending;
     busy = decision;
     message = "";
     paint();
@@ -96,7 +113,13 @@ export function createMcpStartRequest(reload: () => Promise<void>) {
       const response = await fetch(DECIDE_PATH, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-        body: JSON.stringify({ itemId: target, decision }),
+        body: JSON.stringify({
+          itemId: target,
+          connectionId: waiting.connectionId,
+          version: waiting.version,
+          requestedAt: waiting.requestedAt,
+          decision,
+        }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok)
