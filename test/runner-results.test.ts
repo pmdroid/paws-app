@@ -15,7 +15,7 @@ test("remote agent results and question answers persist with immutable grant-bou
       assert(passed, name);
       observations.push(name);
     });
-    assert.equal(observations.length, 3);
+    assert.equal(observations.length, 4);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

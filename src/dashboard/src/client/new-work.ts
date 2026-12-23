@@ -1,3 +1,5 @@
+import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
+import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
@@ -24,6 +26,7 @@ export type NewWorkFields = {
   acceptanceCriteria: string;
   repository: string;
   mode: string;
+  proposedPriority?: ProposedPriority;
   /** Files to attach to the work. They are sent with the form and kept before it starts. */
   files?: readonly File[];
 };
@@ -37,6 +40,8 @@ export type ProposedWork = {
   acceptanceCriteria: string | null;
   repository: string | null;
   mode: string;
+  proposedPriority?: ProposedPriority;
+  proposedByName?: string | null;
 };
 
 export type WorkTemplate = {
@@ -55,6 +60,92 @@ const MODE_LABELS: Record<string, string> = {
   artifact: "Make a file",
   plan: "Write a plan",
 };
+
+const PRIORITY_LABELS: Record<ProposedPriority, string> = {
+  high: "High",
+  normal: "Normal",
+  low: "Low",
+};
+
+const PRIORITY_RANK: Record<ProposedPriority, number> = { high: 0, normal: 1, low: 2 };
+
+function priorityOf(value: unknown): ProposedPriority {
+  return (PROPOSED_PRIORITIES as readonly string[]).includes(value as string)
+    ? (value as ProposedPriority)
+    : "normal";
+}
+
+function compareProposals(left: ProposedWork, right: ProposedWork): number {
+  return (
+    PRIORITY_RANK[priorityOf(left.proposedPriority)] -
+      PRIORITY_RANK[priorityOf(right.proposedPriority)] ||
+    (left.key < right.key ? -1 : left.key > right.key ? 1 : 0) ||
+    left.itemId.localeCompare(right.itemId)
+  );
+}
+
+type NewWorkDraft = Omit<NewWorkFields, "files">;
+
+function newWorkDraftTarget(): DraftTarget {
+  return { form: "new-work", targetId: "" };
+}
+
+function defaultNewWorkMode(options: NewWorkOptions): string {
+  return options.modes.includes("code") ? "code" : (options.modes[0] ?? "code");
+}
+
+function isNewWorkDraftEmpty(draft: NewWorkDraft, options: NewWorkOptions): boolean {
+  return (
+    draft.title === "" &&
+    draft.brief === "" &&
+    draft.acceptanceCriteria === "" &&
+    draft.repository === "" &&
+    draft.mode === defaultNewWorkMode(options) &&
+    priorityOf(draft.proposedPriority) === "normal"
+  );
+}
+
+function readNewWorkDraft(options: NewWorkOptions): NewWorkDraft | null {
+  const raw = readTextDraft(newWorkDraftTarget());
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    const text = (name: string) => (typeof record[name] === "string" ? record[name] : "");
+    const repository = text("repository");
+    const mode = text("mode");
+    const draft: NewWorkDraft = {
+      title: text("title"),
+      brief: text("brief"),
+      acceptanceCriteria: text("acceptanceCriteria"),
+      repository: options.repositories.includes(repository) ? repository : "",
+      mode: options.modes.includes(mode) ? mode : defaultNewWorkMode(options),
+      proposedPriority: priorityOf(record["proposedPriority"]),
+    };
+    return isNewWorkDraftEmpty(draft, options) ? null : draft;
+  } catch {
+    return null;
+  }
+}
+
+function writeNewWorkDraft(draft: NewWorkDraft, options: NewWorkOptions): void {
+  if (isNewWorkDraftEmpty(draft, options)) {
+    writeTextDraft(newWorkDraftTarget(), null);
+    return;
+  }
+  writeTextDraft(
+    newWorkDraftTarget(),
+    JSON.stringify({
+      title: draft.title,
+      brief: draft.brief,
+      acceptanceCriteria: draft.acceptanceCriteria,
+      repository: draft.repository,
+      mode: draft.mode,
+      proposedPriority: priorityOf(draft.proposedPriority),
+    }),
+  );
+}
 
 /** The form's options, or null when the person may not start work. */
 export function parseNewWorkOptions(body: unknown): NewWorkOptions | null {
@@ -86,13 +177,18 @@ function parsedProposal(value: unknown): ProposedWork | null {
     acceptanceCriteria: text("acceptanceCriteria"),
     repository: text("repository"),
     mode: text("mode") ?? "code",
+    proposedPriority: priorityOf(value["proposedPriority"] ?? value["priority"]),
+    proposedByName: text("proposedByName"),
   };
 }
 
 export function parseProposals(body: unknown): ProposedWork[] {
   const list = Array.isArray(body) ? body : record(body) ? body["proposals"] : [];
   return Array.isArray(list)
-    ? list.map(parsedProposal).filter((proposal): proposal is ProposedWork => proposal !== null)
+    ? list
+        .map(parsedProposal)
+        .filter((proposal): proposal is ProposedWork => proposal !== null)
+        .sort(compareProposals)
     : [];
 }
 
@@ -127,10 +223,17 @@ export function renderTemplateList(templates: readonly WorkTemplate[]): string {
 }
 
 export function renderProposalList(proposals: readonly ProposedWork[]): string {
-  const item = (proposal: ProposedWork) =>
-    `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span></div><p class="muted">${esc(proposal.repository ?? "Choose later")} · ${esc(MODE_LABELS[proposal.mode] ?? proposal.mode)}</p></div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
-  const rows = proposals.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${proposals.map(item).join("")}</ul>`
+  const item = (proposal: ProposedWork) => {
+    const priority = priorityOf(proposal.proposedPriority);
+    const proposer =
+      typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
+        ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
+        : "";
+    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(proposal.repository ?? "Choose later")} · ${esc(MODE_LABELS[proposal.mode] ?? proposal.mode)}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
+  };
+  const ordered = [...proposals].sort(compareProposals);
+  const rows = ordered.length
+    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${ordered.map(item).join("")}</ul>`
     : `<p class="muted" data-proposals-empty>No saved proposals yet. Save one for later to keep it here.</p>`;
   return `<section data-proposals aria-label="Saved proposals"><h3>Saved proposals</h3>${rows}</section>`;
 }
@@ -145,6 +248,10 @@ export function renderNewWork(options: NewWorkOptions): string {
         `<option value="${esc(mode)}"${mode === "code" ? " selected" : ""}>${esc(MODE_LABELS[mode] ?? mode)}</option>`,
     )
     .join("");
+  const priorities = PROPOSED_PRIORITIES.map(
+    (priority) =>
+      `<option value="${esc(priority)}"${priority === "normal" ? " selected" : ""}>${esc(PRIORITY_LABELS[priority])}</option>`,
+  ).join("");
   const only = options.repositories.length === 1;
   const row = (label: string, name: string, hint: string, control: string) =>
     settingsRow({ label, controlId: `new-work-${name}`, ...(hint ? { hint } : {}) }, control);
@@ -157,7 +264,7 @@ export function renderNewWork(options: NewWorkOptions): string {
     title: "New work",
     submit: "Start work",
     actions:
-      '<button type="button" class="btn" data-new-work-save>Save for later</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
+      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Save for later</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
     rows: [
       row(
         "Title",
@@ -184,6 +291,12 @@ export function renderNewWork(options: NewWorkOptions): string {
         `<select ${field("repository")}><option value=""${only ? "" : " selected"}>Choose later</option>${only ? repositories.replace("<option ", "<option selected ") : repositories}</select>`,
       ),
       row("Mode", "mode", "", `<select ${field("mode", false)}>${modes}</select>`),
+      row(
+        "Priority",
+        "proposedPriority",
+        "Higher priority saved proposals are listed first. This does not change how work runs.",
+        `<select ${field("proposedPriority")}>${priorities}</select>`,
+      ),
       row(
         "Template name",
         "templateName",
@@ -223,6 +336,7 @@ export function newWorkBody(fields: NewWorkFields, clientToken: string) {
     acceptanceCriteria: fields.acceptanceCriteria.trim() ? fields.acceptanceCriteria : null,
     repository: fields.repository || null,
     mode: fields.mode || "code",
+    proposedPriority: priorityOf(fields.proposedPriority),
   };
 }
 
@@ -233,6 +347,7 @@ function proposalFieldBody(fields: NewWorkFields) {
     acceptanceCriteria: fields.acceptanceCriteria.trim() || null,
     repository: fields.repository.trim() || null,
     mode: fields.mode || "code",
+    proposedPriority: priorityOf(fields.proposedPriority),
   };
 }
 
@@ -269,7 +384,8 @@ export function createNewWorkSubmit(
         const answer: unknown = await response.json().catch(() => null);
         const answerRecord =
           typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
-        if (!response.ok)
+        if (!response.ok) {
+          if (response.status === 401) clearAllTextDrafts();
           return {
             ok: false as const,
             error:
@@ -277,6 +393,7 @@ export function createNewWorkSubmit(
                 ? answerRecord["error"]
                 : "The work could not start.",
           };
+        }
         if (typeof answerRecord["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;
@@ -328,6 +445,7 @@ async function postProposal(
     });
     const answer: unknown = await response.json().catch(() => null);
     if (!response.ok) {
+      if (response.status === 401) clearAllTextDrafts();
       const error =
         record(answer) && typeof answer["error"] === "string"
           ? answer["error"]
@@ -470,7 +588,34 @@ export function createNewWork(open: (key: string) => Promise<void>) {
   function attach(element: HTMLElement, shown: NewWorkOptions): void {
     renderMarkup(element, renderNewWork({ ...shown, proposals, templates }));
     focusOnOpen(element);
-    const form = element.querySelector("form");
+    const form = element.querySelector<HTMLFormElement>("form");
+    const discard = element.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    restoreDraft(form, shown);
+    const saveDraft = () => {
+      if (!form || editing !== null || editingTemplate !== null || !local || !options) return;
+      const data = new FormData(form);
+      const field = (name: string) => String(data.get(name) ?? "");
+      const draft = {
+        title: field("title"),
+        brief: field("brief"),
+        acceptanceCriteria: field("acceptanceCriteria"),
+        repository: field("repository"),
+        mode: field("mode"),
+        proposedPriority: priorityOf(field("proposedPriority")),
+      };
+      writeNewWorkDraft(draft, options);
+      if (discard) discard.hidden = isNewWorkDraftEmpty(draft, options);
+    };
+    form?.addEventListener("input", saveDraft);
+    form?.addEventListener("change", saveDraft);
+    discard?.addEventListener("click", () => {
+      if (editing !== null || editingTemplate !== null) return;
+      writeTextDraft(newWorkDraftTarget(), null);
+      form?.reset();
+      showFiles([]);
+      showError(null);
+      discard.hidden = true;
+    });
     form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void sendFields("start");
@@ -521,6 +666,25 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         void loadTemplate(templateId, templateAction === "edit");
       else if (templateAction === "remove") void removeTemplate(templateId);
     });
+  }
+
+  function restoreDraft(form: HTMLFormElement | null, shown: NewWorkOptions): void {
+    if (!form || !local) return;
+    const draft = readNewWorkDraft(shown);
+    for (const [name, value] of Object.entries(draft ?? {})) {
+      const field = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        `[name="${name}"]`,
+      );
+      if (field && typeof value === "string") field.value = value;
+    }
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = !draft;
+  }
+
+  function clearNewDraft(): void {
+    writeTextDraft(newWorkDraftTarget(), null);
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = true;
   }
 
   function showFiles(files: readonly File[]): void {
@@ -663,6 +827,10 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       editing = null;
       editingTemplate = edit ? template : null;
       loadFields(form, fields, edit ? template.name : "");
+      setField(form, "proposedPriority", "normal");
+      if (!edit) writeNewWorkDraft({ ...fields, proposedPriority: "normal" }, fresh);
+      const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+      if (discard) discard.hidden = edit;
       showStatus(edit ? "Editing template." : "Template loaded. Review it before starting.");
       form.querySelector<HTMLElement>('[name="title"]')?.focus();
     } finally {
@@ -741,6 +909,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     editingTemplate = null;
     setField(form, "templateName", "");
     editing = proposal;
+    const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
+    if (discard) discard.hidden = true;
     const select = repositorySelect(form);
     for (const old of form.querySelectorAll("option[data-proposal-repository]")) old.remove();
     if (
@@ -763,6 +933,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     set("acceptanceCriteria", proposal.acceptanceCriteria ?? "");
     set("repository", proposal.repository ?? "");
     set("mode", proposal.mode);
+    set("proposedPriority", priorityOf(proposal.proposedPriority));
     const file = form.querySelector<HTMLInputElement>('input[type="file"]');
     if (file) file.value = "";
     showFiles([]);
@@ -777,15 +948,17 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     for (const old of form?.querySelectorAll("option[data-proposal-repository]") ?? [])
       old.remove();
     form?.reset();
+    if (options) restoreDraft(form ?? null, options);
   }
 
   function updateProposal(next: ProposedWork, remove = false): void {
     changes++;
-    proposals = remove
+    const updated = remove
       ? proposals.filter((entry) => entry.itemId !== next.itemId)
       : proposals.some((entry) => entry.itemId === next.itemId)
         ? proposals.map((entry) => (entry.itemId === next.itemId ? next : entry))
         : [...proposals, next];
+    proposals = updated.sort(compareProposals);
     paintProposals();
   }
 
@@ -804,6 +977,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       acceptanceCriteria: text("acceptanceCriteria"),
       repository: text("repository"),
       mode: text("mode"),
+      proposedPriority: priorityOf(text("proposedPriority") || text("priority")),
       files: data
         .getAll("file")
         .filter((value): value is File => typeof value !== "string" && value.size > 0),
@@ -825,6 +999,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
         const result = await postProposal(newWorkBody(fields, saveToken));
         if (!result.ok) return showError(result.error);
         saveToken = null;
+        clearNewDraft();
         form.reset();
         showFiles([]);
         editingTemplate = null;
@@ -840,6 +1015,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
           acceptanceCriteria: target.acceptanceCriteria,
           repository: target.repository,
           mode: target.mode,
+          proposedPriority: priorityOf(target.proposedPriority),
         };
         let current = target;
         if (JSON.stringify(body) !== JSON.stringify(stored)) {
@@ -874,6 +1050,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       }
       const result = await submit(fields);
       if (!result.ok) return showError(result.error);
+      clearNewDraft();
       form.reset();
       showFiles([]);
       editingTemplate = null;
@@ -887,6 +1064,8 @@ export function createNewWork(open: (key: string) => Promise<void>) {
 
   async function decideProposal(itemId: string, action: string): Promise<void> {
     if (busy) return;
+    // Starting the row being edited must submit the same versioned edits as the form.
+    if (action === "start" && editing?.itemId === itemId) return sendFields("start");
     const proposal = proposals.find((entry) => entry.itemId === itemId);
     if (!proposal) return;
     showError(null);

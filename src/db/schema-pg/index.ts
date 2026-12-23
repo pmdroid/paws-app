@@ -41,6 +41,7 @@ export * from "./mcp-writes";
 export * from "./work-start";
 export * from "./work-template";
 export * from "./session-activity";
+export * from "./session-messages";
 export * from "./session-mirror";
 export * from "./linear-plugin-path";
 export * from "./work-item-files";

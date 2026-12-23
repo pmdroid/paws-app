@@ -1,5 +1,5 @@
 {
-  "id": "882af17c-d37e-46c0-b1d9-72451691e8fd",
+  "id": "d7ed8ea1-5531-4ffc-8b12-97ae720003f3",
   "prevId": "b7c4e2a1-5d3f-4e8a-9c16-0f2a7d91e364",
   "version": "7",
   "dialect": "postgresql",
@@ -6190,6 +6190,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "checkpoint": {
           "name": "checkpoint",
@@ -24028,131 +24034,6 @@
         "work_start_started": {
           "name": "work_start_started",
           "value": "(started_by IS NULL) = (started_at IS NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.work_template": {
-      "name": "work_template",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "brief": {
-          "name": "brief",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "acceptance_criteria": {
-          "name": "acceptance_criteria",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "repository": {
-          "name": "repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mode": {
-          "name": "mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "work_template_owner": {
-          "name": "work_template_owner",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "work_template_workspace_id_workspace_id_fk": {
-          "name": "work_template_workspace_id_workspace_id_fk",
-          "tableFrom": "work_template",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "work_template_user_id_workspace_user_id_fk": {
-          "name": "work_template_user_id_workspace_user_id_fk",
-          "tableFrom": "work_template",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["user_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "work_template_mode": {
-          "name": "work_template_mode",
-          "value": "mode IN ('code', 'answer', 'artifact', 'plan')"
         }
       },
       "isRLSEnabled": false

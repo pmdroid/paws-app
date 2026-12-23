@@ -2,6 +2,7 @@ export default [
   "run-files",
   "skills",
   "evidence",
+  "intake",
   "journal",
   "core",
   "credentials",

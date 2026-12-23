@@ -8,6 +8,7 @@ import {
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
+  WORK_ARCHIVE_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
   type IssueCheckLogResponse,
@@ -31,6 +32,7 @@ import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
 import { createWorkFiles } from "./work-files";
+import { createIssueRelations } from "./issue-relations-submit";
 import { readCsrfToken } from "./csrf";
 import {
   issueFilterFromSearch,
@@ -71,14 +73,20 @@ import { createExecutionControls } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
 import {
+  discardLinkAskClick,
   dismissClosedQuestionClick,
   rememberLinkAskDraft,
   stopFromLinkAsk,
   submitLinkAsk,
 } from "./link-ask-submit";
-import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import {
+  discardQuestionAnswerClick,
+  rememberQuestionAnswerDraft,
+  submitQuestionAnswer,
+} from "./question-answer-submit";
 import { questionShortcut } from "./question-shortcuts";
 import {
+  discardSessionMessageClick,
   rememberSessionMessageDraft,
   steerShortcut,
   submitSessionMessage,
@@ -113,6 +121,7 @@ const router = shell.router;
 
 const issueCosts = createIssueCosts();
 const workFiles = createWorkFiles();
+const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
 const newWork = createNewWork(async (key) => {
@@ -565,6 +574,39 @@ async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promis
   }
 }
 
+async function setWorkArchived(button: HTMLButtonElement, archived: boolean): Promise<void> {
+  const itemId = button.dataset["workItem"] ?? "";
+  const row = button.closest<HTMLElement>(".issue-row") ?? button.parentElement;
+  row?.querySelector("[data-work-archive-error]")?.remove();
+  button.disabled = true;
+  try {
+    const response = await fetch(WORK_ARCHIVE_PATH, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify({
+        itemId,
+        version: Number(button.dataset["version"] ?? ""),
+        archived,
+      }),
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      throw new Error(typeof body?.error === "string" ? body.error : "Paws could not save that.");
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.setWorkArchived.fetch", itemId);
+    button.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["workArchiveError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
+}
+
 function mergeSearch(): { filter: LaneFilter; query: string } {
   const params = new URLSearchParams(router.state.location.search);
   return { filter: params.get("lanes") === "mine" ? "mine" : "all", query: params.get("q") ?? "" };
@@ -835,6 +877,9 @@ function paint(): void {
       ? (workFilesRoot?.dataset.item ?? null)
       : null,
   );
+  issueRelations.mount(
+    openDetail(model) ? document.querySelector<HTMLElement>("#issue-relations") : null,
+  );
   evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
   if (openLinkedCheck()) return;
@@ -1082,6 +1127,12 @@ function onClick(event: MouseEvent): void {
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
   if (dismissClosedQuestionClick(event)) return;
+  if (
+    discardQuestionAnswerClick(event) ||
+    discardLinkAskClick(event) ||
+    discardSessionMessageClick(event)
+  )
+    return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
   // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
@@ -1142,7 +1193,8 @@ function onClick(event: MouseEvent): void {
       filter === "active" ||
       filter === "needs" ||
       filter === "done" ||
-      filter === "ci"
+      filter === "ci" ||
+      filter === "archived"
     )
       setIssueFilter({ state: filter });
   }
@@ -1174,6 +1226,12 @@ function onClick(event: MouseEvent): void {
   if (action === "follow-up-start" || action === "follow-up-dismiss") {
     const button = target.closest<HTMLButtonElement>("button[data-follow-up-item]");
     if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
+    return;
+  }
+  if (action === "work-archive") {
+    const button = target.closest<HTMLButtonElement>("button[data-work-archive]");
+    if (button && !button.disabled)
+      void setWorkArchived(button, button.dataset.workArchive === "archive");
     return;
   }
   const holder = target.closest("[data-item]");
@@ -1556,7 +1614,7 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0 };
+  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
@@ -1568,20 +1626,19 @@ function applyIssueFilter(search = router.state.location.search): void {
         issueAgent: agent,
         issueSearch: text,
         issueOwnerId: ownerId,
+        issueArchived: archived,
       } = row.dataset;
-      const matches = issueRowMatches(
-        { state, project, agent, text, ownerId },
-        { ...filter, state: "all" },
-        viewerId,
-      );
-      if (matches) {
-        counts.all += 1;
-        if (groupKey === "ci") counts.ci += 1;
-        if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+      const isArchived = archived === "true";
+      const entry = { archived: isArchived, state, group: groupKey, project, agent, text, ownerId };
+      if (issueRowMatches(entry, { ...filter, state: isArchived ? "archived" : "all" }, viewerId)) {
+        if (isArchived) counts.archived += 1;
+        else {
+          counts.all += 1;
+          if (groupKey === "ci") counts.ci += 1;
+          if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+        }
       }
-      const show =
-        matches &&
-        (filter.state === "all" || filter.state === (filter.state === "ci" ? groupKey : state));
+      const show = issueRowMatches(entry, filter, viewerId);
       if (show) count += 1;
       row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
       markIssueSelection(row);

@@ -45,7 +45,8 @@ export function* openMcpStartRequestSteps(
 ): Steps<{ request: McpStartRequestRow; opened: boolean }> {
   const r = q.t.mcpStartRequest;
   const current = yield* mcpStartRequestSteps(q, input.itemId);
-  if (current !== null && current.resolution === null) return { request: current, opened: false };
+  if (current !== null && current.resolution === null && current.version === input.version)
+    return { request: current, opened: false };
   const values = { ...input, resolvedAt: null, resolution: null, resolvedBy: null };
   if (current === null) yield* q.exec(q.orm.insert(r).values(values));
   else yield* q.exec(q.orm.update(r).set(values).where(eq(r.itemId, input.itemId)));

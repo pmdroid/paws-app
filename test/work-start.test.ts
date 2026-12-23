@@ -5,6 +5,7 @@ import {
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   listWorkItemEventRowsSteps,
+  proposedWorkSteps,
   workStartSteps,
   type Db,
 } from "../src/db";
@@ -368,6 +369,92 @@ test("save then revise and start once", async () => {
   expect(row).toMatchObject({ proposedBy: "bo", startedBy: "ada" });
   const events = await db.run((q) => listWorkItemEventRowsSteps(q, created.itemId));
   expect(events.filter((event) => event.event === "work_started")).toHaveLength(1);
+});
+
+test("proposal priority survives reload", async () => {
+  const db = await openStore();
+  const first = await saveWork(db, request({ idempotencyKey: "proposal-first", now: 1_001 }));
+  const second = await saveWork(db, request({ idempotencyKey: "proposal-second", now: 1_002 }));
+  if (!first.ok || !second.ok) throw new Error("save refused");
+  expect((await db.run((q) => proposedWorkSteps(q, "workspace"))).map((p) => p.itemId)).toEqual([
+    first.item.id,
+    second.item.id,
+  ]);
+
+  const ranked = await reviseWork(db, {
+    actor: ADA,
+    itemId: second.item.id,
+    expectedVersion: second.start.version,
+    proposedPriority: "high",
+  });
+  if (!ranked.ok) throw new Error(ranked.refusal.message);
+  expect(ranked.item.proposedPriority).toBe("high");
+  expect(ranked.start.version).toBe(1);
+  const listed = await db.run((q) => proposedWorkSteps(q, "workspace"));
+  expect(listed.map((p) => p.itemId)).toEqual([second.item.id, first.item.id]);
+  expect(listed[0]).toMatchObject({
+    itemId: second.item.id,
+    proposedPriority: "high",
+    proposedBy: "ada",
+  });
+
+  const cleared = await reviseWork(db, {
+    actor: ADA,
+    itemId: second.item.id,
+    expectedVersion: ranked.start.version,
+    proposedPriority: null,
+  });
+  if (!cleared.ok) throw new Error(cleared.refusal.message);
+  expect(cleared.item.proposedPriority).toBeNull();
+  const reloaded = await db.run((q) => proposedWorkSteps(q, "workspace"));
+  expect(reloaded.map((p) => p.itemId)).toEqual([first.item.id, second.item.id]);
+  expect(reloaded.find((p) => p.itemId === second.item.id)?.proposedPriority).toBe("normal");
+
+  const started = await startWork(db, {
+    actor: ADA,
+    itemId: second.item.id,
+    expectedVersion: cleared.start.version,
+    now: 2_000,
+  });
+  if (!started.ok) throw new Error(started.refusal.message);
+  expect(started.started).toBe(true);
+  const lateEdit = await reviseWork(db, {
+    actor: ADA,
+    itemId: second.item.id,
+    expectedVersion: cleared.start.version,
+    proposedPriority: "high",
+  });
+  expect(!lateEdit.ok && lateEdit.refusal.reason).toBe("not_proposed");
+});
+
+test("proposal priority edits keep proposer permission and approval checks", async () => {
+  const db = await openStore();
+  const saved = await saveWork(
+    db,
+    request({ actor: ADA, idempotencyKey: "proposal-ada", needsApproval: true }),
+  );
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const unauthorized = await reviseWork(db, {
+    actor: BO,
+    itemId: saved.item.id,
+    proposedPriority: "high",
+  });
+  expect(!unauthorized.ok && unauthorized.refusal.reason).toBe("actor");
+  const approved = await approveWork(db, {
+    actor: ADA,
+    itemId: saved.item.id,
+    version: saved.start.version,
+  });
+  expect(approved.ok).toBe(true);
+  const revised = await reviseWork(db, {
+    actor: ADA,
+    itemId: saved.item.id,
+    proposedPriority: "high",
+  });
+  if (!revised.ok) throw new Error(revised.refusal.message);
+  expect(revised.start.version).toBe(saved.start.version + 1);
+  const staleStart = await startWork(db, { actor: ADA, itemId: saved.item.id });
+  expect(!staleStart.ok && staleStart.refusal.reason).toBe("changed");
 });
 
 test("a cancelled proposal does not start", async () => {

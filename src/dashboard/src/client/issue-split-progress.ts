@@ -5,6 +5,7 @@ import type {
   StatusSplit,
   StatusSplitChild,
 } from "../contract";
+import { pruneTextDrafts } from "./draft-store";
 import { esc, plainTask, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { closedQuestionNotices, trackQuestions } from "./issue-questions";
@@ -413,7 +414,8 @@ function childQuestion(child: StatusSplitChild, itemId: string, question: Status
   const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
   const options = questionOptions(question, disabled);
   const field = `reply-${qid}`;
-  return `<form ${attrs} data-question-answer="${qid}">${heading}${prompt}${context}${options ? `<div class="opts">${options}</div>` : ""}<label for="${field}">Reply to ${esc(child.identifier)}</label><div class="issue-ask-child-box"><textarea id="${field}" name="answer" rows="2" maxlength="10000" placeholder="Give the agent an answer…"${disabled}>${esc(questionAnswerDraft(question.id))}</textarea><button class="btn primary" type="submit"${disabled}>Reply and resume</button></div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
+  const draft = questionAnswerDraft(question.id);
+  return `<form ${attrs} data-question-answer="${qid}">${heading}${prompt}${context}${options ? `<div class="opts">${options}</div>` : ""}<label for="${field}">Reply to ${esc(child.identifier)}</label><div class="issue-ask-child-box"><textarea id="${field}" name="answer" rows="2" maxlength="10000" placeholder="Give the agent an answer…"${disabled}>${esc(draft)}</textarea><button class="btn primary" type="submit"${disabled}>Reply and resume</button>${draft ? `<button class="btn" type="button" data-discard-question-answer="${qid}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
 }
 
 /** A reply this tab sent to a child's question that has since closed. */
@@ -453,6 +455,17 @@ function childQuestions(split: StatusSplit, linear: boolean): string {
   });
   const questions = entries.map((entry) => entry.question);
   trackQuestions(key, questions, questions);
+  for (const child of split.children) {
+    if (!child.questions) continue;
+    const itemId = childItemId(child);
+    if (itemId === null) continue;
+    const openIds = new Set(child.questions.map((question) => question.id));
+    const linkAskIds = new Set(
+      child.questions.filter((question) => question.linkAsk).map((question) => question.id),
+    );
+    pruneTextDrafts("answer", itemId, (targetId) => openIds.has(targetId));
+    pruneTextDrafts("link-ask", itemId, (targetId) => linkAskIds.has(targetId));
+  }
   const open = new Set(questions.map((question) => question.id));
   const sent = split.children.flatMap((child) => {
     const itemId = childItemId(child);

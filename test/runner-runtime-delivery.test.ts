@@ -322,3 +322,131 @@ test("every leased command enters the runtime that reports active work in heartb
     );
   }
 });
+
+test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
+  "a task command polls follow-ups while its agent runs",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "paws-runtime-task-follow-up-"));
+    const now = Date.now();
+    const spool = {
+      root: join(root, "spool"),
+      runnerUid: process.getuid!(),
+      agentGid: process.getgid!(),
+    };
+    const results = {
+      root: join(root, "results"),
+      agentUid: process.getuid!(),
+      resultsGid: process.getgid!(),
+    };
+    for (const directory of [spool.root, results.root]) {
+      mkdirSync(directory);
+      chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    }
+    const command: Extract<RunnerCommand, { type: "task" }> = {
+      id: "command-task",
+      type: "task",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run-task",
+      itemId: "item-task",
+      generation: 1,
+      sessionId: "session-task",
+      sessionGeneration: 1,
+      taskModeGeneration: 1,
+      purpose: "answer",
+      issuedAt: now,
+      expiresAt: now + 600_000,
+      profile: { agent: "claude", model: null },
+      prompt: "Explain the retry policy",
+    };
+    const paired = {
+      phase: "paired" as const,
+      runnerId: "runner",
+      workspaceId: "workspace",
+      fingerprint: "fixture",
+      expiresAt: now + 3_600_000,
+    };
+    let pending: RunnerCommand[] = [command];
+    const followUps: { runId: string; generation: number; after: number }[] = [];
+    const errors: string[] = [];
+    const runtime = await openRunnerRuntime({
+      root,
+      spool,
+      results,
+      repositoryRoot: join(root, "repositories"),
+      home: root,
+      onError: (error) => errors.push(error.message),
+      broker: {
+        async start(id) {
+          const directory = join(results.root, id);
+          mkdirSync(directory);
+          chmodSync(directory, 0o750);
+          writeFileSync(join(directory, "events.jsonl"), "");
+          chmodSync(join(directory, "events.jsonl"), 0o640);
+          return { alreadyAdmitted: false };
+        },
+        async stop() {},
+        alive: () => true,
+      },
+      daemon: {
+        ...acceptedBundles(),
+        status: () => paired,
+        async heartbeat() {
+          return {
+            leases: [{ runId: command.runId, generation: 1, expiresAt: now + 60_000 }],
+            fenced: [],
+          };
+        },
+        async pollCommands() {
+          return { commands: pending, rejected: [], deniedRepositories: [] };
+        },
+        pendingCommands: () => pending,
+        async acknowledgeCommand(id) {
+          pending = pending.filter((entry) => entry.id !== id);
+        },
+        async issueRunGrant() {
+          return { token: "token", expiresAt: now + 60_000 };
+        },
+        async sendEvent() {
+          return { duplicate: false };
+        },
+        async answers() {
+          return { answers: [] };
+        },
+        async followUps(runId, generation, after) {
+          followUps.push({ runId, generation, after });
+          return { followUps: [] };
+        },
+        async postResult() {
+          return { duplicate: false };
+        },
+        async repositoryCredential() {
+          throw new Error("Repository-free task");
+        },
+        async renewCertificate() {
+          return paired;
+        },
+        async uploadArtifact() {
+          return { ok: true };
+        },
+        async uploadTranscript(_runId, chunk) {
+          return { offset: chunk.offset, duplicate: false };
+        },
+        async finishTranscript() {
+          return { uri: "transcript" };
+        },
+      },
+    });
+    try {
+      await waitFor(async () => {
+        await runtime.tick();
+        return followUps.length > 0;
+      });
+      expect(followUps[0]).toEqual({ runId: command.runId, generation: 1, after: 0 });
+      expect(errors).toEqual([]);
+    } finally {
+      await runtime.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

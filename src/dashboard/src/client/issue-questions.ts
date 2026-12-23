@@ -1,4 +1,5 @@
 import type { StatusQuestion } from "../contract";
+import { pruneTextDrafts } from "./draft-store";
 import { esc, linkList, plainTask } from "./format";
 import { detailGlyph } from "./issue-detail";
 import {
@@ -14,6 +15,7 @@ import {
   questionAnswerLocked,
   questionAnswerMessage,
   questionChoice,
+  rememberQuestionGroupTarget,
   rememberQuestionTarget,
   sentReplies,
   setQuestionAnswerDraft,
@@ -166,6 +168,7 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
   for (const question of questions) rememberQuestionTarget(question);
   const group = questions.length > 1;
   const key = group ? questions.map((question) => question.id).join(" ") : questions[0]!.id;
+  if (group) rememberQuestionGroupTarget(key, questions);
   const locked = questions.every((question) => questionAnswerLocked(question.id));
   const lock = (question: StatusQuestion) =>
     locked || questionAnswerLocked(question.id) ? ' disabled=""' : "";
@@ -178,9 +181,10 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
   const sets = group
     ? questions
         .map((question, index) => {
+          const ownDraft = questionAnswerDraft(question.id);
           const own = question.options.length
             ? radios(question, lock(question))
-            : `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(questionAnswerDraft(question.id))}</textarea>`;
+            : `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(ownDraft)}</textarea>${ownDraft ? `<button class="btn" type="button" data-discard-question-answer="${esc(question.id)}">Discard draft</button>` : ""}`;
           return `<fieldset id="question-${esc(question.id)}" data-question="${esc(question.id)}"${lock(question)}><legend>${index + 1}. ${esc(plainTask(question.title))}</legend>${reason(question)}${own}</fieldset>`;
         })
         .join("")
@@ -192,7 +196,10 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
     ? questions.every((question) => questionAnswerLocked(question.id) || answered(question))
     : answered(first) || shared.trim() !== "";
   const placeholder = choices ? "Add context for the agent (optional)…" : "Type your answer…";
-  const box = `<div class="issue-ask-box"><textarea name="answer" rows="2" maxlength="10000" aria-label="${choices ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea><button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>Reply and resume</button></div>`;
+  const discard = shared
+    ? `<button class="btn" type="button" data-discard-question-answer="${esc(key)}">Discard draft</button>`
+    : "";
+  const box = `<div class="issue-ask-box"><textarea name="answer" rows="2" maxlength="10000" aria-label="${choices ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea><button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>Reply and resume</button>${discard}</div>`;
   const links = questions.flatMap((question) => question.links);
   const note =
     linear && links.length
@@ -229,6 +236,16 @@ export function issueQuestions(
   const asked = uniqueQuestions(questions);
   const open = options.open ?? asked;
   trackQuestions(itemId, asked, open);
+  const stillOpen = new Set([...open, ...asked].map((question) => question.id));
+  pruneTextDrafts("answer", itemId, (targetId) =>
+    targetId.includes(" ")
+      ? targetId.split(" ").every((part) => stillOpen.has(part))
+      : stillOpen.has(targetId),
+  );
+  const linkAskIds = new Set(
+    [...open, ...asked].filter((question) => question.linkAsk).map((question) => question.id),
+  );
+  pruneTextDrafts("link-ask", itemId, (targetId) => linkAskIds.has(targetId));
   const plain = asked.filter((question) => !question.linkAsk);
   const answerable = plain.filter((question) => question.answerable);
   const decisions = asked
