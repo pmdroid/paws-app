@@ -5,6 +5,13 @@ import { z } from "zod";
 import {
   drainRunnerOutOfMemorySteps,
   emitJobReady,
+  finishSessionMessageSteps,
+  getSessionMessageByKeySteps,
+  getWorkItemSteps,
+  recordSessionActionSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  workspaceReachesItemSteps,
   insertRunnerFollowUpSteps,
   insertRunnerQuestionAnswerSteps,
   insertRunnerResultSteps,
@@ -310,6 +317,38 @@ export function createRunnerResults(options: {
       const stableKey = key === undefined ? undefined : z.string().min(1).max(512).safeParse(key);
       if (!text.success || (stableKey !== undefined && !stableKey.success)) return false;
       return store.transaction(function* (q) {
+        // A queued native message and its durable runner handoff commit together.
+        // A retry can never enqueue it for a later generation after the first commit.
+        const queued = stableKey?.success
+          ? yield* getSessionMessageByKeySteps(q, stableKey.data, true)
+          : null;
+        const item = queued ? yield* getWorkItemSteps(q, itemId, true) : null;
+        const member = queued
+          ? yield* workspaceMemberSteps(q, queued.workspaceId, queued.userId)
+          : null;
+        if (queued) {
+          if (
+            !item ||
+            queued.itemId !== itemId ||
+            queued.sessionId !== item.sessionId ||
+            queued.body !== text.data ||
+            item.linearIssueId !== null ||
+            item.sessionKey !== null
+          )
+            return false;
+          if (queued.state === "delivered") return true;
+          if (
+            queued.state !== "delivering" ||
+            item.state !== "running" ||
+            item.cancelRequested ||
+            !workspaceMemberUsable(member) ||
+            !(yield* workspaceReachesItemSteps(q, item, {
+              workspaceId: queued.workspaceId,
+              sessionIds: [],
+            }))
+          )
+            return false;
+        }
         const row = yield* itemRunnerFollowUpTargetSteps(q, itemId, runnerLeaseCutoff(now()));
         if (!row) return false;
         let type: RunnerCommand["type"];
@@ -333,6 +372,28 @@ export function createRunnerResults(options: {
           createdAt: now(),
           ...(stableKey?.success ? { key: stableKey.data } : {}),
         });
+        if (queued && item && member) {
+          if (
+            !(yield* finishSessionMessageSteps(
+              q,
+              queued.id,
+              "delivered",
+              null,
+              now(),
+              queued.updatedAt,
+            ))
+          )
+            throw new Error("Native guidance claim changed before the runner handoff");
+          yield* recordSessionActionSteps(q, {
+            item,
+            workspaceId: queued.workspaceId,
+            userId: queued.userId,
+            action: "session.message",
+            body: `${member.name} sent a message: ${queued.body}`,
+            key: `message:${queued.requestKey}`,
+            now: now(),
+          });
+        }
         return true;
       });
     },

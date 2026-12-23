@@ -8,4 +8,4 @@ export type RunnerVersion = readonly [major: number, minor: number, patch: numbe
 export const MINIMUM_RUNNER_VERSION: RunnerVersion = [0, 1, 140];
 
 /** The first runner release that polls and injects follow-ups for task commands. */
-export const TASK_FOLLOW_UPS_RUNNER_VERSION: RunnerVersion = [0, 1, 141];
+export const TASK_FOLLOW_UPS_RUNNER_VERSION: RunnerVersion = [0, 1, 148];

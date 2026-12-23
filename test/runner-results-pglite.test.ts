@@ -6,6 +6,10 @@ import {
   insertRunnerQuestionAnswerSteps,
   enqueueJob,
   getJob,
+  claimSessionMessageSteps,
+  getSessionMessageByKey,
+  getWorkItem,
+  insertSessionMessageOnce,
   insertRunnerResultSteps,
   itemRunnerFollowUpTargetSteps,
   runnerEventPageSteps,
@@ -214,7 +218,7 @@ describePglite((connect) => {
     await seed(db, (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId: "box", runnerVersion: "0.1.140", reportedAt: 0 }),
+        .values({ runnerId: "box", runnerVersion: "0.1.147", reportedAt: 0 }),
     );
     await db.run((q) => insertWorkItemSteps(q, "item"));
     await db.run((q) =>
@@ -240,7 +244,7 @@ describePglite((connect) => {
       q.exec(
         q.orm
           .update(q.t.runnerHostStatus)
-          .set({ runnerVersion: "0.1.141" })
+          .set({ runnerVersion: "0.1.148" })
           .where(eq(q.t.runnerHostStatus.runnerId, "box")),
       ),
     );
@@ -249,5 +253,90 @@ describePglite((connect) => {
     expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 0))).toEqual([
       { sequence: 1, body: "Use the blue palette." },
     ]);
+  });
+  test("native guidance handoff and receipt commit together before a new generation", async () => {
+    const db = await connected(connect);
+    await seedRunner(db, "box");
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runnerHostStatus).values({
+          runnerId: "box",
+          runnerVersion: "0.1.148",
+          reportedAt: 0,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspace).values({
+          id: "native-workspace",
+          name: "Test workspace",
+          createdAt: 0,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "sender",
+          linearUserId: "sender-linear",
+          name: "Pat",
+          email: "pat@example.invalid",
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "native-workspace",
+          userId: "sender",
+          role: "member",
+          source: "manual",
+          active: 1,
+          checkedAt: 0,
+        }),
+    );
+    await db.run((q) => insertWorkItemSteps(q, "item"));
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          linearIssueId: null,
+          linearIdentifier: null,
+          sessionKey: null,
+          state: "running",
+          currentRunId: "run",
+          ownerUserId: "sender",
+        })
+        .where(eq(q.t.workItem.id, "item")),
+    );
+    await seedWork(db, "run", "box", { leaseUntil: 100 });
+    const item = (await getWorkItem(db, "item"))!;
+    const { message: row } = await insertSessionMessageOnce(db, {
+      itemId: item.id,
+      sessionId: item.sessionId,
+      workspaceId: "native-workspace",
+      userId: "sender",
+      body: "A",
+      requestKey: "item:sender:one",
+      now: 1,
+    });
+    expect(await db.run((q) => claimSessionMessageSteps(q, row.id, 2, 0))).toBe(true);
+    const command = {
+      type: "task",
+      id: "command",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+    } as unknown as RunnerCommand;
+    const work = { currentSteps: () => syncSteps(() => ({ command })) } as unknown as Parameters<
+      typeof createRunnerResults
+    >[0]["work"];
+    const results = createRunnerResults({ store: db, work, now: () => 3 });
+    expect(await results.deliverFollowUp(item.id, row.body, row.requestKey)).toBe(true);
+    expect(await getSessionMessageByKey(db, row.requestKey)).toMatchObject({ state: "delivered" });
+    // Simulate a process disappearing immediately after the runner accepted the row.
+    // Even if there is no current runner left, replay acknowledges the completed handoff.
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ currentRunId: null }).where(eq(q.t.workItem.id, item.id)),
+    );
+    expect(await results.deliverFollowUp(item.id, row.body, row.requestKey)).toBe(true);
+    expect(await db.run((q) => runnerFollowUpsAfterSteps(q, key, 0))).toEqual([
+      { sequence: 1, body: "A" },
+    ]);
+    const activities = await db.run((q) => q.all(q.orm.select().from(q.t.sessionActivity)));
+    expect(activities.map((activity) => activity.body)).toEqual(["Pat sent a message: A"]);
   });
 });

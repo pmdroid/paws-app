@@ -53,10 +53,13 @@ function* lockSessionMessageItemSteps(q: Q, itemId: string): Steps<void> {
 export function* getSessionMessageByKeySteps(
   q: Q,
   requestKey: string,
+  lock = false,
 ): Steps<StoredSessionMessage | null> {
-  const row = yield* q.one(
-    q.orm.select().from(q.t.sessionMessage).where(eq(q.t.sessionMessage.requestKey, requestKey)),
-  );
+  const query = q.orm
+    .select()
+    .from(q.t.sessionMessage)
+    .where(eq(q.t.sessionMessage.requestKey, requestKey));
+  const row = yield* q.one(lock ? query.for("update") : query);
   return row === undefined ? null : mapSessionMessage(row);
 }
 
@@ -176,21 +179,33 @@ export function* claimSessionMessageSteps(
   return rows.length > 0;
 }
 
-export function* releaseSessionMessageSteps(q: Q, id: string, now: number): Steps<void> {
+export function* releaseSessionMessageSteps(
+  q: Q,
+  id: string,
+  claimAt: number,
+  now: number,
+): Steps<void> {
   yield* q.exec(
     q.orm
       .update(q.t.sessionMessage)
       .set({ state: "pending", updatedAt: now })
-      .where(and(eq(q.t.sessionMessage.id, id), eq(q.t.sessionMessage.state, "delivering"))),
+      .where(
+        and(
+          eq(q.t.sessionMessage.id, id),
+          eq(q.t.sessionMessage.state, "delivering"),
+          eq(q.t.sessionMessage.updatedAt, claimAt),
+        ),
+      ),
   );
 }
 
-function* finishSessionMessageSteps(
+export function* finishSessionMessageSteps(
   q: Q,
   id: string,
   state: "delivered" | "refused",
   reason: string | null,
   now: number,
+  claimAt?: number,
 ): Steps<boolean> {
   const { sessionMessage } = q.t;
   const rows = yield* q.all(
@@ -198,7 +213,12 @@ function* finishSessionMessageSteps(
       .update(sessionMessage)
       .set({ state, reason, updatedAt: now })
       .where(
-        and(eq(sessionMessage.id, id), inArray(sessionMessage.state, ["pending", "delivering"])),
+        and(
+          eq(sessionMessage.id, id),
+          claimAt === undefined
+            ? eq(sessionMessage.state, "pending")
+            : and(eq(sessionMessage.state, "delivering"), eq(sessionMessage.updatedAt, claimAt)),
+        ),
       )
       .returning({ id: sessionMessage.id }),
   );
@@ -211,8 +231,9 @@ export async function finishSessionMessage(
   state: "delivered" | "refused",
   reason: string | null,
   now: number,
+  claimAt?: number,
 ): Promise<boolean> {
-  return store.transaction((q) => finishSessionMessageSteps(q, id, state, reason, now));
+  return store.transaction((q) => finishSessionMessageSteps(q, id, state, reason, now, claimAt));
 }
 
 /** Work items with at least one message waiting for an agent. */

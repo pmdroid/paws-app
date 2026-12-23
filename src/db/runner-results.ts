@@ -276,14 +276,16 @@ export function* insertRunnerFollowUpSteps(
   row: RunKey & { body: string; createdAt: number; key?: string | null },
 ): Steps<boolean> {
   const { runnerFollowUp } = q.t;
+  // Both keyed and unkeyed messages allocate one sequence within this generation.
+  // The lock must cover all writers, not just retries of an individual key.
+  yield* q.exec(
+    q.orm
+      .select({
+        lock: sql`pg_advisory_xact_lock(hashtextextended(${`runner-follow-up:${row.runId}:${row.generation}`}, 0))`,
+      })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
   if (row.key) {
-    yield* q.exec(
-      q.orm
-        .select({
-          lock: sql`pg_advisory_xact_lock(hashtextextended(${`runner-follow-up:${row.runId}:${row.generation}:${row.key}`}, 0))`,
-        })
-        .from(sql`(SELECT 1) AS lock_scope`),
-    );
     const existing = yield* q.one(
       q.orm
         .select({ sequence: runnerFollowUp.sequence })

@@ -7,6 +7,11 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   getWorkItem,
+  claimSessionMessageSteps,
+  finishSessionMessage,
+  insertSessionMessageOnce,
+  getSessionMessageByKey,
+  releaseSessionMessageSteps,
   getWorkItemRepositorySteps,
   insertQueuedItem,
   itemFiledIssuesSteps,
@@ -306,13 +311,20 @@ test("the web process queues a message and the worker checks the sender again", 
       teamIds: [],
       now: NOW + 8,
     });
-    expect(await runQueuedSessionMessage(db, job, send, () => NOW + 9)).toBe("sent");
+    // An old job cannot be revived by a later permission grant. The sender must send again.
+    expect(await runQueuedSessionMessage(db, job, send, () => NOW + 9)).toBe("refused");
+    expect(sent).toEqual([]);
+    const newRequest = await handleSessionMessage(
+      message({ itemId: item.id, message: "Check the tests", requestId: "r3" }),
+      { store: db, principal: PAT, sessionIds: [], send, now: () => NOW + 10 },
+    );
+    expect(newRequest?.status).toBe(200);
     expect(sent).toMatchObject([
       {
         itemId: item.id,
         body: "Check the tests",
         actorId: "paws:user-2",
-        key: `${item.id}:user-2:r2`,
+        key: `${item.id}:user-2:r3`,
       },
     ]);
   } finally {
@@ -1241,7 +1253,12 @@ test("a queued worker message delivers A then B once across startup", async () =
     await applyWorkItemEvent(db, item.id, "answer_received");
     const outcomes = await Promise.all([
       ...jobs.map((job) =>
-        runQueuedSessionMessage(db, job, (input) => restarted.sendFromPaws(input)),
+        runQueuedSessionMessage(
+          db,
+          job,
+          (input) => restarted.sendFromPaws(input),
+          () => NOW + 1_000,
+        ),
       ),
       restarted.deliverPendingSessionMessages(),
       racing.deliverPendingSessionMessages(),
@@ -1254,6 +1271,38 @@ test("a queued worker message delivers A then B once across startup", async () =
       { itemId: item.id, body: "A" },
       { itemId: item.id, body: "B" },
     ]);
+  } finally {
+    await close();
+  }
+});
+
+test("an expired guidance claim cannot settle or release its replacement", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const item = await runningPawsOnlyItem(db, "native-claim-fence");
+    const { message: row } = await insertSessionMessageOnce(db, {
+      itemId: item.id,
+      sessionId: item.sessionId,
+      workspaceId: PAT.workspaceId,
+      userId: PAT.userId,
+      body: "Hold this",
+      requestKey: "native-claim-fence-key",
+      now: NOW,
+    });
+    const old = NOW + 1;
+    const fresh = NOW + 60_002;
+    expect(await db.run((q) => claimSessionMessageSteps(q, row.id, old, old - 60_000))).toBe(true);
+    expect(await db.run((q) => claimSessionMessageSteps(q, row.id, fresh, fresh - 60_000))).toBe(
+      true,
+    );
+    expect(await finishSessionMessage(db, row.id, "delivered", null, fresh + 1, old)).toBe(false);
+    await db.run((q) => releaseSessionMessageSteps(q, row.id, old, fresh + 2));
+    expect(await getSessionMessageByKey(db, row.requestKey)).toMatchObject({
+      state: "delivering",
+      updatedAt: fresh,
+    });
+    expect(await finishSessionMessage(db, row.id, "delivered", null, fresh + 3, fresh)).toBe(true);
   } finally {
     await close();
   }

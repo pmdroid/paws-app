@@ -1563,13 +1563,22 @@ export class Orchestrator {
       const stored = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
       if (stored?.state === "delivered") return "sent";
       if (stored?.state === "refused") return "rejected";
-      if (stored?.state === "pending" && item.state === "running") {
-        const outcome = await this.deliverPendingSessionMessages(item.id);
-        if (outcome === "rejected") return "rejected";
-        return outcome === "sent" ? "sent" : "not_running";
-      }
-      if (stored?.state !== "delivering" && item.state === "running")
+      if (stored && (stored.itemId !== item.id || stored.sessionId !== item.sessionId))
+        return "rejected";
+      if (item.cancelRequested || item.state !== "running") return "not_running";
+      if (stored?.state === "pending") {
         await this.deliverPendingSessionMessages(item.id);
+        const latest = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
+        return latest?.state === "delivered"
+          ? "sent"
+          : latest?.state === "refused"
+            ? "rejected"
+            : "not_running";
+      }
+      if (stored?.state !== "delivering") {
+        const outcome = await this.deliverPendingSessionMessages(item.id);
+        if (outcome === "queued" || outcome === "rejected") return "not_running";
+      }
       return (await this.followUpRunningAgent(item.id, body, input.key)) ? "sent" : "not_running";
     }
     const sessionId = item.sessionKey;
@@ -14165,7 +14174,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   async followUpRunningAgent(itemId: string, body: string, key?: string): Promise<boolean> {
     if (!this.options.remoteFollowUp) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    return item?.state === "running" && (await this.options.remoteFollowUp(item.id, body, key));
+    return (
+      item?.state === "running" &&
+      !item.cancelRequested &&
+      (await this.options.remoteFollowUp(item.id, body, key))
+    );
   }
 
   private async forwardFollowUp(

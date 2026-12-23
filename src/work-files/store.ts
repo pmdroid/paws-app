@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { ulid } from "../core";
+import { isTerminalWorkItemState, ulid } from "../core";
 import {
   deleteWorkItemFileSteps,
   deleteWorkItemFilesSteps,
   getWorkItemFileSteps,
+  getWorkItemSteps,
   insertWorkItemFileSteps,
   workItemFilesSteps,
   type Db,
@@ -153,7 +154,25 @@ export async function addWorkItemFile(
   };
   await writeEvidenceFile(store, storage, { workItemFile: input.itemId }, id, input.bytes, now);
   try {
-    const saved = await store.run((q) => insertWorkItemFileSteps(q, row));
+    const saved = await store.transaction(function* (q) {
+      if (input.direction === "input") {
+        // Serialize with dismissal and other state changes so a late upload cannot attach to a
+        // closed item after its files were removed.
+        const item = yield* getWorkItemSteps(q, input.itemId, true);
+        if (item === null || isTerminalWorkItemState(item.state)) return null;
+      }
+      return yield* insertWorkItemFileSteps(q, row);
+    });
+    if (saved === null) {
+      await removeBytes(store, storage, id, input.itemId);
+      return {
+        ok: false,
+        refusal: {
+          reason: "not_allowed",
+          message: "This work is closed, so it takes no more files.",
+        },
+      };
+    }
     if (!saved.created) await removeBytes(store, storage, id, input.itemId);
     return { ok: true, created: saved.created, file: saved.file };
   } catch (error) {
