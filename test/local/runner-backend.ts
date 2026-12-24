@@ -2972,7 +2972,7 @@ items:
             profile: { agent: "codex", model: "review-model" },
             role: "reviewer",
             purpose: "work",
-            pinnedRunnerId: firstHost,
+            previousRunnerId: firstHost,
           })
         )[0]!.id;
         assert.notEqual(replacement, firstHost);
@@ -3403,7 +3403,7 @@ items:
         profile: { agent: "codex", model: "model" },
         role: "implementer",
         purpose: "work",
-        pinnedRunnerId: hostIds[0]!,
+        previousRunnerId: hostIds[0]!,
       })
     )[0]!.id;
     const approvedCommand = await next(continuationHost);

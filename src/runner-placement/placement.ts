@@ -56,6 +56,7 @@ import type { RunnerCodingAgent } from "../runner-protocol";
 import type {
   EligibleRunner,
   PlacementAccount,
+  PlacementCandidate,
   PlacementDisposition,
   PlacementReason,
   PlacementRefusal,
@@ -68,27 +69,18 @@ import {
   eligibleRunnersSteps,
   itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
-  RUNNER_ONLINE_MS,
   startedItemScopeSteps,
 } from "./eligible";
-import { BINDING_REASON_TEXT, classifyAgentFailure } from "./account-health";
+import { classifyAgentFailure } from "./account-health";
 import {
   accountRefusalCode,
   repositoryRejectionSteps,
-  modelRefusalSteps,
   resolveRunnerAccountSteps,
   type AccountFit,
   type AccountRefusal,
 } from "./fit";
 
 /** Receipt outcomes whose first `finished()` call returned `retryable: true`. */
-const UNUSABLE_PIN = new Set([
-  BINDING_REASON_TEXT.removed,
-  BINDING_REASON_TEXT.revoked,
-  BINDING_REASON_TEXT.disabled,
-  BINDING_REASON_TEXT["auth-required"],
-]);
-
 const RETRYABLE_OUTCOMES = new Set([
   "heartbeat_lost",
   "auth_required",
@@ -105,8 +97,6 @@ export class PlacementRaceError extends Error {
   override readonly name = "PlacementRaceError";
 }
 
-/** How long a continuing task waits for the busy runner that holds its agent session. */
-const PINNED_ELSEWHERE = "run pinned to another online runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 export const SESSION_GRACE_MS = 2 * 60_000;
@@ -127,9 +117,71 @@ export class PlacementUnavailableError extends Error {
   }
 }
 
-type SessionWait = { runnerId: string; since: number; seen: number };
+type SessionWait = { runnerId: string; since: number };
 // Admission previews and execution must observe the same session grace period.
 const sessionWaitsByDatabase = new WeakMap<Db, Map<string, SessionWait>>();
+
+/** A local session beats a restore. Only wait when no other free runner can restore it. */
+export function* sessionPreferenceSteps(
+  q: Q,
+  store: Db,
+  input: PlacementRequest,
+  candidates: readonly PlacementCandidate[],
+  at: number,
+  runId: string,
+) {
+  const previous = input.purpose === "prepare" ? undefined : input.previousRunnerId;
+  const work = input.role === "implementer" && input.purpose === "work";
+  const last = previous ?? (work ? input.session?.runnerId : undefined);
+  const retry = (id: string) => !!input.excludeRunnerIds?.includes(id);
+  const holder = candidates.find(
+    ({ id, account }) =>
+      id === last &&
+      id !== input.handedOverFrom &&
+      !retry(id) &&
+      (!input.session?.bindingId ||
+        input.session.runnerId !== id ||
+        account?.bindingId === input.session.bindingId),
+  );
+  function* free(id: string) {
+    const held =
+      (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)) +
+      (input.reserved?.get(id) ?? 0) +
+      (input.itemId ? yield* pinnedSlotsReservedSteps(q, id, input.itemId, at) : 0);
+    return yield* runnerHasCapacitySteps(q, id, at, runId, held);
+  }
+  const local = holder && (yield* free(holder.id)) ? holder.id : undefined;
+  const restorers = new Map<string, number>();
+  if (previous && work && input.restore)
+    for (const { id, account } of candidates) {
+      if (id === previous || retry(id)) continue;
+      const target = yield* input.restore(q, id, account);
+      if (target && (yield* free(id))) restorers.set(id, target.sameVersion ? 1 : 2);
+    }
+  const priority = (id: string) =>
+    retry(id)
+      ? 5
+      : id === local || id === input.preferRunnerId
+        ? 0
+        : (restorers.get(id) ?? (id === holder?.id ? 4 : 3));
+  let waiting = false;
+  if (input.itemId && work && last && !input.skipSessionWait) {
+    const waits = sessionWaitsByDatabase.get(store) ?? new Map<string, SessionWait>();
+    sessionWaitsByDatabase.set(store, waits);
+    if (holder && !local && !restorers.size) {
+      const before = waits.get(input.itemId);
+      const since = before?.runnerId === last ? before.since : at;
+      waits.set(input.itemId, { runnerId: last, since });
+      waiting = at - since < SESSION_GRACE_MS;
+    } else waits.delete(input.itemId);
+  }
+  return {
+    priority: (id: string) => (waiting && id === last ? -1 : priority(id)),
+    restorers,
+    waiting,
+    freeSteps: free,
+  };
+}
 
 type StartedScope = { workspaceId: string; teamId: string; ownerUserId: string };
 
@@ -498,17 +550,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     // A task runs on the runners of the person who delegated it, or on a runner that gives
     // each issue its own VM.
     // Preparation probes identities without moving a checkout or resuming an agent session.
-    const pinnedRunnerId = input.purpose === "prepare" ? undefined : input.pinnedRunnerId;
-    const pinned =
-      pinnedRunnerId && pinnedRunnerId !== input.handedOverFrom
-        ? yield* runnerIdentitySteps(q, pinnedRunnerId)
-        : null;
-    const pinnedReachable =
-      pinned !== null &&
-      pinned.status === "active" &&
-      pinned.revokedAt === null &&
-      pinned.lastSeenAt !== null &&
-      pinned.lastSeenAt > at - RUNNER_ONLINE_MS;
     const groupingSession =
       input.findingGroups && input.purpose === "helper" && current.session
         ? yield* linearSessionInstallationSteps(q, current.session.sessionId)
@@ -540,48 +581,11 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           });
     } else scopes.push(yield* eligibilitySteps(q, current));
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
-    const pinnedFit =
-      agent !== undefined && pinnedReachable
-        ? yield* resolveRunnerAccountSteps(
-            q,
-            { id: pinnedRunnerId! },
-            current.workspace.id,
-            {
-              agent,
-              model: input.profile?.model,
-              purpose: input.purpose,
-              excludeBindingIds: input.excludeRunnerIds,
-              role: input.role,
-              at,
-              itemId: input.itemId,
-            },
-            options,
-          )
-        : null;
     const vmRunners = yield* issueVmRunnersSteps(q);
     const ownVm =
       input.itemId && input.purpose !== "helper"
         ? yield* latestItemIssueVmSteps(q, input.itemId)
         : null;
-    const pinRefusals = pinnedFit && "reason" in pinnedFit ? (pinnedFit.refusals ?? []) : null;
-    const pinnedOnline =
-      pinnedReachable &&
-      !(hasLiveIssueVm(ownVm) && ownVm!.runnerId !== pinnedRunnerId) &&
-      (agent === undefined ||
-        !(yield* modelRefusalSteps(
-          q,
-          pinnedRunnerId!,
-          agent,
-          input.profile?.model,
-          !!options.apiKeySteps,
-          at,
-        ))) &&
-      !(
-        pinRefusals &&
-        (pinRefusals.some((refusal) => refusal.code === "runner-fault") ||
-          (input.role === "reviewer" &&
-            pinRefusals.every((refusal) => UNUSABLE_PIN.has(refusal.reason))))
-      );
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
       ownVm && hasLiveIssueVm(ownVm)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
@@ -608,9 +612,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               detail: eligibleReasonText(runner),
               eligibilityReason: runner.reason,
             }
-          : pinnedOnline && runner.id !== pinnedRunnerId
-            ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
-            : vmReason(runner.id);
+          : vmReason(runner.id);
         if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
         else
           rows.push({
@@ -663,9 +665,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         reject(repositoryRefusal);
         continue;
       }
-      // Retry exclusions avoid failed hosts for unpinned work. A live run retries a fresh
-      // session on its pinned host instead of moving its checkout and held slot.
-      if (input.excludeRunnerIds?.includes(runner.id) && !pinnedOnline) {
+      if (
+        input.excludeRunnerIds?.includes(runner.id) &&
+        (!input.previousRunnerId || input.handedOverFrom)
+      ) {
         reject("excluded after failed attempt");
         continue;
       }
@@ -674,6 +677,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         const resolved =
           usePrecomputed &&
           !input.excludeRunnerIds?.length &&
+          !input.session?.accountId &&
           precomputed.accountFits.has(runner.id)
             ? precomputed.accountFits.get(runner.id)!
             : yield* resolveRunnerAccountSteps(
@@ -685,6 +689,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                   model: input.profile?.model,
                   purpose: input.purpose,
                   excludeBindingIds: input.excludeRunnerIds,
+                  preferredAccountId: input.session?.accountId,
                   role: input.role,
                   at,
                   itemId: input.itemId,
@@ -719,10 +724,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         fit = resolved;
       }
       // Preparation must probe fresh identities; preflight compares them against each other.
-      // A fresh session may correct a reported model mismatch. The work receipt still rejects
-      // actual implementer-model reuse, and failover bounds the number of attempts.
       if (
-        !(pinnedOnline && input.excludeRunnerIds?.includes(runner.id)) &&
         input.purpose !== "prepare" &&
         input.role === "reviewer" &&
         lastImplementation?.model &&
@@ -736,63 +738,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       const rank = (helper?.preempts ? 1000 : 0) + reviewRank * 10 + (runner.own ? 0 : 1);
       ranked.push({ runner, ...fit, rank, extra: runner.quotaState === "spent_extra" });
     }
-    // A run leaving its pinned runner goes first to a free runner that can restore its saved
-    // agent session, the agent version that wrote it ahead of other versions. It never waits
-    // for a busy one: the others follow, and the restore falls back there with its reason.
-    const restore =
-      pinnedRunnerId && !pinnedOnline && input.role === "implementer" && input.purpose === "work"
-        ? input.restore
-        : undefined;
-    const restorers = new Set<string>();
-    if (restore) {
-      const runId = current.item?.currentRunId ?? "";
-      for (const entry of ranked) {
-        const id = entry.runner.id;
-        const target = yield* restore(q, id, entry.account);
-        const free =
-          target &&
-          (yield* runnerHasCapacitySteps(
-            q,
-            id,
-            at,
-            runId,
-            (input.reserved?.get(id) ?? 0) +
-              (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)),
-          ));
-        entry.rank += !free ? 200 : target.sameVersion ? 0 : 100;
-        if (free) restorers.add(`${id}:${entry.account?.bindingId ?? ""}`);
-      }
-    }
-    const session =
-      !pinnedRunnerId && input.role === "implementer" && input.purpose === "work" && input.session;
-    const holder = session
-      ? ranked.find(
-          ({ runner, account }) =>
-            runner.id === session.runnerId &&
-            (session.bindingId === undefined || account?.bindingId === session.bindingId),
-        )
-      : undefined;
-    let heldForSession = false;
-    if (holder && input.itemId) {
-      const runId = current.item?.currentRunId ?? "";
-      const held =
-        (yield* runnerSlotsHeldBetweenCommandsSteps(q, holder.runner.id, at, runId)) +
-        (input.reserved?.get(holder.runner.id) ?? 0) +
-        (yield* pinnedSlotsReservedSteps(q, holder.runner.id, input.itemId, at));
-      if (yield* runnerHasCapacitySteps(q, holder.runner.id, at, runId, held)) {
-        holder.rank = -1;
-        sessionWaits.delete(input.itemId);
-      } else {
-        const waiting = sessionWaits.get(input.itemId);
-        const since =
-          waiting?.runnerId === holder.runner.id && at - waiting.seen < 2 * SESSION_GRACE_MS
-            ? waiting.since
-            : at;
-        sessionWaits.set(input.itemId, { runnerId: holder.runner.id, since, seen: at });
-        heldForSession = at - since < SESSION_GRACE_MS;
-      }
-    } else if (session && input.itemId) sessionWaits.delete(input.itemId);
-    if (heldForSession) ranked.splice(0, ranked.length, holder!);
     const load = yield* runnerLoadSteps(
       q,
       ranked.map(({ runner }) => runner.id),
@@ -810,10 +755,13 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       ({ runner }) => load.get(runner.id)!.current < 1 && !saturated.has(runner.id),
     );
     const full = (id: string) => Number(load.get(id)!.current >= 1 || (spare && saturated.has(id)));
+    const sameAccount = (account?: PlacementAccount) =>
+      Number(!!input.session?.accountId && input.session.accountId === account?.accountId);
     ranked.sort((a, b) => {
       const left = load.get(a.runner.id)!;
       const right = load.get(b.runner.id)!;
       return (
+        sameAccount(b.account) - sameAccount(a.account) ||
         Number(a.extra) - Number(b.extra) ||
         a.rank - b.rank ||
         full(a.runner.id) - full(b.runner.id) ||
@@ -826,22 +774,29 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         a.runner.id.localeCompare(b.runner.id)
       );
     });
+    const candidates = ranked.map(({ runner, account }) => ({
+      id: runner.id,
+      workspaceId: runner.workspaceId,
+      account,
+    }));
+    const { priority, restorers, waiting, freeSteps } = yield* sessionPreferenceSteps(
+      q,
+      store,
+      input,
+      candidates,
+      at,
+      current.item?.currentRunId ?? "",
+    );
+    ranked.sort((a, b) => priority(a.runner.id) - priority(b.runner.id));
+    if (waiting) ranked.splice(1);
     if (admissionRunner) {
-      const runId = current.item?.currentRunId ?? "";
-      function* freeSteps(id: string) {
-        return yield* runnerHasCapacitySteps(
-          q,
-          id,
-          at,
-          runId,
-          (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)) +
-            (input.reserved?.get(id) ?? 0) +
-            (yield* pinnedSlotsReservedSteps(q, id, input.itemId!, at)),
-        );
-      }
       let chosen: (typeof ranked)[number] | undefined;
       for (const entry of ranked)
-        if (entry.runner.id === admissionRunner && (yield* freeSteps(entry.runner.id))) {
+        if (
+          entry.runner.id === admissionRunner &&
+          priority(admissionRunner) <= priority(ranked[0]!.runner.id) &&
+          (yield* freeSteps(entry.runner.id))
+        ) {
           chosen = entry;
           break;
         }
@@ -865,11 +820,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ...(account ? { account } : {}),
           scope: binding,
           policy: yield* policySteps(q, runner.id, input.profile?.agent),
-          reason: restorers.has(`${runner.id}:${account?.bindingId ?? ""}`)
-            ? "session_restore"
-            : extra
-              ? "extra_usage"
-              : null,
+          reason: restorers.has(runner.id) ? "session_restore" : extra ? "extra_usage" : null,
           expiresAt: at + 15_000,
         });
     }

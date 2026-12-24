@@ -32,7 +32,7 @@ import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { runnerFixtureInstance } from "./runner-instance-fixture";
+import { runnerFixtureInstance, advanceRunnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -45,7 +45,7 @@ async function setup() {
   const root = mkdtempSync(join(tmpdir(), "paws-session-move-"));
   const { db, close } = await tempStore();
   const exec = (query: SQL) => execute(db, query);
-  const now = Date.now();
+  let now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -117,9 +117,10 @@ async function setup() {
   const base = "1".repeat(40);
   const head = "2".repeat(40);
   const refs = new Map([["refs/heads/main", base]]);
+  const instanceId = await runnerFixtureInstance(db, now);
   const backend = createRemoteAgentRunner({
     store: db,
-    instanceId: await runnerFixtureInstance(db, now),
+    instanceId,
     work,
     results,
     health,
@@ -390,6 +391,12 @@ async function setup() {
     head,
     sessions,
     work,
+    seal,
+    refs,
+    async advance(ms: number) {
+      now += ms;
+      await advanceRunnerFixtureInstance(db, instanceId, now);
+    },
     get now() {
       return now;
     },
@@ -686,7 +693,7 @@ test("another Codex version still restores, and a failed load names both version
  * Runner A ran the item's first turn and is now full with other work; B is online and free. The
  * item is first in its merge queue and re-verifies.
  */
-async function mergeQueueItemOnFullRunner() {
+async function mergeQueueItemOnFullRunner(snapshot = false) {
   const { db, runners, backend, root } = context;
   await context.reset();
   await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
@@ -705,6 +712,7 @@ async function mergeQueueItemOnFullRunner() {
     });
   const first = turn();
   const onA = (await context.next(runners.a)) as RunCommand;
+  if (snapshot) await context.seal(onA, "claude");
   await context.finish(onA, runners.a);
   await first;
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
@@ -745,7 +753,7 @@ test("a merge-queue re-verify's checks run on a free runner while the pinned run
   }
 });
 
-test("a merge-queue agent turn that continues the session still waits for its pinned runner", async () => {
+test("a turn without a snapshot waits two minutes for the busy runner before starting fresh", async () => {
   const { runners } = context;
   const { record, turn, freeA } = await mergeQueueItemOnFullRunner();
   try {
@@ -755,6 +763,42 @@ test("a merge-queue agent turn that continues the session still waits for its pi
     );
     expect(fix).toBeInstanceOf(RunnerCapacityWait);
     expect((fix as RunnerCapacityWait).runnerIds).toEqual([runners.a]);
+    await context.advance(120000);
+    await context.work.heartbeat(runners.a);
+    await context.work.heartbeat(runners.b);
+    const next = turn();
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB.restoreSession).toBeUndefined();
+    expect(onB.resumeSessionId).toBeUndefined();
+    await context.finish(onB, runners.b);
+    await next;
+  } finally {
+    await freeA();
+    await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+  }
+});
+
+test("a free runner restores immediately when the session holder is busy", async () => {
+  const { runners } = context;
+  const { record, turn, freeA } = await mergeQueueItemOnFullRunner(true);
+  try {
+    const next = turn();
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB.restoreSession).toBeDefined();
+    await context.finish(onB, runners.b);
+    await next;
+  } finally {
+    await freeA();
+    await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+  }
+});
+
+test("an online runner's unpushed commit prevents a move to an older base", async () => {
+  const { record, turn, freeA } = await mergeQueueItemOnFullRunner(true);
+  try {
+    const { branchName } = (await getWorkItem(context.db, record.id))!;
+    context.refs.delete("refs/heads/" + branchName);
+    await expect(turn()).rejects.toBeInstanceOf(RunnerCapacityWait);
   } finally {
     await freeA();
     await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);

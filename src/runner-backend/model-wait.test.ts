@@ -27,7 +27,7 @@ async function waitAfterMiss(otherOffers: boolean) {
     profile: { agent: "claude", model: MODEL },
     role: "implementer",
     purpose: "work",
-    pinnedRunnerId: stale,
+    previousRunnerId: stale,
     onRejected: (refusal) => rejected.push(refusal),
   });
   return {
