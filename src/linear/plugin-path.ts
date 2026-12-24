@@ -18,6 +18,7 @@ export type LinearPathRouterStore = {
     dedupeKey: string;
     sessionId: string | null;
     sessionStartKey: string | null;
+    issueUpdateId?: string | null;
     workspaceId: string | null;
     path: "builtin" | "plugin";
     now: number;
@@ -88,7 +89,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     const accepted = await verified(request, bytes, receivedAt);
     if (accepted === null && options.pluginOnly) return new Response(null, { status: 401 });
     if (accepted === null) return builtin(replay(request, bytes));
-    const { event, organizationId } = accepted;
+    const { event, organizationId, issueUpdateId } = accepted;
     const { workspaceId, mode } = await options.store.modeFor(organizationId);
     const wanted = mode === "plugin" && (await pluginReadyFor(workspaceId)) ? "plugin" : "builtin";
     if (options.pluginOnly && wanted !== "plugin") return new Response(null, { status: 503 });
@@ -96,6 +97,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     const path = await options.store.claim({
       dedupeKey: event.dedupeKey,
       sessionId,
+      issueUpdateId,
       sessionStartKey: sessionId === null ? null : sessionCreatedKey(sessionId),
       workspaceId,
       path: wanted,
@@ -120,7 +122,11 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     request: Request,
     bytes: Uint8Array<ArrayBuffer>,
     receivedAt: number,
-  ): Promise<{ event: AcceptedLinearEvent; organizationId: string | null } | null> {
+  ): Promise<{
+    event: AcceptedLinearEvent;
+    organizationId: string | null;
+    issueUpdateId: string | null;
+  } | null> {
     const signature = request.headers.get("linear-signature");
     const deliveryId = request.headers.get("linear-delivery");
     if (!signature || !deliveryId) return null;
@@ -138,13 +144,23 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     const event = parseAgentEvent(raw, deliveryId, receivedAt);
     if (event === null) return null;
     let organizationId: string | null = null;
+    let issueUpdateId: string | null = null;
     try {
       const payload: unknown = JSON.parse(raw);
-      organizationId = isRecord(payload) ? readString(payload, "organizationId") : null;
+      if (isRecord(payload)) {
+        organizationId = readString(payload, "organizationId");
+        if (payload["type"] === "Comment") issueUpdateId = event.issueId;
+        if (
+          payload["type"] === "Issue" &&
+          payload["action"] === "update" &&
+          isRecord(payload["data"])
+        )
+          issueUpdateId = readString(payload["data"], "id");
+      }
     } catch (caught) {
       journalCaught(caught, "linear.pluginPath.organization", null);
     }
-    return { event, organizationId };
+    return { event, organizationId, issueUpdateId };
   }
 
   function watch(
