@@ -242,6 +242,7 @@ import {
   type Steps,
   githubBlobCache,
   memberVmProviderId,
+  postgresDb,
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
@@ -479,7 +480,7 @@ import {
   SKILL_BUNDLE_LIMIT,
   SKILL_UPDATE_INTERVAL,
 } from "./skills";
-import { createAgentCatalog, createNpmRegistry } from "./agent-catalog";
+import { AGENT_PACKAGES, createAgentCatalog, createNpmRegistry } from "./agent-catalog";
 import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
   loadPublicTls,
@@ -510,7 +511,6 @@ import {
   type RunnerServiceOptions,
   type RunnerServices,
 } from "./runner-coordinator";
-import { createRunnerSessionMoves } from "./runner-control";
 import { memberVmRunnerControl } from "./member-vm-control";
 import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
@@ -608,8 +608,13 @@ export type PawsProcess = {
 export type StartOptions = {
   // Security: Trusted registrations supplied by the host, never by repository config.
   pluginInstallations?: readonly PluginInstallation[];
+  agentProviders?: Pick<
+    Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
+    "experimental" | "allowed"
+  >;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
+  verifyStages?: OrchestratorOptions["verifyStages"];
   linearPlugin?: boolean;
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
@@ -759,7 +764,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
-  const store = observeDb(database.store, (ms, site) => {
+  let agentLabels: ReadonlyMap<string, string> | undefined;
+  const agentStore = options?.agentProviders
+    ? postgresDb(database.store.orm, () =>
+        experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
+      )
+    : database.store;
+  const store = observeDb(agentStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
@@ -874,6 +885,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
       : null;
+    if (experimental && options?.agentProviders)
+      agentLabels = pluginModule
+        .createAgentProviderRegistry({
+          ...options.agentProviders,
+          integrations: AGENT_PACKAGES,
+          builtins: [],
+          pluginSystem: true,
+        })
+        .labels();
     const hetznerUi = await openHetznerUiProfile(store, envSource);
     const hetznerConfig = hetznerUi.config;
     const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
@@ -2007,7 +2027,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
-  const sessionMovesStop = new AbortController();
   const memberVmUsability: VmProviderUsabilitySource = {
     store,
     keySaved: (id) =>
@@ -2137,16 +2156,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       }
     : unavailableRemoteExecution();
-  const sessionMoves = remote
-    ? createRunnerSessionMoves({
-        store,
-        signal: sessionMovesStop.signal,
-        handOver: async (itemId, signal) => (await remote).agents.handOverItem(itemId, signal),
-      })
-    : undefined;
   async function stopRunner() {
     runnerStopping = true;
-    sessionMovesStop.abort();
     await runnerReady.catch((caughtError5) => {
       journalCaught(caughtError5, "index.stopRunner", null);
     });
@@ -2507,7 +2518,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ) =>
               (await memberVmHttp(request, principal)) ??
               (await placementBrowser(request, principal)) ??
-              (await sessionMoves?.fetch(request, principal)) ??
               (runnerHttp
                 ? await runnerHttp.browser(request, principal, sessionIds)
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
@@ -2870,6 +2880,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : Promise.resolve(null);
       const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
+        verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
           vmPlugins.experimental && options?.pluginInstallations
             ? {

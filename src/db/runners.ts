@@ -1,3 +1,4 @@
+import { requireAgentId } from "./agent-id";
 import { itemKeySql } from "./item-key";
 import {
   aliasedTable,
@@ -41,7 +42,6 @@ import {
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
 import type { RunnerAgentUser, RunnerFilesystem } from "../runner-protocol";
-import type { RunnerSessionMove } from "./runner-session-moves";
 import type { VmHostSettings } from "./vm-hosts";
 import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
@@ -175,7 +175,6 @@ type RunnerSession = {
   phase: RunnerSessionPhase;
   startedAt: number;
   movable: boolean;
-  move: RunnerSessionMove | null;
 };
 
 const flag = (condition: SQL | undefined) =>
@@ -186,7 +185,7 @@ function* listRunnerSessionsSteps(
   workspaceId: string,
   now: number,
 ): Steps<Map<string, RunnerSession[]>> {
-  const { closeoutProgress, run, runnerSessionMove: move, runnerWork: work, workItem: item } = q.t;
+  const { closeoutProgress, run, runnerWork: work, workItem: item } = q.t;
   const cutoff = runnerLeaseCutoff(now);
   const liveLease = and(isNull(work.endedAt), gt(work.leaseUntil, cutoff));
   const stage = jsonField(item.checkpoint, "phase");
@@ -212,13 +211,10 @@ function* listRunnerSessionsSteps(
         END`,
         startedAt: run.createdAt,
         movable: flag(liveLease),
-        moveStatus: sql<RunnerSessionMove["status"] | null>`${move.status}`,
-        moveReason: move.reason,
       })
       .from(work)
       .innerJoin(run, eq(run.id, work.runId))
       .innerJoin(item, eq(item.id, run.itemId))
-      .leftJoin(move, and(eq(move.runId, work.runId), eq(move.runnerId, work.runnerId)))
       .where(
         and(
           or(liveLease, inArray(run.status, ["active", "provisioning"])),
@@ -228,13 +224,12 @@ function* listRunnerSessionsSteps(
       .orderBy(run.createdAt, work.runId),
   );
   const sessions = new Map<string, RunnerSession[]>();
-  for (const { runnerId, movable, moveStatus, moveReason, ...session } of rows)
+  for (const { runnerId, movable, ...session } of rows)
     sessions.set(runnerId, [
       ...(sessions.get(runnerId) ?? []),
       {
         ...session,
         movable: movable === 1,
-        move: moveStatus ? { status: moveStatus, reason: moveReason } : null,
       },
     ]);
   return sessions;
@@ -316,6 +311,7 @@ export async function recordRunnerAgentUsage(
 
 export function* recordRunnerAgentUsageSteps(q: Q, usage: RunnerAgentUsageReport) {
   const { runnerAgentUsage: stored } = q.t;
+  requireAgentId(q, usage.agent);
   const limitsJson = JSON.stringify(usage.limits);
   yield* q.exec(
     q.orm
@@ -1220,7 +1216,11 @@ export function* runnerTargetForRestoreSteps(q: Q, runnerId: string) {
   const { runner, runnerHostStatus } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ ownerUserId: runner.ownerUserId, version: runnerHostStatus.runnerVersion })
+      .select({
+        workspaceId: runner.workspaceId,
+        ownerUserId: runner.ownerUserId,
+        version: runnerHostStatus.runnerVersion,
+      })
       .from(runner)
       .leftJoin(runnerHostStatus, eq(runnerHostStatus.runnerId, runner.id))
       .where(eq(runner.id, runnerId)),
@@ -1467,6 +1467,7 @@ export function* runnerAgentQuotaSteps(q: Q, runnerId: string, agent: string) {
 }
 
 export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; agent: string }) {
+  requireAgentId(q, input.agent);
   yield* q.exec(
     q.orm
       .insert(q.t.runnerAgentPolicy)
@@ -1507,6 +1508,7 @@ export type RunnerExecutionStart = {
 };
 
 export function* insertRunnerExecutionUsageSteps(q: Q, input: RunnerExecutionStart) {
+  if (input.agent !== null) requireAgentId(q, input.agent, "active");
   yield* q.exec(q.orm.insert(q.t.runnerExecutionUsage).values(input));
 }
 

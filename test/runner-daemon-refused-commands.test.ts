@@ -94,6 +94,11 @@ test("a task key or helper purpose the runner's strict schema does not know is n
         return Response.json({
           commands: [
             valid({ ...task, profile: { ...profile, agent: "grok" } }),
+            valid({
+              ...task,
+              id: "01J0000000000000000000WIRE",
+              profile: { ...profile, agent: "sample-agent" },
+            }),
             valid({ ...task, id: "01J0000000000000000000NEXT" }),
           ],
         });
@@ -135,7 +140,7 @@ test("a task key or helper purpose the runner's strict schema does not know is n
     ]);
     mixed = true;
     expect(await daemon.pollCommands()).toMatchObject({
-      rejected: ["grok_no_longer_supported"],
+      rejected: ["grok_no_longer_supported", "unknown_agent"],
       commands: [{ id: "01J0000000000000000000NEXT", profile }],
     });
   } finally {

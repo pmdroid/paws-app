@@ -23,7 +23,7 @@ const session = (
   phase: string,
   startedAt: number,
   movable = true,
-) => ({ runId, identifier, title, phase, startedAt, movable, move: null });
+) => ({ runId, identifier, title, phase, startedAt, movable });
 const metrics = (
   seconds: number,
   [cpuPercent, cpuCount]: [number, number],
@@ -342,6 +342,21 @@ export default [
   { name: "runners-detail", path: `/runners/${BUILD}`, api },
   { name: "runners-host", path: `/runners/${HOSTS[0]}`, api },
   { name: "runners-personal", path: `/runners/${OTHER}`, api },
+  {
+    name: "runners-draining",
+    path: `/runners/${HOSTS[0]}`,
+    api: {
+      ...api,
+      "/api/runners": {
+        ...listing,
+        runners: runners.map((r) =>
+          r.id === HOSTS[0] ? { ...r, status: "draining", idle: true } : r,
+        ),
+      },
+      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1, 4)], grant: null },
+    },
+    widths: [1440, 390],
+  },
   { name: "runners-add-machine", path: "/runners", api, act: addRunner },
   { name: "runners-error", path: "/runners", api, act: failList },
   { name: "runners-empty", path: "/runners", api: noRunners },

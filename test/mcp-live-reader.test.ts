@@ -184,7 +184,7 @@ test("an empty repository scope or a missing Linear app hides everything", async
   expect(await reader(db, null).getWork(scope(), "PAS-1")).toBeNull();
 });
 
-test("capacity counts issue VMs only, and names no work", async () => {
+test("capacity counts issue VMs but no personal runner, which takes no new work, and names no work", async () => {
   const db = await workspace();
   await seed(
     db,

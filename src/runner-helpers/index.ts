@@ -34,6 +34,7 @@ import {
   runnerHelperLifetime,
   runnerAccountEchoed,
   signRunnerCommand,
+  legacyAgent,
   withRejectedFields,
   type RunnerCommand,
   type RunnerHelperResult,
@@ -113,6 +114,8 @@ export function createRunnerHelpers(options: {
     );
     if (
       command.type !== "helper" ||
+      !legacyAgent(command.profile.agent) ||
+      command.profile.agent === "grok" ||
       command.id !== id ||
       command.runnerId !== row.runnerId ||
       command.workspaceId !== row.workspaceId ||

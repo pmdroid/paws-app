@@ -16,6 +16,7 @@ export type VerifyRegistration = {
 };
 
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
+  pipeline?: VerifyStages["pipeline"];
   signal?: AbortSignal;
   store: Db;
   evidence?: EvidenceSink;
@@ -35,6 +36,7 @@ export function closeoutStages(
 ): VerifyStages {
   const signal = host.signal ?? new AbortController().signal;
   return {
+    pipeline: host.pipeline,
     async resolve(stageId, config) {
       const matches = registrations.filter((entry) => entry.plugin.definition.name === stageId);
       const entry = matches[0];

@@ -195,7 +195,7 @@ export const agentSessionSnapshot = pgTable(
     check("agent_session_snapshot_check_1", sql`generation>0`),
     check(
       "agent_session_snapshot_check_2",
-      sql`agent IS NULL OR agent IN ('claude','codex','grok','opencode')`,
+      sql`agent IS NULL OR agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`,
     ),
     check("agent_session_snapshot_check_3", sql`turn IS NULL OR turn>=0`),
     check("agent_session_snapshot_check_4", sql`size_bytes BETWEEN 0 AND 1073741824`),
@@ -256,7 +256,7 @@ export const agentModelCatalog = pgTable(
       columns: [table.runnerId, table.userId, table.agent, table.model],
       name: "agent_model_catalog_runner_id_user_id_agent_model_pk",
     }),
-    check("agent_model_catalog_check_1", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("agent_model_catalog_check_1", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
   ],
 );
 
@@ -288,7 +288,7 @@ export const agentModelProbe = pgTable(
       table.model,
       table.requestedAt,
     ),
-    check("agent_model_probe_check_1", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("agent_model_probe_check_1", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
   ],
 );
 

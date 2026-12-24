@@ -4,10 +4,8 @@ import {
   insertRun,
   listRunnerOverview,
   markRun,
-  noteRunnerSessionMove,
   putWorkspaceUser,
   releaseRunCapacity,
-  requestRunnerSessionMove,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
@@ -160,7 +158,6 @@ test("the runner overview lists each live session with its issue and phase", asy
       phase: "working",
       startedAt: now - 50_000,
       movable: true,
-      move: null,
     },
     {
       runId: closeout,
@@ -169,7 +166,6 @@ test("the runner overview lists each live session with its issue and phase", asy
       phase: "closeout",
       startedAt: now - 40_000,
       movable: true,
-      move: null,
     },
     {
       runId: fixing,
@@ -178,7 +174,6 @@ test("the runner overview lists each live session with its issue and phase", asy
       phase: "fixing",
       startedAt: now - 30_000,
       movable: true,
-      move: null,
     },
     {
       runId: merging,
@@ -187,7 +182,6 @@ test("the runner overview lists each live session with its issue and phase", asy
       phase: "merging",
       startedAt: now - 20_000,
       movable: true,
-      move: null,
     },
   ]);
 });
@@ -203,7 +197,6 @@ test("a run placed on a runner stays in its list through Closeout and leaves whe
     phase: "working" as const,
     startedAt: now - 30_000,
     movable: true,
-    move: null,
   };
   expect((await listRunnerOverview(db, "ws-1", now))[0]?.running).toEqual([session]);
 
@@ -219,56 +212,4 @@ test("a run placed on a runner stays in its list through Closeout and leaves whe
   const [after] = await listRunnerOverview(db, "ws-1", now + 130_000);
   expect(after?.running).toEqual([]);
   expect(after?.slots.used).toBe(1);
-});
-
-test("a session moving off a runner shows its move there, and not once it landed elsewhere", async () => {
-  const now = Date.now();
-  const { db, work } = await fixture(now);
-  const runId = await work(0, now + 60_000);
-  await requestRunnerSessionMove(db, {
-    runId,
-    runnerId: "runner-1",
-    userId: "owner",
-    now,
-  });
-  expect((await listRunnerOverview(db, "ws-1", now))[0]?.running[0]?.move).toEqual({
-    status: "moving",
-    reason: null,
-  });
-  await endWork(db, runId, now);
-  await noteRunnerSessionMove(db, {
-    runId,
-    runnerId: "runner-1",
-    status: "waiting",
-    reason: "Every other runner is busy.",
-    now,
-  });
-  const [waiting] = (await listRunnerOverview(db, "ws-1", now))[0]!.running;
-  expect(waiting).toMatchObject({
-    movable: false,
-    move: { status: "waiting", reason: "Every other runner is busy." },
-  });
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "runner-2",
-        workspaceId: "ws-1",
-        ownerUserId: "user-1",
-        name: "other",
-        status: "active",
-        createdAt: now,
-        lastSeenAt: now,
-      }),
-    (q) =>
-      q.orm
-        .update(q.t.runnerWork)
-        .set({ runnerId: "runner-2", endedAt: null })
-        .where(eq(q.t.runnerWork.runId, runId)),
-  );
-  const overview = await listRunnerOverview(db, "ws-1", now);
-  expect(overview.find((runner) => runner.id === "runner-1")?.running).toEqual([]);
-  expect(overview.find((runner) => runner.id === "runner-2")?.running).toMatchObject([
-    { runId, movable: true, move: null },
-  ]);
 });

@@ -35,6 +35,7 @@ import {
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
 } from "../db";
+import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { PluginConfigError, type PluginInputs } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
@@ -599,6 +600,7 @@ import {
   itemOwnerUserIdSteps,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
+  workAccountPolicySteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
   workspaceMemberSteps,
@@ -4081,9 +4083,13 @@ export class Orchestrator {
     if (!waitsForSignIn(hold)) return true;
     const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
     if (!scope?.workspaceId || !hold.ownerUserId) return false;
-    const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
-    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
-    return !(yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel;
+    const { payer } = yield* workAccountPolicySteps(q, {
+      workspaceId: scope.workspaceId,
+      requesterId: hold.ownerUserId,
+      itemId: hold.itemId,
+    });
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent))) return false;
+    return !(yield* ownerAgentSignInSteps(q, payer, agent)).expiredLabel;
   }
 
   private *resumeRunnerSetupSteps(
@@ -4312,7 +4318,12 @@ export class Orchestrator {
     if (need.reason === "no-agent-account") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
       const role = need.forReviews ? " for reviews" : "";
-      return `You haven't signed in a ${runnerAgentName(need.agent)} account${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+      const type = need.type
+        ? need.type === "api_key"
+          ? " with an API key"
+          : " with a subscription"
+        : "";
+      return `You haven't signed in a ${runnerAgentName(need.agent)} account${type}${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
@@ -4909,6 +4920,7 @@ export class Orchestrator {
     if (!file.missing && !file.error) {
       try {
         await this.pluginSettings(item.id).prepare(file);
+        resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
         return true;
       } catch (error) {
         if (!(error instanceof PluginConfigError)) throw error;
@@ -7279,10 +7291,19 @@ export class Orchestrator {
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
+    const pipeline =
+      item.currentRunId && experimentalSettings(this.options.pawsRoot).pluginSystem
+        ? checkPipeline(
+            this.options.pawsRoot,
+            (await this.readProfileSnapshot(item.currentRunId))?.pipeline,
+            this.options.verifyStages,
+          )
+        : undefined;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages:
         this.options.verifyStages &&
         closeoutStages(this.options.verifyStages, {
+          pipeline,
           store: this.store,
           evidence: this.options.evidence?.store,
           item,
@@ -12410,6 +12431,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       false,
       refusals,
     );
+    const pipeline =
+      retry && previous
+        ? previous.pipeline
+        : resolvePipeline(
+            this.options.pawsRoot,
+            selection.repositoryConfig,
+            this.options.verifyStages,
+          );
     const pluginInputs =
       retry && previous
         ? previous.pluginInputs
@@ -12442,6 +12471,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const snapshot: ProfileSnapshot = {
       ...selection,
       ...(pluginInputs ? { pluginInputs } : {}),
+      ...(pipeline ? { pipeline } : {}),
       settingsSwitch,
       basis: this.agentSettingsKey(),
       profilesAt: now,
@@ -12790,6 +12820,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     try {
+      checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
       await this.pluginSettings(item.id).launch(item.id, saved.pluginInputs);
     } catch (error) {
       await this.fail(
@@ -17250,6 +17281,7 @@ type ProfileSnapshot = ProfileSelection & {
   };
   mainCommit?: string | null;
   profileThoughts?: string[];
+  pipeline?: Pipeline;
   pluginInputs?: PluginInputs[];
   repositoryConfig?: RepositoryConfig;
 

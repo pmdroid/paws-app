@@ -211,7 +211,7 @@ export function createRunnerControl(options: {
               now: at,
               runnerCapacity: false,
             });
-            const agent = binding.agent;
+            const agent = previous.agent;
             if (readiness.ready) agents[index] = { agent, state: "signed-in" };
             else if (readiness.reason === "busy")
               agents[index] = { agent, state: "unavailable", reason: readiness.reason };

@@ -560,11 +560,15 @@ test("an item whose owner is over their issue VM budget waits with the reason", 
   expect((await vms(db)).map((vm) => vm.itemId).sort()).toEqual(["PAS-8", "PAS-9"]);
 });
 
-test("with every configured VM host paused or offline, the item waits instead of running elsewhere", async () => {
+test("with every configured VM host paused, draining or offline, the item waits instead of running elsewhere", async () => {
   const db = await world();
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
-  for (const set of [{ status: "paused" }, { status: "active", lastSeenAt: 0 }]) {
+  for (const set of [
+    { status: "paused" },
+    { status: "draining" },
+    { status: "active", lastSeenAt: 0 },
+  ]) {
     await seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, "host")));
     expect(await tick(db, drivers)).toEqual([]);
     expect(await listItemHolds(db)).toEqual(hold("Waiting for a VM host to come online"));
