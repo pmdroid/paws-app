@@ -45,7 +45,7 @@ async function setup() {
     );
     const text = await result.text();
     expect(text).not.toContain(key);
-    return { status: result.status, ...JSON.parse(text), code: result.status };
+    return { ...JSON.parse(text), code: result.status };
   };
   return { host, request, close };
 }
@@ -55,7 +55,10 @@ test("only admins configure a checked workspace key and usage includes schema re
     const model = new MockLanguageModelV4({
       doGenerate: [output("answer"), output('{"answer":1}'), output("{}"), output("{}")],
     });
-    const call = (schema?: z.ZodType) => callHelper({ ...host, model }, { ...input, schema });
+    const call = (schema?: z.ZodType) =>
+      schema
+        ? callHelper({ ...host, model }, { ...input, schema })
+        : callHelper({ ...host, model }, input);
     expect((await request("GET", undefined, "member")).code).toBe(403);
     expect((await request("PUT", { revision: 0, key: "bad" })).code).toBe(400);
     expect(await call()).toEqual({ reason: "no-key" });
@@ -70,8 +73,8 @@ test("only admins configure a checked workspace key and usage includes schema re
     expect(await call()).toEqual({ reason: "off" });
     expect((await request("PUT", { revision: 1, model: key })).code).toBe(400);
     for (const provider of ["openai", "openrouter"]) {
-      for (const model of [undefined, "", " "])
-        expect((await request("PUT", { revision: 1, provider, key, model })).code).toBe(400);
+      for (const blank of [undefined, "", " "])
+        expect((await request("PUT", { revision: 1, provider, key, model: blank })).code).toBe(400);
     }
     expect((await request("PUT", { revision: 0, enabled: true })).code).toBe(409);
     await request("PUT", { revision: 1, enabled: true, limit: 40 });
@@ -111,7 +114,7 @@ test("only direct provider URLs are attempted and refused keys stay blocked unti
       ["anthropic", "api.anthropic.com"],
       ["openai", "api.openai.com"],
       ["openrouter", "openrouter.ai"],
-    ]) {
+    ] as const) {
       expect(
         (await request("PUT", { key, provider, model: "test", revision: revision++ })).status,
       ).toBe("ready");

@@ -60,7 +60,7 @@ function* read(q: data.Q, id: string) {
         : used >= settings.limit
           ? "limit"
           : "ready";
-  return { settings, secret, busy, status, used };
+  return { settings, secret, busy, status, used } as const;
 }
 function* save(q: data.Q, id: string, next: Settings) {
   yield* data.updateSettingSteps(q, name(id), () =>
@@ -110,7 +110,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
       if (next.model.includes(token)) return response({ error: "invalid" }, 400);
       next.refused = !(await (host.check ?? checkApiKey)(agents[next.provider], token));
       if (next.refused && !recheck) return response({ error: "refused" }, 400);
-      if (!recheck) value = sealSecret(secretsDir, name(id), token);
+      if (!next.refused) value = sealSecret(secretsDir, name(id), token);
     }
     const done = await store.transaction(function* (q) {
       if ((yield* read(q, id)).settings.revision !== revision) return false;
@@ -146,16 +146,33 @@ type Purpose =
   | "repository_summary"
   | "finding_groups"
   | "probe_distill";
-export async function callHelper<T = string>(
+type Input = { workspaceId: string; purpose: Purpose; prompt: string; signal: AbortSignal };
+type Result<T> =
+  | { answer: T }
+  | {
+      reason:
+        | "no-key"
+        | "off"
+        | "refused"
+        | "limit"
+        | "busy"
+        | "cancelled"
+        | "timeout"
+        | "invalid-answer"
+        | "unavailable";
+    };
+export function callHelper<T>(
   host: Host,
-  input: {
-    workspaceId: string;
-    purpose: Purpose;
-    prompt: string;
-    schema?: z.ZodType<T>;
-    signal: AbortSignal;
-  },
-) {
+  input: Input & { schema: z.ZodType<T> },
+): Promise<Result<T>>;
+export function callHelper(
+  host: Host,
+  input: Input & { schema?: undefined },
+): Promise<Result<string>>;
+export async function callHelper(
+  host: Host,
+  input: Input & { schema?: z.ZodType },
+): Promise<Result<unknown>> {
   const { workspaceId, purpose, prompt, schema, signal } = input;
   const id = ulid();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
@@ -163,12 +180,12 @@ export async function callHelper<T = string>(
     const { settings, secret, status, busy } = yield* read(q, workspaceId);
     if (status !== "ready") return { reason: status } as const;
     if (busy >= 4) return { reason: "busy" } as const;
-    if (deadline.aborted) return { reason: "cancelled" } as const;
+    if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" } as const;
     const { provider, model } = settings;
     yield* data.startHelperSteps(q, { id, workspaceId, purpose, provider, model });
     return { settings, secret: secret! };
   });
-  if ("reason" in call) return call;
+  if (call.reason) return { reason: call.reason };
   let tokens = 0,
     refused = false;
   try {
