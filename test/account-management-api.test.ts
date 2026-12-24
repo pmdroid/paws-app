@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccountUsage, fakeApiKeyProvider } from "../src/agent-auth";
-import { readAgentCredentialSteps } from "../src/credentials";
+import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
   agentAccountSignInMethodSteps,
@@ -16,6 +16,7 @@ import {
   duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   recordAccountObservationSteps,
+  providerUsageSteps,
   saveProviderUsageSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
@@ -80,6 +81,84 @@ type Answer = {
 };
 
 describePglite((connect) => {
+  test("a plugin agent's own reader fills its account while the plugin is on", async () => {
+    const { db, close } = await connect();
+    const secretsDir = mkdtempSync(join(tmpdir(), "plugin-usage-"));
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+      );
+      const id = "sample-agent";
+      let enabled = true;
+      let time = NOW;
+      let usedPercent = 100;
+      const seen: unknown[] = [];
+      const store = postgresDb(db.orm, () =>
+        enabled ? new Map([[id, "Sample agent"]]) : undefined,
+      );
+      const account = await store.run((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "codex",
+          label: "Personal",
+          now: NOW,
+        }),
+      );
+      const files = [{ path: ".sample/token.json", data: "e30=" }];
+      await store.transaction((q) =>
+        writeAgentCredentialSteps(q, secretsDir, {
+          accountId: account.id,
+          runnerId: null,
+          version: 1,
+          now: NOW,
+          blob: JSON.stringify(files),
+        }),
+      );
+      // Why: Paws doesn't store sign-ins for plugin agents yet, so the row changes agent afterwards.
+      await store.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.agentAccount)
+            .set({ agent: id })
+            .where(eq(q.t.agentAccount.id, account.id)),
+        ),
+      );
+      const usage = createAccountUsage({
+        store,
+        secretsDir,
+        now: () => time,
+        provider: (agent) =>
+          enabled && agent === id
+            ? {
+                usage: async (credential) => {
+                  seen.push(credential.files);
+                  return {
+                    state: "ok",
+                    limits: [{ window: "Weekly", usedPercent, resetsAt: NOW + 60_000 }],
+                  };
+                },
+              }
+            : undefined,
+      });
+      const stored = () => store.run((q) => providerUsageSteps(q, account.id));
+      await usage.tick();
+      expect(seen).toEqual([files]);
+      expect(await stored()).toMatchObject({ state: "exhausted", resetsAt: NOW + 60_000 });
+      time += 120_000;
+      usedPercent = 5;
+      await usage.tick();
+      expect(await stored()).toMatchObject({ state: "ok" });
+      enabled = false;
+      await usage.tick();
+      expect(seen).toHaveLength(2);
+    } finally {
+      rmSync(secretsDir, { recursive: true, force: true });
+      await close();
+    }
+  });
+
   test("installed plugin accounts display a trusted label without exposing member sign-in", async () => {
     const { db, close } = await connect();
     try {
@@ -370,10 +449,12 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        readUsage: async () => {
-          reads++;
-          return [];
-        },
+        provider: () => ({
+          usage: async () => {
+            reads++;
+            return { state: "ok", limits: [] };
+          },
+        }),
       }).tick();
       expect(reads).toBe(0);
       expect((await send("DELETE", `/${id}/credential`)).status).toBe(200);

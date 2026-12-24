@@ -1,6 +1,27 @@
 import { expect, test } from "bun:test";
-import { createUsageReader } from "./index";
-import { UsageAuthExpired, UsageCredentialExpired, UsageUnavailable } from "./usage";
+import {
+  createClaudeProvider,
+  createCodexProvider,
+  createOpencodeProvider,
+  type AgentCredentialFile,
+  type AgentProvider,
+  type AgentUsageResult,
+} from "../plugins";
+
+const reader =
+  (provider: AgentProvider) =>
+  (credential: string): Promise<AgentUsageResult> =>
+    provider.usage!({
+      files: JSON.parse(credential) as AgentCredentialFile[],
+      expiresAt: 0,
+    });
+type Limits = Extract<AgentUsageResult, { state: "ok" }>["limits"];
+const ok = (limits: Limits): AgentUsageResult => ({ state: "ok", limits });
+const expired: AgentUsageResult = {
+  state: "unavailable",
+  code: "token-expired",
+  message: "Sign in again to see usage",
+};
 for (const format of ["claude", "codex"])
   test(`${format} reads provider windows without refreshing credentials`, async () => {
     const agent = format === "claude-oauth" ? "claude" : format;
@@ -68,24 +89,32 @@ for (const format of ["claude", "codex"])
       },
     ]);
     try {
-      const read = createUsageReader(
-        { codex: server.url.origin, claude: server.url.origin },
-        () => time,
+      const read = reader(
+        agent === "codex"
+          ? createCodexProvider(undefined, () => time, undefined, server.url.origin)
+          : createClaudeProvider(() => time, undefined, undefined, server.url.origin),
       );
-      expect(await read(agent, credential)).toEqual([
-        { window: "5-hour", usedPercent: 45, resetsAt: 2000000000000 },
-        { window: "Weekly", usedPercent: 100, resetsAt: 2000100000000 },
-      ]);
+      expect(await read(credential)).toEqual(
+        ok([
+          { window: "5-hour", usedPercent: 45, resetsAt: 2000000000000 },
+          { window: "Weekly", usedPercent: 100, resetsAt: 2000100000000 },
+        ]),
+      );
       for (const refused of [403, 429]) {
         status = refused;
-        const error = await read(agent, credential).catch((e: unknown) => e);
-        expect(error).toBeInstanceOf(UsageUnavailable);
-        expect((error as Error).message).toBe(`Usage unavailable (HTTP ${refused})`);
+        expect(await read(credential)).toEqual({
+          state: "unavailable",
+          code: refused === 403 ? "no-access" : "vendor-error",
+          message: `Usage unavailable (HTTP ${refused})`,
+        });
       }
       status = 401;
-      await expect(read(agent, credential)).rejects.toBeInstanceOf(UsageAuthExpired);
+      expect(await read(credential)).toEqual({
+        state: "sign-in-refused",
+        retryAfterMs: agent === "codex" ? 300_000 : null,
+      });
       time = 1900000000000;
-      await expect(read(agent, credential)).rejects.toBeInstanceOf(UsageCredentialExpired);
+      expect(await read(credential)).toEqual(expired);
       expect(calls).toBe(4);
     } finally {
       await server.stop(true);
@@ -122,9 +151,8 @@ test("a setup token reads its limits from the rate-limit headers of a one-token 
     },
   });
   try {
-    const read = createUsageReader(
-      { codex: "http://127.0.0.1:1", claude: `http://127.0.0.1:${server.port}` },
-      () => 1800000000000,
+    const read = reader(
+      createClaudeProvider(() => 1800000000000, undefined, undefined, server.url.origin),
     );
     const credential = JSON.stringify([
       {
@@ -143,24 +171,22 @@ test("a setup token reads its limits from the rate-limit headers of a one-token 
       { window: "5-hour", usedPercent: 42, resetsAt: 2000000000000 },
       { window: "Weekly", usedPercent: 100, resetsAt: 2000100000000 },
     ];
-    expect(await read("claude", credential)).toEqual(limits);
+    expect(await read(credential)).toEqual(ok(limits));
     expect(seen?.path).toBe("/v1/messages");
     expect(seen?.headers.get("authorization")).toBe("Bearer sk-ant-oat01-test-token");
     expect(seen?.headers.get("anthropic-beta")).toBe("oauth-2025-04-20");
     expect(seen?.body.max_tokens).toBe(1);
     status = 429;
-    expect(await read("claude", credential)).toEqual(limits);
+    expect(await read(credential)).toEqual(ok(limits));
     status = 401;
-    await expect(read("claude", credential)).rejects.toBeInstanceOf(UsageAuthExpired);
+    expect(await read(credential)).toEqual({ state: "sign-in-refused", retryAfterMs: null });
     headers = false;
-    for (const [code, reason] of [
-      [200, "Usage not available for this sign-in"],
-      [429, "Usage unavailable (HTTP 429)"],
+    for (const [answer, code, message] of [
+      [200, "no-access", "Usage not available for this sign-in"],
+      [429, "vendor-error", "Usage unavailable (HTTP 429)"],
     ] as const) {
-      status = code;
-      const error = await read("claude", credential).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(UsageUnavailable);
-      expect((error as Error).message).toBe(reason);
+      status = answer;
+      expect(await read(credential)).toEqual({ state: "unavailable", code, message });
     }
   } finally {
     await server.stop(true);
@@ -218,30 +244,42 @@ test("opencode reads Go windows, falls back to budgets and saves nothing without
     metadata: { orgID: "org-1" },
   });
   try {
-    const read = createUsageReader(
-      { codex: "http://127.0.0.1:1", claude: "http://127.0.0.1:1", opencode: server.url.origin },
-      () => 1800000000000,
+    const read = reader(
+      createOpencodeProvider(
+        undefined,
+        () => 1800000000000,
+        undefined,
+        undefined,
+        server.url.origin,
+      ),
     );
-    expect(await read("opencode", credential)).toEqual([
-      { window: "5-hour", usedPercent: 100, resetsAt: Date.parse("2027-01-01T05:00:00Z") },
-      { window: "Weekly", usedPercent: 40, resetsAt: Date.parse("2027-01-04T00:00:00Z") },
-      { window: "Monthly", usedPercent: 12, resetsAt: Date.parse("2027-02-01T00:00:00Z") },
-    ]);
+    expect(await read(credential)).toEqual(
+      ok([
+        { window: "5-hour", usedPercent: 100, resetsAt: Date.parse("2027-01-01T05:00:00Z") },
+        { window: "Weekly", usedPercent: 40, resetsAt: Date.parse("2027-01-04T00:00:00Z") },
+        { window: "Monthly", usedPercent: 12, resetsAt: Date.parse("2027-02-01T00:00:00Z") },
+      ]),
+    );
     expect(seen[0]!.headers["authorization"]).toBe("Bearer oc-access");
     expect(seen[0]!.headers["x-opencode-org-id"]).toBe("org-1");
     go = 403;
-    expect(await read("opencode", credential)).toEqual([
-      { window: "Monthly budget", usedPercent: 40, resetsAt: Date.parse("2027-02-01T00:00:00Z") },
-      { window: "Monthly budget", usedPercent: 100, resetsAt: null },
-    ]);
+    expect(await read(credential)).toEqual(
+      ok([
+        { window: "Monthly budget", usedPercent: 40, resetsAt: Date.parse("2027-02-01T00:00:00Z") },
+        { window: "Monthly budget", usedPercent: 100, resetsAt: null },
+      ]),
+    );
     budgets = 403;
-    expect(await read("opencode", credential)).toEqual([]);
+    expect(await read(credential)).toEqual(ok([]));
     budgets = 401;
-    await expect(read("opencode", credential)).rejects.toBeInstanceOf(UsageCredentialExpired);
+    expect(await read(credential)).toEqual(expired);
     go = 401;
-    await expect(read("opencode", credential)).rejects.toBeInstanceOf(UsageCredentialExpired);
+    expect(await read(credential)).toEqual(expired);
     go = 502;
-    await expect(read("opencode", credential)).rejects.toBeInstanceOf(UsageUnavailable);
+    expect(await read(credential)).toMatchObject({
+      state: "unavailable",
+      message: "Usage unavailable (HTTP 502)",
+    });
   } finally {
     await server.stop(true);
   }

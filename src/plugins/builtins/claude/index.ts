@@ -1,4 +1,5 @@
 import { PLUGIN_API_VERSION, defineApiKeySignIn, type AgentProvider } from "../../api";
+import { claudeUsage } from "./usage";
 
 export async function checkClaudeToken(
   token: string,
@@ -22,6 +23,7 @@ export function createClaudeProvider(
   now = Date.now,
   check: (token: string) => Promise<boolean> = checkClaudeToken,
   request?: (url: string, init?: RequestInit) => Promise<Response>,
+  usageOrigin?: string,
 ): AgentProvider {
   const url = "https://api.anthropic.com/v1/models";
   return {
@@ -37,6 +39,7 @@ export function createClaudeProvider(
     runnerIntegrationId: "claude",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
+    usage: (credential) => claudeUsage(credential, now, usageOrigin),
     signIns: [
       {
         kind: "token",

@@ -770,6 +770,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   let agentLabels: ReadonlyMap<string, string> | undefined;
+  let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const agentStore = options?.agentProviders
     ? postgresDb(database.store.orm, () =>
         experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
@@ -894,15 +895,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
       : null;
-    if (experimental && options?.agentProviders)
-      agentLabels = pluginModule
-        .createAgentProviderRegistry({
-          ...options.agentProviders,
-          integrations: AGENT_PACKAGES,
-          builtins: [],
-          pluginSystem: true,
-        })
-        .labels();
+    if (experimental && options?.agentProviders) {
+      agentPlugins = pluginModule.createAgentProviderRegistry({
+        ...options.agentProviders,
+        integrations: AGENT_PACKAGES,
+        builtins: [],
+        pluginSystem: true,
+      });
+      agentLabels = agentPlugins.labels();
+    }
     const hetznerUi = await openHetznerUiProfile(store, envSource);
     const hetznerConfig = hetznerUi.config;
     const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
@@ -2021,6 +2022,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const accountUsage = createAccountUsage({
     store,
     secretsDir: paths.secretsDir,
+    provider: (agent) =>
+      experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined,
   });
   periodic.push({
     queue: "agent.usage.poll",
