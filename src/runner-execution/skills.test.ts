@@ -440,7 +440,8 @@ describe("runner skill installer", () => {
     expect(entries.filter((entry) => (mode(join(set, entry)) & 0o060) !== 0o040)).toEqual([]);
     const [accounts, outside] = [join(home(homeA), ".paws-accounts"), join(state, "../outside")];
     const bound = join(accounts, "b1/.paws-skills/versions/x");
-    for (const dir of [bound, outside]) {
+    const execution = join(accounts, ".opencode-leftover/.paws-skills/versions/x");
+    for (const dir of [bound, outside, execution]) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "f"), "");
     }
@@ -455,6 +456,7 @@ describe("runner skill installer", () => {
       [join(set, ".claude"), 0o2755, 0o750],
       [file, 0o600, 0o640],
       [bound, 0o700, 0o750],
+      [execution, 0o700, 0o700],
       [outside, 0o700, 0o700],
       [join(outside, "f"), 0o600, 0o600],
     ] as const;

@@ -1,3 +1,4 @@
+import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
@@ -379,6 +380,9 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const { agentAccount: a, agentAccountBinding: b, runnerAgentPolicy: p } = q.t;
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
+  // Only a new login invalidates previous sessions. Rotating access tokens keeps them.
+  if (account.agent === "opencode")
+    yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
   yield* q.exec(
     q.orm

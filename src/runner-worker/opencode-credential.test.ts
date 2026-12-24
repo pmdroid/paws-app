@@ -14,6 +14,7 @@ import {
   googleAiPlanModel,
   OPENCODE_CREDENTIAL_FILE,
   OPENCODE_DATABASE,
+  refreshOpenCodeReturn,
   collectOpenCodeCredential,
   placeOpenCodeCredential,
 } from "./opencode-credential";
@@ -230,4 +231,49 @@ test("reports the monthly allowance with its reset time and ignores a burst", ()
     googleAiPlanAllowance("Google is limiting requests right now. Retrying shortly.", now),
   ).toBeNull();
   expect(googleAiPlanAllowance(undefined, now)).toBeNull();
+});
+
+test("an execution returns only its own refresh and never reinstates a removed login", async () => {
+  const account = home();
+  const directory = home(null);
+  const placed = await placeOpenCodeCredential(
+    account,
+    "opencode",
+    migrate(directory),
+    undefined,
+    directory,
+  );
+  expect(placed).toBe(credential);
+  expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
+  const renewed = credential.replace("access-1", "access-2");
+  refresh(directory, renewed);
+  const files = [
+    { path: OPENCODE_CREDENTIAL_FILE, data: Buffer.from(credential).toString("base64") },
+  ];
+  refreshOpenCodeReturn(files, directory, placed!);
+  refreshOpenCodeReturn(files, directory, placed!);
+  expect(Buffer.from(files[0]!.data, "base64").toString()).toBe(renewed);
+  expect(readFileSync(join(account, OPENCODE_CREDENTIAL_FILE), "utf8")).toBe(credential);
+  const signedOut: RunnerAgentCredentialFiles = [];
+  refreshOpenCodeReturn(signedOut, directory, placed!);
+  expect(signedOut).toEqual([]);
+  const newer = [
+    { path: OPENCODE_CREDENTIAL_FILE, data: Buffer.from("new login").toString("base64") },
+  ];
+  refreshOpenCodeReturn(newer, directory, placed!);
+  expect(Buffer.from(newer[0]!.data, "base64").toString()).toBe("new login");
+});
+
+test("the Google AI plan uses the execution database only", async () => {
+  const account = googleHome();
+  const directory = home(null);
+  await placeOpenCodeCredential(
+    account,
+    "opencode",
+    migrate(directory),
+    async () => "2.6.4",
+    directory,
+  );
+  expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
+  expect(rows(directory).map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
 });

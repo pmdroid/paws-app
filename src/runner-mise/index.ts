@@ -1,3 +1,4 @@
+export { withFileLock } from "./lock";
 export {
   installRuntimes,
   prependRuntimePath,

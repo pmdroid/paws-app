@@ -7,7 +7,11 @@ import {
   readOpenCodeCredential,
   writeOpenCodeCredential,
 } from "../acp";
-import { GOOGLE_AI_PLAN_CREDENTIAL_FILE, type RunnerCodingAgent } from "../runner-protocol";
+import {
+  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+  type RunnerCodingAgent,
+  type RunnerAgentCredentialFiles,
+} from "../runner-protocol";
 import type { AgentLimit } from "../install";
 
 export const OPENCODE_CREDENTIAL_FILE = ".paws/opencode-credential.json";
@@ -45,8 +49,12 @@ export function googleAiPlanAllowance(text: string | undefined, now: number): Ag
   };
 }
 
-export async function readOpenCodeVersion(command: string): Promise<string | null> {
+export async function readOpenCodeVersion(
+  command: string,
+  env?: Record<string, string | undefined>,
+): Promise<string | null> {
   const child = Bun.spawn([command, "--version"], {
+    ...(env ? { env } : {}),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
@@ -56,8 +64,8 @@ export async function readOpenCodeVersion(command: string): Promise<string | nul
   return /\d+\.\d+\.\d+/.exec(output)?.[0] ?? null;
 }
 
-function open(home: string): Database {
-  const db = new Database(join(home, OPENCODE_DATABASE), { readonly: true });
+function open(databaseHome: string): Database {
+  const db = new Database(join(databaseHome, OPENCODE_DATABASE), { readonly: true });
   db.run("PRAGMA busy_timeout = 5000");
   return db;
 }
@@ -67,6 +75,7 @@ export async function placeOpenCodeCredential(
   agent: RunnerCodingAgent,
   migrate: () => Promise<void>,
   version: () => Promise<string | null> = async () => null,
+  databaseHome = home,
 ): Promise<string | null> {
   if (agent !== "opencode") return null;
   if (usesGoogleAiPlan(home, agent)) {
@@ -74,23 +83,36 @@ export async function placeOpenCodeCredential(
     if (!installed || Bun.semver.order(installed, "2.5.0") < 0)
       throw new Error(GOOGLE_AI_PLAN_TOO_OLD);
     const value = readGoogleAiPlanCredential(join(home, GOOGLE_AI_PLAN_CREDENTIAL_FILE));
-    if (!existsSync(join(home, OPENCODE_DATABASE))) await migrate();
-    if (!existsSync(join(home, OPENCODE_DATABASE)))
+    if (!existsSync(join(databaseHome, OPENCODE_DATABASE))) await migrate();
+    if (!existsSync(join(databaseHome, OPENCODE_DATABASE)))
       throw new Error("OpenCode did not create its database");
-    writeOpenCodeCredential(join(home, OPENCODE_DATABASE), value, "google-ai-plan");
+    writeOpenCodeCredential(join(databaseHome, OPENCODE_DATABASE), value, "google-ai-plan");
     return null;
   }
   const file = join(home, OPENCODE_CREDENTIAL_FILE);
   if (!existsSync(file)) return null;
   const value = readOpenCodeCredential(file);
-  if (!existsSync(join(home, OPENCODE_DATABASE))) await migrate();
-  if (!existsSync(join(home, OPENCODE_DATABASE)))
+  if (!existsSync(join(databaseHome, OPENCODE_DATABASE))) await migrate();
+  if (!existsSync(join(databaseHome, OPENCODE_DATABASE)))
     throw new Error("OpenCode did not create its database");
-  writeOpenCodeCredential(join(home, OPENCODE_DATABASE), value);
+  writeOpenCodeCredential(join(databaseHome, OPENCODE_DATABASE), value);
   return value;
 }
 
-export function collectOpenCodeCredential(home: string, placed: string): boolean {
+// Never replace the shared file. A sign-out or another login supersedes this execution.
+export function refreshOpenCodeReturn(
+  files: RunnerAgentCredentialFiles,
+  directory: string,
+  placed: string,
+) {
+  const file = files.find((f) => f.path === OPENCODE_CREDENTIAL_FILE);
+  if (!file || Buffer.from(file.data, "base64").toString() !== placed) return;
+  const value = currentOpenCodeCredential(directory);
+  if (!value) throw new Error("OpenCode did not return its sign-in");
+  file.data = Buffer.from(value).toString("base64");
+}
+
+function currentOpenCodeCredential(home: string) {
   const db = open(home);
   let current: string | undefined;
   try {
@@ -98,6 +120,11 @@ export function collectOpenCodeCredential(home: string, placed: string): boolean
   } finally {
     db.close();
   }
+  return current;
+}
+
+export function collectOpenCodeCredential(home: string, placed: string): boolean {
+  const current = currentOpenCodeCredential(home);
   if (current === undefined || current === placed) return false;
   const target = join(home, OPENCODE_CREDENTIAL_FILE);
   const temporary = `${target}.${randomUUID()}.tmp`;
@@ -123,5 +150,6 @@ export async function migrateOpenCodeDatabase(
     stderr: "ignore",
     timeout: MIGRATE_MS,
   });
-  await child.exited;
+  if ((await child.exited) !== 0 && env.OPENCODE_DB)
+    throw new Error("OpenCode database setup failed");
 }

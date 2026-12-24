@@ -17,6 +17,8 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
+import { initializeRunnerAuthority } from "../src/runner-identity";
+import { prepareOpenCodeExecution } from "../src/runner-worker/opencode-execution";
 import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
@@ -47,11 +49,15 @@ function bundleOf(entries: Entry[]): Buffer {
   );
 }
 
-async function fixture(agent: "claude" | "opencode" = "claude", sessionId = SESSION) {
+async function fixture(
+  agent: "claude" | "opencode" = "claude",
+  sessionId = SESSION,
+  vmHome?: string,
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-session-restore-"));
   roots.push(root);
   const source = join(root, "source");
-  const agentHome = join(root, "home");
+  const agentHome = vmHome ?? join(root, "home");
   const workRoot = join(root, "work");
   const output = join(root, "output", EXECUTION);
   for (const path of [source, agentHome, output]) mkdirSync(path, { recursive: true });
@@ -124,9 +130,14 @@ async function fixture(agent: "claude" | "opencode" = "claude", sessionId = SESS
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
+    certificate?: string;
     plugin?: Pick<
       RunnerWorkerOptions,
-      "sessionSupport" | "sessionProgram" | "sessionCommandMs" | "sessionSnapshotMaxBytes"
+      | "openCodeExecution"
+      | "sessionSupport"
+      | "sessionProgram"
+      | "sessionCommandMs"
+      | "sessionSnapshotMaxBytes"
     >;
   }) {
     writeFileSync(
@@ -144,7 +155,11 @@ async function fixture(agent: "claude" | "opencode" = "claude", sessionId = SESS
     if (stored) writeFileSync(sessionBundle, stored);
     const result = await executeRunnerCommand({
       ...options.plugin,
-      job: { executionId: EXECUTION, command: command(options.bundle, options.restore ?? true) },
+      job: {
+        executionId: EXECUTION,
+        ...(options.certificate ? { credentials: { certificate: options.certificate } } : {}),
+        command: command(options.bundle, options.restore ?? true),
+      },
       repositoryBundle,
       ...(stored ? { sessionBundle } : {}),
       outputDirectory: output,
@@ -497,5 +512,130 @@ for (const children of [true, false])
       expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "unpack" }]);
       expect(readFileSync(target.history, "utf8")).toBe("older");
       if (children) expect(readFileSync(child, "utf8")).toBe("preserve");
+    },
+  );
+
+const vm = linux && existsSync("/dev/shm");
+const owners = {
+  runnerUid: -1,
+  agentUid: process.getuid?.() ?? 0,
+  agentGid: process.getgid?.() ?? 0,
+};
+for (const mode of ["restore", "busy", "full", "load"])
+  test.skipIf(!vm)(
+    `OpenCode issue VM: ${mode} imports before load or starts once at the saved commit`,
+    async () => {
+      const vmHome = mkdtempSync("/dev/shm/paws-open-");
+      roots.push(vmHome);
+      const f = await fixture("opencode", openId, vmHome);
+      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
+      const sessionProgram = join(f.root, "opencode");
+      const otherId = "01J00000000000000000000003";
+      const other = (await prepareOpenCodeExecution(vmHome, owners, otherId, true))!;
+      writeFileSync(other.env.OPENCODE_DB, "unrelated");
+      const content = JSON.stringify({
+        info: { id: openId },
+        messages: ["previous turn", { type: "tool" }, { type: "file" }],
+      });
+      const limit = 16 * 1024 * 1024 + Math.ceil(2.25 * Buffer.byteLength(content));
+      const execution = (await prepareOpenCodeExecution(
+        vmHome,
+        owners,
+        EXECUTION,
+        true,
+        () => limit - (mode === "busy" ? 1 : 0),
+      ))!;
+      writeFileSync(
+        sessionProgram,
+        `#!/bin/sh
+set -eu
+test "$OPENCODE_DB" = "${execution.env.OPENCODE_DB}"
+test "$XDG_DATA_HOME" = "${execution.env.XDG_DATA_HOME}"
+test "$XDG_STATE_HOME" = "${execution.env.XDG_STATE_HOME}"
+case "$2" in
+  export) echo '{"messages":["saved turn"]}';;
+  import)
+    if test ${mode} = full; then echo partial > "$OPENCODE_DB"; echo SQLITE_FULL >&2; exit 1; fi
+    cp "$6" "$OPENCODE_DB"
+    echo "Imported session: ${openId}";;
+esac
+`,
+        { mode: 0o700 },
+      );
+      const { result, trace, restores } = await f.execute({
+        bundle: bundleOf([{ path: "export.json", data: content }]),
+        certificate,
+        script: {
+          loadFile: execution.env.OPENCODE_DB,
+          sessionId: openId,
+          ...(mode === "load" ? { loadError: "Incompatible session" } : {}),
+        },
+        plugin: { sessionProgram, openCodeExecution: execution },
+      });
+      expect(result.run.stopReason).toBe("end_turn");
+      expect(readFileSync(join(trace.sessionCwd!, "original.txt"), "utf8")).toBe("original");
+      if (mode === "restore") {
+        expect(trace.loadedFile).toBe(content);
+        expect(JSON.stringify(trace.prompts)).not.toContain("Recovery note");
+        expect(restores).toEqual([{ type: "session_restore", restored: true }]);
+      } else if (mode === "load") {
+        expect(trace.methods.filter((m) => m === "session/new")).toHaveLength(1);
+        expect(trace.methods).toContain("session/load");
+        expect(JSON.stringify(trace.prompts)).toContain("Recovery note for a fresh session");
+        expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "load" }]);
+      } else {
+        expect(trace.methods.filter((m) => m === "session/new")).toHaveLength(1);
+        expect(trace.methods).not.toContain("session/load");
+        expect(JSON.stringify(trace.prompts)).toContain(
+          "saved session exceeded the remaining temporary storage",
+        );
+        expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "storage" }]);
+      }
+      expect(existsSync(execution.directory)).toBe(false);
+      expect(readFileSync(other.env.OPENCODE_DB, "utf8")).toBe("unrelated");
+      expect(existsSync(join(f.output, "session.json"))).toBe(true);
+      other.finish();
+    },
+  );
+
+for (const interrupted of [false, true])
+  test.skipIf(!vm)(
+    interrupted
+      ? "an interrupted private handoff fails closed before cleanup"
+      : "a cancelled OpenCode turn returns its sign-in and removes the execution without exporting",
+    async () => {
+      const vmHome = mkdtempSync("/dev/shm/paws-cancel-");
+      roots.push(vmHome);
+      const f = await fixture("opencode", openId, vmHome);
+      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
+      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
+      const returned = join(f.home, ".paws-returned", EXECUTION);
+      if (interrupted) mkdirSync(returned, { recursive: true });
+      const secret = "synthetic-key-2477";
+      mkdirSync(join(f.home, ".paws"), { recursive: true });
+      writeFileSync(
+        join(f.home, ".paws/api-key.json"),
+        JSON.stringify({ kind: "api_key", agent: "opencode", key: secret }),
+      );
+      const pending = f.execute({
+        bundle: Buffer.alloc(0),
+        restore: false,
+        stored: null,
+        certificate,
+        script: { sessionId: openId, steps: [{ type: "end", stopReason: "cancelled" }] },
+        plugin: { openCodeExecution: execution },
+      });
+      if (interrupted) {
+        await expect(pending).rejects.toThrow("sign-in return or cleanup could not be verified");
+        expect(existsSync(execution.directory)).toBe(true);
+        expect(existsSync(join(f.output, "result.json"))).toBe(false);
+      } else {
+        const { result } = await pending;
+        expect(result.run.stopReason).toBe("cancelled");
+        expect(existsSync(execution.directory)).toBe(false);
+        expect(readFileSync(returned, "utf8")).not.toContain(secret);
+      }
+      expect(existsSync(join(f.output, "session.json"))).toBe(false);
+      expect(readFileSync(join(f.output, "events.jsonl"), "utf8")).not.toContain(secret);
     },
   );

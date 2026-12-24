@@ -18,6 +18,7 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import { relative, sep } from "node:path";
 import {
+  isIssueVmTargetSteps,
   unansweredRunnerQuestionsSteps,
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
@@ -1759,7 +1760,11 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) => recordItemCandidateSteps(q, candidate));
               }
               phase("start_commit");
-              // A run that leaves its previous runner may continue its saved agent session there.
+              // Issue VMs discard OpenCode's database even when a turn stays on this VM.
+              const temporarySession =
+                continuesSession &&
+                profile?.agent === "opencode" &&
+                (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
                 !taskScope &&
@@ -1767,7 +1772,7 @@ export function createRemoteAgentRunner(options: {
                 input.role === "implementer" &&
                 input.checkpoint !== false &&
                 previousRunnerId &&
-                previousRunnerId !== selected.id
+                (temporarySession || previousRunnerId !== selected.id)
                   ? await store.run((q) =>
                       planSessionRestoreSteps(q, {
                         runId: selected.runId,
@@ -1890,6 +1895,7 @@ export function createRemoteAgentRunner(options: {
               }
               // A runner command does not carry the caller's session, so a resume replays.
               const localSessionId =
+                !temporarySession &&
                 !isChecks &&
                 profile &&
                 !excluded.includes(selected.id) &&
@@ -1942,6 +1948,9 @@ export function createRemoteAgentRunner(options: {
                         })
                       : originalPrompt;
                     const prompt = [
+                      temporarySession && restorePlan && !restorePlan.eligible && !recovery
+                        ? `Recovery note for a fresh session: continue from the saved commit ${restoreCheckpoint?.sha ?? baseSha}. Inspect the workspace and verify the previous work before editing.`
+                        : undefined,
                       lostNote,
                       restoreCheckpoint ? restoredCheckpointNote(restoreCheckpoint.sha) : undefined,
                       replayed,
@@ -2344,7 +2353,7 @@ export function createRemoteAgentRunner(options: {
                   ? {
                       from: previousRunnerId,
                       to: selected.id,
-                      ...(previousRunnerId === move.from
+                      ...(previousRunnerId === selected.id || previousRunnerId === move.from
                         ? {}
                         : {
                             gone: await runnerGoneReason(

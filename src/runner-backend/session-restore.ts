@@ -1,5 +1,7 @@
 import { RestorableAgentSchema } from "../agent-sessions";
 import {
+  currentVmSessionSteps,
+  isIssueVmTargetSteps,
   currentRunnerAgentVersionSteps,
   lastRunCommandAccountSteps,
   latestSealedSnapshotSteps,
@@ -21,6 +23,7 @@ export type SessionRestoreFailure =
   | "not_installed"
   | "download"
   | "integrity"
+  | "storage"
   | "unpack"
   | "load";
 
@@ -80,6 +83,17 @@ export function* planSessionRestoreSteps(
     (sourceNamed && source!.accountId !== input.targetAccount!.accountId)
   )
     return { eligible: false, failure: "other_account" };
+  if (
+    input.agent === "opencode" &&
+    (yield* isIssueVmTargetSteps(q, input.targetRunnerId)) &&
+    !(yield* currentVmSessionSteps(
+      q,
+      input.runId,
+      snapshot.generation,
+      targetNamed ? input.targetAccount?.accountId : undefined,
+    ))
+  )
+    return { eligible: false, failure: "no_snapshot" };
   const installed = yield* currentRunnerAgentVersionSteps(q, input.targetRunnerId, snapshot.agent);
   if (installed === null) return { eligible: false, failure: "not_installed" };
   return {
@@ -135,9 +149,11 @@ export async function sessionMoveNotice(input: {
   const to = await name(input.to);
   const from = await name(input.from);
   const moved =
-    input.gone === undefined
-      ? `Moved from ${from} to ${to}.`
-      : `Moved this run to ${to} because ${from} ${input.gone}.`;
+    input.from === input.to
+      ? `On ${to}.`
+      : input.gone === undefined
+        ? `Moved from ${from} to ${to}.`
+        : `Moved this run to ${to} because ${from} ${input.gone}.`;
   const { outcome } = input;
   const session = input.agent === "opencode" ? "OpenCode session" : "session";
   if (outcome.restored)
@@ -151,6 +167,7 @@ export async function sessionMoveNotice(input: {
     no_snapshot: "no saved session",
     other_account: `${to} is signed in to a different ${agent} account`,
     not_installed: `${agent} isn't installed on ${to}`,
+    storage: "the saved session exceeded the remaining temporary storage on the VM",
     download: "the saved session couldn't be downloaded",
     integrity: "the saved session didn't match its checksum",
     unpack:

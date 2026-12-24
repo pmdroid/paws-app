@@ -102,6 +102,8 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string; fallback?: true };
 
 export interface RunAgentOptions {
+  /** Private, worker-created issue VM storage. Never inherited from a project. */
+  openCodeHome?: string;
   turnRecoveries?: number | undefined;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
@@ -200,6 +202,8 @@ export interface RunAgentOptions {
   cancelGraceMs?: number;
   signal?: AbortSignal;
   onEvent?: AcpEventListener;
+  /** Called only after the adapter confirms session/load. */
+  onSessionLoaded?: () => void;
   askTeam?: AskTeamHook;
   updatePlan?: UpdatePlanHook;
   pullRequest?: PullRequestHook;

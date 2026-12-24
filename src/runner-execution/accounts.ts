@@ -44,6 +44,7 @@ import { listExecutionProcesses, startTime } from "./processes";
 import { SETGID, clearInheritedSetgid, sharedDirectoryAllowed } from "./shared";
 
 export const RUNNER_ACCOUNT_HOMES = ".paws-accounts";
+export const OPENCODE_EXECUTION_PREFIX = ".opencode-";
 const MANIFEST = "account.json";
 const ACTIVE = ".paws-active";
 const PUBLISHING = ".paws-publishing";
@@ -242,7 +243,12 @@ function movedToDisk(home: string, folder: string): boolean {
   );
 }
 
-export function writeReturnedCredentials(home: string, executionId: string, sealed: string) {
+export function writeReturnedCredentials(
+  home: string,
+  executionId: string,
+  sealed: string,
+  verify = false,
+) {
   const folder = join(home, RETURNED);
   mkdirSync(folder, { recursive: true, mode: 0o770 });
   const target = join(folder, ExecutionIdSchema.parse(executionId));
@@ -250,6 +256,8 @@ export function writeReturnedCredentials(home: string, executionId: string, seal
   try {
     writeFileSync(temporary, sealed, { mode: 0o640, flag: "wx" });
     renameSync(temporary, target);
+    if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== sealed)
+      throw new RunnerAccountHomeError("Unverified sign-in return");
   } finally {
     rmSync(temporary, { force: true });
   }
@@ -278,7 +286,7 @@ export function runnerSignInsLeft(agentHome: string) {
   };
   const left: string[] = [];
   for (const entry of entries(root)) {
-    if (!entry.isDirectory()) {
+    if (entry.name.startsWith(OPENCODE_EXECUTION_PREFIX) || !entry.isDirectory()) {
       left.push(entry.name);
       continue;
     }
@@ -313,10 +321,13 @@ export function runnerAgentCredentials(
     join(runnerAccountHome(agentHome, account), RETURNED, ExecutionIdSchema.parse(executionId));
   return {
     write(account, agent, written, replace = false) {
-      if (tmpfs && agent === "opencode")
-        throw new RunnerAccountHomeError(
-          "OpenCode sign-ins are refused on an issue VM: OpenCode keeps its token in opencode.db",
-        );
+      if (tmpfs && agent === "opencode") {
+        if (owners.agentUid === owners.runnerUid)
+          throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");
+        const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
+        if (!onTmpfs(existsSync(root) ? root : agentHome))
+          throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
+      }
       const home = openRunnerAccountHome(agentHome, account, agent, { signIn: true, owners });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");

@@ -48,6 +48,7 @@ export function sandboxedLaunch(input: {
   scratch: string;
   home: string;
   writable?: string;
+  openCodeHome?: string;
 }) {
   const scratch = plainDirectory(input.scratch, "");
   const writable = input.writable ? [plainDirectory(input.cwd, input.writable)] : [];
@@ -68,7 +69,13 @@ export function sandboxedLaunch(input: {
   ];
   let command = [input.command, ...input.args];
   let cwd = input.cwd;
-  if (input.agent === "opencode") {
+  if (input.agent === "opencode" && input.openCodeHome) {
+    const data = plainDirectory(input.openCodeHome, "");
+    properties.push(`ReadWritePaths=${data}`);
+    env.OPENCODE_DB = join(data, ".local/share/opencode/opencode.db");
+    if (process.env.PAWS_RUNNER_EXECUTION_TAG)
+      env.PAWS_RUNNER_EXECUTION_TAG = process.env.PAWS_RUNNER_EXECUTION_TAG;
+  } else if (input.agent === "opencode") {
     const data = plainDirectory(scratch, "opencode");
     plainDirectory(input.home, ".config/opencode");
     properties.push(`TemporaryFileSystem=${data}:mode=0700`);

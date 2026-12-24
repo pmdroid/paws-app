@@ -775,12 +775,12 @@ test.skipIf(!shmTmpfs)(
   },
 );
 
-test("an issue VM refuses OpenCode sign-ins", () => {
+test("an issue VM refuses OpenCode sign-ins on persistent storage", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-issue-vm-opencode-"));
   try {
     expect(() =>
       runnerAgentCredentials(home, undefined, true).write(account, "opencode", stored),
-    ).toThrow("OpenCode sign-ins are refused on an issue VM");
+    ).toThrow("OpenCode requires a tmpfs account root");
     expect(existsSync(join(home, ".paws-accounts"))).toBe(false);
   } finally {
     rmSync(home, { recursive: true, force: true });

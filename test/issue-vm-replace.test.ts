@@ -7,6 +7,8 @@ import {
   runnerOnlineSteps,
   runnerStandingSteps,
   saveIssueVmSpendSettingsSteps,
+  updateSettingSteps,
+  putAgentCredentialSecretSteps,
   type Db,
   type IssueVm,
   type IssueVmProvider,
@@ -18,7 +20,7 @@ import {
   recordIssueVmSteps,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
-import { planSessionRestoreSteps } from "../src/runner-backend/session-restore";
+import { planSessionRestoreSteps, sessionMoveNotice } from "../src/runner-backend/session-restore";
 import {
   describePglite,
   insertWorkItem,
@@ -101,6 +103,18 @@ async function savedSession(db: Db, agent: "claude" | "opencode", sessionId: str
         sealedAt: NOW,
       }),
     );
+    if (agent === "opencode")
+      yield* q.exec(
+        q.orm.insert(q.t.runnerCommand).values({
+          runnerId: "runner-old",
+          id: "writer",
+          runId: run.id,
+          generation: 3,
+          kind: "run",
+          envelope: {},
+          expiresAt: NOW + 1000,
+        }),
+      );
     return run.id;
   });
 }
@@ -148,6 +162,87 @@ function spendLimit(db: Db, monthlyLimitUsd: number) {
 }
 
 describePglite((connect) => {
+  test("OpenCode on the same VM needs the latest export and the same login", async () => {
+    const w = await world(connect, "host");
+    const { db } = w;
+    const runId = await savedSession(db, "opencode", "ses_previous");
+    await runners(db, await failedVm(w), "opencode");
+    await db.run(function* (q) {
+      yield* q.exec(
+        q.orm.insert(q.t.runnerAgent).values({
+          runnerId: "runner-old",
+          agent: "opencode",
+          version: "2.6.4",
+          status: "current",
+          reportedAt: NOW,
+        }),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          commandId: "writer",
+          workspaceId: "acme",
+          runnerId: "runner-old",
+          agent: "opencode",
+          accountId: "login",
+          bindingId: "binding",
+          named: 1,
+          recordedAt: NOW,
+        }),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.agentAccountCredential).values({
+          accountId: "login",
+          agent: "opencode",
+          version: 2,
+          updatedAt: NOW + 1,
+          ciphertext: "",
+        }),
+      );
+    });
+    const credential = (value: string | null) =>
+      db.run((q) => putAgentCredentialSecretSteps(q, "login", value, NOW));
+    await credential("sealed");
+    const restore = (accountId = "login") =>
+      db.run((q) =>
+        planSessionRestoreSteps(q, {
+          runId,
+          agent: "opencode",
+          targetRunnerId: "runner-old",
+          targetAccount: { accountId, named: true },
+        }),
+      );
+    expect(await restore()).toMatchObject({ eligible: true, restoreSession: { generation: 3 } });
+    expect((await restore("other")).eligible).toBe(false);
+    await credential(null);
+    expect((await restore()).eligible).toBe(false);
+    await credential("replaced");
+    await db.run((q) => updateSettingSteps(q, "opencode-sign-in:login", () => String(NOW + 1)));
+    expect((await restore()).eligible).toBe(false);
+    await db.run(function* (q) {
+      yield* updateSettingSteps(q, "opencode-sign-in:login", () => String(NOW - 1));
+      yield* q.exec(
+        q.orm.insert(q.t.runnerCommand).values({
+          runnerId: "runner-old",
+          id: "failed-export",
+          runId,
+          generation: 4,
+          kind: "run",
+          envelope: {},
+          expiresAt: NOW + 2000,
+        }),
+      );
+    });
+    expect((await restore()).eligible).toBe(false);
+    const note = await sessionMoveNotice({
+      store: db,
+      from: "runner-old",
+      to: "runner-old",
+      agent: "opencode",
+      outcome: { restored: false, failure: "storage" },
+    });
+    expect(note).toContain("remaining temporary storage");
+    expect(note).not.toContain("Moved");
+  });
   const agents: ("claude" | "opencode")[] = ["claude", "opencode"];
   test.each(agents)("a replaced VM keeps its %s session and deletes the old VM", async (agent) => {
     const sessionId = agent === "opencode" ? "ses_previous" : "session-1";

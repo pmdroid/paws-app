@@ -1,4 +1,11 @@
 import { sessionFor, type AgentSessionSupport } from "../plugins";
+import {
+  FULL,
+  prepareOpenCodeExecution,
+  SessionStorageFull,
+  storageFull,
+  type OpenCodeExecution,
+} from "./opencode-execution";
 import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
 import { RUNTIME_FILES } from "../runtimes";
@@ -59,6 +66,7 @@ import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { missingToolchainQuestion } from "./toolchain";
 import {
+  refreshOpenCodeReturn,
   collectOpenCodeCredential,
   googleAiPlanAllowance,
   googleAiPlanModel,
@@ -113,6 +121,8 @@ import {
   createRunnerResultDirectory,
   openRunnerAccountHome,
   runnerAccountHome,
+  ISSUE_VM_MARKER,
+  RUNNER_ACCOUNT_HOMES,
   returnRunnerAgentCredentials,
   runnerAccountCache,
   onTmpfs,
@@ -227,6 +237,7 @@ export interface RunnerWorkerOptions {
   repositorySnapshot?: string;
   /** The session snapshot a moved run restores, when the runner could download it. */
   sessionBundle?: string;
+  openCodeExecution?: OpenCodeExecution;
   inputs?: RunnerJobInputs;
   outputDirectory: string;
   workRoot: string;
@@ -986,6 +997,7 @@ async function snapshotAgentSession(
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
+    options.openCodeExecution?.clean();
     const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
     let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
     try {
@@ -1291,28 +1303,40 @@ export async function executeRunnerCommand(
         ...(options.owners ? { owners: options.owners } : {}),
       })
     : options.workRoot;
+  let temporary = options.openCodeExecution;
+  const issueVm = existsSync(ISSUE_VM_MARKER);
+  const issueOpenCode = !!temporary || (issueVm && binding?.agent === "opencode");
   let credentialsReturned = false;
+  const handoffFailure = new Error("OpenCode sign-in return or cleanup could not be verified");
+
   let placedOpenCode: string | null = null;
   const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
   const returnCredentials = () => {
     const recipient = job.credentials?.certificate;
+
     if (credentialsReturned || !recipient || !binding) return;
     credentialsReturned = true;
     try {
-      if (placedOpenCode !== null) collectOpenCodeCredential(home, placedOpenCode);
-      returnRunnerAgentCredentials(home, binding.agent, job.executionId, (files) =>
-        returnSealed(
-          options,
-          home,
-          job.executionId,
-          sealForRunner(
-            recipient,
-            JSON.stringify(files),
-            agentCredentialReturnContext(job.executionId),
-          ),
-        ),
-      );
+      temporary?.clean();
+      if (!temporary && placedOpenCode !== null) collectOpenCodeCredential(home, placedOpenCode);
+      returnRunnerAgentCredentials(home, binding.agent, job.executionId, (files) => {
+        if (temporary && placedOpenCode !== null)
+          refreshOpenCodeReturn(files, temporary.directory, placedOpenCode);
+        const sealed = sealForRunner(
+          recipient,
+          JSON.stringify(files),
+          agentCredentialReturnContext(job.executionId),
+        );
+        if (issueOpenCode) {
+          if (!onTmpfs(home)) throw handoffFailure;
+          writeReturnedCredentials(home, job.executionId, sealed, true);
+        } else returnSealed(options, home, job.executionId, sealed);
+      });
+      temporary?.finish();
     } catch (error) {
+      if (issueOpenCode) {
+        throw handoffFailure;
+      }
       journalCaught(
         error,
         "runner-worker.returnCredentials",
@@ -1487,6 +1511,23 @@ export async function executeRunnerCommand(
   const previewStart = new AbortController();
   try {
     enterPhase("checkout");
+    if (
+      issueVm &&
+      (issueOpenCode ||
+        (process.getuid?.() === options.owners?.agentUid &&
+          options.owners?.agentUid !== options.owners?.runnerUid &&
+          existsSync(join(options.home, RUNNER_ACCOUNT_HOMES))))
+    ) {
+      if (issueOpenCode && !job.credentials?.certificate)
+        throw new Error("Missing OpenCode sign-in recipient");
+      temporary = await prepareOpenCodeExecution(
+        options.home,
+        options.owners,
+        job.executionId,
+        issueOpenCode,
+      );
+      if (temporary) options = { ...options, openCodeExecution: temporary };
+    }
     options.signal?.throwIfAborted();
     if (!task) {
       shareRunnerWorkRoot(options.workRoot, options.owners);
@@ -1819,7 +1860,7 @@ export async function executeRunnerCommand(
     if (!binding) throw new Error("Runner agent account is missing");
     const homeEnv = accountHomeEnv(
       home,
-      runnerAccountCache(options.home, home, undefined, job.executionId),
+      temporary ? null : runnerAccountCache(options.home, home, undefined, job.executionId),
     );
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];
@@ -1847,7 +1888,7 @@ export async function executeRunnerCommand(
     agentEnv.PATH = withoutRunnerBin(agentEnv.PATH);
     runTemp = join(task ? worktree : options.workRoot, ".paws", "runs", job.executionId, "tmp");
     mkdirSync(runTemp, { recursive: true, mode: 0o700 });
-    Object.assign(agentEnv, { TMPDIR: runTemp, TMP: runTemp, TEMP: runTemp });
+    Object.assign(agentEnv, { TMPDIR: runTemp, TMP: runTemp, TEMP: runTemp }, temporary?.env);
     if (command.type === "run" && command.githubRead && options.githubRead)
       githubRead = openGitHubReadConfig(
         join(options.workRoot, `.gh-${command.runId}`),
@@ -1875,13 +1916,6 @@ export async function executeRunnerCommand(
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
     if (installed.binPaths.length) agentEnv.PAWS_RUNTIME_PATH = installed.binPaths.join(":");
     else delete agentEnv.PAWS_RUNTIME_PATH;
-    if (!options.preserveStalled)
-      placedOpenCode = await placeOpenCodeCredential(
-        home,
-        binding.agent,
-        () => migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
-        () => readOpenCodeVersion(resolveOpencodeCommand().command),
-      );
     const toolchainQuestion =
       command.type === "run" && !options.preserveStalled
         ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
@@ -1897,15 +1931,19 @@ export async function executeRunnerCommand(
     // A moved run unpacks its saved session at the same paths before the agent starts. Paws
     // learns once whether the agent loaded it; otherwise the run starts a new session.
     const restoreRequest =
-      command.type === "run" && !resumed && command.profile.agent === command.restoreSession?.agent
+      command.type === "run" &&
+      (!resumed || temporary) &&
+      command.profile.agent === command.restoreSession?.agent
         ? command.restoreSession
         : undefined;
     let restored: RestoredAgentSession | undefined;
+    let storageExceeded = false;
+    let loadConfirmed = false;
     let restoreReported = false;
     const reportRestore = (
       outcome:
         | { restored: true }
-        | { restored: false; reason: "download" | "integrity" | "unpack" | "load" },
+        | { restored: false; reason: "download" | "integrity" | "unpack" | "load" | "storage" },
     ) => {
       if (restoreReported) return;
       restoreReported = true;
@@ -1931,6 +1969,7 @@ export async function executeRunnerCommand(
               ? await restoreFileSessionBundle(support, target)
               : await importSession(options, support, target);
         } catch (error) {
+          storageExceeded = error instanceof SessionStorageFull;
           console.warn(
             JSON.stringify({
               event: "agent_session_restore_failed",
@@ -1940,11 +1979,26 @@ export async function executeRunnerCommand(
           );
           reportRestore({
             restored: false,
-            reason: error instanceof SessionIntegrityError ? "integrity" : "unpack",
+            reason:
+              error instanceof SessionStorageFull
+                ? "storage"
+                : error instanceof SessionIntegrityError
+                  ? "integrity"
+                  : "unpack",
           });
         }
       phase("session_restore");
     }
+    if (temporary && !temporary.hasRoom()) throw new Error(FULL);
+    if (!options.preserveStalled)
+      placedOpenCode = await placeOpenCodeCredential(
+        home,
+        binding.agent,
+        () => migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
+        () =>
+          readOpenCodeVersion(resolveOpencodeCommand().command, temporary ? agentEnv : undefined),
+        temporary?.directory,
+      );
     // A handover stops the agent only when no tool call runs but ask_team calls waiting for a
     // person. A call is ask_team when the agent names it so; any other must finish first.
     const toolCalls = new Map<string, { askTeam: boolean }>();
@@ -1970,14 +2024,30 @@ export async function executeRunnerCommand(
       );
       questionEnd.abort(FOLLOW_UP_INTERRUPTION);
     };
+    const fallbackPrompt =
+      temporary && restoreRequest && command.type === "run"
+        ? `Recovery note for a fresh session: ${storageExceeded ? "the saved session exceeded the remaining temporary storage. " : ""}Continue from the saved commit ${command.restoreCheckpoint?.sha ?? command.repository.baseSha}. Inspect the workspace and verify the previous work before editing.\n\n${prompt}`
+        : prompt;
     const earlierSession =
       command.type === "run"
         ? restoreRequest
           ? restored && restoreRequest.sessionId
-          : command.resumeSessionId
-        : talk?.resumeSessionId;
+          : temporary
+            ? undefined
+            : command.resumeSessionId
+        : temporary
+          ? undefined
+          : talk?.resumeSessionId;
     const agent: RunAgentOptions = {
       ...options.launch,
+      ...(temporary
+        ? {
+            openCodeHome: temporary.directory,
+            onSessionLoaded() {
+              loadConfirmed = true;
+            },
+          }
+        : {}),
       hostAccess: !(
         command.type === "helper" &&
         ["repository_summary", "probe_distill", "probe_write", "consult"].includes(command.purpose)
@@ -2079,16 +2149,22 @@ export async function executeRunnerCommand(
       prepareOnly: !repository && command.type !== "helper" && !task,
       itemId: repository || task ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,
-      prompt: resumed
-        ? RESUME_PROMPT
-        : (conversationPrompt ??
-          (earlierSession
-            ? `This continues your earlier session in a fresh checkout at ${worktree}, which holds the latest commit.\n\n${currentRequest(prompt)}`
-            : prompt)),
-      ...(earlierSession && !resumed
-        ? { resume: { sessionId: earlierSession, replayPrompt: conversationPrompt ?? prompt } }
+      prompt:
+        resumed && !temporary
+          ? RESUME_PROMPT
+          : (conversationPrompt ??
+            (earlierSession
+              ? `This continues your earlier session in a fresh checkout at ${worktree}, which holds the latest commit.\n\n${currentRequest(prompt)}`
+              : fallbackPrompt)),
+      ...(earlierSession && (!resumed || temporary)
+        ? {
+            resume: {
+              sessionId: earlierSession,
+              replayPrompt: conversationPrompt ?? fallbackPrompt,
+            },
+          }
         : {}),
-      ...(resumed
+      ...(resumed && !temporary
         ? {
             resume: {
               sessionId: resumedId ?? "",
@@ -2125,7 +2201,7 @@ export async function executeRunnerCommand(
           }
           if (restored && restoreRequest && event.type === "session_started")
             reportRestore(
-              event.sessionId === restoreRequest.sessionId
+              (!temporary || loadConfirmed) && event.sessionId === restoreRequest.sessionId
                 ? { restored: true }
                 : { restored: false, reason: "load" },
             );
@@ -2792,6 +2868,12 @@ export async function executeRunnerCommand(
           : await runner(current).finally(endTurn);
     const { usage: promptUsage, ...initialRun } = turn;
     let run = initialRun;
+    if (
+      temporary &&
+      (storageFull(new Error(run.errorMessage)) ||
+        (run.stopReason === "error" && !temporary.hasRoom()))
+    )
+      run.errorMessage = FULL;
     endTurn();
     turnFinished = true;
     waits.stop();
@@ -3161,9 +3243,16 @@ export async function executeRunnerCommand(
     finishResult(redacted);
     return result;
   } catch (error) {
+    if (error === handoffFailure) throw handoffFailure;
+    const full =
+      issueOpenCode &&
+      (storageFull(error) ||
+        (error instanceof Error && error.message === FULL) ||
+        temporary?.hasRoom() === false);
     const installFailure = error instanceof RuntimeInstallFailure;
     if (
       !checks &&
+      !full &&
       !installFailure &&
       ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
     )
@@ -3174,9 +3263,11 @@ export async function executeRunnerCommand(
       run: {
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
-        errorMessage: installFailure
-          ? error.message
-          : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
+        errorMessage: full
+          ? FULL
+          : installFailure
+            ? error.message
+            : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
         ...(error instanceof MissingObjectsError
           ? { missingObjects: { commit: error.commit, objects: error.objects.slice(0, 100) } }
           : {}),
@@ -3305,7 +3396,11 @@ export async function runRunnerWorker(options: {
   if (process.getuid?.() === 0 || process.getuid?.() !== options.results.agentUid)
     throw new Error("Runner worker identity is invalid");
   const spool = options.spool;
-  const owners = { runnerUid: spool.runnerUid, agentGid: spool.agentGid };
+  const owners = {
+    runnerUid: spool.runnerUid,
+    agentGid: spool.agentGid,
+    agentUid: options.results.agentUid,
+  };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = runnerCommandAccount(job.command);

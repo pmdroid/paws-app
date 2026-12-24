@@ -6,6 +6,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import type { AgentCommandSession, AgentFileSession, AgentSessionRef } from "../plugins";
 import { OwnedProcess } from "../process";
 import type { RunnerWorkerOptions } from "./index";
+import { SessionStorageFull, storageFull } from "./opencode-execution";
 import { sessionCallbacks } from "./session-callback";
 import { restoreFileSessionBundle } from "./session-restore";
 import { SessionTooLargeError, writeFileSessionBundle } from "./session-snapshot";
@@ -69,6 +70,7 @@ async function withCommands<T>(
           PATH: "/usr/local/bin:/usr/bin:/bin",
           ...accountHomeEnv(home),
           TMPDIR: directory,
+          ...options.openCodeExecution?.env,
         },
         directory,
       );
@@ -76,7 +78,13 @@ async function withCommands<T>(
       let failure: unknown;
       try {
         child.stdin?.end();
-        child.stderr?.resume();
+        let tail = "";
+        let full = false;
+        child.stderr?.on("data", (chunk: Buffer) => {
+          const text = tail + chunk.toString("utf8");
+          full ||= storageFull(new Error(text));
+          tail = text.slice(-64);
+        });
         const closed = once(child, "close", { signal });
         let response = "";
         if (confirmation !== undefined) {
@@ -99,6 +107,8 @@ async function withCommands<T>(
           });
         await closed;
         if (failure) throw failure;
+        if (full && child.exitCode !== 0 && options.openCodeExecution)
+          throw new SessionStorageFull();
         if (
           confirmation !== undefined &&
           (child.exitCode !== 0 || size > 1024 || response.trim() !== confirmation)
@@ -149,8 +159,13 @@ export async function importSession(
     const commands = sessionCallbacks()(() => support.importArgs(ref, path));
     checkArgs(commands);
     const expected = sessionCallbacks()(() => support.importConfirmation?.(ref));
-    for (const [index, args] of commands.entries())
-      await run(args, undefined, index === commands.length - 1 ? expected : undefined);
+    const execute = async () => {
+      for (const [index, args] of commands.entries())
+        await run(args, undefined, index === commands.length - 1 ? expected : undefined);
+    };
+    if (options.openCodeExecution)
+      await options.openCodeExecution.admit(statSync(path).size, execute);
+    else await execute();
     return { files: [], directories: [] };
   });
 }
