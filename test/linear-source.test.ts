@@ -1,6 +1,7 @@
 import type { IssueIntake } from "../src/issue-intake";
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
@@ -880,6 +881,50 @@ describe("Linear source in the source host", () => {
       await wired.host.stop();
       await wired.intake.stop();
       await wired.sessionMirror.stop();
+      await store.close();
+    }
+  });
+
+  test("removing Paws from the issue in Linear stops its work and leaves the issue's status", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, post, delegate } = await wireLinear(store.db, linear);
+    const states = () =>
+      store.db.run((q) => q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)));
+    const update = (id: string, from: string | null, to: string | null) => {
+      const at = new Date().toISOString();
+      const data = { id: "issue-1", identifier: "ENG-1", delegateId: to, updatedAt: at };
+      return post(
+        delivery(
+          {
+            ...{ type: "Issue", action: "update", organizationId: "org", createdAt: at },
+            ...{ data, updatedFrom: { delegateId: from }, webhookTimestamp: Date.now() },
+          },
+          id,
+        ),
+      );
+    };
+    try {
+      await signInToLinear();
+      await delegate(1);
+      const [open] = await states();
+      expect(await update("other-agent-left", "another-app", null)).toBe(200);
+      expect(await states()).toEqual([open!]);
+      expect(await update("paws-left", "app-user", null)).toBe(200);
+      expect(await states()).toEqual([{ state: "cancelled" }]);
+      expect(linear.queries.filter((entry) => "stateId" in (entry.variables ?? {}))).toEqual([]);
+      const [event] = await store.db.run((q) =>
+        q.all(
+          q.orm
+            .select({ outcome: q.t.issueProviderEvent.closeOutcome })
+            .from(q.t.issueProviderEvent)
+            .where(eq(q.t.issueProviderEvent.event, "issue_closed")),
+        ),
+      );
+      expect(event).toEqual({ outcome: "withdrawn" });
+    } finally {
+      await host.stop();
+      await intake.stop();
       await store.close();
     }
   });

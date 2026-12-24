@@ -538,6 +538,24 @@ describe("the Linear session mirror", () => {
     ]);
   });
 
+  test("with questions kept in Paws, neither the question nor its answer shows in Linear", async () => {
+    const { tracker, mirror } = mirrorFixture({ mirrorQuestions: async () => false });
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const before = tracker.progress.length;
+    const opened = { kind: "question_opened", questionId: "q-1", body: "Which colour?" } as const;
+    await mirror.deliver(event({ ...opened, options: [], answerable: true }, 2));
+    const answered = { kind: "question_answered", questionId: "q-1", answer: "Blue" } as const;
+    await mirror.deliver(event({ ...answered, answeredByName: "Pat" }, 3));
+    expect(tracker.questions).toEqual([]);
+    expect(tracker.progress).toHaveLength(before);
+    expect(await mirror.fromWebhook(accepted({}))).toMatchObject([{ kind: "message" }]);
+  });
+
   test("a prompt while a question is open is its answer, and Linear's own answer is not posted back", async () => {
     const { tracker, mirror } = mirrorFixture();
     await mirror.delegated({

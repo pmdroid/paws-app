@@ -5,6 +5,7 @@ import {
   claimLinearDeliverySteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
+  linearQuestionMirrorSteps,
   linearWorkspaceIdsSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
@@ -114,6 +115,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         sharedAuth: () => linearAuthFacade,
         sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
         mirror: {
+          mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
           activityDetail: (kind, key) =>
             options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
           sessionUrl: (sessionId, itemId) =>
@@ -193,6 +195,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 outcome,
                 closedAtMs,
               });
+              // The issue is still open, so work that waits for it keeps waiting.
+              if (outcome === "withdrawn") return;
               const blocker = { kind: issue.provider, ref: issue.externalId };
               const completed = outcome === "completed";
               if (completed) await blockerHolds.blockerClosed(blocker, instance);

@@ -36,7 +36,7 @@ The person who attached a file and workspace administrators can delete it. The f
 
 ## Stop work
 
-Use Stop in Paws or stop the agent session in Linear. Stop in Paws also works on work that has no Linear issue, and any workspace member may use it there. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
+Use Stop in Paws or stop the agent session in Linear. Removing Paws as the issue's agent in Linear stops the work too. The issue keeps its status. Stop in Paws also works on work that has no Linear issue, and any workspace member may use it there. Stopping ends that work; it does not approve or merge its pull request. Check the dashboard before delegating the issue again.
 
 ## When work is waiting
 

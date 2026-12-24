@@ -42,7 +42,7 @@ type FakeEventInput = {
   externalId: string;
   event: IssueLifecycleEvent;
   actorId?: string | null;
-  outcome?: "completed" | "cancelled";
+  outcome?: IssueProviderEvent["outcome"];
   occurredAtMs?: number;
 };
 

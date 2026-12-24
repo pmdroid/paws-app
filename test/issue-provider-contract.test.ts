@@ -457,14 +457,13 @@ describe("the Linear issue provider", () => {
     expect(prompt).toEqual({ verified: true, deliveryId: "delivery-prompt", events: [] });
   });
 
-  test("statuses map to Linear state types", async () => {
+  test("statuses map to Linear state types, and cancelled work leaves the issue alone", async () => {
     const { provider, tracker } = linearFixture();
     await provider.setStatus("issue-1", "in_review");
     await provider.setStatus("issue-1", "cancelled");
     await provider.setStatus("issue-1", "done");
     expect(tracker.statuses).toEqual([
       { linearIssueId: "issue-1", stateType: "started" },
-      { linearIssueId: "issue-1", stateType: "canceled" },
       { linearIssueId: "issue-1", stateType: "completed" },
     ]);
   });

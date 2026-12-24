@@ -177,6 +177,20 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: ["test/linear-session-mirror.test.ts"],
   },
   {
+    id: "issue-unassigned",
+    feature:
+      "Removing Paws from the Linear issue stops its work, and the issue keeps its status for a person to decide.",
+    home: "plugin",
+    checkedBy: ["test/linear-source.test.ts", "test/source-blocker-holds.test.ts"],
+    note: "The plugin acts on Linear's webhook only: a poll can't tell a removal from work a mention started.",
+  },
+  {
+    id: "questions-in-paws-only",
+    feature: "With Mirror questions to Linear off, questions are asked and answered in Paws only.",
+    home: "plugin",
+    checkedBy: ["test/linear-session-mirror.test.ts"],
+  },
+  {
     id: "issue-comments",
     feature: "Comments on the Linear issue reach the work.",
     home: "plugin",

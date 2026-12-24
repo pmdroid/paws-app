@@ -1394,6 +1394,13 @@
       "when": 1798085454755,
       "tag": "0198_blocker_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1798088574420,
+      "tag": "0199_withdrawn_issue_events",
+      "breakpoints": true
     }
   ]
 }

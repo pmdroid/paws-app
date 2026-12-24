@@ -14,8 +14,11 @@ export type SourceIssue = Readonly<{
   workspaceId?: string;
 }>;
 
-/** How an issue closed in its source. A duplicate closes as `cancelled`. */
-export type IssueClosedOutcome = "completed" | "cancelled";
+/**
+ * How an issue left Paws in its source. A duplicate closes as `cancelled`. `withdrawn`: a person
+ * took the issue back from Paws, and it is still open for someone else.
+ */
+export type IssueClosedOutcome = "completed" | "cancelled" | "withdrawn";
 
 /**
  * The issue closed in its source, from a webhook or a catch-up read. Work started for the issue
