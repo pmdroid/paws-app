@@ -1,7 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
+import { wireSources } from "../../test/wire-sources";
+import { FakeClock } from "../core";
+import { createFakeIssueProvider, fakeIssueProviderDefinition } from "../plugins";
 import { eq } from "drizzle-orm";
 import {
   completeMergedItem,
+  applyWorkItemEventSteps,
+  OutboxDispatcher,
+  ISSUE_SOURCE_TARGET,
   ensureLinearSessionSteps,
   getWorkItemSteps,
   insertRunSteps,
@@ -110,7 +116,7 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
     return { record, run, tools, asked, propose };
   };
-  const native = async (id: string) => {
+  const native = async (id: string, plugin = false) => {
     await db.run(function* (q) {
       yield* insertWorkItemSteps(q, id);
       yield* q.exec(
@@ -118,6 +124,14 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
           .update(q.t.workItem)
           .set({
             linearIssueId: null,
+            ...(plugin
+              ? {
+                  issueInstance: "fake",
+                  issueProvider: "fake",
+                  issueExternalId: "parent",
+                  issueKey: "FAKE-1",
+                }
+              : {}),
             linearIdentifier: null,
             sessionKey: null,
             ownerUserId: "ann",
@@ -523,3 +537,75 @@ test("a native split parent closes only after every child merges", async () => {
   expect((await closedAt())?.closedAt).toBe(60);
   expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([]);
 });
+
+test.each(["retry", "unsupported", "closed"])(
+  "plugin split holds the parent while parts are open: %s",
+  async (mode) => {
+    const { db, native, settings } = await workspace();
+    const parent = await native("plugin-parent", true);
+    expect(await splitLimit(db, null, parent.record, settings)).toBe(settings.maxSubIssues);
+    const provider = createFakeIssueProvider({ instance: "fake" });
+    provider.addIssue({ externalId: "parent", key: "FAKE-1", title: "Parent" });
+    if (mode === "unsupported") delete provider.fileFollowUps;
+    else {
+      const file = provider.fileFollowUps!;
+      let first = true;
+      provider.fileFollowUps = async (request) => {
+        const issues = await file(request);
+        if (!first) return issues;
+        first = false;
+        return issues.slice(1);
+      };
+    }
+    const wire = await wireSources(db, {
+      issueProviders: [{ instance: "fake", definition: fakeIssueProviderDefinition, provider }],
+    });
+    const clock = new FakeClock(Date.now());
+    const flush = async () => {
+      const outbox = new OutboxDispatcher(db, clock, { claims: true, backoffBaseMs: 1 });
+      outbox.setHandler(async () => {});
+      outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wire.deliverIssueUpdate);
+      for (let i = 0; i < 6; i++) {
+        clock.advance(60000);
+        await outbox.tick();
+        await outbox.idle();
+      }
+    };
+    try {
+      await parent.propose(["One", "Two"]);
+      const [split] = await splitOf(db, parent.record.id);
+      const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+      const approve = () =>
+        db.transaction((q) =>
+          answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 20),
+        );
+      await approve();
+      await approve();
+      const children = await db.run((q) => listWorkGroupChildrenSteps(q, parent.record.id));
+      expect(children).toHaveLength(2);
+      const status = () => provider.statuses.filter((x) => x.externalId === "parent");
+      await flush();
+      expect(provider.filed.size).toBe(mode === "unsupported" ? 0 : 1);
+      if (mode !== "unsupported") {
+        const linked = await Promise.all(
+          children.map((child) => db.run((q) => getWorkItemSteps(q, child.id))),
+        );
+        expect(linked.map((row) => row?.issue?.externalId)).toEqual(["filed-1", "filed-2"]);
+      }
+      expect(status()).toEqual([]);
+      if (mode === "closed") {
+        provider.record({ externalId: "parent", event: "issue_closed", outcome: "cancelled" });
+        await wire.intake.pollOnce("fake");
+        await wire.intake.drain();
+      }
+      for (const child of children) {
+        expect(status()).toEqual([]);
+        await db.transaction((q) => applyWorkItemEventSteps(q, child.id, "cancel", { now: 100 }));
+        await flush();
+      }
+      expect(status().map((x) => x.status)).toEqual(mode === "closed" ? [] : ["done"]);
+    } finally {
+      await wire.intake.stop();
+    }
+  },
+);

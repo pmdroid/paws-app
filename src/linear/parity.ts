@@ -24,6 +24,12 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     ],
   },
   {
+    id: "plugin-split",
+    feature: "A split keeps the parent issue open until its parts finish.",
+    home: "plugin",
+    checkedBy: ["src/loop/issue-split.test.ts"],
+  },
+  {
     id: "linear-oauth-client-rotation",
     feature:
       "An admin can rotate the Linear OAuth client, and Paws then asks for Linear to be connected again.",
