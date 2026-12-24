@@ -749,7 +749,10 @@ async function setupAndQuotaAlerts(
     const accounts = implementer
       ? (yield* listAgentAccountsSteps(q, id)).filter(
           (account) =>
-            account.agent === implementer && account.enabled && account.removedAt === null,
+            account.agent === implementer &&
+            account.ownerUserId !== null &&
+            account.enabled &&
+            account.removedAt === null,
         )
       : [];
     return { vms, stops, accounts };

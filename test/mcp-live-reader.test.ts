@@ -265,3 +265,20 @@ test("capacity counts the member's runners and shared issue VMs, and names no wo
   ])
     expect(text).not.toContain(secret);
 });
+
+test("capacity excludes ownerless workspace API keys even when no personal account exists", async () => {
+  const db = await workspace();
+  await seed(db, (q) =>
+    q.orm.insert(q.t.agentAccount).values({
+      id: "workspace-key",
+      workspaceId: "ws",
+      ownerUserId: null,
+      agent: "codex",
+      auth: "api_key",
+      label: "Workspace API key",
+      createdAt: NOW,
+      updatedAt: NOW,
+    }),
+  );
+  expect((await reader(db).capacity(scope())).accounts).toEqual([]);
+});

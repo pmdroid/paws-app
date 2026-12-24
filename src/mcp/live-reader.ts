@@ -4,7 +4,6 @@ import {
   agentAccountOverviewSteps,
   bindingAccountHealthSteps,
   eligibleRunnerRowsSteps,
-  listAgentAccountsSteps,
   listAgentBindingsSteps,
   listWorkItemRepositoriesSteps,
   listWorkItemsByStatesSteps,
@@ -222,17 +221,9 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
   }
   const newestSeen = Math.max(0, ...online.map((runner) => runner.lastSeenAt ?? 0));
 
-  const owners = new Map(
-    (yield* listAgentAccountsSteps(q, scope.workspaceId)).map((account) => [
-      account.id,
-      account.ownerUserId,
-    ]),
-  );
   const byAgent = new Map<string, { state: AccountState; resetsAt: number | null }[]>();
-  for (const account of yield* agentAccountOverviewSteps(q, scope.workspaceId, at)) {
-    if (!account.enabled || !owners.has(account.id)) continue;
-    const owner = owners.get(account.id);
-    if (owner !== null && owner !== scope.userId) continue;
+  for (const account of yield* agentAccountOverviewSteps(q, scope.workspaceId, at, scope.userId)) {
+    if (!account.enabled) continue;
     const state = yield* accountStateSteps(q, scope.workspaceId, account, at);
     byAgent.set(account.agent, [...(byAgent.get(account.agent) ?? []), state]);
   }
