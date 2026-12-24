@@ -4313,6 +4313,8 @@ export class Orchestrator {
 
   private *runnerSetupLineSteps(q: Q, hold: RunnerSetupHold, need: RunnerSetupNeed): Steps<string> {
     const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
+    if (need.reason === "no-agent-account" && need.workspace)
+      return `The workspace pays for this work and has no ${runnerAgentName(need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
     if (need.reason === "no-agent-account") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
       const role = need.forReviews ? " for reviews" : "";

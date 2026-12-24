@@ -1,5 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { ownerWorkspaceSteps } from "./item-workspace";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps } from "./workspace";
@@ -61,4 +62,15 @@ export function* setWorkspacePayerSteps(
     now,
   });
   yield* enqueueRunnerSetupChecksSteps(q, now);
+}
+
+/** The given items that the workspace pays for, or will pay for as the setting is now. */
+export function* workspacePaidItemsSteps(q: Q, itemIds: readonly string[]): Steps<Set<string>> {
+  const paid = new Set<string>();
+  for (const itemId of itemIds) {
+    const workspaceId = yield* ownerWorkspaceSteps(q, itemId);
+    if (workspaceId && (yield* workPayerSteps(q, workspaceId, itemId)) === "workspace")
+      paid.add(itemId);
+  }
+  return paid;
 }

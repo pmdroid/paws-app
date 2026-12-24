@@ -1,4 +1,4 @@
-import { openHetznerUiProfile } from "./issue-vm";
+import { canCreateIssueVmSteps, openHetznerUiProfile } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
@@ -2009,6 +2009,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agentAuth,
     secretsDir: paths.secretsDir,
     provider: accountProvider,
+    canRunWork: ({ workspaceId, userId }) =>
+      store.run((q) =>
+        canCreateIssueVmSteps(q, {
+          workspaceId,
+          memberUserId: userId,
+          providers: issueVmProviders(),
+          at: Date.now(),
+        }),
+      ),
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });

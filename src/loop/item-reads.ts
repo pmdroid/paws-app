@@ -52,7 +52,12 @@ export function* missingAgentAccountSteps(
   const { implementer, reviewer } = profiles;
   const missing = (agent: string) => {
     const type = payer.types[agent];
-    return { reason: "no-agent-account" as const, agent, ...(type ? { type } : {}) };
+    return {
+      reason: "no-agent-account" as const,
+      agent,
+      ...(type ? { type } : {}),
+      ...(payer.workspace ? { workspace: true } : {}),
+    };
   };
   const signIn = yield* ownerAgentSignInSteps(q, payer, implementer.agent);
   if (!signIn.signedIn) return missing(implementer.agent);
