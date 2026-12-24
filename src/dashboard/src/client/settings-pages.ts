@@ -221,6 +221,13 @@ export const WORKSPACE_PAGES = [
     sections: ["Change", "Person", "Time", "Details"],
   },
   {
+    id: "plugins",
+    name: "Plugins",
+    description:
+      "Configure installed plugins and see which settings a repository overrides on main.",
+    sections: ["Plugin settings", "Credentials", "Check now"],
+  },
+  {
     id: "experimental",
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
@@ -242,11 +249,14 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
-export const workspacePages = () => WORKSPACE_PAGES;
+let pluginsEnabled = false;
+export const workspacePages = () =>
+  WORKSPACE_PAGES.filter((page) => page.id !== "plugins" || pluginsEnabled);
 
 const settingsRoleListeners = new Set<() => void>();
 const MEMBER_PAGES: readonly string[] = ["agents", "item-limits", "issue-vms", "experimental"];
-const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
+const memberPage = (page: string | null | undefined) =>
+  page === "plugins" ? pluginsEnabled : MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
   return isUserSettingsPage(page) || memberPage(page);
@@ -266,8 +276,9 @@ export function settingsAreEditable(): boolean {
   return settingsAdmin;
 }
 
-export function setSettingsAdmin(admin: boolean): void {
-  if (settingsAdmin === admin) return;
+export function setSettingsAdmin(admin: boolean, plugins = false): void {
+  if (settingsAdmin === admin && pluginsEnabled === plugins) return;
+  pluginsEnabled = plugins;
   settingsAdmin = admin;
   for (const listener of [...settingsRoleListeners]) listener();
 }
@@ -292,6 +303,7 @@ export function settingsPageRoute(page: SettingsPage): Route {
 export function shownSettingsPage(route: Route): SettingsPage | null {
   if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
+  if (route.page === "plugins" && !pluginsEnabled) return "account";
   if (settingsAdmin) return route.page ?? "agents";
   return route.page && memberPage(route.page) ? route.page : "account";
 }
@@ -330,6 +342,8 @@ export function settingsRedirect(path: string): string | null {
     .replace(/^#/, "")
     .split("/")
     .filter((part) => part.length > 0);
+  if ((head === "workspace" || head === "settings") && page === "plugins" && !pluginsEnabled)
+    return "/settings/account";
   if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
@@ -368,6 +382,9 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   alerts: () => mountPoint("alert-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "settings-vms"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
+  plugins: () =>
+    mountPoint("plugin-settings", "agent-settings") +
+    (settingsAdmin ? mountPoint("plugin-vms", "agent-settings") : ""),
   experimental: () => mountPoint("experimental-settings"),
   performance: () => mountPoint("performance-settings"),
   integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
@@ -378,7 +395,12 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
 };
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
-  const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
+  const page =
+    requested === "plugins" && !pluginsEnabled
+      ? "account"
+      : settingsAdmin || memberCanOpen(requested)
+        ? requested
+        : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;

@@ -40,6 +40,10 @@ export function pluginSettings(
       throw new PluginConfigError("Plugin settings unavailable");
   }
   return {
+    async current() {
+      if (!enabled()) throw new PluginConfigError("Plugin settings unavailable");
+      return parse(await readSetting(store, await storageKey()));
+    },
     async read(role: string) {
       admin(role);
       return parse(await readSetting(store, await storageKey()));
