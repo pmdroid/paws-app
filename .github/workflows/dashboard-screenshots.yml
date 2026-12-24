@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   capture:
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-url }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -41,100 +43,88 @@ jobs:
           PLAYWRIGHT_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
         run: bun scripts/dashboard-screenshots.ts shots --base ../base/src/dashboard/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: archive
         if: ${{ !cancelled() }}
         with:
           name: dashboard-screenshots
           path: shots
           retention-days: 14
+          overwrite: true
+          if-no-files-found: error
 
   # Writes to the repository, so it runs no code from the pull request. A fork's token is read-only.
   publish:
     needs: capture
-    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: read
-      contents: write
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      ARCHIVE: ${{ needs.capture.outputs.archive }}
     steps:
       - name: Download the pictures
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name dashboard-screenshots --dir shots
-      - name: Keep the pictures that changed, and one of every page
+      - name: Publish dashboard comparisons
+        shell: bash
         run: |
-          mkdir changed all
-          keep() {
-            for picture in "$1"/*.png; do
-              name=$(basename "$picture")
-              [[ "$name" =~ ^[a-z0-9-]+-[0-9]+-(light|dark)\.png$ ]] || continue
-              [ "$(file --brief --mime-type "$picture")" = image/png ] || continue
-              cp "$picture" "$2/$name"
-            done
+          node --input-type=module <<'JS'
+          import { readdirSync, readFileSync, lstatSync, writeFileSync } from "node:fs";
+          const { GH_TOKEN, PR, HEAD_SHA, ARCHIVE, GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID: id } = process.env;
+          async function request(method, path, data) {
+            const raw = Buffer.isBuffer(data);
+            const response = await fetch("https://" + (raw ? "uploads" : "api") + ".github.com" + path, {
+              method, redirect: "error",
+              headers: {
+                Authorization: "Bearer " + GH_TOKEN,
+                Accept: "application/vnd.github+json",
+                "Content-Type": raw ? "application/octet-stream" : "application/json",
+              },
+              body: raw ? data : JSON.stringify(data),
+            });
+            if (!response.ok) throw new Error("GitHub screenshot " + method + " failed (" + response.status + ")");
+            return response.json();
           }
-          keep shots/changed changed
-          keep shots all
-          find all -name "*.png" ! -name "*-1440-light.png" -delete
-          ls changed
-      - name: Store them on the dashboard-screenshots branch
-        run: |
-          git init --quiet store
-          cd store
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
-          for attempt in 1 2 3 4 5 6 7 8; do
-            if git fetch --quiet --depth 1 origin dashboard-screenshots; then
-              git checkout --quiet --force -B dashboard-screenshots FETCH_HEAD
-            else
-              git checkout --quiet --orphan dashboard-screenshots 2>/dev/null || true
-            fi
-            rm -rf "pr-$PR"
-            mkdir "pr-$PR"
-            cp -r ../all "pr-$PR/all"
-            cp ../changed/*.png "pr-$PR/" 2>/dev/null || true
-            git add --all
-            git diff --cached --quiet && break
-            git commit --quiet --message "[skip ci] Pictures of #$PR at $HEAD_SHA"
-            git push --quiet origin dashboard-screenshots && break
-            [ "$attempt" = 8 ] && exit 1
-            sleep $((RANDOM % 10 + attempt))
-          done
-          echo "STORED=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - name: Comment on the pull request
+          async function upload(name) {
+            const path = "shots/changed/" + name;
+            const stat = lstatSync(path);
+            if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error("Invalid screenshot size or type");
+            const png = readFileSync(path);
+            if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Expected PNG");
+            const content_type = "image/png";
+            const { upload_token } = await request("POST", `/repositories/${id}/pulls/${PR}/artifacts/attachment-uploads`,
+              { name, size: png.length, content_type });
+            if (!upload_token) throw new Error("Missing attachment grant");
+            const query = new URLSearchParams({ name, content_type, repository_id: id, upload_token });
+            const { url } = await request("POST", "/user-attachments/assets?" + query, png);
+            if (!/^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/.test(url)) throw new Error("Invalid attachment URL");
+            return url;
+          }
+          const files = new Set(readdirSync("shots").includes("changed") ? readdirSync("shots/changed") : []);
+          const lines = ["### Dashboard screenshots", "", `Fixture data at \`${HEAD_SHA.slice(0,8)}\`. [Download all screenshots](${ARCHIVE}) (14 days).\n`];
+          for (const name of [...files].sort()) {
+            const match = /^(?!before-)([a-z0-9-]+)-(\d+)-(light|dark)\.png$/.exec(name);
+            if (!match) continue;
+            const [, screen, width, theme] = match;
+            const before = files.has("before-" + name) ? `![Before](${await upload("before-" + name)})` : "New screen";
+            const after = await upload(name);
+            lines.push(`#### ${screen} · ${width}px · ${theme}`, "", "| Before | After |", "| --- | --- |",
+              `| ${before} | ![After](${after}) |`, "");
+          }
+          if (lines.length === 3) lines.push("No visual changes.");
+          const { number } = await request("PUT", `/repos/${repo}/pulls/${PR}/artifacts/Dashboard%20screenshots`,
+            { type: "generic", commit_oid: HEAD_SHA, body: lines.join("\n") });
+          if (!Number.isInteger(number)) throw new Error("Missing PR artifact number");
+          const link = `https://github.com/${repo}/pull/${PR}/artifacts/${number}`;
+          writeFileSync("comment.md", `<!-- dashboard-screenshots -->\n[Dashboard comparisons](${link}) · [All screenshots](${ARCHIVE}) (14 days)\n`);
+          JS
+      - name: Link the comparison on the pull request
         run: |
           marker="<!-- dashboard-screenshots -->"
-          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$STORED/pr-$PR"
-          every="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$STORED/pr-$PR/all"
-          {
-            echo "$marker"
-            echo "### Dashboard screenshots"
-            echo
-            echo "Fixture data, at ${HEAD_SHA:0:8}. Only pages that look different from the base branch are shown. [Every page]($every)"
-            screens=$(cd changed && ls | grep -v '^before-' | sed -E 's/-[0-9]+-(light|dark)\.png$//' | sort -u || true)
-            [ -z "$screens" ] && printf '\nNo page looks different.\n'
-            for screen in $screens; do
-              printf '\n<details open><summary><b>%s</b></summary>\n\n' "$screen"
-              for picture in $(cd changed && ls | grep -E "^$screen-[0-9]+-(light|dark)\.png$" | sort -t- -k1,1 -r); do
-                before="no picture"
-                [ -f "changed/before-$picture" ] && before="[before]($base/before-$picture)"
-                label=${picture#"$screen"-}
-                case "$picture" in
-                  *-1440-light.png)
-                    if [ -f "changed/before-$picture" ]; then
-                      printf '| Before | After |\n| --- | --- |\n| ![before](%s) | ![after](%s) |\n\n' "$base/before-$picture" "$base/$picture"
-                    else
-                      printf '![%s](%s)\n\n' "$screen" "$base/$picture"
-                    fi ;;
-                  *) printf -- '- %s: [after](%s), %s\n' "${label%.png}" "$base/$picture" "$before" ;;
-                esac
-              done
-              printf '\n</details>\n'
-            done
-          } > comment.md
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
             --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")
           if [ -n "$id" ]; then
