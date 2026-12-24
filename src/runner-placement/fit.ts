@@ -32,6 +32,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  workAccountPolicySteps,
 } from "../db";
 import {
   catalogModelId,
@@ -51,7 +52,6 @@ import {
   isInRunnerScope,
   itemOwnerScopeOutcomeSteps,
 } from "./eligible";
-import { workAccountPolicySteps } from "./policy";
 import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementRequest } from "./index";
 
 export type AccountRefusal = {

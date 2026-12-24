@@ -1,4 +1,4 @@
-import type { Q, Steps } from "../db";
+import type { Q, Steps } from "./db";
 
 type PolicyRunner = { ownerId: string; isolation: string };
 

@@ -37,6 +37,7 @@ import {
   type StartupPause,
   type QuotaExhaustionFacts,
   type Steps,
+  workAccountPolicySteps,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
@@ -746,11 +747,12 @@ async function setupAndQuotaAlerts(
     if (id === null) return null;
     const vms = yield* issueVmSetupFactsSteps(q, id, hourAgo, stalled);
     const stops = yield* agentQuotaStopsSteps(q, id, now - 15 * MINUTE_MS, now);
+    const { mayPay } = yield* workAccountPolicySteps(q, { workspaceId: id, requesterId: null });
     const accounts = implementer
       ? (yield* listAgentAccountsSteps(q, id)).filter(
           (account) =>
             account.agent === implementer &&
-            account.ownerUserId !== null &&
+            mayPay(account) &&
             account.enabled &&
             account.removedAt === null,
         )

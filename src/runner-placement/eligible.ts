@@ -1,6 +1,5 @@
 import { SUPPORTED_AGENTS } from "../core";
 import { bindingReadinessSteps } from "./account-health";
-import { workAccountPolicySteps } from "./policy";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   listAgentBindingsSteps,
@@ -30,6 +29,7 @@ import {
   type Q,
   type RunnerVerdictsMissing,
   type Steps,
+  workAccountPolicySteps,
 } from "../db";
 import {
   filesystemAlmostFull,

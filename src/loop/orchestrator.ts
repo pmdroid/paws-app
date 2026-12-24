@@ -597,6 +597,7 @@ import {
   itemOwnerUserIdSteps,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
+  workAccountPolicySteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
   workspaceMemberSteps,
@@ -4077,9 +4078,12 @@ export class Orchestrator {
     if (!waitsForSignIn(hold)) return true;
     const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
     if (!scope?.workspaceId || !hold.ownerUserId) return false;
-    const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
-    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
-    return !(yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel;
+    const { payer } = yield* workAccountPolicySteps(q, {
+      workspaceId: scope.workspaceId,
+      requesterId: hold.ownerUserId,
+    });
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent))) return false;
+    return !(yield* ownerAgentSignInSteps(q, payer, agent)).expiredLabel;
   }
 
   private *resumeRunnerSetupSteps(
