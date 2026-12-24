@@ -629,7 +629,9 @@ describe("the Linear session mirror", () => {
       createdAtMs: NOW,
     });
     await mirror.deliver(event({ kind: "session_started" }, 1));
+    expect(await mirror.delegationAt(ISSUE.externalId)).toBe(NOW);
     await mirror.deliver(event({ kind: "session_ended", outcome: "cancelled" }, 2));
+    expect(await mirror.delegationAt(ISSUE.externalId)).toBeNull();
     expect(bodies(tracker.progress).at(-1)).toBe("Stopped.");
   });
 
@@ -709,6 +711,7 @@ describe("the Linear session mirror", () => {
       sessionId: "paws-session-1",
       issueId: ISSUE.externalId,
     });
+    expect(await mirror.delegationAt(ISSUE.externalId)).toBeNull();
     expect(tracker.issueSessions).toEqual([
       {
         issueId: ISSUE.externalId,

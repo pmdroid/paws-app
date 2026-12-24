@@ -123,6 +123,7 @@ type FakeLinear = {
   tokenRequests: URLSearchParams[];
   queries: { query: string; variables: Record<string, unknown>; token: string }[];
   revoked: string[];
+  polledIssues: Record<string, unknown>[];
   issueSessions: Record<string, unknown>[];
   refused: Set<string>;
   refreshStatus: number;
@@ -133,6 +134,7 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
   const linear: FakeLinear = {
     tokenRequests: [],
     queries: [],
+    polledIssues: [],
     issueSessions: [],
     revoked: [],
     refused: new Set(),
@@ -200,6 +202,16 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
           data: { issue: { agentSessions: { nodes: linear.issueSessions } } },
         });
       const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      if (query.includes("query IntakePoll("))
+        return Response.json({
+          data: {
+            viewer: { id: "app-user" },
+            issues: { ...none, nodes: linear.polledIssues },
+            comments: none,
+            agentSessions: none,
+            agentActivities: none,
+          },
+        });
       if (childTeamAccess !== undefined && query.includes("IssueSnapshot")) {
         const child = {
           id: "child",
@@ -1090,6 +1102,77 @@ describe("Linear source in the source host", () => {
       await store.close();
     }
   });
+
+  test("catch-up stops only known delegations removed without a webhook", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, linear);
+    try {
+      await signInToLinear();
+      await delegate(1);
+      const poll = async (fields: Record<string, unknown>, at: number) => {
+        linear.polledIssues = [
+          {
+            id: "issue-1",
+            identifier: "ENG-1",
+            updatedAt: new Date(at).toISOString(),
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+            ...fields,
+          },
+          {
+            id: "other",
+            delegate: null,
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+            updatedAt: new Date(at).toISOString(),
+          },
+        ];
+        await intake.pollOnce("linear");
+        await intake.drain();
+        return store.db.run((q) =>
+          q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)),
+        );
+      };
+      const at = Date.now();
+      expect(await poll({ delegate: null }, at - 60_000)).not.toEqual([{ state: "cancelled" }]);
+      expect(await poll({}, at + 1)).not.toEqual([{ state: "cancelled" }]);
+      expect(
+        await poll(
+          {
+            delegate: null,
+            labels: { nodes: [{ name: "Paws" }], pageInfo: { hasNextPage: false } },
+          },
+          at + 2,
+        ),
+      ).not.toEqual([{ state: "cancelled" }]);
+      expect(await poll({ delegate: { id: "app-user" } }, at + 3)).not.toEqual([
+        { state: "cancelled" },
+      ]);
+      expect(await poll({ delegate: null, labels: null }, at + 3)).toEqual([{ state: "queued" }]);
+      expect(
+        await poll(
+          { delegate: null, labels: { nodes: [], pageInfo: { hasNextPage: true } } },
+          at + 3,
+        ),
+      ).toEqual([{ state: "queued" }]);
+      expect(await poll({ delegate: null }, at + 4)).toEqual([{ state: "cancelled" }]);
+      await poll({ delegate: null }, at + 4);
+      expect(
+        await store.db.run((q) =>
+          q.all(
+            q.orm
+              .select({ issue: q.t.issueProviderEvent.externalId })
+              .from(q.t.issueProviderEvent)
+              .where(eq(q.t.issueProviderEvent.closeOutcome, "withdrawn")),
+          ),
+        ),
+      ).toEqual([{ issue: "issue-1" }]);
+      expect(linear.queries.filter((entry) => "stateId" in (entry.variables ?? {}))).toEqual([]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  }, 30000);
 
   test("removing Paws from the issue in Linear stops its work and leaves the issue's status", async () => {
     const store = await tempStore();

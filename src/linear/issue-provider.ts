@@ -215,7 +215,23 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       const events: IssueProviderEvent[] = [];
       let latest = sinceMs;
       for (const session of sighting.sessions) latest = Math.max(latest, session.updatedAtMs);
-      events.push(...openStarts(sighting.sessions));
+      const withdrawn = new Set<string>();
+      for (const issue of sighting.issues) {
+        if (issue.closed || !issue.undelegated || issue.labeled || !options.mirror) continue;
+        // Why: The poll also returns issues never delegated to Paws and edits from before a new session.
+        const started = await options.mirror.delegationAt(issue.id);
+        if (
+          started !== null &&
+          started <= issue.updatedAtMs &&
+          !sighting.sessions.some(
+            (session) => session.issueId === issue.id && session.createdAtMs > issue.updatedAtMs,
+          )
+        )
+          withdrawn.add(issue.id);
+      }
+      events.push(
+        ...openStarts(sighting.sessions.filter((session) => !withdrawn.has(session.issueId))),
+      );
       for (const issue of sighting.issues) {
         latest = Math.max(latest, issue.updatedAtMs);
         if (issue.closed)
@@ -228,6 +244,17 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             actor: null,
             occurredAtMs: issue.closed.closedAtMs,
             outcome: issue.closed.stateType === "completed" ? "completed" : "cancelled",
+          });
+        else if (withdrawn.has(issue.id))
+          events.push({
+            instance,
+            eventId: `issue:${issue.id}:withdrawn:${issue.updatedAtMs}`,
+            externalId: issue.id,
+            key: issue.identifier,
+            event: "issue_closed",
+            actor: null,
+            occurredAtMs: issue.updatedAtMs,
+            outcome: "withdrawn",
           });
         else
           events.push({
@@ -243,7 +270,12 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       if (options.mirror)
         for (const said of [...sighting.activities, ...sighting.comments])
           latest = Math.max(latest, said.updatedAtMs);
-      const sessionEvents = options.mirror ? await options.mirror.fromPoll(sighting) : null;
+      const sessionEvents = options.mirror
+        ? await options.mirror.fromPoll({
+            ...sighting,
+            sessions: sighting.sessions.filter((session) => !withdrawn.has(session.issueId)),
+          })
+        : null;
       return {
         events,
         cursor: sighting.caughtUp ? String(latest) : (cursor ?? String(sinceMs)),

@@ -112,6 +112,7 @@ export type LinearSessionMirror = SessionMirror & {
     input: { linearSessionId: string; issueId: string; createdAtMs: number | null },
     options?: IssueRequestOptions,
   ): Promise<void>;
+  delegationAt(issueId: string): Promise<number | null>;
   fromWebhook(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent[]>;
   fromPoll(
     sighting: Pick<IntakeSighting, "activities" | "sessions"> &
@@ -206,7 +207,7 @@ export function createLinearSessionMirror(
       event.issue.externalId,
       createdAtMs ?? event.occurredAtMs,
     );
-    await state.delete(delegatedKey(event.issue.externalId));
+    // Why: Keep the delegation for a missed removal. The session mapping fences a second bind.
     return { id: linearSessionId, createdAtMs };
   }
 
@@ -241,6 +242,17 @@ export function createLinearSessionMirror(
   async function deliver(event: SessionMirrorEvent, signal?: IssueRequestOptions) {
     const linear = await linearSessionFor(event);
     if (linear === null) return;
+    if (event.kind === "session_ended") {
+      const key = delegatedKey(event.issue.externalId);
+      const latest = await state.get(key);
+      if (
+        latest &&
+        typeof latest === "object" &&
+        "linearSessionId" in latest &&
+        latest.linearSessionId === linear.id
+      )
+        await state.delete(key);
+    }
     const settings = await options.settings({
       itemId: event.itemId,
       issueExternalId: event.issue.externalId,
@@ -427,14 +439,25 @@ export function createLinearSessionMirror(
     });
   }
 
+  async function delegationAt(issueId: string) {
+    const latest = await state.get(delegatedKey(issueId));
+    return latest &&
+      typeof latest === "object" &&
+      "createdAtMs" in latest &&
+      typeof latest.createdAtMs === "number"
+      ? latest.createdAtMs
+      : null;
+  }
+  async function remember(issueId: string, linearSessionId: string, createdAtMs: number | null) {
+    const previous = await delegationAt(issueId);
+    if (previous !== null && (createdAtMs === null || previous > createdAtMs)) return;
+    await state.set(delegatedKey(issueId), { linearSessionId, createdAtMs });
+  }
   return {
     deliver,
-
+    delegationAt,
     async delegated(input, signal) {
-      await state.set(delegatedKey(input.issueId), {
-        linearSessionId: input.linearSessionId,
-        createdAtMs: input.createdAtMs,
-      });
+      await remember(input.issueId, input.linearSessionId, input.createdAtMs);
       try {
         await acknowledge(input.linearSessionId, input.createdAtMs, signal, null);
       } catch (error) {
@@ -472,10 +495,7 @@ export function createLinearSessionMirror(
       for (const session of sighting.sessions) {
         if (session.endedAtMs || session.stoppedAtMs || session.stale) continue;
         if ((await state.localId(SESSION_KIND, session.id)) === null)
-          await state.set(delegatedKey(session.issueId), {
-            linearSessionId: session.id,
-            createdAtMs: session.createdAtMs,
-          });
+          await remember(session.issueId, session.id, session.createdAtMs);
       }
       return found;
     },
