@@ -376,6 +376,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         reason: url ? title : "the actor isn't an invited workspace member",
       };
     }
+    const repository = hooks.get(entry.instance)?.repository;
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
     if (!isIssueKey(reading.issue.key))
@@ -389,7 +390,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       (!closingLine.includes(reading.issue.key) && !closingLine.includes(reading.issue.externalId))
     )
       return { outcome: "refused", reason: "The source returned an invalid closing line." };
-    const repository = hooks.get(entry.instance)?.repository;
     const started = await options.handlers.start({
       ...(repository ? { repository } : {}),
       ...reading,

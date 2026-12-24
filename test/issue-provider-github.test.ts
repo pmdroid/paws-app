@@ -264,7 +264,12 @@ test("a replay with a new delivery header starts once, with the bound repository
             return "fake";
           },
         },
-        client: { request: options.request },
+        client: {
+          request(input) {
+            if (input.method === "PUT") throw new Error("Unexpected replacement");
+            return options.request({ ...input, method: input.method });
+          },
+        },
       },
       webhookSecret: secret,
       access: options.binding,
