@@ -39,7 +39,7 @@ import {
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { PluginConfigError, type PluginInputs } from "../plugins";
+import { PluginConfigError, reviewStage, type PluginInputs } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -909,6 +909,7 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
+import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
 import { closeoutRouteFor, commandRoute } from "./closeout-route";
 import {
@@ -7337,7 +7338,7 @@ export class Orchestrator {
         async review(request) {
           if (!mirror)
             await checkoutPatterns(request.worktree, exclusionPatterns(checkoutExclusions));
-          return reviewer.review(request);
+          return runReviewStage(request, reviewer);
         },
       },
       recorder: {
@@ -15363,7 +15364,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
       pawsRoot: this.options.pawsRoot,
       profiles: () => this.profileSnapshot(runId),
-      checkReviewer: () => this.checkReviewerModel(item, runId),
+      ...(isIndependentOfImplementer(reviewStage)
+        ? { checkReviewer: () => this.checkReviewerModel(item, runId) }
+        : {}),
       publishArtifact: await this.artifactPublisher(item),
       prepareInputFiles: this.prepareInputFiles(item, runId),
       onCandidate: async (identity) => {
