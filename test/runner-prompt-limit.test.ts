@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import type { runAgent } from "../src/acp";
 import { RunnerCommandRejectedError, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listOutbox, listWorkItems } from "../src/db";
 import {
@@ -71,15 +70,15 @@ async function harness(helper: (prompt: string) => Promise<never>) {
     pawsRoot: root,
     tracker,
     linearTaskModes: true,
+    intakeHelper: async ({ prompt }) => {
+      helperCalls.push(prompt);
+      return helper(prompt);
+    },
     launch: () => {
       throw new Error("Remote execution must not launch a local agent");
     },
     remoteExecution: {
       slotFree: async () => !intake,
-      agentForSession: () => async (options: Parameters<typeof runAgent>[0]) => {
-        helperCalls.push(options.prompt);
-        return helper(options.prompt);
-      },
       agentForItem: () => async () => {
         throw new Error("No implementation turn is expected");
       },
@@ -126,7 +125,7 @@ async function harness(helper: (prompt: string) => Promise<never>) {
   return { db, itemId, helperCalls, tick, errorPosts, done };
 }
 
-test("a thread over the runner limit sends a prompt within it that keeps the description and latest human comment", async () => {
+test("a thread over the intake limit sends a prompt within it that keeps the description and latest human comment", async () => {
   const h = await harness(async () => {
     throw new Error("Remote session helper timed out");
   });
@@ -143,9 +142,9 @@ test("a thread over the runner limit sends a prompt within it that keeps the des
   }
 }, 20_000);
 
-test("a start the runner protocol refuses fails the item once with the schema reason", async () => {
+test("a rejected command fails the item once with the schema reason", async () => {
   const reason =
-    "Paws built a classify command the runner protocol refuses: prompt: Too big: expected string to have <=65536 characters";
+    "Paws built a work command the runner protocol refuses: prompt: Too big: expected string to have <=65536 characters";
   const h = await harness(async () => {
     throw new RunnerCommandRejectedError(reason);
   });

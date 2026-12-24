@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -23,7 +24,7 @@ import {
   type AcceptedLinearEvent,
   type LinearRateBudget,
 } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+
 import { registerScheduler } from "../src/scheduler";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";

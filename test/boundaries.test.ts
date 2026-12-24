@@ -317,7 +317,6 @@ const LINEAR_IMPORTERS = [
   "loop/github-integration.ts",
   "loop/input-files.ts",
   "loop/issue-split.ts",
-  "loop/issue-vm-placement.ts",
   "loop/linear-administration.ts",
   "loop/linear-comments.ts",
   "loop/linear-link-ask.ts",

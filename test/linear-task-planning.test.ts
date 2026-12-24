@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import {
   advanceLinearSessionGeneration,
   ensureLinearSession,
@@ -8,92 +6,39 @@ import {
   resolveTaskClassificationSteps,
   saveTaskClassification,
 } from "../src/db";
-import { runAgent } from "../src/acp";
-import { createTaskPlanner, type AgentLaunch } from "../src/loop";
+import { createTaskPlanner } from "../src/loop";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
 
-async function fixture(remote: boolean) {
+async function fixture(rejectAbort: boolean) {
   const { db, close } = await tempStore();
-  const home = tempHome();
-  const pawsRoot = join(home, "paws");
-  mkdirSync(pawsRoot);
   await ensureLinearSession(db, { sessionId: "session" });
   const traces: string[] = [];
-  const launch: AgentLaunch = () => {
-    const first = traces.length === 0;
-    const script = join(home, `${traces.length}.script.json`);
-    const trace = join(home, `${traces.length}.result.json`);
-    traces.push(trace);
-    writeFileSync(
-      script,
-      JSON.stringify({
-        steps: first
-          ? [{ type: "hang" }]
-          : [
-              {
-                type: "update",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: '{"mode":"answer"}' },
-                },
-              },
-              { type: "end" },
-            ],
-      }),
-    );
-    return {
-      command: process.execPath,
-      args: [resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"), trace, script],
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
-    };
-  };
+  const started = Promise.withResolvers<void>();
   const planner = createTaskPlanner({
     store: db,
-    home,
-    pawsRoot,
-    launch: remote
-      ? () => {
-          throw new Error("Local helper launch is forbidden");
-        }
-      : launch,
-    agentForSession: remote
-      ? (sessionId) => {
-          expect(sessionId).toBe("session");
-          return (options) =>
-            runAgent({
-              ...options,
-              ...launch({
-                role: options.role,
-                profile: options.profile,
-                purpose: "classify",
-                itemId: options.itemId,
-                worktree: options.worktreePath,
-                prompt: options.prompt,
-              }),
-            });
-        }
-      : undefined,
-    profile: () => ({ agent: "codex", model: null }),
+    helper: async ({ prompt, signal }) => {
+      traces.push(prompt);
+      if (traces.length === 1) {
+        started.resolve();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        if (rejectAbort) signal.throwIfAborted();
+      }
+      return { mode: "answer" };
+    },
   });
   const plan = (taskKey: string) =>
     planner.plan({ taskKey, sessionId: "session", request: async () => "Explain the code." });
-  const waitForFirst = async () => {
-    for (let i = 0; i < 1000; i++) {
-      try {
-        if (JSON.parse(readFileSync(traces[0]!, "utf8")).methods.includes("session/prompt")) return;
-      } catch {}
-      await Bun.sleep(1);
-    }
-    throw new Error("The classifier did not start");
-  };
+  const waitForFirst = () => started.promise;
   return { db, close, planner, traces, plan, waitForFirst };
 }
 
 test.each([false, true])(
-  "replacement planning joins one classifier and reuses its result with remote=%s",
-  async (remote) => {
-    const f = await fixture(remote);
+  "replacement planning joins one classifier and reuses its result when the model rejects on abort=%s",
+  async (rejectAbort) => {
+    const f = await fixture(rejectAbort);
     try {
       const first = f.plan("first").catch((error: unknown) => error);
       await f.waitForFirst();
@@ -116,9 +61,9 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  "Stop joins classification and rejects waiting replacement with remote=%s",
-  async (remote) => {
-    const f = await fixture(remote);
+  "Stop joins classification and rejects waiting replacement when the model rejects on abort=%s",
+  async (rejectAbort) => {
+    const f = await fixture(rejectAbort);
     try {
       const first = f.plan("first").catch((error: unknown) => error);
       await f.waitForFirst();
@@ -163,40 +108,4 @@ test("a clarification resolution preserves its child-task redirect and guidance 
       sourceItemId: "placeholder",
     });
   });
-});
-
-test("unavailable selected helper fails before local launch or classification persistence", async () => {
-  const { db, close } = await tempStore();
-  const home = tempHome();
-  await ensureLinearSession(db, { sessionId: "session" });
-  let localLaunches = 0;
-  const planner = createTaskPlanner({
-    store: db,
-    pawsRoot: home,
-    home,
-    profile: () => ({ agent: "codex", model: null }),
-    launch() {
-      localLaunches++;
-      throw new Error("Local launch is forbidden");
-    },
-    agentForSession() {
-      return async () => {
-        throw new Error("Remote helper transport is unavailable");
-      };
-    },
-  });
-  try {
-    await expect(
-      planner.plan({
-        sessionId: "session",
-        taskKey: "remote-unavailable",
-        request: async () => "Explain this project",
-      }),
-    ).rejects.toThrow("Remote helper transport is unavailable");
-    expect(localLaunches).toBe(0);
-    expect(await getTaskClassification(db, "remote-unavailable")).toBeNull();
-  } finally {
-    await planner.stop();
-    await close();
-  }
 });

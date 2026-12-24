@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, parsePlanResult, planDecision, type AgentLaunch } from "../src/loop";
+import { parsePlanResult, planDecision, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";

@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import {
   OutboxDispatcher,
   getLinearSessionSteps,
 } from "../src/db";
-import { attachOrchestrator, handleLinearAdministration, LinearTaskAccess } from "../src/loop";
+import { handleLinearAdministration, LinearTaskAccess } from "../src/loop";
 import { startServer } from "../src/server";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";

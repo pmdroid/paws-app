@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { generateKeyPairSync, createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, syncSteps } from "../src/db";
 import { createFakeGitHub } from "../src/github";
 import { handleLinearWebhook, linearCallerFor, openLinear } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess, type AgentLaunch } from "../src/loop";
+import { LinearTaskAccess, type AgentLaunch } from "../src/loop";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";

@@ -46,6 +46,10 @@ type Host = {
 };
 const name = (id: string) => "helper-" + id;
 
+export function* hasHelperKeySteps(q: data.Q, workspaceId: string) {
+  return !!(yield* data.readSecretSteps(q, name(workspaceId)))?.value;
+}
+
 function* read(q: data.Q, id: string) {
   const { busy, used } = yield* data.helperBudgetSteps(q, id);
   const secret = yield* data.readSecretSteps(q, name(id));
