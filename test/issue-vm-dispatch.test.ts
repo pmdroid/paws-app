@@ -61,6 +61,7 @@ afterEach(async () => {
 
 const runner = (id: string) => (q: Q) =>
   q.orm.insert(q.t.runner).values({
+    isolation: "issue_vm",
     id,
     workspaceId: "ws",
     ownerUserId: "owner",
@@ -527,9 +528,14 @@ test("a boat issue VM whose install fails is failed and deleted, frees its quota
   expect(placed.map((row) => row.runnerId)).toEqual([next!.runnerId]);
 });
 
-test("after a failed issue VM setup, an item with no usable VM provider runs on a normal runner", async () => {
+test("after a failed issue VM setup, an item with no usable VM provider waits with the reason", async () => {
   const { db } = await failedSetup(true);
-  expect(await tick(db, {})).toEqual(["PAS-1"]);
+  expect(await tick(db, {})).toEqual([]);
+  expect(await listItemHolds(db)).toEqual(
+    hold(
+      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Issue VMs",
+    ),
+  );
   expect(await vms(db)).toHaveLength(1);
 });
 
@@ -586,9 +592,9 @@ async function cloudVm(provider: "boat") {
 }
 
 test.each(["boat"] as const)(
-  "an issue VM %s no longer has is marked deleted, and its item is placed again",
+  "an issue VM %s no longer has is marked deleted, and its item gets a new one",
   async (provider) => {
-    const { db, sweep, clock, lines, vm, name, machines } = await cloudVm(provider);
+    const { db, drivers, sweep, clock, lines, vm, name, machines } = await cloudVm(provider);
     machines.delete(name);
     await sweep();
     expect((await vms(db))[0]).toMatchObject({ state: "awake" });
@@ -597,7 +603,8 @@ test.each(["boat"] as const)(
     const [gone] = await vms(db);
     expect(gone).toMatchObject({ id: vm.id, state: "deleted", deletedAt: clock.at });
     expect(lines).toContain(`issue VM ${vm.id} for PAS-1 is gone at ${provider}`);
-    expect(await tick(db, {})).toEqual(["PAS-1"]);
+    await tick(db, drivers);
+    expect((await vms(db)).filter((row) => row.state === "creating")).toHaveLength(1);
   },
 );
 
@@ -751,7 +758,9 @@ test.each([402, 500])(
     }
     for (const minutes of [0, 10, 29]) {
       clock = start + 20_000 + minutes * 60_000;
-      expect(await place()).toBeNull();
+      expect(await place()).toEqual({
+        wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+      });
       await sweep();
     }
     expect(creates()).toBe(1);
@@ -762,7 +771,7 @@ test.each([402, 500])(
         severity: "critical",
         title: "boat refused to create issue VMs with HTTP 402",
         detail:
-          "boat said: payment_required: Add a payment method. Paws creates no boat VMs until Mon 14 Dec 02:30 UTC, and items wait for runners.",
+          "boat said: payment_required: Add a payment method. Paws creates no boat VMs until Mon 14 Dec 02:30 UTC, and items wait or use another provider.",
         since: start,
       },
     ]);
@@ -775,7 +784,7 @@ test.each([402, 500])(
   },
 );
 
-test("a refused create leaves no live VM, so the item can use a runner", async () => {
+test("a refused create leaves no live VM, and its item says why it waits", async () => {
   const db = await world();
   const driver = createFakeIssueVmDriver();
   const clock = Date.UTC(2026, 11, 14, 2);
@@ -807,7 +816,9 @@ test("a refused create leaves no live VM, so the item can use a runner", async (
   expect(hasLiveIssueVm(latest)).toBe(false);
   expect(
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
-  ).toBeNull();
+  ).toEqual({
+    wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+  });
 });
 
 test("a boat network refusal fails only the VM, not the provider", async () => {

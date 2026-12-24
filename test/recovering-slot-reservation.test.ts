@@ -56,7 +56,7 @@ afterAll(() => {
   });
 });
 
-test("twenty recovering items fill six free slots in one tick and do not fail for capacity", async () => {
+test("twenty recovering items share one free runner and do not fail for capacity", async () => {
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   let jitter = 0;
@@ -64,7 +64,7 @@ test("twenty recovering items fill six free slots in one tick and do not fail fo
   try {
     await runRecovering({
       count: 20,
-      capacity: 6,
+      capacity: 1,
       random: () => (jitter++ % 10) / 10,
       clock,
       lines,
@@ -72,9 +72,9 @@ test("twenty recovering items fill six free slots in one tick and do not fail fo
         const pending = (await listJobs(db)).filter(
           (job) => job.queue === JOB_KIND.resume && job.status === "pending",
         );
-        expect(pending).toHaveLength(14);
+        expect(pending).toHaveLength(19);
         expect(new Set(pending.map((job) => job.runAt)).size).toBeGreaterThan(1);
-        expect(started.size, lines.join("\n")).toBe(6);
+        expect(started.size, lines.join("\n")).toBe(1);
         expect(
           (await listWorkItems(db)).filter((item) =>
             ["failed", "awaiting_input"].includes(item.state),

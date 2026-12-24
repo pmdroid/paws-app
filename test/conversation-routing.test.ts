@@ -73,6 +73,7 @@ async function setup(options: { conversations?: number } = {}) {
   });
   await seed(db, (q) =>
     q.orm.insert(q.t.runner).values({
+      isolation: "issue_vm",
       id: "runner",
       workspaceId: workspace.id,
       ownerUserId: userId,

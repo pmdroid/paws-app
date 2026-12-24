@@ -206,7 +206,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
           severity: "critical",
           title: "boat refused to create issue VMs with HTTP 402",
           detail:
-            "boat said: unknown. Paws creates no boat VMs until Wed 2 Dec 00:29 UTC, and items wait for runners.",
+            "boat said: unknown. Paws creates no boat VMs until Wed 2 Dec 00:29 UTC, and items wait or use another provider.",
           since,
         },
       ] satisfies Alert[]

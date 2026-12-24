@@ -22,6 +22,7 @@ import {
   listJobs,
   listWorkItems,
   putWorkspaceUser,
+  saveSchedulerAdmission,
   recordLinearInstallation,
   type Job,
   type Q,
@@ -37,7 +38,6 @@ import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
-import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -188,7 +188,7 @@ async function capacity(mixed: boolean) {
   await work.heartbeat(busyRunner, 1, {}, undefined, undefined, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
-  await work.heartbeat(freeRunner, 8);
+  await work.heartbeat(freeRunner, 1);
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
@@ -277,7 +277,7 @@ async function capacity(mixed: boolean) {
   const runner = (async () => {
     while (!sim.stopped) {
       await db.run((q) => runnerRow(q, busyRunner, { lastSeenAt: Date.now() }));
-      await work.heartbeat(freeRunner, 8);
+      await work.heartbeat(freeRunner, 1);
       for (const envelope of await work.commands(freeRunner)) {
         const command = JSON.parse(
           Buffer.from(envelope.payload, "base64url").toString(),
@@ -380,7 +380,16 @@ async function capacity(mixed: boolean) {
         holdMs: 3_600_000,
       });
     }
-    await dispatch(db, { now: clock.now() });
+    for (const job of (await listJobs(db)).filter((row) => row.queue === JOB_KIND.start)) {
+      const { itemId } = job.payload as { itemId: string };
+      await saveSchedulerAdmission(db, {
+        itemId,
+        jobId: job.id,
+        repositoryKey: "acme/fixture",
+        sessionId: `session-${itemId}`,
+        now: clock.now(),
+      });
+    }
     expect(
       await db.run((q) =>
         q.all(q.orm.select({ itemId: q.t.schedulerAdmission.itemId }).from(q.t.schedulerAdmission)),
