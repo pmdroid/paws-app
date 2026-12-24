@@ -39,6 +39,12 @@ import { isRecord, readString } from "./read";
 import { linearConnectionChangedEvent } from "./source-events";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
+import {
+  createLinearSessionMirror,
+  linearMirrorSettings,
+  type LinearSessionMirror,
+  type LinearSessionMirrorOptions,
+} from "./session-mirror";
 
 /** The environment variables the Linear source reads. Each one wins over the saved setting. */
 export const LINEAR_SOURCE_ENV = {
@@ -215,6 +221,8 @@ export type LinearSourceOptions = {
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
   /** The webhook secret the setup link or the old path saved, for an install with none of its own. */
   sharedWebhookSecret?: () => Promise<string | null>;
+  /** The Paws page of a session, and which level shows an entry, for the session mirror. */
+  mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "sessionUrl">;
 };
 
 export type LinearSource = IssueSource & {
@@ -265,6 +273,7 @@ const INSTALLATION_QUERY = `query PawsSourceInstallation {
 }`;
 const VIEWER_QUERY = `query PawsSourceViewer { viewer { id app } }`;
 const TEAM_QUERY = `query PawsSourceTeam($id: String!) { team(id: $id) { id key } }`;
+const COMMENT_THREAD_QUERY = `query PawsSourceCommentThread($id: String!) { viewer { id } comment(id: $id) { id user { id } agentSession { id } } }`;
 const USER_QUERY = `query PawsSourceUser($id: String!) { user(id: $id) { id name email active app } }`;
 
 const FIX = {
@@ -631,6 +640,39 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return rows;
   }
 
+  /** One mirror for each install: its provider feeds it what Linear sends. */
+  const mirrors = new WeakMap<IssueSourceContext, LinearSessionMirror>();
+  function mirrorOf(context: IssueSourceContext): LinearSessionMirror {
+    const client = clientOf(context);
+    const made =
+      mirrors.get(context) ??
+      createLinearSessionMirror({
+        ...options.mirror,
+        instance: context.install.instance,
+        sessions: createLinearTracker(client),
+        sessionThread: async (commentId) => {
+          const data = await client.query(
+            COMMENT_THREAD_QUERY,
+            { id: commentId },
+            { signal: AbortSignal.timeout(10_000) },
+          );
+          const root = isRecord(data) ? data : {};
+          const comment = isRecord(root["comment"]) ? root["comment"] : null;
+          const viewer = isRecord(root["viewer"]) ? readString(root["viewer"], "id") : null;
+          const author =
+            comment !== null && isRecord(comment["user"])
+              ? readString(comment["user"], "id")
+              : null;
+          return isRecord(comment?.["agentSession"]) || (author !== null && author === viewer);
+        },
+        state: context.state,
+        settings: async () => linearMirrorSettings(context.config),
+        now: context.now,
+      });
+    mirrors.set(context, made);
+    return made;
+  }
+
   function providerOf(context: IssueSourceContext): IssueProvider {
     const { install, state } = context;
     const settings = settingsOf(context);
@@ -646,6 +688,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         appUserId: settings.appUserId,
       }),
       connection: () => connection(context),
+      mirror: mirrorOf(context),
       users: async (linearUserId) => {
         const data = await client.query(
           USER_QUERY,
@@ -738,17 +781,19 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       async webhook(request) {
         const result = await base.webhook(request);
         if (!result.verified || result.deliveryId === null) return result;
-        for (const event of result.events)
-          if (event.event === "start_requested") {
-            await state.set(WEBHOOK_SESSION, request.receivedAtMs);
-            await state.mapId(WEBHOOK_SEEN, event.eventId, "seen");
-          }
         const connectionChanges = await administration(
           Buffer.from(request.body).toString("utf8"),
           result.deliveryId,
           request.receivedAtMs,
         );
-        return connectionChanges.length > 0 ? { ...result, connectionChanges } : result;
+        // A start found through a notification says nothing about session webhooks arriving.
+        if (connectionChanges.length > 0) return { ...result, connectionChanges };
+        for (const event of result.events)
+          if (event.event === "start_requested") {
+            await state.set(WEBHOOK_SESSION, request.receivedAtMs);
+            await state.mapId(WEBHOOK_SEEN, event.eventId, "seen");
+          }
+        return result;
       },
       async poll(cursor, requestOptions) {
         const result = await base.poll(cursor, requestOptions);
@@ -857,6 +902,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     },
 
     provider: providerOf,
+    sessionMirror: mirrorOf,
 
     install: (workspaceId) => installs.get(workspaceId) ?? null,
 

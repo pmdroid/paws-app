@@ -1,5 +1,5 @@
 import type { Db } from "../src/db";
-import { closeClosedIssueTasks } from "../src/loop";
+import { activityDetail, closeClosedIssueTasks } from "../src/loop";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 
@@ -20,6 +20,7 @@ export async function wireSources(db: Db, options: Options) {
     connectionChanged: async () => {},
     issueSources: [],
     linearWebhooks: false,
+    activityDetail,
     linearClient: async () => ({ clientId: null, clientSecret: null }),
     ...options,
   });

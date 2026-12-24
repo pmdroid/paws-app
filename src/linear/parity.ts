@@ -17,8 +17,6 @@ export type LinearParityLine = Readonly<{
   note?: string;
 }>;
 
-const OLD_PATH = "Old path only:";
-
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
   // Settings and pages
   {
@@ -87,9 +85,9 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     home: "plugin",
     checkedBy: [
       "test/linear-session-settings.test.ts",
+      "test/linear-session-mirror.test.ts",
       "src/dashboard/src/client/linear-settings.test.ts",
     ],
-    note: `${OLD_PATH} the plugin's mirror reads one detail level from its install settings, not each member's choice or the admin's default.`,
   },
   {
     id: "doctor-linear-client",
@@ -150,8 +148,11 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     feature:
       "Merging › When Paws finishes the Linear session picks when the session ends: when the pull request opens, when CI is green, or once comments settle.",
     home: "plugin",
-    checkedBy: ["test/session-done.test.ts", "src/dashboard/src/client/merge-settings.test.ts"],
-    note: `${OLD_PATH} the plugin's mirror doesn't read this setting.`,
+    checkedBy: [
+      "test/session-done.test.ts",
+      "test/linear-session-mirror.test.ts",
+      "src/dashboard/src/client/merge-settings.test.ts",
+    ],
   },
   {
     id: "start-linear-session",
@@ -178,9 +179,9 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
     id: "issue-comments",
     feature: "Comments on the Linear issue reach the work.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-poller.test.ts", "test/db-linear-comments.test.ts"],
-    note: `${OLD_PATH} the plugin checks a comment delivery's signature but turns it into no event.`,
+    home: "plugin",
+    checkedBy: ["test/linear-session-mirror.test.ts"],
+    note: "On the plugin path a comment reaches running work only, as a session message does.",
   },
   {
     id: "app-revoked",
@@ -200,8 +201,7 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     id: "app-notifications",
     feature: "Linear app notifications refresh the sessions they are about.",
     home: "plugin",
-    checkedBy: ["test/linear-notification-context.test.ts"],
-    note: `${OLD_PATH} the plugin doesn't act on notifications; test/source-events.test.ts only checks that one resets no access.`,
+    checkedBy: ["test/linear-source.test.ts", "test/source-events.test.ts"],
   },
   {
     id: "catch-up-poll",

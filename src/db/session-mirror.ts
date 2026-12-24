@@ -148,9 +148,13 @@ function* mirroredItemSteps(
       .from(workItem)
       .innerJoin(sessionMirrorProvider, eq(sessionMirrorProvider.provider, workItem.issueProvider))
       .where(
-        "itemId" in match
-          ? eq(workItem.id, match.itemId)
-          : or(eq(workItem.sessionId, match.sessionKey), eq(workItem.id, match.sessionKey)),
+        and(
+          // Work with a session key posts to its outside session itself.
+          isNull(workItem.sessionKey),
+          "itemId" in match
+            ? eq(workItem.id, match.itemId)
+            : or(eq(workItem.sessionId, match.sessionKey), eq(workItem.id, match.sessionKey)),
+        ),
       )
       .orderBy(desc(workItem.id))
       .limit(1),

@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
+import { interimResponseSteps } from "./session-done";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
 import { readSettingSectionsSteps } from "./settings";
 
@@ -48,14 +49,17 @@ export function* recordSessionActivitySteps(
       .onConflictDoNothing(),
   );
   // The source plugin's mirror gets the same entry. A replay keeps the event id, so it goes once.
-  if (entry.itemId !== null)
+  if (entry.itemId !== null) {
+    const interim =
+      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.sourceKey));
     yield* emitSessionMirrorEventSteps(q, {
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body },
+      payload: { body: entry.body, ...(interim ? { interim } : {}) },
       now: entry.now,
     });
+  }
 }
 
 /** The most entries one read of a session returns: the newest ones. */

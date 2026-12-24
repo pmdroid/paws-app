@@ -6,12 +6,17 @@ import {
   getWorkItemSteps,
   itemHasOpenQuestionSteps,
   lastPullActivityAtSteps,
+  mirroredSessionFinishedSteps,
+  openedMirroredSessionsSteps,
   openedSessionsSteps,
   readSessionDone,
+  recordSessionActivitySteps,
   sessionHasFinalResponseSteps,
   type Db,
   type OpenedSession,
+  type Q,
   type SessionDoneSettings,
+  type Steps,
   type WorkItemRecord,
 } from "../db";
 import type { PullCi } from "../github";
@@ -74,13 +79,19 @@ export async function finishOpenedSessions(
   deps: SessionDoneDeps,
   itemId?: string,
 ): Promise<void> {
-  const opened = (await store.run((q) => openedSessionsSteps(q))).filter(
-    (session) => itemId === undefined || session.itemId === itemId,
-  );
+  const all = await store.run(function* (q): Steps<OpenedSession[]> {
+    return [...(yield* openedSessionsSteps(q)), ...(yield* openedMirroredSessionsSteps(q))];
+  });
+  const opened = all.filter((session) => itemId === undefined || session.itemId === itemId);
   if (opened.length === 0) return;
   const settings = await readSessionDone(store);
   for (const session of opened) await finishOpenedSession(store, deps, settings, session);
 }
+
+const finishedSteps = (q: Q, session: OpenedSession): Steps<boolean> =>
+  session.mirrored
+    ? mirroredSessionFinishedSteps(q, session.itemId)
+    : sessionHasFinalResponseSteps(q, session.sessionId, session.generation);
 
 async function finishOpenedSession(
   store: Db,
@@ -93,7 +104,7 @@ async function finishOpenedSession(
     if (
       generation !== session.generation ||
       (yield* itemHasOpenQuestionSteps(q, session.itemId)) ||
-      (yield* sessionHasFinalResponseSteps(q, session.sessionId, generation))
+      (yield* finishedSteps(q, session))
     )
       return null;
     return {
@@ -141,22 +152,35 @@ async function finishOpenedSession(
       current.acceptedHead !== item.acceptedHead ||
       ["merged", "cancelled", "completed"].includes(current.state) ||
       (yield* itemHasOpenQuestionSteps(q, session.itemId)) ||
-      (yield* sessionHasFinalResponseSteps(q, session.sessionId, session.generation))
+      (yield* finishedSteps(q, session))
     )
       return;
+    const key = `pull-request-ready:${item.id}:${session.generation}`;
+    const body = line ? `${session.body}\n\n${line}` : session.body;
+    if (session.mirrored) {
+      yield* recordSessionActivitySteps(q, {
+        sessionId: session.sessionId,
+        itemId: item.id,
+        kind: "response",
+        body,
+        sourceKey: `post:${key}`,
+        now: deps.now(),
+      });
+      return;
+    }
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
       orderingKey: session.sessionId,
       delivery: "ordered",
       generation: session.generation,
-      idempotencyKey: `pull-request-ready:${item.id}:${session.generation}`,
+      idempotencyKey: key,
       payload: {
         sessionId: session.sessionId,
         itemId: item.id,
         issueId: item.linearIssueId,
         kind: "response",
-        body: line ? `${session.body}\n\n${line}` : session.body,
+        body,
         ...(session.readRunIds ? { readRunIds: session.readRunIds } : {}),
       },
       now: deps.now(),
