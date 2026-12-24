@@ -151,15 +151,14 @@ export function* listCloseoutEvidenceObjectsSteps(q: Q, tasks: readonly string[]
   );
 }
 
-export function* getCloseoutEvidenceObjectSteps(q: Q, task: string, path: string) {
-  const row = yield* q.one(
-    q.orm
-      .select()
-      .from(q.t.closeoutEvidenceObject)
-      .where(
-        and(eq(q.t.closeoutEvidenceObject.task, task), eq(q.t.closeoutEvidenceObject.path, path)),
-      ),
-  );
+export function* getCloseoutEvidenceObjectSteps(q: Q, task: string, path: string, lock = false) {
+  const found = q.orm
+    .select()
+    .from(q.t.closeoutEvidenceObject)
+    .where(
+      and(eq(q.t.closeoutEvidenceObject.task, task), eq(q.t.closeoutEvidenceObject.path, path)),
+    );
+  const row = yield* q.one(lock ? found.for("update") : found);
   return row ?? null;
 }
 

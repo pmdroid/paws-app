@@ -250,8 +250,7 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     feature:
       "A blocker labelled needs runner release or needs deploy holds its dependent until the release runs or the deploy contains it.",
     home: "core",
-    checkedBy: ["test/external-blocker-policy.test.ts"],
-    note: `${OLD_PATH} the plugin returns blocker ids without their labels.`,
+    checkedBy: ["test/external-blocker-policy.test.ts", "test/source-blocker-holds.test.ts"],
   },
   {
     id: "pull-request-attachment",

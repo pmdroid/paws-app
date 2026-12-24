@@ -46,7 +46,7 @@ const RELATIONS_QUERY = `query IssueRelations($id: String!, $relationsAfter: Str
       pageInfo { hasNextPage endCursor }
     }
     inverseRelations(first: 50, after: $inverseAfter) @include(if: $includeInverse) {
-      nodes { type issue { id state { type } } relatedIssue { id } }
+      nodes { type issue { id state { type } labels(first: 100) { nodes { name } } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -394,10 +394,15 @@ function pushEdges(
     if (seen.has(key)) continue;
     seen.add(key);
     const stateType = readString(dig(issue, ["state"]) ?? {}, "type");
+    const labelNodes = dig(issue, ["labels"])?.["nodes"];
+    const labels = Array.isArray(labelNodes)
+      ? labelNodes.flatMap((label) => (isRecord(label) && readString(label, "name")) || [])
+      : null;
     edges.push({
       blockerLinearIssueId,
       blockedLinearIssueId,
       ...(stateType === null ? {} : { blockerStateType: stateType }),
+      ...(labels ? { blockerLabels: labels } : {}),
     });
   }
 }
