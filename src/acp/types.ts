@@ -95,6 +95,7 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string; fallback?: true };
 
 export interface RunAgentOptions {
+  openCodeHome?: string;
   turnRecoveries?: number | undefined;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
@@ -178,6 +179,8 @@ export interface RunAgentOptions {
   cancelGraceMs?: number;
   signal?: AbortSignal;
   onEvent?: AcpEventListener;
+
+  onSessionLoaded?: () => void;
   askTeam?: AskTeamHook;
   updatePlan?: UpdatePlanHook;
   pullRequest?: PullRequestHook;

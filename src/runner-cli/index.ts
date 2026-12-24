@@ -398,7 +398,11 @@ export async function runRunnerCli(
         refreshAgentCredential(issueVm ? ISSUE_VM_CREDENTIALS : "/dev/shm", agent, files),
       agentCredentials: runnerAgentCredentials(
         "/var/lib/paws-agent",
-        { runnerUid: ids.runnerUid, agentGid: ids.agentGid, agentUid: ids.pawsAgentUid },
+        {
+          runnerUid: ids.runnerUid,
+          agentGid: ids.agentGid,
+          agentUid: issueVm ? daemonIds.agentUid : ids.pawsAgentUid,
+        },
         issueVm,
       ),
       ...(issueVm

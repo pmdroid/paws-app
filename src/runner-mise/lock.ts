@@ -1,5 +1,5 @@
 import { dlopen, FFIType } from "bun:ffi";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, constants, openSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const LOCK_EX = 2;
@@ -18,10 +18,14 @@ export class LockWaitTimeoutError extends Error {}
  */
 export async function withFileLock<T>(
   path: string,
-  options: { waitMs: number; signal?: AbortSignal; onWait?: () => void },
+  options: { directory?: boolean; waitMs: number; signal?: AbortSignal; onWait?: () => void },
   body: () => Promise<T>,
 ): Promise<T> {
-  const fd = openSync(path, "a+", 0o600);
+  const fd = openSync(
+    path,
+    options.directory ? constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW : "a+",
+    0o600,
+  );
   try {
     const deadline = Date.now() + options.waitMs;
     let waited = false;

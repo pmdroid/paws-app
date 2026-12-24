@@ -1,4 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
+import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
+import { readSettingSteps } from "./settings";
 import { type Q, type Steps, type Db } from "./db";
 
 export type RunnerSessionMoveStatus = "moving" | "waiting" | "stayed";
@@ -162,4 +164,48 @@ export function* currentRunnerAgentVersionSteps(
       ),
   );
   return row?.version ?? null;
+}
+
+export function* isIssueVmTargetSteps(q: Q, id: string) {
+  const r = q.t.runner;
+  return (
+    (yield* q.one(q.orm.select({ isolation: r.isolation }).from(r).where(eq(r.id, id))))
+      ?.isolation === "issue_vm"
+  );
+}
+
+export function* currentVmSessionSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  accountId: string | undefined,
+  before?: number,
+) {
+  const { runnerCommand: c, runnerCommandAccount: a } = q.t;
+  const command = yield* q.one(
+    q.orm
+      .select({
+        generation: c.generation,
+        accountId: a.accountId,
+        named: a.named,
+        at: a.recordedAt,
+      })
+      .from(c)
+      .leftJoin(a, eq(a.commandId, c.id))
+      .where(
+        and(
+          eq(c.runId, runId),
+          eq(c.kind, "run"),
+          before === undefined ? undefined : lt(c.generation, before),
+        ),
+      )
+      .orderBy(desc(c.ordinal))
+      .limit(1),
+  );
+  if (command?.generation !== generation) return false;
+  if (!accountId) return !command.named;
+  if (command.accountId !== accountId || !command.named || command.at === null) return false;
+  const current = yield* agentCredentialCiphertextSteps(q, accountId);
+  const replaced = yield* readSettingSteps(q, `opencode-sign-in:${accountId}`);
+  return !!current?.ciphertext && Number(replaced) < command.at;
 }

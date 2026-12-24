@@ -415,11 +415,7 @@ describePglite((connect) => {
           dirs.push(vmHome);
           chmodSync(vmHome, 0o770);
           const vmStore = runnerAgentCredentials(vmHome, undefined, true);
-          if (agent === "opencode")
-            expect(() => vmStore.write(account, agent, delivered)).toThrow(
-              "OpenCode sign-ins are refused on an issue VM",
-            );
-          else {
+          {
             vmStore.write(account, agent, delivered);
             const bindingHome = openRunnerAccountHome(vmHome, account, agent);
             for (const file of delivered)

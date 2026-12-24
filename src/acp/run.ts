@@ -1,7 +1,7 @@
 import { journal, journalCaught } from "../journal";
 import { appendFile, lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   PROTOCOL_VERSION,
@@ -187,6 +187,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ...minimalAgentEnv(sourceEnv),
     ...(sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME) : {}),
     ...openCodeModelEnv(profile.agent, profile.model),
+    ...(options.openCodeHome && profile.agent === "opencode"
+      ? { OPENCODE_DB: join(options.openCodeHome, ".local/share/opencode/opencode.db") }
+      : {}),
     ...(options.ghConfigDir ? { GH_CONFIG_DIR: options.ghConfigDir } : {}),
     ...attributionEnv,
     ...stopHook?.env,
@@ -196,6 +199,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const sandboxed = options.sandbox
     ? sandboxedLaunch({
         agent: profile.agent,
+        ...(options.openCodeHome ? { openCodeHome: options.openCodeHome } : {}),
         command: adapter.command,
         args: adapter.args,
         env: agentEnv,
@@ -496,6 +500,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
                 phaseSignal,
               );
               created = { ...loaded, sessionId: options.resume.sessionId };
+              options.onSessionLoaded?.();
             } catch (error) {
               phaseSignal.throwIfAborted();
               if (isAuthRequired(error)) throw error;

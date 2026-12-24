@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { RUNNER_ACCOUNT_HOMES } from "./accounts";
+import { OPENCODE_EXECUTION_PREFIX, RUNNER_ACCOUNT_HOMES } from "./accounts";
 import {
   RUNNER_SKILL_BUNDLE_LIMIT,
   RUNNER_SKILL_FOLDERS,
@@ -68,7 +68,9 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       const fd = openSync(join(root, RUNNER_ACCOUNT_HOMES), pinned | constants.O_DIRECTORY);
       try {
         return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
+          .filter(
+            (entry) => entry.isDirectory() && !entry.name.startsWith(OPENCODE_EXECUTION_PREFIX),
+          )
           .map((entry) => join(root, RUNNER_ACCOUNT_HOMES, entry.name));
       } finally {
         closeSync(fd);

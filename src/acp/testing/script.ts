@@ -105,6 +105,7 @@ export interface FakeResult {
   cwd?: string;
   sessionCwd?: string;
   authenticate?: unknown;
+  openCodePaths?: Record<string, string | undefined>;
   temp?: (string | undefined)[];
   env?: {
     xaiApiKey: boolean;

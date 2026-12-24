@@ -36,6 +36,21 @@ const state: FakeResult = {
       ? { openCodeConfig: process.env.OPENCODE_CONFIG_CONTENT }
       : {}),
   },
+  ...(process.env.OPENCODE_DB
+    ? {
+        openCodePaths: Object.fromEntries(
+          [
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "OPENCODE_DB",
+            "BUN_INSTALL_CACHE_DIR",
+            "npm_config_cache",
+            "PIP_CACHE_DIR",
+          ].map((key) => [key, process.env[key]]),
+        ),
+      }
+    : {}),
   temp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP],
   mcpServers: [],
   permissions: [],

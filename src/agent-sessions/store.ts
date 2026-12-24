@@ -1,4 +1,6 @@
 import {
+  currentVmSessionSteps,
+  isIssueVmTargetSteps,
   agentSessionSnapshotSteps,
   deleteAgentSessionChunksSteps,
   discardStaleAgentSessionsSteps,
@@ -132,12 +134,23 @@ export function createAgentSessions(options: {
   }
   function readable(access: Access & { generation: number }, generation: number) {
     return store.run(function* (q) {
-      yield* authorizeSteps(q, access, access.generation);
+      const command = yield* authorizeSteps(q, access, access.generation);
       const row = yield* snapshotSteps(q, access.runId, generation);
       if (
         !row ||
         row.status !== "sealed" ||
         generation > access.generation ||
+        (row.agent === "opencode" &&
+          (yield* isIssueVmTargetSteps(q, access.runnerId)) &&
+          (command.profile.agent !== "opencode" ||
+            command.restoreSession?.generation !== generation ||
+            !(yield* currentVmSessionSteps(
+              q,
+              access.runId,
+              generation,
+              command.account?.accountId,
+              access.generation,
+            )))) ||
         (yield* work.identitySteps(q, access.runnerId)).userId !== row.ownerUserId
       )
         refused();

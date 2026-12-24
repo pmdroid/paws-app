@@ -1,3 +1,4 @@
+export { listExecutionProcesses, startTime } from "./processes";
 export { RUNNER_WORK_ROOT, runAgentSweep, startAgentSweep } from "./agent-sweep";
 export { repairRunnerOwnedAgentFiles } from "./repair-agent-home";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
@@ -49,6 +50,7 @@ export {
 } from "./skills";
 export {
   RUNNER_ACCOUNT_HOMES,
+  OPENCODE_EXECUTION_PREFIX,
   ISSUE_VM_MARKER,
   accountHomeVerdict,
   RunnerAccountHomeError,
