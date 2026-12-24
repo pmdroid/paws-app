@@ -1,3 +1,5 @@
+import { vmContract } from "./vm-provider-contract";
+import { hetznerVmSettings } from "../src/plugins/builtins/hetzner";
 import { expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -843,4 +845,28 @@ test("durable reservation runs after firewall preflight and can refuse allocatio
   ).rejects.toThrow("operator capacity is exhausted");
   expect(reservations).toBe(1);
   expect(w.count("POST", "/servers")).toBe(0);
+});
+
+vmContract("hetzner", (failure) => {
+  const w = fixture(
+    failure
+      ? {
+          createError:
+            failure === "quota"
+              ? { status: 403, code: "resource_limit_exceeded" }
+              : { status: 401, code: "unauthorized" },
+        }
+      : {},
+  );
+  const plugin = w.open();
+  const runnerBootstrap = w.open(options, bootstrapConfig).runnerBootstrap!;
+  return {
+    plugin: { ...plugin, runnerBootstrap },
+    name: vm,
+    settings: hetznerVmSettings,
+    quotaStatus: 403,
+    config: options,
+    spec: { startupData: runnerBootstrap.render(bootContext) },
+    check: plugin.checkKey,
+  };
 });

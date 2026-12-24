@@ -1,3 +1,6 @@
+import { vmContract } from "./vm-provider-contract";
+import { boatVmSettings } from "../src/plugins/builtins/boat";
+import { boatKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
 import { createPluginRegistry } from "../src/plugins";
 import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
@@ -35,26 +38,11 @@ function fixture(respond: (request: RequestLog) => Response) {
     client,
     (error) => isProvisioningError(error) && error.code === "missing",
   );
-  return { ids, requests, plugin, vm: plugin.adapter };
+  return { ids, requests, client, plugin, vm: plugin.adapter };
 }
 
 test("boat registers independently and sends snapshot, sleep/wake, exec, network and delete requests", async () => {
-  let state = "ready";
-  const { ids, requests, plugin, vm } = fixture(({ path, method }) => {
-    if (path === "/sandboxes" && method === "POST")
-      return Response.json({ sandbox: { id } }, { status: 202 });
-    if (path === "/sandboxes?limit=200") return Response.json({ sandboxes: [{ id, state }] });
-    if (path === `/sandboxes/${id}/stop`) state = "archived";
-    if (path === `/sandboxes/${id}/resume`) state = "ready";
-    if (path === `/sandboxes/${id}/commands`)
-      return Response.json({ exitCode: 0, stdout: "fixture", stderr: "" });
-    if (path.startsWith(`/sandboxes/${id}/network`))
-      return Response.json({
-        network: { inbound: "boat-only", inboundAllow: [], status: "enforced" },
-      });
-    return Response.json({ sandbox: { state } });
-  });
-
+  const { ids, requests, plugin, vm } = lifecycleFixture();
   const registry = createPluginRegistry([
     { definition: plugin.definition, config: { snapshot: "bsh_fixture" } },
   ]);
@@ -260,3 +248,40 @@ test.each([true, false])(
     expect(requests.some(({ path }) => path.endsWith("/commands"))).toBe(safe);
   },
 );
+
+function lifecycleFixture(failure?: "unauthorized" | "quota") {
+  let state = "ready";
+  let deleted = false;
+  return fixture(({ path, method }) => {
+    if (!deleted && method === "DELETE") deleted = true;
+    else if (deleted) return Response.json({}, { status: 404 });
+    if (failure && method === "POST")
+      return Response.json({}, { status: failure === "unauthorized" ? 401 : 402 });
+    if (path === "/sandboxes" && method === "POST")
+      return Response.json({ sandbox: { id } }, { status: 202 });
+    if (path === "/sandboxes?limit=200") return Response.json({ sandboxes: [{ id, state }] });
+    if (path === `/sandboxes/${id}/stop`) state = "archived";
+    if (path === `/sandboxes/${id}/resume`) state = "ready";
+    if (path === `/sandboxes/${id}/commands`)
+      return Response.json({ exitCode: 0, stdout: "fixture", stderr: "" });
+    if (path.startsWith(`/sandboxes/${id}/network`))
+      return Response.json({
+        network: { inbound: "boat-only", inboundAllow: [], status: "enforced" },
+      });
+    return Response.json({ sandbox: { state } });
+  });
+}
+
+vmContract("boat", (failure) => {
+  const { plugin, client, ids } = lifecycleFixture(failure);
+  return {
+    plugin,
+    name,
+    settings: boatVmSettings,
+    spec: { snapshot: "bsh_fixture" },
+    remember(sandboxId) {
+      ids.set(name, sandboxId);
+    },
+    check: () => boatKeyCheck(client)(new AbortController().signal),
+  };
+});
