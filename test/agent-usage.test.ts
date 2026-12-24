@@ -2,6 +2,8 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import {
   itemAgentSpendSteps,
+  listModelPricesSteps,
+  postgresDb,
   recordAgentUsageSteps,
   saveProviderUsageSteps,
   type Db,
@@ -295,6 +297,34 @@ describePglite((connect) => {
     expect(rows.map((row) => [row.commandId, row.review])).toEqual([
       ["command-1", false],
       ["command-2", true],
+    ]);
+  });
+
+  test("a plugin agent's turn is counted and listed under its own name", async () => {
+    const { db } = await fixture(connect);
+    const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+    await store.run((q) =>
+      recordAgentUsageSteps(q, () => undefined, {
+        runId: "run",
+        generation: 1,
+        commandId: "sample",
+        itemId: "item",
+        workspaceId: "workspace",
+        repository: null,
+        agent: "sample-agent",
+        model: "sample",
+        accountId: null,
+        observedAt: 1_000,
+        usage: { tokens: { input: 10, output: 5 }, cost: { amount: 0.2, currency: "USD" } },
+      }),
+    );
+    expect(await usageRows(db)).toMatchObject([{ agent: "sample-agent", inputTokens: 10 }]);
+    expect(await store.run((q) => itemAgentSpendSteps(q, "item"))).toMatchObject({
+      micros: 200_000,
+    });
+    const { seenModels } = await store.run((q) => listModelPricesSteps(q, "workspace"));
+    expect<object[]>(seenModels).toEqual([
+      { agent: "sample-agent", model: "sample", agentLabel: "Sample agent" },
     ]);
   });
 

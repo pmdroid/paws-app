@@ -267,3 +267,4 @@ export * from "./linear-plugin-state";
 export * from "./linear-plugin-path";
 export * from "./linear-watch-items";
 export * from "./provider-launch";
+export { agentLabel } from "./agent-id";

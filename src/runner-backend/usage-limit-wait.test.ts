@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { AcpEvent } from "../acp";
-import type { Db } from "../db";
+import { postgresDb, type Db } from "../db";
 import { describePglite, insertWorkItem, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { UsageLimitPause } from "./failover";
 import { usageLimitWait } from "./usage-limit-wait";
@@ -10,7 +10,11 @@ const RESET = Date.parse("2026-12-01T20:20:28.000Z");
 const NOTICE =
   "Waiting for Codex: its usage limit is reached until Tue 1 Dec 20:20 UTC. Paws continues on its own when the quota is free again.";
 
-function harness(db: Db, onCheck: (check: number, clock: { now: number }) => unknown) {
+function harness(
+  db: Db,
+  onCheck: (check: number, clock: { now: number }) => unknown,
+  agent = "codex",
+) {
   const clock = { now: RESET - 3_600_000 };
   const events: AcpEvent[] = [];
   let checks = 0;
@@ -19,7 +23,7 @@ function harness(db: Db, onCheck: (check: number, clock: { now: number }) => unk
     () => ({ itemId: "item", runId: "run" }),
     { onEvent: (event: AcpEvent) => void events.push(event) } as never,
   );
-  const limit = new UsageLimitPause("codex", RESET + 60_000, RESET, "box", async () => {
+  const limit = new UsageLimitPause(agent, RESET + 60_000, RESET, "box", async () => {
     checks++;
     return ((await onCheck(checks, clock)) as string[] | undefined) ?? [];
   });
@@ -49,6 +53,23 @@ describePglite((open) => {
       expect(seen).toEqual([NOTICE]);
       expect(run.events[0]).toMatchObject({ type: "progress", visible: true });
       expect(run.texts()).toEqual([NOTICE, "Continuing: Codex is available again."]);
+    } finally {
+      await close();
+    }
+  });
+
+  test("a plugin agent waits under its own name and continues without a person", async () => {
+    const { db, close } = await open();
+    try {
+      await withoutForeignKeys(db);
+      await insertWorkItem(db, "item");
+      const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+      const run = harness(store, (check) => (check >= 2 ? ["box"] : []), "sample-agent");
+      await run.wait.pause(run.limit);
+      expect(run.texts()).toEqual([
+        NOTICE.replace("Codex", "Sample agent"),
+        "Continuing: Sample agent is available again.",
+      ]);
     } finally {
       await close();
     }
