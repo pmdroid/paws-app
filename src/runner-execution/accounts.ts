@@ -496,7 +496,11 @@ function credentialFolder(path: string, owners: RunnerAccountOwners): void {
     throw new RunnerAccountHomeError("Agent sign-in folder is not shared with the runner");
 }
 
-function readCredentialFile(path: string, limit = CREDENTIAL_LIMIT): Buffer | null {
+function readCredentialFile(
+  path: string,
+  limit = CREDENTIAL_LIMIT,
+  owners?: RunnerAccountOwners,
+): Buffer | null {
   let descriptor: number;
   try {
     descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -506,11 +510,54 @@ function readCredentialFile(path: string, limit = CREDENTIAL_LIMIT): Buffer | nu
   }
   try {
     const info = fstatSync(descriptor);
+    if (
+      owners &&
+      (info.uid !== owners.runnerUid ||
+        info.gid !== owners.agentGid ||
+        (info.mode & 0o777) !== 0o640 ||
+        info.nlink !== 1)
+    )
+      throw new RunnerAccountHomeError("Invalid provider credential permissions");
     if (!info.isFile() || info.size > limit)
       throw new RunnerAccountHomeError("Agent sign-in file is unsafe");
     return readFileSync(descriptor);
   } finally {
     closeSync(descriptor);
+  }
+}
+
+export function providerSignInReady(
+  agentHome: string,
+  account: RunnerAccount,
+  owners: RunnerAccountOwners,
+  policy: ProviderAccessPolicy,
+): boolean {
+  try {
+    const home = openRunnerAccountHome(agentHome, account, policy.provider.runnerIntegrationId, {
+      owners,
+      provider: policy.provider,
+      folders: false,
+    });
+    const path = join(home, PROVIDER_ACCESS_FILE);
+    const folder = lstatSync(dirname(path));
+    if (
+      !folder.isDirectory() ||
+      folder.uid !== owners.runnerUid ||
+      folder.gid !== owners.agentGid ||
+      (folder.mode & 7) !== 0
+    )
+      return false;
+    const data = readCredentialFile(path, CREDENTIAL_LIMIT, owners);
+    if (!data) return false;
+    providerAccess(
+      policy,
+      [{ path: PROVIDER_ACCESS_FILE, data: data.toString("base64") }],
+      Date.now(),
+    );
+    return true;
+  } catch {
+    // Security: Never return details of a rejected credential to the worker result.
+    return false;
   }
 }
 
