@@ -220,6 +220,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
     };
   }
 
+  function canIdentify({ identify }: IssueSource, install: IssueSourceInstallRecord): boolean {
+    return identify !== undefined && (identify.ready?.(contextOf(install)) ?? true);
+  }
+
   async function activate(install: IssueSourceInstallRecord, source: IssueSource) {
     deactivate(install.instance);
     const context = contextOf(install);
@@ -251,7 +255,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     const authorize = authorizerOf(install);
     options.intake.register(entry, {
       authorize,
-      ...(source.identify && publicUrl
+      ...(canIdentify(source, install) && publicUrl
         ? { linkAccountUrl: dashboardUrl(publicUrl, "/settings/account") }
         : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
@@ -368,9 +372,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
     async identities(workspaceId: string, userId: string) {
       const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
       const links = await db.run((q) => memberSourceLinksSteps(q, workspaceId, userId));
-      return installs.flatMap(({ source, state, id, revokedAt }) => {
+      return installs.flatMap((install) => {
+        const { source, state, id, revokedAt } = install;
         const plugin = sources.get(source);
-        return plugin?.identify && state === "connected" && revokedAt === null
+        return plugin && canIdentify(plugin, install) && state === "connected" && revokedAt === null
           ? [{ source, label: plugin.label, linked: links.some((link) => link.installId === id) }]
           : [];
       });

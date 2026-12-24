@@ -23,6 +23,7 @@ import {
   type JiraClient,
   type JiraFetch,
 } from "./client";
+import { jiraSignedInAccount, jiraSignInUrl } from "./identify";
 
 const NAME = "jira";
 const LABEL_PATTERN = "^[^\\s]{1,255}$";
@@ -91,6 +92,19 @@ export const jiraIssueSourceDefinition = definePlugin({
         "Status when the work is cancelled",
         "Leave empty to keep the status.",
       ),
+      signInClientId: {
+        type: "string",
+        title: "Sign-in client ID",
+        description: "Optional. Lets members link their own Jira account.",
+        maxLength: 255,
+      },
+      signInClientSecret: {
+        type: "string",
+        title: "Sign-in client secret",
+        description: "The secret of the same Atlassian OAuth 2.0 app.",
+        maxLength: 4096,
+        writeOnly: true,
+      },
     },
   },
 });
@@ -265,6 +279,19 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
     return settings;
   }
 
+  function signInClientOf(context: IssueSourceContext) {
+    const values = object(context.config);
+    const clientId = text(values?.signInClientId)?.trim();
+    const clientSecret = text(values?.signInClientSecret)?.trim();
+    return clientId && clientSecret ? { clientId, clientSecret } : null;
+  }
+
+  function signInClient(context: IssueSourceContext) {
+    const client = signInClientOf(context);
+    if (client === null) throw new Error("The Jira sign-in client is not set.");
+    return client;
+  }
+
   async function removeWebhook(client: JiraClient, id: string) {
     await client.request(`/rest/webhooks/1.0/webhook/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -346,6 +373,36 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
     definition: jiraIssueSourceDefinition,
     label: "Jira",
     pollIntervalMs: POLL_INTERVAL_MS,
+
+    identify: {
+      ready: (context) => signInClientOf(context) !== null,
+      async start(context, request) {
+        return { kind: "redirect", url: jiraSignInUrl(signInClient(context).clientId, request) };
+      },
+      async callback(context, { query, callbackUrl }) {
+        const code = query["code"];
+        if (query["error"] !== undefined || !code || code.length > 4096)
+          throw new Error("Jira sign-in was not completed.");
+        const id = await jiraSignedInAccount(
+          signInClient(context),
+          { code, callbackUrl },
+          {
+            timeoutMs: options.timeoutMs ?? 15_000,
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          },
+        );
+        // Security: The account must belong to the connected site, not only to Atlassian.
+        const user = object(
+          await clientOf(settingsOf(context), context).request("/rest/api/3/user", {
+            query: { accountId: id },
+            missingIsNull: true,
+          }),
+        );
+        if (personOf(user)?.id !== id || user?.active === false)
+          throw new Error("Sign in as an active member of the connected Jira site.");
+        return id;
+      },
+    },
 
     async start(context) {
       const settings = settingsOf(context);
