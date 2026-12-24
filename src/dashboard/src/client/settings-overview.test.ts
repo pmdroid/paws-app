@@ -215,8 +215,8 @@ test("readiness pages show all states, preserve failed edits and save a retry", 
   createRequiredAccounts().mount(root, ENGINE);
   await until(() => !!root.querySelector("table"));
   expect(root.querySelectorAll("tbody tr")).toHaveLength(50);
-  for (const state of ["Ready", "Missing", "Wrong type", "Expired"])
-    expect(root.textContent).toContain(state);
+  for (const label of ["Ready", "Missing", "Wrong type", "Expired"])
+    expect(root.textContent).toContain(label);
   const field = root.querySelector<HTMLSelectElement>("#require-claude")!;
   field.value = "api_key";
   field.dispatchEvent(new Event("change", { bubbles: true }));
