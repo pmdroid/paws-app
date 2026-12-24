@@ -103,7 +103,7 @@ describePglite((connect) => {
         createAgentAccountSteps(q, {
           workspaceId: "acme",
           ownerUserId: "ada",
-          agent: "codex",
+          agent: id,
           label: "Personal",
           now: NOW,
         }),
@@ -117,15 +117,6 @@ describePglite((connect) => {
           now: NOW,
           blob: JSON.stringify(files),
         }),
-      );
-      // Why: Paws doesn't store sign-ins for plugin agents yet, so the row changes agent afterwards.
-      await store.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.agentAccount)
-            .set({ agent: id })
-            .where(eq(q.t.agentAccount.id, account.id)),
-        ),
       );
       const usage = createAccountUsage({
         store,
@@ -188,7 +179,7 @@ describePglite((connect) => {
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });
-      for (const action of ["device", "token", "sign-in", "extra-usage"])
+      for (const action of ["google-sign-in", "sign-in", "extra-usage"])
         expect(
           (
             await api(
@@ -302,7 +293,7 @@ describePglite((connect) => {
       expect((await send("DELETE", account)).status).toBe(200);
       expect((await saved())?.blob ?? null).toBeNull();
       expect(listed.text + logged.join()).not.toMatch(/hidden-value|"sample"/);
-      expect(logged.join()).toContain("could not check the key");
+      expect(logged.join()).toContain("Sample agent could not be reached");
     } finally {
       restore();
       rmSync(secretsDir, { recursive: true, force: true });
