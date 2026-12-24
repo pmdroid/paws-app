@@ -16,6 +16,12 @@ export type PluginDefinition = Readonly<{
   implementationVersion: string;
   needs: readonly string[];
   vm?: Readonly<{ label: string; secret: { name: string; label: string }; member?: boolean }>;
+  configuration?: Readonly<{
+    schemaVersion: number;
+    defaults?: Readonly<Record<string, JsonValue>>;
+    repoOverrideKeys: readonly string[];
+    secretSlots?: readonly { id: string; credentialKind: string }[];
+  }>;
   configSchema: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 

@@ -25,6 +25,15 @@ export async function readRepositoryConfig(
   return repositoryConfigFrom(file);
 }
 
+// Security: Unvalidated repository settings never enter serialized profiles or diagnostics.
+const overrides = new WeakMap<
+  RepositoryConfig,
+  { commit: string; values: Record<string, unknown> }
+>();
+export function trustedPluginOverrides(file: RepositoryConfig) {
+  return overrides.get(file);
+}
+
 const reads = new Map<
   Parameters<typeof trustedMainFile>[2],
   Map<string, Promise<RepositoryConfig>>
@@ -38,10 +47,17 @@ export async function readMirrorRepositoryConfig(
   if (!pending) reads.set(remote, (pending = new Map()));
   const existing = pending.get(mirror);
   if (existing) return existing;
-  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => ({
-    ...repositoryConfigFrom(file),
-    ...(file.ok ? { mainCommit: file.commit } : {}),
-  }));
+  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => {
+    let values: Record<string, unknown> | undefined;
+    const config = repositoryConfigFrom(file, (plugins) => {
+      values = plugins;
+    });
+    if (file.ok) {
+      config.mainCommit = file.commit;
+      if (values && !config.error) overrides.set(config, { commit: file.commit, values });
+    }
+    return config;
+  });
   pending.set(mirror, read);
   try {
     return await read;
@@ -86,6 +102,7 @@ export function createRepositoryVmReader(
 
 function repositoryConfigFrom(
   read: Awaited<ReturnType<typeof trustedMainFile>> | Awaited<ReturnType<typeof upstreamMainFile>>,
+  receivePlugins?: (value: Record<string, unknown>) => void,
 ): RepositoryConfig {
   if (!read.ok) {
     const kind = "kind" in read ? read.kind : undefined;
@@ -112,5 +129,5 @@ function repositoryConfigFrom(
   } catch {
     return invalidRepositoryConfig("not UTF-8 text");
   }
-  return parseRepositoryConfig(text);
+  return parseRepositoryConfig(text, "all", receivePlugins);
 }
