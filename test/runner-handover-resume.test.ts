@@ -1276,7 +1276,7 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
             ...{ continuesSession: true, sessionRunnerId: runners.a },
           }),
         );
-      expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
+      expect(await pin()).toEqual({ previousRunnerId: runners.a });
       await db.run(function* (q) {
         const { runnerCommand: c, runnerWork: w } = q.t;
         const check = yield* q.one(q.orm.select().from(c).where(eq(c.id, id)));
@@ -1286,7 +1286,7 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
           q.orm.update(w).set({ commandId: review.id }).where(eq(w.runId, record.runId)),
         );
       });
-      expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
+      expect(await pin()).toEqual({ previousRunnerId: runners.a });
     } finally {
       await db.run(function* (q) {
         const { schedulerAdmission: admission, job } = q.t;

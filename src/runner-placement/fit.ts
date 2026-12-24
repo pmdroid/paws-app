@@ -58,7 +58,7 @@ import {
   itemOwnerScopeOutcomeSteps,
   itemOwnerScopeSteps,
 } from "./eligible";
-import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index";
+import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementRequest } from "./index";
 
 export type AccountRefusal = {
   reason: string;
@@ -100,6 +100,7 @@ type SignInInput = {
   admitting?: boolean;
   exceptCommandId?: string;
   excludeBindingIds?: readonly string[];
+  preferredAccountId?: string;
   bindingId?: string;
   role?: "implementer" | "reviewer";
   catalog?: boolean;
@@ -252,6 +253,12 @@ export function* resolveRunnerAccountSteps(
     (binding) =>
       binding.runnerId === runner.id && binding.agent === input.agent && binding.removedAt === null,
   );
+  if (input.preferredAccountId)
+    bindings.sort(
+      (a, b) =>
+        Number(b.accountId === input.preferredAccountId) -
+        Number(a.accountId === input.preferredAccountId),
+    );
   if (!bindings.length) return { reason: "agent not signed in", code: "not_signed_in" };
   const refusals: AccountRefusal[] = [];
   for (const binding of bindings) {
@@ -326,7 +333,9 @@ export function* resolveRunnerAccountSteps(
   return { ...(first ?? { reason: "agent not signed in" }), refusals };
 }
 
-type SignInChecks = NonNullable<Parameters<typeof resolveRunnerAccountSteps>[4]>;
+type SignInChecks = NonNullable<Parameters<typeof resolveRunnerAccountSteps>[4]> & {
+  restoreForRun?: (runId: string, agent: string) => PlacementRequest["restore"];
+};
 
 export function* accountLimitClearedSteps(
   q: Q,
@@ -563,8 +572,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
   const runners = found.runners.filter(
     ({ id }) => id !== placement.handedOverFrom && !placement.excludeRunnerIds?.includes(id),
   );
-  const pinnedRunnerId = placement.handedOverFrom ? undefined : placement.pinnedRunnerId;
-  const pinned = new Set<string>();
+  const previous = placement.handedOverFrom ? undefined : placement.previousRunnerId;
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
@@ -578,45 +586,29 @@ export function* itemRunnerVerdictsOutcomeSteps(
         role: input.role ?? "implementer",
         purpose: "work",
         ...placement,
+        restore: placement.runId ? checks.restoreForRun?.(placement.runId, input.agent) : undefined,
         onRejected: ({ runnerId, code, detail }) => {
-          if (code === "pinned_elsewhere") pinned.add(runnerId);
-          else if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
+          if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
         },
       },
       precomputed,
     )).map((r) => r.id);
-    // Like the runner backend: the run's runner first, then any other eligible one.
-    const prefer = placement.preferRunnerId;
-    if (prefer)
-      order = [...order.filter((id) => id === prefer), ...order.filter((id) => id !== prefer)];
   } catch (error) {
     if (error instanceof PlacementUnavailableError) return error.missing;
     throw error;
   }
-  const pin = pinnedRunnerId
-    ? ((yield* getRunnerSteps(q, pinnedRunnerId))?.name ?? pinnedRunnerId)
-    : null;
   for (const runner of runners)
     if (
       !order.includes(runner.id) &&
-      (runner.rejection === null ||
-        (runner.models && (reasons.has(runner.id) || pinned.has(runner.id))))
+      (runner.rejection === null || (runner.models && reasons.has(runner.id)))
     ) {
       const reason = reasons.get(runner.id);
-      const pinnedHere = pin && pinned.has(runner.id);
-      if (pinnedHere || (reason && reason.detail !== runner.rejection)) delete runner.models;
-      runner.rejection = pinnedHere
-        ? `run pinned to ${pin}`
-        : (reason?.detail ?? "not available for this placement");
-      runner.code = pinnedHere ? "pinned_elsewhere" : (reason?.code ?? "other");
+      if (reason && reason.detail !== runner.rejection) delete runner.models;
+      runner.rejection = reason?.detail ?? "not available for this placement";
+      runner.code = reason?.code ?? "other";
     }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  const paused =
-    order.length === 0 &&
-    runners.find(
-      (runner) =>
-        found.resumable.includes(runner) && (!pinnedRunnerId || runner.id === pinnedRunnerId),
-    );
+  const paused = order.length === 0 && runners.find((runner) => found.resumable.includes(runner));
   const runnerHold = paused
     ? {
         text: `Your runner ${paused.name} is paused. Resume it on the Runners page to start this issue.`,
@@ -630,9 +622,9 @@ export function* itemRunnerVerdictsOutcomeSteps(
     runners,
     ...(found.noOwnRunner ? { noOwnRunner: true } : {}),
     ...(runnerHold && { runnerHold }),
-    ...(pinnedRunnerId ? { placementPinnedRunnerId: pinnedRunnerId } : {}),
-    ...(pinnedRunnerId && order.length && order.every((id) => id === pinnedRunnerId)
-      ? { pinnedRunnerId }
+    // Keep the scheduler's slot reservation for a preferred or waiting runner.
+    ...(previous && order[0] === previous
+      ? { placementPinnedRunnerId: previous, pinnedRunnerId: previous }
       : {}),
     ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
       ? {
@@ -661,6 +653,7 @@ export function* itemRunnerAccountSteps(
         role: "implementer",
         purpose: "work",
         ...placement,
+        skipSessionWait: true,
       },
     );
     const found = candidates.find((candidate) => candidate.id === input.runnerId);

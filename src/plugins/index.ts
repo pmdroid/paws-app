@@ -1,6 +1,5 @@
 import { claudeSession } from "./builtins/claude/session";
 import { codexSession } from "./builtins/codex/session";
-import type { AgentSessionSupport } from "./api";
 
 import { validateAgentProvider } from "./agent-provider";
 import type { AgentProvider } from "./api";
@@ -179,11 +178,17 @@ export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 
-const fileSessions = { claude: claudeSession, codex: codexSession };
-export const fileSessionAgents = Object.keys(fileSessions) as (keyof typeof fileSessions)[];
-export function fileSessionFor(agent: string): AgentSessionSupport | undefined {
-  return Object.hasOwn(fileSessions, agent)
-    ? fileSessions[agent as keyof typeof fileSessions]
+const agentSessions = { claude: claudeSession, codex: codexSession };
+export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];
+export function sessionFor<A extends keyof typeof agentSessions>(
+  agent: A,
+): (typeof agentSessions)[A];
+export function sessionFor(
+  agent: string,
+): (typeof agentSessions)[keyof typeof agentSessions] | undefined;
+export function sessionFor(agent: string) {
+  return Object.hasOwn(agentSessions, agent)
+    ? agentSessions[agent as keyof typeof agentSessions]
     : undefined;
 }
 

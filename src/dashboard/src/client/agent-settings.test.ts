@@ -123,20 +123,16 @@ describe("agent settings", () => {
     expect(html).not.toContain("Also switch runs that are waiting");
   });
 
-  test("reviewer fallback and helper render read-only with the variables that set them", () => {
+  test("reviewer fallback renders read-only with the variables that set them", () => {
     const unset = renderAgentSettings(view());
     expect(unset).toContain(
       '<input id="default-reviewerFallback" type="text" readonly value="None"',
     );
-    expect(unset).toContain(
-      '<input id="default-helper" type="text" readonly value="Same as implementer"',
-    );
+
     expect(unset).toContain(
       "Set <code>PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT</code> on the Paws host to choose one.",
     );
-    expect(unset).toContain(
-      "Set <code>PAWS_DEFAULT_HELPER_AGENT</code> on the Paws host to choose one.",
-    );
+
     const data = settings();
     data.defaults.reviewerFallback = {
       agent: "claude",
@@ -153,11 +149,9 @@ describe("agent settings", () => {
     expect(set).toContain(
       'id="default-reviewerFallback" type="text" readonly value="Claude Code · Sonnet · High effort"',
     );
-    expect(set).toContain(
-      'id="default-helper" type="text" readonly value="Codex · GPT 5.4 · Agent default effort"',
-    );
+
     expect(set).toContain("Set by <code>PAWS_DEFAULT_REVIEWER_FALLBACK_*</code> on the Paws host.");
-    expect(set).toContain("Set by <code>PAWS_DEFAULT_HELPER_*</code> on the Paws host.");
+    expect(set).not.toContain("default-helper");
     expect(set).not.toContain('id="defaults-');
     expect(set).not.toContain("Edit reviewer fallback");
     expect(set).not.toContain("Edit helper");
@@ -579,9 +573,7 @@ test("a save never sends the environment's reviewer fallback or helper", async (
     try {
       controller.mount(root, "http://localhost:8787");
       await completed.promise;
-      expect(root.querySelector<HTMLInputElement>("#default-helper")?.value).toContain(
-        "Codex · GPT 5.4",
-      );
+      expect(root.querySelector("#default-helper")).toBeNull();
       completed = Promise.withResolvers<void>();
       root
         .querySelector("form")!
@@ -707,5 +699,55 @@ test("Discard reloads the saved presets, drops typed edits and leaves no bar on 
     } finally {
       controller.mount(root, null);
     }
+  });
+});
+
+test("background helpers are admin-only and reloading a conflict clears the replacement key", async () => {
+  setSettingsAdmin(false);
+  expect(renderSettingsPage("agents")).not.toContain("helper-settings");
+  setSettingsAdmin(true);
+  expect(renderSettingsPage("agents")).toContain("helper-settings");
+  await withSettingsDom(async () => {
+    const { mountHelpers } = await import("./helper-settings");
+    const root = document.createElement("div");
+    document.body.append(root);
+    const saved = {
+      revision: 1,
+      enabled: true,
+      configured: false,
+      status: "no-key",
+      model: "test",
+      provider: "openai",
+      limit: 3000,
+      used: 12,
+    };
+    const calls: unknown[] = [];
+    globalThis.fetch = (async (_url, init) => {
+      if (init?.method === "PUT") {
+        calls.push(JSON.parse(String(init.body)));
+        if (calls.length === 2) {
+          saved.model = "another-admin";
+          return Response.json({ error: "conflict" }, { status: 409 });
+        }
+        Object.assign(saved, { revision: 2, configured: true, status: "ready" });
+      }
+      return Response.json(saved);
+    }) as typeof fetch;
+    mountHelpers(root, "http://localhost:8787");
+    const submit = async (token: string) => {
+      const field = await waitFor(() => root.querySelector<HTMLInputElement>("input#helper-key"));
+      field!.value = token;
+      root.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+      expect(field!.value).toBe("");
+    };
+    await submit("fake-token");
+    await waitFor(() => root.querySelector('[data-action="replace"]'));
+    expect(calls[0]).toMatchObject({ revision: 1, key: "fake-token", limit: 3000 });
+    expect(root.innerHTML).not.toContain("fake-token");
+    root.querySelector<HTMLButtonElement>('[data-action="replace"]')!.click();
+    await submit("second-token");
+    await waitFor(() => root.textContent?.includes("Another admin"));
+    expect(root.querySelector<HTMLInputElement>("#helper-model")?.value).toBe("another-admin");
+    expect(root.querySelector("input#helper-key")).toBeNull();
   });
 });

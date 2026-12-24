@@ -67,11 +67,11 @@ async function pinnedItem() {
   return { db, itemId, home, vmRunner, ownVm, verdicts };
 }
 
-test("an item without an issue VM stays pinned to the runner of its run", async () => {
+test("an item without an issue VM prefers the runner of its run", async () => {
   const { home, vmRunner, verdicts } = await pinnedItem();
   const found = await verdicts();
   expect(found?.placementPinnedRunnerId).toBe(home);
-  expect(found?.runners.find((runner) => runner.id === vmRunner)?.code).toBe("pinned_elsewhere");
+  expect(found?.runners.find((runner) => runner.id === vmRunner)?.rejection).toBeNull();
 });
 
 test("an item's own live issue VM wins over the pin to its session runner", async () => {

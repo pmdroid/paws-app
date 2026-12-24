@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
-import { executeRunnerCommand } from "../src/runner-worker";
+import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -124,6 +124,10 @@ async function fixture() {
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
+    plugin?: Pick<
+      RunnerWorkerOptions,
+      "sessionSupport" | "sessionProgram" | "sessionCommandMs" | "sessionSnapshotMaxBytes"
+    >;
   }) {
     writeFileSync(
       join(root, "script.json"),
@@ -139,6 +143,7 @@ async function fixture() {
     const stored = options.stored === undefined ? options.bundle : options.stored;
     if (stored) writeFileSync(sessionBundle, stored);
     const result = await executeRunnerCommand({
+      ...options.plugin,
       job: { executionId: EXECUTION, command: command(options.bundle, options.restore ?? true) },
       repositoryBundle,
       ...(stored ? { sessionBundle } : {}),
@@ -182,7 +187,7 @@ async function fixture() {
     walk(join(home, ".claude", "projects"), ".claude/projects");
     return found.sort();
   }
-  return { root, home, base, project, sessionFile, saved, execute, restoredFiles };
+  return { root, home, base, project, sessionFile, saved, execute, restoredFiles, output };
 }
 
 test.skipIf(!linux)(
@@ -289,3 +294,97 @@ test.skipIf(!linux)("a run that did not move never restores or reports", async (
   expect(restoredFiles()).toEqual([]);
   expect(restores).toEqual([]);
 });
+
+async function commandFixture(mode = "export") {
+  const { home, root, output, execute } = await fixture();
+  const sessionProgram = join(root, "session-cli");
+  writeFileSync(
+    sessionProgram,
+    `#!/bin/sh
+set -eu
+echo "$1" >> "$HOME/calls"
+case "$1" in
+  export) printf 'history for %s' "$2";;
+  fail) printf 'partial'; exit 1;;
+  hang) exec tail -f /dev/null;;
+  delete) exit 1;;
+  import) cp "$2" "$HOME/imported";;
+  noop) exit 0;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  return {
+    home,
+    output,
+    async turn(bundle?: Buffer, stored?: Buffer, noOp = false) {
+      return execute({
+        bundle: bundle ?? Buffer.alloc(0),
+        stored: bundle ? stored : null,
+        restore: !!bundle,
+        script: { sessionId: bundle ? "new-session" : SESSION, loadFile: join(home, "imported") },
+        plugin: {
+          sessionProgram,
+          sessionCommandMs: mode === "hang" ? 100 : undefined,
+          sessionSnapshotMaxBytes: mode === "exceed the size limit" ? 8 : undefined,
+          sessionSupport: () => ({
+            kind: "commands",
+            validId: (id) => id === SESSION,
+            exportArgs: ({ sessionId }) => [
+              mode === "exceed the size limit" ? "export" : mode,
+              sessionId,
+            ],
+            importArgs: (_, file) => [["delete"], [noOp ? "noop" : "import", file]],
+          }),
+        },
+      });
+    },
+  };
+}
+
+test.skipIf(!linux)(
+  "a command plugin exports, then imports after a nonzero delete on another runner",
+  async () => {
+    const source = await commandFixture();
+    const first = await source.turn();
+    expect(first.result.run.stopReason).toBe("end_turn");
+    const bytes = readFileSync(join(source.output, "session.ndjson.gz"));
+    const target = await commandFixture();
+    const { trace, restores } = await target.turn(bytes);
+    expect(readFileSync(join(target.home, "calls"), "utf8")).toBe("delete\nimport\nexport\n");
+    expect(trace.loadedFile).toBe("history for " + SESSION);
+    expect(restores).toEqual([{ type: "session_restore", restored: true }]);
+  },
+);
+
+test.skipIf(!linux)(
+  "a successful import exit code without a working session falls back to a new turn",
+  async () => {
+    const target = await commandFixture();
+    const { trace, restores } = await target.turn(
+      bundleOf([{ path: "export.json", data: "old" }]),
+      undefined,
+      true,
+    );
+    expect(trace.methods).toContain("session/load");
+    expect(trace.methods).toContain("session/new");
+    expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "load" }]);
+  },
+);
+
+test.skipIf(!linux)("a corrupt command snapshot never runs the preliminary delete", async () => {
+  const target = await commandFixture();
+  const bytes = bundleOf([{ path: "export.json", data: "old" }]);
+  const { restores } = await target.turn(bytes, Buffer.alloc(bytes.length));
+  expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "integrity" }]);
+  expect(existsSync(join(target.home, "calls"))).toBe(false);
+});
+
+for (const mode of ["fail", "hang", "exceed the size limit"])
+  test.skipIf(!linux)(`an export command can ${mode} without losing the turn`, async () => {
+    const source = await commandFixture(mode);
+    const { result } = await source.turn();
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(source.output, "session.ndjson.gz"))).toBe(false);
+    expect(existsSync(join(source.output, "session.json"))).toBe(false);
+  });

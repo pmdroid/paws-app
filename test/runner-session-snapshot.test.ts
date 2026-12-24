@@ -1,4 +1,4 @@
-import { fileSessionFor } from "../src/plugins";
+import { sessionFor, type AgentSessionSupport } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   closeSync,
@@ -86,7 +86,11 @@ async function fixture() {
   const project = join(home, ".claude", "projects", projectName);
   async function execute(
     steps: FakeScript["steps"],
-    extra: { signal?: AbortSignal; sessionSnapshotMaxBytes?: number } = {},
+    extra: {
+      signal?: AbortSignal;
+      sessionSnapshotMaxBytes?: number;
+      sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
+    } = {},
   ) {
     writeFileSync(
       join(root, "script.json"),
@@ -191,6 +195,26 @@ test.skipIf(!linux)(
   },
 );
 
+for (const failure of ["throws", "hangs"] as const)
+  test.skipIf(!linux)(`a session plugin that ${failure} leaves the turn intact`, async () => {
+    const { output, execute, writeSession } = await fixture();
+    let called = false;
+    const result = await execute([...writeSession(), { type: "end" }], {
+      sessionSupport: () => ({
+        ...sessionFor("claude")!,
+        find() {
+          called = true;
+          if (failure === "throws") throw new Error("plugin exception");
+          for (;;) Math.random();
+        },
+      }),
+    });
+    expect(called).toBe(true);
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+    expect(existsSync(join(output, "session.json"))).toBe(false);
+  });
+
 test.skipIf(!linux)("a session file that is a link is never bundled", async () => {
   const { root, output, project, execute, writeSession } = await fixture();
   mkdirSync(project, { recursive: true });
@@ -263,7 +287,7 @@ test.skipIf(!linux)(
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(
-        writeFileSessionBundle(fileSessionFor("claude")!, {
+        writeFileSessionBundle(sessionFor("claude")!, {
           home,
           cwd: checkout,
           sessionId: SESSION,

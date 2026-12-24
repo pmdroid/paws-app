@@ -44,6 +44,14 @@ type Host = {
   model?: Exclude<LanguageModel, string>;
   fetch?: typeof fetch;
 };
+export type HelperHost = Host;
+
+export async function helperReady(store: data.Db, workspaceId: string) {
+  return store.transaction(function* (q) {
+    return (yield* read(q, workspaceId)).status === "ready";
+  });
+}
+
 const name = (id: string) => "helper-" + id;
 
 function* read(q: data.Q, id: string) {

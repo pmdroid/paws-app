@@ -56,7 +56,7 @@ export default {
       role: "implementer",
       purpose: "work",
       profile: { agent: "claude" },
-      pinnedRunnerId: pinned,
+      previousRunnerId: pinned,
     });
     proof.expect(
       "placement accepts the restart on the held slot",

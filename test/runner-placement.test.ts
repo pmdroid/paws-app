@@ -563,12 +563,12 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
       rejected.push(`${runnerId}: ${detail}`);
     expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
     expect(rejected).toContain("pool: the issue VM of another item");
-    expect(await placed.ids({ pinnedRunnerId: "own" })).toEqual(["own"]);
+    expect(await placed.ids({ previousRunnerId: "own" })).toEqual(["own", "second", "pool-two"]);
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
     expect(rejected).toContain("own: the item runs only in its own issue VM");
     rejected.length = 0;
-    expect(await placed.ids({ pinnedRunnerId: "own", onRejected })).toEqual(["pool-two"]);
+    expect(await placed.ids({ previousRunnerId: "own", onRejected })).toEqual(["pool-two"]);
     expect(rejected.some((line) => line.endsWith("run pinned to another online runner"))).toBe(
       false,
     );
@@ -1392,36 +1392,27 @@ test("only an admin overrides a runner's test capacity, and the runner settings 
   }
 });
 
-test("run pins apply to every role and never expire while the host is online", async () => {
+test("the previous runner leads when free, trails after a failure and must still be eligible", async () => {
   const placed = await placeItem();
   try {
-    const pinnedRunnerId = "second";
-    const run = await insertRun(placed.db, {
-      itemId: "item",
-      now: placed.now(),
-      status: "active",
-    });
-    await insertRunnerWork(placed.db, {
-      runId: run.id,
-      runnerId: "second",
-      workspaceId: placed.workspaceId,
-      commandId: "held",
-      leaseUntil: placed.now(),
-      endedAt: placed.now(),
-    });
+    const previousRunnerId = "second";
     for (const role of ["implementer", "reviewer", "implementer"] as const) {
-      expect(await placed.ids({ pinnedRunnerId, role })).toEqual(["second"]);
+      expect(await placed.ids({ previousRunnerId, role })).toEqual(["second", "own"]);
       await placed.tick(3 * SESSION_GRACE_MS);
     }
-    // Even occupied capacity cannot make placement abandon an online run's pin.
-    await updateRunnerWork(placed.db, { endedAt: null, leaseUntil: placed.now() + 60_000 });
-    expect(await placed.ids({ pinnedRunnerId })).toEqual(["second"]);
-    expect(await placed.ids({ pinnedRunnerId, excludeRunnerIds: ["second"] })).toEqual(["second"]);
-    // Exclusions still apply to new runs and unavailable pins.
+    // A busy runner gets a short grace period unless it just failed.
+    const reserved = new Map([["second", 1]]);
+    expect(await placed.ids({ previousRunnerId, reserved })).toEqual(["second"]);
+    expect(await placed.ids({ previousRunnerId, excludeRunnerIds: ["second"] })).toEqual([
+      "own",
+      "second",
+    ]);
     expect(await placed.ids({ excludeRunnerIds: ["second"] })).toEqual(["own"]);
     await setAgentPolicy(placed.db, "second", { cooldownUntil: placed.now() + 60_000 });
-    expect(await placed.ids({ pinnedRunnerId })).toEqual([]);
-    expect(await placed.ids({ pinnedRunnerId, excludeRunnerIds: ["second"] })).toEqual([]);
+    expect(await placed.ids({ previousRunnerId })).toEqual(["own"]);
+    expect(await placed.ids({ previousRunnerId: "own", excludeRunnerIds: ["own"] })).toEqual([
+      "own",
+    ]);
   } finally {
     await placed.close();
   }
@@ -1468,7 +1459,7 @@ for (const revoked of [false, true]) {
       const request = {
         role: "reviewer" as const,
         profile: { agent: "codex" as const },
-        pinnedRunnerId: "second",
+        previousRunnerId: "second",
       };
       expect(await placed.ids({ ...request, purpose: "work" })).toEqual([]);
       expect(await placed.ids({ ...request, purpose: "prepare" })).toContain("own");
@@ -1537,27 +1528,31 @@ async function movingRun() {
       asked.push(runnerId);
       return eligible[runnerId] ? { sameVersion: eligible[runnerId] === "same" } : null;
     });
-  return { ...placed, run, asked, restore, pinnedRunnerId: "gone" };
+  return { ...placed, run, asked, restore, previousRunnerId: "gone" };
 }
 
 test("a moved run goes to the idle runner that can continue its agent session", async () => {
   const placed = await movingRun();
   try {
-    const { pinnedRunnerId } = placed;
-    expect(await placed.ids({ pinnedRunnerId })).toEqual(["own", "second"]);
+    const { previousRunnerId } = placed;
+    expect(await placed.ids({ previousRunnerId })).toEqual(["own", "second"]);
     const restore = placed.restore({ second: "same" });
-    expect(await placed.ids({ pinnedRunnerId, restore })).toEqual(["second", "own"]);
+    expect(await placed.ids({ previousRunnerId, restore })).toEqual(["second", "own"]);
     expect(placed.asked.toSorted()).toEqual(["own", "second"]);
+    const { accountId } = await placed.db.run((q) => boundAccountSteps(q, "second"));
+    expect(
+      await placed.ids({ previousRunnerId, session: { runnerId: previousRunnerId, accountId } }),
+    ).toEqual(["second", "own"]);
     // Both may restore: the runner on the snapshot's agent version goes first.
     expect(
       await placed.ids({
-        pinnedRunnerId,
+        previousRunnerId,
         restore: placed.restore({ own: "other", second: "same" }),
       }),
     ).toEqual(["second", "own"]);
     expect(
       await placed.ids({
-        pinnedRunnerId,
+        previousRunnerId,
         restore: placed.restore({ own: "same", second: "same" }),
       }),
     ).toEqual(["own", "second"]);
@@ -1569,7 +1564,7 @@ test("a moved run goes to the idle runner that can continue its agent session", 
       profile,
       role: "implementer",
       purpose: "work",
-      pinnedRunnerId,
+      previousRunnerId,
       restore,
     });
     for (const runnerId of ["second", "own"])
@@ -1615,7 +1610,7 @@ test("a moved run goes to the idle runner that can continue its agent session", 
 test("a moved run whose restoring runner is busy goes to another runner at once", async () => {
   const placed = await movingRun();
   try {
-    const { pinnedRunnerId } = placed;
+    const { previousRunnerId } = placed;
     const other = await insertRun(placed.db, {
       itemId: "item",
       now: placed.now(),
@@ -1630,17 +1625,17 @@ test("a moved run whose restoring runner is busy goes to another runner at once"
     });
     const restore = placed.restore({ second: "same" });
     // No wait for the busy runner, now or after the old session grace period.
-    expect(await placed.ids({ pinnedRunnerId, restore })).toEqual(["own", "second"]);
+    expect(await placed.ids({ previousRunnerId, restore })).toEqual(["own", "second"]);
     await placed.tick(SESSION_GRACE_MS);
     await setRunner(placed.db, "gone", { lastSeenAt: 0 });
-    expect(await placed.ids({ pinnedRunnerId, restore })).toEqual(["own", "second"]);
+    expect(await placed.ids({ previousRunnerId, restore })).toEqual(["own", "second"]);
     // Once it is free it goes first again; slots the caller reserved count as busy.
     await seed(placed.db, (q) =>
       q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.runId, other.id)),
     );
-    expect(await placed.ids({ pinnedRunnerId, restore })).toEqual(["second", "own"]);
+    expect(await placed.ids({ previousRunnerId, restore })).toEqual(["second", "own"]);
     expect(
-      await placed.ids({ pinnedRunnerId, restore, reserved: new Map([["second", 1]]) }),
+      await placed.ids({ previousRunnerId, restore, reserved: new Map([["second", 1]]) }),
     ).toEqual(["own", "second"]);
   } finally {
     await placed.close();
@@ -1715,24 +1710,27 @@ test("two items admitted to the same runner at once both start there", async () 
   }
 });
 
-test("new runs, runs on their online pin and reviews rank as before a session restore", async () => {
+test("only continuing implementer turns consider restoring, after the free session holder", async () => {
   const placed = await movingRun();
   try {
     const restore = placed.restore({ second: "same" });
-    // A new run has no pin to move from.
+    // A new run has no session to move.
     expect(await placed.ids({ restore })).toEqual(["own", "second"]);
-    // A run whose pinned runner is online stays there.
-    expect(await placed.ids({ pinnedRunnerId: "own", restore })).toEqual(["own"]);
+    // The free session holder comes first.
+    expect(await placed.ids({ previousRunnerId: "own", restore })).toEqual(["own", "second"]);
     // Only implementer work restores a session.
-    expect(await placed.ids({ pinnedRunnerId: "gone", restore, role: "reviewer" })).toEqual([
+    expect(await placed.ids({ previousRunnerId: "gone", restore, role: "reviewer" })).toEqual([
       "own",
       "second",
     ]);
-    expect(await placed.ids({ pinnedRunnerId: "gone", restore, purpose: "prepare" })).toEqual([
+    expect(await placed.ids({ previousRunnerId: "gone", restore, purpose: "prepare" })).toEqual([
       "own",
       "second",
     ]);
-    expect(placed.asked).toEqual([]);
+    expect(placed.asked).toEqual(["second"]);
+    expect(
+      await placed.ids({ previousRunnerId: "own", restore, reserved: new Map([["own", 1]]) }),
+    ).toEqual(["second", "own"]);
   } finally {
     await placed.close();
   }
@@ -1846,7 +1844,7 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
     const rejected: PlacementRefusal[] = [];
     expect(
       await placed.ids({
-        pinnedRunnerId: "second",
+        previousRunnerId: "second",
         onRejected: (refusal) => rejected.push(refusal),
       }),
     ).toEqual(["own"]);
@@ -1865,7 +1863,7 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
       state: "ok",
       clears: ["runner"],
     });
-    expect(await placed.ids({ pinnedRunnerId: "second" })).toEqual(["second"]);
+    expect(await placed.ids({ previousRunnerId: "second" })).toEqual(["second", "own"]);
   } finally {
     await placed.close();
   }

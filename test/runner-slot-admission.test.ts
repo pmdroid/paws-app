@@ -597,7 +597,7 @@ test("a queued resume keeps its online pin and reservation past historical ended
     role: "implementer",
     purpose: "work",
     profile: { agent: "claude" },
-    pinnedRunnerId: pinned,
+    previousRunnerId: pinned,
   });
   expect(offered.map((r) => r.id)).toEqual([pinned]);
 });
@@ -650,7 +650,7 @@ test("a queued restart reuses its active run's held slot without admitting unrel
     role: "implementer",
     purpose: "work",
     profile: { agent: "claude" },
-    pinnedRunnerId: pinned,
+    previousRunnerId: pinned,
   });
   expect(offered.map((row) => row.id)).toEqual([pinned]);
 });

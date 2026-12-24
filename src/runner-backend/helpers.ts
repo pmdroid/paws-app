@@ -23,13 +23,10 @@ import {
   earliestRunnerCooldownSteps,
   getRunnerSteps,
   itemStartedRunnerWorkSteps,
-  linearSessionClientIdSteps,
   recentRunnersSteps,
   runnerHelperAvailabilitySteps,
-  runnerOwnerSteps,
   sessionActiveRuns,
   undeliveredHelperStreakSteps,
-  workspaceSessionIdsSteps,
   type Db,
 } from "../db";
 import { type RunnerCommand, type RunnerHelperResult } from "../runner-protocol";
@@ -139,7 +136,6 @@ export function createRemoteSessionAgentRunner(options: {
         const request = {
           sessionId,
           itemId,
-          ...(purpose === "finding_groups" ? { findingGroups: true } : {}),
           helperPurpose: purpose,
           profile,
           role: input.role,
@@ -209,11 +205,7 @@ export function createRemoteSessionAgentRunner(options: {
           ];
           for (const runnerId of full)
             if (
-              (
-                await store.run((q) =>
-                  runnerHelperAvailabilitySteps(q, runnerId, now(), purpose !== "finding_groups"),
-                )
-              ).held
+              (await store.run((q) => runnerHelperAvailabilitySteps(q, runnerId, now(), true))).held
             )
               held.add(runnerId);
           for (const runner of runners) {
@@ -223,20 +215,6 @@ export function createRemoteSessionAgentRunner(options: {
               (runner.account && excluded.includes(runner.account.bindingId))
             )
               continue;
-            if (purpose === "finding_groups") {
-              const owner = await store.run((q) => runnerOwnerSteps(q, runner.id));
-              const clientId = await store.run((q) => linearSessionClientIdSteps(q, sessionId));
-              if (
-                !owner ||
-                !clientId ||
-                !(
-                  await store.run((q) =>
-                    workspaceSessionIdsSteps(q, owner.workspaceId, owner.userId, clientId),
-                  )
-                ).includes(sessionId)
-              )
-                continue;
-            }
             try {
               placed = runner.account;
               command = await store.transaction(function* (q) {
@@ -288,7 +266,7 @@ export function createRemoteSessionAgentRunner(options: {
             }
           }
           if (command) break;
-          if (purpose !== "finding_groups") for (const runnerId of held) noteHeld(runnerId);
+          for (const runnerId of held) noteHeld(runnerId);
           const waiting = slotBusy || upgrading.size > 0;
           if (slotBusy && now() >= waitUntil) throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
           if (waiting && now() >= waitUntil) {
@@ -389,29 +367,6 @@ export function createRemoteSessionAgentRunner(options: {
                   false,
                   placed?.named ? placed.bindingId : undefined,
                 );
-              if (purpose === "finding_groups") {
-                if (
-                  result.errorMessage ||
-                  result.stopReason !== "end_turn" ||
-                  result.timedOut ||
-                  result.cancelled ||
-                  result.authRequired ||
-                  !result.agentExited
-                )
-                  throw new Error(
-                    result.errorMessage ?? "Finding grouping helper did not complete.",
-                  );
-                await input.onEvent?.({
-                  type: "session_update",
-                  sessionId: result.sessionId ?? command.id,
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: result.text },
-                  },
-                });
-                const { usage: _usage, ...run } = result;
-                return { ...run, transcriptPath: "" };
-              }
               const transcriptRunId = command.purpose === "classify" ? input.runId : command.id;
               const transcript = `${runDir(input.pawsRoot, transcriptRunId)}/acp.jsonl`;
               mkdirSync(runDir(input.pawsRoot, transcriptRunId), { recursive: true, mode: 0o700 });
@@ -443,7 +398,7 @@ export function createRemoteSessionAgentRunner(options: {
             }
             await delay(options.pollIntervalMs ?? 250, undefined, { signal: input.signal });
           }
-          if (purpose !== "finding_groups" && !(await options.helpers.acknowledged(command.id)))
+          if (!(await options.helpers.acknowledged(command.id)))
             throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
           throw new Error("Remote session helper timed out");
         } finally {
@@ -505,7 +460,6 @@ export function createRemoteSessionAgentRunner(options: {
             ),
           );
         try {
-          if (purpose === "finding_groups") return await attempt(input, [], laneWait);
           return await run(input.profile, fallbackProfile !== undefined);
         } catch (error) {
           if (!(error instanceof HelperProfileUnavailable) || !fallbackProfile) throw error;

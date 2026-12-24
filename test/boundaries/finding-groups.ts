@@ -1,1 +1,1 @@
-export default ["db", "linear"];
+export default ["helper-models", "db", "linear"];

@@ -4,7 +4,6 @@ import { readAlerts } from "../src/alerts";
 import {
   insertRun,
   pinnedRunnerBacklogsSteps,
-  recordRunnerRepositories,
   saveItemHolds,
   saveQueuePositionsSteps,
   type Db,
@@ -42,10 +41,10 @@ function pins(db: Db) {
   );
 }
 
-test("a held item keeps its run's pin and start time when no runner is eligible", async () => {
+test("a previous runner that lost repository access does not hold up the next turn", async () => {
   const db = await database();
   const { pair, queue, workspace } = await workspaceWithRunners(db);
-  await pair("goldbox", 2, [REPOSITORY]);
+  const goldbox = await pair("goldbox", 2, [REPOSITORY]);
   const agentbox = await pair("agentbox", 1, ["other/repo"]);
   await queue("pinned");
   const earlier = await insertRun(db, { itemId: "pinned", now: NOW, status: "ended" });
@@ -80,24 +79,9 @@ test("a held item keeps its run's pin and start time when no runner is eligible"
   const verdicts = await db.run((q) =>
     itemRunnerVerdictsSteps(q, db, { itemId: "pinned", agent: "claude", now: NOW }),
   );
-  expect(verdicts?.runners.every((runner) => runner.rejection !== null)).toBe(true);
+  expect(verdicts?.runners.find((r) => r.id === goldbox)?.rejection).toBeNull();
   expect(verdicts?.pinnedRunnerId).toBeUndefined();
-
-  expect(await pass(NOW)).toEqual([]);
-  expect(await pass(NOW + MINUTE)).toEqual([]);
-  expect(await pins(db)).toEqual([{ itemId: "pinned", runnerId: agentbox, since: NOW }]);
-  expect(await db.run((q) => pinnedRunnerBacklogsSteps(q))).toEqual([
-    {
-      runnerId: agentbox,
-      runnerName: "agentbox",
-      pinned: 1,
-      front: { itemId: "pinned", identifier: "pinned", since: NOW },
-      behind: 0,
-    },
-  ]);
-
-  await recordRunnerRepositories(db, agentbox, [REPOSITORY], NOW + 2 * MINUTE);
-  expect(await pass(NOW + 2 * MINUTE)).toEqual(["pinned"]);
+  expect(await pass(NOW)).toEqual(["pinned"]);
   expect(await pins(db)).toEqual([]);
 });
 

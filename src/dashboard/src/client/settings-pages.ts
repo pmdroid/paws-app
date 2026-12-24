@@ -354,7 +354,9 @@ const mountPoint = (id: string, className = "") =>
 const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
   account: () => "",
   overview: () => mountPoint("settings-overview"),
-  agents: () => mountPoint("agent-settings", "agent-settings"),
+  agents: () =>
+    mountPoint("agent-settings", "agent-settings") +
+    (settingsAdmin ? mountPoint("helper-settings", "agent-settings") : ""),
   merging: () => mountPoint("merge-settings"),
   brief: () =>
     mountPoint("brief-settings", "settings-instructions") +

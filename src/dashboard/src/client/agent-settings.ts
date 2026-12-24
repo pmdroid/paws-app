@@ -38,12 +38,6 @@ const DEFAULTS = {
     empty: "None",
     variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
   },
-  helper: {
-    label: "Helper",
-    hint: "Short tasks before work starts: understanding the request and choosing the repository.",
-    empty: "Same as implementer",
-    variable: "PAWS_DEFAULT_HELPER_AGENT",
-  },
 };
 type DefaultRole = keyof typeof DEFAULTS;
 const PROFILE_FIELDS = ["agent", "model", "effort"] as const;
