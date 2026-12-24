@@ -1632,7 +1632,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleMergeSettingsRequest(request, {
         ...shared,
-        ...(principal === undefined ? {} : { role: principal.role }),
+        ...(principal === undefined
+          ? {}
+          : { role: principal.role, workspaceId: principal.workspaceId }),
         ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
         ...(secrets.store
           ? {
