@@ -1,3 +1,4 @@
+import type { AgentSessionRef, AgentSessionSupport } from "../plugins";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -17,15 +18,13 @@ import {
 } from "node:fs";
 import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
-import { codexRolloutSession } from "./session-snapshot";
+import { safeSessionPath } from "./session-snapshot";
 
 /** The bundle's checksum or size is not the one the signed command names. */
 export class SessionIntegrityError extends Error {}
 /** The bundle holds an entry the allowlist refuses, or is not a bundle at all. */
 export class SessionUnpackError extends Error {}
 
-/** Claude keys a session directory by its cwd and shortens names over 200 characters. */
-const CLAUDE_PROJECT_NAME_LIMIT = 200;
 /** The most a restored session may unpack to, against a bundle that inflates without end. */
 const MAX_UNPACKED_BYTES = 17_179_869_184;
 const HEADER_LIMIT = 8_192;
@@ -51,51 +50,6 @@ function pathParts(path: string): string[] {
   if (
     path.startsWith("/") ||
     parts.some((part) => part === "" || part === "." || part === ".." || !SEGMENT.test(part))
-  )
-    refuse("The session bundle holds a path outside the session folder");
-  return parts;
-}
-
-/**
- * The bundle path's parts when it is the session's `.jsonl` or a file in its sidecar folder,
- * under the project folder for `cwd`. Anything else, `..`, absolute paths and credential
- * files are refused.
- */
-function claudePath(path: string, cwd: string, sessionId: string): string[] {
-  const parts = pathParts(path);
-  const sanitized = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  const project = parts[2] ?? "";
-  if (
-    parts[0] !== ".claude" ||
-    parts[1] !== "projects" ||
-    !(sanitized.length <= CLAUDE_PROJECT_NAME_LIMIT
-      ? project === sanitized
-      : project.startsWith(`${sanitized.slice(0, CLAUDE_PROJECT_NAME_LIMIT)}-`)) ||
-    !(
-      (parts.length === 4 && parts[3] === `${sessionId}.jsonl`) ||
-      (parts.length > 4 && parts[3] === sessionId)
-    ) ||
-    parts.at(-1) === ".credentials.json"
-  )
-    refuse("The session bundle holds a path outside the session folder");
-  return parts;
-}
-
-/**
- * The bundle path's parts when it is the rollout for `sessionId` in a date folder under
- * `.codex/sessions`. Anything else, including `auth.json`, `config.toml` and other rollouts,
- * is refused.
- */
-function codexPath(path: string, sessionId: string): string[] {
-  const parts = pathParts(path);
-  if (
-    parts.length !== 6 ||
-    parts[0] !== ".codex" ||
-    parts[1] !== "sessions" ||
-    !/^\d{4}$/.test(parts[2]!) ||
-    !/^\d{2}$/.test(parts[3]!) ||
-    !/^\d{2}$/.test(parts[4]!) ||
-    codexRolloutSession(parts[5]!) !== sessionId
   )
     refuse("The session bundle holds a path outside the session folder");
   return parts;
@@ -136,29 +90,37 @@ function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
 
 type BundleSource = { bundle: string; home: string; sizeBytes: number; sha256: string };
 
-/** Unpacks a Claude session bundle from `writeClaudeSessionBundle`, as `restoreSessionBundle`. */
-export function restoreClaudeSessionBundle(
-  options: BundleSource & { cwd: string; sessionId: string },
-): Promise<RestoredAgentSession> {
-  return restoreSessionBundle(options, (path) => {
-    const parts = claudePath(path, options.cwd, options.sessionId);
-    return { parts, session: parts.length === 4 };
-  });
-}
-
-/**
- * Unpacks a Codex bundle from `writeCodexSessionBundle`, as `restoreSessionBundle`: the one
- * rollout, in the date folder it was saved from. A second entry is refused.
- */
-export function restoreCodexSessionBundle(
-  options: BundleSource & { sessionId: string },
-): Promise<RestoredAgentSession> {
-  let seen = false;
-  return restoreSessionBundle(options, (path) => {
-    if (seen) refuse("The session bundle holds more than the Codex rollout");
-    seen = true;
-    return { parts: codexPath(path, options.sessionId), session: true };
-  });
+export async function restoreFileSessionBundle(
+  support: AgentSessionSupport,
+  options: BundleSource & AgentSessionRef,
+) {
+  const ref = { sessionId: options.sessionId, cwd: options.cwd };
+  if (!support.validId(ref.sessionId)) refuse("Invalid session id");
+  const tree = new Map<string, Set<string>>();
+  const seen = new Set<string>();
+  return restoreSessionBundle(
+    options,
+    (path) => {
+      const parts = pathParts(path);
+      if (!safeSessionPath(path) || !support.accepts(path, ref) || seen.has(path))
+        refuse("The session bundle holds an unexpected file");
+      seen.add(path);
+      let folder = "";
+      for (const [index, name] of parts.entries()) {
+        const entries = tree.get(folder) ?? new Set<string>();
+        entries.add(index === parts.length - 1 ? name : name + "/");
+        tree.set(folder, entries);
+        folder = folder ? folder + "/" + name : name;
+      }
+      return { parts, session: true };
+    },
+    () => {
+      // Validate the complete archive against the same discovery rules, including required files.
+      const expected = support.find((folder) => [...(tree.get(folder) ?? [])], ref);
+      if (!expected || expected.length !== seen.size || expected.some((path) => !seen.has(path)))
+        refuse("The session bundle is incomplete");
+    },
+  );
 }
 
 /**
@@ -171,6 +133,7 @@ export function restoreCodexSessionBundle(
 async function restoreSessionBundle(
   options: BundleSource,
   allowed: AllowedPath,
+  validate?: () => void,
 ): Promise<RestoredAgentSession> {
   const restored: RestoredAgentSession = { files: [], directories: [] };
   const source = openSync(options.bundle, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -220,7 +183,7 @@ async function restoreSessionBundle(
       const target = `${parent}/${parts.at(-1)}`;
       try {
         const info = lstatSync(target);
-        if (!info.isFile() || info.isSymbolicLink())
+        if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink())
           refuse("The session file on this runner is a link or not a file");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -303,6 +266,7 @@ async function restoreSessionBundle(
       }
       if (state !== "header" || header.length || !sawSession)
         refuse("The session bundle is incomplete");
+      validate?.();
       return restored;
     } catch (error) {
       if (entry) {

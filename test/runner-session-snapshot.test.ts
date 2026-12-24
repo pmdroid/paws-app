@@ -1,3 +1,4 @@
+import { fileSessionFor } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   closeSync,
@@ -20,11 +21,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
-import {
-  CLAUDE_SESSION_TOO_LARGE,
-  executeRunnerCommand,
-  writeClaudeSessionBundle,
-} from "../src/runner-worker";
+import { executeRunnerCommand, writeFileSessionBundle } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -221,7 +218,11 @@ test.skipIf(!linux)("a bundle over the size cap is skipped with a notice", async
       (line) =>
         withoutJournalTime(JSON.parse(line)) as { type: string; text?: string; notice?: boolean },
     );
-  expect(events).toContainEqual({ type: "progress", text: CLAUDE_SESSION_TOO_LARGE, notice: true });
+  expect(events).toContainEqual({
+    type: "progress",
+    text: "The Claude session is too large to save for a move.",
+    notice: true,
+  });
 });
 
 test.skipIf(!linux)("a cancelled turn doesn't snapshot", async () => {
@@ -262,7 +263,7 @@ test.skipIf(!linux)(
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(
-        writeClaudeSessionBundle({
+        writeFileSessionBundle(fileSessionFor("claude")!, {
           home,
           cwd: checkout,
           sessionId: SESSION,

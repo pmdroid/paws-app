@@ -1,3 +1,4 @@
+import { fileSessionFor } from "../plugins";
 import { describeRunnerFailure } from "../runner-failure";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
@@ -198,18 +199,14 @@ import { agentWaitTracker } from "./agent-wait";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
-  CLAUDE_SESSION_TOO_LARGE,
-  CODEX_SESSION_TOO_LARGE,
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
   SessionTooLargeError,
-  writeClaudeSessionBundle,
-  writeCodexSessionBundle,
+  writeFileSessionBundle,
 } from "./session-snapshot";
 import {
   removeRestoredSession,
-  restoreClaudeSessionBundle,
-  restoreCodexSessionBundle,
+  restoreFileSessionBundle,
   SessionIntegrityError,
   type RestoredAgentSession,
 } from "./session-restore";
@@ -218,12 +215,8 @@ export {
   compactAcpEvent,
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
-  CLAUDE_SESSION_TOO_LARGE,
-  CODEX_SESSION_TOO_LARGE,
-  writeClaudeSessionBundle,
-  writeCodexSessionBundle,
-  restoreClaudeSessionBundle,
-  restoreCodexSessionBundle,
+  writeFileSessionBundle,
+  restoreFileSessionBundle,
 };
 
 export interface RunnerWorkerOptions {
@@ -983,12 +976,13 @@ async function snapshotAgentSession(
   emit: (event: RunnerWorkerEvent) => void,
   redact?: (text: string) => string,
 ): Promise<void> {
-  if (!isSessionAgent(agent)) return;
+  const support = fileSessionFor(agent);
+  if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
     const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
-    let bundle: Awaited<ReturnType<typeof writeClaudeSessionBundle>>;
+    let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
     try {
       const target = {
         home: options.home,
@@ -1000,10 +994,8 @@ async function snapshotAgentSession(
         ),
         ...(redact ? { redact } : {}),
       };
-      bundle =
-        agent === "codex"
-          ? await writeCodexSessionBundle(target)
-          : await writeClaudeSessionBundle({ ...target, cwd: session.workspacePath });
+      const input = { ...target, cwd: session.workspacePath };
+      bundle = await writeFileSessionBundle(support, input);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -1038,7 +1030,7 @@ async function snapshotAgentSession(
       try {
         emit({
           type: "progress",
-          text: SESSION_TOO_LARGE[agent],
+          text: `The ${agent[0]!.toUpperCase() + agent.slice(1)} session is too large to save for a move.`,
           notice: true,
         });
       } catch (caught) {
@@ -1056,17 +1048,6 @@ async function snapshotAgentSession(
   } finally {
     rmSync(stagingPath, { force: true });
   }
-}
-
-/** The agents whose native session a run snapshots at turn end and restores on a move. */
-type SessionAgent = "claude" | "codex";
-const SESSION_TOO_LARGE: Record<SessionAgent, string> = {
-  claude: CLAUDE_SESSION_TOO_LARGE,
-  codex: CODEX_SESSION_TOO_LARGE,
-};
-
-function isSessionAgent(agent: string): agent is SessionAgent {
-  return agent === "claude" || agent === "codex";
 }
 
 function resumedSession(directory: string): string | undefined {
@@ -1923,8 +1904,8 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      if (!isSessionAgent(restoreRequest.agent))
-        reportRestore({ restored: false, reason: "unpack" });
+      const support = fileSessionFor(restoreRequest.agent);
+      if (!support) reportRestore({ restored: false, reason: "unpack" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
         try {
@@ -1935,10 +1916,8 @@ export async function executeRunnerCommand(
             sizeBytes: restoreRequest.sizeBytes,
             sha256: restoreRequest.sha256,
           };
-          restored =
-            restoreRequest.agent === "codex"
-              ? await restoreCodexSessionBundle(source)
-              : await restoreClaudeSessionBundle({ ...source, cwd: worktree });
+          const target = { ...source, cwd: worktree };
+          restored = await restoreFileSessionBundle(support, target);
         } catch (error) {
           console.warn(
             JSON.stringify({
