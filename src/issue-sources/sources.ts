@@ -15,7 +15,7 @@ import {
   type Db,
   type IssueSourceInstallRecord,
 } from "../db";
-import { ISSUE_WEBHOOK_PREFIX, type IssueActorAuthorizer, type IssueIntake } from "../issue-intake";
+import { ISSUE_WEBHOOK_PREFIX, type IssueIntake } from "../issue-intake";
 import { journal, journalCaught } from "../journal";
 import type {
   IssueProvider,
@@ -25,7 +25,9 @@ import type {
   IssueSourceConnected,
   IssueSourceContext,
   JsonValue,
+  ResolvedIssueActor,
 } from "../plugins";
+import type { createSessionMirror } from "../session-mirror";
 import { installIdentities, installState, type IssueSourceSecrets } from "./state";
 
 /** A browser has this long to come back from the source after a connect starts. */
@@ -41,6 +43,8 @@ export type IssueSourcesOptions = {
   sources: readonly IssueSource[];
   /** Connected installs get their webhook address and catch-up poll here. */
   intake: Pick<IssueIntake, "register" | "unregister">;
+  /** Connected installs that show Paws sessions get their events here. */
+  mirror: Pick<ReturnType<typeof createSessionMirror>, "register" | "unregister">;
   /** Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
   /** The public address of Paws, when it has one. Webhook addresses are shown under it. */
@@ -196,8 +200,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
    * member with the email the source reports, who is linked from then on. Either way the person
    * must still be an active member of the install's own workspace.
    */
-  function authorizerOf(install: IssueSourceInstallRecord): IssueActorAuthorizer {
-    return async (actor) => {
+  function authorizerOf(install: IssueSourceInstallRecord) {
+    return async (
+      actor: ResolvedIssueActor,
+    ): Promise<{ workspaceId: string; userId: string } | null> => {
       const linked = await db.run((q) => linkedIdentityMemberSteps(q, install.id, actor.id));
       if (linked !== null) return linked;
       const email = actor.email?.trim() ?? "";
@@ -218,33 +224,36 @@ export function createIssueSources(options: IssueSourcesOptions) {
     };
   }
 
-  function activate(install: IssueSourceInstallRecord, source: IssueSource) {
+  async function activate(install: IssueSourceInstallRecord, source: IssueSource) {
     deactivate(install.instance);
     const context = contextOf(install);
     const provider = source.provider(context);
-    options.intake.register(
-      {
-        instance: install.instance,
-        definition: source.definition,
-        provider,
-        ...(source.pollIntervalMs === undefined ? {} : { pollIntervalMs: source.pollIntervalMs }),
+    const sessionMirror = source.sessionMirror?.(context);
+    const entry = {
+      instance: install.instance,
+      definition: source.definition,
+      provider,
+      ...(sessionMirror === undefined ? {} : { sessionMirror }),
+      ...(source.pollIntervalMs === undefined ? {} : { pollIntervalMs: source.pollIntervalMs }),
+    };
+    const authorize = authorizerOf(install);
+    options.intake.register(entry, {
+      authorize,
+      install: { workspaceId: install.workspaceId, label: source.label },
+      // The catch-up position lives in the install's storage area, so a disconnect clears it.
+      cursor: {
+        read: () => context.state.cursor(POLL_CURSOR),
+        write: (cursor) => context.state.setCursor(POLL_CURSOR, cursor),
       },
-      {
-        authorize: authorizerOf(install),
-        install: { workspaceId: install.workspaceId, label: source.label },
-        // The catch-up position lives in the install's storage area, so a disconnect clears it.
-        cursor: {
-          read: () => context.state.cursor(POLL_CURSOR),
-          write: (cursor) => context.state.setCursor(POLL_CURSOR, cursor),
-        },
-      },
-    );
+    });
     active.set(install.instance, { install, source, provider });
+    await options.mirror.register(entry, { authorize, workspaceId: install.workspaceId });
   }
 
   function deactivate(instance: string) {
     if (!active.delete(instance)) return;
     options.intake.unregister(instance);
+    options.mirror.unregister(instance);
   }
 
   async function finishConnect(
@@ -277,7 +286,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     });
     if (done === null) return null;
     try {
-      activate(done, source);
+      await activate(done, source);
     } catch (error) {
       // An install Paws can't serve must not read as connected.
       await reset(done);
@@ -336,7 +345,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
           continue;
         }
         try {
-          activate(install, source);
+          await activate(install, source);
         } catch (error) {
           journalCaught(error, "issueSources.start.activate", null);
         }
@@ -381,7 +390,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (problem !== null) return failure("invalid_settings", problem);
       await db.run((q) => setIssueSourceConfigSteps(q, install.id, next, now()));
       const current = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
-      if (current !== null && current.state === "connected") activate(current, source);
+      if (current !== null && current.state === "connected") await activate(current, source);
       return { ok: true, listing: listingOf(source, current) };
     },
 

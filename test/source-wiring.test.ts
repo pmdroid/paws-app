@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LinearCommand } from "../src/core";
-import { recordConfirmedRemoteMerge, type Db } from "../src/db";
+import { enqueueOutboxOnce, recordConfirmedRemoteMerge, type Db } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
@@ -20,6 +20,7 @@ const CALLBACK = `https://paws.example.test${ISSUE_SOURCES_PATH}/${NAME}/callbac
 let home: string;
 let store: { db: Db; close(): Promise<void> };
 let skew = 0;
+let messages: { itemId: string; userId: string; body: string }[] = [];
 let notify: (command: LinearCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
 
@@ -29,6 +30,7 @@ beforeEach(async () => {
   wiring = null;
   notify = () => {};
   skew = 0;
+  messages = [];
 });
 
 afterEach(async () => {
@@ -46,12 +48,18 @@ async function wire(issueSources?: readonly IssueSource[]) {
     env: {},
     publicUrl: "https://paws.example.test/",
     runsJobs: true,
-    acts: sessionPageActs({
-      db: store.db,
-      send: () => null,
-      submit: () => null,
-      stop: () => null,
-    }),
+    acts: {
+      ...sessionPageActs({
+        db: store.db,
+        send: () => null,
+        submit: () => null,
+        stop: () => null,
+      }),
+      message: async ({ itemId, person, body }) => {
+        messages.push({ itemId, userId: person.userId, body });
+        return { outcome: "applied" };
+      },
+    },
     closeIssue: async (closed) => {
       await closeClosedIssueTasks(store.db, closed, { notify });
     },
@@ -89,10 +97,11 @@ async function connected() {
     }),
   );
   const source = createFakeIssueSource();
-  const { issueIntake, issueSources, intakeWebhooks } = await wire([source]);
+  const { issueIntake, issueSources, intakeWebhooks, sessionMirror } = await wire([source]);
   if (!issueIntake || !issueSources || !intakeWebhooks) throw new Error("Expected the wiring.");
   await issueSources.start();
   issueIntake.start();
+  await sessionMirror.start();
 
   expect((await issueSources.saveSettings("workspace", NAME, { site: "acme" })).ok).toBe(true);
   source.grants.set("code", {
@@ -127,7 +136,7 @@ async function connected() {
         q.orm.select({ key: q.t.workItem.issueKey, state: q.t.workItem.state }).from(q.t.workItem),
       ),
     );
-  return { issueIntake, intakeWebhooks, remote, items };
+  return { issueIntake, issueSources, sessionMirror, intakeWebhooks, source, remote, items };
 }
 
 test("a connected source starts one work item through its webhook", async () => {
@@ -271,4 +280,95 @@ test("with the plugin system off, nothing is built for issue sources", async () 
   expect(intakeWebhooks).toBeNull();
   expect(issueSources).toBeNull();
   expect(linearPath).toBeUndefined();
+});
+
+async function mirrored() {
+  const sources = await connected();
+  const { issueIntake, remote } = sources;
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  if (!item) throw new Error("Expected started work.");
+  const says = (body: string) =>
+    enqueueOutboxOnce(store.db, {
+      target: "linear",
+      op: "activity",
+      orderingKey: item.id,
+      idempotencyKey: `thought:${item.id}:${body}`,
+      payload: { kind: "thought", body, itemId: item.id },
+      now: Date.now(),
+    });
+  const shown = () =>
+    remote.sessionMirror.deliveries.flatMap((event) =>
+      event.kind === "thought" ? [event.body] : [],
+    );
+  return { ...sources, item, says, shown };
+}
+
+test("a source connected while Paws runs shows the session and brings a message back", async () => {
+  const { intakeWebhooks, remote, item, says, shown } = await mirrored();
+  await says("Reading the issue.");
+  await waitFor(() => shown().length > 0);
+  expect(shown()).toEqual(["Reading the issue."]);
+
+  const said = (actorId: string, body: string) =>
+    remote.recordSessionEvent({ sessionId: item.sessionId, actorId, kind: "message", body });
+  const sessionEvents = [said("nobody", "Let me in."), said("actor-admin", "Use blue.")];
+  const { request } = remote.deliver([], { sessionEvents });
+  expect((await intakeWebhooks.handleWebhook(NAME, request)).status).toBe(200);
+  await waitFor(() => messages.length > 0);
+  expect(messages).toEqual([{ itemId: item.id, userId: "admin", body: "Use blue." }]);
+});
+
+test("a disconnected source gets no more of the session, and the work goes on", async () => {
+  const { issueSources, sessionMirror, items, says, shown } = await mirrored();
+  await issueSources.disconnect("workspace", NAME);
+  await says("Still working.");
+  await sessionMirror.deliver();
+  expect(shown()).toEqual([]);
+  expect((await items()).map((entry) => entry.state)).toEqual(["queued"]);
+});
+
+test("a restart delivers what was stored for a connected source once", async () => {
+  const { issueSources, issueIntake, sessionMirror, source, says, shown } = await mirrored();
+  await issueSources.stop();
+  await issueIntake.stop();
+  await sessionMirror.stop();
+  await says("Stored while Paws was down.");
+  const again = await wire([createFakeIssueSource({ remotes: source.remotes })]);
+  await again.issueSources!.start();
+  await again.sessionMirror.start();
+  await waitFor(() => shown().length > 0);
+  await again.sessionMirror.deliver();
+  expect(shown()).toEqual(["Stored while Paws was down."]);
+});
+
+test("an install mirrors only the work of its own workspace", async () => {
+  const { sessionMirror, item, remote, says, shown } = await mirrored();
+  await seed(
+    store.db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "other", linearOrganizationId: "org-2", name: "Two", createdAt: 1 }),
+    (q) =>
+      q.orm
+        .update(q.t.workStart)
+        .set({ workspaceId: "other" })
+        .where(eq(q.t.workStart.itemId, item.id)),
+  );
+  await says("Private to the other workspace.");
+  await sessionMirror.deliver();
+  expect(shown()).toEqual([]);
+  await sessionMirror.receive(NAME, [
+    remote.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "actor-admin",
+      kind: "message",
+      body: "Use blue.",
+    }),
+  ]);
+  await sessionMirror.apply();
+  expect(messages).toEqual([]);
 });

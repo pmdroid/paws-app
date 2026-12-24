@@ -1,1 +1,1 @@
-export default ["db", "issue-intake", "journal", "plugins"];
+export default ["db", "issue-intake", "journal", "plugins", "session-mirror"];

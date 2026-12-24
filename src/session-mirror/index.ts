@@ -7,6 +7,7 @@ export {
 export type {
   SessionMirrorActOutcome,
   SessionMirrorActs,
+  SessionMirrorInstallHooks,
   SessionMirrorOptions,
   SessionMirrorPerson,
 } from "./mirror";
