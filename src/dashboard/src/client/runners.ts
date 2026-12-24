@@ -9,7 +9,13 @@ import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
 import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
-import { recoveryNote, issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
+import {
+  recoveryNote,
+  issueVmProviderLabel,
+  issueVmsMarkup,
+  issueVmStatus,
+  type IssueVmRow,
+} from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 export const RUNNER_POLL_MS = 10_000;
@@ -764,15 +770,17 @@ function hostState(host: VmHost): [GlyphName, RowTag] {
     : ["idle", ["ok", "Idle"]];
 }
 
+function hostedIssues(host: VmHost, vms?: readonly IssueVmRow[] | null) {
+  return (vms ?? []).filter((vm) => vm.hostRunnerName === host.name && vm.state !== "failed");
+}
+
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
   const line = runner && runnerLine(runner, view, true);
   const [glyph, state] = hostState(host);
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const facts = (line?.facts ?? []).filter((fact) => fact !== os && fact !== owner);
-  const vms = (view.issueVms ?? [])
-    .filter((vm) => vm.hostRunnerName === host.name)
-    .map((vm) => vm.identifier);
+  const vms = hostedIssues(host, view.issueVms).map((vm) => vm.identifier);
   return {
     id: host.id,
     name: host.name,
@@ -1595,11 +1603,7 @@ export function runnerDetailMarkup(
   },
 ): string {
   const host = view.host;
-  const hosted =
-    host && runner.status === "draining"
-      ? (view.issueVms?.filter((vm) => vm.hostRunnerName === host.name && vm.state !== "failed") ??
-        [])
-      : [];
+  const hosted = host && runner.status === "draining" ? hostedIssues(host, view.issueVms) : [];
   if (host && runner.status === "draining") {
     runner = { ...runner, slots: host.slots, idle: host.slots.used === 0 && !hosted.length };
   }
@@ -1677,10 +1681,10 @@ export function runnerDetailMarkup(
             (hosted.length
               ? '<ul class="slot-list" aria-label="Hosted issues">' +
                 hosted
-                  .map(
-                    (vm) =>
-                      `<li class="slot-row">${detailGlyph("running")}${issueLink(vm.identifier, vm.title)}</li>`,
-                  )
+                  .map((vm) => {
+                    const [glyph, status] = issueVmStatus(vm);
+                    return `<li class="slot-row">${detailGlyph(glyph)}${issueLink(vm.identifier, vm.title)}<span class="slot-facts">${esc(status)}</span></li>`;
+                  })
                   .join("") +
                 "</ul>"
               : runnerRunningMarkup(runner.running ?? [], view.now, slots)),

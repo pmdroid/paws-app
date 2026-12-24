@@ -357,6 +357,27 @@ describe("runner list rows", () => {
       "drained",
       "Drained",
     ]);
+    const machine = { ...runner, id: host.id, status: draining.status, idle: true };
+    const detail = runnerDetailMarkup(machine, {
+      ...view,
+      host: draining,
+      issueVms: [
+        ...issueVms,
+        { ...issueVms[0]!, identifier: "ENG-8", state: "failed" },
+        { ...issueVms[0]!, identifier: "ENG-9", hostRunnerName: "other" },
+      ],
+    });
+    expect(detail).toContain("/issues/ENG-7");
+    expect(detail).not.toContain("ENG-8");
+    expect(detail).not.toContain("ENG-9");
+    expect(detail).not.toContain("Drained");
+    expect(
+      runnerDetailMarkup(machine, {
+        ...view,
+        host: { ...draining, slots: { used: 0, total: 2 } },
+        issueVms: [],
+      }),
+    ).toContain("Drained");
     expect(vmHostsMarkup([], { ...row, allowance: null })).toBe("");
     expect(vmHostsMarkup([], { ...row, allowance: 1 })).toContain(
       "You can run 1 issue at once in issue VMs",
