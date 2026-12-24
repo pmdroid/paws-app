@@ -78,7 +78,7 @@ test("a stored Boat snapshot survives the move to provider settings", async () =
   );
   await sqlRun(
     old.store,
-    "INSERT INTO issue_vm_spend (workspace_id,monthly_limit_usd,boat_snapshot,updated_at) VALUES ('ws',20,'base-image',100)",
+    "INSERT INTO issue_vm_spend (workspace_id,monthly_limit_usd,boat_snapshot,instabox_snapshot,updated_at) VALUES ('ws',20,'base-image','retired-image',100)",
   );
   await old.close();
   const migrated = await openPawsStore({ url: null, pgliteDir: dir });
@@ -86,9 +86,16 @@ test("a stored Boat snapshot survives the move to provider settings", async () =
     expect(
       await sqlRows(
         migrated.store,
-        "SELECT snapshots->>'boat' AS snapshot, monthly_limit_usd AS budget FROM issue_vm_spend WHERE workspace_id='ws'",
+        "SELECT snapshots, boat_snapshot, instabox_snapshot, monthly_limit_usd AS budget FROM issue_vm_spend WHERE workspace_id='ws'",
       ),
-    ).toEqual([{ snapshot: "base-image", budget: 20 }]);
+    ).toEqual([
+      {
+        snapshots: { boat: "base-image" },
+        boat_snapshot: "base-image",
+        instabox_snapshot: "retired-image",
+        budget: 20,
+      },
+    ]);
   } finally {
     await migrated.close();
   }

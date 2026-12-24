@@ -190,27 +190,50 @@ describePglite((connect) => {
     expect((await spent(db, NOV + 3 * HOUR)).spentUsd).toBe(0.036);
   });
 
-  test("unpriced usage keeps monthly spend unknown and blocks cloud starts and wakes", async () => {
+  test("an unknown provider cannot start even before the workspace has spent anything", async () => {
     const db = await connected(connect);
     expect(await start(db, "removed", NOV)).toMatchObject({
       ok: false,
       reason: "spend_limit",
       spentUsd: 0,
     });
-    await awake(db, "one", "boat", NOV, NOV + HOUR);
-    await db.run((q) => q.exec(q.orm.update(q.t.issueVmAwake).set({ hourlyUsd: null })));
-    await db.run((q) =>
-      q.exec(
-        q.orm.update(q.t.issueVm).set({ provisionedSize: { vcpus: 3, memoryGb: 99, diskGb: 50 } }),
-      ),
-    );
-    const at = NOV + 2 * HOUR;
-    expect((await spent(db, at)).spentUsd).toBeNull();
-    const refused = { ok: false, reason: "spend_limit", spentUsd: null };
-    expect(await start(db, "boat", at)).toMatchObject(refused);
-    expect(await wake(db, "exe-dev", at)).toMatchObject(refused);
-    expect(await start(db, "host", at)).toEqual({ ok: true });
   });
+
+  test.each(["boat", "exe-dev"])(
+    "a retired %s size uses the saved rate or holds cloud placement for that UTC month",
+    async (provider) => {
+      const db = await connected(connect);
+      await awake(db, "one", provider, NOV, NOV + HOUR);
+      const at = NOV + 2 * HOUR;
+      const priced = await spent(db, at);
+      expect(priced.spentUsd).toBeGreaterThan(0);
+      await db.run((q) =>
+        q.exec(
+          q.orm.update(q.t.issueVm).set({ provisionedSize: { vcpus: 4, memoryGb: 8, diskGb: 20 } }),
+        ),
+      );
+      expect((await spent(db, at)).spentUsd).toBe(priced.spentUsd);
+      expect(await wake(db, provider, NOV + HOUR)).toEqual({ ok: true });
+      expect(await db.run((q) => markIssueVmAwakeSteps(q, { id: "one", now: NOV + HOUR }))).toEqual(
+        { ok: true },
+      );
+      expect(await db.run((q) => markIssueVmAsleepSteps(q, { id: "one", now: at }))).toEqual({
+        ok: true,
+      });
+      expect((await spent(db, at)).spentUsd).toBeNull();
+      const refused = { ok: false, reason: "spend_limit", spentUsd: null };
+      expect(await start(db, "boat", at)).toMatchObject(refused);
+      expect(await wake(db, "exe-dev", at)).toMatchObject(refused);
+      expect(await start(db, "host", at)).toEqual({ ok: true });
+      const raised = await call(db, "PUT", { body: { monthlyLimitUsd: 100 }, at });
+      expect(await raised!.json()).toMatchObject({ monthlyLimitUsd: 100, spentUsd: null });
+      expect(await start(db, provider, at)).toMatchObject(refused);
+      const nextMonth = Date.UTC(2026, 11, 1);
+      expect((await spent(db, nextMonth)).spentUsd).toBe(0);
+      expect(await start(db, provider, nextMonth)).toEqual({ ok: true });
+      expect(await wake(db, provider, nextMonth)).toEqual({ ok: true });
+    },
+  );
 
   test("spend that adds up to the limit reaches it despite floating point", async () => {
     const db = await connected(connect);

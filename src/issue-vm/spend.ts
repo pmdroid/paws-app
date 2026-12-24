@@ -102,7 +102,7 @@ export function* issueVmSpendCheckSteps(
       spentUsd: null,
       limitUsd: spend.monthlyLimitUsd,
       message:
-        "Monthly issue VM spend is unknown. Check the prices of the workspace’s VM providers.",
+        "Monthly issue VM spend is unknown. Use a VM host or ask the Paws operator to restore the missing provider price.",
     } satisfies IssueVmSpendCheck;
   if (issueVmAwakeRate({ provider: input.provider, hourlyUsd: null }) === null)
     return {

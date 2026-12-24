@@ -120,9 +120,15 @@ For a new installation that has not allocated Hetzner VMs, you can instead suppl
 2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and a workspace admin enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
 3. Turning placement off keeps the original configuration for existing VM cleanup. To renew the quote or update the trusted runner release, edit the catalogue entry under the same profile name without changing its allocation identity, then restart. Existing deployments configured directly using `PAWS_HETZNER_ISSUE_VM` keep their configuration and rollout path; the UI does not migrate them.
 
-Paws estimates Hetzner costs from the quoted server and primary IPv4 rates. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps. If an awake VM has no recorded or available rate, the workspace shows unknown spend and pauses new cloud VM starts until the rate is available.
+Paws estimates Hetzner costs from the quoted server and primary IPv4 rates. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps.
 
 If a provider shows **Plugin not installed**, restore it with the original account to retry cleanup. Otherwise, use the remote ID shown to admins to check and remove the VM and any billable addresses at the provider. Removing a saved key or snapshot setting leaves the remote VM intact. Paws keeps the identifier until the driver confirms deletion.
+
+### When monthly spend is unknown
+
+Paws uses the hourly rate recorded when an exe.dev or Boat VM woke up, even if the provider later retired that size. If a VM wakes after its size disappears from the catalogue, the new interval can have no saved rate. For any interval with no saved rate, Paws looks up the size in the current catalogue. If that lookup fails, Workspace › Issue VMs shows **Unknown** and pauses cloud starts and wakes across the workspace. Raising the monthly limit cannot clear the hold.
+
+An admin can use a configured VM host for new work and ask the Paws operator to restore the missing provider or catalogue entry with a verified price. Check that the total appears again under Workspace › Issue VMs. A closed interval stops affecting the monthly limit at the next UTC month boundary. An unpriced VM that remains awake in the new month can block cloud placement again.
 
 ## Troubleshoot issue VMs in a test workspace
 

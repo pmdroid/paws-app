@@ -132,7 +132,7 @@ function* configuredProvidersSteps(
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
   const cloudProviders = providers.filter(
-    (provider) => provider === "hetzner" || provider in ISSUE_VM_CATALOG.sizes,
+    (provider) => provider === "hetzner" || Object.hasOwn(ISSUE_VM_CATALOG.sizes, provider),
   );
   return { configuredHosts, cloudProviders };
 }
@@ -229,7 +229,7 @@ function* chosenProviderSteps(
         ? "Waiting for a VM host to come online"
         : "Waiting for a free slot on a VM host";
   }
-  const fits = {
+  const fits: Record<string, boolean> = {
     "exe-dev": exeDev && (repository === undefined || exeDevFits),
     boat: boat && (repository === undefined || boatFits),
     hetzner: hetznerFits,
@@ -237,7 +237,7 @@ function* chosenProviderSteps(
   const order =
     cloudProviders.length > 1 ? yield* providerOrderSteps(q, workspaceId) : cloudProviders;
   for (const provider of order)
-    if (provider !== "host" && fits[provider]) return { provider, hostRunnerId: null };
+    if (fits[provider] === true) return { provider, hostRunnerId: null };
   return hostWait === null
     ? null
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };

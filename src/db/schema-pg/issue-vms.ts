@@ -140,6 +140,9 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
   snapshots: providerJson("snapshots").$type<Record<string, string | null>>().notNull().default({}),
+  // Invariant: Older processes still read these columns during rolling upgrades.
+  boatSnapshot: text("boat_snapshot"),
+  instaboxSnapshot: text("instabox_snapshot"),
   updatedBy: text("updated_by").references(() => workspaceUser.id),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
