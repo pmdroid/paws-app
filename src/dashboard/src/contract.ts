@@ -1763,6 +1763,13 @@ export interface NeedsInputEntry {
 export interface NeedsInputResponse {
   count: number;
   items: NeedsInputEntry[];
+  results?: {
+    itemId: string;
+    itemKey: string;
+    title: string;
+    state: "failed" | "completed" | "merged";
+    endedAt: number;
+  }[];
 }
 
 export function parseNeedsInputResponse(input: unknown) {
@@ -1782,7 +1789,25 @@ export function parseNeedsInputResponse(input: unknown) {
           askedAt: count(item, "askedAt", at),
         };
       });
-      return { count: count(body, "count", path), items };
+      const results =
+        body.results === undefined
+          ? []
+          : array(body, "results", path).map((entry, index) => {
+              const at = `${path}.results[${index}]`;
+              const item = object(entry, at);
+              return {
+                itemId: text(item, "itemId", at),
+                itemKey: text(item, "itemKey", at),
+                title: string(item, "title", at),
+                state: oneOf(
+                  string(item, "state", at),
+                  ["failed", "completed", "merged"] as const,
+                  at,
+                ),
+                endedAt: count(item, "endedAt", at),
+              };
+            });
+      return { count: count(body, "count", path), items, ...(results.length ? { results } : {}) };
     },
     "contract.parseNeedsInputResponse",
     "Invalid Needs your input list",

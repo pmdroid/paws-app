@@ -61,6 +61,15 @@ const inPawsApi = {
   ...statusApi(inPaws),
   "/api/needs-input": {
     count: 2,
+    results: [
+      {
+        itemId: "ENG-106",
+        itemKey: "ENG-106",
+        title: "Update the audit export",
+        state: "failed",
+        endedAt: Date.parse("2026-10-09T21:00:00.000Z"),
+      },
+    ],
     items: [
       {
         questionId: "Q-42",

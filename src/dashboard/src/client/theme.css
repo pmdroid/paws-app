@@ -5397,6 +5397,24 @@ body:has(.questions-page > .ds-keyboard-footer)
   display: none;
   color: var(--accent);
 }
+.result-row {
+  grid-template-columns: 72px minmax(0, 1fr) auto auto auto;
+}
+.result-row a,
+.result-row .questions-id {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  .result-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .result-row .questions-id,
+  .result-row .questions-age {
+    display: none;
+  }
+}
 .questions-row {
   grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 1fr) 72px 56px;
   scroll-margin-block: 120px 40px;

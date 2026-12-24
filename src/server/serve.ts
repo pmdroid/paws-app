@@ -1111,7 +1111,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const response = await secrets.sessionMessages(request, principal, sessionIds);
     if (response !== null) return response;
   }
-  if (path === "/api/needs-input" && secrets.needsInput !== undefined) {
+  if (
+    (path === "/api/needs-input" || path === "/api/needs-input/seen") &&
+    secrets.needsInput !== undefined
+  ) {
     const response = await secrets.needsInput(request, principal, sessionIds);
     if (response !== null) return response;
   }

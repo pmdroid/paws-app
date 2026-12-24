@@ -131,7 +131,7 @@ const findingsPage = lazyPage(async () => (await import("./findings")).createFin
 // The count on Questions is the reader's own waits, so it reads the same on every page.
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ questions: list?.count ?? 0 });
-  if (currentRoute().view === "questions") paint();
+  if (currentRoute().view === "questions" || currentRoute().view === "issues") paint();
 });
 const runnerPresence = createRunnerPresence((presence) => shell.setRunners(presence));
 livePoll(() => {
@@ -863,6 +863,8 @@ function paint(): void {
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
   setHtml("#page-content", view.content);
+  if (openDetail(model) && model.issue?.source === "live" && model.issue.costItemId)
+    void needsInput.seen(currentEngine(), model.issue.costItemId, readCsrfToken(document));
   issueCosts.mount(
     document.querySelector<HTMLElement>("#issue-costs"),
     openDetail(model) && model.issue?.source === "live"
@@ -1123,6 +1125,8 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const dismiss = target.closest<HTMLElement>("[data-dismiss-result]")?.dataset.dismissResult;
+  if (dismiss) return void needsInput.seen(currentEngine(), dismiss, readCsrfToken(document));
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;

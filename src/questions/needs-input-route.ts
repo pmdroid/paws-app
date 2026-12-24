@@ -1,4 +1,11 @@
-import { needsInputSteps, RISK_WAIT_REASON, START_WAIT_KIND, type Db } from "../db";
+import {
+  recentResultsSteps,
+  seeResultSteps,
+  needsInputSteps,
+  RISK_WAIT_REASON,
+  START_WAIT_KIND,
+  type Db,
+} from "../db";
 
 /**
  * `GET /api/needs-input`: the waits on work the signed-in person started, with their count.
@@ -21,7 +28,11 @@ export type NeedsInputItem = {
   askedAt: number;
 };
 
-export type NeedsInputList = { count: number; items: NeedsInputItem[] };
+export type NeedsInputList = {
+  count: number;
+  items: NeedsInputItem[];
+  results?: { itemId: string; itemKey: string; title: string; state: string; endedAt: number }[];
+};
 
 export type NeedsInputOptions = {
   store: Db;
@@ -46,21 +57,29 @@ export async function handleNeedsInput(
   options: NeedsInputOptions,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.pathname !== NEEDS_INPUT_PATH) return null;
+  const seen = url.pathname === "/api/needs-input/seen";
+  if (!seen && url.pathname !== NEEDS_INPUT_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
     return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+  const reader = { workspaceId: principal.workspaceId, userId: principal.userId, sessionIds };
+  if (seen) {
+    if (request.method !== "POST")
+      return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const itemId = url.searchParams.get("itemId");
+    const endedAt = Number(url.searchParams.get("endedAt"));
+    if (!itemId || !Number.isSafeInteger(endedAt) || endedAt <= 0)
+      return new Response(null, { status: 400 });
+    await store.transaction((q) => seeResultSteps(q, reader, itemId, endedAt));
+    return new Response(null, { status: 204 });
+  }
   if (request.method !== "GET")
     return new Response(null, { status: 405, headers: { allow: "GET" } });
-  const rows = await store.run((q) =>
-    needsInputSteps(q, {
-      workspaceId: principal.workspaceId,
-      userId: principal.userId,
-      sessionIds,
-    }),
-  );
+  const rows = await store.run((q) => needsInputSteps(q, reader));
+  const results = await store.run((q) => recentResultsSteps(q, reader, Date.now()));
   const body: NeedsInputList = {
     count: rows.length,
+    ...(results.length ? { results } : {}),
     items: rows.map((row) => ({
       questionId: row.questionId,
       itemId: row.itemId,

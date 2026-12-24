@@ -127,15 +127,38 @@ function listContent(
   now: string,
 ): string {
   if (view.list === null) return "";
-  if (!mine.length && !others.length) return `<p class="questions-note">${EMPTY}</p>`;
+  const results = view.needsInput?.results ?? [];
+  const recent = results.length
+    ? `<section aria-label="Recent results">${groupHeader({ state: "completed", name: "Recent results", count: results.length })}${results
+        .map((result) => {
+          const state = result.state === "failed" ? "needs_human" : result.state;
+          const href = routeHref({ view: "issues", id: result.itemKey });
+          return gridRow(
+            { className: "result-row" },
+            `<span class="questions-id">${esc(result.itemKey)}</span>
+ <a href="${href}" data-issue-link>${esc(result.title)}</a>
+ ${statusGlyph({ state, ...(result.state === "failed" ? { label: "Failed" } : {}) })}
+ <span class="questions-age">${esc(age(new Date(result.endedAt).toISOString(), now))}</span>
+ <button type="button" class="btn" data-dismiss-result="${esc(result.itemId)}" aria-label="Dismiss ${esc(result.itemKey)}">Dismiss</button>`,
+          );
+        })
+        .join("")}</section>`
+    : "";
+  if (!mine.length && !others.length) return recent || `<p class="questions-note">${EMPTY}</p>`;
   const lines = (rows: Row[]) => rows.map((row) => line(row, row.key === current, now)).join("");
   const group = (name: string, rows: Row[]) =>
     rows.length
       ? `<section role="rowgroup">${groupHeader({ state: "awaiting_input", name, count: rows.length })}${lines(rows)}</section>`
       : "";
-  const list = mine.length
-    ? group("Needs your input", mine) + group("Other questions", others)
-    : lines(others);
+  const table = (label: string, content: string) =>
+    content
+      ? `<div role="table" aria-label="${label}">${gridRow({ className: "questions-row", columnHead: true, role: "row" }, COLUMNS)}${content}</div>`
+      : "";
+  const own = group("Needs your input", mine);
+  const rest = mine.length ? group("Other questions", others) : lines(others);
+  const list = recent
+    ? table("Needs your input", own) + recent + table("Open questions", rest)
+    : table("Open questions", own + rest);
   const inLinear = view.list.questions.every(
     (question) => !question.answerable && !question.linkAsk && question.links.length > 0,
   );
@@ -146,7 +169,7 @@ function listContent(
   ]
     .filter(Boolean)
     .join(" ");
-  return `<div role="table" aria-label="Open questions">${gridRow({ className: "questions-row", columnHead: true, role: "row" }, COLUMNS)}${list}</div><p class="questions-note">${note}</p>`;
+  return `${list}<p class="questions-note">${note}</p>`;
 }
 
 function age(iso: string, now: string): string {
