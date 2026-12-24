@@ -10,6 +10,7 @@ import {
 export {
   AgentSessionChunkSchema,
   AgentSessionFinishSchema,
+  RestorableAgentSchema,
   AgentSessionReadSchema,
   AGENT_SESSION_CHUNK_BYTES,
   AGENT_SESSION_MAX_BYTES,

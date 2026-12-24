@@ -1,4 +1,5 @@
 export default [
+  "agent-sessions",
   "repository-config",
   "scheduler",
   "finding-groups",
