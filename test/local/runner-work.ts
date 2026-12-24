@@ -33,7 +33,6 @@ import {
   createRunnerWorkHttp,
   createRunnerWork,
 } from "../../src/runner-work";
-import { createRunnerHelpers } from "../../src/runner-helpers";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
@@ -723,20 +722,6 @@ export async function probeRunnerWork(
         1,
       );
       await assert.rejects(work.assign(waiting), /occupied/);
-      const helpers = createRunnerHelpers({
-        store: db,
-        keyId: "fixture",
-        privateKey: keys.privateKey,
-        now: () => now,
-      });
-      const helperInput = {
-        runnerId: firstRunner,
-        sessionId: "fixture-session",
-        purpose: "consult" as const,
-        profile: command.profile,
-        prompt: "Consult on this request.",
-      };
-      await assert.rejects(helpers.dispatch(helperInput), /busy/);
       await work.finish(winner.runId, 1);
       await work.assign(waiting);
       // The runner keeps the slot through the lease grace, so the next assignment waits it out.
@@ -778,7 +763,6 @@ export async function probeRunnerWork(
       };
       const commandsBeforeTeardown = await storedCommands(db);
       await assert.rejects(work.assign(afterCancel), /(?:cancellation|free slot)/);
-      await assert.rejects(helpers.dispatch(helperInput), /(?:cancellation|free slot|busy)/);
       assert.equal(await storedCommands(db), commandsBeforeTeardown);
       const waitingForTeardown = await openPawsStore({ url: postgres.url, pgliteDir: "" });
       try {
@@ -804,15 +788,12 @@ export async function probeRunnerWork(
         /not accepting/,
       );
       await control.setStatus(principal, firstRunner, "active");
-      const helper = await helpers.dispatch(helperInput);
       const review = { ...afterCancel, type: "review" as const, id: workspaceId(), generation: 3 };
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
-      await assert.rejects(helpers.dispatch(helperInput), /busy/);
       await work.finish(released.runId, 3);
       await work.heartbeat(firstRunner, 1);
       await work.assign(review);
-      await helpers.finish(helper.command.id);
       const commandCount = await storedCommands(db);
       await assert.rejects(
         work.assign({ ...released, id: workspaceId(), generation: 3 }),
@@ -911,7 +892,6 @@ export async function probeRunnerWork(
         }),
         /(?:cancellation|free slot)/,
       );
-      await assert.rejects(helpers.dispatch(helperInput), /(?:cancellation|free slot|busy)/);
       const retriedCancel = backend.cancelItem(waiting.itemId);
       await until(async () => (await latestCancel())?.id !== expiredCancel.id);
       const replacementCancellation = (await latestCancel())!;
@@ -943,8 +923,6 @@ export async function probeRunnerWork(
         expiresAt: now + 60_000,
       });
       await work.finish(waiting.runId, 8);
-      const recoveredHelper = await helpers.dispatch(helperInput);
-      await helpers.finish(recoveredHelper.command.id);
       observe(
         "Expired cancellation recovery joins a fresh signed command without fabricating the older acknowledgement",
         true,
@@ -952,13 +930,12 @@ export async function probeRunnerWork(
           oldAcknowledgement: null,
           latestAcknowledged: true,
           workAdmitted: true,
-          helperAdmitted: true,
         },
       );
       observe(
         "Expired unacknowledged teardown rejects cancellation and keeps admission closed",
         true,
-        { acknowledgement: false, replacementDenied: true, helperDenied: true },
+        { acknowledgement: false, replacementDenied: true },
       );
       observe("Coordinator cancellation joins the confirmed termination, not the receipt", true, {
         commandId: pendingCancellation.id,
@@ -980,7 +957,6 @@ export async function probeRunnerWork(
           cancellationTeardownAcknowledged: true,
           cancellationRestartGuarded: true,
           pausedDenied: true,
-          helperMutualExclusion: true,
           checkCapacityEnforced: true,
           reviewUsesReleasedSlot: true,
         },

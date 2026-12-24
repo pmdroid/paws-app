@@ -15,7 +15,7 @@ import {
   setupLink,
   setupToken,
 } from "./onboarding";
-import { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summaries";
+import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -380,7 +380,6 @@ import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
   handleProbeCollectionRequest,
-  probeCollectionAllowedSteps,
 } from "./probe-collector";
 import {
   getQuestionSteps,
@@ -1824,8 +1823,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       : undefined,
     onError: () => console.error("Paws runner connection failed."),
-    repositorySummaryAuthority: repositorySummaryAllowedSteps,
-    probeAuthority: probeCollectionAllowedSteps,
   });
   const openRunner = async (): Promise<RunnerServices | undefined> => {
     if (runnerDispatch === null) return undefined;

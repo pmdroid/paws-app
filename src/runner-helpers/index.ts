@@ -2,31 +2,26 @@ import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   acknowledgeRunnerHelperSteps,
   endRunnerHelperSteps,
-  workspaceMemberUsable,
   getLinearSessionSteps,
   insertRunnerHelperSteps,
   latestModelCatalogRowSteps,
   linearSessionClientIdSteps,
-  openSessionHelperSteps,
   recordCommandAccountSteps,
   recordAgentUsageSteps,
-  runnerHelperAcknowledgedSteps,
   runnerHelperAvailabilitySteps,
   runnerHelperResultMatchesSteps,
   runnerHelperRowSteps,
   storeRunnerHelperResultSteps,
   unacknowledgedRunnerHelpersSteps,
   usableRunnerSteps,
-  yieldFindingGroupHelpersSteps,
   workspaceSessionIdsSteps,
-  workspaceMemberSteps,
   type Q,
   type Steps,
   type RunnerHelperRow,
   type UsableRunner,
   type Db,
 } from "../db";
-import { journal, journalCaught } from "../journal";
+import { journalCaught } from "../journal";
 import { incrementCounter } from "../metrics";
 import type { KeyObject } from "node:crypto";
 import { z } from "zod";
@@ -52,37 +47,15 @@ type HelperCommand = Extract<RunnerCommand, { type: "helper" }>;
 type HelperDispatch = {
   runnerId: string;
   sessionId: string;
-  purpose: HelperCommand["purpose"];
+  purpose: "conversation";
   profile: RunnerProfile;
   prompt: string;
   account?: RunnerAccount;
-  conversation?: HelperCommand["conversation"];
-  summary?: HelperCommand["summary"];
-  probe?: HelperCommand["probe"];
-  repositories?: HelperCommand["repositories"];
+  conversation: NonNullable<HelperCommand["conversation"]>;
 };
-
-export type HelperRepositoryHandler = (name: string) => Promise<{ commit: string } | null>;
-
-const HELPER_REPOSITORIES = 5;
-const HelperRepositoryRequestSchema = z.strictObject({
-  repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/),
-});
-type RepositorySummaryAuthority = (
-  q: Q,
-  input: { workspaceId: string; userId: string; repository: string },
-) => Steps<boolean>;
-
-type ProbeAuthority = (
-  q: Q,
-  input: { workspaceId: string; userId: string; repository?: string },
-) => Steps<boolean>;
 
 export class HelperFencedError extends Error {
   override readonly name = "HelperFencedError";
-}
-class HelperForbiddenError extends Error {
-  override readonly name = "HelperForbiddenError";
 }
 export class RunnerHelperBusyError extends Error {
   override readonly name = "RunnerHelperBusyError";
@@ -100,127 +73,21 @@ export function createRunnerHelpers(options: {
     runnerId: string,
     envelopes: SignedRunnerCommand[],
   ) => Promise<SignedRunnerCommand[]>;
-  summary?: RepositorySummaryAuthority;
-  probes?: ProbeAuthority;
-  repositoryAccess?: {
-    github: {
-      mintInstallationToken(input: {
-        access: "read";
-        repository: string;
-        installationId: string;
-      }): Promise<{ token: string; expiresAt: number; repository: string }>;
-    };
-    installationForRepository(repository: string): Promise<string | null>;
-  };
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const handlers = new Map<
-    string,
-    {
-      repositories?: HelperRepositoryHandler;
-      granted: Set<string>;
-    }
-  >();
-  async function repositoryCredential(runnerId: string, id: string, repository: string) {
-    const { command } = await api.current(id, runnerId);
-    const entry = handlers.get(id);
-    const access = options.repositoryAccess;
-    if (command.purpose === "probe_write") {
-      if (!access || command.probe?.repository !== repository)
-        throw new HelperForbiddenError("Runner helper repository is unavailable");
-      return { ...(await readCredential(id, runnerId, repository, access)), branch: null };
-    }
-    const handler = entry?.repositories;
-    const consulted = command.purpose === "consult" && !!command.repositories?.includes(repository);
-    if (!consulted || !entry || !handler || !access)
-      throw new HelperForbiddenError("Runner helper repository is unavailable");
-    const repeated = entry.granted.has(repository);
-    if (!repeated && entry.granted.size >= HELPER_REPOSITORIES)
-      throw new HelperForbiddenError("Runner helper repository limit reached");
-    entry.granted.add(repository);
-    const grant = await handler(repository).catch((error: unknown) => {
-      journalCaught(error, "runner-helpers.repository.answer", null);
-      return null;
-    });
-    const commit = grant?.commit;
-    if (typeof commit !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) {
-      if (!repeated) entry.granted.delete(repository);
-      throw new HelperForbiddenError("Runner helper repository is refused");
-    }
-    return { ...(await readCredential(id, runnerId, repository, access)), branch: null, commit };
-  }
-  async function readCredential(
-    id: string,
-    runnerId: string,
-    repository: string,
-    access: NonNullable<typeof options.repositoryAccess>,
-  ) {
-    const installationId = await access.installationForRepository(repository);
-    if (!installationId) throw new HelperForbiddenError("No installation covers the repository");
-    await api.current(id, runnerId);
-    const credential = await access.github.mintInstallationToken({
-      access: "read",
-      repository,
-      installationId,
-    });
-    const checkedAt = now();
-    if (credential.repository !== repository || !(credential.expiresAt > checkedAt))
-      throw new HelperForbiddenError("GitHub returned an unusable credential");
-    journal(`helper repository-credential command=${id} repository=${repository}`);
-    return {
-      token: credential.token,
-      expiresAt: credential.expiresAt,
-      remoteUrl: `https://github.com/${repository}.git`,
-    };
-  }
   function* identitySteps(q: Q, runnerId: string) {
     return identified(yield* usableRunnerSteps(q, runnerId));
   }
-  function* scopeSteps(
-    q: Q,
-    runnerId: string,
-    sessionId: string,
-    generation: number,
-    purpose: HelperCommand["purpose"] | undefined,
-    summary?: HelperCommand["summary"],
-    probe?: HelperCommand["probe"],
-  ) {
+  function* scopeSteps(q: Q, runnerId: string, sessionId: string, generation: number) {
     const runner = yield* identitySteps(q, runnerId);
-    if (purpose === "probe_distill" || purpose === "probe_write") {
-      if (
-        !options.probes ||
-        (purpose === "probe_write" && !probe) ||
-        !(yield* options.probes(q, {
-          workspaceId: runner.workspaceId,
-          userId: runner.userId,
-          ...(probe ? { repository: probe.repository } : {}),
-        }))
-      )
-        throw new HelperFencedError("Probe collector authority changed");
-      return runner;
-    }
-    if (purpose === "repository_summary") {
-      if (
-        !summary ||
-        !options.summary ||
-        !(yield* options.summary(q, {
-          workspaceId: runner.workspaceId,
-          userId: runner.userId,
-          repository: summary.repository,
-        }))
-      )
-        throw new HelperFencedError("Repository summary authority changed");
-      return runner;
-    }
     const session = yield* getLinearSessionSteps(q, sessionId);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
-    const grouping = purpose === "finding_groups";
-    const member = grouping
-      ? yield* workspaceMemberSteps(q, runner.workspaceId, runner.userId)
-      : null;
     if (
-      !sessionHeld(grouping, member, session, generation, clientId) ||
+      !session ||
+      session.stoppedAt !== null ||
+      session.generation !== generation ||
+      !clientId ||
       !(yield* workspaceSessionIdsSteps(q, runner.workspaceId, runner.userId, clientId)).includes(
         sessionId,
       )
@@ -230,15 +97,11 @@ export function createRunnerHelpers(options: {
   }
   function* currentSteps(q: Q, id: string, runnerId?: string) {
     const { row, command, envelope } = assigned(yield* runnerHelperRowSteps(q, id), id, runnerId);
-    const runner = yield* scopeSteps(
-      q,
-      row.runnerId,
-      command.sessionId,
-      command.sessionGeneration,
-      command.purpose,
-      command.summary,
-      command.probe,
-    );
+    // Legacy commands may finish until their original deadline but never receive new work or credentials.
+    const runner =
+      command.purpose === "conversation"
+        ? yield* scopeSteps(q, row.runnerId, command.sessionId, command.sessionGeneration)
+        : yield* identitySteps(q, row.runnerId);
     return { row: unchangedIdentity(runner, row), command, envelope };
   }
   function assigned(row: RunnerHelperRow | null, id: string, runnerId?: string) {
@@ -259,17 +122,6 @@ export function createRunnerHelpers(options: {
       throw new HelperFencedError("Runner helper command is obsolete");
     return { row, command, envelope };
   }
-  function* openSteps(q: Q, sessionId: string): Steps<HelperCommand | null> {
-    const session = yield* getLinearSessionSteps(q, sessionId);
-    const row = session && (yield* openSessionHelperSteps(q, sessionId, session.generation, now()));
-    if (!row) return null;
-    try {
-      return (yield* currentSteps(q, row.id)).command;
-    } catch (error) {
-      if (error instanceof HelperFencedError) return null;
-      throw error;
-    }
-  }
   function* claudeAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
     if (profile.agent !== "claude" || !profile.model) return undefined;
     const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
@@ -284,38 +136,14 @@ export function createRunnerHelpers(options: {
     return alias === profile.model ? undefined : alias;
   }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
-    const sessionless =
-      input.purpose === "repository_summary" ||
-      input.purpose === "probe_distill" ||
-      input.purpose === "probe_write";
-    const session = sessionless ? null : yield* getLinearSessionSteps(q, input.sessionId);
-    if (!sessionless && !session)
-      throw new HelperFencedError("Linear helper session is unavailable");
-    const generation = session?.generation ?? 0;
-    const runner = yield* scopeSteps(
-      q,
-      input.runnerId,
-      input.sessionId,
-      generation,
-      input.purpose,
-      input.summary,
-      input.probe,
-    );
+    if (input.purpose !== "conversation")
+      throw new HelperFencedError("Only conversation turns use runner helpers");
+    const session = yield* getLinearSessionSteps(q, input.sessionId);
+    if (!session) throw new HelperFencedError("Linear helper session is unavailable");
+    const generation = session.generation;
+    const runner = yield* scopeSteps(q, input.runnerId, input.sessionId, generation);
     if (runner.status !== "active") throw new Error("Runner is not accepting helper work");
-    const conversation = input.purpose === "conversation";
-    if (input.purpose === "classify" || input.purpose === "select_repository") {
-      const open = yield* openSteps(q, input.sessionId);
-      if (open) throw new RunnerHelperBusyError(open.runnerId);
-    }
-    const availability = yield* runnerHelperAvailabilitySteps(
-      q,
-      input.runnerId,
-      now(),
-      input.purpose !== "finding_groups",
-      conversation,
-      input.purpose,
-    );
-    if (availability.held) throw new RunnerHelperBusyError(input.runnerId);
+    const availability = yield* runnerHelperAvailabilitySteps(q, input.runnerId, now(), true, true);
     if (!availability.available) throw new RunnerHelperBusyError();
     const model = yield* claudeAliasSteps(q, input.runnerId, input.profile);
     const at = now();
@@ -334,15 +162,12 @@ export function createRunnerHelpers(options: {
       privateKey: options.privateKey,
       command,
     });
-    // Validate and sign first. Fencing and admission commit together, only on this runner.
     yield* recordCommandAccountSteps(q, command, at);
-    if (input.purpose !== "finding_groups" && !conversation)
-      yield* yieldFindingGroupHelpersSteps(q, input.runnerId, at);
     yield* insertRunnerHelperSteps(q, {
       id: command.id,
       runnerId: command.runnerId,
       workspaceId: command.workspaceId,
-      sessionId: sessionless ? null : command.sessionId,
+      sessionId: command.sessionId,
       sessionGeneration: command.sessionGeneration,
       runnerFence: runner.fence,
       envelope: JSON.stringify(envelope),
@@ -361,7 +186,8 @@ export function createRunnerHelpers(options: {
         const ids = yield* unacknowledgedRunnerHelpersSteps(q, runnerId, now());
         for (const id of ids) {
           try {
-            result.push((yield* currentSteps(q, id, runnerId)).envelope);
+            const held = yield* currentSteps(q, id, runnerId);
+            if (held.command.purpose === "conversation") result.push(held.envelope);
           } catch (error) {
             if (!(error instanceof HelperFencedError)) throw error;
             journalCaught(error, "runner-helpers.commands.push", null);
@@ -372,18 +198,6 @@ export function createRunnerHelpers(options: {
       });
     },
     current: (id: string, runnerId?: string) => store.run((q) => currentSteps(q, id, runnerId)),
-    handle(commandId: string, repositories?: HelperRepositoryHandler): () => void {
-      const entry = {
-        ...(repositories ? { repositories } : {}),
-        granted: new Set<string>(),
-      };
-      handlers.set(commandId, entry);
-      return () => {
-        if (handlers.get(commandId) === entry) handlers.delete(commandId);
-      };
-    },
-    openSteps,
-    acknowledged: (id: string) => store.run((q) => runnerHelperAcknowledgedSteps(q, id)),
     async acknowledge(runnerId: string, id: string): Promise<void> {
       await store.transaction(function* (q) {
         yield* currentSteps(q, id, runnerId);
@@ -396,8 +210,8 @@ export function createRunnerHelpers(options: {
         const { row, command } = yield* currentSteps(q, parsed.commandId, runnerId);
         if (!runnerAccountEchoed(command, parsed))
           throw new Error("Runner helper result account does not match its command");
-        if (parsed.probe && parsed.probe.path !== command.probe?.path)
-          throw new Error("Runner helper result probe does not match its command");
+        if (command.purpose !== "conversation") return { duplicate: row.result !== null };
+        if (parsed.probe) throw new Error("Runner helper result probe does not match its command");
         const payload = JSON.stringify(parsed);
         if (
           row.result !== null ||
@@ -413,7 +227,7 @@ export function createRunnerHelpers(options: {
           commandId: command.id,
           itemId: command.conversation?.itemId ?? null,
           workspaceId: command.workspaceId,
-          repository: command.summary?.repository ?? command.probe?.repository ?? null,
+          repository: null,
           agent: command.profile.agent,
           model: parsed.identity?.model ?? command.profile.model ?? null,
           accountId: command.account?.accountId ?? null,
@@ -454,11 +268,8 @@ export function createRunnerHelpers(options: {
         const input = await readBoundedJson(request, RUNNER_RESULT_BODY_LIMIT);
         if (match[2] === "repository-credential")
           return jsonResponse(
-            await repositoryCredential(
-              runnerId,
-              id,
-              HelperRepositoryRequestSchema.parse(input).repository,
-            ),
+            { error: "Runner helper repository is denied.", code: "forbidden" },
+            403,
           );
         if (match[2] === "result") {
           const result = RunnerHelperResultSchema.parse(input);
@@ -475,11 +286,6 @@ export function createRunnerHelpers(options: {
         journalCaught(error, "runner-helpers.fetch.json", null);
         if (error instanceof HelperFencedError)
           return jsonResponse({ error: "Runner helper is fenced.", code: "fenced" }, 409);
-        if (error instanceof HelperForbiddenError)
-          return jsonResponse(
-            { error: "Runner helper repository is denied.", code: "forbidden" },
-            403,
-          );
         if (runnerRequestUnavailable(error))
           return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
         const denied = jsonResponse({ error: "Runner helper request is denied or invalid." }, 403);
@@ -493,23 +299,6 @@ export function createRunnerHelpers(options: {
 function identified(row: UsableRunner | null): UsableRunner {
   if (!row) throw new HelperFencedError("Runner helper identity is unavailable");
   return row;
-}
-
-/** Whether the session still admits a helper, short of the workspace's session list. */
-function sessionHeld(
-  grouping: boolean,
-  member: { active: boolean | number; revokedAt: number | null; role: string } | null,
-  session: { stoppedAt: number | null; generation: number } | null,
-  generation: number,
-  clientId: string | null,
-): clientId is string {
-  return !(
-    (grouping && (!workspaceMemberUsable(member) || !["admin", "owner"].includes(member.role))) ||
-    !session ||
-    (!grouping && session.stoppedAt !== null) ||
-    session.generation !== generation ||
-    !clientId
-  );
 }
 
 function unchangedIdentity(runner: UsableRunner, row: RunnerHelperRow): RunnerHelperRow {

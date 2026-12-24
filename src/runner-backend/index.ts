@@ -492,7 +492,7 @@ export function createRemoteAgentRunner(options: {
     if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
       throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
     const refused =
-      offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
+      offered.length === 0 && placement.role === "implementer"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
         : null;
     if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
@@ -3771,7 +3771,6 @@ export type StoredCheckpoint = {
   /** Pushes the bundle to `ref`; false when its stored bytes fail verification. */
   publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
-export { createRemoteSessionAgentRunner } from "./helpers";
 
 export function createConversationTurns(options: {
   store: Db;

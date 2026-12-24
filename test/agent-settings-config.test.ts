@@ -30,7 +30,6 @@ describe("agent settings config", () => {
         implementer: { ...settings.defaults.implementer, effort: "high" },
         reviewer: { agent: "codex", model: "another-model", effort: "xhigh" },
         reviewerFallback: { agent: "claude", model: "opus", effort: "medium" },
-        helper: { agent: "opencode", model: "helper", effort: "low" },
       },
     };
     const env = loadEnv({
@@ -74,7 +73,6 @@ describe("agent settings config", () => {
       PAWS_DEFAULT_REVIEWER_AGENT: "unknown",
       PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
       PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
-      PAWS_DEFAULT_HELPER_MODEL: "helper",
     }))
       expect(() => loadEnv({ [variable]: value })).toThrow(variable);
     expect(() => loadEnv({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex" })).toThrow(
@@ -92,7 +90,7 @@ describe("agent settings config", () => {
       );
     expect(() =>
       loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "claude", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
-    ).toThrow("PAWS_DEFAULT_HELPER_EFFORT");
+    ).not.toThrow();
     expect(
       loadEnv({
         PAWS_DEFAULT_REVIEWER_AGENT: "codex",

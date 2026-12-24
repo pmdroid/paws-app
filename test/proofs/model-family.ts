@@ -55,15 +55,13 @@ export default {
         requestedModels: unknown;
       } | null;
       proof.expect(
-        `${issue.identifier} stores the requested families and resolves the available helper`,
+        `${issue.identifier} stores the requested families and ignores the old helper environment`,
         Bun.deepEquals(saved?.profiles, {
           implementer: { agent: "codex", model, effort: "medium" },
           reviewer: { agent: "claude", model: "opus" },
-          helper: { agent: "opencode", model: "vendor-4-fast" },
         }) &&
           Bun.deepEquals(saved?.requestedModels, {
             implementer: "sol",
-            helper: "fast",
           }),
         saved,
       );

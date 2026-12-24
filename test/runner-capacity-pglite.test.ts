@@ -22,7 +22,6 @@ import {
   setRunnerConcurrencySteps,
   slotWaitRunnersSteps,
   unfinishedConversationHelpersSteps,
-  yieldFindingGroupHelpersSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -477,33 +476,8 @@ describeSharedPglite((store) => {
     expect(await db.run((q) => runTeardownOwnerSteps(q, "offline-run"))).toBe("offline");
   });
 
-  test("a foreground helper may preempt unfinished grouping", async () => {
-    const db = store();
-    await seedCapacity(db, "box", { capacity: 2 });
-    const availability = (foreground: boolean) =>
-      db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, foreground));
-    expect(await availability(true)).toEqual({ available: true, preempts: false, held: false });
-
-    await seedHelper(db, "grouping");
-    expect(await availability(true)).toEqual({ available: true, preempts: true, held: false });
-    expect(await availability(false)).toEqual({ available: false, preempts: false, held: true });
-
-    await seedHelper(db, "other", {}, { type: "helper", purpose: "title" });
-    expect(await availability(true)).toEqual({ available: false, preempts: true, held: true });
-  });
-
-  test("grouping with a stored result is not preempted", async () => {
-    const db = store();
-    await seedCapacity(db, "box", { capacity: 2 });
-    await seedHelper(db, "finished", { result: { ok: true } });
-    const availability = () => db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, true));
-    expect(await availability()).toEqual({ available: false, preempts: false, held: true });
-    await seedHelper(db, "grouping");
-    expect(await availability()).toEqual({ available: false, preempts: true, held: true });
-  });
-
   test.each([false, true])(
-    "yielding releases an account slot with usage row = %s",
+    "legacy expiry releases an account slot with usage row = %s",
     async (hasUsage) => {
       const db = store();
       await seedRunner(db, "box");
@@ -533,61 +507,9 @@ describeSharedPglite((store) => {
         );
       const slots = () => db.run((q) => accountSlotsInUseSteps(q, "account", NOW));
       expect(await slots()).toBe(1);
-      await db.transaction((q) => yieldFindingGroupHelpersSteps(q, "box", NOW));
-      expect(await slots()).toBe(0);
+      expect(await db.run((q) => accountSlotsInUseSteps(q, "account", NOW + 60000))).toBe(0);
     },
   );
-
-  test("yielding fences only unfinished grouping helpers and closes their usage", async () => {
-    const db = store();
-    await seedHelper(db, "grouping");
-    await seedHelper(db, "finished", { result: { ok: true } });
-    await seedHelper(db, "other", {}, { type: "helper", purpose: "title" });
-    for (const commandId of ["grouping", "finished", "other"])
-      await seed(db, (q) =>
-        q.orm.insert(q.t.runnerExecutionUsage).values({
-          commandId,
-          runnerId: "box",
-          ownerUserId: "owner",
-          role: "implementer",
-          purpose: "helper",
-          startedAt: 0,
-        }),
-      );
-
-    await db.transaction((q) => yieldFindingGroupHelpersSteps(q, "box", NOW));
-
-    const helpers = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ id: q.t.runnerHelper.id, endedAt: q.t.runnerHelper.endedAt })
-          .from(q.t.runnerHelper)
-          .orderBy(q.t.runnerHelper.id),
-      ),
-    );
-    expect(helpers).toEqual([
-      { id: "finished", endedAt: null },
-      { id: "grouping", endedAt: NOW },
-      { id: "other", endedAt: null },
-    ]);
-    const usage = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            commandId: q.t.runnerExecutionUsage.commandId,
-            endedAt: q.t.runnerExecutionUsage.endedAt,
-            outcome: q.t.runnerExecutionUsage.outcome,
-          })
-          .from(q.t.runnerExecutionUsage)
-          .orderBy(q.t.runnerExecutionUsage.commandId),
-      ),
-    );
-    expect(usage).toEqual([
-      { commandId: "finished", endedAt: null, outcome: null },
-      { commandId: "grouping", endedAt: NOW, outcome: "preempted" },
-      { commandId: "other", endedAt: null, outcome: null },
-    ]);
-  });
 
   test("the conversation lane needs a limit and a free seat", async () => {
     const db = store();

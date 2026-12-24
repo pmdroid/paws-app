@@ -1,3 +1,4 @@
+import { journal } from "../journal";
 import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import { saveSettingsSections, type ImplementerName, type PawsConfigFile } from "./file";
@@ -14,7 +15,6 @@ export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
   reviewerFallback?: AgentProfile;
-  helper?: AgentProfile;
 };
 export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
 export type AgentSettings = {
@@ -49,9 +49,17 @@ export const BUNDLED_AGENT_EFFORTS = {
   codex: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
 };
 
+let noted = false;
+export function ignoredHelperProfile() {
+  if (noted) return;
+  journal("Ignoring PAWS_DEFAULT_HELPER_* and agents.helper. Helpers use the workspace key.");
+  noted = true;
+}
 export function readDefaultProfiles(env: EnvSource): AgentProfiles {
+  if (Object.keys(env).some((key) => key.startsWith("PAWS_DEFAULT_HELPER_")))
+    ignoredHelperProfile();
   function read(role: "implementer" | "reviewer", fallback: ImplementerName): AgentProfile;
-  function read(role: "reviewerFallback" | "helper"): AgentProfile | undefined;
+  function read(role: "reviewerFallback"): AgentProfile | undefined;
   function read(role: keyof AgentProfiles, fallback?: ImplementerName): AgentProfile | undefined {
     const variables = ENV_SETTINGS[role];
     const agent = envSetting(env, role, "agent");
@@ -102,7 +110,6 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
     );
   }
   const reviewerFallback = read("reviewerFallback");
-  const helper = read("helper");
   const agent = reviewerFallback?.agent;
   if (agent && agent !== "claude" && agent !== "codex")
     throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must be claude or codex`);
@@ -112,7 +119,6 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
     ...profiles,
     ...(reviewerFallback &&
       reviewerFallback.agent !== profiles.reviewer.agent && { reviewerFallback }),
-    ...(helper && { helper }),
   };
 }
 
@@ -140,7 +146,6 @@ const settingsSchema = z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
     reviewerFallback: profileSchema.optional(),
-    helper: profileSchema.optional(),
   }),
   presets: z
     .record(
@@ -200,11 +205,11 @@ export function readAgentSettings(config: PawsConfigFile): AgentSettings {
 
 export function resolveAgentProfiles(config: PawsConfigFile): AgentProfiles {
   const { defaults } = readAgentSettings(config);
-  const { implementer, reviewer, reviewerFallback: fallback, helper } = defaults;
+  const { implementer, reviewer, reviewerFallback: fallback } = defaults;
   return {
     implementer,
     reviewer,
-    ...(helper ? { helper } : {}),
+
     ...(fallback && fallback.agent !== reviewer.agent ? { reviewerFallback: fallback } : {}),
   };
 }

@@ -98,13 +98,12 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  helperPurpose?: string;
   itemId?: string;
   repository?: { owner: string; repo: string };
   sessionId?: string;
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
-  purpose: PlacementPurpose;
+  purpose: "prepare" | "work";
   /** Failed hosts go last on retries. Excluded account bindings are never retried. */
   excludeRunnerIds?: readonly string[];
   /** The runner of the previous turn, when this turn may resume its session. */
@@ -144,7 +143,7 @@ type PlacementStart = {
   profile?: PlacementProfile;
   account?: PlacementAccount;
   role: "implementer" | "reviewer";
-  purpose: PlacementPurpose;
+  purpose: PlacementRequest["purpose"];
   startedAt: number;
 };
 type PlacementFinish = {

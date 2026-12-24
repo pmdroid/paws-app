@@ -12806,14 +12806,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
     const requests = (repository?.error === undefined ? repository?.agents : undefined) ?? {};
-    for (const [role, profile] of [
-      ["reviewerFallback", requests.reviewer_fallback],
-      ["helper", requests.helper],
-    ] as const) {
-      const chosen = profile ?? defaults[role];
-      if (!chosen) continue;
-      requested[role] = chosen;
-      sources[role] = profile ? "repository" : "environment";
+    const fallback = requests.reviewer_fallback ?? defaults.reviewerFallback;
+    if (fallback) {
+      requested.reviewerFallback = fallback;
+      sources.reviewerFallback = requests.reviewer_fallback ? "repository" : "environment";
     }
     for (const role of roles) {
       const profile = requests[role];
@@ -15784,7 +15780,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const catalogs = (modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
-    for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
+    for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
       const profile = requested[role];
       if (!profile) continue;
       const resolved = resolveProfileModel(profile, catalogs, role, saved);
@@ -15971,7 +15967,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         profiles.reviewerFallback?.agent === profiles.reviewer.agent
       )
         delete profiles.reviewerFallback;
-      if (profiles.helper?.agent === "grok") delete profiles.helper;
       const answer = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
       const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
       if (model && isImplementer(agent)) {
@@ -17546,7 +17541,7 @@ type MatchedRoute = RepositoryRoute & {
 
 type ProfileSnapshot = ProfileSelection & {
   sources?: Record<ProfileRole, RouteSource> &
-    Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
+    Partial<Record<"reviewerFallback", "environment" | "repository">>;
   route?: MatchedRoute | { none: string };
   scopeRoute?: MatchedRoute;
   routeDisabled?: "scope_exceeded" | "escalated";
