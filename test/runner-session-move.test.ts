@@ -793,12 +793,17 @@ test("a free runner restores immediately when the session holder is busy", async
   }
 });
 
-test("an online runner's unpushed commit prevents a move to an older base", async () => {
+test("a missing stored head falls back with a handoff while the previous runner is online", async () => {
   const { record, turn, freeA } = await mergeQueueItemOnFullRunner(true);
   try {
     const { branchName } = (await getWorkItem(context.db, record.id))!;
     context.refs.delete("refs/heads/" + branchName);
-    await expect(turn()).rejects.toBeInstanceOf(RunnerCapacityWait);
+    const next = turn();
+    const onB = (await context.next(context.runners.b)) as RunCommand;
+    expect(onB.repository.baseSha).toBe(context.refs.get("refs/heads/main"));
+    expect(onB.prompt).toContain("didn't reach GitHub");
+    await context.finish(onB, context.runners.b);
+    await next;
   } finally {
     await freeA();
     await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);

@@ -1672,15 +1672,6 @@ export function createRemoteAgentRunner(options: {
               start: string;
               lost: string[];
             }) => {
-              // Keep the candidate and retry before recording any loss or moving the ref.
-              const source = previousRunnerId ?? preferRunnerId;
-              if (
-                source &&
-                (await store.run((q) => runnerOnlineSteps(q, source, now() - RUNNER_ONLINE_MS)))
-              )
-                throw new RunnerCapacityWait([source], undefined, [
-                  "waiting for the last commit to reach GitHub",
-                ]);
               const note = lostCommitsNote(fallback.start, fallback.lost);
               // A stop after this save but before the reset repeats the same fallback.
               repeated = pending?.includes(note) === true;
