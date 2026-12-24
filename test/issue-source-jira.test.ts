@@ -100,6 +100,21 @@ function fakeJira() {
     },
     async fetch(url: string, init: RequestInit): Promise<Response> {
       const parsed = new URL(url);
+      if (url === "https://auth.atlassian.com/oauth/token") {
+        const { code, ...rest } = JSON.parse(init.body as string);
+        expect(rest).toEqual({
+          grant_type: "authorization_code",
+          client_id: "client",
+          client_secret: "client-secret",
+          redirect_uri: CALLBACK,
+        });
+        return Response.json({ access_token: `member:${code}` });
+      }
+      if (url === "https://api.atlassian.com/me")
+        return Response.json({
+          account_type: "atlassian",
+          account_id: new Headers(init.headers).get("authorization")?.replace("Bearer member:", ""),
+        });
       expect(parsed.origin).toBe(`https://${HOST}`);
       expect(init.redirect).toBe("error");
       expect(new Headers(init.headers).get("authorization")).toBe(AUTH);
@@ -563,6 +578,57 @@ describe("the Jira source plugin", () => {
     expect(starts.map((start) => start.owner)).toEqual([
       { workspaceId: "workspace", userId: "admin" },
     ]);
+  });
+
+  test("a GitHub sign-in member links their own Jira account once, and only that account starts work", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    await seed(store.db, (q) => q.orm.update(q.t.workspace).set({ linearOrganizationId: null }));
+    const { intake, host, starts } = await boot(jira);
+    await connect(host);
+    const label = async (changeId: number) => {
+      await intake.handleWebhook(
+        INSTANCE,
+        delivery(
+          jira.secret(),
+          labelAdded(
+            { id: "10001", key: "PAS-7" },
+            { user: { accountId: "sam-account", accountType: "atlassian" }, changeId },
+          ),
+          `delivery-${changeId}`,
+        ).request,
+      );
+      await intake.drain();
+      return starts.map((start) => start.owner.userId);
+    };
+    const link = async (userId: string, code: string) => {
+      const args = ["workspace", userId, "jira", CALLBACK] as const;
+      const url = await host.identity(...args, "link");
+      if (typeof url !== "string") return url;
+      expect(new URL(url).searchParams.get("scope")).toBe("read:me");
+      const query = new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code });
+      const linked = await host.identity(...args, query);
+      expect(await host.identity(...args, query)).toBe(false);
+      return linked;
+    };
+
+    expect(await host.identities("workspace", "sam")).toEqual([]);
+    expect(await link("sam", "sam-account")).toBe(false);
+    await host.saveSettings("workspace", "jira", {
+      ...SETTINGS,
+      signInClientId: "client",
+      signInClientSecret: "client-secret",
+    });
+    expect(await host.identities("workspace", "sam")).toEqual([
+      { source: "jira", label: "Jira", linked: false },
+    ]);
+    expect(await label(1)).toEqual([]);
+    expect(await link("sam", "someone-from-another-site")).toBe(false);
+    expect(await link("sam", "sam-account")).toBe(true);
+    expect(await link("admin", "sam-account")).toBe(false);
+    expect(await label(2)).toEqual(["sam"]);
+    expect(await host.identity("workspace", "sam", "jira", CALLBACK, "unlink")).toBe(true);
+    expect(await label(3)).toEqual(["sam"]);
   });
 
   test("a label an app adds, or one from a person Paws can't match to a member, starts nothing", async () => {
