@@ -4168,15 +4168,27 @@ export class Orchestrator {
       const item = await this.store.run((q) => getWorkItemSteps(q, hold.itemId));
       if (!item || item.state !== "queued" || item.cancelRequested) continue;
       const agent = hold.agent ?? (await this.implementerAgent(item, config));
+      // Read before the runner: a sign-in that arrives between the two would resume the item
+      // without a runner to name.
+      if (!(await this.store.run((q) => this.holdSignedInSteps(q, hold, agent)))) continue;
       const runner = await eligibleRunner(item.id, agent, now);
-      if (!runner && hold.reason !== "no-agent-account" && hold.reason !== "sign-in-expired")
-        continue;
+      if (!runner && !waitsForSignIn(hold)) continue;
       const released = await this.store.transaction((q) =>
         this.resumeRunnerSetupSteps(q, hold, agent, runner?.name, now),
       );
       resumed = released || resumed;
     }
     if (resumed) await this.dispatch();
+  }
+
+  /** Whether the sign-in a hold waits for is there. True for a hold that waits for a runner. */
+  private *holdSignedInSteps(q: Q, hold: RunnerSetupHold, agent: string): Steps<boolean> {
+    if (!waitsForSignIn(hold)) return true;
+    const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
+    if (!scope?.workspaceId || !hold.ownerUserId) return false;
+    const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
+    return !(yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel;
   }
 
   private *resumeRunnerSetupSteps(
@@ -4188,13 +4200,7 @@ export class Orchestrator {
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, hold.itemId);
     if (!current || current.state !== "queued" || current.cancelRequested) return false;
-    if (hold.reason === "no-agent-account" || hold.reason === "sign-in-expired") {
-      const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
-      if (!scope?.workspaceId || !hold.ownerUserId) return false;
-      const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
-      if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
-      if ((yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel) return false;
-    }
+    if (!(yield* this.holdSignedInSteps(q, hold, agent))) return false;
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(`item ${current.key} resumed: runner setup (${runnerName ?? agent})`);
     const sessionId = this.activitySession(current);
@@ -17693,4 +17699,8 @@ type InputLoader = (input: {
 /** Work with no Linear issue and no Linear session: its files live in Paws. */
 function pawsOnlyItem(item: WorkItemRecord): boolean {
   return item.linearIssueId === null && item.sessionKey === null;
+}
+
+function waitsForSignIn(hold: RunnerSetupHold): boolean {
+  return hold.reason === "no-agent-account" || hold.reason === "sign-in-expired";
 }
