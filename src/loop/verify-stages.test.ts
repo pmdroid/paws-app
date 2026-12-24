@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { beginImplementRun, insertQueuedItem, setCurrentRun } from "../db";
+import {
+  beginImplementRun,
+  getEvidence,
+  saveEvidence,
+  insertQueuedItem,
+  setCurrentRun,
+} from "../db";
 import { tempStore } from "../../test/pglite";
 import { attempt, stage } from "../../test/stage-fixture";
 import { closeoutStages } from "./verify-stages";
@@ -65,6 +71,36 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       host,
     ).resolve(name, {});
     await expect(missing.run(candidate)).rejects.toThrow("cannot use storeEvidence");
+    const capture = stage(["storeEvidence"], async (_input, ctx) => ({
+      kind: "pass",
+      evidence: [await ctx.storeEvidence({ displayName: "Shelf", source: new Blob(["proof"]) })],
+    }));
+    const withEvidence = await closeoutStages([{ plugin: capture }], {
+      ...host,
+      evidence: {
+        async save({ source: _, ...metadata }) {
+          await saveEvidence(db, {
+            ...metadata,
+            id: "ev",
+            sha256: "d".repeat(64),
+            mediaType: "image/png",
+            sizeBytes: 5,
+            createdAt: 3,
+          });
+          return { id: "ev" };
+        },
+      },
+    }).resolve(name, {});
+    expect(await withEvidence.run(candidate)).toMatchObject({
+      kind: "pass",
+      evidence: [{ id: "ev" }],
+    });
+    expect(await getEvidence(db, "ev")).toMatchObject({
+      checkId: candidate.itemId,
+      itemId: item.id,
+      runId: run.id,
+      headCommit: candidate.head,
+    });
     await setCurrentRun(db, item.id, null);
     await expect(stages.resolve(name, {})).rejects.toThrow("Obsolete verification run");
   } finally {

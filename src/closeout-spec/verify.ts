@@ -1,6 +1,19 @@
-import type { Finding, ResolvedVerify } from "./types";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { journalCaught } from "../journal";
+import { canonicalJson, sha256Text } from "./policy/canonical";
+import { parseFindings } from "./review/findings";
+import type {
+  DecisionDocument,
+  DecisionItem,
+  Finding,
+  ResolvedPolicy,
+  ResolvedVerify,
+} from "./types";
+
 type Ref = { id: string; sha256: string };
-export type StageVerdict =
+type StageVerdict =
   | { kind: "pass"; evidence: readonly Ref[] }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly Ref[] }
   | { kind: "blocked"; reason: string }
@@ -22,14 +35,6 @@ export interface VerifyStages {
     }): Promise<StageVerdict>;
   }>;
 }
-
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { journalCaught } from "../journal";
-import { canonicalJson, sha256Text } from "./policy/canonical";
-import { parseFindings } from "./review/findings";
-import type { DecisionDocument, DecisionItem, ResolvedPolicy } from "./types";
 
 type Stage = Awaited<ReturnType<VerifyStages["resolve"]>>;
 type Identity = { task: string; itemId: string; base: string; head: string; policyDigest: string };
@@ -94,6 +99,7 @@ export async function verifyItems(
 ): Promise<void> {
   if (!registry || !root || policy.source === "none" || !decision.candidate.task) return;
   const task = decision.candidate.task;
+  // Invariant: Re-read every binding after the last verifier finishes. An earlier scenario can change while another check runs.
   const checks: (() => Promise<void>)[] = [];
   const resolve = (item: ResolvedVerify) =>
     registry.resolve(item.stageId, structuredClone(item.config));
@@ -109,7 +115,11 @@ export async function verifyItems(
       const folder = join(root, "verify");
       const file = join(folder, sha256Text(key) + ".json");
       const saved = await readReceipt(file, key);
-      const result = saved ?? (execute ? validate(await stage.run({ ...identity })) : undefined);
+      const result =
+        saved ??
+        (execute
+          ? validate(await stage.run({ base, head, itemId: item.id, policyDigest: policy.digest }))
+          : undefined);
       const info = {
         displayName: stage.displayName,
         stageId: item.stageId,

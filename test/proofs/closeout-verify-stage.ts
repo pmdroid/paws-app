@@ -18,6 +18,7 @@ export default {
 items:
   - id: shelves
     kind: verify-widgets
+    config: {}
     gate: beforePR
 `,
   verifyStages: [

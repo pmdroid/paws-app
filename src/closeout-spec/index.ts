@@ -225,4 +225,4 @@ export { ciPattern } from "./ci-pattern";
 export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
-export type { StageVerdict, VerifyStages } from "./verify";
+export type { VerifyStages } from "./verify";
