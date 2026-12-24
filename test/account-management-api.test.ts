@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { createFakeAgentProvider } from "../src/plugins";
 import { createAccountManagement } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { createAccountUsage, fakeApiKeyProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
+  agentAccountSignInMethodSteps,
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
@@ -77,6 +79,42 @@ type Answer = {
 };
 
 describePglite((connect) => {
+  test("the same account routes accept a synthetic provider's token and key and store their IDs", async () => {
+    const { db, close } = await connect();
+    const secretsDir = mkdtempSync(join(tmpdir(), "sample-sign-in-"));
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+      );
+      const account = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "codex",
+          label: "Example",
+          now: NOW,
+        }),
+      );
+      const provider = createFakeAgentProvider();
+      const api = createAccountManagement({ store: db, secretsDir, provider: () => provider });
+      for (const [path, body, id] of [
+        ["token", { token: "sample" }, "plan"],
+        ["api-key", { key: "sample" }, "key"],
+      ] as const) {
+        const request = new Request(
+          "http://localhost/api/runners/agent-accounts/" + account.id + "/" + path,
+          { method: "PUT", body: JSON.stringify(body) },
+        );
+        expect((await api(request, principal))?.status).toBe(200);
+        expect(await db.run((q) => agentAccountSignInMethodSteps(q, account.id))).toBe(id);
+      }
+    } finally {
+      rmSync(secretsDir, { recursive: true, force: true });
+      await close();
+    }
+  });
+
   test("a pasted Claude setup token is checked, stored centrally and bound to the owner's runners", async () => {
     const handle = await connect();
     const { db } = handle;

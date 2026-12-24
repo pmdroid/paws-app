@@ -24,7 +24,7 @@ export function validateAgentProvider(
     throw new Error(`Incomplete agent provider "${name}".`);
   const ids = new Set<string>();
   for (const method of signIns) {
-    if (!method.id.trim() || ids.has(method.id))
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(method.id) || ids.has(method.id))
       throw new Error(`Invalid or duplicate sign-in ID for "${name}".`);
     ids.add(method.id);
   }

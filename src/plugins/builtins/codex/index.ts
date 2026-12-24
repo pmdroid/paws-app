@@ -1,5 +1,7 @@
 import {
   PLUGIN_API_VERSION,
+  defineApiKeySignIn,
+  type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentCredential,
@@ -20,7 +22,8 @@ function claims(token: string) {
 export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
-): AgentProvider & { signIns: readonly [AgentDeviceSignIn] } {
+  request?: (url: string, init?: RequestInit) => Promise<Response>,
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn] } {
   async function post(url: string, body: Record<string, string>, form = false) {
     return fetch(url, {
       method: "POST",
@@ -159,7 +162,15 @@ export function createCodexProvider(
     runnerIntegrationId: "codex",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
-    signIns: [signIn],
-    defaultSignIn: { subscription: "device" },
+    signIns: [
+      signIn,
+      defineApiKeySignIn(
+        "OpenAI",
+        "https://api.openai.com/v1/models",
+        (key) => ({ Authorization: `Bearer ${key}` }),
+        request,
+      ),
+    ],
+    defaultSignIn: { subscription: "device", api_key: "api-key" },
   };
 }

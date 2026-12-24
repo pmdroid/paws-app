@@ -266,6 +266,7 @@ test("a replaced in-flight device poll cannot report sign-in success", async () 
               return provider.signIns[0].poll(device);
             },
           },
+          provider.signIns[1],
         ],
       },
     ],

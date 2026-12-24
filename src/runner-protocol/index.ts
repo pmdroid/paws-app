@@ -246,8 +246,6 @@ export {
 export {
   RUNNER_AGENT_CREDENTIAL_FILES,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
-  RUNNER_AGENT_SIGN_INS,
-  runnerAgentSignInRefusal,
   RunnerAgentCredentialSchema,
   accessCredentialFiles,
   accessCredentialExpiry,
