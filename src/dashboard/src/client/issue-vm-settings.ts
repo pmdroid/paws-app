@@ -37,6 +37,7 @@ type Host = {
   settings: HostSize;
   slots: { slots: number; reason: string };
 };
+const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
@@ -219,6 +220,7 @@ export function createIssueVmSettings() {
   let loaded = false;
   let limits: Partial<Limits> | null = null;
   let spend: Spend | null = null;
+  let order: string[] = [];
   let providers: VmProviderStatus | null = null;
   let vms: IssueVmRow[] | null = null;
   let members: Member[] = [];
@@ -575,6 +577,26 @@ export function createIssueVmSettings() {
       ? `<p>${label ? `${esc(label)} ` : ""}${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
       : "";
   };
+  const orderRow = () => {
+    const rows = order.map((provider, index) => {
+      const name = esc(issueVmProviderLabel(provider));
+      const move = (direction: string, offset: number) =>
+        `<button class="btn compact" data-variant="ghost" type="button" data-move="${offset}" data-index="${index}" aria-label="Move ${name} ${direction}"${off()}>Move ${direction}</button>`;
+      const actions = admin()
+        ? `<span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span>`
+        : "";
+      return `<li><span>${index + 1}. ${name}</span>${actions}</li>`;
+    });
+    return settingsRow(
+      {
+        label: "Placement order",
+        hint:
+          "After checking VM hosts, Paws tries available providers in this order for new issue VMs." +
+          (admin() ? " Changes apply immediately." : ""),
+      },
+      `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
+    );
+  };
   const providersSection = () => {
     const link = `<a href="${routeHref({ view: "workspace", page: "runner-vms" })}">Workspace › Runner VMs</a>`;
     const rows = (providers?.plugins ?? []).map((plugin) => {
@@ -589,7 +611,7 @@ export function createIssueVmSettings() {
         `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}</div>`,
       );
     });
-    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${rows.join("")}${settingsRow(
+    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${settingsRow(
       {
         label: "Provider plugins",
         hint: "Turn a provider on or off, save its key and choose a snapshot.",
@@ -636,7 +658,10 @@ export function createIssueVmSettings() {
       paintSettingsActions(settingsTag("View only"));
       const lede = document.querySelector(".settings-lede");
       if (lede) lede.textContent = MEMBER_LEDE;
-      renderMarkup(root, `<div>${intro}${memberSizesSection()}</div>`);
+      renderMarkup(
+        root,
+        `<div>${intro}${settingsSection("Cloud providers")}${orderRow()}${memberSizesSection()}</div>`,
+      );
       return;
     }
     // Grants and new hosts apply at once, so their fields belong to forms outside the saved one.
@@ -726,6 +751,9 @@ export function createIssueVmSettings() {
     };
     await Promise.all([
       spendLoad(),
+      attempt("order", async () => {
+        order = await request<string[]>(engine!, ORDER_PATH);
+      }),
       loadVms(),
       attempt(admin() ? "grants" : "limits", fetchMembers),
       ...(admin()
@@ -917,6 +945,30 @@ export function createIssueVmSettings() {
       repaint();
       return;
     }
+    const move = target.closest<HTMLElement>("[data-move]");
+    if (move && admin() && engine && !busy) {
+      const from = Number(move.dataset.index);
+      const to = from + Number(move.dataset.move);
+      const next = order.slice();
+      const provider = next[from]!;
+      next.splice(from, 1);
+      next.splice(to, 0, provider);
+      void run(
+        "order",
+        `${issueVmProviderLabel(provider)} moved to position ${to + 1}.`,
+        async () => {
+          order = await request<string[]>(engine!, ORDER_PATH, "PUT", next);
+        },
+      ).then(() => {
+        const index = order.indexOf(provider);
+        root
+          ?.querySelector<HTMLElement>(
+            `[data-index="${index}"][data-move="${move.dataset.move}"], [data-index="${index}"]:only-child`,
+          )
+          ?.focus();
+      });
+      return;
+    }
     const revoke = target.closest<HTMLElement>("[data-revoke]")?.dataset.revoke;
     if (!revoke || !engine || busy) return;
     void run("grants", "Grant revoked.", async () => {
@@ -936,6 +988,7 @@ export function createIssueVmSettings() {
       limits = null;
       spend = null;
       providers = null;
+      order = [];
       vms = null;
       members = [];
       failingDeletes = [];

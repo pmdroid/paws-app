@@ -92,6 +92,7 @@ const plugin = (id: string, label: string, status: object, canPlace = true) => (
 
 const shared = {
   ...statusApi(),
+  "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
   "/api/settings/issue-vm/spend": {
     month: "2026-12",
     spentUsd: 128.4,
