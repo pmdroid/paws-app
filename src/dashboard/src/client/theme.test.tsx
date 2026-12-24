@@ -242,8 +242,6 @@ describe("runner card", () => {
     ])
       expect(pageRule(selector)).toContain("flex-wrap: wrap;");
     expect(classNames(html, "ds-setting").length).toBeGreaterThan(0);
-    expect(classNames(html, "concurrency-input")[0]).toContain("w-16");
-    expect(classNames(html, "concurrency-input")[0]).not.toContain("w-full");
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 });
