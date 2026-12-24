@@ -17,6 +17,7 @@ const WORKSPACE_PAGE_IDS = [
   "integrations",
   "webhooks",
   "performance",
+  "required-accounts",
   "members",
   "audit",
   "plugins",

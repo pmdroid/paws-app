@@ -1,0 +1,158 @@
+import { journalCaught } from "../journal";
+import { readCsrfToken } from "./csrf";
+import { esc } from "./format";
+import { settingsStatus, settingsTable } from "./settings-markup";
+import { settingsAreEditable } from "./settings-pages";
+import { paintSaveBar } from "./settings-save-bar";
+import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
+import { workspaceReader } from "./workspace-identity";
+
+const agents = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+const choices = {
+  "": "Not required",
+  subscription: "Subscription",
+  api_key: "API key",
+  either: "Subscription or API key",
+};
+const labels = { ready: "Ready", wrong_type: "Wrong type", expired: "Expired", missing: "Missing" };
+type Agent = keyof typeof agents;
+type Requirements = Partial<Record<Agent, keyof typeof choices>>;
+type View = {
+  requirements: Requirements;
+  suggested: Agent[];
+  members: { name: string; states: Record<Agent, keyof typeof labels> }[];
+};
+
+function readiness(view: View, page: number) {
+  const saved = Object.keys(view.requirements) as Agent[];
+  const columns = saved.length ? saved : view.suggested;
+  const offset = page * 50;
+  const table = settingsTable({
+    label: "Member readiness",
+    columns: ["Member", ...columns.map((agent) => agents[agent])].map((label) => ({ label })),
+    empty: "No active members.",
+    rows: view.members.slice(offset, offset + 50).map((member) => ({
+      cells: [
+        esc(member.name),
+        ...columns.map((agent) => {
+          const state = member.states[agent];
+          return settingsStatus(
+            state === "ready" ? "ok" : state === "expired" ? "bad" : "attention",
+            labels[state],
+          );
+        }),
+      ],
+    })),
+  });
+  const count = view.members.length;
+  return (
+    settingsSection("Member readiness") +
+    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Requirements are off. This table shows the agents selected for writing and reviewing work."}</p>` +
+    table +
+    (count <= 50
+      ? ""
+      : `<div class="settings-buttons"><button class="btn compact" type="button" data-delta="-1" ${page ? "" : "disabled"}>Previous</button><span role="status">${offset + 1}–${Math.min(count, offset + 50)} of ${count}</span><button class="btn compact" type="button" data-delta="1" ${offset + 50 >= count ? "disabled" : ""}>Next</button></div>`)
+  );
+}
+
+const prefix = "required-accounts";
+export function createRequiredAccounts() {
+  let mounted: HTMLElement | undefined;
+  let reader = "";
+  return {
+    mount(root: HTMLElement, engine: string | null) {
+      if (!engine || !settingsAreEditable()) return;
+      const who = workspaceReader();
+      if (root === mounted && who === reader) return;
+      mounted = root;
+      reader = who;
+      const active = () =>
+        root === mounted && root.isConnected && who === workspaceReader() && settingsAreEditable();
+      const path = new URL("/api/settings/required-accounts", engine);
+      let page = 0;
+      let busy = false;
+      async function load(requirements?: Requirements) {
+        if (!active() || busy) return;
+        busy = true;
+        const selectors = Array.from(root.querySelectorAll("select"));
+        for (const field of selectors) field.disabled = true;
+        if (requirements) paintSaveBar(prefix, { busy: "Saving…" });
+        try {
+          const response = await fetch(path, {
+            cache: "no-store",
+            method: requirements ? "PUT" : "GET",
+            headers: requirements
+              ? { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) }
+              : {},
+            body: requirements ? JSON.stringify({ requirements }) : undefined,
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Could not load account requirements.");
+          if (active()) {
+            paintSaveBar(prefix, null);
+            paint(data, !!requirements);
+          }
+        } catch (error) {
+          journalCaught(error, "required-accounts.load", null);
+          if (!active()) return;
+          const message = error instanceof Error ? error.message : "Try again.";
+          if (requirements) paintSaveBar(prefix, { busy: null, error: message });
+          else renderMarkup(root, `<p role="alert">${esc(message)}</p>`);
+        } finally {
+          busy = false;
+          for (const field of selectors) field.disabled = false;
+        }
+      }
+      function paint(view: View, saved: boolean) {
+        const rows = (Object.keys(agents) as Agent[]).map((agent) => {
+          const id = "require-" + agent;
+          const options = Object.entries(choices)
+            .map(
+              ([value, text]) =>
+                `<option value="${value}"${view.requirements[agent] === value ? " selected" : ""}>${text}</option>`,
+            )
+            .join("");
+          return settingsRow(
+            {
+              label: agents[agent],
+              controlId: id,
+              hint: view.suggested.includes(agent)
+                ? "Suggested by your agent settings."
+                : undefined,
+            },
+            `<select id="${id}" name="${agent}">${options}</select>`,
+          );
+        });
+        page = Math.max(0, Math.min(page, Math.ceil(view.members.length / 50) - 1));
+        renderMarkup(
+          root,
+          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${readiness(view, page)}</div>`,
+          { preserveEdits: false },
+        );
+        const form = root.querySelector("form")!;
+        form.onchange = () => paintSaveBar(prefix, { busy: null });
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          const entries = Array.from(form.querySelectorAll("select"))
+            .filter((s) => s.value)
+            .map((s) => [s.name, s.value]);
+          void load(Object.fromEntries(entries));
+        };
+        form.onreset = () => paintSaveBar(prefix, null);
+        const table = root.querySelector<HTMLElement>("[data-readiness]")!;
+        table.onclick = (e) => {
+          const delta = (e.target as HTMLElement).closest("button")?.dataset.delta;
+          if (!delta) return;
+          page += Number(delta);
+          renderMarkup(table, readiness(view, page));
+        };
+      }
+      renderMarkup(
+        root,
+        '<p class="settings-empty" role="status">Loading account requirements…</p>',
+      );
+      void load();
+    },
+  };
+}
