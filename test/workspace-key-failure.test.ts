@@ -156,7 +156,6 @@ async function saveKey(key: string) {
 }
 
 let turns = 0;
-/** A turn on the item's VM that ends with the given agent error. */
 async function failTurn(
   item: string,
   outcome: { authRequired: boolean; errorMessage: string },

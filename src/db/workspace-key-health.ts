@@ -13,7 +13,6 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 
 export const WORKSPACE_KEY_RECHECK_MS = 10 * 60_000;
 
-/** What the person who asked for the work reads while an admin replaces the key. */
 export function workspaceKeyWaitLine(agent: string): string {
   return `Waiting for the workspace's ${runnerAgentName(agent)} key. An admin has been told.`;
 }
@@ -24,7 +23,7 @@ type KeyState = {
   failures: number;
   reason?: "refused" | "used-up";
   since?: number;
-  /** Null when only an admin can end the failure. */
+  // Invariant: Null when only an admin can end the failure.
   checkAt?: number | null;
   passedAt?: number;
 };
@@ -56,7 +55,7 @@ export function* isWorkspaceKeySteps(q: Q, accountId: string | undefined): Steps
   return row !== undefined;
 }
 
-/** False when the failed turn began before the current key was saved or last passed a check. */
+// Invariant: False when the failed turn began before the current key was saved or last passed a check.
 export function* recordWorkspaceKeyFailureSteps(
   q: Q,
   input: { accountId: string; usedUp: boolean; startedAt: number; now: number },
@@ -109,7 +108,7 @@ export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<Fai
   return failed;
 }
 
-/** Takes the next check of a failed key, or null when it is not due or another process took it. */
+// Invariant: Takes the next check of a failed key, or null when it is not due or another process took it.
 export function* claimWorkspaceKeyCheckSteps(
   q: Q,
   key: FailedWorkspaceKey,

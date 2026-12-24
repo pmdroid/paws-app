@@ -141,7 +141,7 @@ export type PlacementDisposition = {
   retryable: boolean;
   modelMissing?: string;
   usageLimit?: { resetsAt: number | null; recheckAt?: number };
-  /** The workspace's own key failed, so no other VM can run the work either. */
+  // Why: The workspace's own key failed, so no other VM can run the work either.
   workspaceKeyFailed?: true;
 };
 export type RunnerPlacement = {

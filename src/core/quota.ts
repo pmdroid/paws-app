@@ -151,7 +151,7 @@ export function usageLimitCause(resetsAt: number | null): string {
 const KEY_USED_UP =
   /credit\s+balance\s+is\s+too\s+low|insufficient[\s_]+(?:quota|credits?|funds|balance)|used\s+all\s+(?:available\s+)?credits|requires\s+more\s+credits|exceeded\s+your\s+current\s+quota|spending\s+limit/i;
 
-/** An API key without credit, which waiting does not fix, unlike a rate limit. */
+// Why: An API key without credit, which waiting does not fix, unlike a rate limit.
 export function apiKeyUsedUp(message: string | undefined): boolean {
   return message !== undefined && KEY_USED_UP.test(message.slice(0, 16_384));
 }
