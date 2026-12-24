@@ -13,6 +13,7 @@ import {
   connectedRepositorySteps,
   decideIssueSplitSteps,
   enqueueOutboxOnceSteps,
+  enqueueFollowUpIssuesSteps,
   getIssueSplitSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
@@ -42,7 +43,8 @@ import { askSteps, restartSteps } from "./operations";
 
 export const SPLIT_TOOL = "propose_split";
 
-const nativeSplitItem = (item: WorkItemRecord) => pawsOnlySession(item) && item.issue === null;
+const nativeSplitItem = (item: WorkItemRecord) =>
+  pawsOnlySession(item) && (item.issue === null || !!item.issueInstance);
 
 const text = (description: string) => ({ type: "string", description });
 
@@ -330,6 +332,19 @@ function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: nu
       now,
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
+    if (item.issueInstance)
+      yield* enqueueFollowUpIssuesSteps(
+        q,
+        item.id,
+        {
+          key: "split:" + current.id,
+          from: "split",
+          repository,
+          drafts: current.drafts,
+          itemIds: saved.items.map((entry) => entry.id),
+        },
+        now,
+      );
     yield* recordSplitFiledSteps(
       q,
       current.id,
