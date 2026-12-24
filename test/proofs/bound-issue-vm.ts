@@ -54,7 +54,6 @@ import { RunnerCommandSchema } from "../../src/runner-protocol";
 import {
   createRunnerPlacement,
   itemOwnerHasEligibleRunnerSteps,
-  ownRunnerFreeSteps,
   itemOwnerScopeSteps,
 } from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
@@ -194,10 +193,7 @@ export default {
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
-        ownRunnerFree: (q, itemId, profile, at) =>
-          ownRunnerFreeSteps(q, store, { itemId, ...profile, now: at }),
         eligibleRunner: async () => null,
-        issueVmProvidersAvailable: () => providerEnabled,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
           if (!scope) throw new Error("No item owner");

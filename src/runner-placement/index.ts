@@ -20,7 +20,7 @@ export {
 export type PlacementPurpose = "prepare" | "work" | "helper";
 
 export type EligibleRunnerReason =
-  | "own"
+  | "personal"
   | "issue-vm"
   | "not-yours"
   | "vm-host"
@@ -43,7 +43,6 @@ export type EligibleRunnersInput = {
   purpose: PlacementPurpose;
   now?: number;
   includeRevoked?: boolean;
-  checkPaused?: boolean;
 };
 export type EligibleRunner = {
   id: string;
@@ -60,7 +59,6 @@ export type EligibleRunner = {
   reason: EligibleRunnerReason;
   upgradingTo?: string;
   diskFull?: string;
-  readyWhenResumed?: true;
 };
 export type RepositoryRefusal = {
   runnerId: string;
@@ -175,7 +173,6 @@ export {
   modelProbeFailuresSteps,
   modelProbeSaves,
   openRouterModel,
-  ownRunnerFreeSteps,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
   type AccountRefusal,

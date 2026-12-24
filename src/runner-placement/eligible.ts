@@ -57,21 +57,13 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     let upgradingTo: string | null = null;
     let diskFull: string | undefined;
-    const checkedPause =
-      status === "paused" &&
-      input.checkPaused &&
-      runner.isolation === "none" &&
-      runner.ownerId === input.ownerUserId;
-    const checkedReason = yield* reasonSteps();
-    const readyWhenResumed = checkedPause && checkedReason === "own";
-    const reason = readyWhenResumed ? "paused" : checkedReason;
+    const reason = yield* reasonSteps();
     runners.push({
       ...runner,
-      eligible: reason === "own" || reason === "issue-vm",
+      eligible: reason === "issue-vm",
       reason,
       ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
-      ...(readyWhenResumed ? { readyWhenResumed: true } : {}),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (input.agent && !SUPPORTED_AGENTS.some((agent) => agent === input.agent))
@@ -79,13 +71,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
       const own = input.ownerUserId !== null && runner.ownerId === input.ownerUserId;
-      if (!own && runner.isolation !== "issue_vm") return "not-yours";
+      // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
+      if (runner.isolation !== "issue_vm") return own ? "personal" : "not-yours";
       const member = yield* workspaceMemberSteps(q, input.workspaceId, runner.ownerId);
       if (!workspaceMemberUsable(member)) return "owner-inactive";
       if (!isWorkspaceAdmin(member.role) && !member.teamIds.includes(input.teamId))
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
-      if (status !== "active" && !checkedPause) return "paused";
+      if (status !== "active") return "paused";
       upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
       if (upgradingTo !== null) return "upgrading";
       if (input.purpose !== "prepare") {
@@ -96,7 +89,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
-        if (input.agent !== undefined && !checkedPause) {
+        if (input.agent !== undefined) {
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
@@ -122,7 +115,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           if (!healthy) return expired ? "auth-expired" : "agent-not-signed-in";
         }
       }
-      return own ? "own" : "issue-vm";
+      return "issue-vm";
     }
   }
   return runners;
@@ -168,8 +161,7 @@ export function* runnerSetupNeedSteps(
   if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent)))
     return { reason: "no-agent-account", agent };
   if (runners.some((runner) => runner.eligible)) return null;
-  const usable = (runner: EligibleRunner) =>
-    runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
+  const usable = (runner: EligibleRunner) => runner.isolation === "issue_vm";
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
     const { expiredLabel } = yield* ownerAgentSignInSteps(q, owner, agent);
     if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
@@ -315,6 +307,7 @@ export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: 
 
 const OUT_OF_SCOPE = new Set<EligibleRunnerReason>([
   "not-yours",
+  "personal",
   "revoked",
   "owner-inactive",
   "owner-not-in-team",

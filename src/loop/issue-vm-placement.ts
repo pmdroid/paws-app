@@ -6,7 +6,6 @@ import {
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
-  workspaceMemberSteps,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
@@ -15,20 +14,12 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { issueVmAllowanceSteps } from "../issue-vm";
-import { journalCaught } from "../journal";
 import type { RepositoryConfig } from "../repository-config";
-import { itemOwnerScopeSteps } from "../runner-placement";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { missingAgentAccountSteps, type MissingAgentAccount } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
-import {
-  issueVmsOffSteps,
-  ownerRunnerInsteadSteps,
-  settleItemAwake,
-  type RunnerWaitState,
-} from "./runner-waits";
+import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
 
 type Settings = ReturnType<typeof loadSettings>;
 type Options = RunnerWaitState["options"];
@@ -63,7 +54,6 @@ export async function prepareIssueVm(
   state: IssueVmPlacementState,
   item: WorkItemRecord,
   issueVm: NonNullable<Options["issueVm"]>,
-  ownFirst = false,
 ) {
   const config = loadSettings(state.options.pawsRoot);
   if (
@@ -72,9 +62,6 @@ export async function prepareIssueVm(
   )
     await state.readRepositoryAdmission(item);
   const now = state.now();
-  if (ownFirst && item.brief?.issueVmIntake)
-    await state.store.transaction((q) => ownerRunnerInsteadSteps(state, q, item.id));
-  if (ownFirst && (await ownRunnerFree(state, item, config, now))) return null;
   const prepared = await state.store.transaction(function* (q: Q) {
     if (!hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) {
       const profiles = yield* state.admissionProfilesSteps(q, item, config);
@@ -90,26 +77,6 @@ export async function prepareIssueVm(
     return false;
   }
   return prepared;
-}
-
-async function ownRunnerFree(
-  state: IssueVmPlacementState,
-  item: WorkItemRecord,
-  config: Settings,
-  now: number,
-): Promise<boolean> {
-  const check = state.options.ownRunnerFree;
-  if (!check) return false;
-  return state.store
-    .run(function* (q: Q) {
-      if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) return false;
-      const profiles = yield* state.admissionProfilesSteps(q, item, config);
-      return profiles ? yield* check(q, item.id, profiles.implementer, now) : false;
-    })
-    .catch((error: unknown) => {
-      journalCaught(error, "orchestrator.ownRunnerFree", item.id, undefined, state.options.journal);
-      return false;
-    });
 }
 
 export function* placeAndReportIssueVmSteps(
@@ -148,12 +115,7 @@ export function* itemRunnersSteps(
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.cancelRequested) return { missing: "discard" };
   if (!config) return { missing: "settings_unavailable" };
-  if (
-    item.brief?.issueVmIntake &&
-    !(yield* issueVmsOffSteps(state, q, itemId)) &&
-    !(yield* ownerRunnerInsteadSteps(state, q, itemId))
-  )
-    return { missing: "vm_intake" };
+  if (item.brief?.issueVmIntake) return { missing: "vm_intake" };
   const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
   if (!profile)
     return state.repositoryAdmissions.get(itemId)?.version === item.version ||
@@ -179,15 +141,7 @@ export function* itemRunnersSteps(
     if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
       modelVerdicts.set(itemId, verdicts);
   }
-  if (!state.options.issueVm) return verdicts;
-  const scope = yield* itemOwnerScopeSteps(q, itemId);
-  if (!scope) return verdicts;
-  const vmOwner = { workspaceId: scope.workspaceId, memberUserId: scope.ownerUserId };
-  if ((yield* issueVmAllowanceSteps(q, { ...vmOwner, at: state.now() })) !== 0) return verdicts;
-  if (!verdicts.noOwnRunner) return { ...verdicts, issueVmsOff: true };
-  const member = yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId);
-  const text = `No runner can take this issue: ${member?.name ?? "Its owner"} has no runner and issue VMs are off.`;
-  return { ...verdicts, issueVmsOff: true, runnerHold: { text } };
+  return verdicts;
 }
 
 export function* ownerHasRunnerSteps(

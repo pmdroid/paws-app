@@ -312,7 +312,8 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
   const expired = missing.filter((agent) => agents[agent] === "expired");
   const list = (values: readonly ("claude" | "codex")[]) =>
     values.map((agent) => names[agent]).join(" and ");
-  if (runner.state !== "ready")
+  const where = runner.state === "ready" ? runner.name : "issue VMs";
+  if (runner.state !== "ready" && runner.state !== "issue-vm")
     steps.push({
       title: "Claude and Codex",
       state: "later",
@@ -325,7 +326,10 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
       title: "Claude and Codex",
       state: "done",
       label: "Connected",
-      detail: `Both have healthy accounts bound to ${runner.name}.`,
+      detail:
+        runner.state === "ready"
+          ? `Both have healthy accounts bound to ${where}.`
+          : "Both have healthy accounts.",
     });
   else {
     const note = expired.length > 0 ? ` The ${list(expired)} account sign-in expired.` : "";
@@ -333,7 +337,7 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
       title: "Claude and Codex",
       state: "needed",
       label: expired.length > 0 ? "Sign-in expired" : "Needed",
-      detail: `Ask a workspace admin to add or reconnect ${list(missing)} in Settings › Agent accounts for ${runner.name}.${note}`,
+      detail: `Ask a workspace admin to add or reconnect ${list(missing)} in Settings › Agent accounts for ${where}.${note}`,
       actions: [
         {
           href: dashboardPath("/settings/agent-accounts"),
@@ -393,8 +397,8 @@ export function onboardingPage(input: OnboardingPageInput): Response {
   const id = `<strong>${escape(input.identifier)}</strong>`;
   const { runner } = input.readiness;
   const lead =
-    remaining === 0 && runner.state === "ready"
-      ? `You're set up. Paws runs ${id} on ${escape(runner.name)}.`
+    remaining === 0
+      ? `You're set up. Paws runs ${id} ${runner.state === "ready" ? `on ${escape(runner.name)}` : "in an issue VM"}.`
       : `${remaining === 1 ? "One more step" : `${remaining} more steps`} before Paws starts ${id}.`;
   const items = steps
     .map(

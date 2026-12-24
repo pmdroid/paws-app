@@ -2,7 +2,6 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runDir } from "../acp";
-import { loadSettings, resolveAgentProfiles } from "../config";
 import {
   JOB_KIND,
   RUNNER_CAPACITY_WAIT_MS,
@@ -16,26 +15,14 @@ import {
 import {
   accrueAwake,
   activeRunnerIdsSteps,
-  afterCommit,
   getWorkItemSteps,
-  hasLiveIssueVm,
-  latestItemIssueVmSteps,
   markJobAwakeWait,
-  releaseIssueVmSteps,
   runnerCapacityWait,
   type Db,
   type Job,
-  type Q,
   type RunnerCapacityWaitState,
-  type Steps,
 } from "../db";
-import { journal, journalCaught } from "../journal";
-import { issueVmAllowanceSteps } from "../issue-vm";
-import {
-  PlacementUnavailableError,
-  capacityWaitReadySteps,
-  itemOwnerScopeSteps,
-} from "../runner-placement";
+import { capacityWaitReadySteps } from "../runner-placement";
 import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
@@ -47,54 +34,6 @@ export type RunnerWaitState = {
   readonly shuttingDown: () => boolean;
   readonly now: () => number;
 };
-
-export function* issueVmsOffSteps(
-  state: Pick<RunnerWaitState, "options" | "now">,
-  q: Q,
-  itemId: string,
-): Steps<boolean> {
-  const { issueVm, issueVmsOn, issueVmProvidersAvailable } = state.options;
-  if (!issueVm || issueVmProvidersAvailable?.() === false) return true;
-  const scope = yield* itemOwnerScopeSteps(q, itemId);
-  if (!scope) return false;
-  const owner = {
-    workspaceId: scope.workspaceId,
-    memberUserId: scope.ownerUserId,
-    at: state.now(),
-  };
-  if (issueVmsOn) return !(yield* issueVmsOn(q, owner));
-  return (yield* issueVmAllowanceSteps(q, owner)) === 0;
-}
-
-export function* ownerRunnerInsteadSteps(
-  state: Pick<RunnerWaitState, "options" | "now">,
-  q: Q,
-  itemId: string,
-): Steps<boolean> {
-  const preview = state.options.intakePlacement?.previewSteps;
-  const item = yield* getWorkItemSteps(q, itemId);
-  if (!preview || !item?.brief?.issueVmIntake || !item.sessionKey || item.state !== "queued")
-    return false;
-  const vm = yield* latestItemIssueVmSteps(q, itemId);
-  const live = hasLiveIssueVm(vm);
-  if (live && (vm!.state !== "creating" || vm!.runnerId !== null)) return false;
-  try {
-    const candidates = yield* preview(q, {
-      sessionId: item.sessionKey,
-      purpose: "work",
-      role: "implementer",
-      profile: resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
-    });
-    if (!candidates.length) return false;
-  } catch (error) {
-    if (!(error instanceof PlacementUnavailableError)) throw error;
-    journalCaught(error, "runner-waits.ownerRunnerInstead.preview", itemId);
-    return false;
-  }
-  if (live && !(yield* releaseIssueVmSteps(q, { id: vm!.id, now: state.now() }))) return false;
-  if (live) afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${itemId}`));
-  return true;
-}
 
 export async function nextRunnerWait(
   state: RunnerWaitState,
