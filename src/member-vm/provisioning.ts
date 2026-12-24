@@ -5,8 +5,6 @@ import {
   PINNED_MISE,
   PINNED_TAILSCALE,
   type ExeDevBootstrap,
-  type InstallStatus,
-  type StartInstallResult,
   type VmProvider,
   type VmProviderId,
 } from "../provisioning";
@@ -32,7 +30,7 @@ export type MemberVmProvisioningSource = {
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
   // Each operation stays resumable; the member-VM job still persists progress between polls.
-  guardInstall?: <T extends StartInstallResult | InstallStatus>(
+  guardBootstrap?: <T>(
     provider: VmProviderId,
     name: string,
     action: () => Promise<T>,
@@ -61,25 +59,32 @@ export function createMemberVmProvisioning(
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
     const size = source.sizes?.[id];
+    const guard = <T>(name: string, action: () => Promise<T>) =>
+      source.guardBootstrap ? source.guardBootstrap(id, name, action) : action();
     const vm = {
       provider,
-      mintEnrollment: control.mintEnrollment,
+      mintEnrollment: (member, input) =>
+        guard(input.name, async () => control.mintEnrollment(member, input)),
       ...(size && { size }),
       requireInboundBeforeBootstrap: source.requireInboundBeforeBootstrap?.has(id) ?? false,
-    };
-    const withInstallGuard = (bootstrap: ExeDevBootstrap): ExeDevBootstrap => {
-      const guard = source.guardInstall;
-      if (!guard) return bootstrap;
+    } satisfies Omit<MemberVmProvisioning, "bootstrap">;
+    const guarded = (bootstrap: ExeDevBootstrap): ExeDevBootstrap => {
+      if (!source.guardBootstrap) return bootstrap;
       return {
         ...bootstrap,
-        startInstall: (name, token) => guard(id, name, () => bootstrap.startInstall(name, token)),
-        installStatus: (name, mode) => guard(id, name, () => bootstrap.installStatus(name, mode)),
+        startInstall: (name, token) => guard(name, () => bootstrap.startInstall(name, token)),
+        installStatus: (name, mode) => guard(name, () => bootstrap.installStatus(name, mode)),
+        stageToken: (name, token) => guard(name, () => bootstrap.stageToken(name, token)),
+        joinTailnet: (name) => guard(name, () => bootstrap.joinTailnet(name)),
+        enroll: (name) => guard(name, () => bootstrap.enroll(name)),
+        resetIdentity: (name) => guard(name, () => bootstrap.resetIdentity(name)),
+        startRunner: (name, mode) => guard(name, () => bootstrap.startRunner(name, mode)),
       };
     };
     if (source.bootstrap)
       return {
         ...vm,
-        bootstrap: withInstallGuard(source.bootstrap),
+        bootstrap: guarded(source.bootstrap),
       };
     if (!source.runnerUrl && control.port === undefined)
       throw new Error(
@@ -105,6 +110,6 @@ export function createMemberVmProvisioning(
       serverCa: source.serverCa ?? null,
       tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
     });
-    return { ...vm, bootstrap: withInstallGuard(bootstrap) };
+    return { ...vm, bootstrap: guarded(bootstrap) };
   };
 }
