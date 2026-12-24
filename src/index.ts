@@ -2034,6 +2034,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agentAuth,
     secretsDir: paths.secretsDir,
     provider: accountProvider,
+    requiredAgents: () =>
+      Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
   const sessionMovesStop = new AbortController();
   const memberVmUsability: VmProviderUsabilitySource = {
