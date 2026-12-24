@@ -1220,7 +1220,8 @@ describe("Linear source in the source host", () => {
   test("a webhook secret saved in the settings checks the next delivery", async () => {
     const store = await tempStore();
     const home = tempHome();
-    const wired = await wireLinear(store.db, fakeLinear(), "ada@example.com", {
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear, "ada@example.com", {
       env: {},
       paths: { home, secretsDir: join(home, "secrets") },
     });
@@ -1233,8 +1234,33 @@ describe("Linear source in the source host", () => {
       expect(await deliver(1, "first")).toBe(401);
       await save("first");
       expect(await deliver(1, "first")).toBe(200);
-      await save("second");
-      expect([await deliver(2, "first"), await deliver(3, "second")]).toEqual([401, 200]);
+      const second = await wireSourceHost(store.db, {
+        env: {},
+        paths: { home, secretsDir: join(home, "secrets") },
+        linearPlugin: true,
+        linearWebhooks: true,
+        linearFetch: linear.fetch,
+        secrets: {
+          seal: (_name, value) => "sealed:" + value,
+          open: (_name, text) => text.slice("sealed:".length),
+        },
+      });
+      try {
+        await second.host.start();
+        expect(await second.linearSource!.webhookSecrets()).toEqual(["first"]);
+        await second.host.saveSettings("workspace", "linear", {
+          clientId,
+          clientSecret,
+          webhookSecret: "second",
+        });
+        expect([await deliver(2, "first"), await deliver(3, "second")]).toEqual([401, 200]);
+        await second.host.disconnect("workspace", "linear");
+        expect(await wired.linearSource!.webhookSecrets()).toEqual([]);
+        expect(await deliver(4, "second")).toBe(401);
+      } finally {
+        await second.host.stop();
+        await second.intake.stop();
+      }
     } finally {
       await host.stop();
       await intake.stop();

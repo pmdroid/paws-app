@@ -62,6 +62,7 @@ export function* issueSourceInstallSteps(
 export function* issueSourceInstallsSteps(
   q: Q,
   workspaceId: string | null,
+  source?: string,
 ): Steps<IssueSourceInstallRecord[]> {
   const table = q.t.issueSourceInstall;
   const rows = yield* q.all(
@@ -69,7 +70,10 @@ export function* issueSourceInstallsSteps(
       .select()
       .from(table)
       .where(
-        workspaceId === null ? eq(table.state, "connected") : eq(table.workspaceId, workspaceId),
+        and(
+          workspaceId === null ? eq(table.state, "connected") : eq(table.workspaceId, workspaceId),
+          source === undefined ? undefined : eq(table.source, source),
+        ),
       )
       .orderBy(asc(table.source), asc(table.id)),
   );
