@@ -75,7 +75,7 @@ import {
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
-import { createFollowUpRoute } from "../follow-ups";
+import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -1147,6 +1147,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === FINDING_GROUPS_API_PATH) {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
     return (await handleFindingGroupsRequest(request, {
+      saveGroup: saveFindingGroupSteps,
       store: secrets.store,
       ...(principal ? { principal } : {}),
       ...(sessionIds ? { sessionIds } : {}),
