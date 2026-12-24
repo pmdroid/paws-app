@@ -19,20 +19,9 @@ export default {
           : [],
     })),
   linearTaskModes: true,
+  intakeHelper: async ({ purpose }) =>
+    purpose === "classify" ? { mode: "answer", understood: "Explain the widgets." } : null,
   agent(input) {
-    if (input.purpose === "classify")
-      return [
-        {
-          type: "update",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: {
-              type: "text",
-              text: '> {"mode":"answer","understood":"Explain the widgets."}',
-            },
-          },
-        },
-      ];
     if (input.purpose === "answer")
       throw new RecoveryBudgetExhausted(
         3,

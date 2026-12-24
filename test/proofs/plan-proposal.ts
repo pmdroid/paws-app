@@ -25,12 +25,12 @@ export default {
   summary:
     "Paws asks the agent to fix an invalid plan once per turn and still files stored drafts.",
   linearTaskModes: true,
+  intakeHelper: async ({ purpose }) => (purpose === "classify" ? { mode: "plan" } : null),
   agent(input) {
-    if (input.purpose !== "classify" && input.purpose !== "plan") return [];
-    const body =
-      input.purpose === "classify"
-        ? JSON.stringify({ mode: "plan" })
-        : JSON.stringify({ subIssues: [first, [2, 5].includes(++plans) ? second : invalid] });
+    if (input.purpose !== "plan") return [];
+    const body = JSON.stringify({
+      subIssues: [first, [2, 5].includes(++plans) ? second : invalid],
+    });
     return [
       {
         type: "update",
@@ -39,6 +39,7 @@ export default {
     ];
   },
   async run(proof) {
+    plans = 0;
     const open = () => findOpenQuestion(proof.store, ACME.sessionId);
     const prompts = () => proof.launches.filter(({ purpose }) => purpose === "plan");
     await proof.delegate();
