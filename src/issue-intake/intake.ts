@@ -406,15 +406,16 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     for (const id of ids) {
       const child = await read(id);
       const line = child && closing(child);
+      if (!child || !line || child.brief.externalId !== id)
+        return { outcome: "refused", reason: "Paws could not read a valid sub-issue." };
+      const teamId = child.brief.team?.id;
       if (
-        !child ||
-        !line ||
-        child.brief.externalId !== id ||
-        child.brief.team?.id !== reading.brief.team?.id
+        teamId !== reading.brief.team?.id &&
+        (!teamId || !reading.brief.team?.id || (await provider.canReadTeam?.(teamId)) !== true)
       )
         return {
           outcome: "refused",
-          reason: "Paws could not read a valid sub-issue in the same team.",
+          reason: "Paws could not verify access to the sub-issue’s team.",
         };
       children.push({ ...child, blockedBy: child.blockedBy ?? [], closingLine: line });
     }

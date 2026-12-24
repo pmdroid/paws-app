@@ -928,11 +928,16 @@ test.each(["limit", "different team", "cycle", "late refusal"])(
         externalId,
         key: "FAKE-" + externalId,
         title: externalId,
-        ...(failure === "different team" && externalId === "b"
-          ? { team: { id: "other", name: null } }
-          : {}),
+        team: {
+          id: failure === "different team" && externalId === "b" ? "other" : "home",
+          name: null,
+        },
       });
-    const parent = { ...remote.issues.get("iss-1")!, openChildIds };
+    const parent = {
+      ...remote.issues.get("iss-1")!,
+      team: { id: "home", name: null },
+      openChildIds,
+    };
     remote.issues.set("iss-1", parent);
     if (failure === "cycle") {
       remote.blockers.set("a", ["b"]);
