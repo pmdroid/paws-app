@@ -104,6 +104,7 @@ export async function probeRunnerPlacement(
           workspaceId: workspace.id,
           ownerUserId: userId,
           name: id!,
+          isolation: userId === owner ? "issue_vm" : "none",
           status: "active",
           createdAt: now,
           lastSeenAt: now,
@@ -470,7 +471,7 @@ export async function probeRunnerPlacement(
       { preferred: "second", sameModelDenied: true },
     );
     await placement.candidates(request);
-    await setIsolation("issue_vm");
+    await setIsolation("none");
     await assert.rejects(
       () =>
         db.transaction(function* (q) {
@@ -488,7 +489,7 @@ export async function probeRunnerPlacement(
         }),
       /selection authority changed/,
     );
-    await setIsolation("none");
+    await setIsolation("issue_vm");
     observe("Policy changes between selection and assignment cannot admit stale authority", true, {
       denied: true,
     });

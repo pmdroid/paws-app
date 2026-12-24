@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { eq, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
