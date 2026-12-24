@@ -150,14 +150,11 @@ test("one runner batch supplies Rulecheck, command and probe receipts and a repe
   expect(commands).toEqual(["checks"]);
 });
 
-test("the stage preserves the Closeout handoff, cancellation and the original host error", async () => {
+test("the stage preserves the Closeout handoff and the original host error", async () => {
   const { gate, host, commands } = fixture();
   gate.next = { decision: "rejected", exhausted: false, summary: "missing shelf" };
   expect(await runChecksStage(request, host)).toBe(gate.next);
   const error = new Error("runner capacity wait");
-  await expect(runChecksStage(request, { ...host, signal: AbortSignal.abort(error) })).rejects.toBe(
-    error,
-  );
   await expect(
     runChecksStage(request, {
       ...host,

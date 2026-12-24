@@ -7392,7 +7392,6 @@ export class Orchestrator {
     };
     try {
       return await runChecksStage(request, {
-        signal: deps.signal,
         remote: !!this.options.remoteExecution,
         decide,
         reportDir,

@@ -10,7 +10,6 @@ import { readRulecheckResult } from "./incomplete-report";
 import { withStageContext } from "./stage-context";
 
 type ChecksHost = {
-  signal?: AbortSignal;
   decide: boolean;
   remote: boolean;
   reportDir: string;
@@ -55,7 +54,8 @@ export async function runChecksStage(
   const mode = host.rulecheckMode;
   const stage = await withStageContext<"readCheckResults" | "runChecks">(
     definition,
-    { signal: host.signal ?? new AbortController().signal },
+    /* Why: Closeout stops its own work when the operation is aborted and still returns a verdict to record. A signal here would discard that verdict. */
+    { signal: new AbortController().signal },
     {
       async readCheckResults() {
         if (!host.decide) return;
