@@ -1,5 +1,11 @@
+import {
+  PLUGIN_API_VERSION,
+  type AgentProvider,
+  type AgentDeviceSignIn,
+  type AgentCredential,
+} from "../../api";
 import { z } from "zod";
-import type { AuthProvider } from "./codex";
+
 const metadata = z.object({
   server: z.string(),
   accountID: z.string(),
@@ -30,7 +36,7 @@ const stored = z.object({
 export function createOpencodeProvider(
   server = "https://opencode.ai/console",
   now = Date.now,
-): AuthProvider<OpencodeTokens> {
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn] } {
   async function post(path: string, body: Record<string, string | boolean>) {
     return fetch(`${server}/${path}`, {
       method: "POST",
@@ -76,8 +82,38 @@ export function createOpencodeProvider(
       metadata: value.org_id ? { ...data, orgID: value.org_id } : data,
     };
   }
-  return {
-    async startDevice() {
+  function readTokens({ files, expiresAt }: AgentCredential): OpencodeTokens {
+    const file = files.find((entry) => entry.path === PATH);
+    const value = stored.parse(JSON.parse(Buffer.from(file?.data ?? "", "base64").toString()));
+    return { expiresAt, access: value.access, refresh: value.refresh, metadata: value.metadata };
+  }
+  function credential(value: OpencodeTokens): AgentCredential {
+    const json = JSON.stringify({
+      type: "oauth",
+      methodID: "device",
+      access: value.access,
+      refresh: value.refresh,
+      expires: value.expiresAt,
+      metadata: value.metadata,
+    });
+    return {
+      expiresAt: value.expiresAt,
+      files: [{ path: PATH, data: Buffer.from(json).toString("base64") }],
+    };
+  }
+  const signIn: AgentDeviceSignIn = {
+    kind: "device",
+    id: "device",
+    billing: "subscription",
+    runnerFiles({ files }) {
+      if (files.length !== 1 || files[0]?.path !== PATH)
+        throw new Error("Unsupported central credential");
+      const file = files[0];
+      const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+      auth.refresh = "";
+      return [{ path: file.path, data: Buffer.from(JSON.stringify(auth)).toString("base64") }];
+    },
+    async start() {
       const response = await post("auth/device/code", {
         client_id: CLIENT,
         supports_org_scope: true,
@@ -99,11 +135,11 @@ export function createOpencodeProvider(
         deviceId: value.device_code,
         userCode: value.user_code,
         verificationUri: url.href,
-        interval: value.interval,
+        intervalSeconds: value.interval,
         expiresAt: now() + value.expires_in * 1000,
       };
     },
-    async pollDevice(device) {
+    async poll(device) {
       if (device.expiresAt <= now()) return { state: "expired" };
       const response = await post("auth/device/token", {
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
@@ -113,40 +149,41 @@ export function createOpencodeProvider(
       const body = await response.json().catch(() => null);
       const success = granted.safeParse(body);
       if (response.ok && success.success)
-        return { state: "signed-in", tokens: await signedIn(success.data) };
+        return { state: "signed-in", credential: credential(await signedIn(success.data)) };
       const error = z.object({ error: z.string() }).safeParse(body);
       if (!error.success) throw new Error("OpenCode device poll failed");
       if (error.data.error === "authorization_pending") return { state: "pending" };
       if (error.data.error === "slow_down")
-        return { state: "pending", interval: Math.min(device.interval + 5, 900) };
+        return { state: "pending", intervalSeconds: Math.min(device.intervalSeconds + 5, 900) };
       if (error.data.error === "access_denied") return { state: "denied" };
       if (error.data.error === "expired_token") return { state: "expired" };
       throw new Error("OpenCode device poll failed");
     },
-    async refresh(previous) {
+    async refresh(saved) {
+      const previous = readTokens(saved);
       const response = await post("auth/device/token", {
         grant_type: "refresh_token",
         refresh_token: previous.refresh,
         client_id: CLIENT,
       });
       if (!response.ok) throw new Error("OpenCode token refresh failed");
-      return tokens(granted.parse(await response.json()), previous.metadata);
+      return credential(tokens(granted.parse(await response.json()), previous.metadata));
     },
-    storedTokens(files) {
-      const file = files.find((entry) => entry.path === PATH);
-      const value = stored.parse(JSON.parse(Buffer.from(file?.data ?? "", "base64").toString()));
-      return { access: value.access, refresh: value.refresh, metadata: value.metadata };
+  };
+  return {
+    definition: {
+      kind: "agent-provider",
+      name: "opencode",
+      apiVersion: PLUGIN_API_VERSION,
+      implementationVersion: "1.0.0",
+      needs: [],
+      configSchema: false,
     },
-    credentialFiles(value) {
-      const json = JSON.stringify({
-        type: "oauth",
-        methodID: "device",
-        access: value.access,
-        refresh: value.refresh,
-        expires: value.expiresAt,
-        metadata: value.metadata,
-      });
-      return [{ path: PATH, data: Buffer.from(json).toString("base64") }];
-    },
+    label: "OpenCode",
+    runnerIntegrationId: "opencode",
+    settings: { scope: "workspace", restartRequired: false, fields: [] },
+    restoresSessions: false,
+    signIns: [signIn],
+    defaultSignIn: { subscription: "device" },
   };
 }

@@ -1,4 +1,4 @@
-import { AgentSessionFinishSchema } from "../agent-sessions";
+import { RestorableAgentSchema } from "../agent-sessions";
 import {
   currentRunnerAgentVersionSteps,
   lastRunCommandAccountSteps,
@@ -61,7 +61,7 @@ export function* planSessionRestoreSteps(
   // Another agent's snapshot is not this run's session.
   if (
     !snapshot ||
-    !AgentSessionFinishSchema.shape.agent.safeParse(snapshot.agent).success ||
+    !RestorableAgentSchema.safeParse(snapshot.agent).success ||
     snapshot.agent !== input.agent ||
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(snapshot.sessionId)
   )

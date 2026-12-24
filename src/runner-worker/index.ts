@@ -203,12 +203,10 @@ import {
   SESSION_METADATA_FILE,
   SessionTooLargeError,
   writeFileSessionBundle,
-  writeGrokSessionBundle,
 } from "./session-snapshot";
 import {
   removeRestoredSession,
   restoreFileSessionBundle,
-  restoreGrokSessionBundle,
   SessionIntegrityError,
   type RestoredAgentSession,
 } from "./session-restore";
@@ -218,9 +216,7 @@ export {
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
   writeFileSessionBundle,
-  writeGrokSessionBundle,
   restoreFileSessionBundle,
-  restoreGrokSessionBundle,
 };
 
 export interface RunnerWorkerOptions {
@@ -963,7 +959,7 @@ function removeLeftoverCheckout(path: string): void {
 }
 
 /**
- * Bundles the Claude, Codex or Grok session a run's turn used into the output directory, with a
+ * Bundles the Claude or Codex session a run's turn used into the output directory, with a
  * description the runner runtime uploads. A bundle over the cap is skipped with a notice. Any
  * other failure is logged without contents and never fails the run.
  */
@@ -981,7 +977,7 @@ async function snapshotAgentSession(
   redact?: (text: string) => string,
 ): Promise<void> {
   const support = fileSessionFor(agent);
-  if (!support && agent !== "grok") return;
+  if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
@@ -999,9 +995,7 @@ async function snapshotAgentSession(
         ...(redact ? { redact } : {}),
       };
       const input = { ...target, cwd: session.workspacePath };
-      bundle = support
-        ? await writeFileSessionBundle(support, input)
-        : await writeGrokSessionBundle(input);
+      bundle = await writeFileSessionBundle(support, input);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -1266,6 +1260,16 @@ export async function executeRunnerCommand(
   )
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
+  if (
+    !checks &&
+    (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
+  )
+    return refuseSignIn(
+      options,
+      job.executionId,
+      command,
+      "Grok is no longer supported by this runner.",
+    );
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1466,7 +1470,7 @@ export async function executeRunnerCommand(
       .join(" ")}`;
   };
   const agentKeys = (keysHome: string) =>
-    ["claude", "codex", "grok", "opencode"].flatMap((name) =>
+    ["claude", "codex", "opencode"].flatMap((name) =>
       Object.values(accountAgentEnv(name, keysHome)),
     );
   let skillsRoot: string | undefined;
@@ -1900,7 +1904,9 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
+      const support = fileSessionFor(restoreRequest.agent);
+      if (!support) reportRestore({ restored: false, reason: "unpack" });
+      else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
         try {
           const source = {
@@ -1911,11 +1917,7 @@ export async function executeRunnerCommand(
             sha256: restoreRequest.sha256,
           };
           const target = { ...source, cwd: worktree };
-          const support = fileSessionFor(restoreRequest.agent);
-          if (support) restored = await restoreFileSessionBundle(support, target);
-          else if (restoreRequest.agent === "grok")
-            restored = await restoreGrokSessionBundle(target);
-          else throw new Error("Agent does not support session restore");
+          restored = await restoreFileSessionBundle(support, target);
         } catch (error) {
           console.warn(
             JSON.stringify({

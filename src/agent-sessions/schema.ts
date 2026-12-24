@@ -15,6 +15,9 @@ export const AgentSessionChunkSchema = z.strictObject({
   sha256,
   data: z.string().max(Math.ceil(AGENT_SESSION_CHUNK_BYTES / 3) * 4),
 });
+export const RestorableAgentSchema = z.enum(fileSessionAgents);
+
+// Older runners can still finish an upload for the retired Grok integration.
 export const AgentSessionFinishSchema = z.strictObject({
   generation,
   sizeBytes: z.number().int().nonnegative().max(AGENT_SESSION_MAX_BYTES),

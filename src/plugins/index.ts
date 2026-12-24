@@ -14,6 +14,8 @@ import {
   type JsonValue,
   type PluginDefinition,
 } from "./api";
+import { createCodexProvider } from "./builtins/codex";
+import { createOpencodeProvider } from "./builtins/opencode";
 import { createJiraIssueSource } from "./builtins/jira";
 
 export {
@@ -210,4 +212,10 @@ export function createAgentProviderRegistry(options: {
       return provider;
     },
   };
+}
+
+export { createCodexProvider, createOpencodeProvider };
+
+export function builtinDeviceProviders(): AgentProvider[] {
+  return [createCodexProvider(), createOpencodeProvider()];
 }

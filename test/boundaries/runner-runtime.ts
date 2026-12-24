@@ -1,4 +1,5 @@
 export default [
+  "core",
   "journal",
   "acp",
   "runner-transcripts",

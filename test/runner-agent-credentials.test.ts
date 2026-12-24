@@ -1,3 +1,4 @@
+import { runnerAccessFiles } from "../src/agent-auth";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {
@@ -33,7 +34,6 @@ import {
 } from "../src/runner-execution";
 import { initializeRunnerAuthority, startRunnerListener } from "../src/runner-identity";
 import {
-  accessCredentialFiles,
   agentCredentialContext,
   agentCredentialReturnContext,
   sealForRunner,
@@ -563,7 +563,8 @@ test("central Codex credentials are access-only, replaced ten minutes before exp
   await withRunner(async ({ daemon, home, uploads, plane }) => {
     const expiry = plane.now + 3_600_000;
     const credential = (exp: number) =>
-      accessCredentialFiles(
+      runnerAccessFiles(
+        "codex",
         JSON.stringify([
           {
             path: ".codex/auth.json",

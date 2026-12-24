@@ -2,7 +2,6 @@ import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { GROK_AGENT_ARGS, GROK_LOGIN_MESSAGE } from "./adapters";
 import { git } from "./git";
 import * as gitCommands from "./git";
 import { minimalAgentEnv } from "./env";
@@ -1651,200 +1650,6 @@ test("follow-up interrupts initialization without waiting for an agent response"
   expect(events).toEqual([{ type: "cancelled", reason: FOLLOW_UP_INTERRUPTION }]);
 });
 
-test("grok authenticates with cached_token, scrubs the key, and denies a path outside the worktree", async () => {
-  const layout = await layoutRepo();
-  const outside = join(layout.home, ".ssh", "id_rsa");
-  const script: FakeScript = {
-    authMethods: [{ id: "cached_token", name: "Cached login" }],
-    steps: [
-      {
-        type: "permission",
-        toolCall: {
-          toolCallId: "outside",
-          title: "read ssh",
-          kind: "read",
-          locations: [{ path: outside }],
-        },
-      },
-      {
-        type: "permission",
-        toolCall: {
-          toolCallId: "inside",
-          title: "edit readme",
-          kind: "edit",
-          locations: [{ path: join(layout.worktree, "README.md") }],
-        },
-      },
-      { type: "end", stopReason: "end_turn" },
-    ],
-  };
-  const files = await writeScript(layout.root, script);
-  const result = await runAgent({
-    role: "implementer",
-    profile: { agent: "grok", model: null },
-    itemId: "ENG-1",
-    runId: "run-grok",
-    prompt: "edit the readme",
-    worktreePath: layout.worktree,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    command: process.execPath,
-    args: [...fakeAgentArgs(files), ...GROK_AGENT_ARGS],
-    env: {
-      ...agentEnv(),
-      XAI_API_KEY: "xai-should-not-leak",
-      AWS_SECRET_ACCESS_KEY: "aws-should-not-leak",
-    },
-    onEvent: () => undefined,
-  });
-  expect(result.acpStopReason).toBe("end_turn");
-  const trace = await readResult(files.resultPath);
-  expect(trace.argv).toEqual([...GROK_AGENT_ARGS]);
-  expect(trace.cwd).toBe(layout.worktree);
-  expect(trace.authenticate).toEqual({ methodId: "cached_token" });
-  expect(trace.methods).toEqual(["initialize", "authenticate", "session/new", "session/prompt"]);
-  expect(trace.env).toEqual({
-    xaiApiKey: false,
-    ghToken: false,
-    githubToken: false,
-    sshAuthSock: false,
-    aws: false,
-  });
-  expect(JSON.stringify(trace)).not.toContain("xai-should-not-leak");
-  expect(JSON.stringify(trace)).not.toContain("aws-should-not-leak");
-  expect(outcome(trace, "outside")).toBe("deny");
-  expect(outcome(trace, "inside")).toBe("allow");
-  expect(trace.argv?.join(" ")).not.toContain("yolo");
-  expect(trace.argv?.join(" ")).not.toContain("always-approve");
-});
-
-test("grok never receives XAI_API_KEY and signs in with its cached login when an API key method is offered", async () => {
-  const layout = await layoutRepo();
-  const script: FakeScript = {
-    authMethods: [
-      { id: "cached_token", name: "Cached login" },
-      { id: "xai.api_key", name: "API key" },
-    ],
-    steps: [{ type: "end", stopReason: "end_turn" }],
-  };
-  const files = await writeScript(layout.root, script);
-  const result = await runAgent({
-    role: "implementer",
-    profile: { agent: "grok", model: null },
-    itemId: "ENG-1",
-    runId: "run-grok-key",
-    prompt: "hi",
-    worktreePath: layout.worktree,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    command: process.execPath,
-    args: fakeAgentArgs(files),
-    env: {
-      ...agentEnv(),
-      XAI_API_KEY: "xai-not-passed",
-      GH_TOKEN: "gh-no",
-    },
-    checkpoint: false,
-    onEvent: () => undefined,
-  });
-  expect(result.acpStopReason).toBe("end_turn");
-  const trace = await readResult(files.resultPath);
-  expect(trace.authenticate).toEqual({ methodId: "cached_token" });
-  expect(trace.env?.xaiApiKey).toBe(false);
-  expect(trace.env?.ghToken).toBe(false);
-  expect(JSON.stringify(trace)).not.toContain("xai-not-passed");
-  expect(JSON.stringify(trace)).not.toContain("gh-no");
-});
-
-test("grok with no auth method posts the login line and does not hang", async () => {
-  const layout = await layoutRepo();
-  const events: AcpEvent[] = [];
-  const script: FakeScript = { authMethods: [], steps: [{ type: "hang" }] };
-  const files = await writeScript(layout.root, script);
-  const result = await runAgent({
-    role: "implementer",
-    profile: { agent: "grok", model: null },
-    itemId: "ENG-1",
-    runId: "run-grok-login",
-    prompt: "hi",
-    worktreePath: layout.worktree,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    command: process.execPath,
-    args: fakeAgentArgs(files),
-    env: agentEnv(),
-    timeoutMs: 5_000,
-    onEvent: (event) => {
-      events.push(event);
-    },
-  });
-  expect(result.authRequired).toBe(true);
-  expect(result.errorMessage).toBe(GROK_LOGIN_MESSAGE);
-  expect(
-    events.some((event) => event.type === "error" && event.message === GROK_LOGIN_MESSAGE),
-  ).toBe(true);
-  expect(events.some((event) => event.type === "session_started")).toBe(false);
-  const trace = await readResult(files.resultPath);
-  expect(trace.authenticate).toBeUndefined();
-});
-
-test("grok is not spawned with --yolo", async () => {
-  const layout = await layoutRepo();
-  await expect(
-    runAgent({
-      role: "implementer",
-      profile: { agent: "grok", model: null },
-      itemId: "ENG-1",
-      runId: "run-yolo",
-      prompt: "hi",
-      worktreePath: layout.worktree,
-      pawsRoot: layout.pawsRoot,
-      home: layout.home,
-      command: process.execPath,
-      args: [fakeAgent, "--yolo"],
-      env: process.env,
-    }),
-  ).rejects.toThrow(/--yolo/);
-});
-
-test("cancel still stops a grok session", async () => {
-  const layout = await layoutRepo();
-  const script: FakeScript = {
-    authMethods: [{ id: "cached_token", name: "Cached login" }],
-    steps: [{ type: "hang" }],
-  };
-  const files = await writeScript(layout.root, script);
-  const controller = new AbortController();
-  const running = runAgent({
-    role: "implementer",
-    profile: { agent: "grok", model: null },
-    itemId: "ENG-1",
-    runId: "run-grok-cancel",
-    prompt: "stop me",
-    worktreePath: layout.worktree,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    command: process.execPath,
-    args: [...fakeAgentArgs(files), ...GROK_AGENT_ARGS],
-    env: agentEnv(),
-    timeoutMs: 10_000,
-    cancelGraceMs: 1_000,
-    signal: controller.signal,
-    checkpoint: false,
-    // Cancel once the session exists, not after a fixed delay that parallel load can outrun.
-    onEvent: (event) => {
-      if (event.type === "session_started") controller.abort();
-    },
-  });
-  const result = await running;
-  expect(result.cancelled).toBe(true);
-  expect(result.agentExited).toBe(true);
-  const trace = await readResult(files.resultPath);
-  expect(trace.methods).toContain("session/cancel");
-  expect(trace.argv?.join(" ")).not.toContain("yolo");
-  expect(trace.argv?.join(" ")).not.toContain("always-approve");
-}, 20_000);
-
 function alive(pid: number | undefined): boolean {
   if (pid == null) return false;
   try {
@@ -2529,7 +2334,7 @@ test("ACP reports fast for the models that offer it", async () => {
   }
 });
 
-for (const agent of ["claude", "codex", "grok"] as const) {
+for (const agent of ["claude", "codex"] as const) {
   test(`${agent} hands a persistent pending check to turn-end Closeout`, async () => {
     const { root, home, pawsRoot, worktree } = await layoutRepo();
     await mkdir(join(worktree, ".agents"));
@@ -2542,8 +2347,7 @@ for (const agent of ["claude", "codex", "grok"] as const) {
     await git(["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: worktree });
     await writeFile(join(worktree, "README.md"), "changed\n");
     const scriptPath = join(pawsRoot, "runs", "stop-cap", "closeout-stop.ts");
-    const stop: FakeStep =
-      agent === "grok" ? { type: "closeout_stop" } : { type: "closeout_stop", scriptPath };
+    const stop: FakeStep = { type: "closeout_stop", scriptPath };
     const steps: FakeStep[] = [];
     const tool = "list_checks";
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -2561,12 +2365,6 @@ for (const agent of ["claude", "codex", "grok"] as const) {
       );
     }
     const files = await writeScript(root, {
-      ...(agent === "grok"
-        ? {
-            grokStopHook: true,
-            authMethods: [{ id: "cached_token", name: "Cached token" }],
-          }
-        : {}),
       steps: [...steps, stop, { type: "end" }],
     });
     const result = await runAgent({

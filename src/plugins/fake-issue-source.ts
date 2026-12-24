@@ -105,6 +105,7 @@ export function createFakeIssueSource(
     async disconnect(context) {
       source.disconnected.push(context.install.instance);
     },
+    sessionMirror: (context) => source.remote(context.install.instance).sessionMirror,
     provider(context): IssueProvider {
       const { instance } = context.install;
       const remote = source.remote(instance);

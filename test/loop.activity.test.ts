@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { GROK_LOGIN_MESSAGE, type AcpEvent } from "../src/acp";
+import { type AcpEvent } from "../src/acp";
 import {
   createLinearTracker,
   type ActionDetails,
@@ -51,7 +51,7 @@ describe("activity mapping", () => {
     ).toBeNull();
     expect(activityFromAcpEvent({ type: "prompt_complete", stopReason: "end_turn" })).toBeNull();
     expect(activityFromAcpEvent({ type: "error", message: "boom" })).toBeNull();
-    expect(activityFromAcpEvent({ type: "error", message: GROK_LOGIN_MESSAGE })).toBeNull();
+    expect(activityFromAcpEvent({ type: "error", message: "Sign in to the agent" })).toBeNull();
     expect(
       activityFromAcpEvent({
         type: "ask_team",

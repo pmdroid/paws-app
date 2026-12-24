@@ -1,10 +1,12 @@
 import type { IssueIntake } from "../src/issue-intake";
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
+import { setLinearPluginPathSteps, type Db } from "../src/db";
 import {
   createLinearSource,
   isLinearSource,
   linearSourceSettings,
+  type LinearAuth,
   type LinearSourceConnectionChange,
   type LinearSourceOptions,
 } from "../src/linear";
@@ -169,6 +171,21 @@ function fakeLinear(): FakeLinear {
             },
           },
         });
+      const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      if (/\bissue\(id/.test(query))
+        return Response.json({
+          data: {
+            issue: {
+              id: variables["id"],
+              identifier: "ENG-1",
+              title: "Do it",
+              description: null,
+              children: none,
+              relations: none,
+              inverseRelations: none,
+            },
+          },
+        });
       return Response.json({ data: {} });
     }) as typeof fetch,
   };
@@ -328,6 +345,46 @@ describe("Linear source connect flow", () => {
     });
     expect(linear.tokenRequests).toEqual([]);
     expect(linear.queries[0]!.token).toBe("existing");
+  });
+
+  const oldPath = (token: string | null): LinearAuth => ({
+    hasToken: async () => token !== null,
+    ensureFresh: async () => token!,
+    forceRefresh: async () => token!,
+  });
+
+  test("the old path's token connects with no new Linear sign-in and is not copied", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear, { sharedAuth: () => oldPath("old-path") });
+    const context = contextOf();
+    expect(await source.start(context, { callbackUrl: CALLBACK, state: "state" })).toEqual({
+      kind: "connected",
+      account: { id: "org", name: "Acme" },
+    });
+    expect(linear.queries.map((query) => query.token)).toEqual(["old-path"]);
+    expect(context.stored.secrets.has("token")).toBe(false);
+    expect(await source.provider(context).connection()).toEqual({ connected: true });
+  });
+
+  test("an install that signed in itself never goes back to the old path's token", async () => {
+    const linear = fakeLinear();
+    let old: string | null = null;
+    const { context, provider } = await connected(linear, { sharedAuth: () => oldPath(old) });
+    old = "old-path";
+    linear.queries.length = 0;
+    await provider.resolveActor({ id: "linear-ada" });
+    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
+    context.stored.secrets.delete("token");
+    expect(await provider.connection()).toMatchObject({ connected: false });
+  });
+
+  test("an old path's token that Linear refuses leads to a new sign-in", async () => {
+    const linear = fakeLinear();
+    linear.refused.add("old-path");
+    const { provider } = await connected(linear, { sharedAuth: () => oldPath("old-path") });
+    linear.queries.length = 0;
+    await provider.resolveActor({ id: "linear-ada" });
+    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
   });
 
   test("a token from the environment connects without the browser", async () => {
@@ -630,6 +687,112 @@ describe("Linear source in the source host", () => {
       await host.stop();
     } finally {
       await intake?.stop();
+      await store.close();
+    }
+  });
+
+  /** The real wiring over an empty Linear, with the workspace on the plugin path. */
+  async function wireLinear(db: Db, linear: FakeLinear) {
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceUser)
+          .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.com" }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "workspace",
+          userId: "ada",
+          role: "admin",
+          source: "manual",
+          active: 1,
+          checkedAt: Date.now(),
+          revokedAt: null,
+        }),
+    );
+    await db.transaction((q) =>
+      setLinearPluginPathSteps(q, {
+        workspaceId: "workspace",
+        mode: "plugin",
+        changedBy: "ada",
+        now: Date.now(),
+      }),
+    );
+    const wiring = await wireSourceHost(db, {
+      env: { LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET },
+      linearPlugin: true,
+      linearWebhooks: true,
+      linearFetch: linear.fetch,
+      secrets: {
+        seal: (_name: string, value: string) => `sealed:${value}`,
+        open: (_name: string, text: string) => text.slice("sealed:".length),
+      },
+    });
+    const { clientId, clientSecret } = CONFIG;
+    await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
+    const connect = () =>
+      wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl: CALLBACK });
+    return { ...wiring, connect };
+  }
+
+  test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, linearPath, connect } = await wireLinear(store.db, linear);
+    try {
+      const signIn = await connect();
+      if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
+      const state = new URL(signIn.url).searchParams.get("state")!;
+      expect(
+        await host.callback("linear", {
+          query: { state, code: "code" },
+          callbackUrl: CALLBACK,
+          userId: "ada",
+        }),
+      ).toMatchObject({ ok: true });
+
+      const at = new Date().toISOString();
+      const { headers, body } = delivery(
+        {
+          type: "AgentSessionEvent",
+          action: "created",
+          organizationId: "org",
+          createdAt: at,
+          webhookTimestamp: Date.now(),
+          agentSession: {
+            id: "session-1",
+            issue: { id: "issue-1", identifier: "ENG-1" },
+            creatorId: "linear-ada",
+            createdAt: at,
+          },
+        },
+        "delivery-1",
+      );
+      const response = await linearPath!.route(
+        new Request("https://paws.example/webhooks/linear", {
+          method: "POST",
+          headers,
+          body: Buffer.from(body),
+        }),
+        async () => new Response("old path", { status: 500 }),
+      );
+      expect(response.status).toBe(200);
+      await intake.drain();
+      const items = await store.db.run((q) =>
+        q.all(
+          q.orm
+            .select({ key: q.t.workItem.issueKey, owner: q.t.workItem.ownerUserId })
+            .from(q.t.workItem),
+        ),
+      );
+      expect(items).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
       await store.close();
     }
   });

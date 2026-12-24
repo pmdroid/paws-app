@@ -189,17 +189,11 @@ const GROK_AUTH = ".grok/auth.json";
 
 export function accessCredentialFiles(blob: string): RunnerAgentCredentialFiles {
   return RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)).map((file) => {
-    if (
-      ![".codex/auth.json", OPENCODE_AUTH, GOOGLE_AI_PLAN_CREDENTIAL_FILE, GROK_AUTH].includes(
-        file.path,
-      )
-    )
+    if (![GOOGLE_AI_PLAN_CREDENTIAL_FILE, GROK_AUTH].includes(file.path))
       throw new Error("Unsupported central credential");
     const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
-    if (file.path === OPENCODE_AUTH || file.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE)
-      auth.refresh = "";
-    else if (file.path === GROK_AUTH) auth.refresh_token = null;
-    else auth.tokens.refresh_token = "";
+    if (file.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE) auth.refresh = "";
+    else auth.refresh_token = null;
     return { ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") };
   });
 }

@@ -15,6 +15,7 @@ export type RunnerCommandRejection =
   | "invalid_signature"
   | "invalid_payload"
   | "unsupported_closeout_checks"
+  | "grok_no_longer_supported"
   | "noncanonical_payload"
   | "identity_mismatch"
   | "not_yet_valid"
@@ -142,6 +143,12 @@ export function verifyRunnerCommand(
     )
   )
     return { ok: false, reason: "repository_denied", repository };
+  if (
+    ("profile" in command && command.profile?.agent === "grok") ||
+    (command.type === "login_check" && command.agent === "grok") ||
+    (command.type === "run" && command.restoreSession?.agent === "grok")
+  )
+    return { ok: false, reason: "grok_no_longer_supported" };
   const named = runnerCommandAccount(command);
   if (
     named &&
