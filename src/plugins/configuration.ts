@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import type { JsonValue, PluginDefinition } from "./api";
+
+type Values = Readonly<Record<string, JsonValue>>;
+type Source = "default" | "workspace" | "trusted-main";
+export type PluginInputs = {
+  pluginId: string;
+  implementationVersion: string;
+  schemaVersion: number;
+  values: Values;
+  provenanceByKey: Record<string, Source>;
+  mainCommit?: string;
+  digest: string;
+};
+type Registry = {
+  validateConfig(id: string, values: unknown): boolean;
+  resolveInstalled(kind: PluginDefinition["kind"], name: string): PluginDefinition | undefined;
+  list(): Pick<PluginDefinition, "name" | "kind">[];
+};
+
+export class PluginConfigError extends Error {}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): value is JsonValue {
+  if (value === null || typeof value === "boolean" || Number.isFinite(value)) return true;
+  if (typeof value === "string")
+    return !/(?:\$\{[^}]*\}|bearer\s|-----BEGIN .*PRIVATE KEY|\w+:\/\/[^/\s]+@|^(?:sk-|gh[pousr]_|github_pat_))/i.test(
+      value,
+    );
+  if (!Array.isArray(value) && !record(value)) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return Object.entries(value).every(
+    ([key, v]) =>
+      !slots.has(key) &&
+      !/(^cmd$|^script$|^install$|^providerAccess$|^enabledProviders$|constructor|prototype|secret|token|password|credential|authorization|apiKey|command|shell|executable|pluginSystem|packages|permissions|grants|^env$|^exec$|^argv$|^auth$)/i.test(
+        key.replace(/[-_]/g, ""),
+      ) &&
+      key !== "__proto__" &&
+      safe(v, slots, seen),
+  );
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const child of Object.values(value)) freeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function digest(value: unknown): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(value, (_, v: unknown) =>
+        record(v)
+          ? Object.fromEntries(
+              Object.keys(v)
+                .sort()
+                .map((k) => [k, v[k]]),
+            )
+          : v,
+      ),
+    )
+    .digest("hex");
+}
+
+export function resolvePluginInputs(
+  registry: Registry,
+  workspace: Record<string, unknown>,
+  repository?: { source: string; commit: string; values: Record<string, unknown> },
+): PluginInputs[] {
+  if (repository && (repository.source !== "trusted-main" || !repository.commit))
+    throw new PluginConfigError("Plugin overrides require trusted main");
+  const known = new Set<string>();
+  const settings: PluginInputs[] = [];
+  for (const { kind, name } of registry.list()) {
+    const definition = registry.resolveInstalled(kind, name)!;
+    const spec = definition.configuration;
+    if (!spec) continue;
+    const pluginId = kind + ":" + name;
+    known.add(pluginId);
+    if (!Number.isSafeInteger(spec.schemaVersion) || spec.schemaVersion < 1)
+      throw new PluginConfigError(pluginId + " invalid schema version");
+    const schema = definition.configSchema;
+    const keys = typeof schema === "object" ? schema.properties : null;
+    const allowed = spec.repoOverrideKeys;
+    const slots = new Set(spec.secretSlots?.map((s) => s.id));
+    const values: Record<string, JsonValue> = {};
+    const provenanceByKey: Record<string, Source> = {};
+    function merge(source: Source, input: unknown) {
+      if (input === undefined) return;
+      if (!record(input) || !safe(input, slots))
+        throw new PluginConfigError(pluginId + " forbidden " + source + " settings");
+      for (const [key, value] of Object.entries(input)) {
+        if (!record(keys) || !Object.hasOwn(keys, key))
+          throw new PluginConfigError(pluginId + " unknown setting");
+        if (source === "trusted-main" && !allowed.includes(key))
+          throw new PluginConfigError(pluginId + " forbidden repository override");
+        values[key] = value as JsonValue;
+        provenanceByKey[key] = source;
+      }
+    }
+    merge("default", spec.defaults);
+    merge("workspace", workspace[pluginId]);
+    if (!registry.validateConfig(pluginId, values))
+      throw new PluginConfigError(pluginId + " invalid workspace configuration");
+    merge("trusted-main", repository?.values[pluginId]);
+    if (!registry.validateConfig(pluginId, values))
+      throw new PluginConfigError(pluginId + " invalid resolved configuration");
+    const inputs = {
+      pluginId,
+      implementationVersion: definition.implementationVersion,
+      schemaVersion: spec.schemaVersion,
+      values: structuredClone(values),
+      provenanceByKey,
+      ...(Object.values(provenanceByKey).includes("trusted-main")
+        ? { mainCommit: repository!.commit }
+        : {}),
+    };
+    settings.push(freeze({ ...inputs, digest: digest(inputs) }));
+  }
+  for (const id of [...Object.keys(workspace), ...Object.keys(repository?.values ?? {})])
+    if (!known.has(id)) throw new PluginConfigError("Unknown plugin namespace");
+  return settings;
+}
+
+export async function checkPluginInputs(
+  registry: Registry,
+  inputs: PluginInputs[],
+  grant?: (pluginId: string, slot: string, kind: string) => Promise<boolean>,
+) {
+  for (const input of inputs) {
+    const { digest: saved, ...data } = input;
+    const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
+    const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+    if (
+      !plugin?.configuration ||
+      plugin.implementationVersion !== input.implementationVersion ||
+      plugin.configuration.schemaVersion !== input.schemaVersion ||
+      saved !== digest(data) ||
+      !registry.validateConfig(input.pluginId, input.values)
+    )
+      throw new PluginConfigError("Plugin inputs changed. Start a new attempt.");
+    for (const slot of plugin.configuration.secretSlots ?? [])
+      if (!(await grant?.(input.pluginId, slot.id, slot.credentialKind)))
+        throw new PluginConfigError(input.pluginId + " credential grant unavailable");
+    freeze(input);
+  }
+}

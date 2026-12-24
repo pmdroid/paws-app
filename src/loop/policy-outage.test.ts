@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
+import { createFakeGitReader } from "../closeout-spec";
+import { useSettingsStore } from "../config";
 import { systemClock } from "../core";
 import {
   JobLoop,
@@ -15,7 +17,7 @@ import {
 } from "../db";
 import { createFakeTracker } from "../linear";
 import { getQuestion } from "../questions";
-import { createFakeRepositoryConfigReader } from "../repository-config";
+import { readMirrorRepositoryConfig, createFakeRepositoryConfigReader } from "../repository-config";
 import { attachOrchestrator } from "./orchestrator";
 import {
   holdForPolicyOutage,
@@ -190,4 +192,44 @@ test("an invalid repository config holds a new start while an existing run stays
   await hold(db, "running");
   expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
   expect(await questions(db)).toHaveLength(1);
+});
+
+test("a plugin namespace missing from the host holds the queued item without logging YAML values", async () => {
+  const { db, close } = await tempStore();
+  open.push(close);
+  const home = "/tmp/paws-plugin-outage-test";
+  const settings = await useSettingsStore(home, {
+    async read() {
+      return { experimental: { plugin_system: true } };
+    },
+    async update() {
+      throw new Error("unexpected write");
+    },
+  });
+  open.push(async () => settings.release());
+  const git = createFakeGitReader({
+    ".agents/paws.yaml": "version: 1\nplugins:\n  stage:unknown:\n    token: marker\n",
+  });
+  const lines: string[] = [];
+  const orchestrator = attachOrchestrator({
+    store: db,
+    jobs: new JobLoop(db, systemClock),
+    outbox: new OutboxDispatcher(db, systemClock),
+    tracker: createFakeTracker([]),
+    pawsRoot: home,
+    repositories: [
+      { owner: "acme", repo: "monorepo", remoteUrl: "https://github.com/acme/monorepo" },
+    ],
+    readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, git),
+    itemRunners: () => syncSteps(() => null),
+    journal: (line) => lines.push(line),
+  });
+  open.unshift(() => orchestrator.shutdown());
+  await insertQueuedItem(db, { id: "queued", sessionKey: "ses-queued", now: Date.now() });
+  await orchestrator.reconcileExecution();
+  await waitFor(() => lines.some((line) => line.includes("Unknown plugin namespace")));
+  expect(await getWorkItem(db, "queued")).toMatchObject({ state: "queued", currentRunId: null });
+  expect(
+    JSON.stringify([lines, await getPolicyOutage(db, REPOSITORY), await questions(db)]),
+  ).not.toContain("marker");
 });
