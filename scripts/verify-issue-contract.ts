@@ -1,7 +1,6 @@
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "./throwaway-environment";
 
-// Each fixture owns its synthetic transport, including Jira's in-memory installation.
 const adapters = new Map([
   ["fake", "issue-provider-contract"],
   ["linear", "issue-provider-contract"],

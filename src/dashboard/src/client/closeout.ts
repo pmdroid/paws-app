@@ -176,7 +176,11 @@ export function renderCloseoutChecks(
                 ? "stopped"
                 : "queued";
       const name =
-        check.id === RULECHECK_RESULT_ID ? `Rulecheck · ${check.detail ?? ""}` : check.id;
+        check.id === RULECHECK_RESULT_ID
+          ? `Rulecheck · ${check.detail ?? ""}`
+          : check.kind === "verify"
+            ? check.command || check.id
+            : check.id;
       const chip = `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(name)}</button>`;
       if (check.state !== "running" && check.state !== "pending") return chip;
       const activity = liveCheckDetails(check, snapshotTime, now);
@@ -201,7 +205,7 @@ export function renderCloseoutChecks(
           : `<p class="issue-meta" role="status">${log?.status === "error" ? "Could not load Rulecheck findings." : "Loading findings."}</p>`;
         return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}">${body}</section>`;
       }
-      return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.id)}</strong><span class="issue-meta">${checkMeta(check, check.state !== "running" && check.state !== "pending")}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
+      return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.kind === "verify" ? check.command || check.id : check.id)}</strong><span class="issue-meta">${checkMeta(check, check.state !== "running" && check.state !== "pending")}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
     })
     .join("");
   return `${timeline}<div class="closeout-chips" role="group" aria-label="Closeout checks">${chips}</div>${panels}`;
@@ -254,6 +258,11 @@ export function checkBody(
   const log = view.logs?.[key];
   if (log?.status === "loaded" && log.detail !== undefined)
     check = { ...check, detail: log.detail };
+  if (check.kind === "verify") {
+    const result = log?.status === "loaded" ? (log.findings ?? check.findings) : check.findings;
+    const detail = check.detail || (check.state === "running" ? "Verification in progress." : "");
+    return `${detail ? `<p class="issue-fold-note">${esc(detail)}</p>` : ""}${result ? `<pre class="whitespace-pre-wrap wrap-anywhere" aria-label="Findings and evidence">${esc(result)}</pre>` : ""}`;
+  }
   const streams = logStreams(check, log);
   const download =
     fullLog ||

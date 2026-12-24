@@ -1259,3 +1259,101 @@ async function originRepo(files: Record<string, string>): Promise<{
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+test("verify receipts bind the candidate, stage version and current scenario, even after restart", async () => {
+  const repo = await originRepo({
+    ".agents/closeout.yaml": policy([{ kind: "flow", id: "verify-flow" }]).replace(
+      "kind: flow",
+      "kind: flow\n    config: {browser: web}",
+    ),
+  });
+  try {
+    let calls = 0;
+    let scenario = "one";
+    let version = "1";
+    let edit = false;
+    const registry: import("../closeout-spec").VerifyStages = {
+      async resolve(id, config) {
+        expect(id).toBe("flow");
+        expect(config).toEqual({ browser: "web" });
+        return {
+          displayName: "Check flow",
+          implementationVersion: version,
+          inputDigests: { scenario },
+          async run() {
+            calls++;
+            if (edit) scenario = "late";
+            return { kind: "pass", evidence: [] };
+          },
+        };
+      },
+    };
+    const input = {
+      worktree: repo.dir,
+      taskId: TASK,
+      base: repo.base,
+      head: repo.head,
+      candidate: candidate(),
+      pawsHome: repo.pawsHome,
+      reviewer: throwingReviewer(),
+      verifyStages: registry,
+    };
+    expect((await runCloseoutGate({ ...input, verifyStages: undefined })).outcome).toBe("blocked");
+    expect((await decideCloseoutGate(input)).outcome).toBe("blocked");
+    expect((await runCloseoutGate(input)).outcome).toBe("accepted");
+    expect((await runCloseoutGate(input)).outcome).toBe("accepted");
+    expect((await decideCloseoutGate(input)).outcome).toBe("accepted");
+    expect(calls).toBe(1);
+    scenario = "two";
+    expect((await decideCloseoutGate(input)).outcome).toBe("blocked");
+    expect((await runCloseoutGate(input)).outcome).toBe("accepted");
+    version = "2";
+    expect((await runCloseoutGate(input)).outcome).toBe("accepted");
+    expect(calls).toBe(3);
+    await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-m", "revised"]);
+    input.head = (await exec("git", ["-C", repo.dir, "rev-parse", "HEAD"])).stdout.trim();
+    edit = true;
+    expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("stale");
+    edit = false;
+    expect((await runCloseoutGate(input)).outcome).toBe("accepted");
+    expect(calls).toBe(5);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test("a passing verify stage cannot override a failing required command", async () => {
+  const repo = await originRepo({
+    ".agents/closeout.yaml": policy([
+      { kind: "flow", id: "verify-flow" },
+      { kind: "command", id: "required", exec: ["false"], timeoutSeconds: 10 },
+    ]).replace("kind: flow", "kind: flow\n    config: {}"),
+  });
+  try {
+    const result = await evaluateCandidate({
+      worktree: repo.dir,
+      taskId: TASK,
+      base: repo.base,
+      head: repo.head,
+      candidate: candidate(),
+      pawsHome: repo.pawsHome,
+      reviewer: throwingReviewer(),
+      verifyStages: {
+        async resolve() {
+          return {
+            displayName: "Flow",
+            implementationVersion: "1",
+            inputDigests: { scenario: "one" },
+            async run() {
+              return { kind: "pass", evidence: [] };
+            },
+          };
+        },
+      },
+    });
+    expect(result.decision?.items.map((item) => item.state)).toEqual(["passed", "failed"]);
+    expect(result.outcome).toBe("rejected");
+  } finally {
+    await repo.cleanup();
+  }
+});

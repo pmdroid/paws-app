@@ -23,6 +23,7 @@ import type {
   ResolvedPreview,
   ResolvedRequirement,
   ResolvedReview,
+  ResolvedVerify,
   ResolvedRule,
   ResolvedSetup,
   RerunPolicy,
@@ -340,6 +341,24 @@ function walk(
         approval: raw.approval,
       };
       if (raw.hint !== undefined) item.hint = raw.hint;
+      if (paths.paths.length > 0) item.paths = paths.paths;
+      if (except.paths.length > 0) item.except = except.paths;
+      if (raw.recheck === true) item.recheck = true;
+      state.items.push(item);
+      continue;
+    }
+    if (raw.kind === "verify") {
+      const paths = checkPathPatterns(raw.paths ?? []);
+      const except = checkPathPatterns(raw.except ?? []);
+      if (!paths.ok) return paths.message;
+      if (!except.ok) return except.message;
+      const item: ResolvedVerify = {
+        id,
+        kind: "verify",
+        stageId: raw.stageId,
+        config: raw.config,
+        gate: "beforePR",
+      };
       if (paths.paths.length > 0) item.paths = paths.paths;
       if (except.paths.length > 0) item.except = except.paths;
       if (raw.recheck === true) item.recheck = true;

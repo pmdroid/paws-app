@@ -115,6 +115,26 @@ export type PolicyPreview = {
   recheck?: boolean;
 };
 
+type VerifyConfig =
+  | null
+  | boolean
+  | string
+  | number
+  | readonly VerifyConfig[]
+  | { readonly [key: string]: VerifyConfig };
+export type PolicyVerify = {
+  id: string;
+  kind: "verify";
+  gate: Gate;
+  stageId: string;
+  config: VerifyConfig;
+  paths?: PolicyPaths;
+  except?: PolicyPaths;
+  recheck?: boolean;
+};
+
+export type ResolvedVerify = PolicyVerify;
+
 export type RuleOnFail = "fix" | "approve";
 
 export type PolicyRule = {
@@ -130,7 +150,12 @@ export type PolicyRule = {
   recheck?: boolean;
 };
 
-export type PolicyItem = PolicyCommand | PolicyReview | PolicyEvidence | PolicyPreview;
+export type PolicyItem =
+  | PolicyCommand
+  | PolicyReview
+  | PolicyEvidence
+  | PolicyPreview
+  | PolicyVerify;
 
 export type PolicySetupStep = {
   id: string;
@@ -278,6 +303,7 @@ export type ResolvedItem =
   | ResolvedReview
   | ResolvedEvidence
   | ResolvedPreview
+  | ResolvedVerify
   | ResolvedSetup
   | ResolvedUnsupported;
 
@@ -453,6 +479,12 @@ export const STALE_POLICY_EVIDENCE = "evidence is for a different policy";
 export type DecisionName = "accepted" | "rejected" | "blocked";
 
 export type DecisionItem = {
+  stage?: {
+    displayName: string;
+    stageId: string;
+    findings: Finding[];
+    evidence: { id: string; sha256: string }[];
+  };
   id: string;
   kind: string;
   state: ItemState;

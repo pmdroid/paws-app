@@ -54,6 +54,7 @@ const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
 };
 
 function label(check: StatusCheck) {
+  if (check.kind === "verify") return check.command || check.id;
   if (check.id === "test") return "Tests";
   if (check.id === RULECHECK_RESULT_ID) return "Rulecheck";
   if (check.id === "independent-review") return "Independent review";

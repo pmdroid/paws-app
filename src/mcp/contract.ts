@@ -259,7 +259,7 @@ export const CHECK_OUTCOMES = [
 ] as const;
 export const CheckSchema = z.object({
   id: z.string(),
-  kind: z.enum(["setup", "command", "review", "evidence", "rule"]),
+  kind: z.enum(["setup", "command", "review", "evidence", "rule", "verify"]),
   outcome: z.enum(CHECK_OUTCOMES),
   detail: Text.nullable(),
   exitCode: z.number().int().nullable(),

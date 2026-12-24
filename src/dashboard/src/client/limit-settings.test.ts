@@ -104,6 +104,9 @@ test("Queue and limits follows Storage and has one form with a Queue and a Time 
   expect(ids.indexOf("limits")).toBe(ids.indexOf("storage") + 1);
   await mounted();
   expect(window.document.querySelectorAll("form")).toHaveLength(1);
+  expect(text("#time-default-implementation-hint")).toContain(
+    "Closeout, including verify stages, and fix rounds run outside this limit.",
+  );
   expect([...window.document.querySelectorAll("h2")].map((title) => title.textContent)).toEqual([
     "Queue",
     "Time limits",
