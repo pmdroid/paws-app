@@ -11,7 +11,9 @@ import {
   OutboxDispatcher,
   refreshRepositoryCatalog,
   type Db,
+  type WorkItemRecord,
 } from "../src/db";
+import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,
@@ -176,4 +178,51 @@ test("the issue's project and starter set the merge lane, and its lead may decid
   expect(lane).toBe("project-1:member");
   expect(await delegatedLinearUserId(store.db, itemId)).toBe("linear-member");
   expect(await projectLeadId(store.db, itemId)).toBe("linear-lead");
+});
+
+test("the project's background from the issue's source goes into the agent's brief", async () => {
+  const wired = await wireSources(store.db, {
+    issueProviders: [{ instance: "fake", definition: fakeIssueProviderDefinition, provider }],
+  });
+  stops.push(() => wired.intake.stop());
+  const itemId = await start({ title: "Count the shelves" });
+  const clock = new FakeClock(Date.now());
+  const orchestrator = attachOrchestrator({
+    store: store.db,
+    jobs: new JobLoop(store.db, clock),
+    outbox: new OutboxDispatcher(store.db, clock),
+    pawsRoot: tempHome(),
+    clock,
+    repositories: [],
+    journal: () => {},
+    sourceProjectOverview: wired.sourceProjectOverview,
+  }) as unknown as { workContext(item: WorkItemRecord): Promise<string> };
+  const brief = async () => orchestrator.workContext((await getWorkItem(store.db, itemId))!);
+  const unavailable = "Project context from the issue's source is not available right now.";
+
+  provider.failures.set("projectOverview", [new Error("The tracker is down.")]);
+  expect(await brief()).toContain(unavailable);
+
+  provider.overviews.set("iss-1", "Shelves are counted twice a day.");
+  expect(await brief()).toContain("Shelves are counted twice a day.");
+
+  // A later failure keeps what was read before.
+  provider.failures.set("projectOverview", [new Error("The tracker is down.")]);
+  clock.advance(60 * 60_000);
+  expect(await brief()).toContain("Shelves are counted twice a day.");
+  expect(await brief()).not.toContain(unavailable);
+});
+
+test("Linear gives its project's overview through the plugin, and nothing for an issue without one", async () => {
+  const tracker = createFakeTracker();
+  tracker.projectOverviews.set("issue-1", { name: "Shelves", content: "Count every shelf." });
+  const linear = createLinearIssueProvider({
+    tracker,
+    webhookSecret: async () => null,
+    connection: async () => ({ connected: true, account: null }) as never,
+  });
+  expect(await linear.projectOverview!("issue-1")).toBe(
+    "Project overview: Shelves\n\nCount every shelf.",
+  );
+  expect(await linear.projectOverview!("issue-2")).toBeNull();
 });

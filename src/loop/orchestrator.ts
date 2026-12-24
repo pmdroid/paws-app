@@ -19,6 +19,7 @@ import {
   hotFilesSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
+  sourceIssueOfItemSteps,
   getTaskLinearReadSteps,
   sourceIssueHintsSteps,
   keepTaskLinearReadSteps,
@@ -1145,6 +1146,8 @@ export type OrchestratorOptions = {
   /** Minimum time between CI reads when a delivery wakes the same merge head. */
   ciReadDebounceMs?: number;
   tracker?: TrackerAdapter | null;
+  /** The project background of an issue a source plugin brought in. */
+  sourceProjectOverview?: (issue: { instance: string; externalId: string }) => Promise<string>;
   linearTaskModes?: boolean;
   intakeHelper?: IntakeHelper;
   linearAccess?: LinearTaskAccess;
@@ -14762,10 +14765,43 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async projectOverviewFor(item: WorkItemRecord): Promise<string> {
-    const linear = await this.linearOverviewFor(item);
+    const background =
+      item.linearIssueId === null
+        ? await this.sourceOverviewFor(item)
+        : await this.linearOverviewFor(item);
     const repository = await this.repositoryForItem(item);
     const notebooks = repository ? await notebookBrief(this.notebookInput(item, repository)) : "";
-    return [linear, notebooks].filter(Boolean).join("\n\n");
+    return [background, notebooks].filter(Boolean).join("\n\n");
+  }
+
+  private async sourceOverviewFor(item: WorkItemRecord): Promise<string> {
+    const read = this.options.sourceProjectOverview;
+    const [issue, stored] = await this.store.run(function* (q) {
+      return [
+        yield* sourceIssueOfItemSteps(q, item.id),
+        yield* getTaskLinearReadEntrySteps(q, item.id, "project_overview"),
+      ] as const;
+    });
+    if (!read || !issue) return "";
+    const kept = typeof stored?.value === "string" ? stored.value : null;
+    if (stored && kept !== null && this.now() - stored.readAt < PROJECT_OVERVIEW_FRESH_MS)
+      return kept;
+    try {
+      const text = await read(issue);
+      await this.store.run((q) =>
+        keepTaskLinearReadSteps(q, item.id, "project_overview", text, this.now()),
+      );
+      return text;
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.sourceOverviewFor",
+        item.id,
+        undefined,
+        this.options.journal,
+      );
+      return kept ?? SOURCE_OVERVIEW_UNAVAILABLE;
+    }
   }
 
   private async linearOverviewFor(item: WorkItemRecord): Promise<string> {
@@ -17383,6 +17419,8 @@ export function* workContextValuesSteps(
 
 const PROJECT_OVERVIEW_FRESH_MS = 10 * 60_000;
 const LINEAR_OVERVIEW_UNAVAILABLE = "Project context from Linear is not available right now.";
+const SOURCE_OVERVIEW_UNAVAILABLE =
+  "Project context from the issue's source is not available right now.";
 const REVIEWER_ALERT_INTERVAL_MS = 60 * 60_000;
 
 function closeoutFaults(payload: unknown): CloseoutFaults | null {

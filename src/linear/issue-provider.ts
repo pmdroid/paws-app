@@ -19,6 +19,7 @@ import {
 import type { IntakePollSource, PolledSession } from "./catchup";
 import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
+import { projectOverviewText } from "./project-scope";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
 import { stableUuid } from "./sub-issues";
@@ -28,7 +29,10 @@ const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 
 export type LinearIssueProviderOptions = {
   instance?: string;
-  tracker: Pick<TrackerAdapter, "loadEpic" | "listDeps" | "setStatus" | "createIssueAttachment">;
+  tracker: Pick<
+    TrackerAdapter,
+    "loadEpic" | "listDeps" | "setStatus" | "createIssueAttachment" | "projectOverview"
+  >;
   webhookSecret: () => Promise<string | null>;
   /** The catch-up read. Without it, polling returns nothing and keeps its cursor. */
   pollSource?: IntakePollSource;
@@ -295,6 +299,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         });
       }
       return [...blockers.values()];
+    },
+
+    async projectOverview(externalId, request) {
+      const read = await options.tracker.projectOverview?.(externalId, request);
+      return projectOverviewText(read?.overview) || null;
     },
 
     async resolveActor(actor) {

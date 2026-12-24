@@ -315,9 +315,8 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
     id: "project-overviews",
     feature: "The Linear project's overview goes into the agent's brief.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-merge-context.test.ts", "test/brief-template.test.ts"],
-    note: "Tests the Linear module directly; it isn't reached through the plugin.",
+    home: "plugin",
+    checkedBy: ["test/source-issue-rules.test.ts", "src/loop/notebook-tools.test.ts"],
   },
 
   // Core basics

@@ -296,6 +296,8 @@ export interface IssueProvider {
     externalId: string,
     options?: IssueRequestOptions,
   ): Promise<readonly IssueDependency[]>;
+  /** Background on the project the issue belongs to, as text for the agent's brief. */
+  projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
   /** Who the actor is, or null when the source doesn't know them. */
   resolveActor(
     actor: IssueProviderActor,

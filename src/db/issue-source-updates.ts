@@ -30,6 +30,19 @@ export type IssueSourceDelivery = {
   update: IssueSourceUpdate;
 };
 
+/** The issue a source plugin started this work from, or null for other work. */
+export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
+  const { workItem } = q.t;
+  const item = yield* q.one(
+    q.orm
+      .select({ instance: workItem.issueInstance, externalId: workItem.issueExternalId })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
+  );
+  if (!item || item.instance === null || item.externalId === null) return null;
+  return { instance: item.instance, externalId: item.externalId };
+}
+
 /**
  * Queues updates for the issue behind an item, in order. Only work a source plugin started has an
  * instance, so nothing is queued for other work.

@@ -39,6 +39,7 @@ import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
+import { projectOverviewReader } from "./project-overview";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
@@ -290,6 +291,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    sourceProjectOverview: projectOverviewReader((instance) => issueIntake?.provider(instance)),
     /** The Linear source in use. A Linear sign-in links its account through it. */
     linearSource: allIssueSources.find(isLinearSource) ?? null,
   };
