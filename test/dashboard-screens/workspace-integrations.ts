@@ -112,6 +112,35 @@ const connected = {
 };
 
 export default [
+  {
+    name: "workspace-github-issues",
+    path: "/workspace/integrations",
+    widths: [1440, 390],
+    ready: "[data-issue-repository]",
+    api: {
+      ...connected,
+      "/api/auth/session": {
+        role: "admin",
+        pluginSystem: true,
+        signIn: "github",
+        workspaceId: "workspace",
+        userId: "admin",
+        csrfToken: "",
+        user: { name: "Aisha Khan", email: "aisha@example.com" },
+        workspaces: [{ id: "workspace", name: "Acme" }],
+        setup: { repositories: 2, complete: true },
+      },
+      "/api/settings/plugins": {
+        admin: true,
+        repositories: ["acme/platform", "acme/web"],
+        githubIssues: ["acme/web"],
+      },
+    },
+    async act(page) {
+      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
+    },
+  },
+
   { name: "workspace-integrations", path: "/workspace/integrations", api },
   {
     name: "workspace-integrations-connected",

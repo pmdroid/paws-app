@@ -77,7 +77,7 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
       label: "Each lane has its own",
-      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
+      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other. GitHub issues do not use Linear project lanes.",
     },
     `<div data-design-primitive><ul class="settings-options">${LANE_PARTS.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}${settingsRow(

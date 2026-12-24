@@ -129,6 +129,7 @@ export type IssueCursorStore = {
 };
 
 export type IssueInstanceHooks = {
+  active?: () => Promise<boolean>;
   authorize?: IssueActorAuthorizer;
   linkAccountUrl?: string;
   cursor?: IssueCursorStore;
@@ -313,6 +314,9 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     entry: IssueProviderInstance,
     record: IssueProviderEventRecord,
   ): Promise<{ outcome: IssueProviderEventOutcome; reason?: string }> {
+    const active = hooks.get(entry.instance)?.active;
+    if (active && !(await active()))
+      return { outcome: "refused", reason: "The installation has changed." };
     const provider = entry.provider;
     const issue: IssueRef = {
       provider: entry.definition.name,

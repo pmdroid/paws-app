@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
-import { createHmac } from "node:crypto";
-import { checkGitHubSignature } from "../src/github";
+import { generateKeyPairSync, createHmac } from "node:crypto";
+import { handleGitHubWebhook, checkGitHubSignature } from "../src/github";
 import {
   createGitHubIssuesProvider,
   createFakeIssueSource,
@@ -19,7 +19,7 @@ import {
   recordItemPullRequest,
 } from "../src/db";
 import { type IssueStartRequest } from "../src/issue-intake";
-import { registerGitHubIssues } from "../src/source-wiring";
+import { createGitHubIssueRoutes, registerGitHubIssues } from "../src/source-wiring";
 import { startWorkFromIssue } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -379,6 +379,165 @@ test("a replay with a new delivery header starts once, with the bound repository
     );
     expect(await send("rotated-credentials", requested(5))).toBe(503);
     expect(starts).toHaveLength(1);
+  } finally {
+    await intake.stop();
+    await close();
+  }
+}, 30000);
+
+test("routing pins the signing App, rejects changed installations and rechecks queued events", async () => {
+  const { db, close } = await tempStore();
+  const { intake } = await wireSources(db, {
+    issueSources: [createFakeIssueSource()],
+    now: () => Date.now(),
+  });
+  const workspaceId = "w";
+  try {
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspace).values({ id: workspaceId, name: "Workspace", createdAt: 1 }),
+      (q) =>
+        q.orm.insert(q.t.workspaceGithubConnection).values({
+          workspaceId,
+          installationId: "8",
+          secretId: "fake",
+          repositories: JSON.stringify([repository, "demo/api"]),
+        }),
+    );
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const installation = {
+      app_id: 9,
+      id: 8,
+      suspended_at: null,
+      events: ["issues"],
+      permissions: { issues: "write" },
+    };
+    let second = false;
+    const routes = createGitHubIssueRoutes(db, intake, async (ws, r) =>
+      (ws === workspaceId && (r === repository || r === "demo/api")) ||
+      (second && ws === "other" && r === "demo/api")
+        ? {
+            app: {
+              appId: "9",
+              installationId: "8",
+              privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+              tokenProvider: {
+                mode: "app",
+                async tokenFor() {
+                  return "fake";
+                },
+              },
+              client: {
+                async request({ path: url }) {
+                  if (url === "/repos/demo/api")
+                    return {
+                      status: 200,
+                      body: { id: 56, full_name: "demo/api", has_issues: true },
+                    };
+                  if (url === root + "/installation" || url === "/repos/demo/api/installation")
+                    return { status: 200, body: installation };
+                  if (url === root) return { status: 200, body: { ...repo, has_issues: true } };
+                  throw new Error("Unexpected request");
+                },
+              },
+            },
+            generation: 0,
+            webhookSecret: secret,
+          }
+        : null,
+    );
+    expect(await routes.enabled(workspaceId)).toEqual([]);
+    expect(await routes.toggle("other", repository, true)).toBe(false);
+    expect(await routes.toggle(workspaceId, "demo/other", true)).toBe(false);
+    installation.app_id = 12;
+    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    installation.app_id = 9;
+    installation.id = 7;
+    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    installation.id = 8;
+    installation.events = [];
+    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    installation.events = ["issues"];
+    expect(await routes.toggle(workspaceId, repository, true)).toBe(true);
+    expect(await routes.toggle(workspaceId, "demo/api", true)).toBe(true);
+    await routes.start(async () => ({}));
+    expect(intake.instances()).toHaveLength(2);
+    const send = async (key: string, body: unknown) => {
+      const eventRequest = delivery(body, key);
+      return handleGitHubWebhook(
+        new Request("https://example.test/webhooks/github", {
+          method: "POST",
+          headers: eventRequest.headers,
+          body: eventRequest.body,
+        }),
+        [secret, "another-key"],
+        { issues: routes.receive, accept: async () => {} },
+      );
+    };
+    const current = {
+      ...event,
+      action: "edited",
+      issue: { ...issue, updated_at: new Date().toISOString() },
+    };
+    expect((await send("another-key", current)).status).toBe(401);
+    const events = () => db.run((q) => q.all(q.orm.select().from(q.t.issueProviderEvent)));
+    expect(await events()).toHaveLength(0);
+    installation.id = 7;
+    expect((await send(secret, current)).status).toBe(200);
+    await intake.drain();
+    expect(await events()).toMatchObject([{ outcome: "refused" }]);
+    installation.id = 8;
+    const next = {
+      ...current,
+      issue: { ...current.issue, updated_at: new Date(Date.now() + 1000).toISOString() },
+    };
+    expect((await send(secret, next)).status).toBe(200);
+    await intake.drain();
+    expect((await events()).map((row) => row.outcome).sort()).toEqual(["handled", "refused"]);
+    expect(
+      (await send(secret, { ...next, repository: { id: 56, full_name: "demo/api" } })).status,
+    ).toBe(200);
+    await intake.drain();
+    expect(
+      (await events())
+        .filter((row) => row.outcome === "handled")
+        .map((row) => row.externalId)
+        .sort(),
+    ).toEqual(["demo/api#7", "demo/tools#7"]);
+    expect(await routes.toggle(workspaceId, repository, false)).toBe(true);
+    expect((await send(secret, current)).status).toBe(503);
+    second = true;
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workspace).values({ id: "other", name: "Other", createdAt: 1 }),
+    );
+    expect(await routes.toggle("other", "demo/api", true)).toBe(true);
+    const another = await wireSources(db, { issueSources: [createFakeIssueSource()] });
+    try {
+      const ambiguous = createGitHubIssueRoutes(db, another.intake, async () => ({
+        generation: 0,
+        webhookSecret: secret,
+        app: {
+          appId: "9",
+          installationId: "8",
+          privateKeyPem: "",
+          client: {
+            async request() {
+              throw new Error("No API request expected");
+            },
+          },
+        },
+      }));
+      await ambiguous.start(async () => ({}));
+      expect(another.intake.instances()).toHaveLength(0);
+      const result = await ambiguous.receive(
+        { installation: { id: 8 }, repository: { id: 56 } },
+        new Request("https://example.test/webhooks/github"),
+      );
+      expect(result?.status).toBe(403);
+    } finally {
+      await another.intake.stop();
+    }
   } finally {
     await intake.stop();
     await close();
