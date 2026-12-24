@@ -1,0 +1,51 @@
+import type { AgentProvider, AgentSignIn } from "./api";
+
+export function validateAgentProvider(
+  provider: AgentProvider,
+  integrations: Readonly<Record<string, unknown>>,
+) {
+  const {
+    definition: { name },
+    runnerIntegrationId,
+    signIns,
+    defaultSignIn,
+  } = provider;
+  if (
+    !Object.hasOwn(integrations, runnerIntegrationId) ||
+    !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
+  )
+    throw new Error(`Unknown runner integration for "${name}".`);
+  if (
+    provider.definition.kind !== "agent-provider" ||
+    !provider.label.trim() ||
+    !signIns.length ||
+    typeof provider.restoresSessions !== "boolean"
+  )
+    throw new Error(`Incomplete agent provider "${name}".`);
+  const ids = new Set<string>();
+  for (const method of signIns) {
+    if (!method.id.trim() || ids.has(method.id))
+      throw new Error(`Invalid or duplicate sign-in ID for "${name}".`);
+    ids.add(method.id);
+  }
+  for (const billing of ["subscription", "api_key"] as const) {
+    const methods = signIns.filter((method) => method.billing === billing);
+    const id = defaultSignIn[billing];
+    if (methods.length ? !methods.some((method) => method.id === id) : id !== undefined)
+      throw new Error(`Invalid default ${billing} sign-in for "${name}".`);
+  }
+}
+
+/** Only an account without a recorded method uses the billing default. */
+export function agentSignIn(
+  provider: AgentProvider,
+  billing: AgentSignIn["billing"],
+  storedId?: string | null,
+) {
+  const id = storedId ?? provider.defaultSignIn[billing];
+  const method = provider.signIns.find(
+    (candidate) => candidate.billing === billing && candidate.id === id,
+  );
+  if (!method) throw new Error("Unknown agent sign-in method.");
+  return method;
+}

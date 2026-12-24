@@ -1,6 +1,6 @@
 // The built-in plugin contract contains only data types and the definition helper.
 export const PLUGIN_API_VERSION = 1;
-export const PLUGIN_KINDS = ["stage", "vm-provider", "issue-provider"] as const;
+export const PLUGIN_KINDS = ["stage", "vm-provider", "issue-provider", "agent-provider"] as const;
 
 export type JsonValue =
   | null
@@ -125,7 +125,8 @@ export type VmFirstBootContext = Readonly<{
   enrollment: Readonly<{ token: string; expiresAt: number }>;
 }>;
 
-export type VmSettingsDescription = Readonly<{
+export type VmSettingsDescription = PluginSettingsSpec;
+export type PluginSettingsSpec = Readonly<{
   scope: "workspace" | "installation";
   restartRequired: boolean;
   fields: readonly Readonly<{
@@ -511,3 +512,6 @@ export interface IssueSource {
    */
   provider(context: IssueSourceContext): IssueProvider;
 }
+
+// Agent providers implement vendor operations. The host owns storage, eligibility and scheduling.
+export type * from "./agent-api";

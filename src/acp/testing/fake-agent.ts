@@ -214,7 +214,7 @@ async function handle(message: {
       jsonrpc: "2.0",
       id: message.id,
       result: {
-        protocolVersion: 1,
+        protocolVersion: script.protocolVersion ?? 1,
         agentInfo: { name: "fake-acp", version: "0.0.0" },
         agentCapabilities: {
           mcpCapabilities: { http: false, sse: false },
