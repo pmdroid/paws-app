@@ -397,7 +397,7 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     expect(result.members).toContain("app/node_modules/left-pad/index.js");
     expect(result.members).toContain("app/node_modules/shared/index.js");
     expect(result.members).toContain("deploy/linux/agents.json");
-    expect(result.agents).toHaveLength(4);
+    expect(result.agents).toHaveLength(3);
     for (const name of [...result.agents, "agent-only", ".bin/claude-agent-acp"])
       expect(
         result.members.filter(

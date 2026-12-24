@@ -75,6 +75,7 @@ test("the heartbeat reports each agent's current version", () => {
   runner.install("codex", "0.9.0");
   runner.point("codex", "0.9.0");
   runner.install("grok", "1.0.0");
+  runner.point("grok", "1.0.0");
   runner.status({ claude: { previous: "1.8.0", request: null }, codex: { previous: "0.1.0" } });
   // An older installer's status file still names the version before the last switch; it is not reported.
   expect(runner.open().installed()).toEqual([

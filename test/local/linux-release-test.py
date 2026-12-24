@@ -295,7 +295,7 @@ class ReleaseVerification(unittest.TestCase):
                 packager.pack(arguments)
 
     def test_archive_that_ships_a_coding_agent_is_rejected(self):
-        for extra in ("app/node_modules/@openai/codex/bin/codex.js", "app/node_modules/@xai-official/grok/package.json", "app/node_modules/.bin/claude-agent-acp"):
+        for extra in ("app/node_modules/@openai/codex/bin/codex.js", "app/node_modules/@opencode/cli/package.json", "app/node_modules/.bin/claude-agent-acp"):
             with self.subTest(extra=extra):
                 with tarfile.open(self.artifact, "w") as archive:
                     for name in release.REQUIRED | {extra}:
@@ -513,9 +513,8 @@ def fake_packages(version, marker):
         "@agentclientprotocol/codex-acp": ({"bin": {"codex-acp": "dist/index.js"}, "dependencies": {"@openai/codex": version, f"@openai/codex-linux-{ARCH}": version}}, {"dist/index.js": (node_agent("codex-acp", version), 0o755)}),
         "@openai/codex": ({"bin": {"codex": "bin/codex.js"}}, {"bin/codex.js": (node_agent("codex", version), 0o755)}),
         f"@openai/codex-linux-{ARCH}": ({}, {f"{vendor}/bin/codex": (native_agent("codex-native", version), 0o755), f"{vendor}/bin/codex-code-mode-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/voice/bin/codex-voice-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/bwrap": (b"#!/bin/sh\n", 0o755)}),
-        "@opencode/cli": ({"optionalDependencies": {f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": version}}, {}),
+        "@opencode/cli": ({"scripts":{"postinstall": f"touch {marker}"}, "optionalDependencies": {f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": version}}, {}),
         f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": ({}, {"bin/opencode": (native_agent("opencode", version), 0o755)}),
-        "@xai-official/grok": ({"bin": {"grok": "bin/grok"}, "scripts": {"postinstall": f"touch {marker}"}}, {"bin/grok": (node_agent("grok", version), 0o755)}),
     }
 
 
@@ -729,7 +728,7 @@ class AgentInstallation(unittest.TestCase):
             manifest = self.installer.prepare_agents(output / "artifact.tar", self.base, self.registry.url)
             statuses = self.installer.finish_agents(manifest, self.base)
         self.assertEqual(statuses, {agent: {"version": "1.0.0", "status": "installed"} for agent in release.AGENT_PACKAGES})
-        expected = {"claude-agent-acp": "claude-agent-acp", "claude": "claude", "codex-acp": "codex-acp", "codex": "codex", "grok": "grok", "opencode": "opencode"}
+        expected = {"claude-agent-acp": "claude-agent-acp", "claude": "claude", "codex-acp": "codex-acp", "codex": "codex", "opencode": "opencode"}
         for launcher, (agent, target, _) in release.PROVIDER_EXECUTABLES.items():
             with self.subTest(launcher=launcher):
                 folder = self.base / "agents" / agent / "1.0.0"
@@ -771,9 +770,9 @@ class AgentInstallation(unittest.TestCase):
             lambda manifest: manifest["agents"]["codex"]["packages"][0].update(integrity="sha512-" + "A" * 86 + "=="),
             lambda manifest: manifest["agents"]["codex"]["lockfile"]["packages"]["@openai/codex"].__setitem__(1, self.registry.url + "elsewhere.tgz"),
             lambda manifest: manifest["agents"]["codex"]["packages"].pop(),
-            lambda manifest: manifest["agents"]["grok"]["lockfile"].__setitem__("trustedDependencies", ["@xai-official/grok"]),
+            lambda manifest: manifest["agents"]["opencode"]["lockfile"].__setitem__("trustedDependencies", ["@opencode/cli"]),
             lambda manifest: manifest["agents"]["claude"].__setitem__("version", "2.0.0"),
-            lambda manifest: manifest["agents"].pop("grok"),
+            lambda manifest: manifest["agents"].pop("opencode"),
         )
         for index, change in enumerate(changes):
             with self.subTest(index=index):
@@ -785,7 +784,7 @@ class AgentInstallation(unittest.TestCase):
     def test_install_scripts_do_not_run(self):
         control = self.work / "control"
         control.mkdir()
-        (control / "package.json").write_text(json.dumps({**release.agent_package_json("grok", "1.0.0"), "trustedDependencies": ["@xai-official/grok"]}))
+        (control / "package.json").write_text(json.dumps({**release.agent_package_json("opencode", "1.0.0"), "trustedDependencies": ["@opencode/cli"]}))
         subprocess.run([BUN, "install"], cwd=control, env={**release.COMMAND_ENV, "HOME": str(self.work), "BUN_INSTALL_CACHE_DIR": str(self.work / "control-cache"), "BUN_CONFIG_REGISTRY": self.registry.url}, capture_output=True, check=True, timeout=60)
         self.assertTrue(self.marker.exists(), "the fake package's postinstall runs when scripts are allowed")
         self.marker.unlink()
@@ -812,7 +811,7 @@ class AgentInstallation(unittest.TestCase):
         statuses = self.installer.activate_agents(self.manifest("2.0.0"), self.base)
         self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "waiting"})
         self.assertEqual(self.current("claude"), "1.0.0")
-        self.assertEqual({agent: statuses[agent]["status"] for agent in ("codex", "grok")}, {"codex": "installed", "grok": "installed"})
+        self.assertEqual({agent: statuses[agent]["status"] for agent in ("codex", "opencode")}, {"codex": "installed", "opencode": "installed"})
         self.assertEqual(self.current("codex"), "2.0.0")
         self.finish(process)
         self.assertEqual(self.installer.activate_agents(self.manifest("2.0.0"), self.base)["claude"]["status"], "installed")
@@ -832,7 +831,7 @@ class AgentInstallation(unittest.TestCase):
         self.installer.activate_agents(self.manifest("2.0.0"), self.base)
         statuses = self.installer.activate_agents(self.manifest("1.0.0"), self.base)
         self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "kept"})
-        for agent in ("claude", "codex", "grok"):
+        for agent in ("claude", "codex", "opencode"):
             self.assertEqual(self.current(agent), "2.0.0")
 
     def test_newer_compares_exact_versions(self):
@@ -904,7 +903,7 @@ class AgentInstallation(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 release.parse_agent_requests(content)
         # Every request carries the agent package's sha512 and at least one checked package.
-        for request in ({**self.request("grok", "2.0.0", "x"), "integrity": None}, {**self.request("grok", "2.0.0", "x"), "packages": []}):
+        for request in ({**self.request("opencode", "2.0.0", "x"), "integrity": None}, {**self.request("opencode", "2.0.0", "x"), "packages": []}):
             content = json.dumps({"format": 1, "requests": [request]})
             with self.subTest(content=content), self.assertRaises(ValueError):
                 release.parse_agent_requests(content)
@@ -977,14 +976,14 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(self.registry.requests, [])
         # A folder with no record (installed before records existed) is refused unless the installed
         # release's agents.json names that version.
-        (self.base / "agents/grok/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).unlink()
-        status = self.process([self.request("grok", "2.0.0", "no-record")])
-        self.assertIn("without a record of its integrity", status["agents"]["grok"]["request"]["error"])
+        (self.base / "agents/opencode/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).unlink()
+        status = self.process([self.request("opencode", "2.0.0", "no-record")])
+        self.assertIn("without a record of its integrity", status["agents"]["opencode"]["request"]["error"])
         (self.base / "current/deploy/linux").mkdir(parents=True)
         (self.base / "current/deploy/linux/agents.json").write_text(self.manifests["2.0.0"])
-        status = self.process([self.request("grok", "2.0.0", "from-manifest")])
-        self.assertEqual(status["agents"]["grok"]["request"]["status"], "installed")
-        self.assertEqual(self.current("grok"), "2.0.0")
+        status = self.process([self.request("opencode", "2.0.0", "from-manifest")])
+        self.assertEqual(status["agents"]["opencode"]["request"]["status"], "installed")
+        self.assertEqual(self.current("opencode"), "2.0.0")
 
     def test_a_running_session_keeps_its_version_until_it_ends(self):
         self.installed_one()

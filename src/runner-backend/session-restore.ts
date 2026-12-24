@@ -13,7 +13,7 @@ import type { RunnerCommand } from "../runner-protocol";
 import { itemRunnerAccountSteps } from "../runner-placement";
 import type { StoredSessionMove } from "../scheduler";
 
-const RESTORABLE_AGENTS = new Set(["claude", "codex", "grok"]);
+const RESTORABLE_AGENTS = new Set(["claude", "codex"]);
 
 type RestoreSession = NonNullable<Extract<RunnerCommand, { type: "run" }>["restoreSession"]>;
 
