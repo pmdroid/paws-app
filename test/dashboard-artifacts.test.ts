@@ -6,75 +6,81 @@ import { join } from "node:path";
 const workflow = Bun.YAML.parse(
   readFileSync(".github/workflows/dashboard-screenshots.yml", "utf8"),
 ) as {
-  jobs: { publish: { permissions: Record<string, string>; steps: { run: string }[] } };
+  jobs: { publish: { steps: { name: string; run: string }[] } };
 };
-const publish = workflow.jobs.publish;
-const script = publish.steps.find((step) => step.run.includes("node --input-type"))!.run;
+function step(name: string) {
+  return workflow.jobs.publish.steps.find((s) => s.name === name)!.run;
+}
 
-// Run the actual publisher without credentials or a network transport.
-function run(files: string[]) {
+function render(files: string[], state = "open headsha basesha") {
   const cwd = mkdtempSync(join(tmpdir(), "paws-shots-"));
   try {
-    mkdirSync(join(cwd, "shots/changed"), { recursive: true });
-    for (const name of files)
-      writeFileSync(join(cwd, "shots/changed", name), Buffer.from("89504e470d0a1a0a", "hex"));
-    const mock = `
-    let count=0;
-    globalThis.fetch=async (url,init)=>{
-      if(url==="https://api.github.com/repositories/23/pulls/42/artifacts/attachment-uploads"){
-        console.log(JSON.parse(init.body).name);
-        return Response.json({upload_token:"a+b"});
-      }
-      if(url.startsWith("https://uploads.github.com/user-attachments/assets?") &&
-        new URL(url).searchParams.get("upload_token")==="a+b" && init.body.length===8)
-        return Response.json({url:"https://github.com/user-attachments/assets/"+(++count)});
-      if(init.method==="PUT" && url==="https://api.github.com/repos/org/repo/pulls/42/artifacts/Dashboard%20screenshots"){
-        console.log(init.body);
-        return Response.json({number:7});
-      }
-      throw new Error("Unexpected request");
-    };`;
-    const result = Bun.spawnSync(["bash", "-ec", script.replace("import {", mock + "\nimport {")], {
-      cwd,
-      env: {
-        PATH: process.env.PATH,
-        PR: "42",
-        GITHUB_REPOSITORY_ID: "23",
-        GITHUB_REPOSITORY: "org/repo",
-        HEAD_SHA: "abc12345de",
-        ARCHIVE: "https://example.org/archive",
+    mkdirSync(join(cwd, "changed"));
+    for (const file of files) writeFileSync(join(cwd, "changed", file), "fixture");
+    const result = Bun.spawnSync(
+      [
+        "bash",
+        "-ec",
+        [
+          'gh() { if [[ "$*" == *" --jq "* && "$*" != *" --method "* ]]; then echo "$STATE"; else echo "$*" >> calls; echo 7; fi; }',
+          step("Build the screenshot Markdown"),
+          step("Build the interactive visual diff"),
+          step("Publish the review artifacts"),
+        ].join("\n"),
+      ],
+      {
+        cwd,
+        env: {
+          PATH: process.env.PATH,
+          STATE: state,
+          PR: "42",
+          HEAD_SHA: "headsha",
+          BASE_SHA: "basesha",
+          GITHUB_ENV: "env",
+          GITHUB_REPOSITORY: "org/repo",
+          GITHUB_SERVER_URL: "https://github.com",
+          STORED: "saved",
+        },
       },
-    });
+    );
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
-    const output = result.stdout.toString().trim().split("\n");
-    const artifact = JSON.parse(output.pop()!) as {
-      body: string;
-      commit_oid: string;
-      type: string;
+    const read = (file: string) => readFileSync(join(cwd, file), "utf8");
+    return {
+      html: read("diff.html"),
+      markdown: read("comment.md"),
+      published: Bun.file(join(cwd, "calls")).size ? read("calls") : "",
     };
-    expect(artifact).toMatchObject({ type: "generic", commit_oid: "abc12345de" });
-    expect(readFileSync(join(cwd, "comment.md"), "utf8")).toContain(
-      "https://github.com/org/repo/pull/42/artifacts/7",
-    );
-    return { names: output, body: artifact.body };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-test("publish changed pairs and new screens without checking out or pushing code", () => {
-  expect(publish.permissions).toEqual({ actions: "read", "pull-requests": "write" });
+test("screenshots keep the inline Markdown and publish a self-contained visual diff", () => {
   const pair = "account-1440-light.png";
-  const added = "new-1024-dark.png";
-  const { names, body } = run([pair, "before-" + pair, added, "untrusted.md"]);
-  expect(names).toEqual(["before-" + pair, pair, added]);
-  expect(body).toContain(
-    "#### account · 1440px · light\n\n| Before | After |\n| --- | --- |\n| ![Before](https://github.com/user-attachments/assets/1) | ![After](https://github.com/user-attachments/assets/2) |",
+  const { html, markdown, published } = render([pair, "before-" + pair, "new-1024-dark.png"]);
+  expect(markdown).toContain("[Every page](https://github.com/org/repo/tree/saved/pr-42/all)");
+  expect(markdown).toContain("| Before | After |\n| --- | --- |\n| ![before]");
+  expect(html).toContain('type="range"');
+  expect(html.match(/data:image\/png;base64,/g)).toHaveLength(3);
+  expect(html).toContain('"before":null');
+  expect(published).toContain(
+    "artifacts/Dashboard%20screenshots -f type=generic -f commit_oid=headsha -F body=@comment.md",
   );
-  expect(body).toContain("| New screen | ![After]");
-  expect(body).toContain("[Download all screenshots](https://example.org/archive)");
+  expect(published).toContain(
+    "artifacts/Visual%20Diff -f type=embedded_html -f commit_oid=headsha -F body=@diff.html",
+  );
 });
-test("a clean comparison replaces any previous PR artifact", () => {
-  expect(run([])).toMatchObject({ names: [], body: expect.stringContaining("No visual changes.") });
+
+test("a clean comparison replaces stale pictures", () => {
+  const { html, markdown } = render([]);
+  expect(html).toContain("No visual changes.");
+  expect(markdown).toContain("No page looks different.");
 });
+
+test.each(["closed headsha basesha", "open newhead basesha", "open headsha newbase"])(
+  "skip publishing after %s",
+  (state) => {
+    expect(render([], state).published).toBe("");
+  },
+);
