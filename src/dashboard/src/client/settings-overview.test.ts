@@ -181,7 +181,7 @@ test("required accounts are admin-only and the empty page explains the default",
   page.mount(root, ENGINE);
   expect(requests).toEqual([]);
   setSettingsAdmin(true);
-  globalThis.fetch = (async () =>
+  globalThis.fetch = (async (_url: string | URL) =>
     Response.json({ requirements: {}, suggested: ["claude"], members: [] })) as typeof fetch;
   page.mount(root, ENGINE);
   await until(() => !!root.querySelector("form"));
