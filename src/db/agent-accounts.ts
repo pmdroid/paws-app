@@ -217,7 +217,6 @@ export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: s
   return rows.map((row) => binding(row.binding));
 }
 
-/** The live bindings of one agent on one runner, with the member who owns each account. */
 export function* runnerAgentBindingsSteps(
   q: Q,
   input: { workspaceId: string; runnerId: string; agent: string },
@@ -535,7 +534,7 @@ export function* bindAgentAccountSteps(
   q: Q,
   input: {
     workspaceId: string;
-    /** Null for a workspace key, which has no owner. */
+    // Invariant: Null only for a workspace key, which has no owner.
     userId: string | null;
     accountId: string;
     runnerId: string;
@@ -715,12 +714,12 @@ export function* personalSignInsSteps(q: Q, workspaceId: string) {
 
 type AccountType = "subscription" | "api_key";
 
-/** Whose accounts count, and the only sign-in type that counts for an agent, if there is one. */
+/* Invariant: A type listed for an agent is the only sign-in type that counts for it. */
 export type AccountHolder = {
   workspaceId: string;
   ownerUserId: string | null;
   types: Partial<Record<string, AccountType>>;
-  /** The workspace's own keys count instead of a member's accounts. */
+  // Invariant: When true, only the workspace's own keys count, never a member's accounts.
   workspace: boolean;
 };
 

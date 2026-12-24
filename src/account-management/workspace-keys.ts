@@ -146,7 +146,6 @@ export async function workspaceKeys(
 
 const PayerChange = z.strictObject({ payer: z.enum(["member", "workspace"]) });
 
-/** Who pays for new work. Work that has its VM keeps its payer. */
 export async function workspacePayer(request: Request, principal: WorkspacePrincipal, host: Host) {
   const { workspaceId } = principal;
   const { store } = host;

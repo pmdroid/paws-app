@@ -7,13 +7,11 @@ import { workPayerSteps } from "./work-payer";
 type PolicyRunner = { ownerId: string; isolation: string };
 
 export type WorkAccountPolicy = {
-  /** Whose agent accounts must be signed in before the work can start. */
   payer: AccountHolder;
-  /** Null when new work may run on the runner. */
+  // Invariant: Null means that new work may run on the runner.
   runnerRefusal(runner: PolicyRunner): "personal" | "not-yours" | null;
-  /** Whether the runner carries the payer's own accounts. */
   carriesPayer(runner: Pick<PolicyRunner, "ownerId">): boolean;
-  /** Whether an account that is bound to an allowed runner may pay. */
+  // Invariant: Ask this only for an account that is bound to an allowed runner.
   mayPay(account: {
     ownerUserId: string | null;
     agent: string;

@@ -36,7 +36,7 @@ export function* agentAccountOverviewSteps(
   q: Q,
   workspaceId: string,
   now: number,
-  /** Null reads the workspace's own keys. */
+  // Invariant: Null reads the workspace's own keys, undefined every account.
   ownerUserId?: string | null,
 ): Steps<AgentAccountOverview[]> {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;

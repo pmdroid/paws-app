@@ -78,7 +78,6 @@ export function createAccountManagement(
     };
     requiredAgents?: () => readonly string[];
     provider?: (agent: string) => AgentProvider;
-    /** Whether the workspace has a machine that could run its work. */
     canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;

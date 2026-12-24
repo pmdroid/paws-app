@@ -5,7 +5,7 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-/** "member": the account of the person who asked for the work. "workspace": the workspace's own API key. */
+/* Invariant: "member" is the account of the person who asked for the work, "workspace" the workspace's own API key. */
 export type WorkPayer = "member" | "workspace";
 
 const key = (workspaceId: string) => `work-payer:${workspaceId}`;
@@ -64,7 +64,6 @@ export function* setWorkspacePayerSteps(
   yield* enqueueRunnerSetupChecksSteps(q, now);
 }
 
-/** The given items that the workspace pays for, or will pay for as the setting is now. */
 export function* workspacePaidItemsSteps(q: Q, itemIds: readonly string[]): Steps<Set<string>> {
   const paid = new Set<string>();
   for (const itemId of itemIds) {

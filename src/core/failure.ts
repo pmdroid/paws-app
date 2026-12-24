@@ -313,7 +313,7 @@ export type RunnerSetupNeed =
       forReviews?: boolean;
       /** The only sign-in type the workspace accepts for the agent. */
       type?: "subscription" | "api_key";
-      /** The workspace pays, so an admin adds its key and the requester can't. */
+      // Why: When the workspace pays, an admin adds its key and the requester can't.
       workspace?: boolean;
     }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }

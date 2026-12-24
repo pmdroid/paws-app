@@ -8,7 +8,7 @@ import type { Q } from "./db";
 import { notVmHostEnrollmentWhere } from "./vm-hosts";
 import { runnerPayerSteps } from "./work-payer";
 
-/** Gives a runner the accounts of whoever pays for its work, and no others. */
+/* Security: A runner gets the accounts of whoever pays for its work, and no others. */
 export function* bindPayerAccountsToRunnerSteps(q: Q, runnerId: string, now: number) {
   const { runner: r } = q.t;
   const runner = yield* q.one(
