@@ -127,6 +127,8 @@ export function createGitHubIssuesProvider(options: GitHubIssuesOptions): IssueP
     body?: unknown,
     missing = false,
   ) {
+    // Why: A workspace can disable this binding while a read or an earlier write is in flight.
+    if (method !== "GET" && !(await ready())) throw new Error("GitHub Issues binding unavailable");
     const result = await options.request({
       path,
       method,

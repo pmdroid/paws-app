@@ -194,6 +194,29 @@ test("rechecks the actor's immutable id, current write permission and repository
   await expect(provider.resolveActor(actor)).rejects.toThrow("binding");
   await expect(provider.setStatus("other/repo#7", "done")).rejects.toThrow("outside");
 });
+test("disconnecting during the final issue read prevents closing it after merge", async () => {
+  const { options, row, access, provider } = fake();
+  const request = options.request;
+  options.request = async (input) => {
+    const result = await request(input);
+    if (input.method === "GET" && input.path === path) access.enabled = false;
+    return result;
+  };
+  await expect(provider.setStatus(externalId, "done")).rejects.toThrow("binding");
+  expect(row.state).toBe("open");
+});
+test("disconnecting during comment lookup prevents publishing the session link", async () => {
+  const { options, comments, access, provider } = fake();
+  const request = options.request;
+  options.request = async (input) => {
+    const result = await request(input);
+    if (input.path.startsWith(path + "/comments?")) access.enabled = false;
+    return result;
+  };
+  const link = { url: "https://paws.example.test/dashboard/issues/a", title: "Paws session" };
+  await expect(provider.postSessionLink(externalId, link)).rejects.toThrow("binding");
+  expect(comments).toHaveLength(0);
+});
 test("started and review labels preserve other labels, cancellation leaves the issue open", async () => {
   const { provider, row } = fake();
   await provider.setStatus(externalId, "started");
@@ -375,6 +398,8 @@ test("a replay with a new delivery header starts once, with the bound repository
       q.orm.update(q.t.workspaceGithubConnection).set({ installationId: "47" }),
     );
     expect(await send("wrong-install", requested(4))).toBe(503);
+    await expect(provider.setStatus(externalId, "done")).rejects.toThrow("binding");
+    expect(row.state).toBe("open");
     await seed(db, (q) =>
       q.orm.update(q.t.workspaceGithubConnection).set({ installationId: "8", generation: 1 }),
     );
