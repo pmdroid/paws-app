@@ -1,3 +1,4 @@
+import { manageHelpers } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
@@ -911,6 +912,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { error: "Workspace administration and a valid CSRF token are required." },
           { status: 403 },
         );
+      }
+      if (path === "/api/settings/helpers") {
+        const { home } = loadRuntime(secrets.statusEnv ?? process.env).env;
+        return manageHelpers(request, access.principal, {
+          store,
+          secretsDir: pawsPaths(home).secretsDir,
+        });
       }
       if (path === LINEAR_PATH_SETTINGS_PATH)
         return manageLinearPluginPath(request, {

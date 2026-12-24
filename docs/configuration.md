@@ -138,6 +138,12 @@ Workspace › Agents. Repositories inherit the [deployment defaults](#deployment
 - When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 - Only workspace admins can read and change these settings.
 
+### Background helper key
+
+Admins can save a separate key for background helpers through `/api/settings/helpers`. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Existing runner helpers still use their current profiles.
+
+The default limit is 10 million tokens per workspace per UTC month. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
+
 ### Closeout
 
 Each repository's [Closeout policy](closeout-policy.md) is `.agents/closeout.yaml` on its `origin/main`. Paws has no setting that replaces it.

@@ -1,5 +1,6 @@
 export default [
   "core",
+  "helper-models",
   "credentials",
   "issue-vm",
   "infra-costs",
