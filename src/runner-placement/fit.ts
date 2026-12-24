@@ -247,12 +247,13 @@ export function* resolveRunnerAccountSteps(
   const policy = yield* workAccountPolicySteps(q, {
     workspaceId,
     requesterId: input.requesterId ?? null,
+    itemId: input.itemId,
   });
   const bindings = (yield* runnerAgentBindingsSteps(q, {
     workspaceId,
     runnerId: runner.id,
     agent: input.agent,
-  })).flatMap(({ binding, ownerUserId }) => (policy.mayPay({ ownerUserId }) ? [binding] : []));
+  })).flatMap(({ binding, ...account }) => (policy.mayPay(account) ? [binding] : []));
   if (input.preferredAccountId)
     bindings.sort(
       (a, b) =>

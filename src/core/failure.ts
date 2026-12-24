@@ -307,7 +307,13 @@ export class SavedWorkNotOnBranch extends Error {
 
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
-  | { reason: "no-agent-account"; agent: string; forReviews?: boolean }
+  | {
+      reason: "no-agent-account";
+      agent: string;
+      forReviews?: boolean;
+      /** The only sign-in type the workspace accepts for the agent. */
+      type?: "subscription" | "api_key";
+    }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
   | { reason: "sign-in-expired"; agent: string; accountLabel: string };
 

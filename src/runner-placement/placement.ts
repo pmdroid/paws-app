@@ -954,7 +954,12 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           purpose: "work",
           now: now(),
         });
-        return yield* runnerSetupNeedSteps(q, runners, owner, input.profile.agent);
+        return yield* runnerSetupNeedSteps(
+          q,
+          runners,
+          { ...owner, itemId: input.itemId },
+          input.profile.agent,
+        );
       }),
     repositoryRefusals: (input: PlacementRequest) =>
       store.run((q) =>

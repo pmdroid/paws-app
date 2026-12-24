@@ -1,34 +1,65 @@
+import { and, eq } from "drizzle-orm";
+import { accountTypeAllowed, type AccountHolder } from "./agent-accounts";
 import type { Q, Steps } from "./db";
+import { readRequiredAccountsSteps } from "./required-accounts";
 
 type PolicyRunner = { ownerId: string; isolation: string };
 
 export type WorkAccountPolicy = {
   /** Whose agent accounts must be signed in before the work can start. */
-  payer: { workspaceId: string; ownerUserId: string | null };
+  payer: AccountHolder;
   /** Null when new work may run on the runner. */
   runnerRefusal(runner: PolicyRunner): "personal" | "not-yours" | null;
   /** Whether the runner carries the payer's own accounts. */
   carriesPayer(runner: Pick<PolicyRunner, "ownerId">): boolean;
   /** Whether an account that is bound to an allowed runner may pay. */
-  mayPay(account: { ownerUserId: string | null }): boolean;
+  mayPay(account: {
+    ownerUserId: string | null;
+    agent: string;
+    auth: "subscription" | "api_key" | null;
+  }): boolean;
 };
 
+function* ranTurnSteps(q: Q, itemId: string) {
+  const { run, runnerWork: w, runnerCommandAccount: c } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: c.commandId })
+      .from(run)
+      .innerJoin(w, eq(w.runId, run.id))
+      .innerJoin(c, and(eq(c.commandId, w.commandId), eq(c.workspaceId, w.workspaceId)))
+      .where(eq(run.itemId, itemId))
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+/* Why: A stricter sign-in rule applies to new work. An item that already ran an agent turn finishes on the accounts it could use before. */
+function* requiredTypesSteps(q: Q, workspaceId: string, itemId?: string) {
+  const types: AccountHolder["types"] = {};
+  for (const [agent, required] of Object.entries(yield* readRequiredAccountsSteps(q, workspaceId)))
+    if (required && required !== "either") types[agent] = required;
+  return itemId && Object.keys(types).length && (yield* ranTurnSteps(q, itemId)) ? {} : types;
+}
+
 /* Why: The one place that decides whose agent account pays for work and which runners may take it. It reads inside the caller's transaction, so placement and its admission check get the same answer. */
-// oxlint-disable-next-line require-yield
 export function* workAccountPolicySteps(
-  _q: Q,
-  input: { workspaceId: string; requesterId: string | null },
+  q: Q,
+  input: { workspaceId: string; requesterId: string | null; itemId?: string },
 ): Steps<WorkAccountPolicy> {
   const { workspaceId, requesterId } = input;
   const carriesPayer = (runner: Pick<PolicyRunner, "ownerId">) =>
     requesterId !== null && runner.ownerId === requesterId;
+  // Why: Without a requester this is upkeep, such as a model probe or an alert, and no work to refuse.
+  const types = requesterId === null ? {} : yield* requiredTypesSteps(q, workspaceId, input.itemId);
   return {
-    payer: { workspaceId, ownerUserId: requesterId },
+    payer: { workspaceId, ownerUserId: requesterId, types },
     // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
     runnerRefusal: (runner) =>
       runner.isolation === "issue_vm" ? null : carriesPayer(runner) ? "personal" : "not-yours",
     carriesPayer,
     /* Why: A VM carries the accounts of the member it was made for. When its item passes to another member, that VM and those accounts finish the work, so any member's account counts here. */
-    mayPay: (account) => account.ownerUserId !== null,
+    mayPay: (account) =>
+      account.ownerUserId !== null && accountTypeAllowed(types[account.agent], account.auth),
   };
 }

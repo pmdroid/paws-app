@@ -224,7 +224,7 @@ export function* runnerAgentBindingsSteps(
   const { agentAccountBinding: b, agentAccount: a } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ binding: b, ownerUserId: a.ownerUserId })
+      .select({ binding: b, ownerUserId: a.ownerUserId, auth: a.auth })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))
       .where(
@@ -237,7 +237,11 @@ export function* runnerAgentBindingsSteps(
       )
       .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
-  return rows.map((row) => ({ binding: binding(row.binding), ownerUserId: row.ownerUserId }));
+  return rows.map(({ binding: row, ...account }) => ({
+    binding: binding(row),
+    agent: input.agent,
+    ...account,
+  }));
 }
 
 export async function listAgentBindings(
@@ -749,27 +753,38 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
   }
 }
 
-export function* ownerHasSignedInAgentAccountSteps(
-  q: Q,
-  owner: { workspaceId: string; ownerUserId: string | null },
-  agent: string,
-) {
-  const { workspaceId, ownerUserId } = owner;
-  return (
-    ownerUserId !== null &&
-    (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1))) !== undefined
+type AccountType = "subscription" | "api_key";
+
+/** Whose accounts count, and the only sign-in type that counts for an agent, if there is one. */
+export type AccountHolder = {
+  workspaceId: string;
+  ownerUserId: string | null;
+  types: Partial<Record<string, AccountType>>;
+};
+
+/* Why: An account without a stored type was signed in before Paws recorded one, so it still counts. */
+export function accountTypeAllowed(required: AccountType | undefined, type: AccountType | null) {
+  return required === undefined || type === null || type === required;
+}
+
+export function* holderSignInsSteps(q: Q, holder: AccountHolder, agent?: string) {
+  if (holder.ownerUserId === null) return [];
+  const rows = yield* q.all(
+    signedInAgentAccounts(q, holder.workspaceId, holder.ownerUserId, agent),
   );
+  return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
+}
+
+export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, agent: string) {
+  return (yield* holderSignInsSteps(q, owner, agent)).length > 0;
 }
 
 export function* ownerAgentSignInSteps(
   q: Q,
-  owner: { workspaceId: string; ownerUserId: string | null },
+  owner: AccountHolder,
   agent: string,
 ): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
-  if (owner.ownerUserId === null) return { signedIn: false, expiredLabel: null };
-  const accounts = yield* q.all(
-    signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId, agent),
-  );
+  const accounts = yield* holderSignInsSteps(q, owner, agent);
   if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
   return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }

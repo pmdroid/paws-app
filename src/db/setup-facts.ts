@@ -2,7 +2,7 @@ import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import {
   listAgentAccountsSteps,
   listAgentBindingsSteps,
-  signedInAgentAccounts,
+  holderSignInsSteps,
 } from "./agent-accounts";
 import { bindingAccountHealthSteps } from "./agent-account-health";
 import type { Q, Steps } from "./db";
@@ -40,12 +40,7 @@ function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
 
 function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, agent?: string) {
   const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
-  return (
-    payer.ownerUserId !== null &&
-    (yield* q.one(
-      signedInAgentAccounts(q, payer.workspaceId, payer.ownerUserId, agent).limit(1),
-    )) !== undefined
-  );
+  return (yield* holderSignInsSteps(q, payer, agent)).length > 0;
 }
 
 export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
