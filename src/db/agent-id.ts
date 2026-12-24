@@ -1,5 +1,5 @@
 import { legacyAgent, RunnerAgentIdSchema } from "../runner-protocol";
-import type { Q } from "./db";
+import type { Db, Q } from "./db";
 
 type Purpose = "report" | "active" | "dispatch";
 
@@ -15,4 +15,12 @@ export function agentIdProblem(q: Q, id: string, purpose: Purpose) {
 export function requireAgentId(q: Q, id: string, purpose: Purpose = "report") {
   const problem = agentIdProblem(q, id, purpose);
   if (problem) throw new Error(problem);
+}
+
+/* Invariant: A plugin agent's own label while its plugin is on. A built-in agent keeps its id. */
+export async function agentLabel(store: Db, id: string) {
+  return store.run(function* (q) {
+    yield* [];
+    return q.agentProviders?.()?.get(id) ?? id;
+  });
 }

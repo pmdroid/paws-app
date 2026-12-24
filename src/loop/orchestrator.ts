@@ -35,6 +35,7 @@ import {
   pawsSessionForLinearSessionSteps,
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
+  agentLabel,
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
@@ -3672,7 +3673,7 @@ export class Orchestrator {
           message:
             readString(job.payload, "usageLimitAgent") === agent
               ? null
-              : usageLimitNotice(agent, resetAt),
+              : usageLimitNotice(await agentLabel(this.store, agent), resetAt),
           now: this.now(),
           usageLimitAgent: agent,
         });

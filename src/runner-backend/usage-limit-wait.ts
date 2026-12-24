@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { RunAgentOptions } from "../acp";
 import { usageLimitNotice } from "../core";
-import { endUsagePause, startUsagePause, usagePauseSteps, type Db } from "../db";
+import { agentLabel, endUsagePause, startUsagePause, usagePauseSteps, type Db } from "../db";
 import type { UsageLimitWait } from "./failover";
 
 export function usageLimitWait(
@@ -20,7 +20,7 @@ export function usageLimitWait(
       const run = await target();
       if (!run) throw limit;
       const { itemId, runId } = run;
-      const agent = agentName(limit.agent);
+      const label = await agentLabel(store, limit.agent);
       await startUsagePause(
         store,
         {
@@ -43,7 +43,7 @@ export function usageLimitWait(
           free = !pause || now() >= (pause.resetsAt ?? pause.resumeAt);
           changed = (await profilesChanged?.()) ?? false;
           if (!pause || wait <= 0 || changed) break;
-          const notice = usageLimitNotice(limit.agent, pause.resetsAt ?? pause.resumeAt);
+          const notice = usageLimitNotice(label, pause.resetsAt ?? pause.resumeAt);
           if (notice !== shown) {
             shown = notice;
             await input.onEvent?.({ type: "progress", text: notice, visible: true });
@@ -62,7 +62,7 @@ export function usageLimitWait(
         type: "progress",
         text: changed
           ? "Continuing: Paws is trying the updated agent settings."
-          : `Continuing: ${agent} is available again.`,
+          : `Continuing: ${agentName(label)} is available again.`,
         visible: true,
       });
     },
