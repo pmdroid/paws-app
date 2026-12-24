@@ -55,9 +55,14 @@ afterEach(async () => {
 function memberSteps(workspaceId: string, userId: string, email: string, role = "member") {
   return function* (q: Q) {
     yield* q.exec(
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: userId, linearUserId: `linear-${userId}`, name: userId, email }),
+      q.orm.insert(q.t.workspaceUser).values({
+        id: userId,
+        ...(email.endsWith("@users.noreply.github.com")
+          ? { githubId: 123 }
+          : { linearUserId: `linear-${userId}` }),
+        name: userId,
+        email,
+      }),
     );
     yield* q.exec(
       q.orm.insert(q.t.workspaceMember).values({
@@ -848,6 +853,7 @@ describe("the source plugin routes", () => {
         }),
         {
           sources: host,
+          memberOnly: userId === "dev",
           workspaceId: "workspace",
           userId,
           csrfToken: "csrf",
@@ -860,6 +866,70 @@ describe("the source plugin routes", () => {
       );
     return { call, audit };
   }
+
+  test("a member's single-use tracker sign-in authorizes work until unlinked", async () => {
+    await seedWorkspace();
+    await store.db.transaction(memberSteps("workspace", "dev", "123+dev@users.noreply.github.com"));
+    const source = createFakeIssueSource({ now });
+    const { host, intake, starts } = await boot([source]);
+    await connect(host, source);
+    const { call } = routes(host, "dev");
+    const path = ISSUE_SOURCES_PATH + "/" + NAME;
+    expect((await call("GET", ISSUE_SOURCES_PATH))?.status).toBe(403);
+    expect(await host.identities("workspace", "dev")).toEqual([]);
+    Object.assign(source, {
+      identify: {
+        start: async (_: unknown, { state }: { state: string }) => ({
+          kind: "redirect",
+          url: "https://fake.test/?state=" + state,
+        }),
+        callback: async () => "tracker-dev",
+      },
+    });
+    // Re-register the capability so refusal notices include the account page.
+    await host.start();
+    const begin = async (request = call) => {
+      const response = await request("POST", path + "/link");
+      const { redirect } = (await response!.json()) as { redirect: string };
+      return path + "/callback" + new URL(redirect).search;
+    };
+    const finish = async (url: string, request = call) =>
+      (await request("GET", url))?.headers.get("Location");
+    const other = routes(host).call;
+    expect((await call("POST", path + "/link", undefined, null))?.status).toBe(403);
+    const expired = await begin();
+    clock += 600000;
+    expect(await finish(expired)).toContain("failed");
+    const aborted = await begin();
+    expect(await finish(aborted + "&error=access_denied")).toContain("failed");
+    expect(await finish(aborted)).toContain("failed");
+    const state = await begin();
+    expect(await finish(state, other)).toContain("failed");
+    const raced = await Promise.all([finish(state), finish(state)]);
+    expect(raced.filter((url) => url?.includes("linked"))).toHaveLength(1);
+    expect(await finish(state)).toContain("failed");
+    expect(await finish(await begin(other), other)).toContain("failed");
+    const remote = source.remote(NAME);
+    remote.addIssue({ externalId: "iss", key: "FAKE-1", title: "Work" });
+    remote.users.set("tracker-dev", { id: "tracker-dev", name: "Dev", email: null });
+    async function send() {
+      clock += 1000;
+      const event = remote.record({
+        externalId: "iss",
+        event: "start_requested",
+        actorId: "tracker-dev",
+      });
+      await intake.handleWebhook(NAME, remote.deliver([event]).request);
+      await intake.drain();
+    }
+    await send();
+    expect(starts[0]?.owner.userId).toBe("dev");
+    expect((await call("POST", path + "/unlink"))?.status).toBe(200);
+    await send();
+    expect(starts).toHaveLength(1);
+    expect(remote.sessionLinks.at(-1)?.title).toContain("Settings");
+    expect(await links()).toEqual(["actor-admin-workspace=admin-workspace:connect"]);
+  });
 
   test("list, save settings, connect through the source and disconnect", async () => {
     await seedWorkspace();

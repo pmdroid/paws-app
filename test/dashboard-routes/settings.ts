@@ -134,6 +134,16 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
   }),
+  api("GET", "/api/settings/issue-sources/identities", "canonical", "src/issue-sources", {
+    sample: "/api/settings/issue-sources/identities",
+    member: 200,
+  }),
+  api("POST", "/api/settings/issue-sources/:source/link", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
+  api("POST", "/api/settings/issue-sources/:source/unlink", "canonical", "src/issue-sources", {
+    via: "/api/settings/issue-sources",
+  }),
   api("GET", "/api/settings/issue-sources", "canonical", "src/issue-sources", {
     sample: "/api/settings/issue-sources",
     member: 403,

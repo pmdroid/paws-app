@@ -137,6 +137,7 @@ export type IssueCursorStore = {
 export type IssueInstanceHooks = {
   /** Decides who may act through this instance, in place of the intake's own rule. */
   authorize?: IssueActorAuthorizer;
+  linkAccountUrl?: string;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
   /** Keeps that the source removed Paws, so `connection()` refuses from then on. */
@@ -389,8 +390,18 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       instance: entry.instance,
       event: record.event,
     });
-    if (ownerOfWork === null)
-      return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
+    if (ownerOfWork === null) {
+      const url = hooks.get(entry.instance)?.linkAccountUrl;
+      const title = "Paws could not start work. Link your tracker in Settings › Your account.";
+      if (url)
+        await provider
+          .postSessionLink(record.externalId, { url, title })
+          .catch((error) => journalCaught(error, "issueIntake.linkAccount", null));
+      return {
+        outcome: "refused",
+        reason: url ? title : "the actor isn't an invited workspace member",
+      };
+    }
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
     const started = await options.handlers.start({

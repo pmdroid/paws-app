@@ -543,6 +543,17 @@ export interface IssueSource {
   label: string;
   /** How often core polls a connected install for what webhooks missed. */
   pollIntervalMs?: number;
+  /** Identify a member of the connected tracker. Never retain a sign-in token. */
+  identify?: {
+    start(
+      context: IssueSourceContext,
+      request: IssueSourceConnectRequest,
+    ): Promise<{ kind: "redirect"; url: string }>;
+    callback(
+      context: IssueSourceContext,
+      request: IssueSourceCallback & { state: string },
+    ): Promise<string>;
+  };
   /** Begin connecting. Throws with a message for the person when it can't. */
   start(
     context: IssueSourceContext,

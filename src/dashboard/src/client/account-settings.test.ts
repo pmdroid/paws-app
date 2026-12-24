@@ -85,3 +85,30 @@ test("a failed sign-out says so under the button", async () => {
     "Sign-out failed. Reload to try again.",
   );
 });
+
+test.each(["admin", "member"])("%s manages tracker links", async (role) => {
+  const tracker = { source: "linear", label: "Linear", linked: true };
+  const calls: string[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (!path.includes("issue-sources")) return new Response(null, { status: 503 });
+    if (init.method !== "POST") return Response.json({ sources: [tracker] });
+    calls.push(path);
+    expect(init.headers).toEqual({ "x-paws-csrf": "csrf" });
+    tracker.linked = false;
+    return path.endsWith("/unlink")
+      ? Response.json({})
+      : Response.json({ error: "Already linked" }, { status: 409 });
+  }) as unknown as typeof fetch;
+  const root = open({ role, linear: false });
+  const button = () => root.querySelector<HTMLButtonElement>("[data-tracker]")!;
+  await settleReactWork(1);
+  expect(button().textContent).toBe("Unlink Linear");
+  button().click();
+  await settleReactWork(1);
+  expect(button().textContent).toBe("Link Linear");
+  button().click();
+  await settleReactWork(1);
+  expect(root.textContent).toContain("Already linked");
+  const path = "/api/settings/issue-sources/linear";
+  expect(calls).toEqual([path + "/unlink", path + "/link"]);
+});
