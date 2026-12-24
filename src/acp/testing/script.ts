@@ -70,6 +70,7 @@ export type FakeStep =
     };
 
 export interface FakeScript {
+  protocolVersion?: number;
   promptCapabilities?: { image?: boolean; embeddedContext?: boolean };
   sessionId?: string;
   model?: string | null;

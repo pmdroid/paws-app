@@ -1,3 +1,5 @@
+import { validateAgentProvider } from "./agent-provider";
+import type { AgentProvider } from "./api";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
@@ -162,3 +164,38 @@ export {
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,
 } from "./issue-provider-contract";
+
+export type * from "./agent-api";
+export type { PluginSettingsSpec } from "./api";
+export { agentSignIn } from "./agent-provider";
+export { createFakeAgentProvider } from "./fake-agent-provider";
+
+/** Constructed by the host. Only the runner package table can supply integration IDs. */
+export function createAgentProviderRegistry(options: {
+  integrations: Readonly<Record<string, unknown>>;
+  builtins: readonly AgentProvider[];
+  pluginSystem: boolean;
+  experimental?: () => readonly AgentProvider[];
+  allowed: ReadonlySet<string>;
+}) {
+  const providers = [
+    ...options.builtins,
+    ...(options.pluginSystem ? (options.experimental?.() ?? []) : []),
+  ];
+  const registry = createPluginRegistry(providers);
+  const available = new Map<string, AgentProvider>();
+  for (const provider of providers) {
+    validateAgentProvider(provider, options.integrations);
+    const name = provider.definition.name;
+    if (options.builtins.includes(provider) || options.allowed.has(name))
+      available.set(name, provider);
+  }
+  return {
+    list: () => registry.list().filter(({ name }) => available.has(name)),
+    resolve(id: string) {
+      const provider = available.get(id);
+      if (!provider) throw new Error("Unknown or disallowed agent provider.");
+      return provider;
+    },
+  };
+}
