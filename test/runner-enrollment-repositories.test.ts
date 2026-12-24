@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createRunnerHttp, type RunnerControl } from "../src/runner-control";
 
-test("Add a runner starts the runner with All repositories", async () => {
+test("Add a machine starts the runner with All repositories", async () => {
   const inputs: unknown[] = [];
   const control = {
     async createEnrollment(_principal: unknown, input: unknown) {
@@ -15,12 +15,12 @@ test("Add a runner starts the runner with All repositories", async () => {
     new Request("https://localhost/api/runners/enrollments", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "laptop" }),
+      body: JSON.stringify({ name: "laptop", kind: "vm_host" }),
     }),
     { workspaceId: "acme", userId: "owner" } as never,
     [],
   );
 
   expect(response?.status).toBe(200);
-  expect(inputs).toEqual([{ name: "laptop", addedByAdmin: true }]);
+  expect(inputs).toEqual([{ name: "laptop", kind: "vm_host", addedByAdmin: true }]);
 });

@@ -33,15 +33,15 @@ async function overview(setup: Response) {
   return { document, checklist: document.querySelector("[data-setup-checklist]") };
 }
 
-test("an admin can set up issue VMs or add a personal runner when compute is next", async () => {
+test("a new workspace with no machine sees one next step", async () => {
   const { checklist } = await overview(Response.json(admin));
   const next = checklist?.querySelector('[aria-current="step"]');
   expect(next?.querySelector(".setup-step-title")?.textContent).toBe("Set up issue VMs");
-  const [alternative, action] = next?.querySelectorAll("a") ?? [];
+  const [action] = next?.querySelectorAll("a") ?? [];
   expect(action?.getAttribute("href")).toBe("/workspace/issue-vms");
   expect(action?.textContent).toBe("Set up VMs");
-  expect(alternative?.textContent).toBe("Or add a personal runner");
-  expect(alternative?.getAttribute("href")).toBe("/runners");
+  expect(next?.textContent).toContain("Work can't run yet.");
+  expect(next?.querySelectorAll("a")).toHaveLength(1);
 });
 
 test("each unfinished step has its own action and only the current one is primary", async () => {

@@ -307,7 +307,7 @@ test("an admin without a runner or issue VMs gets the Issue VMs link", async () 
     await paws.reconcileExecution();
     expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
     expect(await thoughts(db)).toEqual([
-      `You don't have a runner Paws can use yet. Create a VM or add a host here: ${ORIGIN}/dashboard/workspace/issue-vms. I'll start on my own once it's ready.`,
+      `You don't have a runner Paws can use yet. Set up a VM host or cloud issue VMs here: ${ORIGIN}/dashboard/workspace/issue-vms. I'll start on my own once it's ready.`,
     ]);
   } finally {
     await paws.shutdown();

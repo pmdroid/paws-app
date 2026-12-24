@@ -359,8 +359,7 @@ test("with no usable runner and no allowance the step asks an admin and has no C
   const [needed] = onboardingSteps(base).slice(2);
   expect(needed).toMatchObject({
     state: "needed",
-    detail: "Ask a workspace admin for a runner or an issue VM allowance.",
-    actions: [{ button: "add-host", label: "Add a host" }],
+    detail: "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
   });
   const [issueVm] = onboardingSteps({
     ...base,
@@ -370,7 +369,7 @@ test("with no usable runner and no allowance the step asks an admin and has no C
   const html = await onboardingPage(base).text();
   expect(html).not.toContain("Create VM");
   expect(html).not.toContain("create-vm");
-  expect(html).toContain('<section class="host" id="host" hidden');
+  expect(html).not.toContain("host-form");
   const outside = onboardingSteps({ ...base, memberOfTeam: false });
   expect(outside[1]?.detail).toBe(
     "You are not a member of Platform in Linear. Ask a team admin to add you.",

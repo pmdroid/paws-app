@@ -1,26 +1,26 @@
-# Create a runner VM
+# Issue VMs and existing runner VMs
 
-Create VM on the Runners page uses the active [exe.dev](https://exe.dev) or [Boat](https://boat.dev) plugin, installs the Paws runner on it, enrolls it for the member a workspace admin chose, and waits for its first heartbeat. It is a shortcut for the manual steps in [Enroll a remote Linux runner](runner-enrollment.md), so prepare Paws the same way first: HTTPS workspace access, the runner authority, and the runner listener on port 8788.
+Open **Workspace › Issue VMs** to set up a [VM host](runner-enrollment.md#add-the-host) for microVMs or choose a cloud provider. A machine hosting microVMs needs KVM. Cloud providers include [exe.dev](https://exe.dev), [Boat](https://boat.dev) and operator-managed Hetzner.
 
 A runner Paws creates always gets Docker for agent jobs. The install step adds Docker Engine (the distro's `docker.io` package) when the image has none, runs the installer with `PAWS_RUNNER_DOCKER_ACCESS=grant`, then checks as `paws-agent`, the account agents run as, that `docker info` answers on `/run/paws-agent-docker/docker.sock`. That daemon is `paws-agent-docker.service`, a user unit of `paws-agent`'s systemd user manager, so its containers get cgroups ([Docker access for runner work](runner-enrollment.md#docker-access-for-runner-work)). If it doesn't within 30 seconds, the install fails with that reason instead of finishing a runner without Docker.
 
 ## Who may create and change VMs
 
-Only workspace admins create, move, retry and delete runner VMs. An admin picks the member the VM is for, and the VM and the runner it enrolls belong to that member, who must be an active workspace member. A member who tries any of these gets HTTP 403 "Only workspace admins create or change runner VMs", and Paws records the refusal in the workspace audit log. Members still see their own VMs on the Runners page. VMs that members created before this keep running and keep their owner.
+Paws no longer creates VMs for individual members. The Runners page still shows existing VMs and setup progress. A request already in progress can finish or fail. A workspace admin can inspect the VM, retry a failed step or select **Delete VM**. A removed runner cannot enroll again. Members should ask an admin to set up issue VMs.
 
 ## Give Paws an exe.dev token
 
 Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pool list` and `pool adopt`, and save it on Workspace › Runner VMs. exe.dev lists each subcommand on its own: `"pool"` does not allow `pool list`. Without `pool list` the Runners page cannot list pools and shows HTTP 403, and only team admins may `pool adopt`.
 
-Open **Workspace → Runner VMs** to connect a built-in provider. The Experimental Plugins switch does not affect VM providers. **Create VM** appears to workspace admins once the selected plugin is usable. Existing VMs can still be viewed and deleted when new creation is unavailable. The Prerequisites checks on Workspace › Integrations report exe.dev key health as `exe-dev`.
+Connect providers in **Workspace › Runner VMs**. The Experimental Plugins switch does not affect VM providers.
 
 ## Choose the provider
 
-Create VM makes new VMs on the first usable provider, in the order exe.dev, then boat. A provider is usable when its API key is saved on Workspace › Runner VMs, **Make new VMs here** is on for it there (saved as `off_providers` in `[vm_sizes]`), and the background check didn't last find its key rejected. Each VM keeps the provider it was created with, so a change affects only VMs created afterwards. When no provider is usable, Create VM creates nothing and names the first provider's reason, for example `exe.dev is turned off on Workspace › Runner VMs.` VMs already on a provider that is turned off can still be read, woken and deleted. The Prerequisites checks always report `exe-dev`, and report `boat` once a VM uses that provider.
+Select a provider for issue VMs in **Workspace › Issue VMs**. Existing member VMs keep their original provider until deletion.
 
 ## Choose the size
 
-Set these environment variables on the Paws process before starting it. Values must be positive whole numbers. Unset variables use the provider's defaults.
+The following settings apply to member VMs that were already being provisioned. Use positive whole numbers. Unset variables use provider defaults.
 
 | Provider | vCPUs                        | Memory in GB                       | Disk in GB                       |
 | -------- | ---------------------------- | ---------------------------------- | -------------------------------- |
@@ -57,7 +57,7 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 exe.dev VM names are global, so another account may already hold `<name>-paws`. When exe.dev answers that a name is not available, Create VM tries `<name>-paws-2`, `<name>-paws-3` and so on.
 
-Each Create VM makes a new VM, so a member may have several: `<name>-paws`, then `<name>-paws-2` and so on, named after the member the VM is for. A member may have at most 5 VMs that are not being deleted; the sixth Create VM for them is refused with "You already have 5 VMs. Delete one on its runner page first." An admin retries a failed VM from its runner page.
+A member may have several existing VMs. Use the VM name to identify the one to delete.
 
 ## Issue VMs
 
@@ -105,7 +105,7 @@ The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runne
 
 1. In the Tailscale admin console, under **Settings > Keys**, generate an auth key that is:
 
-   - **Reusable**, so every Create VM can use it.
+   - **Reusable**, so each VM installation can use it.
    - **Pre-approved** (pre-authorized), so the VM joins without a manual approval.
    - **Tagged** `tag:paws-runner`, so the ACL below applies and the VM is not owned by your user.
    - **Not ephemeral**, so a stopped VM is not removed from the tailnet.
@@ -130,7 +130,7 @@ The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runne
 
 3. Open Workspace › Integrations. The `tailscale-authkey` check under Prerequisites passes when the key is present and readable.
 
-With the key saved, Create VM adds a `tailnet` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
+With the key saved, provisioning adds a `tailnet` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
 
 The auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
 

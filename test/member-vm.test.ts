@@ -748,7 +748,7 @@ describe("member VM", () => {
     expect((await drive(f, loop, settled)).step).toBe("ready");
   });
 
-  test("removing the runner clears runner_id and Retry enrolls the same VM", async () => {
+  test("a removed VM runner cannot be enrolled again", async () => {
     const f = await fixture();
     await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
     const loop = f.jobs();
@@ -760,27 +760,12 @@ describe("member VM", () => {
     await f.control.setStatus(f.admin, ready.runnerId!, "revoked");
     expect((await findMemberVm(f.db, f.member))!.runnerId).toBeNull();
 
-    const stale = await retryMemberVm(f.db, { ...f.member, id: ready.id, now: f.clock.now() });
-    expect(stale.step).toBe("enroll");
-    const before = f.bootstrap.calls.length;
-    const again = await drive(f, loop, (row) => row.step === "health" || !!row.failure);
-    expect(again.failure).toBeNull();
-    expect(again.runnerId).not.toBe(ready.runnerId);
-    expect((await getRunner(f.db, again.runnerId!))!.ownerUserId).toBe(f.member.userId);
-    expect(f.exeDev.calls.filter((call) => call.operation === "createVm")).toHaveLength(1);
-    expect(f.bootstrap.calls.filter((call) => call.step === "startInstall")).toHaveLength(1);
-    expect(f.bootstrap.calls.slice(before).map((call) => call.step)).toEqual([
-      "joinTailnet",
-      "stageToken",
-      "enroll",
-      "resetIdentity",
-      "stageToken",
-      "enroll",
-      "startRunner",
-    ]);
+    await expect(
+      retryMemberVm(f.db, { ...f.member, id: ready.id, now: f.clock.now() }),
+    ).rejects.toThrow("Personal runners");
   });
 
-  test("a VM that keeps a removed runner's identity after a reset fails the enroll step", async () => {
+  test("a runner removed during health checks cannot be enrolled again", async () => {
     const f = await fixture();
     await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
     const loop = f.jobs();
@@ -788,12 +773,9 @@ describe("member VM", () => {
     await heartbeat(f.db, health.runnerId!, f.clock.now());
     await drive(f, loop, settled);
     await f.control.setStatus(f.admin, health.runnerId!, "revoked");
-    f.bootstrap.resetIdentity = async () => {};
-    await retryMemberVm(f.db, { ...f.member, id: health.id, now: f.clock.now() });
-    const failed = await drive(f, loop, settled);
-    expect(failed.step).toBe("enroll");
-    expect(failed.failure).toMatch(/kept the identity of a removed runner/);
-    expect(failed.runnerId).toBeNull();
+    await expect(
+      retryMemberVm(f.db, { ...f.member, id: health.id, now: f.clock.now() }),
+    ).rejects.toThrow("Personal runners");
   });
 
   test("Create VM sends the [member_vm] size, and exe.dev's refusal reaches the Runners page", async () => {

@@ -152,7 +152,7 @@ export async function probeRunnerEnrollment(
       /Active workspace membership/,
     );
     const minted = await http.browser(
-      post("/api/runners/enrollments", { name: "member-host" }),
+      post("/api/runners/enrollments", { name: "member-host", kind: "vm_host" }),
       member,
       [],
     );
