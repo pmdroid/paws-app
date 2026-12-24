@@ -51,15 +51,15 @@ type RequestOptions = {
   readRepositoryConfig?: RepositoryConfigReader;
 };
 
-const revision = z.number().int().nonnegative();
+const revisionSchema = z.number().int().nonnegative();
 const save = z.strictObject({
-  expectedRevision: revision,
+  expectedRevision: revisionSchema,
   values: z.record(z.string(), z.unknown()),
 });
 const bind = z.strictObject({
   id: z.string(),
   slot: z.string(),
-  version: revision,
+  version: revisionSchema,
   secret: z.string().trim().min(1).max(8192).optional(),
 });
 const check = z.strictObject({ id: z.string() });

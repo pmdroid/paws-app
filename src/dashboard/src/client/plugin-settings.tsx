@@ -46,7 +46,9 @@ const labels = {
 };
 const unsupported = "This field uses a schema the form cannot edit.";
 const labelFor = (key: string, schema: Schema) =>
-  schema.title ?? key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+  typeof schema?.title === "string"
+    ? schema.title
+    : key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 function Field({
   schema: s,
@@ -83,7 +85,8 @@ function Field({
     return (
       <SettingsChoice
         kind="toggle"
-        label={label}
+        aria-label={label}
+        label={value === true ? "On" : "Off"}
         checked={value === true}
         onChange={(e) => set(e.target.checked)}
       />
@@ -227,6 +230,7 @@ function Plugins({ engine }: { engine: string }) {
       );
       await request("PUT", { expectedRevision: data.revision, values });
       await load(repository);
+      setChecks({});
       setNote("Settings saved.");
     });
   const bind = (id: string, slot: string, version: number, secret?: string) =>
@@ -313,7 +317,7 @@ function Plugins({ engine }: { engine: string }) {
                     <SettingsRow
                       key={key}
                       label={label}
-                      hint={[s.description, hint].filter(Boolean).join(" ")}
+                      hint={[s?.description, hint].filter(Boolean).join(" ")}
                     >
                       <fieldset disabled={!admin || busy || inherited} className="min-w-0">
                         <Field

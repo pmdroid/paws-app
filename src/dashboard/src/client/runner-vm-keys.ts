@@ -310,12 +310,18 @@ export function createRunnerVmKeys(providersOnly = false) {
     if (!root?.isConnected) return;
     paintSaveBar(
       SAVE,
-      status || prices ? { busy: saving ? "Saving…" : null, error: saveError, saved } : null,
+      (providersOnly ? offDrafts.size || saving || saveError || saved : status || prices)
+        ? { busy: saving ? "Saving…" : null, error: saveError, saved }
+        : null,
     );
   };
 
   const paint = () => {
     if (!root) return;
+    if (providersOnly && status && !plugins().length) {
+      renderMarkup(root, "");
+      return;
+    }
     const empty = (text: string) => `<p class="settings-empty">${text}</p>`;
     const providers = status
       ? `${
