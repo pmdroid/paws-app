@@ -388,6 +388,7 @@ async function setup() {
     runners,
     userId,
     otherUserId,
+    base,
     head,
     sessions,
     work,
@@ -800,7 +801,7 @@ test("a missing stored head falls back with a handoff while the previous runner 
     context.refs.delete("refs/heads/" + branchName);
     const next = turn();
     const onB = (await context.next(context.runners.b)) as RunCommand;
-    expect(onB.repository.baseSha).toBe(context.refs.get("refs/heads/main"));
+    expect(onB.repository.baseSha).toBe(context.base);
     expect(onB.prompt).toContain("didn't reach GitHub");
     await context.finish(onB, context.runners.b);
     await next;
