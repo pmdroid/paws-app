@@ -1,4 +1,19 @@
-import { and, asc, eq, inArray, isNull, ne, notExists, notInArray, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  gt,
+  gte,
+  lt,
+  lte,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  or,
+} from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { itemKeySql } from "./item-key";
 import { ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
@@ -20,20 +35,12 @@ const ENDED = ["cancelled", "merged", "failed", "completed"];
 export const START_WAIT_KIND = "start";
 const LIMIT = 200;
 
-/**
- * The waits that need this person: open waits from the actionable-wait policy on items they
- * started (the item's owner), that they can still see. A wait shows once however often its
- * event was retried, and leaves the list when it is answered, cancelled or superseded, when its
- * run is replaced, or when the person is no longer an active member of the workspace.
- */
-export function* needsInputSteps(
-  q: Q,
-  input: { workspaceId: string; userId: string; sessionIds: readonly string[] },
-): Steps<NeedsInputEntry[]> {
+type Reader = { workspaceId: string; userId: string; sessionIds: readonly string[] };
+
+function* visibleWork(q: Q, input: Reader) {
   if (!workspaceMemberUsable(yield* workspaceMemberSteps(q, input.workspaceId, input.userId)))
-    return [];
-  const { question, workItem } = q.t;
-  const { mcpStartRequest, workStart } = q.t;
+    return undefined;
+  const { workItem, workStart } = q.t;
   // Work with no source has no Linear session to check: every member of its workspace can see it.
   const pawsOnly = and(
     isNull(workItem.linearIssueId),
@@ -47,10 +54,21 @@ export function* needsInputSteps(
         ),
     ),
   );
-  const visible =
-    input.sessionIds.length === 0
-      ? pawsOnly
-      : or(pawsOnly, inArray(workItem.sessionKey, [...input.sessionIds]));
+  return input.sessionIds.length === 0
+    ? pawsOnly
+    : or(pawsOnly, inArray(workItem.sessionKey, [...input.sessionIds]));
+}
+
+/**
+ * The waits that need this person: open waits from the actionable-wait policy on items they
+ * started (the item's owner), that they can still see. A wait shows once however often its
+ * event was retried, and leaves the list when it is answered, cancelled or superseded, when its
+ * run is replaced, or when the person is no longer an active member of the workspace.
+ */
+export function* needsInputSteps(q: Q, input: Reader): Steps<NeedsInputEntry[]> {
+  const visible = yield* visibleWork(q, input);
+  if (!visible) return [];
+  const { question, workItem, mcpStartRequest, workStart } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
@@ -118,4 +136,65 @@ export function* needsInputSteps(
   ]
     .sort((a, b) => a.askedAt - b.askedAt)
     .slice(0, LIMIT);
+}
+
+export function* recentResultsSteps(q: Q, input: Reader, now: number, itemId?: string) {
+  const visible = yield* visibleWork(q, input);
+  if (!visible) return [];
+  const { workItem: item, workItemEvent: event, workResultSeen: seen } = q.t;
+  const latest = q.orm
+    .select({ id: event.id })
+    .from(event)
+    .where(
+      and(
+        eq(event.itemId, item.id),
+        eq(event.toState, item.state),
+        ne(event.fromState, event.toState),
+      ),
+    )
+    .orderBy(desc(event.version))
+    .limit(1);
+  return yield* q.all(
+    q.orm
+      .select({
+        itemId: item.id,
+        itemKey: itemKeySql(item),
+        title: item.title,
+        state: item.state,
+        endedAt: event.at,
+      })
+      .from(item)
+      .innerJoin(event, eq(event.id, latest))
+      .leftJoin(seen, and(eq(seen.itemId, item.id), eq(seen.userId, input.userId)))
+      .where(
+        and(
+          visible,
+          eq(item.ownerUserId, input.userId),
+          eq(item.cancelRequested, 0),
+          itemId === undefined ? undefined : eq(item.id, itemId),
+          inArray(item.state, ["failed", "completed", "merged"]),
+          gte(event.at, now - 14 * 86_400_000),
+          lte(event.at, now),
+          or(isNull(seen.seenAt), gt(event.at, seen.seenAt)),
+        ),
+      )
+      .orderBy(desc(event.at), item.id)
+      .limit(LIMIT),
+  );
+}
+
+export function* seeResultSteps(q: Q, input: Reader, itemId: string, endedAt: number) {
+  const [result] = yield* recentResultsSteps(q, input, Date.now(), itemId);
+  if (!result || result.endedAt !== endedAt) return;
+  const { workResultSeen: seen } = q.t;
+  yield* q.exec(
+    q.orm
+      .insert(seen)
+      .values({ userId: input.userId, itemId, seenAt: endedAt })
+      .onConflictDoUpdate({
+        target: [seen.userId, seen.itemId],
+        set: { seenAt: endedAt },
+        setWhere: lt(seen.seenAt, endedAt),
+      }),
+  );
 }

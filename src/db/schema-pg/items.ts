@@ -735,3 +735,17 @@ export const itemCiRun = pgTable(
   },
   (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
 );
+
+export const workResultSeen = pgTable(
+  "work_result_seen",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => workspaceUser.id, { onDelete: "cascade" }),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    seenAt: bigint("seen_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.itemId] })],
+);

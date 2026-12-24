@@ -189,3 +189,57 @@ test("Needs your input needs a signed-in person and only answers GET", async () 
     await close();
   }
 });
+
+test("recent results follow the requester, current state, visibility and latest ending", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const at = Date.now() - 10000;
+    async function end(id: string, state: string, version = 1) {
+      await seed(
+        db,
+        (q) => q.orm.update(q.t.workItem).set({ state, version }).where(eq(q.t.workItem.id, id)),
+        (q) =>
+          q.orm.insert(q.t.workItemEvent).values({
+            itemId: id,
+            version,
+            at: id === "old" ? at - 14 * 86400000 : at + version,
+            fromState: "running",
+            toState: state,
+            event: "work_failed",
+          }),
+      );
+    }
+    for (const id of ["failed", "completed", "merged", "cancelled", "old", "hidden"]) {
+      await item(db, id, "user-1", id === "hidden" ? "ses-private" : null);
+      await end(id, ["old", "hidden"].includes(id) ? "failed" : id);
+    }
+    const results = async (user = "user-1", sessions: string[] = []) =>
+      (await list(db, user, sessions)).body?.results?.map((row) => row.itemId) ?? [];
+    expect(await results()).toEqual(["completed", "failed", "merged"]);
+    expect(await results("user-2")).toEqual([]);
+    expect(await results("user-1", ["ses-private"])).toContain("hidden");
+    const see = async (userId: string) =>
+      handleNeedsInput(
+        new Request(`https://paws.example/api/needs-input/seen?itemId=failed&endedAt=${at + 1}`, {
+          method: "POST",
+        }),
+        { store: db, principal: { workspaceId: "ws", userId }, sessionIds: [] },
+      );
+    await see("user-2");
+    expect(await results()).toContain("failed");
+    await Promise.all([see("user-1"), see("user-1")]);
+    expect(await results()).toEqual(["completed", "merged"]);
+    await end("failed", "failed", 2);
+    await see("user-1");
+    expect(await results()).toContain("failed");
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, "failed")),
+    );
+    expect(await results()).toEqual(["completed", "merged"]);
+    await member(db, "user-1", false);
+    expect(await results()).toEqual([]);
+  } finally {
+    await close();
+  }
+});

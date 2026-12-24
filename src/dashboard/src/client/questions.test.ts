@@ -1,3 +1,4 @@
+import { createNeedsInput } from "./needs-input";
 import { describe, expect, test } from "bun:test";
 import { GENERATED_AT_HEADER, type QuestionCard, type QuestionListResponse } from "../contract";
 import { questionCardFixture as card } from "../../test/fixtures";
@@ -307,4 +308,42 @@ describe("question list and rail", () => {
       code: ["let a = 1;"],
     });
   });
+});
+
+test("recent results link by public key and acknowledge the exact result by item id", async () => {
+  const result = {
+    itemId: "opaque",
+    itemKey: "PAWS-42",
+    title: "Export <records>",
+    state: "failed",
+    endedAt: 1234,
+  };
+  let seen = false;
+  const feed = createNeedsInput(undefined, async (url, init) => {
+    if (init.method === "POST") {
+      expect(url.pathname).toBe("/api/needs-input/seen");
+      expect(url.searchParams.get("itemId")).toBe("opaque");
+      expect(url.searchParams.get("endedAt")).toBe("1234");
+      expect(new Headers(init.headers).get("x-paws-csrf")).toBe("token");
+      seen = true;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ count: 0, items: [], results: seen ? [] : [result] });
+  });
+  const engine = "https://paws.example";
+  await feed.refresh(engine);
+  const html = renderQuestions({
+    list: list(),
+    needsInput: feed.current(),
+    selected: null,
+    detail: null,
+    missing: false,
+    error: null,
+  });
+  expect(html).toContain("Recent results");
+  expect(html).toContain("/issues/PAWS-42");
+  expect(html).toContain("Export &lt;records&gt;");
+  expect(html).toContain('data-dismiss-result="opaque"');
+  await feed.seen(engine, "opaque", "token");
+  expect(feed.current()).toEqual({ count: 0, items: [] });
 });
