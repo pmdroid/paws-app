@@ -518,7 +518,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
     const binding = preview ? "" : yield* authoritySteps(q, current);
     const at = now();
-    // Invariant: A task runs on the runners of the person who delegated it, or on a runner that gives each issue its own VM. Preparation probes identities without moving a checkout or resuming an agent session.
+    // Invariant: A task runs only on a runner that gives each issue its own VM. Preparation probes identities without moving a checkout or resuming an agent session.
     const owner = yield* eligibilitySteps(q, current);
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const vmRunners = yield* issueVmRunnersSteps(q);
@@ -532,7 +532,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
     const usePrecomputed = precomputed !== undefined;
-    const rows: (EligibleRunner & { own: boolean })[] = [];
+    const rows: EligibleRunner[] = [];
     for (const runner of usePrecomputed
       ? precomputed.eligible
       : yield* eligibleRunnersSteps(q, {
@@ -550,11 +550,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           }
         : vmReason(runner.id);
       if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
-      else
-        rows.push({
-          ...runner,
-          own: runner.eligible ? runner.reason === "own" : runner.ownerId === owner.ownerUserId,
-        });
+      else rows.push(runner);
     }
     const lastImplementation = input.itemId
       ? yield* lastSuccessfulImplementationSteps(q, input.itemId)
@@ -654,9 +650,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         reject("reviewer model matches implementation model");
         continue;
       }
-      const reviewRank =
-        input.role === "reviewer" && lastImplementation?.runnerId === runner.id ? 1 : 0;
-      const rank = reviewRank * 10 + (runner.own ? 0 : 1);
+      const rank = input.role === "reviewer" && lastImplementation?.runnerId === runner.id ? 1 : 0;
       ranked.push({ runner, ...fit, rank, extra: runner.quotaState === "spent_extra" });
     }
     const load = yield* runnerLoadSteps(

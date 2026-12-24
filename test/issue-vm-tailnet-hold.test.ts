@@ -105,7 +105,9 @@ test("a refused tailnet join holds the provider, so another item waits without a
     }),
   );
   expect(admission).toMatchObject({ ok: false, reason: "provider_hold" });
-  expect(await w.place("PAS-2")).toBeNull();
+  expect(await w.place("PAS-2")).toEqual({
+    wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+  });
   await w.sweep();
   expect(await w.vms()).toEqual([expect.objectContaining({ itemId: "PAS-1", state: "failed" })]);
   expect(w.boat.sandboxes.size).toBe(0);

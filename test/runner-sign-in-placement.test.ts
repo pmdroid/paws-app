@@ -68,6 +68,7 @@ async function acme() {
       db,
       (q) =>
         q.orm.insert(q.t.runner).values({
+          isolation: "issue_vm",
           id,
           workspaceId: workspace.id,
           ownerUserId: ada,

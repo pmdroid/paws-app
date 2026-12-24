@@ -307,6 +307,8 @@ async function usageLimitScenario(
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
+  for (const id of foreignRunnerIds)
+    await exec(sql`UPDATE runner SET isolation='none' WHERE id=${id}`);
   async function open() {
     const work = createRunnerWork({
       store: db,

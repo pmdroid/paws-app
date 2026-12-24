@@ -21,7 +21,7 @@ import {
 import { createRunnerPlacement, type PlacementRequest } from "../../src/runner-placement";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import type { RunnerResult } from "../../src/runner-protocol";
-import { and, count, eq, isNotNull, sql } from "drizzle-orm";
+import { and, count, eq, ne, isNotNull, sql } from "drizzle-orm";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
 
@@ -104,6 +104,7 @@ export async function probeRunnerPlacement(
           workspaceId: workspace.id,
           ownerUserId: userId,
           name: id!,
+          isolation: userId === owner ? "issue_vm" : "none",
           status: "active",
           createdAt: now,
           lastSeenAt: now,
@@ -134,6 +135,9 @@ export async function probeRunnerPlacement(
       observedAtMs: ++installationObservation,
     });
   await boundPlacementAccounts(db);
+  await change((q) =>
+    q.orm.update(q.t.runner).set({ isolation: "none" }).where(ne(q.t.runner.ownerUserId, owner)),
+  );
   const placement = createRunnerPlacement({ store: db, now: () => now });
   const request: PlacementRequest = {
     itemId: item.id,
@@ -470,7 +474,7 @@ export async function probeRunnerPlacement(
       { preferred: "second", sameModelDenied: true },
     );
     await placement.candidates(request);
-    await setIsolation("issue_vm");
+    await setIsolation("none");
     await assert.rejects(
       () =>
         db.transaction(function* (q) {
@@ -488,7 +492,7 @@ export async function probeRunnerPlacement(
         }),
       /selection authority changed/,
     );
-    await setIsolation("none");
+    await setIsolation("issue_vm");
     observe("Policy changes between selection and assignment cannot admit stale authority", true, {
       denied: true,
     });

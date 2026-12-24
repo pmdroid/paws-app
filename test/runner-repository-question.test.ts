@@ -91,6 +91,7 @@ async function addRunner(db: Db, id: string, seenAt: number) {
     db,
     (q) =>
       q.orm.insert(q.t.runner).values({
+        isolation: "issue_vm",
         id,
         workspaceId: "ws",
         ownerUserId: "me",

@@ -146,6 +146,7 @@ async function capacity(mixed: boolean) {
   };
   const busyRunner = await pair("busy");
   const freeRunner = await pair("free");
+  const spareRunners = await Promise.all(["spare-1", "spare-2", "spare-3", "spare-4"].map(pair));
   const other = await insertQueuedItem(db, { id: "other", now });
   const otherRun = await insertRun(db, { itemId: other.id, now, status: "active" });
   await db.run((q) =>
@@ -188,7 +189,7 @@ async function capacity(mixed: boolean) {
   await work.heartbeat(busyRunner, 1, {}, undefined, undefined, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
-  await work.heartbeat(freeRunner, 8);
+  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id, 1);
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
@@ -277,7 +278,7 @@ async function capacity(mixed: boolean) {
   const runner = (async () => {
     while (!sim.stopped) {
       await db.run((q) => runnerRow(q, busyRunner, { lastSeenAt: Date.now() }));
-      await work.heartbeat(freeRunner, 8);
+      await work.heartbeat(freeRunner, 1);
       for (const envelope of await work.commands(freeRunner)) {
         const command = JSON.parse(
           Buffer.from(envelope.payload, "base64url").toString(),

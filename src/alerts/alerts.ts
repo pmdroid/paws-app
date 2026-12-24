@@ -961,7 +961,7 @@ export async function readAlerts(
         status === ISSUE_VM_TAILNET_HOLD_STATUS
           ? `Tailscale refused the auth key for ${provider} issue VMs`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
-      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait for runners.`,
+      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
     ...sharedCheckFailures(failures, passes, now, fixes),

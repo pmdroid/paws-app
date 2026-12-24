@@ -137,6 +137,23 @@ function* configuredProvidersSteps(
   return { configuredHosts, cloudProviders };
 }
 
+/* Why: Work never falls back to another kind of machine, so an item with no VM to run in always says what it waits for. */
+function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: string }> {
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, given);
+  if (configuredHosts.length === 0 && cloudProviders.length === 0)
+    return {
+      wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Issue VMs",
+    };
+  const held = (yield* heldIssueVmProvidersSteps(q, given.workspaceId, given.now)).filter(
+    (provider) => given.providers.includes(provider),
+  );
+  return {
+    wait: held.length
+      ? `Waiting for an issue VM: ${held.join(" and ")} refused to create VMs. Paws tries again within 30 minutes`
+      : "Waiting for an issue VM: no VM provider can take this item right now",
+  };
+}
+
 export function* canCreateIssueVmSteps(
   q: Q,
   input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
@@ -243,10 +260,7 @@ function* chosenProviderSteps(
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
-export function* issueVmPlacementSteps(
-  q: Q,
-  given: IssueVmDispatchInput,
-): Steps<IssueVmPlacement | null> {
+export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
   if (
     latest?.provider === "hetzner" &&
@@ -258,11 +272,13 @@ export function* issueVmPlacementSteps(
     ? given.providers
     : yield* availableProvidersSteps(q, given.workspaceId, given.providers, given.now);
   const input = { ...given, providers, held: providers.length < given.providers.length };
-  if (input.providers.length === 0) return null;
+  if (input.providers.length === 0) return yield* noIssueVmSteps(q, given);
   const { workspaceId, itemId, memberUserId, now } = input;
   const write = input.create !== false;
   if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
-    return null;
+    return {
+      wait: "Waiting for an issue VM: its owner may not use any. An admin can raise the limit under Workspace › Issue VMs",
+    };
   if (write && !hasLiveIssueVm(latest)) {
     yield* getWorkItemSteps(q, itemId, true);
     latest = yield* latestItemIssueVmSteps(q, itemId);
@@ -293,7 +309,7 @@ export function* issueVmPlacementSteps(
         );
     }
   }
-  if (chosen === null) return null;
+  if (chosen === null) return yield* noIssueVmSteps(q, given);
   if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
     const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
     const candidate =

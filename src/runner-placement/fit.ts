@@ -6,9 +6,7 @@ import {
   type PlacementPrecomputed,
 } from "./placement";
 import {
-  accountSlotsInUseSteps,
   agentAccountSignInMethodSteps,
-  agentCredentialCiphertextSteps,
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
@@ -27,8 +25,6 @@ import {
   slotWaitRunnersSteps,
   type RunnerCapacityWaitState,
   type ItemRunnerVerdict,
-  runnerPausePeriodSteps,
-  unboundSignedInAccountsSteps,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
@@ -38,14 +34,12 @@ import {
   type Steps,
 } from "../db";
 import {
-  CENTRAL_CREDENTIAL_AGENTS,
   catalogModelId,
   googleAiPlanModel,
   RunnerHealthResultSchema,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import {
-  accountHealthBlockSteps,
   bindingReadinessSteps,
   BINDING_REASON_TEXT,
   type BindingUnavailableReason,
@@ -56,7 +50,6 @@ import {
   eligibleRunnersSteps,
   isInRunnerScope,
   itemOwnerScopeOutcomeSteps,
-  itemOwnerScopeSteps,
 } from "./eligible";
 import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementRequest } from "./index";
 
@@ -104,7 +97,6 @@ type SignInInput = {
   bindingId?: string;
   role?: "implementer" | "reviewer";
   catalog?: boolean;
-  checkPaused?: boolean;
 };
 
 export function* repositoryRejectionSteps(
@@ -297,7 +289,6 @@ export function* resolveRunnerAccountSteps(
       now: input.at,
       purpose: input.purpose,
       runnerCapacity: false,
-      checkPaused: input.checkPaused,
       exceptCommandId: input.exceptCommandId,
     });
     if (readiness.ready) {
@@ -388,52 +379,6 @@ type ItemRunnerProfile = {
   role?: "implementer" | "reviewer";
 };
 
-function* canBindOnResumeSteps(
-  q: Q,
-  runnerId: string,
-  scope: { workspaceId: string; ownerUserId: string },
-  input: ItemRunnerProfile,
-  checks: SignInChecks,
-) {
-  const { workspaceId, ownerUserId } = scope;
-  const agent = input.agent as RunnerCodingAgent;
-  const { model, now } = input;
-  const routed = checks.apiKeySteps && openRouterModel(agent, model) ? checks.apiKeySteps : null;
-  for (const { id: accountId, concurrency } of yield* unboundSignedInAccountsSteps(
-    q,
-    workspaceId,
-    ownerUserId,
-    runnerId,
-    agent,
-  )) {
-    const account = { accountId };
-    if (yield* runnerAccountUnsupportedSteps(q, runnerId, account, agent)) continue;
-    if (
-      CENTRAL_CREDENTIAL_AGENTS.includes(agent) &&
-      !(yield* agentCredentialCiphertextSteps(q, accountId))?.ciphertext
-    )
-      continue;
-    if (routed && !(yield* routed(q, accountId))) continue;
-    if (yield* googleAiPlanRefusalSteps(q, accountId, model, input.itemId, true)) continue;
-    const modelRefusal = yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now);
-    if (
-      modelRefusal &&
-      (modelRefusal.code !== "model" || (yield* runnerModelCatalogSteps(q, runnerId, agent)))
-    )
-      continue;
-    const health = yield* bindingAccountHealthSteps(
-      q,
-      { ...account, workspaceId, agent, runnerId },
-      model,
-    );
-    if (yield* accountHealthBlockSteps(q, account, health, now, "work")) continue;
-    if (concurrency !== null && (yield* accountSlotsInUseSteps(q, accountId, now)) >= concurrency)
-      continue;
-    return true;
-  }
-  return false;
-}
-
 function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeOutcomeSteps(q, input.itemId);
   if ("missing" in scope) return scope;
@@ -445,12 +390,10 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
     purpose: "work",
     now: input.now,
     includeRevoked: true,
-    checkPaused: true,
   });
   const repositoryRefusals = new Map<string, string | null>();
   const accountFits = new Map<string, AccountFit | AccountRefusal>();
   const runners: ItemRunnerVerdict[] = [];
-  const resumable: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
     if (!isInRunnerScope(runner.reason)) continue;
     const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
@@ -465,7 +408,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
       ...(rejection === null ? {} : { code }),
       hostConfig,
     });
-    if (!runner.eligible && !runner.readyWhenResumed) {
+    if (!runner.eligible) {
       runners.push(
         verdict(
           eligibleReasonText(runner),
@@ -499,7 +442,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         model: input.model,
         purpose: "work",
         role: input.role ?? "implementer",
-        checkPaused: runner.readyWhenResumed,
         at: input.now,
         itemId: input.itemId,
         admitting: true,
@@ -507,26 +449,15 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
       checks,
     );
     accountFits.set(runner.id, fit);
-    if (
-      !("reason" in fit) ||
-      (runner.readyWhenResumed && (yield* canBindOnResumeSteps(q, runner.id, scope, input, checks)))
-    ) {
-      const result = runner.readyWhenResumed
-        ? verdict("paused", null, "paused")
-        : verdict(null, null);
-      if (runner.readyWhenResumed) resumable.push(result);
-      runners.push(result);
+    if (!("reason" in fit)) {
+      runners.push(verdict(null, null));
       continue;
     }
     const cooling = (fit.refusals ?? [fit])
       .filter((refusal) => refusal.code === "exhausted")
       .sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
     runners.push({
-      ...verdict(
-        fit.reason,
-        runner.readyWhenResumed && fit.code === "not_signed_in" ? "sign-in" : null,
-        accountRefusalCode(fit),
-      ),
+      ...verdict(fit.reason, null, accountRefusalCode(fit)),
       ...(fit.models ? { models: fit.models } : {}),
       ...(fit.code === "exhausted" && cooling
         ? {
@@ -539,14 +470,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
     });
   }
   const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits };
-  const noOwnRunner = !eligible.some(
-    (runner) =>
-      runner.ownerId === scope.ownerUserId &&
-      runner.isolation === "none" &&
-      runner.reason !== "vm-host" &&
-      runner.reason !== "revoked",
-  );
-  return { repository, runners, precomputed, resumable, noOwnRunner };
+  return { repository, runners, precomputed };
 }
 
 export function* itemRunnerVerdictsSteps(
@@ -613,20 +537,11 @@ export function* itemRunnerVerdictsOutcomeSteps(
       runner.code = reason?.code ?? "other";
     }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  const paused = order.length === 0 && runners.find((runner) => found.resumable.includes(runner));
-  const runnerHold = paused
-    ? {
-        text: `Your runner ${paused.name} is paused. Resume it on the Runners page to start this issue.`,
-        reminderKey: `paused-runner:${input.itemId}:${paused.id}:${yield* runnerPausePeriodSteps(q, paused.id)}`,
-      }
-    : undefined;
   return {
     repository,
     agent: input.agent,
     model: input.model ?? null,
     runners,
-    ...(found.noOwnRunner ? { noOwnRunner: true } : {}),
-    ...(runnerHold && { runnerHold }),
     ...(sessionWaitRunnerId ? { sessionWaitRunnerId } : {}),
     ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
       ? {
@@ -636,30 +551,4 @@ export function* itemRunnerVerdictsOutcomeSteps(
         }
       : {}),
   };
-}
-
-export function* ownRunnerFreeSteps(
-  q: Q,
-  store: Db,
-  input: ItemRunnerProfile,
-  checks: SignInChecks = {},
-): Steps<boolean> {
-  const scope = yield* itemOwnerScopeSteps(q, input.itemId);
-  if (!scope?.ownerUserId) return false;
-  const personal = new Set(
-    (yield* eligibleRunnersSteps(q, {
-      ...scope,
-      agent: input.agent,
-      purpose: "work",
-      now: input.now,
-    }))
-      .filter((runner) => runner.ownerId === scope.ownerUserId && runner.isolation !== "issue_vm")
-      .map((runner) => runner.id),
-  );
-  if (personal.size === 0) return false;
-  const verdicts = yield* itemRunnerVerdictsSteps(q, store, input, checks);
-  const own = (verdicts?.runners ?? [])
-    .filter((verdict) => verdict.rejection === null && personal.has(verdict.id))
-    .map((verdict) => verdict.id);
-  return own.length > 0 && (yield* runnerSlotFreeSteps(q, own, input.now));
 }

@@ -39,8 +39,6 @@ export type ItemRunnerVerdicts = {
   sessionWaitRunnerId?: string;
   awaitingModelAnswer?: true;
   waitingForMoreMemory?: string;
-  noOwnRunner?: true;
-  issueVmsOff?: true;
   runnerHold?: { text: string; reminderKey?: string };
 };
 

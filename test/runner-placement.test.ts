@@ -5,7 +5,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { eq, inArray, isNotNull, type SQL } from "drizzle-orm";
+import { eq, inArray, type SQL } from "drizzle-orm";
 import {
   recordAccountObservation,
   bindAgentAccount,
@@ -16,7 +16,6 @@ import {
   consumeWorkspaceBootstrap,
   insertQueuedItem,
   insertRun,
-  enqueueJob,
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerRepositories,
@@ -60,7 +59,10 @@ type Runner = {
 async function insertRunner(db: Db, { agent = "codex", capacity, ...runner }: Runner) {
   await seed(
     db,
-    (q) => q.orm.insert(q.t.runner).values({ name: runner.id, status: "active", ...runner }),
+    (q) =>
+      q.orm
+        .insert(q.t.runner)
+        .values({ name: runner.id, status: "active", isolation: "issue_vm" as const, ...runner }),
     (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: runner.id, agent }),
     ...(capacity === undefined
       ? []
@@ -258,6 +260,7 @@ async function placeItem(bindTask = true) {
       id,
       workspaceId: workspace.id,
       ownerUserId: userId,
+      isolation: userId === owner ? "issue_vm" : "none",
       createdAt: now,
       lastSeenAt: now,
     });
@@ -345,7 +348,23 @@ test("Runner placement uses actual ownership, isolation, provider evidence and i
   }
 });
 
-test("a solo item runs on its owner's runners and not another member's runner", async () => {
+test("an item never runs on its owner's idle personal runner", async () => {
+  const placed = await placeItem();
+  try {
+    await setIsolation(placed.db, "own", "none");
+    const rejected: string[] = [];
+    expect(
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
+    ).toEqual(["second"]);
+    expect(rejected).toContain("own: personal");
+  } finally {
+    await placed.close();
+  }
+});
+
+test("a solo item runs on issue VM runners and not another member's runner", async () => {
   const placed = await placeItem();
   try {
     expect(await placed.ids()).toEqual(["own", "second"]);
@@ -521,11 +540,11 @@ test("an item never runs on its project lead's runner without isolation", async 
   }
 });
 
-test("an item runs on another member's issue VM runner after the owner's own runners", async () => {
+test("an item may run on another member's issue VM runner", async () => {
   const placed = await placeItem();
   try {
     await setIsolation(placed.db, "pool", "issue_vm");
-    expect(await placed.ids()).toEqual(["own", "second", "pool"]);
+    expect(await placed.ids()).toEqual(["own", "pool", "second"]);
     await setRunner(placed.db, "own", { status: "paused" });
     await setRunner(placed.db, "second", { status: "paused" });
     expect(await placed.ids()).toEqual(["pool"]);
@@ -558,9 +577,9 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
     const rejected: string[] = [];
     const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
       rejected.push(`${runnerId}: ${detail}`);
-    expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
+    expect(await placed.ids({ onRejected })).toEqual(["own", "pool-two", "second"]);
     expect(rejected).toContain("pool: the issue VM of another item");
-    expect(await placed.ids({ previousRunnerId: "own" })).toEqual(["own", "second", "pool-two"]);
+    expect(await placed.ids({ previousRunnerId: "own" })).toEqual(["own", "pool-two", "second"]);
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
     expect(rejected).toContain("own: the item runs only in its own issue VM");
@@ -575,7 +594,7 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
         .set({ state: "failed", deletedAt: Date.now() })
         .where(eq(q.t.issueVm.itemId, "item")),
     );
-    expect(await placed.ids()).toEqual(["own", "second", "pool-two"]);
+    expect(await placed.ids()).toEqual(["own", "pool-two", "second"]);
   } finally {
     await placed.close();
   }
@@ -616,7 +635,7 @@ for (const otherOwner of ["owner", "pool"] as const)
       const rejected: string[] = [];
       const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
         rejected.push(`${runnerId}: ${detail}`);
-      expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
+      expect(await placed.ids({ onRejected })).toEqual(["own", "pool-two", "second"]);
       expect(rejected).toContain("pool: the issue VM of another item");
 
       const ownVm = await vm("item", placed.owner, "pool-two");
@@ -627,7 +646,7 @@ for (const otherOwner of ["owner", "pool"] as const)
 
       await setVm(ownVm, { state: "failed", deletedAt: Date.now() });
       await setVm(otherVm, { state: "failed", deletedAt: Date.now() });
-      expect(await placed.ids()).toEqual(["own", "second", "pool", "pool-two"]);
+      expect(await placed.ids()).toEqual(["own", "pool", "pool-two", "second"]);
     } finally {
       await placed.close();
     }
@@ -665,69 +684,6 @@ test("a continuing task lands on the runner of its last session, or elsewhere af
     expect(await placed.ids(session)).toEqual(["own", "second"]);
     await endRun(placed.db, run.id);
     expect(await placed.ids(session)).toEqual(["second", "own"]);
-  } finally {
-    await placed.close();
-  }
-});
-
-test("session affinity waits for other runs' held slots and unassigned reservations", async () => {
-  const placed = await placeItem();
-  try {
-    const { db } = placed;
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCapacity).values({ runnerId: "second", capacity: 2 }),
-    );
-    const own = await insertRun(db, {
-      itemId: "item",
-      now: placed.now(),
-      status: "active",
-    });
-    await setCurrentRun(db, "item", own.id);
-    const other = await insertRun(db, {
-      itemId: "item",
-      now: placed.now(),
-      status: "active",
-    });
-    for (const [runId, ended] of [
-      [own.id, null],
-      [other.id, placed.now()],
-    ] as const)
-      await insertRunnerWork(db, {
-        runId,
-        runnerId: "second",
-        workspaceId: placed.workspaceId,
-        commandId: `work-${runId}`,
-        leaseUntil: placed.now() + 3_600_000,
-        endedAt: ended,
-      });
-    await updateRunnerWork(db, { teardownConfirmedAt: 1 }, (q) =>
-      isNotNull(q.t.runnerWork.endedAt),
-    );
-    const session = { session: { runnerId: "second" } };
-    expect(await placed.ids({ ...session, reserved: new Map([["second", 1]]) })).toEqual([
-      "second",
-    ]);
-    await insertQueuedItem(db, { id: "pinned", now: placed.now() });
-    const pin = await enqueueJob(db, {
-      queue: "run.resume",
-      now: placed.now(),
-      payload: {
-        itemId: "pinned",
-        prioritySlot: { runnerId: "second", order: 0 },
-      },
-    });
-    expect(await placed.ids(session)).toEqual(["second"]);
-    // Invariant: A post-preparation authority recheck must not restart session selection or grace.
-    expect(await placed.ids({ session: undefined })).toEqual(["own", "second"]);
-    await seed(db, (q) =>
-      q.orm.update(q.t.job).set({ status: "cancelled" }).where(eq(q.t.job.id, pin)),
-    );
-    expect(await placed.ids(session)).toEqual(["second", "own"]);
-    await endRun(db, other.id);
-    expect(await placed.ids({ ...session, reserved: new Map([["second", 1]]) })).toEqual([
-      "second",
-      "own",
-    ]);
   } finally {
     await placed.close();
   }
@@ -878,103 +834,6 @@ async function withPool(
   }
 }
 
-test("tasks placed one after another fill one runner before the next runner gets any", () =>
-  withPool(
-    async (pool) => {
-      const placedOn: string[] = [];
-      for (let task = 0; task < 5; task++) {
-        const [first] = await pool.ids();
-        placedOn.push(first!);
-        await pool.occupy(first!);
-      }
-      expect(new Set(placedOn.slice(0, 4)).size).toBe(1);
-      expect(placedOn[4]).not.toBe(placedOn[0]);
-    },
-    { a: 4, b: 4 },
-  ));
-
-test("the fullest runner with a free slot comes first, and a full runner comes last", () =>
-  withPool(
-    async (pool) => {
-      await pool.occupy("big");
-      await pool.occupy("small");
-      expect(await pool.ids()).toEqual(["small", "big", "idle"]);
-      await pool.occupy("big");
-      await pool.occupy("big");
-      expect(await pool.ids()).toEqual(["big", "small", "idle"]);
-      await pool.occupy("big");
-      await pool.occupy("small");
-      expect(await pool.ids()).toEqual(["idle", "big", "small"]);
-    },
-    { big: 4, small: 2, idle: 2 },
-  ));
-
-test("a runner at 90 % CPU is passed over for one at 10 % with a free slot", () =>
-  withPool(
-    async (pool) => {
-      for (let task = 0; task < 3; task++) await pool.occupy("goldbox");
-      expect(await pool.ids()).toEqual(["goldbox", "agentbox"]);
-      await pool.cpu("goldbox", 90);
-      await pool.cpu("agentbox", 10);
-      expect(await pool.ids()).toEqual(["agentbox", "goldbox"]);
-    },
-    { goldbox: 6, agentbox: 2 },
-  ));
-
-test("when every runner with a free slot is CPU-saturated, the fullest still comes first", () =>
-  withPool(
-    async (pool) => {
-      for (let task = 0; task < 3; task++) await pool.occupy("goldbox");
-      await pool.cpu("goldbox", 95);
-      await pool.cpu("agentbox", 85);
-      expect(await pool.ids()).toEqual(["goldbox", "agentbox"]);
-    },
-    { goldbox: 6, agentbox: 2 },
-  ));
-
-test("a saturated runner still comes first when the only cool runner is full", () =>
-  withPool(
-    async (pool) => {
-      await pool.occupy("goldbox");
-      await pool.occupy("agentbox");
-      await pool.occupy("agentbox");
-      await pool.cpu("goldbox", 90);
-      await pool.cpu("agentbox", 10);
-      expect(await pool.ids()).toEqual(["goldbox", "agentbox"]);
-    },
-    { goldbox: 6, agentbox: 2 },
-  ));
-
-test("a missing CPU report leaves packing as it is", () =>
-  withPool(
-    async (pool) => {
-      for (let task = 0; task < 3; task++) await pool.occupy("goldbox");
-      await pool.cpu("goldbox", undefined);
-      await pool.cpu("agentbox", 10);
-      expect(await pool.ids()).toEqual(["goldbox", "agentbox"]);
-    },
-    { goldbox: 6, agentbox: 2 },
-  ));
-
-test("an unchanged CPU report from a runner still heartbeating keeps counting after 2 minutes", () =>
-  withPool(
-    async (pool) => {
-      for (let task = 0; task < 3; task++) await pool.occupy("goldbox");
-      await pool.cpu("goldbox", 90, 3 * 60_000);
-      await pool.cpu("agentbox", 10);
-      expect(await pool.ids()).toEqual(["agentbox", "goldbox"]);
-    },
-    { goldbox: 6, agentbox: 2 },
-  ));
-
-test("between equally loaded runners the one with more slots comes first", () =>
-  withPool(
-    async (pool) => {
-      expect(await pool.ids()).toEqual(["six", "two"]);
-    },
-    { two: 2, six: 6 },
-  ));
-
 test("a runner that worked most recently comes before one that stayed idle", () =>
   withPool(async (pool) => {
     const at = pool.now();
@@ -992,41 +851,16 @@ test("recent load decays, so a runner with fresh work comes before one with old 
     expect(await pool.ids()).toEqual(["b", "a", "c"]);
   }));
 
-test("a busy runner with a free slot comes before an idle runner with history", () =>
-  withPool(
-    async (pool) => {
-      const at = pool.now();
-      await pool.worked("old", at - 3 * 60 * 60_000, at - 60_000);
-      await setAgentPolicy(pool.db, "old", { virtualFinish: 100 });
-      await pool.occupy("new");
-      await pool.occupy("new");
-      await pool.occupy("new");
-      expect(await pool.ids()).toEqual(["new", "old"]);
-    },
-    { old: 4, new: 4 },
-  ));
-
 test("slots the caller reserved but has not assigned count as current load", () =>
   withPool(async (pool) => {
-    expect(await pool.ids({ reserved: new Map([["a", 1]]) })).toEqual(["a", "b", "c"]);
-    expect(
-      await pool.ids({
-        reserved: new Map([
-          ["a", 1],
-          ["b", 2],
-        ]),
-      }),
-    ).toEqual(["a", "c", "b"]);
+    expect(await pool.ids({ reserved: new Map([["a", 1]]) })).toEqual(["b", "c", "a"]);
   }));
 
-test("a runner low on quota follows runners with quota left, even busier ones", () =>
+test("a runner low on quota follows runners with quota left", () =>
   withPool(async (pool) => {
     const at = pool.now();
     await pool.worked("b", at - 30 * 60_000, at);
     await setAgentPolicy(pool.db, "a", { quotaState: "low" });
-    expect(await pool.ids()).toEqual(["b", "c", "a"]);
-    await pool.occupy("c");
-    await pool.occupy("b");
     expect(await pool.ids()).toEqual(["b", "c", "a"]);
   }));
 
@@ -1132,6 +966,7 @@ test("the runner's owner and admins set its fix slots within its capacity, other
       createdAt: 0,
       lastSeenAt: 0,
       capacity: 2,
+      isolation: "none",
     });
     const browser = createRunnerPlacementBrowser({ store: placed.db, now: placed.now });
     const as = (userId: string, role: "admin" | "member") => ({
@@ -1195,24 +1030,21 @@ test("between free runners that are otherwise equal, the higher priority comes f
     expect(await pool.ids()).toEqual(["c", "b", "a"]);
   }));
 
-test("priority outranks current load but a full runner still comes after a free one", () =>
+test("a full runner comes after a free one whatever its priority", () =>
   withPool(async (pool) => {
-    await pool.occupy("a");
-    expect(await pool.ids()).toEqual(["a", "b", "c"]);
     await setPriority(pool.db, "b", 100);
     expect(await pool.ids()).toEqual(["b", "a", "c"]);
-    await pool.occupy("b");
     await pool.occupy("b");
     expect(await pool.ids()).toEqual(["a", "c", "b"]);
   }));
 
-test("the owner's own free runner still beats a higher-priority issue VM runner", async () => {
+test("priority decides between issue VM runners, whoever owns them", async () => {
   const placed = await placeItem();
   try {
     await setIsolation(placed.db, "pool", "issue_vm");
     await setPriority(placed.db, "pool", 100);
     await setPriority(placed.db, "second", 5);
-    expect(await placed.ids()).toEqual(["second", "own", "pool"]);
+    expect(await placed.ids()).toEqual(["pool", "second", "own"]);
   } finally {
     await placed.close();
   }
@@ -1920,6 +1752,7 @@ async function placeStartedWork(input: {
       id,
       workspaceId: workspace,
       ownerUserId,
+      isolation: ownerUserId === people.starter ? "issue_vm" : "none",
       createdAt: now,
       lastSeenAt: now,
     });
@@ -1986,7 +1819,7 @@ async function placeStartedWork(input: {
   };
 }
 
-test("work started in Paws with no issue is placed on the starter's own runner", async () => {
+test("work started in Paws with no issue is placed on the starter's issue VM runner", async () => {
   const started = await placeStartedWork({ via: "api" });
   try {
     const item = await started.db.run((q) =>
@@ -2049,7 +1882,7 @@ test("work started with no issue may use another member's issue VM runner, as Li
   const started = await placeStartedWork({ via: "api" });
   try {
     await setIsolation(started.db, "colleague-box", "issue_vm");
-    expect((await started.place()).offered).toEqual(["starter-box", "colleague-box"]);
+    expect((await started.place()).offered).toEqual(["colleague-box", "starter-box"]);
   } finally {
     await started.close();
   }

@@ -44,7 +44,7 @@ async function fixture(slots: number, issues: number, beforeAssignment?: () => P
   const pawsRoot = tempHome();
   const { db, close } = await tempStore();
   const { pair, workspace } = await workspaceWithRunners(db);
-  const runnerId = await pair("agentbox", slots, null);
+  const runnerId = await pair("agentbox", slots, null, "none");
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);

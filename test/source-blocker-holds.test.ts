@@ -126,6 +126,7 @@ function runnerOn(runnerVersion: string) {
       q.orm
         .insert(q.t.runner)
         .values({
+          isolation: "issue_vm",
           ...{ id: "runner", workspaceId: "workspace", ownerUserId: "member", name: "r" },
           ...{ status: "active", createdAt: at, lastSeenAt: at },
         })

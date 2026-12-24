@@ -920,7 +920,6 @@ import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
 import {
   capacityWaitIn,
   nextRunnerWait,
-  ownerRunnerInsteadSteps,
   readString,
   runnerWaitMs,
   runnerWorkspace,
@@ -1266,11 +1265,6 @@ export type OrchestratorOptions = {
   ) => Steps<ItemRunnerVerdictsOutcome | null>;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   intakePlacement?: Pick<RunnerPlacement, "previewSteps">;
-  issueVmProvidersAvailable?: () => boolean;
-  issueVmsOn?: (
-    q: Q,
-    owner: { workspaceId: string; memberUserId: string; at: number },
-  ) => Steps<boolean>;
   issueVm?: (
     q: Q,
     itemId: string,
@@ -1278,12 +1272,6 @@ export type OrchestratorOptions = {
     options?: { create?: boolean; repository?: RepositoryBinding | null; probeAgent?: string },
   ) => Steps<IssueVmPlacement | null>;
   runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
-  ownRunnerFree?: (
-    q: Q,
-    itemId: string,
-    profile: { agent: string; model?: string | null },
-    now: number,
-  ) => Steps<boolean>;
   repositoryRefusals?: (
     itemId: string,
     now: number,
@@ -4516,8 +4504,8 @@ export class Orchestrator {
     const { issueVm } = this.options;
     const placeIssueVm =
       issueVm && !readString(payload, "admissionRunnerId") && !(await this.heldByPublication(item))
-        ? (current: WorkItemRecord, ownFirst = false) =>
-            prepareIssueVm(this.issueVmPlacementState(), current, issueVm, ownFirst)
+        ? (current: WorkItemRecord) =>
+            prepareIssueVm(this.issueVmPlacementState(), current, issueVm)
         : undefined;
     try {
       const handoff = readString(payload, "handoff") ?? undefined;
@@ -4588,7 +4576,7 @@ export class Orchestrator {
       if (!(await this.queuedRepositoryConfigReady(item))) return;
       if ((loaded.state !== "recovering" || response) && (await this.heldAtSpend(item, payload)))
         return;
-      const prepared = await placeIssueVm?.(item, true);
+      const prepared = await placeIssueVm?.(item);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
         item = await this.beginQueuedItem(item);
@@ -9208,7 +9196,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
     const { issueVm } = this.options;
     if (!issueVm || item.state !== "verifying") return false;
-    if (!(await prepareIssueVm(this.issueVmPlacementState(), item, issueVm, true))) return false;
+    if (!(await prepareIssueVm(this.issueVmPlacementState(), item, issueVm))) return false;
     const vm = await this.store.run((q) => latestItemIssueVmSteps(q, item.id));
     return hasLiveIssueVm(vm) && vm?.want === "awake";
   }
@@ -12103,8 +12091,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               opts?: { create?: boolean },
             ) {
               const item = yield* getWorkItemSteps(q, itemId);
-              if (!item || (yield* ownerRunnerInsteadSteps(this.runnerWaitState(), q, itemId)))
-                return null;
+              if (!item) return null;
               const now = this.now();
               if (
                 this.repositoryAdmission(q, item) === undefined &&

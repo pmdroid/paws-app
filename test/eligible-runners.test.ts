@@ -95,7 +95,7 @@ async function workspace(runners: Record<string, Runner>) {
           createdAt: now,
           lastSeenAt: now - (runner.seenAgoMs ?? 0),
           revokedAt: runner.status === "revoked" ? now : null,
-          isolation: runner.isolation ?? "none",
+          isolation: runner.isolation ?? "issue_vm",
         }),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "codex" }),
     );
@@ -199,14 +199,18 @@ const CASES: {
     name: "a runner without a version while preparing",
     runner: { owner: "me", version: null },
     purpose: "prepare",
-    reason: "own",
+    reason: "issue-vm",
   },
   {
     name: "an enrolled runner that has not reported yet",
     runner: { owner: "me", version: null, seenAgoMs: RUNNER_ONLINE_MS },
     reason: "offline",
   },
-  { name: "the delegator's own runner", runner: { owner: "me" }, reason: "own" },
+  {
+    name: "the delegator's own personal runner",
+    runner: { owner: "me", isolation: "none" },
+    reason: "personal",
+  },
   {
     name: "an own runner with a pending upgrade while preparing",
     runner: { owner: "me", upgradingTo: "9.0.0" },
@@ -224,13 +228,19 @@ const CASES: {
     reason: "vm-host",
   },
   {
+    name: "the delegator's own personal runner while preparing",
+    runner: { owner: "me", isolation: "none" },
+    purpose: "prepare",
+    reason: "personal",
+  },
+  {
     name: "a project lead's runner without isolation",
     runner: { owner: "lead", isolation: "none" },
     reason: "not-yours",
   },
   {
     name: "another member's runner without isolation",
-    runner: { owner: "colleague" },
+    runner: { owner: "colleague", isolation: "none" },
     reason: "not-yours",
   },
   {
@@ -241,7 +251,7 @@ const CASES: {
   {
     name: "the delegator's own issue VM runner",
     runner: { owner: "me", isolation: "issue_vm" },
-    reason: "own",
+    reason: "issue-vm",
   },
   {
     name: "another member's paused issue VM runner",
@@ -298,7 +308,7 @@ const CASES: {
     name: "an own runner with no signed-in agent while preparing",
     runner: { owner: "me", ready: 0, authExpired: 1 },
     purpose: "prepare",
-    reason: "own",
+    reason: "issue-vm",
   },
   {
     name: "an own runner with no bound account for a helper",
@@ -316,7 +326,7 @@ for (const row of CASES)
       expect(result.map(({ id, eligible, reason }) => ({ id, eligible, reason }))).toEqual([
         {
           id: "runner",
-          eligible: row.reason === "own" || row.reason === "issue-vm",
+          eligible: row.reason === "issue-vm",
           reason: row.reason,
         },
       ]);
@@ -327,14 +337,14 @@ for (const row of CASES)
 
 test("eligibleRunners lists every unrevoked runner in the workspace in id order", async () => {
   const ws = await workspace({
-    b: { owner: "colleague" },
+    b: { owner: "colleague", isolation: "none" },
     a: { owner: "me" },
     c: { owner: "lead", isolation: "issue_vm" },
     gone: { owner: "me", status: "revoked" },
   });
   try {
     expect((await ws.check()).map(({ id, reason }) => [id, reason])).toEqual([
-      ["a", "own"],
+      ["a", "issue-vm"],
       ["b", "not-yours"],
       ["c", "issue-vm"],
     ]);
@@ -374,7 +384,7 @@ test("a runner with an unacknowledged cancel stays online; capacity accounts for
         expiresAt: now + 60_000,
       }),
     );
-    expect((await space.check({ now })).map((runner) => runner.reason)).toEqual(["own"]);
+    expect((await space.check({ now })).map((runner) => runner.reason)).toEqual(["issue-vm"]);
   } finally {
     await space.close();
   }

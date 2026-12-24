@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { eq, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
@@ -90,11 +90,12 @@ function setAgentPolicy(db: Db, where: (q: Q) => ReturnType<typeof eq>, values: 
   return seed(db, (q) => q.orm.update(q.t.runnerAgentPolicy).set(values).where(where(q)));
 }
 
-test("only as many items leave queued as the runner that allows their repository has slots", async () => {
+test("only as many items leave queued as runners that allow their repository are free", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
   await pair("goldbox", 6, ["other/repo"]);
-  await pair("agentbox", 2, [REPOSITORY]);
+  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("hetzner-01", 1, [REPOSITORY]);
   for (const id of ["a", "b", "c", "d"]) await queue(id);
 
   expect(await pass()).toHaveLength(2);
@@ -262,7 +263,7 @@ test("a parked item is placed on a runner as soon as it reports the repository a
 test("a raised capacity and a resumed runner wake parked items; an unchanged report does not", async () => {
   const db = await database();
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const agentbox = await pair("agentbox", 1, [REPOSITORY], "none");
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [agentbox], [agentbox]);
   const runAt = async () => (await getJob(db, jobId))!.runAt;
@@ -290,10 +291,10 @@ test("an admission reserves only its chosen runner and placement honors that cho
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
   await pair("owner", 1, null);
-  const other = await pair("shared", 6, [REPOSITORY]);
-  await setAgentPolicy(db, (q) => ne(q.t.runnerAgentPolicy.runnerId, other), {
-    virtualFinish: 100,
-  });
+  const other = await pair("shared", 1, [REPOSITORY]);
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ priority: 30 }).where(eq(q.t.runner.id, other)),
+  );
   await queue("a-flexible");
   await queue("b-exclusive");
   await seed(
@@ -732,7 +733,7 @@ test("two sessions on a full runner both take free slots once grace ends", async
   const db = await database();
   const { pair, queue, workspace } = await workspaceWithRunners(db);
   const holder = await pair("holder", 1, [REPOSITORY]);
-  const other = await pair("other", 2, [REPOSITORY]);
+  const others = [await pair("other", 1, [REPOSITORY]), await pair("another", 1, [REPOSITORY])];
   await queue("busy");
   await applyWorkItemEvent(db, "busy", "dispatched");
   const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
@@ -762,7 +763,7 @@ test("two sessions on a full runner both take free slots once grace ends", async
   expect((await pass(NOW + SESSION_GRACE_MS)).sort()).toEqual(["first", "second"]);
   expect(
     (await schedulerRunnerSlots(db, NOW + SESSION_GRACE_MS)).map((row) => row.runnerId),
-  ).toEqual([other, other]);
+  ).toEqual(expect.arrayContaining(others));
 });
 
 test("waiting for a full runner does not name the previous runner", async () => {
@@ -902,8 +903,8 @@ test("new work takes a freed slot when no resume waits", async () => {
 test("a resume takes a freed slot and newer work goes elsewhere", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const hetzner = await pair("hetzner-01", 5, [REPOSITORY]);
-  const agentbox = await pair("agentbox", 2, [REPOSITORY]);
+  const hetzner = await pair("hetzner-01", 1, [REPOSITORY]);
+  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
   const occupy = async (itemId: string, runnerId: string) => {
     await queue(itemId);
     await applyWorkItemEvent(db, itemId, "dispatched");
@@ -929,8 +930,8 @@ test("a resume takes a freed slot and newer work goes elsewhere", async () => {
       (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, itemId)),
     );
   const busy: string[] = [];
-  for (const id of ["h1", "h2", "h3", "h4", "h5"]) busy.push(await occupy(id, hetzner));
-  for (const id of ["a1", "a2"]) busy.push(await occupy(id, agentbox));
+  busy.push(await occupy("h1", hetzner));
+  busy.push(await occupy("a1", agentbox));
   await queue("pinned");
   const earlier = await insertRun(db, { itemId: "pinned", now: NOW, status: "ended" });
   await setCurrentRun(db, "pinned", earlier.id);
@@ -963,7 +964,7 @@ test("a resume takes a freed slot and newer work goes elsewhere", async () => {
   ]);
 
   await free(busy[0]!, "h1");
-  await free(busy[5]!, "a1");
+  await free(busy[1]!, "a1");
   expect((await pass()).sort()).toEqual(["fresh", "pinned"]);
   const slots = await schedulerRunnerSlots(db, NOW);
   expect(slots.find((row) => row.itemId === "pinned")?.runnerId).toBe(hetzner);

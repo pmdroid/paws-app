@@ -166,7 +166,9 @@ async function delegate(delegatorRunner: DelegatorRunner) {
         )
       ).token,
     });
-    await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
+    await exec(
+      sql`UPDATE runner SET status='active', isolation=${userId === memberId ? "issue_vm" : "none"} WHERE id=${runnerId}`,
+    );
     await exec(sql`UPDATE runner SET owner_user_id=${userId} WHERE id=${runnerId}`);
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
     if (ready || ["unsigned", "offline"].includes(delegatorRunner)) {
@@ -545,7 +547,9 @@ test("a delegator whose runner is only busy still waits for capacity", async () 
         online: expect.any(Array),
       },
     ]);
-    expect((await fixture.thoughts()).join("\n")).not.toContain("runner Paws can use");
+    expect((await fixture.thoughts()).join("\n")).not.toContain(
+      "No runner or issue VM is available",
+    );
   } finally {
     await fixture.close();
   }
@@ -567,7 +571,9 @@ test("a delegator whose own runner is offline waits for it instead of hearing th
     ).toEqual([
       { since: expect.any(Number), attempt: 0, runnerIds: [], online: expect.any(Array) },
     ]);
-    expect((await fixture.thoughts()).join("\n")).not.toContain("runner Paws can use");
+    expect((await fixture.thoughts()).join("\n")).not.toContain(
+      "No runner or issue VM is available",
+    );
   } finally {
     await fixture.close();
   }

@@ -135,8 +135,8 @@ test("VM hosts are excluded from task runner slots", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, userId } = await workspaceWithRunners(db);
-    const worker = await pair("worker", 2, null);
-    const host = await pair("vm-host", 4, null);
+    const worker = await pair("worker", 2, null, "none");
+    const host = await pair("vm-host", 4, null, "none");
     await db.run((q) =>
       saveVmHostSteps(q, {
         runnerId: host,

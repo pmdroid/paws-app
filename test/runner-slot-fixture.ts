@@ -41,7 +41,12 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: repoName, teamId: "team" }),
   );
-  const pair = async (name: string, slots: number, repositories: string[] | null) => {
+  const pair = async (
+    name: string,
+    slots: number,
+    repositories: string[] | null,
+    isolation: "none" | "issue_vm" = "issue_vm",
+  ) => {
     const id = workspaceId();
     await seed(
       db,
@@ -51,6 +56,7 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
           workspaceId: workspace.id,
           ownerUserId: userId,
           name,
+          isolation,
           status: "active",
           createdAt: NOW,
           lastSeenAt: NOW,

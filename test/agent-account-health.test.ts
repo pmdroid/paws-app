@@ -485,6 +485,8 @@ test("a central Claude account without a stored credential needs sign-in; a lega
     );
   for (const runnerId of ["R1", "R2", "R3"])
     await write(db, (q) => currentRunnerHost(q, runnerId, NOW));
+  for (const runnerId of ["R1", "R2", "R3"])
+    await issueVm(db, runnerId, RUNNER_MEMORY_ACCOUNT_PROTOCOL);
   const credential = (q: Q) => q.t.agentAccountCredential;
   await write(db, (q) =>
     q.orm.delete(credential(q)).where(eq(credential(q).accountId, accounts.a)),
@@ -498,7 +500,7 @@ test("a central Claude account without a stored credential needs sign-in; a lega
     ready: true,
   });
   expect((await runners()).map((runner) => [runner.id, runner.eligible, runner.reason])).toEqual([
-    ["R1", true, "own"],
+    ["R1", true, "issue-vm"],
     ["R2", false, "auth-expired"],
     ["R3", false, "agent-not-signed-in"],
   ]);

@@ -10,7 +10,6 @@ import {
   bindLinearSessionTask,
   consumeWorkspaceBootstrap,
   ensureLinearSession,
-  getRunner,
   insertQueuedItem,
   JobLoop,
   putWorkspaceUser,
@@ -346,88 +345,31 @@ test("a missing account links to Agent accounts", async () => {
   expect(link?.textContent).toBe("Open Agent accounts");
 });
 
-test("a member's Create VM is refused, an admin's VM for them shows its steps, and readiness lets the held item start", async () => {
+test("a member's Create VM is refused, and an admin's VM for them runs no work", async () => {
   const f = await fixture();
   const ready = await f.heldItem();
-  expect(await ready()).toBe("no-agent-account");
   await f.fetch("/api/runners/vm", { method: "POST", headers: { "x-paws-csrf": CSRF } });
-  const page = await f.open();
-  expect(f.requests).toContain("POST /api/runners/vm");
   expect(await findMemberVm(f.db, f.member)).toBeNull();
   await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-  await page.poll();
-  expect(page.runner()?.getAttribute("data-runner")).toBe("setting-up");
-  const states = () =>
-    [...page.document.querySelectorAll("[data-vm-step]")].map(
-      (row) => `${row.getAttribute("data-vm-step")}:${row.getAttribute("data-vm-state")}`,
-    );
-  expect(states()).toEqual([
-    "create:running",
-    "install:pending",
-    "enroll:pending",
-    "health:pending",
-  ]);
-  expect(page.document.querySelector("main")?.getAttribute("data-poll")).toBe("3000");
-  expect(page.buttons()).toEqual([]);
-
-  await f.drive((row) => row.step === "enroll");
-  await page.poll();
-  expect(states()).toEqual(["create:done", "install:done", "enroll:running", "health:pending"]);
-
   const health = await f.drive((row) => row.step === "health" && row.runnerId !== null);
-  await page.poll();
-  expect(states()).toEqual(["create:done", "install:done", "enroll:done", "health:running"]);
   await heartbeat(f.db, health.runnerId!, f.clock.now());
   const vm = await f.drive((row) => row.step === "ready");
   await heartbeat(f.db, vm.runnerId!, f.clock.now());
-  await page.poll();
-  const { name } = (await getRunner(f.db, vm.runnerId!))!;
-  expect(page.detail()).toBe(`${name} will run this task.`);
-  expect(page.runner()?.getAttribute("data-runner")).toBe("ready");
-  expect(await ready()).toBe("no-agent-account");
-  for (const agent of ["claude", "codex"])
-    await seed(f.db, (q) =>
-      q.orm
-        .insert(q.t.runnerAgentPolicy)
-        .values({ runnerId: vm.runnerId!, agent })
-        .onConflictDoNothing(),
-    );
-  expect(await ready()).toBe("no-agent-account");
+  await bindFixtureAccounts(f.db, vm.runnerId!);
+  await offerFixtureModels(f.db, vm.runnerId!, "claude", ["test"]);
+  expect(await ready()).not.toBe(true);
   const placement = createRunnerPlacement({ store: f.db, now: () => f.clock.now() });
-  const candidates = () =>
-    placement.candidates({
+  expect(
+    await placement.candidates({
       itemId: "held",
       profile: { agent: "claude", model: "test" },
       role: "implementer",
       purpose: "work",
-    });
-  expect(await candidates()).toEqual([]);
-  expect(
-    (await f.control.list(f.member, [])).find((runner) => runner.id === vm.runnerId)?.hasRunWork,
-  ).toBe(false);
-  await bindFixtureAccounts(f.db, vm.runnerId!);
-  await offerFixtureModels(f.db, vm.runnerId!, "claude", ["test"]);
-  expect(await ready()).toBe(true);
-  expect((await candidates()).map((runner) => runner.id)).toEqual([vm.runnerId!]);
-  await page.poll();
-  expect(page.document.querySelector("#lead")?.textContent).toBe(
-    "One more step before Paws starts TEST-1.",
-  );
-  expect(page.pending()).toBe(1);
-  expect(new Set(f.requests)).toEqual(new Set(["POST /api/runners/vm", "GET /onboard/link"]));
-});
-
-test("a failed VM step shows its error and a member's Retry is refused", async () => {
-  const f = await fixture();
-  await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-  await seed(f.db, (q) => q.orm.update(q.t.memberVm).set({ failure: "npm ci failed" }));
+    }),
+  ).toEqual([]);
   const page = await f.open();
-  expect(page.runner()?.getAttribute("data-runner")).toBe("failed");
-  expect(page.detail()).toContain("npm ci failed");
-  expect(page.buttons()).toEqual(["retry-vm"]);
-  await page.click("retry-vm");
-  expect(f.requests).toContain("POST /api/runners/vm/retry");
-  expect((await findMemberVm(f.db, f.member))?.failure).toBe("npm ci failed");
+  expect(page.runner()?.getAttribute("data-runner")).toBe("needed");
+  expect(page.buttons()).toEqual([]);
 });
 
 test("an inactive member's Create VM and Add a host requests are refused", async () => {

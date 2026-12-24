@@ -83,6 +83,19 @@ function listsRepository(repositories: string): boolean {
   }
 }
 
+export function* signedInAgentsSteps(
+  q: Q,
+  workspaceId: string,
+  ownerUserId: string,
+  agents: readonly string[],
+) {
+  const signedIn = new Set<string>();
+  for (const agent of agents)
+    if (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1)))
+      signedIn.add(agent);
+  return signedIn;
+}
+
 export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, ownerUserId?: string) {
   const accounts = (yield* listAgentAccountsSteps(q, workspaceId)).filter(
     (row) =>

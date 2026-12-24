@@ -26,7 +26,7 @@ export function queueWaitingFor(
   if (!verdicts.runners.length)
     return {
       kind: "runner",
-      text: `No runner can take ${subject}: no paired runners available to its owner`,
+      text: `No runner can take ${subject}: it has no issue VM yet`,
     };
   if (
     verdicts.runners.some(

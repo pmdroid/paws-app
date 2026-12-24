@@ -122,7 +122,6 @@ export function* bindingReadinessSteps(
     runnerCapacity?: boolean;
     purpose?: "prepare" | "work" | "helper";
     exceptCommandId?: string;
-    checkPaused?: boolean;
   },
 ): Steps<BindingReadiness> {
   const binding = yield* bindingReadinessRowSteps(q, input.bindingId);
@@ -151,8 +150,7 @@ export function* bindingReadinessSteps(
     input.purpose ?? "work",
   );
   if (blocked) return unavailable(blocked.reason, blocked.until);
-  if (binding.status !== "active" && !(input.checkPaused && binding.status === "paused"))
-    return unavailable("paused");
+  if (binding.status !== "active") return unavailable("paused");
   if (
     input.runnerCapacity !== false &&
     !(yield* runnerHasCapacitySteps(q, binding.runnerId, input.now))

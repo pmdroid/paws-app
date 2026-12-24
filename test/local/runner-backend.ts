@@ -2810,6 +2810,12 @@ items:
       hostIds.push(enrolled.runnerId);
     }
     hostIds.sort((a, b) => a.localeCompare(b));
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runner)
+        .set({ isolation: "issue_vm" })
+        .where(inArray(q.t.runner.id, hostIds)),
+    );
     for (const hostId of hostIds) await work.heartbeat(hostId);
     const placements: string[] = [];
     const observedFailures: string[] = [];

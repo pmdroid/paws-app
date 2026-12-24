@@ -905,103 +905,80 @@ test.each(["shadow", "enforce"] as const)(
   60_000,
 );
 
-test.each(["one", "all"] as const)(
-  "checks honor runner capacity when %s of three turns finish",
-  async (completed) => {
-    const f = await fixture(undefined, false, 3);
-    const stop = new AbortController();
-    const running: Promise<unknown>[] = [];
+test("checks take the slot their item's finished turn left, and another item waits for it", async () => {
+  const f = await fixture();
+  const stop = new AbortController();
+  const running: Promise<unknown>[] = [];
+  try {
+    const start = (itemId: string) => {
+      const { profile: _, ...options } = f.checks(stop.signal);
+      return f.services.backend.forItem(itemId)({
+        ...options,
+        itemId,
+        runId: `${options.runId}-${itemId}`,
+        checksCommand: { rulecheckMode: "enforce" },
+      });
+    };
+    const occupancy = () => f.db.run((q) => runnerOccupancySteps(q, f.runnerId, Date.now()));
+    const held = () =>
+      f.db.run((q) => runnerSlotsHeldBetweenCommandsSteps(q, f.runnerId, Date.now()));
+    await waitFor(async () => (await occupancy()).capacity === 1);
+    const issuedAt = Date.now();
+    await f.services.work.assign({
+      type: "run",
+      id: `turn-${f.item.id}`,
+      itemId: f.item.id,
+      runId: f.run.id,
+      runnerId: f.runnerId,
+      workspaceId: f.workspaceId,
+      generation: 1,
+      issuedAt,
+      expiresAt: issuedAt + 60_000,
+      repository: { owner: "acme", repo: "fixture", remoteUrl: REMOTE, baseSha: f.base },
+      profile: { agent: "claude", model: null },
+      prompt: "Make the change.",
+    });
+    await waitFor(() => f.placed.length === 1);
+    await f.services.work.finish(f.run.id, 1);
+    expect(await held()).toBe(1);
+    running.push(start(f.item.id));
+    await waitFor(() => f.placed.length === 2, { timeoutMs: 20_000 });
+    expect(f.placed[1]!.runId).toBe(f.run.id);
+    expect(await held()).toBe(0);
+    const { item: newcomer } = await f.addItem("newcomer");
+    expect(await f.db.run((q) => runnerHasCapacitySteps(q, f.runnerId, Date.now()))).toBe(false);
+    expect(await listRunnerOverview(f.db, f.workspaceId, Date.now())).toMatchObject([
+      { id: f.runnerId, slots: { used: 1, total: 1 } },
+    ]);
+    const warnings = spyOn(console, "warn");
     try {
-      const tasks = [
-        { item: f.item, run: f.run },
-        await f.addItem("second"),
-        await f.addItem("third"),
-      ];
-      const start = (itemId: string) => {
-        const { profile: _, ...options } = f.checks(stop.signal);
-        return f.services.backend.forItem(itemId)({
-          ...options,
-          itemId,
-          runId: `${options.runId}-${itemId}`,
-          checksCommand: { rulecheckMode: "enforce" },
-        });
-      };
-      const occupancy = () => f.db.run((q) => runnerOccupancySteps(q, f.runnerId, Date.now()));
-      const held = () =>
-        f.db.run((q) => runnerSlotsHeldBetweenCommandsSteps(q, f.runnerId, Date.now()));
-      await waitFor(async () => (await occupancy()).capacity === 3);
-      for (const { item, run } of tasks) {
-        const issuedAt = Date.now();
-        await f.services.work.assign({
-          type: "run",
-          id: `turn-${item.id}`,
-          itemId: item.id,
-          runId: run.id,
-          runnerId: f.runnerId,
-          workspaceId: f.workspaceId,
-          generation: 1,
-          issuedAt,
-          expiresAt: issuedAt + 60_000,
-          repository: { owner: "acme", repo: "fixture", remoteUrl: REMOTE, baseSha: f.base },
-          profile: { agent: "claude", model: null },
-          prompt: "Make the change.",
-        });
-      }
-      await waitFor(() => f.placed.length === 3);
-      const finished = completed === "all" ? tasks : tasks.slice(0, 1);
-      for (const { run } of finished) await f.services.work.finish(run.id, 1);
-      expect(await held()).toBe(finished.length);
-      if (completed === "all") {
-        for (const { item } of tasks) running.push(start(item.id));
-        await waitFor(() => f.placed.length === 6, { timeoutMs: 20_000 });
-        expect(new Set(f.placed.slice(3).map(({ runId }) => runId))).toEqual(
-          new Set(tasks.map(({ run }) => run.id)),
-        );
-        expect(await held()).toBe(0);
-      } else {
-        running.push(start(f.item.id));
-        await waitFor(() => f.placed.length === 4, { timeoutMs: 20_000 });
-        const { item: newcomer } = await f.addItem("newcomer");
-        expect(await f.db.run((q) => runnerHasCapacitySteps(q, f.runnerId, Date.now()))).toBe(
-          false,
-        );
-        expect(await listRunnerOverview(f.db, f.workspaceId, Date.now())).toMatchObject([
-          { id: f.runnerId, slots: { used: 3, total: 3 } },
-        ]);
-        const warnings = spyOn(console, "warn");
-        try {
-          await expect(start(newcomer.id)).rejects.toBeInstanceOf(RunnerCapacityWait);
-          expect(warnings).toHaveBeenCalledWith(
-            "Runner placement failed",
-            expect.objectContaining({
-              rejected: [
-                "fixture: no free capacity (work 3, unassigned 0, between commands 0, reserved 0 of 3)",
-              ],
-            }),
-          );
-        } finally {
-          warnings.mockRestore();
-        }
-        expect(await occupancy()).toEqual({ capacity: 3, occupied: 3 });
-        const { run } = tasks[1]!;
-        await f.services.work.finish(run.id, 1);
-        await f.db.run((q) => markRunSteps(q, run.id, "ended", Date.now()));
-        running.push(start(newcomer.id));
-        await waitFor(() => f.placed.length === 5, { timeoutMs: 20_000 });
-      }
-      expect(await occupancy()).toEqual({ capacity: 3, occupied: 3 });
-      const checks = f.placed.slice(3);
-      expect(await f.commandCount("check")).toBe(checks.length);
-      for (const command of checks) await f.finish(command, { closeoutReport: REPORT });
-      await Promise.all(running);
+      await expect(start(newcomer.id)).rejects.toBeInstanceOf(RunnerCapacityWait);
+      expect(warnings).toHaveBeenCalledWith(
+        "Runner placement failed",
+        expect.objectContaining({
+          rejected: [
+            "fixture: no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
+          ],
+        }),
+      );
     } finally {
-      stop.abort();
-      await Promise.allSettled(running);
-      await f.close();
+      warnings.mockRestore();
     }
-  },
-  60_000,
-);
+    expect(await occupancy()).toEqual({ capacity: 1, occupied: 1 });
+    await f.finish(f.placed[1]!, { closeoutReport: REPORT });
+    await running[0];
+    await f.db.run((q) => markRunSteps(q, f.run.id, "ended", Date.now()));
+    running.push(start(newcomer.id));
+    await waitFor(() => f.placed.length === 3, { timeoutMs: 20_000 });
+    expect(await f.commandCount("check")).toBe(2);
+    await f.finish(f.placed[2]!, { closeoutReport: REPORT });
+    await Promise.all(running);
+  } finally {
+    stop.abort();
+    await Promise.allSettled(running);
+    await f.close();
+  }
+}, 60_000);
 
 const READ_TOKEN = `ghs_${"r".repeat(36)}`;
 const READ_PROMPT = "`gh` is signed in with read-only access to this task's repositories.";

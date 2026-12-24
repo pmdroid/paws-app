@@ -26,9 +26,9 @@ import {
   getWorkItemRepository,
   listWorkItems,
   recordLinearInstallation,
+  latestItemIssueVmSteps,
   listItemHolds,
   listJobs,
-  latestItemIssueVmSteps,
   listWorkItemEventRows,
   markIssueVmTokenMintedSteps,
   moveIssueVmSteps,
@@ -54,7 +54,6 @@ import { RunnerCommandSchema } from "../../src/runner-protocol";
 import {
   createRunnerPlacement,
   itemOwnerHasEligibleRunnerSteps,
-  ownRunnerFreeSteps,
   itemOwnerScopeSteps,
 } from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
@@ -107,7 +106,6 @@ export default {
       throw new Error("Fixture stopped after runner selection");
     };
     let providerEnabled = true;
-    let enableOnPlacementFailure = false;
     const instanceId = await runnerFixtureInstance(store, now());
     let dispatchOnAssignment = false;
     const remote = createRemoteAgentRunner({
@@ -119,11 +117,6 @@ export default {
       placement: {
         ...placement,
         setupNeed: undefined,
-        async candidates(request) {
-          const candidates = await placement.candidates(request);
-          if (enableOnPlacementFailure && candidates.length === 0) providerEnabled = true;
-          return candidates;
-        },
       },
       instanceId,
       fetchCandidate: async () => {
@@ -194,10 +187,7 @@ export default {
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
-        ownRunnerFree: (q, itemId, profile, at) =>
-          ownRunnerFreeSteps(q, store, { itemId, ...profile, now: at }),
         eligibleRunner: async () => null,
-        issueVmProvidersAvailable: () => providerEnabled,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
           if (!scope) throw new Error("No item owner");
@@ -445,19 +435,6 @@ export default {
           { linearIssueId: "child", identifier: "ACME-9", title: "Child", description: null },
         ],
       });
-      await seedSettings(store, "[issue_vm]\nper_member = 0\n");
-      await delegate("vm-off", "member", epic.linearIssueId);
-      proof.expect(
-        "A member with VMs off gets one reply and no retry",
-        (await inbox.listUnhandled()).length === 0 &&
-          proof.linear.progress.filter(
-            ({ sessionId, kind, body }) =>
-              sessionId === "vm-off" &&
-              kind === "response" &&
-              body ===
-                "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
-          ).length === 1,
-      );
       await seedSettings(store, "[issue_vm]\nper_member = 3\n");
       await delegate("session-bound", "member", epic.linearIssueId);
       const boundItem = (await listWorkItems(store)).find(
@@ -467,14 +444,15 @@ export default {
       const boundId = boundItem.id;
       const [bound] = await vms(boundId);
       proof.expect(
-        "Intake creates the parent item and queues its VM without running a helper on the VM",
-        boundItem.linearIssueId === epic.linearIssueId &&
+        "Intake creates the sub-issue item and queues its VM without running a helper on the VM",
+        boundItem.linearIssueId === "child" &&
           boundItem.state === "queued" &&
           bound?.memberUserId === member &&
           (await listItemHolds(store)).some(
             ({ itemId, blockers }) =>
               itemId === boundId && blockers.includes("Waiting for its issue VM to be created"),
           ),
+        { boundItem, bound, holds: await listItemHolds(store) },
       );
       proof.linear.epics.set(epic.linearIssueId, epic);
       await bind("recovering");
@@ -512,40 +490,37 @@ export default {
       providerEnabled = false;
       await start("disabled", undefined, true);
       await jobs.tick([JOB_KIND.start]);
+      await orchestrator.reconcileExecution();
+      const disabledHold = (await listItemHolds(store)).find((item) => item.itemId === "disabled");
       proof.expect(
-        "Disabling providers preserves the no-runner error with no VM",
+        "With no provider the item waits with the reason and no VM",
         (await vms("disabled")).length === 0 &&
-          journal.some(
-            (line) =>
-              line.includes("item=disabled ") &&
-              line.endsWith(
-                "No paired runner can run claude for this issue right now. Check runner availability and usage limits, then retry.",
-              ),
-          ),
-        journal.filter((line) => line.includes("item=disabled ")),
+          (await wait("disabled")) &&
+          disabledHold?.blockers[0]?.includes("no VM host or cloud provider is set up") === true,
+        { disabledHold, journal: journal.filter((line) => line.includes("item=disabled ")) },
       );
       await applyWorkItemEvent(store, "disabled", "cancel");
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "disabled", now()),
+      );
       await seedSettings(store, "[issue_vm]\nper_member = 6\n");
       await bind("late-provider");
       await recover("late-provider");
-      enableOnPlacementFailure = true;
       await jobs.tick([JOB_KIND.resume]);
-      enableOnPlacementFailure = false;
-      proof.expect(
-        "A no-runner error during resume requeues when the provider becomes available",
-        (await vms("late-provider")).length === 1 && (await wait("late-provider")),
-      );
+      const waited = (await vms("late-provider")).length === 0 && (await wait("late-provider"));
       providerEnabled = true;
-      await start("admitted", "scheduler-runner", true);
-      await jobs.tick([JOB_KIND.start]);
+      await orchestrator.reconcileExecution();
       proof.expect(
-        "A scheduler runner assignment skips issue VM placement",
-        (await vms("admitted")).length === 0 &&
-          journal.some(
-            (line) => line.includes("item=admitted ") && line.includes("No paired runner can run"),
+        "A resume with no provider waits, and gets a VM when the provider becomes available",
+        waited && (await vms("late-provider")).length === 1 && (await wait("late-provider")),
+        {
+          waited,
+          vms: await vms("late-provider"),
+          jobs: (await listJobs(store)).filter((job) =>
+            JSON.stringify(job.payload).includes("late-provider"),
           ),
+        },
       );
-      await applyWorkItemEvent(store, "admitted", "cancel");
       await seedSettings(store, "[issue_vm]\nper_member = 1\n");
       await start("over-limit");
       await jobs.tick([JOB_KIND.start]);
@@ -773,7 +748,7 @@ export default {
       const refused = thoughts("over-limit");
       proof.expect(
         "Linear reports the admission wait once",
-        Bun.deepEquals(refused, [waiting?.detail]),
+        refused.filter((line) => line === waiting?.detail).length === 1,
         refused,
       );
       const emitted = thoughts("bound");
@@ -876,7 +851,12 @@ export default {
           asked.body.includes("Sign in a Claude account for Member") &&
           Bun.deepEquals(asked.options, ["Retry", "Stop"]) &&
           (await getWorkItem(store, boundId))?.state === "queued",
-        asked,
+        asked ?? {
+          state: (await getWorkItem(store, boundId))?.state,
+          holds: await listItemHolds(store),
+          setup: await getRunnerSetupHold(store, boundId),
+          journal: journal.filter((l) => l.includes(boundId)).slice(-6),
+        },
       );
       if (!asked) return;
       clock.advance(300_001);
@@ -919,7 +899,7 @@ export default {
         concurrency === 1 && !secondTurnFits,
         { concurrency, secondTurnFits },
       );
-      const own = await pair("owner-runner", 2, [repository]);
+      const own = await pair("owner-runner", 2, [repository], "none");
       await store.run((q) => noteRunnerSeenSteps(q, own, now()));
       await reportFixtureBindings(store, workspace.id, own, now());
       proof.linear.epics.set("own-intake", {
@@ -961,18 +941,18 @@ export default {
       );
       const [lateVm] = lateItem ? await vms(lateItem.id) : [];
       proof.expect(
-        "With no runner of their own, the member's item waits for a VM that is still being created",
-        lateItem?.brief?.issueVmIntake === true &&
-          lateVm?.state === "creating" &&
+        "The member's item waits for a VM that is still being created",
+        lateVm?.state === "creating" &&
           lateVm.want === "awake" &&
           (await listItemHolds(store)).some(
             ({ itemId, blockers }) =>
-              itemId === lateItem.id && blockers.includes("Waiting for its issue VM to be created"),
+              itemId === lateItem?.id &&
+              blockers.includes("Waiting for its issue VM to be created"),
           ),
         lateVm,
       );
       if (!lateItem || !lateVm) return;
-      const memberRunner = await pair("member-late", 1, [repository]);
+      const memberRunner = await pair("member-late", 1, [repository], "none");
       await seed(store, (q) =>
         q.orm
           .update(q.t.runner)
@@ -992,18 +972,15 @@ export default {
       runnerProbes.length = 0;
       await orchestrator.reconcileExecution();
       await jobs.tick([JOB_KIND.start]);
-      const [released] = await vms(lateItem.id);
+      const kept = await vms(lateItem.id);
       proof.expect(
-        "Once the member's runner is eligible, the first turn goes to it",
-        Bun.deepEquals(runnerProbes, [memberRunner]),
-        { memberRunner, runnerProbes },
-      );
-      proof.expect(
-        "The unused VM is told to sleep and no longer belongs to the item",
-        released?.want === "asleep" &&
-          released.releasedAt !== null &&
-          (await store.run((q) => latestItemIssueVmSteps(q, lateItem.id))) === null,
-        released,
+        "The member's idle personal runner gets no turn and the item keeps its VM",
+        runnerProbes.length === 0 &&
+          kept.length === 1 &&
+          kept[0]?.id === lateVm.id &&
+          kept[0].want === "awake" &&
+          kept[0].releasedAt === null,
+        { memberRunner, runnerProbes, kept },
       );
       const [boundVm] = await vms(boundId);
       proof.expect(

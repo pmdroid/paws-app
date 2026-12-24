@@ -41,8 +41,8 @@ const GITHUB_STEP: Step = {
 const ISSUE_VM_STEP: Step = {
   title: "Set up issue VMs",
   hint: "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs.",
-  done: (setup) => setup.issueVms || setup.ownRunner,
-  result: (setup) => (setup.issueVms ? "Ready" : "Using your own runner"),
+  done: (setup) => setup.issueVms,
+  result: () => "Ready",
   action: {
     label: "Set up VMs",
     href: routeHref({ view: "workspace", page: "issue-vms" }),
@@ -104,7 +104,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   const next = done.indexOf(false);
   if (next === -1) return "";
   const note =
-    !admin && !setup.issueVms && !setup.ownRunner
+    !admin && !setup.issueVms
       ? ` Your ${setup.linear ? "issues wait" : "work waits"} until an admin sets up issue VMs.`
       : "";
   const last = admin ? steps.length - 1 : steps.length;

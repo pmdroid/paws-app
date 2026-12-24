@@ -1,8 +1,15 @@
 import * as database from "../src/db";
 import { runnerHostVersionSteps } from "../src/db";
-import type { RunnerCodingAgent } from "../src/runner-protocol";
-import { bindFixtureAccounts, CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
+import { RUNNER_OPENCODE_MEMORY_PROTOCOL, type RunnerCodingAgent } from "../src/runner-protocol";
+import {
+  bindFixtureAccounts,
+  CURRENT_RUNNER_RELEASE,
+  offerFixtureModels,
+  seed,
+} from "./pglite-fixtures";
+/* Why: Paws gives work only to issue VM runners, and enrollment marks a runner as one only through its VM row. */
 export async function boundPlacementAccounts(db: database.Db) {
+  await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "issue_vm" }));
   await bindFixtureAccounts(db);
   const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runner)));
   for (const row of rows)
@@ -35,7 +42,7 @@ export function boundHeartbeat(
     const runner = await db.run((q) => database.getRunnerSteps(q, args[0]));
     const bindings = runner ? await database.listAgentBindings(db, runner.workspaceId) : [];
     args[11] = {
-      protocol: 1,
+      protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
       bindings: bindings
         .filter((b) => b.runnerId === args[0])
         .map((b) => ({ bindingId: b.id, agent: b.agent as RunnerCodingAgent })),

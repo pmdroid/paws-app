@@ -254,7 +254,12 @@ const control = createRunnerControl({
   authority: await initializeRunnerAuthority(join(root, "issuer")),
   disconnect() {},
 });
-async function enroll(name: string, userId: string, role: "admin" | "member") {
+async function enroll(
+  name: string,
+  userId: string,
+  role: "admin" | "member",
+  isolation: "issue_vm" | "none",
+) {
   const enrollment = { name, csr: (await createRunnerKey(join(root, `client-${name}`))).csr };
   const { runnerId } = await control.enroll({
     ...enrollment,
@@ -267,7 +272,11 @@ async function enroll(name: string, userId: string, role: "admin" | "member") {
   });
   await seed(
     paws.store,
-    (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
+    (q) =>
+      q.orm
+        .update(q.t.runner)
+        .set({ status: "active", isolation })
+        .where(eq(q.t.runner.id, runnerId)),
     (q) =>
       q.orm.insert(q.t.runnerAgentPolicy).values([
         { runnerId, agent: "claude" },
@@ -279,9 +288,9 @@ async function enroll(name: string, userId: string, role: "admin" | "member") {
   await offerFixtureModels(paws.store, runnerId, "codex", ["review-model"]);
   return runnerId;
 }
-const runnerId = await enroll("starter", starter, "member");
+const runnerId = await enroll("starter", starter, "member", "issue_vm");
 // Invariant: An admin's runner in the same workspace, online and ready, that never receives a command.
-const adminRunnerId = await enroll("admin", colleague, "admin");
+const adminRunnerId = await enroll("admin", colleague, "admin", "none");
 
 let pending: RunnerCommand[] = [];
 const commands = new Map<string, RunnerCommand>();

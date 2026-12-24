@@ -3,15 +3,9 @@ import { eq } from "drizzle-orm";
 import type { AgentProfiles } from "../src/config";
 import { getWorkItem, syncSteps, type Db, type Q } from "../src/db";
 import { createParentDelegations } from "../src/intake";
-import { setJournalSink } from "../src/journal";
 import { createFakeTracker } from "../src/linear";
 import { itemRunnersSteps, type IssueVmPlacementState } from "../src/loop/issue-vm-placement";
-import { ownerRunnerInsteadSteps } from "../src/loop/runner-waits";
-import {
-  PlacementUnavailableError,
-  createRunnerPlacement,
-  itemRunnerVerdictsSteps,
-} from "../src/runner-placement";
+import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
@@ -88,7 +82,6 @@ async function fixture(db: Db) {
     store: db,
     options: {
       issueVm: () => syncSteps(() => ({ wait: "Waiting for its issue VM" })),
-      issueVmProvidersAvailable: () => true,
       intakePlacement: placement,
     },
     repositoryAdmissions: new Map(),
@@ -156,38 +149,6 @@ test("a released sub-issue item waiting for its issue VM stays queued through 10
     for (let tick = 0; tick < 10; tick++) expect(await pass()).toEqual([]);
     expect((await getWorkItem(db, "child"))?.state).toBe("queued");
   } finally {
-    await close();
-  }
-});
-
-test("a preview placement cannot authorize counts as no owner runner and is journaled", async () => {
-  const { db, close } = await tempStore();
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    const { state, queueIntake } = await fixture(db);
-    await queueIntake("item", "app");
-    const refusing = {
-      ...state,
-      options: {
-        ...state.options,
-        intakePlacement: {
-          previewSteps: () =>
-            syncSteps(() => {
-              throw new PlacementUnavailableError(
-                "Runner requester is not an active workspace member",
-                { missing: "owner_missing" },
-              );
-            }),
-        },
-      },
-    } as unknown as IssueVmPlacementState;
-    expect(await db.transaction((q) => ownerRunnerInsteadSteps(refusing, q, "item"))).toBe(false);
-    expect(lines).toEqual([
-      "catch item=item operation=runner-waits.ownerRunnerInstead.preview error=Runner requester is not an active workspace member",
-    ]);
-  } finally {
-    restore();
     await close();
   }
 });
