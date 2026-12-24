@@ -77,9 +77,7 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
   const auth = createAgentAuth({
     store: db,
     secretsDir: dir,
-    providers: {
-      codex: createCodexProvider(fake.issuer, now),
-    },
+    providers: [createCodexProvider(fake.issuer, now)],
     now,
   });
   if (signedIn) {
@@ -256,16 +254,21 @@ test("a replaced in-flight device poll cannot report sign-in success", async () 
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    providers: {
-      codex: {
+    providers: [
+      {
         ...provider,
-        async pollDevice(device) {
-          entered.resolve();
-          await release.promise;
-          return provider.pollDevice(device);
-        },
+        signIns: [
+          {
+            ...provider.signIns[0],
+            async poll(device) {
+              entered.resolve();
+              await release.promise;
+              return provider.signIns[0].poll(device);
+            },
+          },
+        ],
       },
-    },
+    ],
   });
   await auth.device("workspace", s.id, true);
   s.fake.approve();

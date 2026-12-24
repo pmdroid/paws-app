@@ -46,12 +46,12 @@ export function fakeCodexOAuth(now: () => number) {
     close: () => server.stop(true),
   };
 }
-export function fakeOpencodeConsole() {
+export function fakeOpencodeConsole(initialRefresh = "") {
   const calls: { path: string; body: Record<string, unknown>; authorization: string | null }[] = [];
   const polls = ["authorization_pending", "slow_down"];
   let final = "approved";
   let generation = 0;
-  let refreshToken = "";
+  let refreshToken = initialRefresh;
   let orgId: string | undefined;
   const server = Bun.serve({
     port: 0,

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
+import { deviceRegistry } from "./devices";
 import {
   claimAgentAuthSteps,
   deviceAccountSteps,
@@ -22,28 +24,24 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { createCodexProvider, type AuthProvider, type Device } from "./codex";
-import { createOpencodeProvider } from "./opencode";
 import {
   createGoogleAiPlanProvider,
   GoogleSignInError,
   type GoogleAiPlanProvider,
   type GoogleFlow,
 } from "./google-ai-plan";
+export { runnerAccessFiles } from "./devices";
+export { createCodexProvider, createOpencodeProvider } from "../plugins";
 export {
   createGoogleAiPlanProvider,
   GOOGLE_AI_PLAN_NOTICE,
   GoogleSignInError,
 } from "./google-ai-plan";
-export { createCodexProvider } from "./codex";
-export { createOpencodeProvider } from "./opencode";
-export type { AuthProvider, Device, Tokens } from "./codex";
-export type { OpencodeTokens } from "./opencode";
-type Provider = AuthProvider<{ expiresAt: number }>;
-type Agent = "codex" | "opencode";
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
-  device?: Omit<Device, "deviceId"> & { deviceId?: string };
+  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number } & {
+    deviceId?: string;
+  };
   nextPoll: number;
   expiresAt?: number;
   failures: number;
@@ -56,17 +54,13 @@ type State = {
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers?: Partial<Record<Agent, Provider>>;
+  providers?: readonly AgentProvider[];
   google?: GoogleAiPlanProvider;
   now?: () => number;
 }) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
-  const providers: Record<Agent, Provider> = {
-    codex: createCodexProvider(),
-    opencode: createOpencodeProvider(),
-    ...options.providers,
-  };
+  const deviceProvider = deviceRegistry(options.providers);
   const google = options.google ?? createGoogleAiPlanProvider({}, now);
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
   const googlePath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
@@ -90,11 +84,10 @@ export function createAgentAuth(options: {
     return (await store.transaction((q) => claimAgentAuthSteps(q, id, raw, value))) ? value : null;
   }
   async function save(
-    provider: Pick<Provider, "credentialFiles">,
     id: string,
     locked: string,
     state: State,
-    tokens?: { expiresAt: number },
+    tokens?: AgentCredential,
     deviceSession = false,
   ) {
     delete state.lock;
@@ -117,7 +110,7 @@ export function createAgentAuth(options: {
           accountId: id,
           runnerId: null,
           version: state.version!,
-          blob: JSON.stringify(provider.credentialFiles(tokens)),
+          blob: JSON.stringify(tokens.files),
           now: now(),
           replaced: deviceSession,
           auth: "subscription",
@@ -128,10 +121,8 @@ export function createAgentAuth(options: {
       return state.state;
     });
   }
-  async function refresh(row: { id: string; agent: Agent; value: string }, force: boolean) {
+  async function refresh(row: { id: string; agent: string; value: string }, force: boolean) {
     const state = JSON.parse(row.value) as State;
-    let provider: Pick<Provider, "refresh" | "storedTokens" | "credentialFiles"> =
-      providers[row.agent];
     if (
       state.state !== "signed-in" ||
       (!force && (state.expiresAt ?? Infinity) > now() + 600_000) ||
@@ -142,16 +133,16 @@ export function createAgentAuth(options: {
     if (!locked) return false;
     try {
       const credential = await store.run((q) => readAgentCredentialSteps(q, secretsDir, row.id));
-      if (!credential?.blob)
-        return await save(provider, row.id, locked, { ...state, state: "expired" });
+      if (!credential?.blob) return await save(row.id, locked, { ...state, state: "expired" });
       state.version = credential.version;
-      if (credential.blob.includes(GOOGLE_AI_PLAN_FILE)) provider = google;
-      const tokens = await provider.refresh({
-        ...provider.storedTokens(JSON.parse(credential.blob)),
-        expiresAt: state.expiresAt!,
-      });
+      const files = JSON.parse(credential.blob);
+      const expiresAt = state.expiresAt!;
+      let tokens: AgentCredential;
+      if (credential.blob.includes(GOOGLE_AI_PLAN_FILE)) {
+        const refreshed = await google.refresh({ ...google.storedTokens(files), expiresAt });
+        tokens = { files: google.credentialFiles(refreshed), expiresAt: refreshed.expiresAt };
+      } else tokens = await deviceProvider(row.agent).refresh({ files, expiresAt });
       return await save(
-        provider,
         row.id,
         locked,
         { ...state, expiresAt: tokens.expiresAt, failures: 0, retryAt: 0, health: "ok" },
@@ -159,7 +150,7 @@ export function createAgentAuth(options: {
       );
     } catch {
       const failures = state.failures + 1;
-      await save(provider, row.id, locked, {
+      await save(row.id, locked, {
         ...state,
         health: "auth-expired",
         failures,
@@ -241,9 +232,12 @@ export function createAgentAuth(options: {
       }
     },
     async device(workspaceId: string, id: string, start: boolean) {
-      const provider = providers[await store.run((q) => deviceAccountSteps(q, workspaceId, id))];
+      const provider = deviceProvider(
+        await store.run((q) => deviceAccountSteps(q, workspaceId, id)),
+      );
       if (start) {
-        const { deviceId, ...device } = await provider.startDevice();
+        const { deviceId, intervalSeconds, ...prompt } = await provider.start();
+        const device = { ...prompt, interval: intervalSeconds };
         await saveSecret(secretPath(id), deviceId);
         const state: State = {
           state: "pending",
@@ -269,21 +263,18 @@ export function createAgentAuth(options: {
       const deviceId = readSecretFile(secretPath(id), false);
       if (!deviceId) {
         const { device: _, ...rest } = state;
-        const saved = await save(
-          provider,
-          id,
-          locked,
-          { ...rest, state: "expired" },
-          undefined,
-          true,
-        );
+        const saved = await save(id, locked, { ...rest, state: "expired" }, undefined, true);
         return { state: saved || "pending" };
       }
       try {
-        const result = await provider.pollDevice({ ...stored, deviceId });
+        const result = await provider.poll({
+          ...stored,
+          intervalSeconds: stored.interval,
+          deviceId,
+        });
         const device = {
           ...stored,
-          interval: ("interval" in result && result.interval) || stored.interval,
+          interval: ("intervalSeconds" in result && result.intervalSeconds) || stored.interval,
         };
         const next: State = {
           ...state,
@@ -293,22 +284,20 @@ export function createAgentAuth(options: {
         };
         if (result.state !== "pending") delete next.device;
         if (result.state === "signed-in") {
-          next.expiresAt = result.tokens.expiresAt;
+          next.expiresAt = result.credential.expiresAt;
           next.health = "ok";
         }
         const saved = await save(
-          provider,
           id,
           locked,
           next,
-          result.state === "signed-in" ? result.tokens : undefined,
+          result.state === "signed-in" ? result.credential : undefined,
           true,
         );
         if (saved && saved !== "pending") await forget(id);
         return { state: saved || "pending" };
       } catch {
         await save(
-          provider,
           id,
           locked,
           { ...state, device: stored, nextPoll: now() + stored.interval * 1000 },

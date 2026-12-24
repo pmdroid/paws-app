@@ -14,11 +14,10 @@ export async function refreshAgentCredential(
   files: RunnerAgentCredentialFiles,
 ) {
   if (agent === "codex") {
-    const provider = createCodexProvider();
+    const [provider] = createCodexProvider().signIns;
     const file = files.find((entry) => entry.path === ".codex/auth.json");
     if (!file) throw new Error("Codex sign-in file is missing.");
-    const tokens = await provider.refresh({ ...provider.storedTokens([file]), expiresAt: 0 });
-    return provider.credentialFiles(tokens);
+    return [...(await provider.refresh({ files: [file], expiresAt: 0 })).files];
   }
 
   if (!onTmpfs(tmpfs)) throw new Error("Claude refresh requires a tmpfs.");

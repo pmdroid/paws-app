@@ -1,3 +1,4 @@
+import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
@@ -125,7 +126,6 @@ import {
   type RunnerSkill,
   type SignedRunnerCommand,
   withoutJournalTime,
-  accessCredentialFiles,
   rotatingRunnerCredential,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
@@ -864,7 +864,9 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            const blob = central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob;
+            const blob = central
+              ? JSON.stringify(runnerAccessFiles(stored.agent, stored.blob))
+              : stored.blob;
             if (
               !supportsRefresh &&
               rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
@@ -906,7 +908,7 @@ export function createRunnerWork(options: {
           version: stored.version,
           sealed: sealForRunner(
             pem,
-            JSON.stringify(accessCredentialFiles(stored.blob)),
+            JSON.stringify(runnerAccessFiles(stored.agent, stored.blob)),
             agentCredentialContext("current", accountId, stored.version),
           ),
         };

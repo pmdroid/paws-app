@@ -12,8 +12,8 @@ import {
   createAgentAccountSteps,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { accessCredentialExpiry, accessCredentialFiles } from "../runner-protocol";
-import { createAgentAuth, createOpencodeProvider } from "./index";
+import { accessCredentialExpiry } from "../runner-protocol";
+import { runnerAccessFiles, createAgentAuth, createOpencodeProvider } from "./index";
 import { fakeOpencodeConsole } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -72,7 +72,7 @@ async function setup() {
   const auth = createAgentAuth({
     store: db,
     secretsDir: dir,
-    providers: { opencode: createOpencodeProvider(fake.server, now) },
+    providers: [createOpencodeProvider(fake.server, now)],
     now,
   });
   const file = async () => {
@@ -142,7 +142,7 @@ test("an OpenCode device sign-in with no runner online stores the credential and
       orgName: "Beta",
     },
   });
-  expect(accessCredentialExpiry(accessCredentialFiles(JSON.stringify(files)))).toBe(
+  expect(accessCredentialExpiry(runnerAccessFiles("opencode", JSON.stringify(files)))).toBe(
     s.now() + 3_600_000,
   );
   expect(await s.bindings()).toEqual([{ runnerId: "offline" }]);
