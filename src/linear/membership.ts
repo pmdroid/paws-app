@@ -40,6 +40,12 @@ export function cacheLinearMemberships(
   reads: LinearMembershipReads,
   now: () => number = Date.now,
 ): LinearMembershipReads & {
+  member(
+    organizationId: string,
+    userId: string,
+    signal?: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<LinearMemberIdentity>;
   forget(): void;
   invalidate(event: AcceptedLinearEvent): LinearMembershipChange | undefined;
 } {
@@ -51,10 +57,11 @@ export function cacheLinearMemberships(
   }
   return {
     installation: (signal) => reads.installation(signal),
-    async member(organizationId, userId, signal) {
+    async member(organizationId, userId, signal, options: { fresh?: boolean } = {}) {
       const key = JSON.stringify([organizationId, userId]);
       const cached = members.get(key);
-      if (cached !== undefined && now() - cached.at < MEMBER_CACHE_MS) return cached.identity;
+      if (!options.fresh && cached !== undefined && now() - cached.at < MEMBER_CACHE_MS)
+        return cached.identity;
       const at = now();
       const started = generation;
       const identity = await reads.member(organizationId, userId, signal);

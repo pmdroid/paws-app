@@ -121,7 +121,7 @@ test("an unlinked author's change request is stored once and posted once to the 
   const comments = await postComments(db);
   expect(comments).toHaveLength(1);
   const item = (await getWorkItem(db, "eng-1"))!;
-  expect(comments[0]!.issueId).toBe(item.linearIssueId);
+  expect(comments[0]!.issueId).toBe(item.linearIssueId!);
   expect(comments[0]!.body).toContain("**outsider** reviewed acme/one#7");
   expect(comments[0]!.body).toContain("> Please rename this.\n> And add a test.");
   expect(comments[0]!.body).toContain("isn't a Paws member with a linked GitHub account");

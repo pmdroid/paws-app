@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  builtinAgentProviders,
+  type AgentCredential,
+  type AgentDevicePrompt,
+  type AgentProvider,
+} from "../plugins";
+import { agentRegistry } from "./devices";
+import {
   claimAgentAuthSteps,
+  agentAccountSignInMethodSteps,
   deviceAccountSteps,
   listAgentAuthSteps,
   listDeviceAgentAuthSteps,
@@ -10,10 +18,10 @@ import {
   bindToOwnerRunnersSteps,
   googleSignInAccountSteps,
   signOutAgentAccountSteps,
+  removeAgentAccountSteps,
   type Db,
 } from "../db";
 import {
-  GOOGLE_AI_PLAN_FILE,
   readAgentCredentialSteps,
   readSecretFile,
   removeSecret,
@@ -21,30 +29,14 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { createCodexProvider, type AuthProvider, type Device } from "./codex";
-import { createGrokProvider } from "./grok";
-import { createOpencodeProvider } from "./opencode";
-import {
-  createGoogleAiPlanProvider,
-  GoogleSignInError,
-  type GoogleAiPlanProvider,
-  type GoogleFlow,
-} from "./google-ai-plan";
-export {
-  createGoogleAiPlanProvider,
-  GOOGLE_AI_PLAN_NOTICE,
-  GoogleSignInError,
-} from "./google-ai-plan";
-export { createCodexProvider } from "./codex";
-export { createGrokProvider } from "./grok";
-export { createOpencodeProvider } from "./opencode";
-export type { AuthProvider, Device, Tokens } from "./codex";
-export type { OpencodeTokens } from "./opencode";
-type Provider = AuthProvider<{ expiresAt: number }>;
-type Agent = "codex" | "grok" | "opencode";
+export { runnerAccessFiles } from "./devices";
+
+export class BrowserSignInError extends Error {}
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
-  device?: Omit<Device, "deviceId"> & { deviceId?: string };
+  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number } & {
+    deviceId?: string;
+  };
   nextPoll: number;
   expiresAt?: number;
   failures: number;
@@ -57,21 +49,21 @@ type State = {
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers?: Partial<Record<Agent, Provider>>;
-  google?: GoogleAiPlanProvider;
+  providers?: readonly AgentProvider[];
   now?: () => number;
 }) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
-  const providers: Record<Agent, Provider> = {
-    codex: createCodexProvider(),
-    grok: createGrokProvider(),
-    opencode: createOpencodeProvider(),
-    ...options.providers,
-  };
-  const google = options.google ?? createGoogleAiPlanProvider({}, now);
+  const registry = agentRegistry(options.providers ?? builtinAgentProviders(now));
+  async function browser(workspaceId: string, id: string) {
+    const account = await store.run((q) => googleSignInAccountSteps(q, workspaceId, id));
+    if (account.acceptedAt === null) return null;
+    const method = registry.renewal(account.agent, "google-ai-plan");
+    if (method.kind !== "browser") throw new Error("Browser sign-in is unavailable");
+    return method;
+  }
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
-  const googlePath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
+  const browserPath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
   const reconsentKey = (id: string) => "google-reconsent:" + id;
   async function forget(id: string) {
     if (secretFileExists(secretPath(id))) await removeSecret(secretPath(id));
@@ -92,12 +84,12 @@ export function createAgentAuth(options: {
     return (await store.transaction((q) => claimAgentAuthSteps(q, id, raw, value))) ? value : null;
   }
   async function save(
-    provider: Pick<Provider, "credentialFiles">,
     id: string,
     locked: string,
     state: State,
-    tokens?: { expiresAt: number },
+    tokens?: AgentCredential,
     deviceSession = false,
+    signInMethod?: string,
   ) {
     delete state.lock;
     delete state.lockUntil;
@@ -119,9 +111,10 @@ export function createAgentAuth(options: {
           accountId: id,
           runnerId: null,
           version: state.version!,
-          blob: JSON.stringify(provider.credentialFiles(tokens)),
+          blob: JSON.stringify(tokens.files),
           now: now(),
           replaced: deviceSession,
+          signInMethod,
           auth: "subscription",
         });
         if (result !== "written") throw new Error("Agent credential write conflicted");
@@ -130,10 +123,11 @@ export function createAgentAuth(options: {
       return state.state;
     });
   }
-  async function refresh(row: { id: string; agent: Agent; value: string }, force: boolean) {
+  async function refresh(
+    row: { id: string; agent: string; value: string; signInMethod: string | null },
+    force: boolean,
+  ) {
     const state = JSON.parse(row.value) as State;
-    let provider: Pick<Provider, "refresh" | "storedTokens" | "credentialFiles"> =
-      providers[row.agent];
     if (
       state.state !== "signed-in" ||
       (!force && (state.expiresAt ?? Infinity) > now() + 600_000) ||
@@ -144,24 +138,24 @@ export function createAgentAuth(options: {
     if (!locked) return false;
     try {
       const credential = await store.run((q) => readAgentCredentialSteps(q, secretsDir, row.id));
-      if (!credential?.blob)
-        return await save(provider, row.id, locked, { ...state, state: "expired" });
+      if (!credential?.blob) return await save(row.id, locked, { ...state, state: "expired" });
       state.version = credential.version;
-      if (credential.blob.includes(GOOGLE_AI_PLAN_FILE)) provider = google;
-      const tokens = await provider.refresh({
-        ...provider.storedTokens(JSON.parse(credential.blob)),
-        expiresAt: state.expiresAt!,
-      });
+      const files = JSON.parse(credential.blob);
+      const expiresAt = state.expiresAt!;
+      const tokens = await registry
+        .renewal(row.agent, row.signInMethod)
+        .refresh({ files, expiresAt });
       return await save(
-        provider,
         row.id,
         locked,
         { ...state, expiresAt: tokens.expiresAt, failures: 0, retryAt: 0, health: "ok" },
         tokens,
+        false,
+        row.signInMethod ?? undefined,
       );
     } catch {
       const failures = state.failures + 1;
-      await save(provider, row.id, locked, {
+      await save(row.id, locked, {
         ...state,
         health: "auth-expired",
         failures,
@@ -171,32 +165,34 @@ export function createAgentAuth(options: {
     }
   }
   return {
-    async googleStart(workspaceId: string, id: string) {
-      const account = await store.run((q) => googleSignInAccountSteps(q, workspaceId, id));
-      if (account.acceptedAt === null) return null;
+    async browserStart(workspaceId: string, id: string) {
+      const method = await browser(workspaceId, id);
+      if (!method) return null;
       const reconsent = await store.run((q) => readAgentAuthSteps(q, reconsentKey(id)));
-      const { url, flow } = await google.start(reconsent === "true");
-      await saveSecret(googlePath(id), JSON.stringify(flow));
+      const { url, flow } = await method.start({ askConsentAgain: reconsent === "true" });
+      await saveSecret(browserPath(id), JSON.stringify(flow));
       return { url };
     },
-    async googleFinish(workspaceId: string, id: string, pasted: string) {
-      const account = await store.run((q) => googleSignInAccountSteps(q, workspaceId, id));
-      if (account.acceptedAt === null) return false;
-      const raw = readSecretFile(googlePath(id), false);
-      if (!raw) throw new GoogleSignInError("The sign-in expired. Start again.");
-      const flow = JSON.parse(raw) as GoogleFlow;
-      let tokens: Awaited<ReturnType<GoogleAiPlanProvider["finish"]>>;
+    async browserFinish(workspaceId: string, id: string, pasted: string) {
+      const method = await browser(workspaceId, id);
+      if (!method) return false;
+      const raw = readSecretFile(browserPath(id), false);
+      if (!raw) throw new BrowserSignInError("The sign-in expired. Start again.");
+      let keep = false;
+      let tokens: AgentCredential;
       try {
-        tokens = await google.finish(flow, pasted);
-      } catch (error) {
-        if (!(error instanceof GoogleSignInError && error.keepsFlow))
-          await removeSecret(googlePath(id));
-        throw error;
-      }
-      await removeSecret(googlePath(id));
-      if (!tokens) {
-        await store.transaction((q) => writeAgentAuthSteps(q, reconsentKey(id), "true"));
-        throw new GoogleSignInError("Google returned no refresh token. Sign in again.");
+        const outcome = await method.finish(JSON.parse(raw), pasted);
+        if (outcome.state === "refused") {
+          keep = outcome.canRetry;
+          throw new BrowserSignInError(outcome.message);
+        }
+        if (outcome.state === "ask-consent-again") {
+          await store.transaction((q) => writeAgentAuthSteps(q, reconsentKey(id), "true"));
+          throw new BrowserSignInError(outcome.message ?? "Sign in again.");
+        }
+        tokens = outcome.credential;
+      } finally {
+        if (!keep) await removeSecret(browserPath(id));
       }
       await store.transaction(function* (q) {
         const previous = yield* readAgentCredentialSteps(q, secretsDir, id, true);
@@ -205,7 +201,8 @@ export function createAgentAuth(options: {
           accountId: id,
           runnerId: null,
           version,
-          blob: JSON.stringify(google.credentialFiles(tokens)),
+          blob: JSON.stringify(tokens.files),
+          signInMethod: method.id,
           now: now(),
           replaced: true,
           auth: "subscription",
@@ -226,23 +223,34 @@ export function createAgentAuth(options: {
       });
       return true;
     },
-    async googleSignOut(workspaceId: string, id: string) {
-      const credential = await store.run((q) => readAgentCredentialSteps(q, secretsDir, id));
-      await store.transaction((q) =>
-        signOutAgentAccountSteps(q, { workspaceId, accountId: id, now: now() }),
-      );
-      if (!credential?.blob?.includes(GOOGLE_AI_PLAN_FILE)) return null;
+    async signOut(workspaceId: string, id: string, remove = false) {
+      const { current, methodId } = await store.transaction(function* (q) {
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+        const storedId = yield* agentAccountSignInMethodSteps(q, id);
+        const input = { workspaceId, accountId: id, now: now() };
+        if (remove) yield* removeAgentAccountSteps(q, input);
+        else yield* signOutAgentAccountSteps(q, input);
+        return { current: stored, methodId: storedId };
+      });
+      if (!current?.blob || !methodId) return null;
       try {
-        await google.revoke(google.storedTokens(JSON.parse(credential.blob)).refresh);
+        if (!registry.list().some((p) => p.name === current.agent)) return null;
+        const method = registry.resolve(current.agent).signIns.find((m) => m.id === methodId);
+        if (method && "revoke" in method && method.revoke)
+          await method.revoke({ files: JSON.parse(current.blob), expiresAt: 0 });
         return null;
       } catch (error) {
         return error;
       }
     },
     async device(workspaceId: string, id: string, start: boolean) {
-      const provider = providers[await store.run((q) => deviceAccountSteps(q, workspaceId, id))];
+      const provider = registry.device(
+        await store.run((q) => deviceAccountSteps(q, workspaceId, id)),
+      );
+
       if (start) {
-        const { deviceId, ...device } = await provider.startDevice();
+        const { deviceId, intervalSeconds, ...prompt } = await provider.start();
+        const device = { ...prompt, interval: intervalSeconds };
         await saveSecret(secretPath(id), deviceId);
         const state: State = {
           state: "pending",
@@ -268,21 +276,18 @@ export function createAgentAuth(options: {
       const deviceId = readSecretFile(secretPath(id), false);
       if (!deviceId) {
         const { device: _, ...rest } = state;
-        const saved = await save(
-          provider,
-          id,
-          locked,
-          { ...rest, state: "expired" },
-          undefined,
-          true,
-        );
+        const saved = await save(id, locked, { ...rest, state: "expired" }, undefined, true);
         return { state: saved || "pending" };
       }
       try {
-        const result = await provider.pollDevice({ ...stored, deviceId });
+        const result = await provider.poll({
+          ...stored,
+          intervalSeconds: stored.interval,
+          deviceId,
+        });
         const device = {
           ...stored,
-          interval: ("interval" in result && result.interval) || stored.interval,
+          interval: ("intervalSeconds" in result && result.intervalSeconds) || stored.interval,
         };
         const next: State = {
           ...state,
@@ -292,22 +297,21 @@ export function createAgentAuth(options: {
         };
         if (result.state !== "pending") delete next.device;
         if (result.state === "signed-in") {
-          next.expiresAt = result.tokens.expiresAt;
+          next.expiresAt = result.credential.expiresAt;
           next.health = "ok";
         }
         const saved = await save(
-          provider,
           id,
           locked,
           next,
-          result.state === "signed-in" ? result.tokens : undefined,
+          result.state === "signed-in" ? result.credential : undefined,
           true,
+          provider.id,
         );
         if (saved && saved !== "pending") await forget(id);
         return { state: saved || "pending" };
       } catch {
         await save(
-          provider,
           id,
           locked,
           { ...state, device: stored, nextPoll: now() + stored.interval * 1000 },
@@ -329,22 +333,10 @@ export function createAgentAuth(options: {
 }
 export { createAccountUsage } from "./account-usage";
 export { createUsageReader } from "./usage";
-export { API_KEY_PROVIDER, checkApiKey, fakeApiKeyProvider } from "./api-key";
-
-export async function checkClaudeToken(
-  token: string,
-  request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
-) {
-  const response = await request("https://api.anthropic.com/v1/models", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "anthropic-version": "2023-06-01",
-    },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (response.status === 401) return false;
-  if (response.ok) return true;
-  throw new Error(`Claude token check failed with status ${response.status}`);
-}
+export {
+  checkApiKey,
+  fakeApiKeyProvider,
+  accountProvider,
+  runnerAgentSignInRefusal,
+  runnerAgentSignIns,
+} from "./api-key";

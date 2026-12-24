@@ -1,9 +1,8 @@
 export default [
+  "agent-sessions",
   "repository-config",
   "scheduler",
-  "finding-groups",
   "github",
-  "improvements",
   "journal",
   "core",
   "config",

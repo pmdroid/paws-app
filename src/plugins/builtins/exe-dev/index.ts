@@ -1,9 +1,11 @@
+import { exeDevCatalogue } from "./catalogue";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
+  type VmProviderPlugin,
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
@@ -118,10 +120,13 @@ export function createExeDevVmPlugin(
     },
   } satisfies VmRunnerBootstrap;
 
-  return {
+  const plugin = {
+    catalogue: exeDevCatalogue,
+    runnerBootstrap: bootstrap,
     definition: exeDevVmDefinition,
     secret: { name: "exe-dev", label: "exe.dev API token" } as const,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
     adapter: { ...adapter, bootstrap, inspect, listVms: () => client.listVms() },
   };
+  return plugin satisfies VmProviderPlugin;
 }

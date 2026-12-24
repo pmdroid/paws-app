@@ -1,21 +1,13 @@
 import type { WorkItemRecord } from "../db";
 
-export function itemPathId(item: {
-  id?: string;
-  taskKey?: string | null;
-  linearIssueId: string;
-  linearIdentifier: string;
-}): string {
-  const name = item.linearIdentifier;
+export function itemPathId(item: { id?: string; taskKey?: string | null; key: string }): string {
+  const name = item.key;
   return item.id && item.taskKey && !item.taskKey.startsWith("initial:")
     ? `${name.slice(0, 54)}-${item.id}`
     : name;
 }
 
-type BranchItem = Pick<
-  WorkItemRecord,
-  "id" | "taskKey" | "linearIssueId" | "linearIdentifier" | "continuesBranch" | "linkedPull"
->;
+type BranchItem = Pick<WorkItemRecord, "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull">;
 
 export function taskBranchKey(item: BranchItem): string {
   const continued = item.continuesBranch?.startsWith("paws/")

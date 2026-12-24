@@ -246,7 +246,7 @@ function models(db: Awaited<ReturnType<typeof fixture>>["db"], fetch?: typeof gl
   return createRunnerModels({ store: db, work, ...(fetch ? { fetch } : {}) });
 }
 
-test("without runner catalogs the bundled choices stand in for claude, codex and grok", async () => {
+test("without runner catalogs the bundled choices stand in for claude and codex", async () => {
   const { db, principal } = await fixture();
   await seed(db, (q) => q.orm.delete(q.t.agentModelCatalog));
   const response = await createRunnerModelCatalog({ store: db }).browser(
@@ -263,7 +263,6 @@ test("without runner catalogs the bundled choices stand in for claude, codex and
   expect(catalogs.map(({ agent, defaultModel }) => [agent, defaultModel])).toEqual([
     ["claude", "fable"],
     ["codex", "gpt-6.1-sol"],
-    ["grok", "grok-4.7"],
   ]);
   expect(catalogs[0]!.models.map((model) => model.id)).toEqual([
     "opus",
@@ -271,19 +270,13 @@ test("without runner catalogs the bundled choices stand in for claude, codex and
     "sonnet",
     "haiku",
   ]);
-  expect(catalogs[2]!.models[0]!.efforts.map((effort) => effort.id)).toEqual([
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-  ]);
   expect(catalogs[1]!.models[0]!.defaultEffort).toBeNull();
 });
 
 test("a runner's catalog replaces only its own agent's bundled choices", async () => {
   const { db, principal } = await fixture();
   const catalogs = await createRunnerModelCatalog({ store: db }).read(principal);
-  expect(catalogs.map((catalog) => catalog.agent)).toEqual(["claude", "codex", "grok"]);
+  expect(catalogs.map((catalog) => catalog.agent)).toEqual(["claude", "codex"]);
   expect(catalogs[0]!.models.map((model) => model.id)).toEqual(["opus", "opus[1m]"]);
   expect(catalogs[1]!.models[0]!.id).toBe("gpt-6.3-astra");
 });
@@ -304,13 +297,7 @@ test("models.dev ids join the bundled lists and a failed refresh keeps the last 
   const refreshed = await ids();
   expect(refreshed[0]).toEqual(["opus", "fable", "sonnet", "haiku", "claude-opus-5-5"]);
   expect(refreshed[1]!.slice(-2)).toEqual(["gpt-5.6-luna", "gpt-7"]);
-  expect(refreshed[2]).toEqual([
-    "grok-4.7",
-    "grok-4.7-build-fast",
-    "grok-4.6",
-    "grok-4.5",
-    "grok-5",
-  ]);
+  expect(refreshed).toHaveLength(2);
   answer = () => new Response("not json");
   await catalog.refreshDefaults();
   expect(await ids()).toEqual(refreshed);

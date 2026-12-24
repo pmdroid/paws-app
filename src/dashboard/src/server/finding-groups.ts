@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   workspaceMemberUsable,
-  acceptedImprovementsForFindings,
   auditWorkspaceAccessSteps,
   claimFindingGroupAction,
   closeFindingGroupSteps,
@@ -22,6 +21,7 @@ import {
   type ReviewFindingItem,
   type ReviewFindingRecord,
   type Steps,
+  itemVisibleWith,
 } from "../../../db";
 import { journalCaught } from "../journal";
 import { findingView, type FindingsOptions } from "./findings";
@@ -72,8 +72,8 @@ function members(
     sessions !== undefined &&
     group.memberIds.some(
       (id) =>
-        !(items.get(id) ?? []).some(
-          (i) => i.sessionKey !== null && sessions.includes(i.sessionKey),
+        !(items.get(id) ?? []).some((i) =>
+          itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, sessions),
         ),
     )
   )
@@ -130,7 +130,7 @@ export async function handleFindingGroupsRequest(
                 (items.get(f.id) ?? []).filter(
                   (i) =>
                     options.sessionIds === undefined ||
-                    (i.sessionKey !== null && options.sessionIds.includes(i.sessionKey)),
+                    itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, options.sessionIds),
                 ),
               ),
             ),
@@ -211,21 +211,6 @@ export async function handleFindingGroupsRequest(
     return Response.json({ error: "No existing issue was suggested." }, { status: 400 });
   if (action.action !== "dismiss" && !options.services)
     return Response.json({ error: "Linear is unavailable." }, { status: 503 });
-  if (
-    (
-      await acceptedImprovementsForFindings(
-        store,
-        principal.workspaceId,
-        rows.map((f) => f.id),
-      )
-    ).length
-  )
-    return Response.json(
-      {
-        error: "The improvement inbox already accepted these findings. Its issue delivery stands.",
-      },
-      { status: 409 },
-    );
   if (activeActions.has(group.id))
     return Response.json({ error: "This group action is still running." }, { status: 409 });
   /* Invariant: Store the chosen action before the network write. Stable Linear ids make retries

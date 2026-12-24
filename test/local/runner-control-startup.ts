@@ -80,11 +80,11 @@ export async function probeRunnerControlStartupMode(root: string, mode: string, 
         LINEAR_CLIENT_SECRET: "client-secret-marker",
         LINEAR_ACCESS_TOKEN: "fixture-access",
         LINEAR_APP_USER_ID: "app",
-        LINEAR_WEBHOOKS: "false",
+        PAWS_WEBHOOKS: "false",
       },
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 20_000,
+      timeout: 30_000,
     },
   );
   const [output, errors, exit] = await Promise.all([

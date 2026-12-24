@@ -31,6 +31,7 @@ export async function runInstallCli(
         home,
         prompter: { say: (text) => process.stdout.write(`${text}\n`) },
         publicUrl: merged.PAWS_PUBLIC_URL || null,
+        signIn: merged.PAWS_SIGN_IN?.trim() === "github" ? "github" : "linear",
       }),
     );
     return 0;

@@ -70,6 +70,8 @@ export interface StatusProvider {
 
 export interface StatusServerOptions {
   sessionIds?: readonly string[];
+  viewerId?: string;
+  viewer?: LiveStatusOptions["viewer"];
   trustedOrigin?: string;
   provider?: StatusProvider;
   store?: Db;
@@ -185,6 +187,8 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
   if (options.store) {
     return createLiveStatusProvider(options.store, {
       ...(options.sessionIds === undefined ? {} : { sessionIds: options.sessionIds }),
+      ...(options.viewerId === undefined ? {} : { viewerId: options.viewerId }),
+      ...(options.viewer === undefined ? {} : { viewer: options.viewer }),
       ...(options.env ? { env: options.env } : {}),
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
       ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
@@ -258,6 +262,8 @@ type Built<T> = { value: T } | { error: string };
  */
 export interface ResourceCache {
   get<T>(source: object, key: string, build: () => Promise<Built<T>>): Promise<Built<T>>;
+  /* Why: Drop every cached body, so the next read builds from the current state. */
+  clear(): void;
 }
 
 export function createResourceCache(
@@ -266,7 +272,7 @@ export function createResourceCache(
   const now = options.now ?? Date.now;
   const reuseMs = options.reuseMs ?? RESOURCE_REUSE_MS;
   type Entry = { at: number | null; built: Promise<Built<unknown>> };
-  const sources = new WeakMap<object, { sweptAt: number; readers: Map<string, Entry> }>();
+  let sources = new WeakMap<object, { sweptAt: number; readers: Map<string, Entry> }>();
   const expired = (entry: Entry, at: number) => entry.at !== null && at - entry.at >= reuseMs;
   return {
     get<T>(source: object, reader: string, build: () => Promise<Built<T>>): Promise<Built<T>> {
@@ -295,18 +301,33 @@ export function createResourceCache(
       );
       return built;
     },
+    clear() {
+      sources = new WeakMap();
+    },
   };
 }
 
 export const dashboardResources = createResourceCache();
 
-const UNCACHED: ResourceCache = { get: (_source, _key, build) => build() };
+const UNCACHED: ResourceCache = { get: (_source, _key, build) => build(), clear() {} };
 
 const EMPTY_SOURCE = {};
 
-function cacheKey(resource: string, parameters: string, options: StatusServerOptions): string {
+function cacheKey(
+  resource: string,
+  parameters: string,
+  options: StatusServerOptions,
+  perViewer = false,
+): string {
   const reader = options.sessionIds === undefined ? null : [...options.sessionIds].sort();
-  return JSON.stringify([resource, parameters, reader]);
+  const parts: unknown[] = [resource, parameters, reader];
+  if (perViewer)
+    parts.push(
+      options.viewer
+        ? [options.viewer.workspaceId, options.viewer.userId]
+        : (options.viewerId ?? null),
+    );
+  return JSON.stringify(parts);
 }
 
 async function diagnosticCacheKey(resource: string, options: StatusServerOptions): Promise<string> {
@@ -338,7 +359,7 @@ async function issuesResponse(
       const read = provider.issues.bind(provider);
       const built = await cache.get<IssueListResponse>(
         source,
-        cacheKey("issues", "", options),
+        cacheKey("issues", "", options, true),
         async () => {
           const parsed = parseIssueListResponse(await read());
           return parsed.ok ? { value: parsed.response } : { error: parsed.error };
@@ -354,7 +375,7 @@ async function issuesResponse(
     const read = provider.issue.bind(provider);
     const built = await cache.get<IssueDetailResponse | null>(
       source,
-      cacheKey("issue", id, options),
+      cacheKey("issue", id, options, true),
       async () => {
         const detail = await read(id);
         if (detail === null) return { value: null };
@@ -851,6 +872,9 @@ function html(body: string): Response {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }

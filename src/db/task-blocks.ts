@@ -1,6 +1,21 @@
-import { and, asc, desc, eq, inArray, ne, notExists, notInArray, sql } from "drizzle-orm";
+import { itemKeySql } from "./item-key";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { type Q, type Db } from "./db";
+import { LINEAR_PROVIDER, type BlockerHold } from "../core";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
 export type TaskBlock = {
@@ -8,12 +23,13 @@ export type TaskBlock = {
   blockedLinearIssueId: string;
 };
 
+/* Invariant: Replaces the stored blockers of the given Linear issues with `edges`. Every edge's blocked issue must be in `blockedLinearIssueIds`. Edges of other kinds are left alone. */
 export function* saveTaskBlocksSteps(
   q: Q,
   blockedLinearIssueIds: readonly string[],
   edges: readonly TaskBlock[],
 ) {
-  const { taskBlock } = q.t;
+  const { workDependency } = q.t;
   const allowed = new Set(blockedLinearIssueIds);
   for (const edge of edges) {
     if (!allowed.has(edge.blockedLinearIssueId)) {
@@ -23,17 +39,25 @@ export function* saveTaskBlocksSteps(
   if (blockedLinearIssueIds.length > 0) {
     yield* q.exec(
       q.orm
-        .delete(taskBlock)
-        .where(inArray(taskBlock.blockedLinearIssueId, [...blockedLinearIssueIds])),
+        .delete(workDependency)
+        .where(
+          and(
+            eq(workDependency.blockedKind, LINEAR_PROVIDER),
+            eq(workDependency.blockerKind, LINEAR_PROVIDER),
+            inArray(workDependency.blockedRef, [...blockedLinearIssueIds]),
+          ),
+        ),
     );
   }
   for (const edge of edges) {
     yield* q.exec(
       q.orm
-        .insert(taskBlock)
+        .insert(workDependency)
         .values({
-          blockerLinearIssueId: edge.blockerLinearIssueId,
-          blockedLinearIssueId: edge.blockedLinearIssueId,
+          blockerKind: LINEAR_PROVIDER,
+          blockerRef: edge.blockerLinearIssueId,
+          blockedKind: LINEAR_PROVIDER,
+          blockedRef: edge.blockedLinearIssueId,
         })
         .onConflictDoNothing(),
     );
@@ -48,14 +72,22 @@ export async function saveTaskBlocks(
   await store.transaction((q) => saveTaskBlocksSteps(q, blockedLinearIssueIds, edges));
 }
 
+function linearEdge(q: Q) {
+  const { workDependency } = q.t;
+  return and(
+    eq(workDependency.blockerKind, LINEAR_PROVIDER),
+    eq(workDependency.blockedKind, LINEAR_PROVIDER),
+  );
+}
+
 export function* listTaskBlockersSteps(q: Q, blockedLinearIssueId: string) {
-  const { taskBlock } = q.t;
+  const { workDependency } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ blocker: taskBlock.blockerLinearIssueId })
-      .from(taskBlock)
-      .where(eq(taskBlock.blockedLinearIssueId, blockedLinearIssueId))
-      .orderBy(asc(taskBlock.blockerLinearIssueId)),
+      .select({ blocker: workDependency.blockerRef })
+      .from(workDependency)
+      .where(and(linearEdge(q), eq(workDependency.blockedRef, blockedLinearIssueId)))
+      .orderBy(asc(workDependency.blockerRef)),
   );
   return rows.map((row) => row.blocker);
 }
@@ -65,13 +97,13 @@ export async function listTaskBlockers(store: Db, blockedLinearIssueId: string):
 }
 
 export function* listTaskBlockersForIssuesSteps(q: Q, blockedLinearIssueIds: readonly string[]) {
-  const { taskBlock } = q.t;
+  const { workDependency } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ blocker: taskBlock.blockerLinearIssueId, blocked: taskBlock.blockedLinearIssueId })
-      .from(taskBlock)
-      .where(inArray(taskBlock.blockedLinearIssueId, [...blockedLinearIssueIds]))
-      .orderBy(asc(taskBlock.blockedLinearIssueId), asc(taskBlock.blockerLinearIssueId)),
+      .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
+      .from(workDependency)
+      .where(and(linearEdge(q), inArray(workDependency.blockedRef, [...blockedLinearIssueIds])))
+      .orderBy(asc(workDependency.blockedRef), asc(workDependency.blockerRef)),
   );
   const blockers = new Map<string, string[]>();
   for (const row of rows)
@@ -79,35 +111,33 @@ export function* listTaskBlockersForIssuesSteps(q: Q, blockedLinearIssueIds: rea
   return blockers;
 }
 
+/* Invariant: Every stored edge, by the refs of its two ends: a Linear issue id for an edge from Linear, a work item id for an edge between work items. The two kinds of id never collide. */
 export function* listTaskBlocksSteps(q: Q) {
-  const { taskBlock } = q.t;
+  const { workDependency } = q.t;
   return yield* q.all(
     q.orm
-      .select({ blocker: taskBlock.blockerLinearIssueId, blocked: taskBlock.blockedLinearIssueId })
-      .from(taskBlock),
+      .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
+      .from(workDependency),
   );
 }
 
-export async function listTaskBlocks(store: Db): Promise<{ blocker: string; blocked: string }[]> {
-  return store.run((q) => listTaskBlocksSteps(q));
-}
-
 export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLinearIssueId: string) {
-  const { taskBlock, workItem } = q.t;
+  const { workDependency, workItem } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: workItem.id, identifier: workItem.linearIdentifier })
-      .from(taskBlock)
+      .select({ id: workItem.id, identifier: itemKeySql(workItem) })
+      .from(workDependency)
       .innerJoin(
         workItem,
         and(
-          eq(workItem.linearIssueId, taskBlock.blockedLinearIssueId),
+          eq(workItem.linearIssueId, workDependency.blockedRef),
           eq(workItem.delegationId, delegationId),
         ),
       )
       .where(
         and(
-          eq(taskBlock.blockerLinearIssueId, blockerLinearIssueId),
+          linearEdge(q),
+          eq(workDependency.blockerRef, blockerLinearIssueId),
           notInArray(workItem.state, ["merged", "completed", "cancelled"]),
         ),
       ),
@@ -115,14 +145,14 @@ export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLine
 }
 
 export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLinearIssueId: string) {
-  const { run, taskBlock, workItem, workItemSpecification } = q.t;
+  const { run, workDependency, workItem, workItemSpecification } = q.t;
   const candidate = alias(workItem, "candidate");
   const latest = q.orm
     .select({ id: candidate.id })
     .from(candidate)
     .where(
       and(
-        eq(candidate.linearIssueId, taskBlock.blockerLinearIssueId),
+        eq(candidate.linearIssueId, workDependency.blockerRef),
         eq(candidate.delegationId, delegationId),
         ne(candidate.state, "cancelled"),
         notExists(
@@ -144,19 +174,299 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
     q.orm
       .select({
         id: workItem.id,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         checkpoint: jsonText(run.checkpoint),
       })
-      .from(taskBlock)
+      .from(workDependency)
       .innerJoin(workItem, sql`${workItem.id} = (${latest})`)
       .leftJoin(run, eq(run.id, workItem.currentRunId))
       .where(
         and(
-          eq(taskBlock.blockedLinearIssueId, blockedLinearIssueId),
+          linearEdge(q),
+          eq(workDependency.blockedRef, blockedLinearIssueId),
           inArray(workItem.state, ["merged", "completed"]),
         ),
       )
       .orderBy(asc(workItem.position), asc(workItem.id)),
   );
   return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
+}
+
+export const ITEM_DEPENDENCY = "item";
+
+export type DependencyNode = { kind: string; ref: string };
+
+export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
+
+export function* landedItemBlockersSteps(q: Q, itemId: string) {
+  const { run, workDependency, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: workItem.id,
+        identifier: itemKeySql(workItem),
+        checkpoint: jsonText(run.checkpoint),
+      })
+      .from(workDependency)
+      .innerJoin(workItem, eq(workItem.id, workDependency.blockerRef))
+      .leftJoin(run, eq(run.id, workItem.currentRunId))
+      .where(
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          eq(workDependency.blockedRef, itemId),
+          eq(workDependency.blockerKind, ITEM_DEPENDENCY),
+          inArray(workItem.state, ["merged", "completed"]),
+        ),
+      )
+      .orderBy(asc(workItem.position), asc(workItem.id)),
+  );
+  return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
+}
+
+export function* openItemDependentsSteps(q: Q, itemId: string) {
+  const { workDependency, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ id: workItem.id, identifier: itemKeySql(workItem) })
+      .from(workDependency)
+      .innerJoin(workItem, eq(workItem.id, workDependency.blockedRef))
+      .where(
+        and(
+          eq(workDependency.blockerKind, ITEM_DEPENDENCY),
+          eq(workDependency.blockerRef, itemId),
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
+        ),
+      )
+      .orderBy(asc(workItem.position), asc(workItem.id)),
+  );
+}
+
+export function* listItemBlockerNodesSteps(
+  q: Q,
+  item: { id: string; issue?: DependencyNode | null },
+) {
+  const { workDependency } = q.t;
+  const own = and(
+    eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+    eq(workDependency.blockedRef, item.id),
+  );
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        kind: workDependency.blockerKind,
+        ref: workDependency.blockerRef,
+        hold: workDependency.hold,
+        holdMet: workDependency.holdMet,
+      })
+      .from(workDependency)
+      .where(
+        item.issue
+          ? or(
+              own,
+              and(
+                eq(workDependency.blockedKind, item.issue.kind),
+                eq(workDependency.blockedRef, item.issue.ref),
+              ),
+            )
+          : own,
+      )
+      .orderBy(asc(workDependency.blockerKind), asc(workDependency.blockerRef)),
+  );
+  const found = new Map<string, DependencyBlocker>();
+  for (const { kind, ref, hold, holdMet } of rows) {
+    const key = `${kind}\u0000${ref}`;
+    if (!found.has(key) || (hold !== null && !found.get(key)!.hold))
+      found.set(key, { kind, ref, ...(hold ? { hold: hold as BlockerHold, holdMet } : {}) });
+  }
+  return [...found.values()];
+}
+
+/* Invariant: Serializes relationship edits in one workspace, so two edits cannot make a cycle together. */
+export function* lockWorkRelationsSteps(q: Q, workspaceId: string) {
+  const key = `work-relations:${workspaceId}`;
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
+export function* lockIssueBlockerSteps(q: Q, blocker: DependencyNode) {
+  yield* lockWorkRelationsSteps(q, `${blocker.kind}:${blocker.ref}`);
+}
+
+export function* releaseClosedIssueBlockerSteps(
+  q: Q,
+  blocker: DependencyNode,
+  workspaceId: string | null,
+  keepHeld = false,
+) {
+  const { workDependency, workStart } = q.t;
+  yield* lockIssueBlockerSteps(q, blocker);
+  yield* q.exec(
+    q.orm
+      .delete(workDependency)
+      .where(
+        and(
+          eq(workDependency.blockerKind, blocker.kind),
+          eq(workDependency.blockerRef, blocker.ref),
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          keepHeld ? isNull(workDependency.hold) : undefined,
+          workspaceId === null
+            ? undefined
+            : inArray(
+                workDependency.blockedRef,
+                q.orm
+                  .select({ id: workStart.itemId })
+                  .from(workStart)
+                  .where(eq(workStart.workspaceId, workspaceId)),
+              ),
+        ),
+      ),
+  );
+}
+
+/* Why: Replaces the blockers of work item `itemId` with `blockers`, which are work items or outside issues. Refuses an edge to the item itself and any set that would close a cycle through edges between work items. Edges a source keeps for the item's outside issue are left alone. */
+export function* saveItemDependenciesSteps(
+  q: Q,
+  itemId: string,
+  blockers: readonly DependencyBlocker[],
+) {
+  const { workDependency, workItem } = q.t;
+  const unique = new Map<string, DependencyBlocker>();
+  for (const blocker of blockers) {
+    if (!/^[a-z][a-z0-9_-]*$/.test(blocker.kind) || !blocker.ref)
+      throw new Error("A dependency needs a kind and a ref");
+    if (blocker.kind === ITEM_DEPENDENCY && blocker.ref === itemId)
+      throw new Error("A work item cannot block itself");
+    unique.set(`${blocker.kind}\u0000${blocker.ref}`, blocker);
+  }
+  const items = [...unique.values()].filter((node) => node.kind === ITEM_DEPENDENCY);
+  const ids = [itemId, ...items.map((node) => node.ref)];
+  const found = yield* q.all(
+    q.orm
+      .select({ id: workItem.id })
+      .from(workItem)
+      .where(inArray(workItem.id, [...new Set(ids)])),
+  );
+  if (found.length !== new Set(ids).size)
+    throw new Error("A dependency names an unknown work item");
+  const blockerIds = items.map((node) => node.ref);
+  if (yield* itemDependencyCycleSteps(q, itemId, blockerIds))
+    throw new Error("These dependencies would make a cycle");
+  yield* q.exec(
+    q.orm
+      .delete(workDependency)
+      .where(
+        and(eq(workDependency.blockedKind, ITEM_DEPENDENCY), eq(workDependency.blockedRef, itemId)),
+      ),
+  );
+  for (const blocker of unique.values())
+    yield* q.exec(
+      q.orm
+        .insert(workDependency)
+        .values({
+          blockerKind: blocker.kind,
+          blockerRef: blocker.ref,
+          blockedKind: ITEM_DEPENDENCY,
+          blockedRef: itemId,
+          hold: blocker.hold ?? null,
+          holdMet: (blocker.hold && blocker.holdMet) ?? null,
+        })
+        .onConflictDoNothing(),
+    );
+}
+
+/* Why: Whether `itemId` would wait on itself, directly or through others, if `blockerIds` blocked it. */
+export function* itemDependencyCycleSteps(
+  q: Q,
+  itemId: string,
+  blockerIds: readonly string[],
+): Steps<boolean> {
+  const { workDependency } = q.t;
+  const seen = new Set<string>();
+  let frontier = [...new Set(blockerIds)];
+  while (frontier.length > 0) {
+    if (frontier.includes(itemId)) return true;
+    for (const id of frontier) seen.add(id);
+    const rows = yield* q.all(
+      q.orm
+        .select({ blocker: workDependency.blockerRef })
+        .from(workDependency)
+        .where(
+          and(
+            eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+            inArray(workDependency.blockedRef, frontier),
+            eq(workDependency.blockerKind, ITEM_DEPENDENCY),
+          ),
+        ),
+    );
+    frontier = [...new Set(rows.map((row) => row.blocker))].filter((id) => !seen.has(id));
+  }
+  return false;
+}
+
+export function* sourceBlockedWorkSteps(
+  q: Q,
+  blocker: DependencyNode | { waitingIn: string } | null,
+) {
+  const { workDependency, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .selectDistinct({
+        itemId: workItem.id,
+        instance: sql<string>`${workItem.issueInstance}`,
+        provider: workDependency.blockerKind,
+        externalId: sql<string>`${workItem.issueExternalId}`,
+      })
+      .from(workDependency)
+      .innerJoin(
+        workItem,
+        and(
+          eq(workItem.id, workDependency.blockedRef),
+          eq(workItem.issueProvider, workDependency.blockerKind),
+        ),
+      )
+      .where(
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          blocker && "waitingIn" in blocker
+            ? eq(workItem.issueInstance, blocker.waitingIn)
+            : blocker
+              ? and(
+                  eq(workDependency.blockerKind, blocker.kind),
+                  eq(workDependency.blockerRef, blocker.ref),
+                )
+              : isNotNull(workDependency.hold),
+          isNotNull(workItem.issueInstance),
+          isNotNull(workItem.issueExternalId),
+          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
+        ),
+      )
+      .orderBy(asc(workItem.id)),
+  );
+}
+
+export function* meetBlockerHoldSteps(
+  q: Q,
+  itemId: string,
+  blocker: DependencyNode & { hold: BlockerHold },
+  met: string,
+) {
+  const { workDependency } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(workDependency)
+      .set({ holdMet: met })
+      .where(
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          eq(workDependency.blockedRef, itemId),
+          eq(workDependency.blockerKind, blocker.kind),
+          eq(workDependency.blockerRef, blocker.ref),
+          eq(workDependency.hold, blocker.hold),
+        ),
+      ),
+  );
 }

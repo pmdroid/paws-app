@@ -1,4 +1,5 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+// Invariant: The overview's Needs you list with the four kinds of link asks, the "Closeout needs your help" card and the Risk card on the issue page, against the real status handler, and the risk gate note in Workspace › Merging on a Paws without an https link. Usage: bun run build:dashboard && bun --no-env-file scripts/verify-link-ask-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

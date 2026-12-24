@@ -1,17 +1,19 @@
-import { clearRepositorySettings } from "./repository-settings";
+import { initializeAccountSettings } from "./account-settings";
+import { clearAllTextDrafts } from "./draft-store";
+import { setWorkspaceReader } from "./workspace-identity";
+import { initializeIssueViewPreference } from "./issue-view-preference";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
-import { initializeWorkspaceAttribution } from "./workspace-attribution";
-import { initializeLinearSettings } from "./linear-settings";
-import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
+import { errorBanner } from "./page-states";
 import { latestDoctorChecks } from "./doctor-checks";
 import { mountSecretRotations } from "./secret-rotation";
+import { settingsStatus } from "./settings-markup";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
   userId?: string;
@@ -21,14 +23,19 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  /* Invariant: How people sign in: with Linear, or with GitHub when Paws runs without Linear. */
+  signIn?: "linear" | "github";
 };
 
 const SIGN_IN_RETURN = "paws.signInReturn";
 
-let signedInReader = "";
+let signedInWorkspace: string | null = null;
 
-export function workspaceReader(): string {
-  return signedInReader;
+export { workspaceReader, workspaceUserId } from "./workspace-identity";
+
+/* Invariant: The name of the signed-in reader's workspace, or null without workspace sign-in. */
+export function workspaceName(): string | null {
+  return signedInWorkspace;
 }
 
 // Why: Sign-in always lands on the overview, so the page a signed-out reader opened is kept here.
@@ -61,8 +68,8 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
     return ready;
   } finally {
     if (!ready) {
-      clearRepositorySettings();
-      signedInReader = "";
+      setWorkspaceReader("");
+      signedInWorkspace = null;
       setSettingsAdmin(false);
     }
   }
@@ -85,24 +92,25 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     journalCaught(caughtError3, "workspace.initializeWorkspaceAccess.fetch", null);
     if (root !== null) {
       root.hidden = false;
-      root.textContent = "Paws could not be reached. Reload to try again.";
+      renderMarkup(root, errorBanner("Paws could not be reached.", "Reload to try again."));
     }
     return false;
   }
   if (response.status === 404) {
-    signedInReader = "local";
+    setWorkspaceReader("local");
     setSettingsAdmin(true);
     if (root) {
       root.dataset.loaded = "true";
       renderMarkup(
         root,
-        '<p data-settings-page="integrations">Configure workspace sign-in to manage service connections.</p><p data-settings-page="members">Configure workspace sign-in to manage members.</p>' +
-          '<p data-settings-page="audit">Configure workspace sign-in to view workspace changes.</p>',
+        `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">Configure workspace sign-in to manage service connections.</p></section>`,
       );
+      initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
     }
     return true;
   }
-  if (response.status === 401) {
+  if (response.status === 401 || response.status === 403) {
+    clearAllTextDrafts();
     const state = (await response.json().catch((caughtError4) => {
       journalCaught(caughtError4, "workspace.initializeWorkspaceAccess.json", null);
       return null;
@@ -110,6 +118,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       onboarding?: boolean;
       configured?: boolean;
       reconnect?: boolean;
+      signIn?: "linear" | "github";
     } | null;
     const onboarding = state?.onboarding === true;
     const reconnect = state?.reconnect === true;
@@ -129,6 +138,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     const content = document.querySelector("#page-content");
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
+    if (state?.signIn === "github") {
+      if (content !== null)
+        renderMarkup(
+          content,
+          `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
+        );
+      if (root !== null) root.hidden = true;
+      return false;
+    }
     const heading = reconnect
       ? "Reconnect Linear"
       : onboarding
@@ -146,7 +164,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     if (content !== null)
       renderMarkup(
         content,
-        `<section class="login-panel"><h1>${heading}</h1><p class="muted">${lead}</p>${evidence || reconnect ? "" : `<p>${TWO_ROLE_REQUIREMENT}</p>`}${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}${configured ? '<a class="btn primary" href="/auth/linear">Sign in with Linear</a>' : '<p role="status">The Paws server needs its Linear app credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
+        `<section class="login-panel"><h1>${heading}</h1><p class="setup-lede">${lead}</p>${error ? errorBanner(error) : ""}${configured ? '<a class="btn primary" href="/auth/linear">Sign in with Linear</a>' : '<p role="status">The Paws server needs its Linear app credentials. Ask the server operator to configure them, then reload this page.</p>'}${evidence || reconnect ? "" : `<p class="login-note">${TWO_ROLE_REQUIREMENT}</p>`}</section>`,
       );
     if (root !== null) root.hidden = true;
     return false;
@@ -156,22 +174,27 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       root.hidden = false;
       renderMarkup(
         root,
-        '<p role="status">Workspace access could not be checked. Reload to try again.</p><button class="btn" id="workspace-signout">Sign out</button>',
+        `${errorBanner("Workspace access could not be checked.", "Reload to try again.")}<button class="btn" id="workspace-signout">Sign out</button>`,
       );
       root.querySelector("#workspace-signout")?.addEventListener("click", () => {
         const csrf =
           document.querySelector('meta[name="paws-csrf"]')?.getAttribute("content") ?? "";
         void signOut(csrf).catch((caughtError5) => {
           journalCaught(caughtError5, "workspace.initializeWorkspaceAccess.signOut", null);
-          root.querySelector("p")!.textContent = "Sign-out failed. Reload to try again.";
+          root.querySelector(".page-error > span")!.textContent =
+            "Sign-out failed. Reload to try again.";
         });
       });
     }
     return false;
   }
   const session = (await response.json()) as BrowserSession;
-  signedInReader = JSON.stringify([session.userId ?? null, session.workspaceId, session.role]);
+  const linear = session.signIn !== "github";
+  setWorkspaceReader(JSON.stringify([session.userId ?? null, session.workspaceId, session.role]));
+  signedInWorkspace =
+    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setSettingsAdmin(session.role === "admin");
+  const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
   if (session.setup?.complete === false) {
@@ -182,6 +205,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       renderSetupScreen(content, {
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
+        linear,
+        workspace: named,
         signOut: () => signOut(session.csrfToken),
       });
     return false;
@@ -194,39 +219,18 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
-  const workspaceName =
-    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ??
-    "Workspace";
-  const role = session.role.charAt(0).toUpperCase() + session.role.slice(1);
   renderMarkup(
     root,
-    `<section data-settings-page="account" class="settings-section"><h2>Linear account</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? "Linear account")}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linearConnectionMarkup(workspaceName)}`,
+    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named) : ""}`,
   );
-  async function report(action: () => Promise<void>) {
-    const feedback = root!.querySelector("#workspace-feedback");
-    try {
-      await action();
-    } catch (error) {
-      journalCaught(error, "workspace.report.action", null);
-      if (feedback !== null)
-        feedback.textContent =
-          error instanceof Error ? error.message : "The change could not be saved.";
-    }
-  }
-  root.querySelector("#workspace-signout")?.addEventListener(
-    "click",
-    () =>
-      void report(async () => {
-        await signOut(session.csrfToken);
-      }),
+  initializeAccountSettings(
+    root.querySelector<HTMLElement>("#account-settings")!,
+    { ...session, workspace: named, linear },
+    () => signOut(session.csrfToken),
   );
-  initializeWorkspaceMembers(root, session);
-  initializeLinearSettings(root, session.csrfToken, session.role === "admin");
-  initializeWorkspaceAttribution(root, session.csrfToken);
   if (session.role === "admin") {
-    initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, true);
-    initializeWorkspaceAudit(root);
+    if (linear) initializeLinearRotations(root, session.csrfToken);
+    initializeWorkspaceGitHub(root, session.csrfToken, linear);
   }
   showWorkspaceSettingsPage(page());
   return true;
@@ -246,8 +250,8 @@ const LINEAR_ENVIRONMENT = [
 ] as const;
 
 function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
-  const account = root.querySelector('[data-settings-page="integrations"] .settings-account');
-  const rotations = mountSecretRotations(account, csrfToken, [
+  const section = root.querySelector("#workspace-linear-integration");
+  const rotations = mountSecretRotations(section, csrfToken, [
     {
       id: "linear-client",
       label: "OAuth client",
@@ -278,15 +282,10 @@ function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
 }
 
 export function linearConnectionMarkup(name: string): string {
-  return `<section data-settings-page="integrations" class="settings-section"><div><h2>Linear</h2><p class="sub">Work, planning, and questions stay in Linear.</p></div><div class="settings-account"><div class="row"><span class="pill ok">Connected</span><span>${escapeHtml(name)}</span></div></div></section>`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+  return `<section data-settings-page="integrations" id="workspace-linear-integration">${settingsSection("Linear")}${settingsRow(
+    { label: "Connection", hint: "Work, planning and questions stay in Linear." },
+    settingsStatus("ok", `Connected · ${name}`),
+  )}</section>`;
 }
 
 async function signOut(csrfToken: string) {
@@ -295,11 +294,12 @@ async function signOut(csrfToken: string) {
     headers: { "x-paws-csrf": csrfToken },
   });
   if (!response.ok) throw new Error("Sign-out failed. Reload to try again.");
+  clearAllTextDrafts();
   location.reload();
 }
 
 function setLoginLayout(login: boolean): void {
-  for (const selector of ["#top", "#banner", "#linear-session-start"]) {
+  for (const selector of ["#top", "#banner", "#linear-session-start", "#new-work"]) {
     const element = document.querySelector<HTMLElement>(selector);
     if (element) element.hidden = login;
   }

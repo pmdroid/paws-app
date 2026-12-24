@@ -6,14 +6,15 @@ import type {
   MergeQueueResponse,
   OverviewResponse,
   QuestionDetailResponse,
+  NeedsInputResponse,
   QuestionListResponse,
   SetupResponse,
 } from "../contract";
 import type { CloseoutView } from "./closeout";
 import type { MediaInfo } from "./evidence";
-import type { LaneFilter } from "./merge-queue";
-import { esc } from "./format";
+import type { MergeLanes } from "./merge-queue";
 import { PAGES } from "./navigation";
+import { errorBanner } from "./page-states";
 import { routeResource, type Route } from "./route";
 
 export interface RenderModel {
@@ -23,12 +24,14 @@ export interface RenderModel {
   setup?: SetupResponse | null;
   overviewSelection?: string;
   mergeQueue?: MergeQueueResponse | null;
-  mergeLanes?: { filter: LaneFilter; userId: string | null; query?: string };
+  mergeLanes?: MergeLanes;
   issues?: IssueListResponse | null;
   issue?: IssueDetailResponse | null;
   questions?: QuestionListResponse | null;
+  needsInput?: NeedsInputResponse | null;
   question?: QuestionDetailResponse | null;
   missingQuestion?: string | null;
+  questionCursor?: string | null;
   evidenceList?: EvidenceListResponse | null;
   evidence?: EvidenceMetadataResponse | null;
   missingEvidence?: string | null;
@@ -36,6 +39,7 @@ export interface RenderModel {
   engineUrl: string | null;
   closeout?: CloseoutView;
   issueViewMode?: "simple" | "detailed";
+  issueFullTranscript?: boolean;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 
@@ -53,6 +57,8 @@ export function openDetail(model: Pick<RenderModel, "route" | "issue">): boolean
     model.issue?.issue.id === model.route.id
   );
 }
+
+const RETRY = 'data-action="refresh"';
 
 export function renderBanner(model: RenderModel): string {
   const resource = routeResource(model.route);
@@ -73,14 +79,19 @@ export function renderBanner(model: RenderModel): string {
                   : resource === "issues"
                     ? model.issues
                     : resource === "issue" && openDetail(model);
-    return `<div class="err-bar" role="status"><span class="n">Offline</span><span>${esc(model.error ?? "Could not load status")}.${kept ? " Showing the last loaded page." : ""}</span></div>`;
+    if (!kept && resource !== null) return "";
+    return errorBanner(
+      kept ? `${PAGES[model.route.view].title} did not refresh.` : "This page did not load.",
+      `${model.error ?? "Paws could not be reached"}.${kept ? " Showing the last loaded page." : ""}`,
+      RETRY,
+    );
   }
   return "";
 }
 
 export function renderPending(model: RenderModel): string {
   if (model.phase === "error") {
-    return `${pageHeading(model.route.view)}<div class="empty"><div>Status unavailable</div>${esc(model.error ?? "The engine did not return this page.")}<div><button class="btn primary" type="button" data-action="refresh">Retry</button></div></div>`;
+    return `${pageHeading(model.route.view)}${errorBanner(`${PAGES[model.route.view].title} did not load.`, `${model.error ?? "Paws could not be reached"}.`, RETRY)}`;
   }
   return `${pageHeading(model.route.view)}<div class="empty" role="status">Loading status…</div>`;
 }

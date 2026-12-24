@@ -41,9 +41,7 @@ export default {
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
     agentForItem: () => async (options) => {
-      const item = (await listWorkItems(db)).find(({ linearIdentifier }) =>
-        options.itemId.startsWith(linearIdentifier),
-      )!;
+      const item = (await listWorkItems(db)).find(({ key }) => options.itemId.startsWith(key))!;
       const { remoteUrl } = (await getWorkItemRepository(db, item.id))!;
       const { sha } = (await getItemCandidate(db, item.id))!;
       const repo = options.checksCommand

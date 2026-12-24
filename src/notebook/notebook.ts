@@ -17,11 +17,16 @@ import {
 import { sanitizedContextText } from "../project-context";
 
 export const NOTEBOOK_LIMITS = {
-  repository: 12_000,
-  project: 4_000,
+  repository: 48_000,
+  project: 12_000,
   channel: 4_000,
   user: 4_000,
   entry: 1_000,
+} as const;
+
+export const NOTEBOOK_BRIEF_BUDGETS = {
+  repository: 12_000,
+  project: 4_000,
 } as const;
 
 const OPERATIONS = 8;
@@ -29,6 +34,7 @@ const OPERATIONS = 8;
 export type NotebookOperation =
   | { readonly action: "add"; readonly content: string }
   | { readonly action: "patch"; readonly old_text: string; readonly content: string }
+  | { readonly action: "edit"; readonly old_text: string; readonly content?: string }
   | { readonly action: "remove"; readonly old_text: string };
 
 export type Notebook = {
@@ -106,6 +112,20 @@ function matching<T extends Draft>(entries: readonly T[], oldText: string): T {
   return found[0]!;
 }
 
+function edited(before: string, oldText: string, content: string | undefined): string {
+  if (content === undefined)
+    throw new Error("content is required; use an empty string to delete the passage");
+  const count = before.split(oldText).length - 1;
+  if (count > 1)
+    throw new Error(`old_text occurs ${count} times in the entry; give a longer passage`);
+  const at = before.indexOf(oldText);
+  const next = before.slice(0, at) + content + before.slice(at + oldText.length);
+  if (collapsed(next) === "") throw new Error("the entry would be empty; use remove");
+  const body = cleaned(next);
+  if (body === before) throw new Error("the edit changes nothing");
+  return body;
+}
+
 function duplicateOf(entries: readonly Draft[], body: string) {
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
@@ -147,7 +167,10 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
         entries.splice(entries.indexOf(entry), 1);
         continue;
       }
-      const body = cleaned(operation.content);
+      const body =
+        operation.action === "edit"
+          ? edited(entry.body, operation.old_text, operation.content)
+          : cleaned(operation.content);
       writes.push({ action: "patch", entryId: entry.id, before: entry.body, body });
       entry.body = body;
     } catch (error) {
@@ -332,4 +355,44 @@ export function markNotebook(
     yield* putNotebookMarksSteps(q, scope, [...rows.values()]);
     return { marked: rows.size, refused };
   });
+}
+
+type BriefEntry = { readonly id: string; readonly body: string; readonly updatedAt: number };
+
+type NotebookBriefSelection<T> = {
+  shown: T[];
+  omitted: number;
+  omittedChars: number;
+};
+
+const newestFirst = (a: BriefEntry, b: BriefEntry) =>
+  b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+export function notebookBriefEntries<T extends BriefEntry>(
+  entries: readonly T[],
+  marks: NotebookMarkCounts,
+  budget: number,
+): NotebookBriefSelection<T> {
+  if (sizeOf(entries) <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
+  const taken = new Set<T>();
+  let used = 0;
+  const fill = (ranked: readonly T[], limit: number) => {
+    for (const entry of ranked)
+      if (!taken.has(entry) && used + entry.body.length <= limit) {
+        taken.add(entry);
+        used += entry.body.length;
+      }
+  };
+  const score = (entry: T) => {
+    const count = marks.get(entry.id);
+    return count ? count.useful - count.wrong : 0;
+  };
+  fill([...entries].sort(newestFirst), Math.floor(budget / 3));
+  fill(
+    [...entries].sort((a, b) => score(b) - score(a) || newestFirst(a, b)),
+    budget,
+  );
+  const shown = entries.filter((entry) => taken.has(entry));
+  const left = entries.filter((entry) => !taken.has(entry));
+  return { shown, omitted: left.length, omittedChars: sizeOf(left) };
 }

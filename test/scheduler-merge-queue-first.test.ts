@@ -7,7 +7,7 @@ import {
   insertQueuedItem,
   insertRun,
   joinMergeQueue,
-  pinnedSlotsReserved,
+  prioritySlotsReserved,
   putWorkspaceUser,
   restart,
   syncWorkspaceMember,
@@ -112,8 +112,8 @@ test("a freed slot goes to the merge-queue re-verify, not to a queued item with 
     await free("B", NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await runAt(job)).toBe(NOW + 2);
-    expect(await pinnedSlotsReserved(db, "B", "N", NOW + 2)).toBe(1);
-    expect(await pinnedSlotsReserved(db, "A", "N", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "B", "N", NOW + 2)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "N", NOW + 2)).toBe(0);
     expect(await workspaceDispatch(db, { now: NOW + 3 })).toEqual([]);
   } finally {
     await close();
@@ -139,7 +139,7 @@ test("the first item in merge order gets the freed slot first", async () => {
   }
 });
 
-test("a pinned merge-queue wait keeps to its runner, ahead of a queued item with a higher priority", async () => {
+test("a merge-queue wait with only one eligible runner claims its slot, ahead of a queued item with a higher priority", async () => {
   const { db, close, mergeItem, reverify, runAt, free } = await fixture();
   try {
     await mergeItem("M", NOW - 120_000);
@@ -147,7 +147,7 @@ test("a pinned merge-queue wait keeps to its runner, ahead of a queued item with
     await free("B", NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["N"]);
     expect(await runAt(job)).toBe(BACKOFF);
-    expect(await pinnedSlotsReserved(db, "A", "N", NOW + 2)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "N", NOW + 2)).toBe(1);
   } finally {
     await close();
   }

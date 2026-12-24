@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import {
-  acceptedCloseoutReviews,
-  closeoutHeadsStarted,
+  acceptedCloseoutReviewsSteps,
+  closeoutHeadsStartedSteps,
   ensureCloseoutProgress,
   finishCloseoutProgress,
   closeoutPolicyDigests,
@@ -25,7 +25,7 @@ test("each head of an item is ordered by when Closeout first evaluated it", asyn
   await ensureCloseoutProgress(db, "eng-1", identity("h2"), 20, false);
   await ensureCloseoutProgress(db, "eng-1", identity("h1", "q"), 30, false);
   await ensureCloseoutProgress(db, "eng-2", identity("h3"), 5, false);
-  expect(await closeoutHeadsStarted(db, "eng-1")).toEqual(
+  expect(await db.run((q) => closeoutHeadsStartedSteps(q, "eng-1"))).toEqual(
     new Map([
       ["h1", 10],
       ["h2", 20],
@@ -49,7 +49,7 @@ for (const changedIdentity of [false, true]) {
     );
     expect((await getWorkItem(db, "item"))?.acceptedHead).toBeNull();
     expect((await closeoutPolicyDigests(db, "item", "s"))?.decision).toBe("rejected");
-    expect(await acceptedCloseoutReviews(db, "item", "s")).toBeNull();
+    expect(await db.run((q) => acceptedCloseoutReviewsSteps(q, "item", "s"))).toBeNull();
     await close();
   });
 }
@@ -65,7 +65,7 @@ for (const decision of ["exhausted", "blocked"] as const) {
     expect((await getWorkItem(db, "item"))?.acceptedHead).toBe(
       decision === "exhausted" ? null : "s",
     );
-    expect(await acceptedCloseoutReviews(db, "item", "s")).toBeNull();
+    expect(await db.run((q) => acceptedCloseoutReviewsSteps(q, "item", "s"))).toBeNull();
     await close();
   });
 }

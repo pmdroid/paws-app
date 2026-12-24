@@ -15,7 +15,7 @@ import { getTaskModeSteps } from "./tasks";
 export type PlanProposal = {
   questionId: string;
   itemId: string;
-  parentIssueId: string;
+  parentIssueId: string | null;
   repository: string | null;
   drafts: SubIssueDraft[];
   createdAt: number;
@@ -28,7 +28,7 @@ export type PlanProposal = {
 type PlanProposalInput = {
   questionId: string;
   itemId: string;
-  parentIssueId: string;
+  parentIssueId: string | null;
   repository: string | null;
   drafts: readonly SubIssueDraft[];
   project?: PlanProject | null;
@@ -49,10 +49,6 @@ export function* savePlanProposalSteps(q: Q, input: PlanProposalInput): Steps<Pl
     }),
   );
   return (yield* getPlanProposalSteps(q, input.questionId))!;
-}
-
-export async function savePlanProposal(store: Db, input: PlanProposalInput): Promise<PlanProposal> {
-  return store.run((q) => savePlanProposalSteps(q, input));
 }
 
 export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanProposal | null> {

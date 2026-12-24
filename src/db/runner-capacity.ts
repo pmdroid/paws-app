@@ -128,12 +128,9 @@ const occupiedWorkSql = (now: number, excludeRunId = "") =>
   AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)} AND w.run_id<>${excludeRunId})
     OR ${teardownUnresolved})`;
 
-const unreleasedRetro = sql`released_at IS NULL`;
-
 export const runnerSlotOccupancySql = (runnerId: string | SQL, now: number, excludeRunId = "") =>
   num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=${runnerId}
-    AND ${occupiedWorkSql(now, excludeRunId)}) +
-  (SELECT count(*) FROM retro_dispatch WHERE runner_id=${runnerId} AND ${unreleasedRetro})`);
+    AND ${occupiedWorkSql(now, excludeRunId)})`);
 
 export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, excludeRunId = "") {
   const { runner, runnerCapacity: c } = q.t;
@@ -272,7 +269,7 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
   );
   if (!runnerIds.length) return fleet;
-  const { runner: r, runnerCapacity: c, retroDispatch: retro } = q.t;
+  const { runner: r, runnerCapacity: c } = q.t;
   const w = alias(q.t.runnerWork, "w");
   for (const row of yield* q.all(
     q.orm
@@ -295,14 +292,6 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runner.occupied += 1;
     if (row.endedAt === null) runner.leasedRunIds.push(row.runId);
   }
-  for (const row of yield* q.all(
-    q.orm
-      .select({ runnerId: retro.runnerId, count: num(sql`count(*)`) })
-      .from(retro)
-      .where(and(inArray(retro.runnerId, runnerIds), unreleasedRetro))
-      .groupBy(retro.runnerId),
-  ))
-    if (row.runnerId) fleet.get(row.runnerId)!.occupied += row.count;
   for (const row of yield* betweenCommandHoldersSteps(q, runnerIds, now))
     fleet.get(row.runnerId)!.holderRunIds.push(row.runId);
   return fleet;
@@ -632,25 +621,37 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
   });
 }
 
-export type PinnedSlot = { runnerId: string; order: number };
+export type PrioritySlot = { runnerId: string; order: number };
 
 const reservingJobs = (q: Q) => inArray(q.t.job.queue, ["run.resume", "run.reverify"]);
 
-const holdsPinnedSlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "pinnedSlot"));
+const holdsPrioritySlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "prioritySlot"));
 
-const withoutPinnedSlot = (q: Q): SQL => sql`${q.t.job.payload} - 'pinnedSlot'`;
+const withoutPrioritySlot = (q: Q): SQL => sql`${q.t.job.payload} - 'prioritySlot'`;
 
-export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlot>) {
+export function* savePrioritySlotsSteps(q: Q, slots: ReadonlyMap<number, PrioritySlot>) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ payload: withoutPinnedSlot(q) })
+      .set({ payload: sql`${job.payload} - 'pinnedSlot'` })
+      .where(
+        and(
+          reservingJobs(q),
+          inArray(job.status, ["pending", "running"]),
+          sql`${job.payload} ? 'pinnedSlot'`,
+        ),
+      ),
+  );
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ payload: withoutPrioritySlot(q) })
       .where(
         and(
           eq(job.status, "pending"),
           reservingJobs(q),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
           notInArray(job.id, [...slots.keys()]),
         ),
       ),
@@ -661,54 +662,54 @@ export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlo
       q.orm
         .update(job)
         .set({
-          payload: sql`jsonb_set(${job.payload},'{pinnedSlot}',${text}::text::jsonb)`,
+          payload: sql`jsonb_set(${job.payload},'{prioritySlot}',${text}::text::jsonb)`,
         })
         .where(
           and(
             eq(job.id, id),
             eq(job.status, "pending"),
-            sql`${job.payload}->'pinnedSlot' IS DISTINCT FROM ${text}::text::jsonb`,
+            sql`${job.payload}->'prioritySlot' IS DISTINCT FROM ${text}::text::jsonb`,
           ),
         ),
     );
   }
 }
 
-export function* releasePinnedSlotSteps(q: Q, itemId: string) {
+export function* releasePrioritySlotSteps(q: Q, itemId: string) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ payload: withoutPinnedSlot(q) })
+      .set({ payload: withoutPrioritySlot(q) })
       .where(
         and(
           reservingJobs(q),
           inArray(job.status, ["pending", "running"]),
           eq(jsonField(job.payload, "itemId"), itemId),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
         ),
       ),
   );
 }
 
-export async function releasePinnedSlot(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => releasePinnedSlotSteps(q, itemId));
+export async function releasePrioritySlot(store: Db, itemId: string): Promise<void> {
+  await store.run((q) => releasePrioritySlotSteps(q, itemId));
 }
 
-export function* pinnedSlotsReservedSteps(q: Q, runnerId: string, itemId: string, now: number) {
+export function* prioritySlotsReservedSteps(q: Q, runnerId: string, itemId: string, now: number) {
   const { job } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
         itemId: jsonField(job.payload, "itemId"),
-        runnerId: jsonField(job.payload, "pinnedSlot", "runnerId"),
-        slotOrder: num(jsonField(job.payload, "pinnedSlot", "order")),
+        runnerId: jsonField(job.payload, "prioritySlot", "runnerId"),
+        slotOrder: num(jsonField(job.payload, "prioritySlot", "order")),
       })
       .from(job)
       .where(
         and(
           reservingJobs(q),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
           or(
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
@@ -738,13 +739,13 @@ export function* pinnedSlotsReservedSteps(q: Q, runnerId: string, itemId: string
   ]).size;
 }
 
-export async function pinnedSlotsReserved(
+export async function prioritySlotsReserved(
   store: Db,
   runnerId: string,
   itemId: string,
   now: number,
 ): Promise<number> {
-  return store.run((q) => pinnedSlotsReservedSteps(q, runnerId, itemId, now));
+  return store.run((q) => prioritySlotsReservedSteps(q, runnerId, itemId, now));
 }
 
 export function* runnerCancelPendingSteps(q: Q, runnerId: string) {

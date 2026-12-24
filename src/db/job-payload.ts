@@ -1,5 +1,5 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { itemVersionOf, jsonItemId, type Job } from "./jobs";
 
 function leased(q: Q, job: Job, now: number) {
@@ -24,15 +24,6 @@ export function* replaceLeasedJobPayloadSteps(q: Q, job: Job, payload: unknown, 
   return rows.length > 0;
 }
 
-export async function replaceLeasedJobPayload(
-  store: Db,
-  job: Job,
-  payload: unknown,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => replaceLeasedJobPayloadSteps(q, job, payload, now));
-}
-
 export function* refreshVerificationJobVersionSteps(q: Q, job: Job, runId: string, now: number) {
   const { job: jobTable } = q.t;
   const itemId = jsonItemId(sql`${jobTable.payload}`);
@@ -50,13 +41,4 @@ export function* refreshVerificationJobVersionSteps(q: Q, job: Job, runId: strin
       .returning({ id: jobTable.id }),
   );
   return rows.length > 0;
-}
-
-export async function refreshVerificationJobVersion(
-  store: Db,
-  job: Job,
-  runId: string,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => refreshVerificationJobVersionSteps(q, job, runId, now));
 }

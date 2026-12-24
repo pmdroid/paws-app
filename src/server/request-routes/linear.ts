@@ -8,6 +8,8 @@ export const routes: readonly string[] = `
 /api/integrations/hoot/v1/links/linear/callback
 /api/integrations/hoot/v1/links/revoke
 /api/integrations/hoot/v1/links/start
+/api/integrations/hoot/v1/work
+/api/integrations/hoot/v1/work/:id
 /api/linear/artifacts/*
 /api/linear/sessions
 `

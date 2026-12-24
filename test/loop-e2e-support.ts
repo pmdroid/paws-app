@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { generateKeyPairSync } from "node:crypto";
 
 import { execFile } from "node:child_process";
@@ -64,7 +65,6 @@ import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard"
 
 import {
   acceptGitHubDelivery,
-  attachOrchestrator,
   itemPathId,
   FakeGitHubIntegration,
   type OrchestratorOptions,
@@ -541,7 +541,12 @@ export async function runCiFix(options: {
       const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-94")!;
       await db.run((q) =>
         recordItemFiledIssueSteps(q, {
-          ...{ ...filed, itemId: item.id, linearIssueId: `lin-${filed.identifier}` },
+          ...{
+            ...filed,
+            itemId: item.id,
+            sourceKind: "linear",
+            sourceRef: `lin-${filed.identifier}`,
+          },
           ...{ runId: "run", filedAt: Date.now() },
         }),
       );

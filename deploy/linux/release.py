@@ -45,7 +45,6 @@ ARCHITECTURE = {"x86_64": ("x64", "x86_64"), "aarch64": ("arm64", "aarch64")}.ge
 AGENT_PACKAGES = {
     "claude": "@agentclientprotocol/claude-agent-acp",
     "codex": "@agentclientprotocol/codex-acp",
-    "grok": "@xai-official/grok",
     "opencode": "@opencode/cli",
 }
 AGENT_ONLY = frozenset({*AGENT_PACKAGES.values(), "@anthropic-ai/claude-agent-sdk", "@openai/codex"})
@@ -55,26 +54,22 @@ PROVIDER_EXECUTABLES = {
     "claude": ("claude", f"node_modules/@anthropic-ai/claude-agent-sdk-linux-{ARCHITECTURE[0]}/claude", False),
     "codex-acp": ("codex", "node_modules/@agentclientprotocol/codex-acp/dist/index.js", True),
     "codex": ("codex", "node_modules/@openai/codex/bin/codex.js", True),
-    "grok": ("grok", "node_modules/@xai-official/grok/bin/grok", True),
     "opencode": ("opencode", f"node_modules/@opencode/cli-linux-{ARCHITECTURE[0]}{'-baseline' if ARCHITECTURE[0] == 'x64' else ''}/bin/opencode", False),
 }
 AGENT_NATIVE_PACKAGE = {
     "claude": "@anthropic-ai/claude-agent-sdk",
     "codex": "@openai/codex",
-    "grok": "@xai-official/grok",
     "opencode": "@opencode/cli",
 }
 AGENT_NATIVE = {
     "claude": (f"node_modules/@anthropic-ai/claude-agent-sdk-linux-{ARCHITECTURE[0]}/claude",),
     "codex": (CODEX_VENDOR + "/bin/codex",),
-    "grok": (),
     "opencode": (),
 }
 # Why: Codex checks for codex-code-mode-host at startup even when voice mode is disabled.
 AGENT_DROPPED = {
     "claude": (),
     "codex": (CODEX_VENDOR + "/codex-resources/voice",),
-    "grok": (),
     "opencode": (),
 }
 AGENT_MANIFEST_LIMIT = 8_388_608
@@ -440,7 +435,7 @@ def parse_agent_manifest(content):
         raise ValueError("Invalid agent manifest")
     agents = manifest["agents"]
     if not isinstance(agents, dict) or set(agents) != set(AGENT_PACKAGES):
-        raise ValueError("The agent manifest must list exactly the claude, codex, grok and opencode agents")
+        raise ValueError("The agent manifest must list exactly the claude, codex and opencode agents")
     for agent, entry in agents.items():
         check_agent_entry(agent, entry)
     return manifest

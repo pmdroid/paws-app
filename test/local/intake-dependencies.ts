@@ -103,7 +103,7 @@ export async function probeDependencySnapshots(
       blockedLinearIssueId,
     });
     const taskBlocks = async () =>
-      (await db.run((q) => q.all(q.orm.select().from(q.t.taskBlock)))).length;
+      (await db.run((q) => q.all(q.orm.select().from(q.t.workDependency)))).length;
     const observed = (name: string, value: unknown) => observe(name, true, value);
     const addedSchema = (await db.orm.execute(
       sql`SELECT table_name AS name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('epic_dependency_snapshot','external_dep','external_dep_blocker','work_item_block','epic_execution_control') ORDER BY table_name`,
@@ -221,7 +221,9 @@ export async function probeDependencySnapshots(
     const concurrent = await connect();
     try {
       await concurrent.store.orm.transaction(async (tx) => {
-        await tx.execute(sql`LOCK TABLE task_block, item_dependency_snapshot IN EXCLUSIVE MODE`);
+        await tx.execute(
+          sql`LOCK TABLE work_dependency, item_dependency_snapshot IN EXCLUSIVE MODE`,
+        );
       });
     } finally {
       await concurrent.close();
@@ -255,14 +257,14 @@ export async function probeDependencySnapshots(
       sql`CREATE FUNCTION dependency_write_failure() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected storage failure'; END $$ LANGUAGE plpgsql`,
     );
     await db.orm.execute(
-      sql`CREATE TRIGGER dependency_write_failure BEFORE INSERT ON task_block FOR EACH ROW EXECUTE FUNCTION dependency_write_failure()`,
+      sql`CREATE TRIGGER dependency_write_failure BEFORE INSERT ON work_dependency FOR EACH ROW EXECUTE FUNCTION dependency_write_failure()`,
     );
     await assert.rejects(refresh, (error: Error) =>
       /injected storage failure/.test(`${error.message} ${String(error.cause)}`),
     );
     assert.equal(await taskBlocks(), 0);
     assert.equal((await db.run((q) => readyItemsSteps(q, target))).generation, before);
-    await db.orm.execute(sql`DROP TRIGGER dependency_write_failure ON task_block`);
+    await db.orm.execute(sql`DROP TRIGGER dependency_write_failure ON work_dependency`);
     await db.orm.execute(sql`DROP FUNCTION dependency_write_failure()`);
     await refresh();
     observed(
@@ -274,7 +276,9 @@ export async function probeDependencySnapshots(
     let blocked!: Promise<void>;
     try {
       await owner.store.orm.transaction(async (tx) => {
-        await tx.execute(sql`LOCK TABLE task_block, item_dependency_snapshot IN EXCLUSIVE MODE`);
+        await tx.execute(
+          sql`LOCK TABLE work_dependency, item_dependency_snapshot IN EXCLUSIVE MODE`,
+        );
         blocked = refresh();
         await Bun.sleep(50);
         const locked = await tx

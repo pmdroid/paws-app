@@ -25,6 +25,8 @@ export {
   runQueuedAnswer,
   isPawsAnswerKind,
   pawsAnswerNote,
+  pawsAnswererId,
+  pawsOnlySession,
   QUESTION_ANSWER_PATH,
   type QuestionAnswer,
 } from "./answer-route";
@@ -88,8 +90,6 @@ export {
   VISUAL_REVIEW_ANSWERERS,
   VISUAL_REVIEW_OPTIONS,
   VISUAL_REVIEW_QUESTION,
-  VISUAL_REVIEW_REMINDER,
-  VISUAL_REVIEW_REMINDER_MS,
   type StoredVisualReview,
   type VisualReviewAnswer,
   type VisualReviewCarry,
@@ -97,3 +97,9 @@ export {
   type VisualReviewShown,
   type VisualReviewOutcome,
 } from "./visual-review";
+export {
+  handleNeedsInput,
+  NEEDS_INPUT_PATH,
+  type NeedsInputItem,
+  type NeedsInputList,
+} from "./needs-input-route";

@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -9,7 +10,7 @@ import {
   getWorkItem,
   getLinearSessionGeneration,
   getWorkItemRepository,
-  taskRequiresRepository,
+  taskRequiresRepositorySteps,
   type Db,
 } from "../src/db";
 import {
@@ -17,7 +18,7 @@ import {
   createLinearFileTransfer,
   type AcceptedLinearEvent,
 } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -294,7 +295,7 @@ test.each(
       await f.jobs.tick();
       expect((await getWorkItem(db, itemId))?.state).toBe("completed");
       expect(await getWorkItemRepository(db, itemId)).toEqual(repository);
-      expect(await taskRequiresRepository(db, itemId)).toBe(true);
+      expect(await db.run((q) => taskRequiresRepositorySteps(q, itemId))).toBe(true);
       expect(purposes).toEqual(
         scenario === "clarify"
           ? ["classify", "classify", mode]

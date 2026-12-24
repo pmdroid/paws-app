@@ -1,3 +1,4 @@
+import { isRepositoryName, repositoryMentions } from "../core";
 import type { TrackerRequestOptions } from "./adapter";
 import { isNoticeComment } from "./notice-comments";
 import { LinearGraphQLError, type LinearClient } from "./graphql";
@@ -95,9 +96,6 @@ function dig(value: unknown, key: string): unknown {
   return isRecord(value) ? value[key] : null;
 }
 
-const REPO_NAME = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
-const REPO_MENTION = /\[repo=([a-z0-9_.-]+\/[a-z0-9_.-]+)\]/gi;
-
 function nodes(connection: unknown): unknown[] {
   return isRecord(connection) && Array.isArray(connection["nodes"]) ? connection["nodes"] : [];
 }
@@ -106,7 +104,7 @@ function repoLabels(connection: unknown): string[] {
   return nodes(connection).flatMap((label) =>
     isRecord(label) &&
     typeof label["name"] === "string" &&
-    REPO_NAME.test(label["name"]) &&
+    isRepositoryName(label["name"]) &&
     isRecord(label["parent"]) &&
     typeof label["parent"]["name"] === "string" &&
     label["parent"]["name"].toLowerCase() === "repo"
@@ -161,8 +159,8 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
           ? (readString(issue, "description") ?? "")
           : (options.webhookIssue.description ?? "");
       return {
-        mentions: [description, ...comments.map((comment) => comment.body)].flatMap((text) =>
-          [...text.matchAll(REPO_MENTION)].map((match) => match[1]!),
+        mentions: [description, ...comments.map((comment) => comment.body)].flatMap(
+          repositoryMentions,
         ),
         issueLabels: repoLabels(issue["labels"]),
         parentLabels: repoLabels(isRecord(issue["parent"]) ? issue["parent"]["labels"] : null),

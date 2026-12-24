@@ -207,13 +207,12 @@ async function handle(message: {
       jsonrpc: "2.0",
       id: message.id,
       result: {
-        protocolVersion: 1,
+        protocolVersion: script.protocolVersion ?? 1,
         agentInfo: { name: "fake-acp", version: "0.0.0" },
         agentCapabilities: {
           mcpCapabilities: { http: false, sse: false },
           promptCapabilities: script.promptCapabilities,
           loadSession: script.loadSession === true,
-          ...(script.grokStopHook ? { _meta: { "x.ai/hooks": { blockingEvents: ["stop"] } } } : {}),
         },
         authMethods: script.authMethods ?? [],
       },
@@ -460,16 +459,9 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       continue;
     }
     if (step.type === "closeout_stop") {
-      const stop = (
-        state.sessionMeta as { "x.ai/hooks"?: { Stop: { hookCallbackIds: string[] }[] } }
-      )?.["x.ai/hooks"]?.Stop[0];
-      const decision = step.scriptPath
-        ? JSON.parse(await Bun.$`${process.execPath} ${step.scriptPath}`.quiet().text())
-        : await request("_x.ai/hooks/run", {
-            hookEventName: "stop",
-            hookCallbackId: stop?.hookCallbackIds[0],
-            sessionId,
-          });
+      const decision = JSON.parse(
+        await Bun.$`${process.execPath} ${step.scriptPath}`.quiet().text(),
+      );
       state.stopDecisions = [...(state.stopDecisions ?? []), decision];
       persist();
       continue;

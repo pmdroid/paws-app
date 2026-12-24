@@ -458,7 +458,7 @@ describe("skill sources", () => {
       name: "impeccable",
       version: "2.4.1",
       source: { kind: "npm", package: "impeccable" },
-      agents: ["claude", "codex", "grok"],
+      agents: ["claude", "codex"],
       removedAt: null,
     });
     const bundle = join(root, "skills", "impeccable", "2.4.1", SKILL_BUNDLE_FILE);
@@ -849,10 +849,7 @@ describe("skill settings API", () => {
     );
     expect(removed.skills[0]!.removedAt).toBe(10);
     expect(audit).toEqual([
-      [
-        "settings.skill.add",
-        "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex, Grok",
-      ],
+      ["settings.skill.add", "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex"],
       ["settings.skill.update", "Updated skill impeccable 1.0.0 → 1.1.0"],
       ["settings.skill.agents", "Skill impeccable now applies to Claude, Codex"],
       ["settings.skill.remove", "Removed skill impeccable 1.1.0"],
@@ -993,7 +990,7 @@ describe("skill settings API", () => {
           action: "add",
           source,
           paths: [".claude/skills/impeccable"],
-          agents: ["claude", "codex", "grok"],
+          agents: ["claude", "codex"],
           hooks: [hooks[0], hooks[2], "skills/other#0"],
         }),
         opts,
@@ -1046,9 +1043,7 @@ describe("skill settings API", () => {
 
     const grok = await add({ agents: ["grok"] });
     expect(grok!.status).toBe(400);
-    expect((await read(grok)).error).toBe(
-      "Hooks run only for Claude and Codex. Choose one of them, or leave the hooks out.",
-    );
+    expect((await read(grok)).error).toBe("Skills do not apply to grok.");
 
     for (let index = 0; index < 18; index += 1)
       await saveHook(

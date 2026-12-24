@@ -19,9 +19,10 @@ beforeEach(async () => {
 
 afterEach(() => close());
 
-const row = (linearIssueId: string, filedAt: number, itemId = "item") => ({
+const row = (sourceRef: string, filedAt: number, itemId = "item", sourceKind = "linear") => ({
   itemId,
-  linearIssueId,
+  sourceKind,
+  sourceRef,
   identifier: `PAS-${filedAt}`,
   title: `Title ${filedAt}`,
   url: filedAt === 2 ? null : `https://linear.app/x/issue/PAS-${filedAt}`,
@@ -40,12 +41,13 @@ test("records each filed issue once and lists an item's oldest first", async () 
 });
 
 test("lists the items that filed one Linear issue, oldest first", async () => {
+  await db.run((q) => recordItemFiledIssueSteps(q, row("a", 6, "other", "item")));
   await db.run((q) => recordItemFiledIssueSteps(q, row("a", 5, "other")));
   await db.run((q) => recordItemFiledIssueSteps(q, row("a", 1)));
   await db.run((q) => recordItemFiledIssueSteps(q, row("b", 2)));
-  expect(await db.run((q) => filedIssueOriginsSteps(q, "a"))).toEqual([
+  expect(await db.run((q) => filedIssueOriginsSteps(q, "linear", "a"))).toEqual([
     row("a", 1),
     row("a", 5, "other"),
   ]);
-  expect(await db.run((q) => filedIssueOriginsSteps(q, "none"))).toEqual([]);
+  expect(await db.run((q) => filedIssueOriginsSteps(q, "linear", "none"))).toEqual([]);
 });

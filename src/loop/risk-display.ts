@@ -16,6 +16,7 @@ import {
   getRiskAutoContextSteps,
   saveRiskAutoContextSteps,
   listRiskAutoContextsSteps,
+  mcpWorkOriginSteps,
   type Q,
   type RiskAutoContext,
   type Steps,
@@ -192,6 +193,13 @@ export class RiskDisplayReader {
       saved?.head ??
       (yield* latestCandidateRiskSteps(q, itemId))?.head;
     if (!currentHead) return null;
+    if ((yield* mcpWorkOriginSteps(q, itemId)) !== null)
+      return {
+        head: currentHead,
+        detail: (yield* riskApprovalsSteps(q, itemId)).some((ask) => ask.headCommit === currentHead)
+          ? "Approved: a person approved this commit"
+          : "Manual approval required: an external agent added this work",
+      };
     const risk = yield* getCandidateRiskSteps(q, itemId, currentHead);
     if (risk?.tier === "normal") return null;
     if (!riskGateOn(this.options.publicUrl))

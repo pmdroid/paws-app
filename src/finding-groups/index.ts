@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { callHelper, helperReady, type HelperHost } from "../helper-models";
 import { z } from "zod";
 import {
-  activeRunnerOwnersSteps,
   completeFindingGroupRunSteps,
   deleteUntouchedFindingGroupsSteps,
   dropProcessedFindingGroupMembersSteps,
@@ -59,6 +59,19 @@ const groupSchema = z.object({
       ),
     ),
   suggestedIssue: z.string().max(100).nullable().default(null),
+});
+const answerSchema = z.object({
+  groups: z
+    .array(
+      z.object({
+        title: z.string(),
+        summary: z.string(),
+        scope: z.string(),
+        findingIds: z.array(z.int().positive()).max(10000),
+        suggestedIssue: z.string().max(100).nullable(),
+      }),
+    )
+    .max(1000),
 });
 const outputSchema = z.object({ groups: z.array(z.unknown()).max(1000) });
 
@@ -195,14 +208,30 @@ export function validateGroups(
   });
 }
 
-export async function createFindingGrouping(options: {
-  store: Db;
-  issues: FindingIssueAdapter;
-  helper: GroupingHelper;
-  sources: (workspaceId: string) => GroupingInput[] | Promise<GroupingInput[]>;
-  now?: () => number;
-}) {
+export async function createFindingGrouping(
+  options: {
+    store: Db;
+    issues: FindingIssueAdapter;
+    sources: (workspaceId: string) => GroupingInput[] | Promise<GroupingInput[]>;
+    now?: () => number;
+  } & ({ helper: GroupingHelper } | HelperHost),
+) {
   const { store } = options;
+  const helper: GroupingHelper =
+    "helper" in options
+      ? options.helper
+      : async ({ workspaceId, prompt, signal }) => {
+          const result = await callHelper(options, {
+            workspaceId,
+            purpose: "finding_groups",
+            schema: answerSchema,
+            prompt,
+            signal,
+          });
+          if ("reason" in result)
+            throw new Error("Finding grouping failed (" + result.reason + ")");
+          return { text: JSON.stringify(result.answer) };
+        };
   const now = options.now ?? Date.now;
   await recoverFindingGroupRuns(store, now());
   return {
@@ -211,6 +240,7 @@ export async function createFindingGrouping(options: {
       signal = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
       const at = now();
       await store.run((q) => recoverFindingGroupRunsSteps(q, at));
+      if (!("helper" in options) && !(await helperReady(store, workspaceId))) return;
       const day = new Date(at).toISOString().slice(0, 10);
       /* Invariant: Persist the daily claim before any external read or helper dispatch, including
        * failures.
@@ -301,7 +331,7 @@ export async function createFindingGrouping(options: {
               setFindingGroupRunFingerprintSteps(q, runId, `${fingerprint}:partial`),
             );
           signal.throwIfAborted();
-          const result = await options.helper({
+          const result = await helper({
             workspaceId,
             sessionId: open[0]!.sessionId,
             prompt: groupingPrompt(batch.open, issues),
@@ -433,9 +463,7 @@ export async function groupingAuthorityUser(
   workspaceId: string,
 ): Promise<string | null> {
   const admins = await store.run((q) => findingGroupingAdminsSteps(q, workspaceId));
-  if (!admins.length) return null;
-  const owners = new Set(await store.run((q) => activeRunnerOwnersSteps(q, workspaceId)));
-  return admins.find((admin) => owners.has(admin.userId))?.userId ?? admins[0]!.userId;
+  return admins[0]?.userId ?? null;
 }
 
 export async function workspaceGroupingSources(

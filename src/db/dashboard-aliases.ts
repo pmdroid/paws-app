@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { itemVisibleSql } from "./visible-items";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { type Q } from "./db";
 
 type DashboardAliasKind = "runs" | "sessions" | "verdicts";
 
@@ -11,8 +12,7 @@ export function* resolveDashboardAliasSteps(
 ) {
   const { run, workItem } = q.t;
   const publicId = sql<string>`CASE WHEN coalesce(trim(${workItem.linearIdentifier}), '') = '' THEN ${workItem.id} ELSE trim(${workItem.linearIdentifier}) END`;
-  const visible =
-    sessionIds === undefined ? undefined : inArray(workItem.sessionKey, [...sessionIds]);
+  const visible = sessionIds === undefined ? undefined : itemVisibleSql(workItem, sessionIds);
   function* runAlias() {
     const row = yield* q.one(
       q.orm
@@ -48,13 +48,4 @@ export function* resolveDashboardAliasSteps(
       return row?.publicId ?? (yield* runAlias());
     }
   }
-}
-
-export async function resolveDashboardAlias(
-  store: Db,
-  kind: DashboardAliasKind,
-  id: string,
-  sessionIds?: readonly string[],
-): Promise<string | null> {
-  return store.run((q) => resolveDashboardAliasSteps(q, kind, id, sessionIds));
 }

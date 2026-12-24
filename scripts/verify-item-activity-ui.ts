@@ -25,7 +25,7 @@ const extra = (id: string, title: string, patch: Partial<StatusItem>): StatusIte
   ...patch,
 });
 full.items.push(
-  extra("ENG-105", "Pinned run waits for agentbox", {
+  extra("ENG-105", "Resume a previous run", {
     doing: { kind: "slot", runners: ["agentbox"], since: ago(26) },
     activeMs: 114 * MIN,
   }),
@@ -70,8 +70,8 @@ const runner = {
   running: [
     session("run-943", "PAS-943", "Live agent turn", true),
     session("run-950", "PAS-950", "Another live agent turn", true),
-    session("run-944", "PAS-944", "Pinned between commands", false),
-    session("run-956", "PAS-956", "Also pinned between commands", false),
+    session("run-944", "PAS-944", "Between commands", false),
+    session("run-956", "PAS-956", "Another session between commands", false),
   ],
   agents: [{ agent: "claude", status: "signed_in", checkedAt: now }],
 };
@@ -128,30 +128,27 @@ try {
 
       await page.goto(`${origin}/dashboard`);
       await expect(page.getByText("Running on agentbox").first()).toBeVisible();
-      await expect(page.getByText("Waiting for a slot on agentbox").first()).toBeVisible();
-      await expect(
-        page.getByText("Waiting for a slot on agentbox · 1.9 h active · waiting 26 min").first(),
-      ).toBeVisible();
+      await expect(page.getByText("Waiting for a free runner").first()).toBeVisible();
       await expect(page.getByText("Paused: Claude usage limit until 23:03 UTC")).toBeVisible();
       await expect(page.getByText("Stalled").first()).toBeVisible();
       await shot("activity-overview");
 
       await page.goto(`${origin}/dashboard/issues`);
-      await expect(page.getByText("Stalled").first()).toBeVisible();
+      await expect(page.getByText("No live work").first()).toBeVisible();
+      await expect(
+        page.getByTitle("Waiting for a free runner · 1.9 h active · waiting 26 min").first(),
+      ).toBeVisible();
       await shot("activity-issues");
 
       await page.goto(`${origin}/dashboard/issues/ENG-105`);
-      await expect(page.locator("[data-item-now]").first()).toHaveText(
-        "1.9 h active · waiting 26 min",
-      );
-      await expect(page.getByText("Waiting for a slot on agentbox.").first()).toBeVisible();
+      await expect(page.getByText("Waiting for a free runner.").first()).toBeVisible();
       await shot("activity-issue-page");
 
       await page.goto(`${origin}/dashboard/runners/${runner.id}`);
       await expect(
-        page.getByText("2 running · 2 waiting for this runner · 2 slots").first(),
+        page.getByText("2 running · 2 waiting for a free runner · 2 slots").first(),
       ).toBeVisible();
-      await expect(page.getByText("Waiting for this runner", { exact: true })).toHaveCount(2);
+      await expect(page.getByText("Waiting for a free runner", { exact: true })).toHaveCount(2);
       await shot("activity-runner");
       await page.close();
     }

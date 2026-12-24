@@ -21,8 +21,6 @@ import {
   unknownKeysWarning,
 } from "./resolve";
 
-export const NO_CLOSEOUT_POLICY = "no closeout policy";
-
 export type PolicyLoadOutcome =
   | { ok: true; policy: ResolvedPolicy; warnings: DecisionWarning[] }
   | Extract<PolicyLoadResult, { ok: false }>;
@@ -107,15 +105,6 @@ export const ROOT_FILE_MAX_BYTES = 65_536;
 export type RootFilesLoad =
   | { ok: true; files: ReadonlyMap<string, Uint8Array> }
   | { ok: false; message: string };
-
-export async function loadOriginMainRootFiles(
-  input: Pick<LoadPolicyInput, "repo" | "git">,
-  names: readonly string[],
-): Promise<RootFilesLoad> {
-  const confirmed = await confirmedOriginMain(input);
-  if (!confirmed.ok) return confirmed;
-  return filled(input, () => loadRootFilesAt(input, confirmed.commit, names));
-}
 
 export async function loadRootFilesAt(
   input: Pick<LoadPolicyInput, "repo" | "git">,

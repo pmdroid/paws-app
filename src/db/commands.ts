@@ -297,44 +297,6 @@ export function* pauseFromLinearSteps(
   return { applied: true };
 }
 
-export function* takeOverItemSteps(
-  q: Q,
-  itemId: string,
-  who: string,
-  now = Date.now(),
-): Steps<{ applied: boolean }> {
-  return yield* q.transaction(function* (tx3) {
-    const item = yield* getWorkItemSteps(tx3, itemId);
-    if (item === null || !transition(item.state, "take_over").ok) return { applied: false };
-    yield* applyWorkItemEventSteps(tx3, item.id, "take_over", { now, actor: who });
-    const sessionId = item.sessionKey ?? item.id;
-    const generation = yield* stopOutboxSessionSteps(tx3, OUTBOX_ACTIVITY.target, sessionId, now);
-    yield* enqueueOutboxOnceSteps(tx3, {
-      target: OUTBOX_ACTIVITY.target,
-      op: OUTBOX_ACTIVITY.op,
-      orderingKey: sessionId,
-      delivery: "stop",
-      generation,
-      idempotencyKey: `command:take-over:${sessionId}:${generation}`,
-      payload: {
-        sessionId,
-        kind: "response",
-        body: `Taken over by ${who}. Paws will not restart, verify or merge ${item.linearIdentifier}.`,
-        id: crypto.randomUUID(),
-      },
-      now,
-    });
-    yield* enqueueEndedSessionFaceSteps(tx3, {
-      sessionId,
-      generation,
-      item,
-      outcome: "manual",
-      now,
-    });
-    return { applied: true };
-  });
-}
-
 export function* drainCommandsSteps(
   q: Q,
   delivered: (command: LinearCommand) => void,
@@ -447,13 +409,4 @@ export async function submitCommand(
       self,
     ),
   );
-}
-
-export async function takeOverItem(
-  store: Db,
-  itemId: string,
-  who: string,
-  now = Date.now(),
-): Promise<{ applied: boolean }> {
-  return await store.transaction((q) => takeOverItemSteps(q, itemId, who, now));
 }

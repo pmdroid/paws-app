@@ -39,8 +39,7 @@ function target(number: number) {
   const id = `LOAD-${number}`;
   const branch = worktreeBranch({
     id,
-    linearIdentifier: id,
-    linearIssueId: id,
+    key: id,
     taskKey: null,
     continuesBranch: null,
   });

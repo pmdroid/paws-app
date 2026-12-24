@@ -1,4 +1,4 @@
-import { enqueueWorkspaceWebhookSteps } from "../db";
+import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
   amendQuestionRowSteps,
@@ -10,6 +10,7 @@ import {
   getWorkItemSteps,
   journal,
   latestCloseoutIdentitySteps,
+  linearSessionForQuestionSteps,
   listCloseoutRecoveriesSteps,
   markQuestionAnsweredSteps,
   promoteQuestionRowSteps,
@@ -19,6 +20,7 @@ import {
   type WorkItemRecord,
   type LinkAskKind,
 } from "../db";
+import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
 import { addLinkAskUrlSteps, removeLinkAskUrlSteps } from "./link-ask";
 import { elicitationBody } from "./note";
@@ -44,6 +46,7 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
+  expectedQuestionId?: string;
   deliveryId: string;
   body: string;
   answeredBy: string;
@@ -133,7 +136,11 @@ export function* answerSteps(
   if (yield* questionReplyConsumedSteps(q, reply.sessionId, reply.deliveryId))
     return { status: "duplicate" };
   const open = yield* findOpenQuestionSteps(q, reply.sessionId);
-  if (open === null) return { status: "unasked" };
+  if (
+    open === null ||
+    (reply.expectedQuestionId !== undefined && open.id !== reply.expectedQuestionId)
+  )
+    return { status: "unasked" };
   const answered = yield* answerQuestionSteps(q, open.id, {
     answer: selectedOption(open.options, reply.body) ?? reply.body,
     answeredBy: reply.answeredBy,
@@ -179,11 +186,19 @@ export function* answerQuestionSteps(
   if (!updated) return null;
   yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
-  if (answered !== null && (answered.kind === "agent" || answered.kind === "clarification"))
+  if (answered !== null && isActionableWait(answered))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.answered",
       itemId: answered.itemId,
       questionId: answered.id,
+      now,
+    });
+  if (answered !== null && answered.kind !== "github-auth")
+    yield* emitSessionMirrorEventSteps(q, {
+      itemId: answered.itemId,
+      kind: "question_answered",
+      eventId: `question:${answered.id}:answered`,
+      payload: { questionId: answered.id, answer: input.answer, answeredBy: input.answeredBy },
       now,
     });
   if (answered !== null) yield* promoteNextSteps(q, answered.sessionId, now);
@@ -285,7 +300,8 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  if (item.sessionKey !== question.sessionId && item.linearIssueId !== question.sessionId)
+  // Invariant: Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
+  if (item.sessionId !== question.sessionId && item.linearIssueId !== question.sessionId)
     return "its session moved";
   if (question.kind === "closeout-help")
     return yield* closeoutCandidateMovedSteps(q, question, item);
@@ -315,7 +331,20 @@ function* closeoutCandidateMovedSteps(
 
 function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   if (question.kind === "github-auth") return;
-  if (question.kind === "agent" || question.kind === "clarification") {
+  yield* emitSessionMirrorEventSteps(q, {
+    itemId: question.itemId,
+    kind: "question_opened",
+    eventId: `question:${question.id}:opened`,
+    payload: {
+      questionId: question.id,
+      questionKind: question.kind,
+      body: question.body,
+      options: question.options,
+      answerable: isPawsAnswerKind(question.kind),
+    },
+    now,
+  });
+  if (isActionableWait(question)) {
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.opened",
       itemId: question.itemId,
@@ -324,15 +353,17 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     });
   }
   if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
+  const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
+  if (linearSessionId === null) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "elicitation",
-    orderingKey: question.sessionId,
+    orderingKey: linearSessionId,
     delivery: "ordered",
     idempotencyKey: `question:${question.id}`,
     payload: {
       id: question.id,
-      sessionId: question.sessionId,
+      sessionId: linearSessionId,
       questionId: question.id,
       options: question.options,
       ...(question.kind === "visual-review"

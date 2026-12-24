@@ -1,3 +1,4 @@
+import { pawsSessionIdOf } from "./item-key";
 import {
   and,
   asc,
@@ -178,7 +179,7 @@ export function* bindLinearSessionTaskSteps(
   yield* q.exec(
     q.orm
       .update(workItem)
-      .set({ sessionKey: sessionId })
+      .set({ sessionKey: sessionId, sessionId: pawsSessionIdOf(sessionId) })
       .where(
         and(
           eq(workItem.delegationId, delegationId),
@@ -261,7 +262,10 @@ export function* activateLinearItemSteps(q: Q, sessionId: string, itemId: string
       .where(eq(linearSession.sessionId, sessionId)),
   );
   yield* q.exec(
-    q.orm.update(workItem).set({ sessionKey: sessionId }).where(eq(workItem.id, itemId)),
+    q.orm
+      .update(workItem)
+      .set({ sessionKey: sessionId, sessionId: pawsSessionIdOf(sessionId) })
+      .where(eq(workItem.id, itemId)),
   );
 }
 
@@ -982,4 +986,32 @@ export function* parentIssueSessionSteps(q: Q, issueId: string) {
       .limit(1),
   );
   return row?.sessionId ?? null;
+}
+
+export function* linearSessionForQuestionSteps(
+  q: Q,
+  question: { itemId: string; sessionId: string },
+): Steps<string | null> {
+  const { workItem } = q.t;
+  const item = yield* q.one(
+    q.orm
+      .select({ sessionId: workItem.sessionId, sessionKey: workItem.sessionKey })
+      .from(workItem)
+      .where(eq(workItem.id, question.itemId)),
+  );
+  if (!item || item.sessionId !== question.sessionId) return question.sessionId;
+  return item.sessionKey || null;
+}
+
+export function* pawsSessionForLinearSessionSteps(q: Q, linearSessionId: string): Steps<string> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ sessionId: workItem.sessionId })
+      .from(workItem)
+      .where(eq(workItem.sessionKey, linearSessionId))
+      .orderBy(desc(workItem.createdAt), desc(workItem.id))
+      .limit(1),
+  );
+  return row?.sessionId ?? pawsSessionIdOf(linearSessionId);
 }

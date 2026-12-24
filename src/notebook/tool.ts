@@ -12,28 +12,29 @@ import {
 } from "./notebook";
 
 export const NOTEBOOK_TOOL_DESCRIPTION =
-  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source, ideally in 200–400 characters. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
+  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
 
 type NotebookToolKind = Exclude<NotebookScopeKind, "channel">;
 
 const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
   repository:
-    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit.",
+    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000-character total limit.",
   project:
-    "`project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
+    "`project`: decisions and requirements shared by this project's issues; 12,000-character total limit.",
   user: "`user`: your notebook for this person, which only they can read; 4,000-character total limit.",
 };
 
 export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   notebook: `${KIND_DESCRIPTIONS.repository} ${KIND_DESCRIPTIONS.project}`,
   operations:
-    "Omit to read the current notebook. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
+    "Omit to read the current notebook, including entries the brief leaves out. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
   action:
-    "`add`: create an entry; exact duplicates are ignored. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
+    "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
-    "Required for add and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain.",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
   old_text:
-    "Required for patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. It selects the whole entry to replace or delete.",
+    "Required for edit, patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. For patch and remove it selects the whole entry to replace or delete. For edit it is the exact passage to replace and must occur only once in that entry.",
+  page: "Without operations, the page to read, from 1. A notebook too large for one answer is split into pages, and its first line says how many.",
   marks:
     "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
 } as const;
@@ -45,7 +46,7 @@ export const NOTEBOOK_TITLES: Record<NotebookScopeKind, string> = {
   user: "Your notebook",
 };
 
-const ACTIONS = ["add", "patch", "remove"] as const;
+const ACTIONS = ["add", "edit", "patch", "remove"] as const;
 
 export type NotebookToolScope = { kind: NotebookToolKind; id: string | null; absent?: string };
 
@@ -92,6 +93,7 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
             additionalProperties: false,
           },
         }),
+        page: described("page", { type: "integer", minimum: 1 }),
         ...(marks && {
           marks: described("marks", {
             type: "array",
@@ -119,17 +121,43 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
 const size = (kind: NotebookToolKind, notebook: Notebook) =>
   `${NOTEBOOK_TITLES[kind]}: ${notebook.size.toLocaleString("en-US")} of ${notebook.limit.toLocaleString("en-US")} characters.`;
 
+const ANSWER_BYTES = 15_000;
+
+function paged<T extends { body: string }>(entries: readonly T[], page: unknown) {
+  const pages: T[][] = [[]];
+  let used = 0;
+  for (const entry of entries) {
+    const bytes = Buffer.byteLength(entry.body) + 3;
+    if (used + bytes > ANSWER_BYTES && pages.at(-1)!.length) {
+      pages.push([]);
+      used = 0;
+    }
+    pages.at(-1)!.push(entry);
+    used += bytes;
+  }
+  const index = Math.min(Math.max(Math.trunc(Number(page) || 1), 1), pages.length) - 1;
+  return { entries: pages[index]!, index, count: pages.length };
+}
+
 const shown = (
   kind: NotebookToolKind,
   notebook: Notebook,
   entries: readonly { body: string }[] = notebook.entries,
-) => [size(kind, notebook), renderNotebook(entries) || "No entries yet."].join("\n");
+  page: unknown = 1,
+) => {
+  const part = paged(entries, page);
+  const pages =
+    part.count > 1 ? ` Page ${part.index + 1} of ${part.count}; read the others with page.` : "";
+  return [size(kind, notebook) + pages, renderNotebook(part.entries) || "No entries yet."].join(
+    "\n",
+  );
+};
 
 const counted = (entries: readonly { id: string; body: string }[], counts: NotebookMarkCounts) =>
   entries.map(({ id, body }) => {
     const { useful = 0, wrong = 0 } = counts.get(id) ?? {};
     const marked = useful || wrong ? ` (useful ${useful}, wrong ${wrong})` : "";
-    return { body: `[${id}]${marked} ${body}` };
+    return { id, body: `[${id}]${marked} ${body}` };
   });
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -140,8 +168,16 @@ function operation(raw: unknown, index: number): NotebookOperation {
   if (action === "add") return { action, content: text(args["content"]) };
   if (action === "patch")
     return { action, old_text: text(args["old_text"]), content: text(args["content"]) };
+  if (action === "edit") {
+    const content = args["content"];
+    return {
+      action,
+      old_text: text(args["old_text"]),
+      ...(typeof content === "string" && { content }),
+    };
+  }
   if (action === "remove") return { action, old_text: text(args["old_text"]) };
-  throw new Error(`operation ${index + 1}: action must be add, patch or remove`);
+  throw new Error(`operation ${index + 1}: action must be add, edit, patch or remove`);
 }
 
 export function notebookHostTool(input: {
@@ -208,9 +244,9 @@ export function notebookHostTool(input: {
       const entries = input.marks
         ? counted(notebook.entries, await notebookMarkCounts(db, scope))
         : notebook.entries;
-      const reply = shown(kind, notebook, entries);
+      const reply = shown(kind, notebook, entries, args["page"]);
       await input.used?.(scope, {
-        entryIds: notebook.entries.map((entry) => entry.id),
+        entryIds: paged(entries, args["page"]).entries.map((entry) => entry.id),
         chars: reply.length,
       });
       return reply;

@@ -80,7 +80,9 @@ export async function readOverview(
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const scope = options.sessionIds === undefined ? undefined : visible.map((record) => record.id);
   const changed = await store.run((q) => listLastWorkItemEventTimesSteps(q, scope));
-  const listed = await listedRecords(store, visible, facts, nowMs, changed);
+  const listed = await listedRecords(store, visible, facts, nowMs, changed, {
+    allNativeFinished: false,
+  });
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const questions: OverviewQuestion[] = (
@@ -190,7 +192,7 @@ function* overviewReadsSteps(
   );
   const edges = yield* listTaskBlockersForIssuesSteps(
     q,
-    records.map((record) => record.linearIssueId),
+    records.flatMap((record) => record.linearIssueId ?? []),
   );
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
   return {

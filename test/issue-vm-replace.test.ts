@@ -73,9 +73,9 @@ async function rows(db: Db): Promise<IssueVm[]> {
   return found as IssueVm[];
 }
 
-async function savedSession(db: Db) {
+async function savedSession(db: Db, agent: "claude" | "opencode", sessionId: string) {
   return db.run(function* (q) {
-    const run = yield* insertRunSteps(q, { itemId: "item-1", now: NOW, agent: "claude" });
+    const run = yield* insertRunSteps(q, { itemId: "item-1", now: NOW, agent });
     yield* q.exec(
       q.orm.update(q.t.workItem).set({ currentRunId: run.id }).where(eq(q.t.workItem.id, "item-1")),
     );
@@ -87,9 +87,9 @@ async function savedSession(db: Db) {
         workspaceId: "acme",
         runnerId: "runner-old",
         ownerUserId: "ada",
-        agent: "claude",
+        agent,
         agentVersion: "2.1.0",
-        sessionId: "session-1",
+        sessionId,
         workspacePath: "/work",
         commitSha: "abc123",
         turn: 2,
@@ -105,7 +105,7 @@ async function savedSession(db: Db) {
   });
 }
 
-function runners(db: Db, oldVm: string) {
+function runners(db: Db, oldVm: string, agent: "claude" | "opencode") {
   return db.run(function* (q) {
     for (const id of ["runner-old", "runner-new"])
       yield* q.exec(
@@ -123,7 +123,7 @@ function runners(db: Db, oldVm: string) {
     yield* q.exec(
       q.orm.insert(q.t.runnerAgent).values({
         runnerId: "runner-new",
-        agent: "claude",
+        agent,
         version: "2.1.0",
         status: "current",
         reportedAt: NOW,
@@ -148,11 +148,13 @@ function spendLimit(db: Db, monthlyLimitUsd: number) {
 }
 
 describePglite((connect) => {
-  test("a failed record is replaced through admission, keeps its session, and the old VM is deleted", async () => {
+  const agents: ("claude" | "opencode")[] = ["claude", "opencode"];
+  test.each(agents)("a replaced VM keeps its %s session and deletes the old VM", async (agent) => {
+    const sessionId = agent === "opencode" ? "ses_previous" : "session-1";
     const w = await world(connect, "host");
-    const runId = await savedSession(w.db);
+    const runId = await savedSession(w.db, agent, sessionId);
     const old = await failedVm(w);
-    await runners(w.db, old);
+    await runners(w.db, old, agent);
 
     const [result] = await createIssueVmReplacer(w.db, options(w)).sweep();
     const [before, replacement] = await rows(w.db);
@@ -160,7 +162,7 @@ describePglite((connect) => {
       failed: old,
       outcome: "replaced",
       vm: replacement!.id,
-      session: { runId, generation: 3, sessionId: "session-1" },
+      session: { runId, generation: 3, sessionId },
       oldDeleted: true,
     });
     expect(before).toMatchObject({ id: old, state: "failed" });
@@ -190,11 +192,11 @@ describePglite((connect) => {
     );
     await w.db.transaction(discardStaleAgentSessionsSteps);
     const restore = await w.db.run((q) =>
-      planSessionRestoreSteps(q, { runId, agent: "claude", targetRunnerId: "runner-new" }),
+      planSessionRestoreSteps(q, { runId, agent, targetRunnerId: "runner-new" }),
     );
     expect(restore).toMatchObject({
       eligible: true,
-      restoreSession: { generation: 3, sessionId: "session-1" },
+      restoreSession: { generation: 3, sessionId, agent },
       sourceRunnerId: "runner-old",
     });
 

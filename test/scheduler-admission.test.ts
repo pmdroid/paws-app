@@ -187,7 +187,7 @@ test("a task_block dependency is admitted only after its blocker item is merged"
       });
     await exec(
       db,
-      sql`INSERT INTO task_block(blocker_linear_issue_id, blocked_linear_issue_id) VALUES('a', 'b')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'a', 'linear', 'b')`,
     );
     const blocker = ids.get("a");
     const blocked = ids.get("b");
@@ -211,11 +211,11 @@ test("a longer task_block chain is admitted before an unrelated ready item", asy
     }
     await exec(
       db,
-      sql`INSERT INTO task_block(blocker_linear_issue_id, blocked_linear_issue_id) VALUES('lin-item-a', 'lin-item-b')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-a', 'linear', 'lin-item-b')`,
     );
     await exec(
       db,
-      sql`INSERT INTO task_block(blocker_linear_issue_id, blocked_linear_issue_id) VALUES('lin-item-b', 'lin-item-c')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-b', 'linear', 'lin-item-c')`,
     );
     const admitted = await workspaceDispatch(db, {
       now: 1000,
@@ -240,7 +240,7 @@ test("task_block depth stays on the active item when a merged row shares its iss
     );
     await exec(
       db,
-      sql`INSERT INTO task_block(blocker_linear_issue_id, blocked_linear_issue_id) VALUES('lin-item-a', 'lin-item-b')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-a', 'linear', 'lin-item-b')`,
     );
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ["a", "d"]);
   } finally {

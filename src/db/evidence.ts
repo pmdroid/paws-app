@@ -1,3 +1,4 @@
+import { itemVisibleWith } from "./visible-items";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { closeoutEvidenceObject, evidenceObject } from "./schema-pg";
@@ -149,15 +150,14 @@ export function* listCloseoutEvidenceObjectsSteps(q: Q, tasks: readonly string[]
   );
 }
 
-export function* getCloseoutEvidenceObjectSteps(q: Q, task: string, path: string) {
-  const row = yield* q.one(
-    q.orm
-      .select()
-      .from(q.t.closeoutEvidenceObject)
-      .where(
-        and(eq(q.t.closeoutEvidenceObject.task, task), eq(q.t.closeoutEvidenceObject.path, path)),
-      ),
-  );
+export function* getCloseoutEvidenceObjectSteps(q: Q, task: string, path: string, lock = false) {
+  const found = q.orm
+    .select()
+    .from(q.t.closeoutEvidenceObject)
+    .where(
+      and(eq(q.t.closeoutEvidenceObject.task, task), eq(q.t.closeoutEvidenceObject.path, path)),
+    );
+  const row = yield* q.one(lock ? found.for("update") : found);
   return row ?? null;
 }
 
@@ -198,11 +198,7 @@ export function* closeoutTasksOfItemSteps(q: Q, ref: string, sessionIds?: readon
       .where(or(eq(q.t.workItem.id, ref), eq(q.t.workItem.linearIdentifier, ref))),
   );
   const items = rows
-    .filter(
-      (item) =>
-        sessionIds === undefined ||
-        (item.sessionKey !== null && sessionIds.includes(item.sessionKey)),
-    )
+    .filter((item) => sessionIds === undefined || itemVisibleWith(item, sessionIds))
     .map((item) => item.id);
   if (items.length === 0) return [];
   const tasks = yield* q.all(

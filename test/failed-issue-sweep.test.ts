@@ -9,7 +9,7 @@ import {
 } from "../src/db";
 import { intakeDelegatedIssue } from "../src/intake";
 import { createFakeTracker } from "../src/linear";
-import { ISSUE_CLOSED_RESPONSE, sweepFailedIssues } from "../src/loop";
+import { issueClosedResponse, sweepFailedIssues } from "../src/loop";
 import { tempStore } from "./pglite";
 
 const cleanup: (() => unknown)[] = [];
@@ -72,11 +72,11 @@ test("a failed item whose issue is Done is cancelled once, and a second round do
   expect(await f.sweep()).toEqual([{ itemId: f.item.id, outcome: "cancelled" }]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
   expect(f.notified).toEqual([f.item.id]);
-  expect(await f.responses()).toEqual([ISSUE_CLOSED_RESPONSE.completed]);
+  expect(await f.responses()).toEqual([issueClosedResponse("completed", "Linear")]);
 
   expect(await f.sweep()).toEqual([]);
   expect(f.tracker.issueClosureReads).toEqual([["issue"]]);
-  expect(await f.responses()).toEqual([ISSUE_CLOSED_RESPONSE.completed]);
+  expect(await f.responses()).toEqual([issueClosedResponse("completed", "Linear")]);
 });
 
 test("a failed item whose open issue is archived is cancelled", async () => {

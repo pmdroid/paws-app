@@ -1,13 +1,22 @@
 import type {
+  LinkAskDecisionName,
   LinkAskKind,
   StatusBypassAsk,
+  StatusLinkAsk,
   StatusQuestion,
-  StatusReviewRounds,
   StatusRiskAsk,
+  StatusReviewRounds,
   StatusRiskCarryOver,
   StatusSpendAsk,
 } from "../contract";
 import { esc } from "./format";
+import {
+  clearTextDrafts,
+  onClearTextDrafts,
+  readTextDraft,
+  writeTextDraft,
+  type DraftTarget,
+} from "./draft-store";
 
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
@@ -69,77 +78,400 @@ const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds" | "spend">, str
 export const LINK_ASK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can decide.";
 
-const drafts = new Map<string, string>();
+export const LINK_ASK_SOURCELESS_ANSWERERS =
+  "Only the person who started this work or a workspace admin can decide.";
+
+function answerersLine(kind: LinkAskKind, sourceless: boolean): string {
+  return sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[kind]}`;
+}
+
 const selections = new Map<string, Set<string>>();
+
+interface LinkAskTarget {
+  itemId: string;
+  sessionId: string;
+  head: string;
+  revision: string;
+}
+
+interface LinkAskTargetInput {
+  id: string;
+  itemId: string;
+  runId?: string | null;
+  linkAsk?: { head?: string; kind?: string } | null;
+  sessionId?: string;
+  head?: string;
+  kind?: string;
+}
+
+const targets = new Map<string, LinkAskTarget>();
+
+onClearTextDrafts(() => {
+  targets.clear();
+});
+
+function legacyLinkTarget(id: string, field: string): DraftTarget {
+  return { form: "link-ask", itemId: "", targetId: id, field };
+}
+
+function linkAskTarget(id: string, field: string): DraftTarget | null {
+  const target = targets.get(id);
+  if (!target) return null;
+  return {
+    form: "link-ask",
+    itemId: target.itemId,
+    targetId: id,
+    field,
+    sessionId: target.sessionId,
+    revision: target.revision,
+    head: target.head,
+  };
+}
+
+export function rememberLinkAskTarget(input: LinkAskTargetInput): void {
+  const previous = targets.get(input.id);
+  const sessionId =
+    input.sessionId !== undefined
+      ? input.sessionId
+      : input.runId
+        ? input.runId
+        : (previous?.sessionId ?? "");
+  const head =
+    input.head !== undefined
+      ? input.head
+      : input.linkAsk !== undefined
+        ? (input.linkAsk?.head ?? "")
+        : (previous?.head ?? "");
+  const revision =
+    input.kind !== undefined
+      ? input.kind
+      : input.linkAsk !== undefined
+        ? (input.linkAsk?.kind ?? "")
+        : (previous?.revision ?? "");
+  const changed =
+    previous !== undefined &&
+    (previous.itemId !== input.itemId ||
+      previous.sessionId !== sessionId ||
+      previous.head !== head ||
+      previous.revision !== revision);
+  targets.set(input.id, { itemId: input.itemId, sessionId, head, revision });
+  if (!changed) return;
+  clearTextDrafts("link-ask", input.id);
+}
+
+function discardLinkAskButton(questionId: string, hasDraft: boolean): string {
+  return hasDraft
+    ? `<button class="btn" type="button" data-discard-link-ask="${esc(questionId)}">Discard draft</button>`
+    : "";
+}
 const messages = new Map<string, string>();
 const pending = new Set<string>();
+/* Invariant: Decisions this page sent; the card stays locked until the next refresh drops it. */
+const sent = new Set<string>();
+/* Why: Decisions the server refused for this person; retrying would be refused again. */
+const refused = new Set<string>();
+
+export type LinkAskOutcome = "sent" | "refused" | "failed";
+
+const USUAL_DECISIONS: Partial<Record<LinkAskKind, readonly LinkAskDecisionName[]>> = {
+  question: ["answer"],
+  rounds: ["rethink", "continue", "split", "stop"],
+  spend: ["continue", "split", "stop"],
+};
+
+export function linkAskOffers(ask: StatusLinkAsk, decision: LinkAskDecisionName): boolean {
+  if (decision === "split") {
+    const offered = ask.kind === "rounds" ? !!ask.rounds?.split : !!ask.spend?.split;
+    if (!offered) return false;
+  }
+  return (ask.decisions ?? USUAL_DECISIONS[ask.kind] ?? []).includes(decision);
+}
+
+export interface LinkAskCardOptions {
+  linear?: boolean;
+  sourceless?: boolean;
+}
 
 export function linkAskAnchor(hash: string): boolean {
   return Object.values(LINK_ASK_ANCHORS).includes(hash.replace(/^#/, ""));
 }
 
-export function linkAskCard(question: StatusQuestion): string {
+export function linkAskCard(question: StatusQuestion, options: LinkAskCardOptions = {}): string {
+  const sourceless = options.sourceless ?? false;
   const ask = question.linkAsk;
+  if (ask) rememberLinkAskTarget(question);
   if (!ask) return "";
-  if (ask.kind === "bypass" && ask.bypass) return bypassCard(question, ask.bypass);
-  if (ask.kind === "risk" && ask.risk) return riskCard(question, ask.risk);
-  if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass);
+  if (ask.kind === "bypass" && ask.bypass) return bypassCard(question, ask.bypass, sourceless);
+  if (ask.kind === "risk" && ask.risk) return riskCard(question, ask.risk, sourceless);
+  if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass, sourceless);
   const id = question.id;
-  const busy = pending.has(id);
-  const disabled = busy ? ' disabled=""' : "";
+  const disabled = linkAskLocked(id) ? ' disabled=""' : "";
+  const limit = ask.kind === "rounds" || ask.kind === "spend";
   const buttons =
     ask.kind === "question"
       ? `<button class="btn primary" type="submit" name="decision" value="answer"${disabled}>Send answer</button>`
-      : ask.kind === "rounds"
-        ? `<button class="btn primary" type="submit" name="decision" value="rethink"${disabled}>Rethink the approach</button><button class="btn" type="submit" name="decision" value="continue"${disabled}>Keep going</button><button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
-        : ask.kind === "spend"
-          ? `<button class="btn primary" type="submit" name="decision" value="continue"${disabled}>${esc(keepGoingLabel(ask.spend?.stepUsd ?? 0))}</button>${ask.spend?.split ? `<button class="btn" type="submit" name="decision" value="split"${disabled}>Split the issue</button>` : ""}<button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
-          : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
-  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${HEADINGS[ask.kind]}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask.rounds) : ""}${ask.spend ? spendBudget(ask.spend) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[ask.kind]}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+      : ask.kind === "rounds" || ask.kind === "spend"
+        ? limitButtons(ask, disabled)
+        : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
+  const linear = options.linear !== false ? ` ${LINEAR_REPLY[ask.kind]}` : "";
+  const heading = ask.spend
+    ? spendHeading(ask.spend)
+    : ask.rounds
+      ? roundsHeading(ask.rounds)
+      : esc(ask.title) || HEADINGS[ask.kind];
+  const lead = ask.spend
+    ? `<p>${spendLead(ask)}</p>`
+    : ask.rounds
+      ? roundsLead(ask)
+      : ask.detail
+        ? `<p>${esc(ask.detail)}</p>`
+        : "";
+  const draft = linkAskDraft(id);
+  const textarea = `<textarea name="note" rows="2" maxlength="10000" aria-label="${NOTE_LABELS[ask.kind]}"${limit ? ' placeholder="Optional. The agent gets it with your choice."' : ""}>${esc(draft)}</textarea>`;
+  const note = limit
+    ? `<details class="issue-decision-note"${draft ? " open" : ""}><summary>Add a note for the agent</summary>${textarea}</details>`
+    : `<label class="field"><span>${NOTE_LABELS[ask.kind]}</span>${textarea}</label>`;
+  const who = `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+  return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="issue-decision link-ask" aria-labelledby="link-ask-${esc(id)}" aria-describedby="link-ask-kind-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><h2 id="link-ask-${esc(id)}">${heading}</h2><span class="sr-only" id="link-ask-kind-${esc(id)}">${ask.spend ? spendKind(ask.spend) : HEADINGS[ask.kind]}</span>${lead}${ask.rounds ? roundsFolds(ask.rounds) : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${note}<div class="row wrap issue-decision-actions">${buttons}</div><small class="issue-decision-who">${who}</small><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p>${discardLinkAskButton(id, draft !== "")}</form></section>`;
 }
 
-function ruleCard(question: StatusQuestion, rules: StatusBypassAsk): string {
+function limitButtons(ask: StatusLinkAsk, disabled: string): string {
+  const offered = (
+    [
+      ["continue", ask.spend ? keepGoingLabel(ask.spend) : allowRoundsLabel(ask.rounds)],
+      ["rethink", "Rethink the approach"],
+      ["split", "Split the issue"],
+      ["stop", "Stop"],
+    ] as const
+  ).filter(([decision]) => linkAskOffers(ask, decision));
+  const recommended = !!ask.rounds?.recommendSplit && linkAskOffers(ask, "split");
+  const ordered = recommended
+    ? [
+        ...offered.filter(([decision]) => decision === "split"),
+        ...offered.filter(([decision]) => decision === "rethink"),
+        ...offered.filter(([decision]) => decision === "continue"),
+        ...offered.filter(([decision]) => decision === "stop"),
+      ]
+    : offered;
+  return ordered
+    .map(
+      ([decision, label], index) =>
+        `<button class="btn${index === 0 ? " primary" : ""}" type="submit" name="decision" value="${decision}"${disabled}>${esc(label)}</button>`,
+    )
+    .join("");
+}
+
+function allowRoundsLabel(rounds: StatusReviewRounds | undefined): string {
+  return rounds?.limit ? `Allow ${rounds.limit} more rounds` : "Allow more rounds";
+}
+
+function ruleCard(question: StatusQuestion, rules: StatusBypassAsk, sourceless: boolean): string {
   const ask = question.linkAsk!;
   const id = question.id;
-  const busy = pending.has(id) ? ' disabled=""' : "";
+  rememberLinkAskTarget(question);
+  const busy = linkAskLocked(id) ? ' disabled=""' : "";
   const head = ask.head.slice(0, 7);
+  const draft = linkAskDraft(id);
   const list = rules.checks
     .map(
       (rule) =>
         `<div class="bypass-check"><p><b>${esc(rule.id)}</b> <span class="tag failed">Failed</span></p>${rule.finding ? `<div class="bypass-finding">${esc(rule.finding)}</div>` : ""}</div>`,
     )
     .join("");
-  return `<section id="${LINK_ASK_ANCHORS.rule}" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">${HEADINGS.rule}</h2></div><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${list}<label class="field"><span>${NOTE_LABELS.rule}</span><span class="muted">Required. Saved with your name in Audit history and, on Approve, in the pull request body.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.rule}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${APPROVE.rule}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted"><b>Approve</b> accepts the break for commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(rules.policyDigest))}</span> only; the next commit checks the rule again. <b>Send back</b> hands the finding to the agent.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  return `<section id="${LINK_ASK_ANCHORS.rule}" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">${HEADINGS.rule}</h2></div><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${list}<label class="field"><span>${NOTE_LABELS.rule}</span><span class="muted">Required. Saved with your name in Audit history and, on Approve, in the pull request body.</span><textarea name="note" rows="3" maxlength="10000">${esc(draft)}</textarea></label><p class="muted">${answerersLine("rule", sourceless)}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${APPROVE.rule}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted"><b>Approve</b> accepts the break for commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(rules.policyDigest))}</span> only; the next commit checks the rule again. <b>Send back</b> hands the finding to the agent.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p>${discardLinkAskButton(id, draft !== "")}</form></div></section>`;
 }
 
 function dollars(usd: number): string {
   return `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 }
 
-export function keepGoingLabel(stepUsd: number): string {
-  return `Keep going (+${dollars(stepUsd)})`;
+function turnCount(count: number): string {
+  return `${count} ${count === 1 ? "turn" : "turns"}`;
 }
 
-function spendBudget(spend: StatusSpendAsk): string {
-  const split = spend.split ? " <b>Split the issue</b> files smaller issues instead." : "";
-  return `<p class="muted"><b>Keep going</b> raises the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
+function plural(count: number, word: string): string {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
 }
 
-function reviewRounds(rounds: StatusReviewRounds): string {
-  const list = rounds.rounds
+export function spendLimits(spend: StatusSpendAsk): "spend" | "turns" | "both" {
+  if (!spend.turns) return "spend";
+  return spend.underBudget ? "turns" : "both";
+}
+
+function spendKind(spend: StatusSpendAsk): string {
+  const limits = spendLimits(spend);
+  return limits === "spend"
+    ? HEADINGS.spend
+    : limits === "turns"
+      ? "Agent turn limit"
+      : "Agent turn limit and spend budget";
+}
+
+function spendHeading(spend: StatusSpendAsk): string {
+  const limits = spendLimits(spend);
+  return limits === "both"
+    ? "Both limits have been reached"
+    : limits === "turns"
+      ? `All ${spend.turns!.limit} agent turns used`
+      : `The agent used its ${dollars(spend.budgetUsd)} budget`;
+}
+
+export function spendRaises(spend: StatusSpendAsk): string[] {
+  const limits = spendLimits(spend);
+  return [
+    ...(spend.turns ? [turnCount(spend.turns.step)] : []),
+    ...(limits === "turns" ? [] : [dollars(spend.stepUsd)]),
+  ];
+}
+
+export function keepGoingLabel(spend: StatusSpendAsk): string {
+  return `Keep going (+${spendRaises(spend).join(", +")})`;
+}
+
+function spendLead(ask: StatusLinkAsk): string {
+  const spend = ask.spend!;
+  const limits = spendLimits(spend);
+  const budget = dollars(spend.budgetUsd);
+  const raised = dollars(spend.budgetUsd + spend.stepUsd);
+  const keep = !linkAskOffers(ask, "continue")
+    ? ""
+    : limits === "turns"
+      ? ` Adding ${turnCount(spend.turns!.step)} raises the limit to ${spend.turns!.limit + spend.turns!.step} and keeps the ${budget} spend cap.`
+      : limits === "spend"
+        ? ` Adding ${dollars(spend.stepUsd)} raises the limit to ${raised} for this issue.`
+        : ` Continuing raises the limits for this issue to ${spend.turns!.limit + spend.turns!.step} turns and ${raised}.`;
+  const lead =
+    limits === "turns"
+      ? "Paws paused before starting another turn."
+      : limits === "spend"
+        ? "Paws paused before the next turn."
+        : "Paws needs permission to start another turn.";
+  const split = linkAskOffers(ask, "split")
+    ? " Split the issue asks the agent for a split proposal instead of more work."
+    : "";
+  const stop = linkAskOffers(ask, "stop") ? " Stop ends the work; the branch keeps it." : "";
+  return `${lead}${keep}${split}${stop}`;
+}
+
+function roundsHeading(rounds: StatusReviewRounds): string {
+  const used = rounds.rounds.length;
+  return rounds.limit !== null && used === rounds.limit
+    ? `All ${plural(used, "review round")} used`
+    : `${plural(used, "review round")} failed`;
+}
+
+function roundsLead(ask: StatusLinkAsk): string {
+  const rounds = ask.rounds!;
+  const open = rounds.open.length;
+  const used = rounds.rounds.length;
+  const recurring = recurringClass(rounds);
+  const state = `${plural(open, "finding")} ${open === 1 ? "remains" : "remain"} open after ${plural(used, "independent review")}.`;
+  const named = recurring ? ` The class of bug that keeps coming back is “${esc(recurring)}”.` : "";
+  const choices = [
+    linkAskOffers(ask, "continue")
+      ? `${esc(allowRoundsLabel(rounds))} lets the agent keep fixing the open findings.`
+      : "",
+    linkAskOffers(ask, "rethink")
+      ? "Rethink the approach restarts the agent with these findings and your note."
+      : "",
+    linkAskOffers(ask, "split")
+      ? "Split the issue asks the agent for a split proposal instead of more fixes."
+      : "",
+    linkAskOffers(ask, "stop") ? "Stop ends the work; the branch keeps it." : "",
+  ].filter(Boolean);
+  const recommend =
+    rounds.recommendSplit && linkAskOffers(ask, "split")
+      ? `<p class="link-ask-recommend"><b>Recommended: split.</b> ${esc(rounds.recommendSplit)}</p>`
+      : "";
+  return `<p>${state}${named}${choices.length ? ` ${choices.join(" ")}` : ""}</p>${recommend}`;
+}
+
+function recurringClass(rounds: StatusReviewRounds): string | null {
+  const named = rounds.bugClass;
+  return named !== null && rounds.open.some((finding) => finding.bugClass === named) ? named : null;
+}
+
+function roundsFolds(rounds: StatusReviewRounds): string {
+  const recurring = recurringClass(rounds);
+  const count = recurring
+    ? `${rounds.open.filter((finding) => finding.bugClass === recurring).length} recurring`
+    : `${rounds.open.length} open`;
+  const findings = rounds.open
+    .map(
+      (finding, index) =>
+        `${index + 1}. ${esc(finding.severity)} ${esc(finding.location)}: ${esc(finding.bugClass)}`,
+    )
+    .join("\n");
+  const history = rounds.rounds
     .map(
       (round, index) =>
-        `<li>Round ${index + 1}: <span class="mono">${esc(round.head.slice(0, 7))}</span>, ${round.findings} ${round.findings === 1 ? "finding" : "findings"}</li>`,
+        `Round ${index + 1}    ${esc(round.head.slice(0, 7))}    ${plural(round.findings, "finding")}`,
     )
-    .join("");
-  const open = rounds.open
-    .map(
-      (finding) =>
-        `<li><b>${esc(finding.severity)}</b> <span class="mono">${esc(finding.location)}</span>: ${esc(finding.bugClass)}</li>`,
-    )
-    .join("");
-  const more = rounds.limit === null ? "more rounds" : `${rounds.limit} more rounds`;
-  return `<h3>Rounds</h3><ol class="review-rounds">${list}</ol>${open ? `<h3>Still open</h3><ul class="review-open">${open}</ul>` : ""}<p class="muted"><b>Rethink the approach</b> restarts the agent with these findings and your note. <b>Keep going</b> allows ${esc(more)}. <b>Stop</b> ends the work; the branch keeps it.</p>`;
+    .join("\n");
+  const open = findings
+    ? `<details class="issue-decision-fold" open><summary>Open findings<small class="end">${count}</small></summary><pre class="review-open">${findings}</pre></details>`
+    : "";
+  const past = history
+    ? `<details class="issue-decision-fold"><summary>Review rounds<small class="end">${plural(rounds.rounds.length, "failed round")}</small></summary><pre class="review-rounds">${history}</pre></details>`
+    : "";
+  return `${open}${past}`;
+}
+
+export interface LinkAskLimitRow {
+  limit: "turns" | "spend" | "rounds" | "diff";
+  label: string;
+  value: string;
+  reached: boolean;
+}
+
+/* Invariant: Used against configured for each limit the ask carries, for the rail. A spend ask always has the spend row, and the turn row when the turn limit stopped the work; a rounds ask has the rounds. */
+export function linkAskLimitRows(ask: StatusLinkAsk): LinkAskLimitRow[] {
+  if (ask.spend) {
+    const spend = ask.spend;
+    const turns: LinkAskLimitRow[] = spend.turns
+      ? [
+          {
+            limit: "turns",
+            label: "Agent turns",
+            value: `${spend.turns.count} of ${spend.turns.limit}`,
+            reached: true,
+          },
+        ]
+      : [];
+    const diff: LinkAskLimitRow[] = spend.diff
+      ? [
+          {
+            limit: "diff",
+            label: "Latest diff",
+            value: `${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${plural(spend.diff.files, "file")}`,
+            reached: false,
+          },
+        ]
+      : [];
+    return [
+      ...turns,
+      {
+        limit: "spend",
+        label: "Agent spend",
+        value: `$${spend.spentUsd.toFixed(2)} of ${dollars(spend.budgetUsd)}`,
+        reached: spendLimits(spend) !== "turns",
+      },
+      ...diff,
+    ];
+  }
+  if (ask.rounds) {
+    const used = ask.rounds.rounds.length;
+    const limit = ask.rounds.limit;
+    return [
+      {
+        limit: "rounds",
+        label: "Review rounds",
+        value: limit !== null && used <= limit ? `${used} of ${limit}` : `${used} failed`,
+        reached: true,
+      },
+    ];
+  }
+  return [];
 }
 
 const BYPASS_MODES = [
@@ -159,16 +491,27 @@ const STATE_LABELS: Record<string, string> = {
   independence: "needs another model",
 };
 
-function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string {
-  if (!check.finding.trim()) return "";
-  const lines = check.finding.trimEnd().split("\n");
-  return `<div class="decision-log"><pre class="decision-log-tail">${esc(lines.slice(-3).join("\n"))}</pre><details id="bypass-log-${esc(id)}-${esc(check.id)}"><summary ><span class="decision-show-log">Show full log</span><span class="decision-hide-log">Hide full log</span></summary><pre>${esc(check.finding)}</pre></details></div>`;
+function checkState(check: StatusBypassAsk["checks"][number]): string {
+  return `${STATE_LABELS[check.state] ?? check.state}${check.attempt === null ? "" : ` · attempt ${check.attempt}`}`;
 }
 
-function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
+function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string {
+  const finding = check.finding.trimEnd();
+  const summary = `<summary><span class="mono">${esc(check.id)}</span><small class="end">${esc(checkState(check))}</small></summary>`;
+  return `<details class="issue-failure" id="bypass-log-${esc(id)}-${esc(check.id)}" open>${summary}${finding.trim() ? `<pre>${esc(finding)}</pre>` : '<p class="muted">The check left no output.</p>'}</details>`;
+}
+
+function bypassCard(
+  question: StatusQuestion,
+  bypass: StatusBypassAsk,
+  sourceless: boolean,
+): string {
   const ask = question.linkAsk!;
   const id = question.id;
-  const busy = pending.has(id) ? ' disabled=""' : "";
+  rememberLinkAskTarget(question);
+  const busy = linkAskLocked(id) ? ' disabled=""' : "";
+  const reasonDraft = bypassReason(id, "");
+  const guidanceDraft = linkAskDraft(id);
   const head = `<span class="mono">${esc(ask.head.slice(0, 7))}</span>`;
   const mode = bypassModes.get(id) ?? "approve";
   const single = bypass.checks.length === 1 ? bypass.checks[0] : undefined;
@@ -176,14 +519,7 @@ function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
   const title = single
     ? `<span class="mono">${esc(single.id)}</span> ${esc(STATE_LABELS[single.state] ?? single.state)}${single.attempt === null ? "" : ` · attempt ${single.attempt}`}`
     : `${bypass.checks.length} failed checks`;
-  const logs = single
-    ? bypassLog(id, single)
-    : bypass.checks
-        .map(
-          (check) =>
-            `<div><h3><span class="mono">${esc(check.id)}</span> ${esc(STATE_LABELS[check.state] ?? check.state)}${check.attempt === null ? "" : ` · attempt ${check.attempt}`}</h3>${bypassLog(id, check)}</div>`,
-        )
-        .join("");
+  const logs = bypass.checks.map((check) => bypassLog(id, check)).join("");
   const passed = bypass.passed.length
     ? `<p class="decision-meta" title="${esc(bypass.passed.join(", "))}">${bypass.passed.length} other ${bypass.passed.length === 1 ? "check" : "checks"} passed</p>`
     : "";
@@ -199,14 +535,14 @@ function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
             `<label class="decision-chip"><input type="checkbox" name="check" value="${esc(check.id)}"${chosen.has(check.id) ? ' checked=""' : ""}${busy}><span class="mono">${esc(check.id)}</span></label>`,
         )
         .join("")}</fieldset>`;
-  const help = `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.bypass}`;
+  const help = answerersLine("bypass", sourceless);
   const reasonLabel = single ? `Why bypass ${esc(single.id)}?` : "Why bypass the selected checks?";
   const panels = BYPASS_MODES.map(([value, , button]) => {
     const field =
       value === "approve"
-        ? `${checks}<label class="decision-field"><span>${reasonLabel}</span><textarea id="bypass-reason-${esc(id)}" name="reason" rows="3" maxlength="10000" aria-required="true" placeholder="Required. Saved with your name in Audit history and the pull request body.">${esc(bypassReason(id, ""))}</textarea></label>`
+        ? `${checks}<label class="decision-field"><span>${reasonLabel}</span><textarea id="bypass-reason-${esc(id)}" name="reason" rows="3" maxlength="10000" aria-required="true" placeholder="Required. Saved with your name in Audit history and the pull request body.">${esc(reasonDraft)}</textarea></label>`
         : value === "changes"
-          ? `<label class="decision-field"><span>Guidance for the agent</span><textarea id="bypass-guidance-${esc(id)}" name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label>`
+          ? `<label class="decision-field"><span>Guidance for the agent</span><textarea id="bypass-guidance-${esc(id)}" name="note" rows="3" maxlength="10000">${esc(guidanceDraft)}</textarea></label>`
           : `<p>Stop this item and keep its branch?</p>`;
     const scope =
       value === "approve"
@@ -219,17 +555,19 @@ function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
     const disabled = value === "approve" && chosen.size === 0 ? ' disabled=""' : busy;
     return `<div class="decision-panel" data-mode="${value}">${field}<p class="decision-meta">${help}${scope}</p><button class="btn primary decision-submit" ${action}${disabled}>${button}</button></div>`;
   }).join("");
-  return `<section id="closeout" class="issue-line-section closeout-decision" aria-labelledby="link-ask-${esc(id)}"><h2 id="link-ask-${esc(id)}">Closeout decision <span class="decision-meta">${title} · ${head}</span></h2>${logs}${passed}<form id="bypass-${esc(id)}" class="decision-form" data-link-ask="${esc(id)}" data-bypass="${esc(ask.head)}"><fieldset class="decision-picker"><legend class="sr-only">Closeout action</legend>${picker}</fieldset>${panels}<p class="decision-meta" role="status">${esc(messages.get(id) ?? "")}</p></form></section>`;
+  return `<section id="closeout" class="issue-line-section closeout-decision" aria-labelledby="link-ask-${esc(id)}"><h2 id="link-ask-${esc(id)}">Closeout decision <span class="decision-meta">${title} · ${head}</span></h2>${logs}${passed}<form id="bypass-${esc(id)}" class="decision-form" data-link-ask="${esc(id)}" data-bypass="${esc(ask.head)}"><fieldset class="decision-picker"><legend class="sr-only">Closeout action</legend>${picker}</fieldset>${panels}<p class="decision-meta" role="status">${esc(messages.get(id) ?? "")}</p>${discardLinkAskButton(id, reasonDraft !== "" || guidanceDraft !== "")}</form></section>`;
 }
 
 export function riskApproveLabel(head: string): string {
   return `Approve ${head.slice(0, 7)}`;
 }
 
-function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
+function riskCard(question: StatusQuestion, risk: StatusRiskAsk, sourceless: boolean): string {
   const ask = question.linkAsk!;
   const id = question.id;
-  const busy = pending.has(id) ? ' disabled=""' : "";
+  rememberLinkAskTarget(question);
+  const draft = linkAskDraft(id);
+  const busy = linkAskLocked(id) ? ' disabled=""' : "";
   const head = ask.head.slice(0, 7);
   const changedLabel = risk.since
     ? `High-risk paths the fix changed since the approved <span class="mono">${esc(risk.since.slice(0, 7))}</span>:`
@@ -243,7 +581,7 @@ function riskCard(question: StatusQuestion, risk: StatusRiskAsk): string {
   const findings = risk.findings.length
     ? `<h3>Review findings</h3>${risk.findings.map((entry) => `<div class="bypass-finding"><b>${esc(entry.id)}</b> ${esc(entry.finding)}</div>`).join("")}`
     : "";
-  return `<section id="risk" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Risk</h2></div><p><b>${esc(ask.title)}</b></p>${paths}${summary}${findings}<form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS.risk}</span><span class="muted">Required to request changes; the agent gets it.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear only requests changes and never approves.</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${esc(riskApproveLabel(ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes</button><details><summary class="btn">Stop</summary><p>Stop this item? The pull request stays open.</p><button class="btn" type="submit" name="decision" value="stop"${busy}>Confirm stop</button></details></div><p class="muted">The approval covers commit <span class="mono">${esc(head)}</span>. A later fix keeps it when it changes no high-risk path, and a rebase onto main keeps it when the patch is the same.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  return `<section id="risk" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Risk</h2></div><p><b>${esc(ask.title)}</b></p>${paths}${summary}${findings}<form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS.risk}</span><span class="muted">Required to request changes; the agent gets it.</span><textarea name="note" rows="3" maxlength="10000">${esc(draft)}</textarea></label><p class="muted">${answerersLine("risk", sourceless)}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${esc(riskApproveLabel(ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes</button><details><summary class="btn">Stop</summary><p>Stop this item? The pull request stays open.</p><button class="btn" type="submit" name="decision" value="stop"${busy}>Confirm stop</button></details></div><p class="muted">The approval covers commit <span class="mono">${esc(head)}</span>. A later fix keeps it when it changes no high-risk path, and a rebase onto main keeps it when the patch is the same.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p>${discardLinkAskButton(id, draft !== "")}</form></div></section>`;
 }
 
 export function riskCarryOverCard(carried: StatusRiskCarryOver): string {
@@ -268,31 +606,80 @@ export function setBypassSelection(questionId: string, checks: readonly string[]
 }
 
 export function setBypassReason(questionId: string, checkId: string, reason: string | null): void {
-  if (reason === null) drafts.delete(`${questionId}:${checkId}`);
-  else drafts.set(`${questionId}:${checkId}`, reason);
+  const field = `check:${checkId}`;
+  const target = linkAskTarget(questionId, field);
+  const legacy = legacyLinkTarget(questionId, field);
+  if (reason === null || reason === "") {
+    if (target) writeTextDraft(target, null);
+    writeTextDraft(legacy, null);
+  } else if (target) {
+    writeTextDraft(target, reason);
+    writeTextDraft(legacy, null);
+  } else writeTextDraft(legacy, reason);
 }
 
 export function bypassReason(questionId: string, checkId: string): string {
-  return drafts.get(`${questionId}:${checkId}`) ?? "";
+  const field = `check:${checkId}`;
+  const target = linkAskTarget(questionId, field);
+  const legacy = legacyLinkTarget(questionId, field);
+  if (!target) return readTextDraft(legacy);
+  const scoped = readTextDraft(target);
+  if (scoped !== "") return scoped;
+  const unbound = readTextDraft(legacy);
+  if (unbound === "") return "";
+  writeTextDraft(target, unbound);
+  writeTextDraft(legacy, null);
+  return unbound;
 }
 
 export function setLinkAskDraft(questionId: string, note: string | null): void {
+  const target = linkAskTarget(questionId, "note");
   if (note === null) {
-    drafts.delete(questionId);
+    clearTextDrafts("link-ask", questionId, target?.itemId);
     selections.delete(questionId);
     bypassModes.delete(questionId);
-    for (const key of [...drafts.keys()]) if (key.startsWith(`${questionId}:`)) drafts.delete(key);
-  } else drafts.set(questionId, note);
+    return;
+  }
+  const legacy = legacyLinkTarget(questionId, "note");
+  if (target) {
+    writeTextDraft(target, note);
+    writeTextDraft(legacy, null);
+  } else writeTextDraft(legacy, note);
 }
 
-export function setLinkAskStatus(questionId: string, message: string, busy: boolean): void {
+export function setLinkAskStatus(
+  questionId: string,
+  message: string,
+  busy: boolean,
+  outcome?: LinkAskOutcome,
+): void {
   messages.set(questionId, message);
   if (busy) pending.add(questionId);
   else pending.delete(questionId);
+  if (outcome === "sent") sent.add(questionId);
+  if (outcome === "refused") refused.add(questionId);
+}
+
+export function linkAskLocked(questionId: string): boolean {
+  return pending.has(questionId) || sent.has(questionId) || refused.has(questionId);
+}
+
+/* Why: Whether this page sent the decision, so a card that leaves was not closed elsewhere. */
+export function linkAskSent(questionId: string): boolean {
+  return sent.has(questionId);
 }
 
 export function linkAskDraft(questionId: string): string {
-  return drafts.get(questionId) ?? "";
+  const target = linkAskTarget(questionId, "note");
+  const legacy = legacyLinkTarget(questionId, "note");
+  if (!target) return readTextDraft(legacy);
+  const scoped = readTextDraft(target);
+  if (scoped !== "") return scoped;
+  const unbound = readTextDraft(legacy);
+  if (unbound === "") return "";
+  writeTextDraft(target, unbound);
+  writeTextDraft(legacy, null);
+  return unbound;
 }
 
 export function linkAskMessage(questionId: string): string {

@@ -1,3 +1,6 @@
+import { manageHelpers, hasHelperKeySteps } from "../helper-models";
+import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
+import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
 import {
@@ -23,8 +26,28 @@ import {
 import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
-import { journalCaught } from "../journal";
-import { refreshStoredSecrets } from "../credentials";
+import { journal, journalCaught } from "../journal";
+import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
+import {
+  createLiveAttachmentStore,
+  createLiveRuntimeReader,
+  createLiveWorkWriter,
+  type ReadRepositoryAccess,
+} from "../mcp";
+import {
+  createMcpWorkControl,
+  handleMcpWritesRequest,
+  isMcpWritesPath,
+  type ExecutionControlCore,
+  type McpWorkControl,
+} from "../mcp-writes";
+import {
+  createMcpEndpoint,
+  handleMcpConnectionsRequest,
+  isMcpOAuthPath,
+  MCP_CONNECTIONS_API_PATH,
+  type McpEndpoint,
+} from "../mcp-oauth";
 import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
@@ -52,15 +75,21 @@ import {
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
+import { createFollowUpRoute } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
+  LINEAR_PATH_SETTINGS_PATH,
+  manageLinearPluginPath,
   webhookChecksNeeded,
+  type LinearPathRouter,
   type LinearUsage,
   type LinearWebhookDeps,
 } from "../linear";
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   fakeStatusProvider,
   FINDINGS_API_PATH,
   handleFindingsRequest,
@@ -125,8 +154,6 @@ import {
   handleExperimentalSettingsRequest,
   handleLinearSessionSettingsRequest,
   LINEAR_SESSION_SETTINGS_PATH,
-  handleCloseoutSummaryRequest,
-  CLOSEOUT_SUMMARY_PATH,
   handleStorageSettingsRequest,
   STORAGE_CHECK_PATH,
   STORAGE_SETTINGS_PATH,
@@ -142,6 +169,7 @@ import {
   STORAGE_USAGE_REFRESH_PATH,
   MEMBER_VM_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
+  localRequest,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
@@ -166,6 +194,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  itemVisibleWith,
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
@@ -187,7 +216,24 @@ import {
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
-import { isDashboardPage, isDashboardPath } from "../dashboard-links";
+import {
+  createWorkArchiveRoute,
+  createWorkRelationsRoute,
+  handleWorkRequest,
+  isWorkSchedulesPath,
+  WORK_API_PATH,
+  WORK_ARCHIVE_PATH,
+  WORK_PROPOSALS_PATH,
+  WORK_RELATIONS_API_PATH,
+  WORK_TEMPLATES_PATH,
+} from "../work-start";
+import {
+  handleWorkFilesRequest,
+  isWorkFilesPath,
+  workFormFiles,
+  type WorkFileStorage,
+} from "../work-files";
+import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
   handleVmHostsListRequest,
@@ -221,20 +267,18 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  doctor?: () => Promise<readonly DoctorCheck[]>;
+  doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
-  improvements?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   executionControls?: (
     request: Request,
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
+  /* Invariant: Reads live whether the GitHub App can still read a repository, before an MCP start. */
+  readRepositoryAccess?: ReadRepositoryAccess;
+  mcpControls?: () => ExecutionControlCore | null;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -246,6 +290,16 @@ export type ServerOptions = {
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
   questionAnswers?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  sessionMessages?: (
+    request: Request,
+    principal: WorkspacePrincipal | undefined,
+    sessionIds: readonly string[] | undefined,
+  ) => Promise<Response | null>;
+  needsInput?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
@@ -267,6 +321,12 @@ export type ServerOptions = {
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
+  linearPath?: Pick<LinearPathRouter, "route" | "pluginReadyFor">;
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  issueSources?: Pick<
+    IssueSources,
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
+  >;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
@@ -290,6 +350,7 @@ export type ServerOptions = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -319,15 +380,36 @@ export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | 
   return options.store ?? options.db;
 }
 
-export function startServer(options: ServerOptions = {}): Bun.Server<undefined> {
+export type TlsServer = Bun.Server<undefined> & {
+  reloadTls(tls: { key: string; cert: string }): Promise<void>;
+};
+
+type ServerState = {
+  live: () => Bun.Server<undefined>;
+  draining: Set<Bun.Server<undefined>>;
+  cancel: () => void;
+};
+const serverStates = new WeakMap<Bun.Server<undefined>, ServerState>();
+
+function withReloadTls(
+  server: Bun.Server<undefined>,
+  reloadTls: TlsServer["reloadTls"],
+): TlsServer {
+  return Object.assign(server, { reloadTls });
+}
+
+export function startServer(options: ServerOptions = {}): TlsServer {
   if (options.healthOnly)
-    return startHealthServer({
-      ...(serverStore(options) ? { store: serverStore(options) } : {}),
-      ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
-      ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
-      ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
-      ...(options.role === undefined ? {} : { role: options.role }),
-    });
+    return withReloadTls(
+      startHealthServer({
+        ...(serverStore(options) ? { store: serverStore(options) } : {}),
+        ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
+        ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
+        ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+        ...(options.role === undefined ? {} : { role: options.role }),
+      }),
+      () => Promise.reject(new Error("Server does not serve TLS.")),
+    );
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
   const linearSecret = options.linearWebhookSecret ?? null;
@@ -384,12 +466,54 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       },
     );
   const metrics = options.metrics ?? { recordDuration };
+  let mcpWrites: McpWorkControl | undefined;
+  function workControl(): McpWorkControl | null {
+    if (!workspaceAccess || !store || !options.mcpControls) return null;
+    const access = workspaceAccess;
+    mcpWrites ??= createMcpWorkControl({
+      store,
+      controls: options.mcpControls,
+      linearClientId: () => access.clientId(),
+    });
+    return mcpWrites;
+  }
+  let mcpEndpoint: McpEndpoint | undefined;
+  function mcp(): McpEndpoint | null {
+    if (!workspaceAccess || !store) return null;
+    if (mcpEndpoint === undefined) {
+      const access = workspaceAccess;
+      const env = options.statusEnv ?? process.env;
+      const home = loadRuntime(env).env.home;
+      const control = workControl();
+      mcpEndpoint = createMcpEndpoint({
+        store,
+        ...(control ? { control } : {}),
+        origin: () => access.origin,
+        reader: createLiveRuntimeReader({
+          store,
+          linearClientId: () => access.clientId(),
+          pawsHome: home,
+          env,
+        }),
+        ...(options.workFiles
+          ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }
+          : {}),
+        writer: createLiveWorkWriter({
+          store,
+          origin: () => access.origin,
+          ...(options.readRepositoryAccess ? { readRepository: options.readRepositoryAccess } : {}),
+        }),
+        registrationKey: envelopeSubkey(pawsPaths(home).secretsDir, "paws-mcp-client-registration"),
+      });
+    }
+    return mcpEndpoint;
+  }
   const requests = new Set<Promise<Response>>();
   let stopping = false;
   const serveOptions = {
     hostname,
     port,
-    ...(options.tls ? { tls: options.tls, development: false } : {}),
+    ...(options.tls ? { tls: options.tls, development: false, reusePort: true } : {}),
     fetch(received: Request, current?: Bun.Server<undefined>) {
       if (stopping) return new Response("Paws is stopping.", { status: 503 });
       const peer = current?.requestIP(received)?.address ?? null;
@@ -409,6 +533,9 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
               clientIp: ip,
             })
           : null) ??
+        (isMcpOAuthPath(new URL(request.url).pathname)
+          ? await mcp()?.handle(request, { ip })
+          : null) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -417,6 +544,8 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhook,
           githubWebhookSecret,
           linearWebhook,
+          ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
+          ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
@@ -442,12 +571,18 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           costExportStorage: options.costExportStorage,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
-          ...(options.improvements ? { improvements: options.improvements } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
+          ...(options.readRepositoryAccess
+            ? { readRepositoryAccess: options.readRepositoryAccess }
+            : {}),
+          mcpWrites: workControl(),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
+          ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
+          ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
+          ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
@@ -467,6 +602,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
           ...(options.closeoutEvidence ? { closeoutEvidence: options.closeoutEvidence } : {}),
+          ...(options.workFiles ? { workFiles: options.workFiles } : {}),
           ...(options.visualReviewChanges
             ? { visualReviewChanges: options.visualReviewChanges }
             : {}),
@@ -480,16 +616,66 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       return new Response("Internal Server Error", { status: 500 });
     },
   };
-  const server = options.server ?? Bun.serve(serveOptions);
+  const inherited = options.server === undefined ? undefined : serverStates.get(options.server);
+  if (inherited) {
+    inherited.cancel();
+    serverStates.delete(options.server!);
+  }
+  const server = inherited?.live() ?? options.server ?? Bun.serve(serveOptions);
   if (options.server) server.reload(serveOptions);
+  const fixedOrigin = { protocol: server.protocol, hostname: server.hostname, port: server.port };
+  for (const key of ["protocol", "hostname", "port"] as const)
+    Object.defineProperty(server, key, {
+      configurable: true,
+      enumerable: true,
+      get: () => fixedOrigin[key],
+    });
   const stop = server.stop.bind(server);
+  const stopServer = (target: Bun.Server<undefined>, closeActiveConnections?: boolean) =>
+    target === server ? stop(closeActiveConnections) : target.stop(closeActiveConnections);
+  let current = server;
+  const draining = inherited?.draining ?? new Set<Bun.Server<undefined>>();
+  let tlsReloads = Promise.resolve();
+  const reloadTls = (tls: { key: string; cert: string }): Promise<void> => {
+    if (!options.tls) return Promise.reject(new Error("Server does not serve TLS."));
+    const operation = tlsReloads.then(async () => {
+      if (stopping) throw new Error("Server is stopping.");
+      const old = current;
+      const listenPort = old.port ?? serveOptions.port;
+      let next: Bun.Server<undefined>;
+      try {
+        next = Bun.serve({ ...serveOptions, port: listenPort, tls });
+      } catch (error) {
+        journal(
+          `TLS certificate reload failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      }
+      current = next;
+      draining.add(old);
+      const drained = () => draining.delete(old);
+      void Promise.resolve(stopServer(old, false)).then(drained, (error: unknown) => {
+        journalCaught(error, "serve.reloadTls.stopOld", null);
+        drained();
+      });
+    });
+    tlsReloads = operation.catch(() => undefined);
+    return operation;
+  };
   server.stop = async (closeActiveConnections) => {
     stopping = true;
     clearInterval(sweep);
-    await stop(closeActiveConnections);
+    await Promise.allSettled(
+      [current, ...draining].map((target) => stopServer(target, closeActiveConnections)),
+    );
     await Promise.allSettled([...requests]);
   };
-  return server;
+  serverStates.set(server, {
+    live: () => current,
+    draining,
+    cancel: () => clearInterval(sweep),
+  });
+  return withReloadTls(server, reloadTls);
 }
 
 function publicRequest(request: Request): Request {
@@ -517,16 +703,22 @@ type Secrets = {
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
-  improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
+  readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
+  mcpWrites?: McpWorkControl | null;
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
+  linearPath?: ServerOptions["linearPath"];
   questionAnswers?: ServerOptions["questionAnswers"];
+  sessionMessages?: ServerOptions["sessionMessages"];
+  needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
+  issueIntake?: Pick<IssueIntake, "handleWebhook">;
+  issueSources?: ServerOptions["issueSources"];
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
@@ -551,6 +743,7 @@ type Secrets = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
+  workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
 
@@ -604,8 +797,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         path === "/auth/github-app/callback") &&
       secrets.store
     ) {
+      let signedIn;
       try {
-        await workspace.authenticate(request);
+        signedIn = await workspace.authenticate(request);
       } catch (caughtError1) {
         journalCaught(caughtError1, "serve.route.authenticate", null);
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
@@ -620,7 +814,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
         cache: secrets.githubStatus,
         installations: secrets.installations,
-      })(request);
+      })(request, signedIn);
       if (setup) return setup;
       return (await createHostedGitHubConnect({
         store: secrets.store,
@@ -628,7 +822,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         env,
         origin: workspace.origin,
         cache: secrets.githubStatus,
-      })(request))!;
+      })(request, signedIn))!;
     }
     if (path.startsWith("/api/")) {
       let access;
@@ -655,6 +849,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         await store.run((q) => auditWorkspaceAccessSteps(q, denied));
         return Response.json({ error: "Workspace access denied." }, { status: 403 });
       }
+      if (path === "/api/settings/issue-sources/identities" && request.method === "GET") {
+        const { workspaceId, userId } = access.principal;
+        const sources = (await secrets.issueSources?.identities(workspaceId, userId)) ?? [];
+        return Response.json({ sources }, { headers: { "Cache-Control": "no-store" } });
+      }
       const privileged =
         (path.startsWith("/api/settings/") &&
           !(
@@ -664,6 +863,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === EXPERIMENTAL_SETTINGS_PATH ||
               path === ITEM_LIMIT_SETTINGS_PATH) &&
             request.method === "GET"
+          ) &&
+          !(
+            path.startsWith(ISSUE_SOURCES_PATH + "/") &&
+            /^\/[a-z][a-z0-9-]*\/(link|unlink|callback)$/.test(
+              path.slice(ISSUE_SOURCES_PATH.length),
+            )
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
@@ -689,6 +894,21 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { status: 403 },
         );
       }
+      if (path === "/api/settings/helpers") {
+        const { home } = loadRuntime(secrets.statusEnv ?? process.env).env;
+        return manageHelpers(request, access.principal, {
+          store,
+          secretsDir: pawsPaths(home).secretsDir,
+        });
+      }
+      if (path === LINEAR_PATH_SETTINGS_PATH)
+        return manageLinearPluginPath(request, {
+          store,
+          workspaceId: access.principal.workspaceId,
+          userId: access.principal.userId,
+          pluginReady:
+            (await secrets.linearPath?.pluginReadyFor(access.principal.workspaceId)) ?? false,
+        });
       if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);
         return manageWebhookSetup(request, {
@@ -743,10 +963,29 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             providers,
             at,
           });
-          return { role: admin ? "admin" : "member", ...facts, issueVms };
+          return {
+            role: admin ? "admin" : "member",
+            ...facts,
+            issueVms,
+            ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
+          };
         });
         return Response.json(setup, { headers: setupHeaders });
       }
+      if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
+        const response = await handleMcpConnectionsRequest(request, {
+          store,
+          principal: access.principal,
+          now: Date.now,
+          ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
+        });
+        if (response !== null) return response;
+      }
+      if (isMcpWritesPath(path))
+        return (await handleMcpWritesRequest(request, {
+          control: secrets.mcpWrites ?? null,
+          principal: access.principal,
+        }))!;
       if (path === ISSUE_VM_DEBUG_PATH)
         return secrets.issueVmDebug
           ? secrets.issueVmDebug(
@@ -789,17 +1028,58 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
-      if (
-        (path === "/api/improvements" || path.startsWith("/api/improvements/")) &&
-        secrets.improvements !== undefined
-      ) {
-        const response = await secrets.improvements(request, access.principal, sessionIds);
-        if (response !== null) return response;
+      if (path === WORK_ARCHIVE_PATH) {
+        const response = await createWorkArchiveRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
+        if (response !== null) {
+          if (response.status === 200) dashboardResources.clear();
+          return response;
+        }
       }
+      if (
+        path === WORK_API_PATH ||
+        path === WORK_PROPOSALS_PATH ||
+        path === WORK_TEMPLATES_PATH ||
+        path.startsWith(`${WORK_TEMPLATES_PATH}/`) ||
+        isWorkSchedulesPath(path)
+      )
+        return (await handleWorkRequest(request, {
+          store,
+          principal: access.principal,
+          session: access.session,
+          sessionIds,
+          ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+        }))!;
+      if (path === WORK_RELATIONS_API_PATH)
+        return (await createWorkRelationsRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        }))!;
+      if (isWorkFilesPath(path))
+        return (await handleWorkFilesRequest(request, {
+          store,
+          storage: secrets.workFiles,
+          principal: access.principal,
+        }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({
           db: store,
         })(request, access.principal);
+        if (response !== null) return response;
+      }
+      if (path === FOLLOW_UP_START_PATH || path === FOLLOW_UP_DISMISS_PATH) {
+        const response = await createFollowUpRoute({ db: store })(request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
         if (response !== null) return response;
       }
       if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {
@@ -819,6 +1099,17 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/questions/answer" && secrets.questionAnswers !== undefined) {
     const response = await secrets.questionAnswers(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (path === "/api/session/messages" && secrets.sessionMessages !== undefined) {
+    const response = await secrets.sessionMessages(request, principal, sessionIds);
+    if (response !== null) return response;
+  }
+  if (
+    (path === "/api/needs-input" || path === "/api/needs-input/seen") &&
+    secrets.needsInput !== undefined
+  ) {
+    const response = await secrets.needsInput(request, principal, sessionIds);
     if (response !== null) return response;
   }
   if (path === VISUAL_REVIEW_CHANGES_PATH) {
@@ -905,7 +1196,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === FINDING_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     const home = secrets.agentSettings?.home;
     return (await handleFindingSettingsRequest(request, {
       store,
@@ -924,15 +1215,42 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === CLOSEOUT_SUMMARY_PATH && secrets.agentSettings && secrets.store) {
+  if (
+    (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
+    secrets.issueSources &&
+    secrets.store
+  ) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleCloseoutSummaryRequest(request, {
-      store,
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+    // Why: On a local Paws with no sign-in, only the local origin may change sources. The browser comes back to the callback from the source's own site, so that one GET is checked for a local host only; its single-use connect state is what ties it to the connect that began here.
+    const callback = request.method === "GET" && path.endsWith("/callback");
+    if (
+      workspace === undefined &&
+      !(callback
+        ? ["127.0.0.1", "localhost", "[::1]"].includes(new URL(request.url).hostname)
+        : localRequest(request))
+    )
+      return Response.json(
+        { error: "Source plugins are only available on the local Paws origin" },
+        { status: 403 },
+      );
+    return (await handleIssueSourceRequest(request, {
+      memberOnly: principal !== undefined && !isWorkspaceAdmin(principal.role),
+      sources: secrets.issueSources,
       workspaceId,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      userId: principal?.userId ?? null,
+      csrfToken,
+      origin: workspace?.origin ?? new URL(request.url).origin,
+      integrationsPath: dashboardPath("/workspace/integrations"),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
     }))!;
   }
   if ((path === METRICS_PATH || path === METRICS_STAGES_PATH) && secrets.store)
@@ -976,7 +1294,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     );
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return secrets.probeCollection(request, {
       csrfToken,
       workspaceId,
@@ -1050,7 +1368,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json({ checks: await secrets.doctor() });
+    return Response.json({
+      checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
+    });
   }
   if (
     (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
@@ -1131,7 +1451,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   ) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
     return (await handleRunnerPackagesSettingsRequest(request, {
       store,
       workspaceId,
@@ -1327,6 +1647,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     resourceCache: dashboardResources,
     ...(secrets.dashboardNow ? { now: secrets.dashboardNow } : {}),
     ...(sessionIds === undefined ? {} : { sessionIds }),
+    ...(principal === undefined ? {} : { viewerId: principal.userId }),
+    ...(principal === undefined
+      ? {}
+      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(secrets.readLinearArtifact
       ? {
@@ -1338,7 +1662,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
                 artifact === null
                   ? null
                   : await store.run((q) => getWorkItemSteps(q, artifact.itemId));
-              if (item?.sessionKey == null || !sessionIds.includes(item.sessionKey)) return null;
+              if (item === null || !itemVisibleWith(item, sessionIds)) return null;
             }
             return secrets.readLinearArtifact!(id, signal);
           },
@@ -1408,14 +1732,23 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
       return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
     }
+    const issueInstance = issueWebhookInstance(path);
+    if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
+      try {
+        return await secrets.issueIntake.handleWebhook(issueInstance, request);
+      } catch (error) {
+        journalCaught(error, "serve.route.issueWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
+    }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
       try {
-        return await handleLinearWebhook(
-          request,
-          secrets.linearWebhookSecret,
-          secrets.linearWebhook,
-        );
+        const builtin = (delivery: Request) =>
+          handleLinearWebhook(delivery, secrets.linearWebhookSecret, secrets.linearWebhook);
+        return await (secrets.linearPath
+          ? secrets.linearPath.route(request, builtin)
+          : builtin(request));
       } catch (error) {
         journalCaught(error, "serve.route.linearWebhook", null);
         return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });

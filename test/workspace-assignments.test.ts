@@ -1099,6 +1099,21 @@ for (const change of ["spec", "repository", "membership"])
     }
   });
 
+test("intake goes on when only the issue's labels change after continuation checks", async () => {
+  const f = await fixture();
+  try {
+    await f.assignments.authorize(f.event);
+    await f.callback(await f.begin());
+    f.changeAtIntake(async () => {
+      f.tracker.epics.get("issue")!.labels = ["Backend"];
+    });
+    await f.jobs().tick();
+    expect((await listWorkItems(f.db)).map((item) => item.linearIssueId)).toEqual(["issue"]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a new canonical generation does not reuse an obsolete onboarding hold", async () => {
   const f = await fixture();
   try {
@@ -1306,12 +1321,12 @@ test("the runner step counts only the member's own runner, not a lead's or colle
         await fetch(`${f.local}${onboardPath(link)}`, { redirect: "manual", headers: { cookie } })
       ).text();
     const needed = await open();
-    expect(needed).toMatch(
-      /<h2>Runner<\/h2><p class="detail">Ask a workspace admin for a runner or an issue VM allowance\.<\/p><div class="actions"><button type="button" class="action" data-action="add-host">Add a host<\/button><\/div><\/div><span class="label">Needed<\/span>/,
-    );
+    expect(needed).toMatch(/An admin sets up where work runs/);
     expect(needed).not.toContain("colleague-box");
     await addRunner("lead-box", "lead", "issue_vm");
-    expect(await open()).toContain("Ask a workspace admin for a runner or an issue VM allowance.");
+    expect(await open()).toContain(
+      "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+    );
     const outbox = (await listOutbox(f.db)).length;
     const [me] = await f.db.run((q) =>
       q.all(

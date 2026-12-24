@@ -1,3 +1,4 @@
+import { mockHelperModel } from "./mock-helper-model";
 import { expect, test } from "bun:test";
 import { eq, ne, sql } from "drizzle-orm";
 import {
@@ -7,7 +8,7 @@ import {
   listFindingGroups,
   lastFindingGroupRun,
   markReviewFindingFiled,
-  setFindingGrouping,
+  setFindingGroupingSteps,
   putWorkspaceUser,
   syncWorkspaceMember,
   JobLoop,
@@ -125,6 +126,42 @@ async function seed() {
     },
   };
 }
+
+test("grouping skips a missing key without claiming the day and needs no runner", async () => {
+  const f = await seed();
+  try {
+    const { host, answers, prompts, enable } = mockHelperModel(f.db, "ws");
+    const grouping = await createFindingGrouping({
+      ...host,
+      issues: f.issues,
+      sources: () => f.sources(),
+    });
+    const run = () => grouping.run("ws", new AbortController().signal);
+    await run();
+    expect(await lastFindingGroupRun(f.db, "ws")).toBeNull();
+    expect(f.issues.reads).toHaveLength(0);
+    await enable();
+    answers.push(
+      JSON.stringify({
+        groups: [
+          {
+            title: "Same fix",
+            scope: "src",
+            summary: "Fix",
+            findingIds: [...f.ids, 999],
+            suggestedIssue: null,
+          },
+        ],
+      }),
+    );
+    await run();
+    await run();
+    expect(prompts).toHaveLength(1);
+    expect((await listFindingGroups(f.db, "ws"))[0]?.memberIds.sort()).toEqual([...f.ids].sort());
+  } finally {
+    await f.close();
+  }
+});
 
 test("daily grouping validates ids, deduplicates membership and limits suggestions to supplied titles", async () => {
   const f = await seed();
@@ -801,7 +838,7 @@ test("admin grouping covers findings reported by teams outside that admin's memb
   }
 });
 
-test("grouping authority is an admin who owns a runner, not an earlier admin without one", async () => {
+test("grouping authority is independent of runner ownership", async () => {
   const { groupingAuthorityUser, workspaceGroupingSources } = await import("../src/finding-groups");
   const f = await seed();
   try {
@@ -838,7 +875,7 @@ test("grouping authority is an admin who owns a runner, not an earlier admin wit
         lastSeenAt: 1,
       }),
     );
-    expect(await groupingAuthorityUser(f.db, "ws")).toBe("ada");
+    expect(await groupingAuthorityUser(f.db, "ws")).toBe("aaa");
     expect((await workspaceGroupingSources(f.db, "ws", "client")).length).toBeGreaterThan(0);
   } finally {
     await f.close();
@@ -1099,7 +1136,7 @@ test("a preempted turn consumes the daily allowance and retries on the next UTC 
 test("a workspace with grouping off spends no turn and cannot run now", async () => {
   const f = await seed();
   try {
-    await setFindingGrouping(f.db, "ws", false);
+    await f.db.run((q) => setFindingGroupingSteps(q, "ws", false));
     await f.grouping.run("ws", new AbortController().signal);
     expect(f.helper.calls).toHaveLength(0);
     expect(f.issues.reads).toHaveLength(0);
@@ -1110,7 +1147,7 @@ test("a workspace with grouping off spends no turn and cannot run now", async ()
       { store: f.db, principal: { workspaceId: "ws", userId: "ada" } },
     );
     expect(await listing!.json()).toMatchObject({ canRun: false, enabled: false });
-    await setFindingGrouping(f.db, "ws", true);
+    await f.db.run((q) => setFindingGroupingSteps(q, "ws", true));
     await f.grouping.run("ws", new AbortController().signal);
     expect(f.helper.calls).toHaveLength(1);
   } finally {

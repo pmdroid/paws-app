@@ -6,7 +6,7 @@ import {
   completeAnswerTask,
   completeOutbox,
   insertQueuedItem,
-  isOutboxCurrent,
+  isOutboxCurrentSteps,
   listOutbox,
   requireLinearTaskDelegation,
   saveTaskMode,
@@ -34,7 +34,7 @@ for (const [type, source] of [
       const tracker = createFakeTracker();
       for (let round = 0; round < 10; round += 1)
         for (const head of await claimOutboxHeads(db, { now: 10 + round })) {
-          expect(await isOutboxCurrent(db, head)).toBe(true);
+          expect(await db.run((q) => isOutboxCurrentSteps(q, head))).toBe(true);
           if (head.op === "status") await deliverLinearOutbox(head, tracker, async () => {});
           await completeOutbox(db, head, 10 + round);
         }
@@ -65,7 +65,7 @@ test("an issue delegated without a human actor gets no status change", async () 
     const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
     await requireLinearTaskDelegation(db, {
       itemId: item.id,
-      issueId: item.linearIssueId,
+      issueId: item.linearIssueId!,
       teamId: "team",
       appUserId: "app",
     });

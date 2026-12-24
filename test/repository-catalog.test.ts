@@ -8,7 +8,7 @@ import {
   ensureLinearSession,
   recordLinearInstallation,
   listRepositoryCandidates,
-  listRepositoryCatalog,
+  listRepositoryCatalogSteps,
   refreshRepositoryCatalog,
 } from "../src/db";
 import { listAppRepositories, type CatalogRepository, type GitHubClient } from "../src/github";
@@ -143,7 +143,7 @@ test("the catalog is replaced on refresh and kept when a refresh fails", async (
       defaultBranch: "main",
     };
     expect(await refreshRepositoryCatalog(db, async () => [paws], 1)).toBe(true);
-    expect(await listRepositoryCatalog(db)).toEqual([paws]);
+    expect(await db.run((q) => listRepositoryCatalogSteps(q))).toEqual([paws]);
     expect(
       await refreshRepositoryCatalog(
         db,
@@ -153,9 +153,9 @@ test("the catalog is replaced on refresh and kept when a refresh fails", async (
         2,
       ),
     ).toBe(false);
-    expect(await listRepositoryCatalog(db)).toEqual([paws]);
+    expect(await db.run((q) => listRepositoryCatalogSteps(q))).toEqual([paws]);
     expect(await refreshRepositoryCatalog(db, async () => [], 3)).toBe(true);
-    expect(await listRepositoryCatalog(db)).toEqual([]);
+    expect(await db.run((q) => listRepositoryCatalogSteps(q))).toEqual([]);
   } finally {
     await close();
   }
@@ -226,10 +226,10 @@ test("fresh workspace repository choices are available before catalog refresh an
     });
     const one = { owner: "acme", repo: "one", remoteUrl: "https://github.com/acme/one.git" };
     const two = { owner: "acme", repo: "two", remoteUrl: "https://github.com/acme/two.git" };
-    expect(await listRepositoryCatalog(db)).toEqual([]);
-    expect(await listRepositoryCandidates(db, "session", [])).toEqual([one, two]);
-    expect(await listRepositoryCandidates(db, "unrelated-session", [])).toEqual([]);
-    expect(await listRepositoryCandidates(db, null, [])).toEqual([]);
+    expect(await db.run((q) => listRepositoryCatalogSteps(q))).toEqual([]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [])).toEqual([one, two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "unrelated-session" }, [])).toEqual([]);
+    expect(await listRepositoryCandidates(db, { sessionKey: null }, [])).toEqual([]);
     await refreshRepositoryCatalog(db, async () => [
       { ...one, defaultBranch: "main" },
       {
@@ -239,7 +239,7 @@ test("fresh workspace repository choices are available before catalog refresh an
         defaultBranch: "main",
       },
     ]);
-    expect(await listRepositoryCandidates(db, "session", [])).toEqual([one, two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [])).toEqual([one, two]);
     await seed(db, (q) =>
       q.orm
         .delete(q.t.workspaceRepository)
@@ -250,7 +250,7 @@ test("fresh workspace repository choices are available before catalog refresh an
           ),
         ),
     );
-    expect(await listRepositoryCandidates(db, "session", [one])).toEqual([two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [one])).toEqual([two]);
   } finally {
     await close();
   }
@@ -274,7 +274,9 @@ test("repository candidates preserve configured clone URLs and deduplicate catal
         defaultBranch: "main",
       },
     ]);
-    expect(await listRepositoryCandidates(db, null, [configured, configured])).toEqual([
+    expect(
+      await listRepositoryCandidates(db, { sessionKey: null }, [configured, configured]),
+    ).toEqual([
       configured,
       { owner: "acme", repo: "two", remoteUrl: "https://github.com/acme/two.git" },
     ]);

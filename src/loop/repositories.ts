@@ -4,13 +4,13 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   repositoryDescriptionsSteps,
+  memberRepositoriesSteps,
   type Db,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
 import type { GitHubSnapshotReader } from "../github";
-import { memberRepositoriesSteps } from "../improvements";
 import { journal, journalCaught } from "../journal";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
 import { delegatorSteps, type HostTools } from "./linear-tools";

@@ -4,6 +4,11 @@ import { renderMarkup } from "./theme";
 import { ago, esc } from "./format";
 import { githubUrl } from "./github-url";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
+import { plainMarkup, settingsCheckbox } from "./settings-forms";
+import { settingsStatus, settingsTable } from "./settings-markup";
+import { settingsRow, settingsSection } from "./ui/design-markup";
+
+const PAGE_SIZE = 25;
 
 type Mapping = { repository: string; teamId: string };
 type SetupResponse = {
@@ -25,18 +30,30 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: string) {
+export function initializeGitHubRepositorySetup(
+  root: HTMLElement,
+  csrfToken: string,
+  linear = true,
+) {
+  // Why: Without Linear the workspace has one team holding every member, so a repository is either available to every member or not chosen.
+  const connectionHint = linear
+    ? "Paws picks the repository from Linear's suggestion among those the app can access."
+    : "Paws opens pull requests with its GitHub App.";
+  const accessHint = linear
+    ? "Select the Linear teams that can use each repository. A team with repositories is limited to them."
+    : "Select the repositories Paws can work on. Every member can start work on every repository you choose.";
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
-  section.className = "settings-section";
   section.dataset.settingsPage = "integrations";
   renderMarkup(
     section,
-    '<div><h2>GitHub</h2><p class="sub">Connect GitHub. Paws picks the repository from Linear\'s suggestion among those the app can access. Add repositories to a Linear team to limit that team to them.</p></div><div class="settings-account w-full"><div data-badge class="row empty:hidden"></div><p data-status role="status">Checking GitHub…</p><div class="row" data-actions></div><p data-feedback role="alert" class="empty:hidden"></p><div data-repository-editor class="w-full min-w-0"></div></div>',
+    `<div>${settingsSection("GitHub")}${settingsRow(
+      { label: "Connection", hint: connectionHint },
+      '<div data-status role="status"></div><div class="settings-buttons" data-actions hidden></div><div data-feedback role="alert" hidden></div>',
+    )}<div data-github-secrets></div><div data-repository-editor></div></div>`,
   );
   root.append(section);
   const status = section.querySelector<HTMLElement>("[data-status]")!;
-  const badge = section.querySelector<HTMLElement>("[data-badge]")!;
   const actions = section.querySelector<HTMLElement>("[data-actions]")!;
   const feedback = section.querySelector<HTMLElement>("[data-feedback]")!;
   const editor = section.querySelector<HTMLElement>("[data-repository-editor]")!;
@@ -51,6 +68,29 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
   let page = 0;
   let search = "";
 
+  const fill = (element: HTMLElement, html: string) => {
+    renderMarkup(element, html);
+    element.hidden = html === "";
+  };
+  const showStatus = (
+    state: Parameters<typeof settingsStatus>[0] | null,
+    label: string,
+    detail = "",
+  ) =>
+    fill(
+      status,
+      `<div class="settings-stack">${state ? settingsStatus(state, label) : `<p class="ds-hint">${esc(label)}</p>`}${detail ? `<p class="ds-hint">${esc(detail)}</p>` : ""}</div>`,
+    );
+  const showFeedback = (text: string) => fill(feedback, text ? settingsStatus("bad", text) : "");
+  function showSaveResult(state: "ok" | "bad" | null, text: string) {
+    const result = editor.querySelector<HTMLElement>("[data-save-result]");
+    if (!result) return state === "ok" ? undefined : showFeedback(text);
+    fill(
+      result,
+      !text ? "" : state ? settingsStatus(state, text) : `<p class="ds-hint">${esc(text)}</p>`,
+    );
+  }
+
   function setControls(disabled: boolean) {
     for (const control of section.querySelectorAll<
       HTMLInputElement | HTMLButtonElement | HTMLSelectElement
@@ -62,19 +102,17 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     }
   }
   function paintActions() {
-    status.classList.toggle("text-muted-foreground", connected);
-    if (connected) return renderMarkup(actions, "");
-    renderMarkup(badge, "");
+    if (connected) return fill(actions, "");
     if (installRequired && installationUrl && !requiresSignIn) {
-      renderMarkup(
+      fill(
         actions,
         `<a class="btn primary" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Install the GitHub App</a><button class="btn" type="button" data-refresh${pending ? " disabled" : ""}>Refresh repositories</button>`,
       );
       return;
     }
-    renderMarkup(
+    fill(
       actions,
-      `${requiresSignIn ? '<a class="btn primary" href="/auth/linear" data-signin>Sign in again</a>' : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="${linear ? "/auth/linear" : "/auth/github"}" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;
@@ -113,6 +151,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       }
       throw new Error(
         data?.error ?? "GitHub could not be reached. Refresh repositories to try again.",
+        { cause: data?.error ? "server" : undefined },
       );
     }
     return data;
@@ -128,27 +167,32 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     renderMarkup(editor, "");
     if (data.reconnect) {
       installRequired = false;
-      status.textContent = "Opening GitHub to reconnect…";
+      showStatus(null, "Opening GitHub to reconnect…");
       paintActions();
       await authorize("/api/workspaces/github-connect", data.reconnect);
     } else {
       installationUrl = githubUrl(data.installationUrl!, "install");
       installRequired = true;
-      status.textContent = "Give the GitHub App access to this workspace’s repositories.";
+      showStatus(
+        "attention",
+        "Not installed",
+        "Give the GitHub App access to this workspace’s repositories.",
+      );
       paintActions();
     }
     return true;
   }
   function updateSelection() {
     const unavailable = unavailableMappings();
-    renderMarkup(
+    fill(
       editor.querySelector<HTMLElement>("[data-unavailable]")!,
       unavailable.length
-        ? `<p>Some saved access is unavailable to this GitHub account. Switch accounts or remove these entries before saving.</p><ul>${unavailable.map((entry) => `<li>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</li>`).join("")}</ul><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button>`
+        ? `<div class="settings-stack">${settingsStatus("bad", "Some saved access is unavailable to this GitHub account")}<p class="ds-hint">Switch accounts or remove these entries before saving.</p>${unavailable.map((entry) => `<span>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</span>`).join("")}<div class="settings-buttons"><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button></div></div>`
         : "",
     );
+    const count = new Set(selection.map((entry) => entry.repository)).size;
     editor.querySelector<HTMLElement>("[data-selection]")!.textContent =
-      new Set(selection.map((entry) => entry.repository)).size + " repositories selected";
+      `${count} ${count === 1 ? "repository" : "repositories"} selected`;
     const button = editor.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     const removing = selection.length === 0 && (catalog?.mappings.length ?? 0) > 0;
     button.textContent = removing ? "Remove all repository access" : "Save repository access";
@@ -171,21 +215,40 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     const repositories = (catalog.repositories ?? []).filter((entry) =>
       entry.repository.includes(search.toLowerCase()),
     );
-    const lastPage = Math.max(0, Math.ceil(repositories.length / 25) - 1);
+    const lastPage = Math.max(0, Math.ceil(repositories.length / PAGE_SIZE) - 1);
     page = Math.min(page, lastPage);
+    const teams = (repository: string) =>
+      (catalog!.teams ?? [])
+        .map((team) =>
+          settingsCheckbox(
+            `name="mapping" data-repository="${esc(repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repository)} to ${esc(team.name)}"`,
+            linear ? `${team.name} (${team.key})` : "Every member",
+            selection.some((entry) => entry.repository === repository && entry.teamId === team.id),
+          ),
+        )
+        .join("");
     renderMarkup(
       rows,
-      `<table aria-label="GitHub repositories"><thead><tr><th scope="col">Repository</th><th scope="col">Linear teams</th></tr></thead><tbody>${repositories
-        .slice(page * 25, page * 25 + 25)
-        .map(
-          (repo) =>
-            `<tr><td><strong>${esc(repo.repository)}</strong><p class="sub">${repo.private ? "Private" : "Public"}</p></td><td><fieldset class="flex flex-wrap gap-3"><legend class="sr-only">Linear teams for ${esc(repo.repository)}</legend>${(catalog!.teams ?? []).map((team) => `<label class="flex items-center gap-2"><input type="checkbox" name="mapping" data-repository="${esc(repo.repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repo.repository)} to ${esc(team.name)}"${selection.some((entry) => entry.repository === repo.repository && entry.teamId === team.id) ? " checked" : ""} /><span>${esc(team.name)} (${esc(team.key)})</span></label>`).join("")}</fieldset></td></tr>`,
-        )
-        .join("")}</tbody></table>`,
+      settingsTable({
+        label: "Repository choices",
+        columns: [
+          { label: "Repository" },
+          { label: "Visibility" },
+          { label: linear ? "Linear teams" : "Available to" },
+        ],
+        rows: repositories.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((repo) => ({
+          cells: [
+            esc(repo.repository),
+            repo.private ? "Private" : "Public",
+            `<div class="settings-buttons" role="group" aria-label="${linear ? "Linear teams" : "Members"} for ${esc(repo.repository)}">${teams(repo.repository)}</div>`,
+          ],
+        })),
+        empty: "No matching repositories.",
+      }),
     );
-    editor.querySelector<HTMLElement>("[data-page]")!.textContent = repositories.length
-      ? `${page * 25 + 1}–${Math.min((page + 1) * 25, repositories.length)} of ${repositories.length} repositories`
-      : "No matching repositories.";
+    editor.querySelector<HTMLElement>("[data-page]")!.textContent =
+      `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, repositories.length)} of ${repositories.length} repositories`;
+    editor.querySelector<HTMLElement>("[data-paging]")!.hidden = lastPage === 0;
     editor.querySelector<HTMLButtonElement>("[data-previous]")!.disabled = page === 0;
     editor.querySelector<HTMLButtonElement>("[data-next]")!.disabled = page === lastPage;
     updateSelection();
@@ -204,9 +267,36 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       issues: "Issues",
     };
     const missing = catalog.missingPermissions ?? [];
+    const permissions = missing.length
+      ? settingsRow(
+          {
+            label: "App permissions",
+            hint: "Ask the Paws operator to update the App permissions, then approve the update on GitHub and refresh repositories.",
+          },
+          `<div role="alert">${settingsStatus("bad", `The Paws GitHub App needs Read and write access to: ${missing.map((permission) => permissionNames[permission] ?? permission).join(", ")}`)}</div><div class="settings-buttons"><a class="btn" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Review GitHub App permissions</a></div>`,
+        )
+      : "";
+    const account = catalog.installations?.length
+      ? settingsRow(
+          { label: "GitHub account", controlId: "github-installation" },
+          `<select id="github-installation" name="installationId">${catalog.installations.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select>`,
+        )
+      : "";
+    const choices =
+      repositories.length && teams.length
+        ? `<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories"><div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
+        : `<span>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</span>`;
     renderMarkup(
       editor,
-      `<form class="flex min-w-0 flex-col gap-4">${missing.length ? `<div role="alert"><p>The Paws GitHub App needs Read and write access to: ${missing.map((permission) => esc(permissionNames[permission] ?? permission)).join(", ")}.</p><p>Ask the Paws operator to update the App permissions, then approve the update on GitHub and refresh repositories.</p><a class="btn" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Review GitHub App permissions</a></div>` : ""}${catalog.cached ? "" : `<p>Signed in as <strong>@${esc(catalog.login ?? "")}</strong></p>`}${(catalog.installations?.length ?? 0) ? `<label class="field"><span>GitHub account</span><select name="installationId">${catalog.installations!.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select></label>` : ""}${repositories.length && teams.length ? '<label class="field"><span>Find a repository</span><input type="search" name="repositorySearch" placeholder="Search repositories" /></label><p class="sub">Select the Linear teams that can use each repository.</p><div data-repository-rows role="region" aria-label="Repository choices" tabindex="0" class="max-h-[28rem] overflow-auto"></div><div class="row"><button class="btn" type="button" data-previous>Previous</button><span data-page></span><button class="btn" type="button" data-next>Next</button></div>' : `<p>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</p>`}<div data-unavailable role="status" class="flex flex-col gap-3 empty:hidden"></div><p data-selection role="status"></p><button class="btn primary" type="submit">Save repository access</button></form>`,
+      plainMarkup(
+        `<form>${permissions}${account}${settingsRow(
+          {
+            label: "Repositories",
+            hint: accessHint + " A workspace helper key enables automatic repository summaries.",
+          },
+          `${choices}<div data-unavailable role="status" hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save repository access</button><span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`,
+        )}</form>`,
+      ),
     );
     if (repositories.length && teams.length) paintRows();
     else updateSelection();
@@ -215,7 +305,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     if (pending) return;
     pending = true;
     setControls(true);
-    feedback.textContent = "";
+    showFeedback("");
     paintActions();
     try {
       const healthResponse = await fetch("/api/workspaces/github-connect", { cache: "no-store" });
@@ -233,12 +323,13 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       if (!healthResponse.ok || !health)
         throw new Error(
           health?.error ?? "GitHub could not be checked. Refresh repositories to try again.",
+          { cause: health?.error ? "server" : undefined },
         );
       if (health.status === "setup_required") {
         catalog = null;
-        renderMarkup(actions, "");
+        fill(actions, "");
         renderMarkup(editor, "");
-        status.textContent = "Ask your Paws operator to finish GitHub setup.";
+        showStatus("attention", "Setup needed", "Ask your Paws operator to finish GitHub setup.");
         return;
       }
       installRequired = false;
@@ -248,7 +339,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
         connected = false;
         catalog = null;
         renderMarkup(editor, "");
-        status.textContent = "Sign in again to manage GitHub repositories.";
+        showStatus("attention", "Sign in again to manage GitHub repositories");
       } else {
         let data = await request(
           `/api/workspaces/github-setup${selected ? `?installationId=${encodeURIComponent(selected)}` : ""}`,
@@ -280,24 +371,32 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
           const updated = catalog.refreshedAt
             ? `Updated ${ago(new Date(catalog.refreshedAt).toISOString(), new Date().toISOString())}.`
             : "";
-          renderMarkup(
-            badge,
-            `<span class="pill ok">Connected</span><span>${esc(account ?? "")}</span>`,
+          showStatus(
+            "ok",
+            account ? `Connected · ${account}` : "Connected",
+            `${updated}${githubDeliveryLine(health.lastDelivery)}`.trim(),
           );
-          status.textContent = `${updated}${githubDeliveryLine(health.lastDelivery)}`.trim();
-        } else
-          status.textContent = catalog.signedIn
-            ? "Choose repositories and match them to Linear teams."
-            : "Sign in with GitHub to choose your repositories.";
+        } else if (catalog.signedIn)
+          showStatus(
+            "attention",
+            linear
+              ? "Choose repositories and match them to Linear teams"
+              : "Choose the repositories Paws can work on",
+            catalog.cached ? "" : `Signed in as @${catalog.login ?? ""}.`,
+          );
+        else showStatus("off", "Not connected", "Sign in with GitHub to choose your repositories.");
         paintEditor();
+        if (catalog.signedIn) root.dispatchEvent(new Event("paws:github-signed-in"));
       }
       paintActions();
     } catch (error) {
       journalCaught(error, "github-repository-setup.load.fetch", null);
       connected = false;
-      status.textContent = "GitHub connection unavailable.";
-      feedback.textContent =
-        error instanceof Error ? error.message : "GitHub could not be reached.";
+      showStatus(
+        "bad",
+        "GitHub connection unavailable",
+        error instanceof Error && error.cause === "server" ? error.message : "",
+      );
       paintActions();
     } finally {
       pending = false;
@@ -341,8 +440,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
             "github-repository-setup.initializeGitHubRepositorySetup.then",
             null,
           );
-          feedback.textContent =
-            error instanceof Error ? error.message : "GitHub sign-in could not start.";
+          showFeedback(error instanceof Error ? error.message : "GitHub sign-in could not start.");
         })
         .finally(() => {
           pending = false;
@@ -390,23 +488,24 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     const setupId = catalog.setupId;
     const mappings = structuredClone(selection);
     pending = true;
-    feedback.textContent = "Saving repository access…";
+    showSaveResult(null, "Saving repository access…");
     setControls(true);
     void request("/api/workspaces/github-setup", "PUT", { installationId, mappings, setupId })
       .then(async (data) => {
         if (await recoverInstallation(data)) {
-          feedback.textContent = "";
           return;
         }
         pending = false;
         await load(installationId);
-        feedback.textContent = "Repository access saved.";
+        showSaveResult("ok", "Repository access saved.");
         document.dispatchEvent(new Event("paws:github-access-changed"));
       })
       .catch((error: unknown) => {
         journalCaught(error, "github-repository-setup.initializeGitHubRepositorySetup.then", null);
-        feedback.textContent =
-          error instanceof Error ? error.message : "Repository access could not be saved.";
+        showSaveResult(
+          "bad",
+          error instanceof Error ? error.message : "Repository access could not be saved.",
+        );
       })
       .finally(() => {
         pending = false;
@@ -419,5 +518,6 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       void load();
     }
   });
+  showStatus(null, "Checking GitHub…");
   loadWhenShown("integrations", () => void load());
 }

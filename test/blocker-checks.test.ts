@@ -2,7 +2,7 @@ import { syncSteps } from "../src/runner-backend";
 import { expect, test } from "bun:test";
 import {
   bindLinearSessionTask,
-  blockerCheckedAt,
+  blockerCheckedAtSteps,
   listTaskBlockers,
   listWorkItems,
   recordLinearInstallation,
@@ -124,7 +124,7 @@ test("the fast relations poll unblocks an item whose blocker was removed in Line
   expect(await listTaskBlockers(fixture.db, "acme-child")).toEqual([]);
   expect(fixture.executionReconciles()).toBe(1);
   expect(fixture.tracker.blockerReads).toEqual([["acme-child"]]);
-  expect(await blockerCheckedAt(fixture.db, fixture.child.id)).toBe(
+  expect(await fixture.db.run((q) => blockerCheckedAtSteps(q, fixture.child.id))).toBe(
     10_000 + BLOCKED_RELATIONS_POLL_MS,
   );
 });

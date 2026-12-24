@@ -1,26 +1,26 @@
-# Create a runner VM
+# Issue VMs and existing runner VMs
 
-Create VM on the Runners page uses the active [exe.dev](https://exe.dev) or [Boat](https://boat.dev) plugin, installs the Paws runner on it, enrolls it for the member a workspace admin chose, and waits for its first heartbeat. It is a shortcut for the manual steps in [Enroll a remote Linux runner](runner-enrollment.md), so prepare Paws the same way first: HTTPS workspace access, the runner authority, and the runner listener on port 8788.
+Open **Workspace › Issue VMs** to set up a [VM host](runner-enrollment.md#add-the-host) for microVMs or choose a cloud provider. A machine hosting microVMs needs KVM. Cloud providers include [exe.dev](https://exe.dev), [Boat](https://boat.dev) and operator-managed Hetzner.
 
 A runner Paws creates always gets Docker for agent jobs. The install step adds Docker Engine (the distro's `docker.io` package) when the image has none, runs the installer with `PAWS_RUNNER_DOCKER_ACCESS=grant`, then checks as `paws-agent`, the account agents run as, that `docker info` answers on `/run/paws-agent-docker/docker.sock`. That daemon is `paws-agent-docker.service`, a user unit of `paws-agent`'s systemd user manager, so its containers get cgroups ([Docker access for runner work](runner-enrollment.md#docker-access-for-runner-work)). If it doesn't within 30 seconds, the install fails with that reason instead of finishing a runner without Docker.
 
 ## Who may create and change VMs
 
-Only workspace admins create, move, retry and delete runner VMs. An admin picks the member the VM is for, and the VM and the runner it enrolls belong to that member, who must be an active workspace member. A member who tries any of these gets HTTP 403 "Only workspace admins create or change runner VMs", and Paws records the refusal in the workspace audit log. Members still see their own VMs on the Runners page. VMs that members created before this keep running and keep their owner.
+Paws no longer creates VMs for individual members. The Runners page still shows existing VMs and setup progress. A request already in progress can finish or fail. A workspace admin can inspect the VM, retry a failed step or select **Delete VM**. A removed runner cannot enroll again. Members should ask an admin to set up issue VMs.
 
 ## Give Paws an exe.dev token
 
-Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pool list` and `pool adopt`, and save it on Settings › Runner VMs. exe.dev lists each subcommand on its own: `"pool"` does not allow `pool list`. Without `pool list` the Runners page cannot list pools and shows HTTP 403, and only team admins may `pool adopt`.
+Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pool list` and `pool adopt`, and save it on Workspace › Runner VMs. exe.dev lists each subcommand on its own: `"pool"` does not allow `pool list`. Without `pool list` the Runners page cannot list pools and shows HTTP 403, and only team admins may `pool adopt`.
 
-Open **Settings → Runner VMs** to connect a built-in provider. The Experimental Plugins switch does not affect VM providers. **Create VM** appears to workspace admins once the selected plugin is usable. Existing VMs can still be viewed and deleted when new creation is unavailable. The Prerequisites checks on Workspace › Integrations report exe.dev key health as `exe-dev`.
+Connect providers in **Workspace › Runner VMs**. The Experimental Plugins switch does not affect VM providers.
 
 ## Choose the provider
 
-Create VM makes new VMs on the first usable provider, in the order exe.dev, then boat. A provider is usable when its API key is saved on Settings › Runner VMs, **Make new VMs here** is on for it there (saved as `off_providers` in `[vm_sizes]`), and the background check didn't last find its key rejected. Each VM keeps the provider it was created with, so a change affects only VMs created afterwards. When no provider is usable, Create VM creates nothing and names the first provider's reason, for example `exe.dev is turned off on Settings › Runner VMs.` VMs already on a provider that is turned off can still be read, woken and deleted. The Prerequisites checks always report `exe-dev`, and report `boat` once a VM uses that provider.
+Select a provider for issue VMs in **Workspace › Issue VMs**. Existing member VMs keep their original provider until deletion.
 
 ## Choose the size
 
-Set these environment variables on the Paws process before starting it. Values must be positive whole numbers. Unset variables use the provider's defaults.
+The following settings apply to member VMs that were already being provisioned. Use positive whole numbers. Unset variables use provider defaults.
 
 | Provider | vCPUs                        | Memory in GB                       | Disk in GB                       |
 | -------- | ---------------------------- | ---------------------------------- | -------------------------------- |
@@ -31,7 +31,7 @@ For boat, set CPU and memory together or leave both unset. boat accepts these CP
 
 ## boat
 
-[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key. Create VM uses boat once exe.dev isn't usable, for example when exe.dev is turned off there.
+[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Workspace › Runner VMs as the boat key. Create VM uses boat once exe.dev isn't usable, for example when exe.dev is turned off there.
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 
@@ -41,13 +41,13 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 exe.dev VM names are global, so another account may already hold `<name>-paws`. When exe.dev answers that a name is not available, Create VM tries `<name>-paws-2`, `<name>-paws-3` and so on.
 
-Each Create VM makes a new VM, so a member may have several: `<name>-paws`, then `<name>-paws-2` and so on, named after the member the VM is for. A member may have at most 5 VMs that are not being deleted; the sixth Create VM for them is refused with "You already have 5 VMs. Delete one on its runner page first." An admin retries a failed VM from its runner page.
+A member may have several existing VMs. Use the VM name to identify the one to delete.
 
 ## Issue VMs
 
-Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev and boat in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Settings › Issue VMs controls the monthly spend limit.
+Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev and boat in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Workspace › Issue VMs controls the monthly spend limit.
 
-A snapshot on the Boat plugin card under Settings › Runner VMs is optional. Set it per workspace to start each new Boat issue VM from that snapshot. Without one, Paws uses boat's default image. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
+A snapshot on the Boat plugin card under Workspace › Runner VMs is optional. Set it per workspace to start each new Boat issue VM from that snapshot. Without one, Paws uses boat's default image. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
 
 Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. The runner version is the one this Paws runs; a source checkout without one installs the release that https://github.com/pmdroid/paws-app/releases/latest redirects to. If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, or on a runner when no VM provider is usable. When the provider refuses to create the VM with HTTP 401, 402 or 403 (a bad key, an unpaid account or a missing permission), Paws holds that provider for the workspace for 30 minutes and raises the alert "A VM provider refused to create issue VMs" with the provider's message. While it is held, Paws creates no VMs with it, and items run on runners as they do with issue VMs off; after 30 minutes Paws tries once more. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks the cloud provider whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way. Creating the VM, installing packages, installing the runner and enrolling it share those 15 minutes, and none of them starts once the time is up or Paws has stopped.
 
@@ -71,12 +71,12 @@ The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runne
 
 1. In the Tailscale admin console, under **Settings > Keys**, generate an auth key that is:
 
-   - **Reusable**, so every Create VM can use it.
+   - **Reusable**, so each VM installation can use it.
    - **Pre-approved** (pre-authorized), so the VM joins without a manual approval.
    - **Tagged** `tag:paws-runner`, so the ACL below applies and the VM is not owned by your user.
    - **Not ephemeral**, so a stopped VM is not removed from the tailnet.
 
-   Save it on Settings › Runner VMs.
+   Save it on Workspace › Runner VMs.
 
 2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on ports 8787 and 8788. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
 
@@ -96,7 +96,7 @@ The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runne
 
 3. Open Workspace › Integrations. The `tailscale-authkey` check under Prerequisites passes when the key is present and readable.
 
-With the key saved, Create VM adds a `tailnet` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
+With the key saved, provisioning adds a `tailnet` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
 
 The auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
 
@@ -106,16 +106,14 @@ If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve 
 
 ## Provider settings and installation permissions
 
-Settings › Runner VMs renders the fields declared by each installed provider. Workspace admins can configure the Boat issue VM snapshot without changing the separate Issue VMs limits. The installation operator can configure the installation-wide exe.dev runner-image and standalone options. The existing connection controls still manage and check exe.dev and Boat credentials.
+Workspace › Runner VMs renders the fields declared by each installed provider. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner profile, placement switch and first token. Members can't open the page. The existing connection controls still manage and check exe.dev and Boat credentials.
 
-A workspace admin does not get installation privileges automatically. To permit edits to installation-scoped settings, the deployment operator must set both `PAWS_VM_OPERATOR_WORKSPACE_ID` and `PAWS_VM_OPERATOR_LINEAR_USER_ID` to the exact Paws workspace ID and verified Linear user ID of an active workspace admin. Neither value is configurable from the dashboard. The installation must already have an approved profile in `PAWS_HETZNER_ISSUE_VM`. The UI writes the initial token to the encrypted credential store, does not return the token, and cannot replace an existing token. Use the operator secret store for rotation so existing allocations remain manageable.
+The installation must already have an approved profile in `PAWS_HETZNER_ISSUE_VM`. The UI writes the initial Hetzner token to the encrypted credential store, does not return the token, and cannot replace an existing token. Saving a token is not a live connectivity or provisioning test. Opt into provider smoke tests separately and use a dedicated test account.
 
-The profile, runner package pins and trust roots, quoted costs, network policy and rollout approval remain under installation operator control. Saving a token is not a live connectivity or provisioning test.
+For a new installation that has not allocated Hetzner VMs, you can instead supply `PAWS_HETZNER_UI_PROFILES`: a JSON object keyed by profile name. Each value uses the approved `PAWS_HETZNER_ISSUE_VM` shape, with `placement` absent or false. Include the operator-approved stock Ubuntu image, server type, region, size, runner package pins and trust roots, and a matching current USD quote. Set an existing empty inbound firewall ID or omit it to use the managed deny-inbound firewall; private networks are not supported.
 
-For a new installation that has not allocated Hetzner VMs, the operator can instead supply `PAWS_HETZNER_UI_PROFILES`: a JSON object keyed by profile name. Each value uses the approved `PAWS_HETZNER_ISSUE_VM` shape, with `placement` absent or false. Include the operator-approved stock Ubuntu image, server type, region, size, runner package pins and trust roots, and a matching current USD quote. Set an existing empty inbound firewall ID or omit it to use the managed deny-inbound firewall; private networks are not supported.
-
-1. The authorized installation operator selects an approved profile under Settings › Runner VMs. Restart all Paws processes to load it, then save the initial token in the same card. Selection is immutable so pending and existing allocations cannot be redirected to another account, installation namespace, shape, or firewall.
-2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and the installation operator enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
+1. A workspace admin selects an approved profile under Workspace › Runner VMs. Restart all Paws processes to load it, then save the initial token in the same card. Selection is immutable so pending and existing allocations cannot be redirected to another account, installation namespace, shape, or firewall.
+2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and a workspace admin enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
 3. Turning placement off keeps the original configuration for existing VM cleanup. To renew the quote or update the trusted runner release, edit the catalogue entry under the same profile name without changing its allocation identity, then restart. Existing deployments configured directly using `PAWS_HETZNER_ISSUE_VM` keep their configuration and rollout path; the UI does not migrate them.
 
 ## Troubleshoot issue VMs in a test workspace

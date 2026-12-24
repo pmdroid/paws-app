@@ -32,7 +32,7 @@ import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { runnerFixtureInstance } from "./runner-instance-fixture";
+import { runnerFixtureInstance, advanceRunnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -45,7 +45,7 @@ async function setup() {
   const root = mkdtempSync(join(tmpdir(), "paws-session-move-"));
   const { db, close } = await tempStore();
   const exec = (query: SQL) => execute(db, query);
-  const now = Date.now();
+  let now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -117,9 +117,10 @@ async function setup() {
   const base = "1".repeat(40);
   const head = "2".repeat(40);
   const refs = new Map([["refs/heads/main", base]]);
+  const instanceId = await runnerFixtureInstance(db, now);
   const backend = createRemoteAgentRunner({
     store: db,
-    instanceId: await runnerFixtureInstance(db, now),
+    instanceId,
     work,
     results,
     health,
@@ -208,7 +209,7 @@ async function setup() {
       for (const [agent, version] of [
         ["claude", "2.1.7"],
         ["codex", "2.1.1"],
-        ["grok", "1.0.50"],
+        ["opencode", "2.6.4"],
       ]) {
         await exec(
           sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},${agent!})`,
@@ -238,6 +239,7 @@ async function setup() {
         token: grant.token,
         event,
       });
+    const sessionId = command.profile.agent === "opencode" ? "ses_previous" : "claude-session";
     await results.submit({
       runnerId,
       runId: command.runId,
@@ -253,13 +255,18 @@ async function setup() {
         authRequired: false,
         agentExited: true,
         candidateSha: head,
-        sessionId: "claude-session",
-        identity: { session: "claude-session", model: "model", provider: "anthropic" },
+        sessionId,
+        identity: {
+          session: sessionId,
+          model: "model",
+          provider: command.profile.agent === "opencode" ? "opencode" : "anthropic",
+        },
       },
     });
   }
-  const VERSIONS = { claude: "2.1.7", codex: "2.1.1", grok: "1.0.50" };
-  async function seal(command: RunCommand, agent: "claude" | "codex" | "grok") {
+  /* Why: The agent version each runner reports, and so the one a snapshot records. */
+  const VERSIONS = { claude: "2.1.7", codex: "2.1.1", opencode: "2.6.4" };
+  async function seal(command: RunCommand, agent: keyof typeof VERSIONS) {
     const grant = await work.issueGrant({
       runnerId: runners.a,
       runId: command.runId,
@@ -283,7 +290,7 @@ async function setup() {
       sha256: createHash("sha256").update(bundle).digest("hex"),
       agent,
       agentVersion: VERSIONS[agent],
-      sessionId: "claude-session",
+      sessionId: agent === "opencode" ? "ses_previous" : "claude-session",
       workspacePath: `/var/lib/paws-agent/work/${command.runId}`,
       commitSha: head,
       turn: command.generation,
@@ -291,7 +298,7 @@ async function setup() {
     return { bundle, generation: command.generation };
   }
   async function move(options: {
-    agent?: "claude" | "codex" | "grok";
+    agent?: keyof typeof VERSIONS;
     snapshot?: boolean;
     change?: () => Promise<unknown>;
     events?: RunnerEvent[];
@@ -375,9 +382,16 @@ async function setup() {
     runners,
     userId,
     otherUserId,
+    base,
     head,
     sessions,
     work,
+    seal,
+    refs,
+    async advance(ms: number) {
+      now += ms;
+      await advanceRunnerFixtureInstance(db, instanceId, now);
+    },
     get now() {
       return now;
     },
@@ -584,23 +598,7 @@ test("the automatic move after an out-of-memory stop takes the next turn to a ru
   }
 });
 
-test("a run moved after waiting for a slot on its pinned runner takes its next turn on another runner", async () => {
-  const { runners } = context;
-  const { onA, onB, sealed } = await context.move({
-    async change() {
-      await context.work.heartbeat(runners.a);
-      await exec(
-        sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
-          SELECT item_id, id, ${runners.a}, 0 FROM run
-          WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`,
-      );
-    },
-  });
-  expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
-  expect(onB.restoreSession?.generation).toBe(sealed!.generation);
-});
-
-test("a run moved at once from its full runner posts and journals the restore outcome", async () => {
+test("a run moved from its offline runner posts and journals the restore outcome", async () => {
   const { runners } = context;
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -618,12 +616,8 @@ test("a run moved at once from its full runner posts and journals the restore ou
     ] as const) {
       const { record, notices } = await context.move({
         events: [{ type: "session_restore", restored, ...(reason ? { reason } : {}) }],
-        change: () =>
-          exec(sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
-            SELECT item_id, id, ${runners.a}, ${context.now} FROM run
-            WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`),
       });
-      expect(notices).toEqual([`Moved from A to B. ${text}\n`]);
+      expect(notices).toEqual([`Moved this run to B because A is offline. ${text}\n`]);
       expect(lines.filter((line) => line.startsWith("session-restore ")).at(-1)).toBe(
         `session-restore item=${record.id} from=${runners.a} to=${runners.b} outcome=${reason ?? "restored"}`,
       );
@@ -669,56 +663,7 @@ test("another Codex version still restores, and a failed load names both version
   ]);
 });
 
-test("a moved Grok run restores its session folder", async () => {
-  const { onB, sealed, notices } = await context.move({
-    agent: "grok",
-    events: [{ type: "session_restore", restored: true }],
-  });
-  expect(onB.profile.agent).toBe("grok");
-  expect(onB.restoreSession).toEqual({
-    generation: sealed!.generation,
-    agent: "grok",
-    agentVersion: "1.0.50",
-    sessionId: "claude-session",
-    sha256: createHash("sha256").update(sealed!.bundle).digest("hex"),
-    sizeBytes: sealed!.bundle.length,
-  });
-  expect(onB.resumeSessionId).toBe("claude-session");
-  expect(notices).toEqual([
-    `Moved this run to B because A is offline. Continuing the agent's session from turn ${sealed!.generation}.\n`,
-  ]);
-});
-
-test("a Grok run never restores onto another member's runner", async () => {
-  const { otherUserId } = context;
-  const { onB, notices } = await context.move({
-    agent: "grok",
-    change: () =>
-      exec(
-        sql`UPDATE agent_session_snapshot SET owner_user_id=${otherUserId} WHERE status='sealed'`,
-      ),
-  });
-  expect(onB.restoreSession).toBeUndefined();
-  expect(notices).toEqual([`${FALLBACK} (B is signed in to a different Grok account).\n`]);
-});
-
-test("another Grok version still restores, and a failed load names both versions", async () => {
-  const { runners } = context;
-  const { onB, notices } = await context.move({
-    agent: "grok",
-    change: () =>
-      exec(
-        sql`UPDATE runner_agent SET version='1.0.51' WHERE runner_id=${runners.b} AND agent='grok'`,
-      ),
-    events: [{ type: "session_restore", restored: false, reason: "load" }],
-  });
-  expect(onB.restoreSession?.agentVersion).toBe("1.0.50");
-  expect(notices).toEqual([
-    `${FALLBACK} (the saved session didn't load: Grok 1.0.50 on A, 1.0.51 on B).\n`,
-  ]);
-});
-
-async function mergeQueueItemOnFullRunner() {
+async function mergeQueueItemOnFullRunner(snapshot = false) {
   const { db, runners, backend, root } = context;
   await context.reset();
   await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
@@ -737,6 +682,7 @@ async function mergeQueueItemOnFullRunner() {
     });
   const first = turn();
   const onA = (await context.next(runners.a)) as RunCommand;
+  if (snapshot) await context.seal(onA, "claude");
   await context.finish(onA, runners.a);
   await first;
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
@@ -776,7 +722,7 @@ test("a merge-queue re-verify's checks run on a free runner while the pinned run
   }
 });
 
-test("a merge-queue agent turn that continues the session still waits for its pinned runner", async () => {
+test("a turn without a snapshot waits two minutes for the busy runner before starting fresh", async () => {
   const { runners } = context;
   const { record, turn, freeA } = await mergeQueueItemOnFullRunner();
   try {
@@ -786,6 +732,47 @@ test("a merge-queue agent turn that continues the session still waits for its pi
     );
     expect(fix).toBeInstanceOf(RunnerCapacityWait);
     expect((fix as RunnerCapacityWait).runnerIds).toEqual([runners.a]);
+    await context.advance(120000);
+    await context.work.heartbeat(runners.a);
+    await context.work.heartbeat(runners.b);
+    const next = turn();
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB.restoreSession).toBeUndefined();
+    expect(onB.resumeSessionId).toBeUndefined();
+    await context.finish(onB, runners.b);
+    await next;
+  } finally {
+    await freeA();
+    await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+  }
+});
+
+test("a free runner restores immediately when the session holder is busy", async () => {
+  const { runners } = context;
+  const { record, turn, freeA } = await mergeQueueItemOnFullRunner(true);
+  try {
+    const next = turn();
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB.restoreSession).toBeDefined();
+    await context.finish(onB, runners.b);
+    await next;
+  } finally {
+    await freeA();
+    await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+  }
+});
+
+test("a missing stored head falls back with a handoff while the previous runner is online", async () => {
+  const { record, turn, freeA } = await mergeQueueItemOnFullRunner(true);
+  try {
+    const { branchName } = (await getWorkItem(context.db, record.id))!;
+    context.refs.delete("refs/heads/" + branchName);
+    const next = turn();
+    const onB = (await context.next(context.runners.b)) as RunCommand;
+    expect(onB.repository.baseSha).toBe(context.base);
+    expect(onB.prompt).toContain("didn't reach GitHub");
+    await context.finish(onB, context.runners.b);
+    await next;
   } finally {
     await freeA();
     await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
@@ -860,4 +847,39 @@ test("a held start shows its step with an unchanged since and leaves no row howe
   await started;
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
   await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+});
+
+test("OpenCode sends the sealed session with the first command after a move", async () => {
+  const { onB, notices } = await context.move({
+    agent: "opencode",
+    events: [{ type: "session_restore", restored: true }],
+  });
+  expect(onB.restoreSession).toMatchObject({
+    agent: "opencode",
+    sessionId: "ses_previous",
+    agentVersion: "2.6.4",
+  });
+  expect(onB.resumeSessionId).toBe("ses_previous");
+  expect(notices[0]).toContain("Continuing the OpenCode session");
+});
+
+test("a new OpenCode version attempts the load and reports a failed restore", async () => {
+  const { onB, notices } = await context.move({
+    agent: "opencode",
+    change: () =>
+      exec(sql`UPDATE runner_agent SET version='2.6.5' WHERE runner_id=${context.runners.b}`),
+    events: [{ type: "session_restore", restored: false, reason: "load" }],
+  });
+  expect(onB.restoreSession?.agent).toBe("opencode");
+  expect(notices[0]).toContain("Starting a new OpenCode session");
+  expect(notices[0]).toContain("OpenCode 2.6.4 on A, 2.6.5 on B");
+});
+
+test("an unconfirmed OpenCode import explains why Paws preserved child sessions", async () => {
+  const { notices } = await context.move({
+    agent: "opencode",
+    events: [{ type: "session_restore", restored: false, reason: "unpack" }],
+  });
+  expect(notices[0]).toContain("Starting a new OpenCode session");
+  expect(notices[0]).toContain("existing child sessions");
 });

@@ -1,10 +1,10 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
-  RUNNER_CODING_AGENTS,
   RunnerAgentTargetSchema,
   RunnerAgentVersionSchema,
   type RunnerAgentTarget,
@@ -67,7 +67,7 @@ export function openRunnerAgents(
       if (!existsSync(join(base, "agents"))) return undefined;
       const status = readStatus();
       const rows: RunnerInstalledAgent[] = [];
-      for (const agent of RUNNER_CODING_AGENTS) {
+      for (const agent of SUPPORTED_AGENTS) {
         const version = current(agent);
         if (version === null) continue;
         rows.push({ agent, version, status: "current" });
@@ -96,7 +96,9 @@ export function openRunnerAgents(
       return rows;
     },
     apply(targets: readonly RunnerAgentTarget[]): void {
-      const accepted = targets.map((candidate) => RunnerAgentTargetSchema.parse(candidate));
+      const accepted = targets
+        .map((candidate) => RunnerAgentTargetSchema.parse(candidate))
+        .filter((target) => target.agent !== "grok");
       forwarded = accepted;
       const content = JSON.stringify({
         format: 1,

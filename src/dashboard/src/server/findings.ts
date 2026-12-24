@@ -1,6 +1,5 @@
 import {
   workspaceMemberUsable,
-  acceptedImprovementsForFindings,
   auditWorkspaceAccessSteps,
   findingHasGroupAction,
   getReviewFindingSteps,
@@ -14,6 +13,7 @@ import {
   type ReviewFindingItem,
   type ReviewFindingRecord,
   type Steps,
+  itemVisibleWith,
 } from "../../../db";
 import { journalCaught } from "../journal";
 import {
@@ -86,10 +86,12 @@ function* visibleSteps(
     q,
     rows.map((row) => row.id),
   );
-  const sessions = options.sessionIds === undefined ? null : new Set(options.sessionIds);
+  const keys = options.sessionIds;
   return rows.flatMap((row) => {
     const open = (items.get(row.id) ?? []).filter(
-      (item) => sessions === null || (item.sessionKey !== null && sessions.has(item.sessionKey)),
+      (item) =>
+        keys === undefined ||
+        itemVisibleWith({ id: item.itemId, sessionKey: item.sessionKey }, keys),
     );
     return open.length === 0 ? [] : [{ row, items: open }];
   });
@@ -121,14 +123,6 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
   if (await findingHasGroupAction(store, principal.workspaceId, action.id))
     return Response.json(
       { error: "This finding has a group action in progress. Finish that action first." },
-      { status: 409 },
-    );
-  if (
-    action.action === "dismiss" &&
-    (await acceptedImprovementsForFindings(store, principal.workspaceId, [action.id])).length
-  )
-    return Response.json(
-      { error: "The improvement inbox already accepted this finding. Its issue delivery stands." },
       { status: 409 },
     );
   const now = (options.now ?? Date.now)();

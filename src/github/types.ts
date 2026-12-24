@@ -67,14 +67,6 @@ export type GitExec = (
   options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
 
-export type AppCredentials = {
-  appId: string;
-  installationId: string;
-  privateKeyPem: string;
-  owner: string;
-  repo: string;
-};
-
 export class GitHubTokenError extends Error {
   readonly body?: unknown;
   readonly status?: number;
@@ -145,6 +137,19 @@ export class ClosedPullAtHeadError extends NothingToPublishError {
     super(branch, `PR #${pullNumber} was closed without merging at this head`);
     this.message = `${branch}: PR #${pullNumber} was closed without merging at this head`;
     this.name = "ClosedPullAtHeadError";
+  }
+}
+
+export class ForeignPullError extends Error {
+  constructor(
+    readonly branch: string,
+    readonly pullNumber: number,
+    readonly url: string | null = null,
+  ) {
+    super(
+      `Branch ${branch} already has open pull request #${pullNumber}${url ? ` (${url})` : ""}, which belongs to other work. Paws did not push to the branch or change the pull request.`,
+    );
+    this.name = "ForeignPullError";
   }
 }
 

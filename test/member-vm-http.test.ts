@@ -20,9 +20,9 @@ import {
   createMemberVmHttp,
   createMemberVmProvisioning,
   findMemberVm,
+  startMemberVm,
   MEMBER_VM_POLL_MS,
   registerMemberVmJob,
-  usableVmProvider,
   type MemberVm,
   type MemberVmResponse,
   type MemberVmView,
@@ -135,7 +135,6 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     now: () => clock.now(),
   });
   let available = true;
-  let pluginEnabled = true;
   let provider: VmProviderId | undefined = options.choose ? undefined : "exe-dev";
   let off: VmProviderId[] = [];
   let keys: VmProviderId[] = ["exe-dev", "boat"];
@@ -148,14 +147,6 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     store: db,
     available: () => available,
     provider: async () => provider ?? (await chooseVmProvider(source)).provider,
-    usable: (id) => usableVmProvider(id, source),
-    creationProvider: async () => {
-      const selected = provider
-        ? { provider, usability: await usableVmProvider(provider, source) }
-        : await chooseVmProvider(source);
-      if (!pluginEnabled || !selected.usability.usable) return null;
-      return { id: selected.provider, label: selected.provider === "boat" ? "Boat" : "exe.dev" };
-    },
     exeDev,
     ...(options.size === undefined ? {} : { size: () => options.size! }),
     now: () => clock.now(),
@@ -179,11 +170,13 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   const create = async (who: WorkspacePrincipal, extra: Record<string, unknown> = {}) => {
-    const answer = await call(admin, "POST", "/api/runners/vm", {
-      memberUserId: who.userId,
+    await startMemberVm(db, {
+      ...who,
       provider: provider ?? (await chooseVmProvider(source)).provider,
+      now: clock.now(),
       ...extra,
     });
+    const answer = await call(admin, "GET");
     const row = await findMemberVm(db, who);
     const vm = vmsOf(answer.body ?? {})?.find((view) => view.id === row?.id);
     return { ...answer, vm: vm! };
@@ -210,7 +203,6 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     call,
     drive,
     setAvailable: (value: boolean) => (available = value),
-    setPluginEnabled: (value: boolean) => (pluginEnabled = value),
     setProvider: (value: VmProviderId) => (provider = value),
     setOff: (value: VmProviderId[]) => (off = value),
     setKeys: (value: VmProviderId[]) => (keys = value),
@@ -235,26 +227,16 @@ const vmsOf = (body: Record<string, unknown>) =>
 const states = (vm: MemberVmView) => vm.steps.map((entry) => `${entry.step}:${entry.state}`);
 
 describe("member VM routes", () => {
-  test("plugin choice is private to admins and rejected when it no longer matches admission", async () => {
+  test("the create route refuses even an admin with a working provider", async () => {
     const f = await fixture();
-    expect(
-      (await f.call(f.admin, "POST", "/api/runners/vm", { memberUserId: f.member.userId })).status,
-    ).toBe(400);
-    f.setPluginEnabled(false);
-    expect((await f.call(f.admin, "GET")).body).not.toHaveProperty("creationProvider");
-    expect((await f.create(f.member, { provider: "exe-dev" })).status).toBe(409);
-
-    f.setPluginEnabled(true);
-    expect((await f.call(f.admin, "GET")).body.creationProvider).toEqual({
-      id: "exe-dev",
-      label: "exe.dev",
+    const answer = await f.call(f.admin, "POST", "/api/runners/vm", {
+      memberUserId: f.member.userId,
+      provider: "exe-dev",
     });
-    expect((await f.call(f.member, "GET")).body).not.toHaveProperty("creationProvider");
-    f.setProvider("boat");
-    expect((await f.create(f.member, { provider: "exe-dev" })).status).toBe(409);
-    expect((await f.create(f.member, { provider: "boat", pool: "team" })).status).toBe(400);
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toContain("a VM host for microVMs or a cloud provider for issue VMs");
     expect(await findMemberVm(f.db, f.member)).toBeNull();
-    expect((await f.create(f.member, { provider: "boat" })).vm.provider).toBe("boat");
+    expect(f.exeDev.calls).toEqual([]);
   });
 
   test("the pool route cannot move a Boat VM through exe.dev", async () => {
@@ -293,7 +275,7 @@ describe("member VM routes", () => {
     const f = await fixture();
     f.setAvailable(false);
     expect(await f.call(f.member, "GET")).toEqual({ status: 200, body: { available: false } });
-    expect(await f.create(f.member)).toMatchObject({ status: 200, body: { available: false } });
+    expect((await f.call(f.admin, "POST")).status).toBe(409);
     expect(await findMemberVm(f.db, f.member)).toBeNull();
   });
 
@@ -348,48 +330,6 @@ describe("member VM routes", () => {
     expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
   });
 
-  test("Create VM refuses a provider that is turned off and creates nothing", async () => {
-    const f = await fixture();
-    f.setProvider("boat");
-    f.setOff(["boat"]);
-    expect(await f.create(f.member)).toMatchObject({
-      status: 409,
-      body: { error: "boat is turned off on Settings › Runner VMs." },
-    });
-    expect(await findMemberVm(f.db, f.member)).toBeNull();
-    expect(f.exeDev.calls).toEqual([]);
-  });
-
-  test("Create VM refuses a rejected key, and goes ahead when unreachable or unchecked", async () => {
-    const f = await fixture();
-    const check = (state: "rejected" | "unreachable") =>
-      f.db.run((q) =>
-        putVmProviderCheckSteps(q, {
-          name: "exe-dev",
-          state,
-          message: "",
-          facts: [],
-          checkedAt: Date.UTC(2026, 10, 24, 4, 12),
-          lastWorkingAt: null,
-        }),
-      );
-    await check("rejected");
-    expect(await f.create(f.member)).toMatchObject({
-      status: 409,
-      body: {
-        error: "exe.dev rejected its key at 04:12 UTC; replace it on Settings › Runner VMs.",
-      },
-    });
-    expect(await findMemberVm(f.db, f.member)).toBeNull();
-    await check("unreachable");
-    expect((await f.create(f.member)).status).toBe(200);
-    expect((await findMemberVm(f.db, f.member))!.provider).toBe("exe-dev");
-    f.setProvider("boat");
-    const other = await f.person("Grace Hopper");
-    expect((await f.create(other)).status).toBe(200);
-    expect((await findMemberVm(f.db, other))!.provider).toBe("boat");
-  });
-
   test("a configured pool becomes --pool on new, and no pool is a bare new", async () => {
     const pooled = await fixture({ size: { cpu: 4, pool: "build" } });
     pooled.exeDev.addPool("build");
@@ -426,8 +366,6 @@ describe("member VM routes", () => {
         ],
       },
     });
-    expect((await f.create(f.member, { pool: "a b" })).status).toBe(400);
-    expect(await findMemberVm(f.db, f.member)).toBeNull();
     const started = (await f.create(f.member, { pool: "gpu" })).vm;
     expect(started.pool).toBe("gpu");
     await f.drive((row) => row.step !== "create");
@@ -599,7 +537,7 @@ describe("member VM routes", () => {
     expect(f.exeDev.vms.has("pascal-paws-2")).toBe(true);
   });
 
-  test("retry takes a VM id, defaults to the newest unfinished VM, and the sixth VM is refused", async () => {
+  test("retry takes a VM id, defaults to the newest unfinished VM, and leaves the other VM alone", async () => {
     const f = await fixture();
     const older = (await f.create(f.admin)).vm;
     f.clock.advance(1);
@@ -628,27 +566,10 @@ describe("member VM routes", () => {
     const missing = await f.call(f.admin, "POST", "/api/runners/vm/retry", { id: "nope" });
     expect(missing.status).toBe(404);
     expect((await f.call(f.admin, "POST", "/api/runners/vm/retry", { id: 7 })).status).toBe(400);
-
-    for (let index = 0; index < 3; index++) await f.create(f.admin);
-    expect(await f.create(f.admin)).toMatchObject({
-      status: 403,
-      body: { error: "You already have 5 VMs. Delete one on its runner page first." },
-    });
   });
 
-  test("an admin creates a VM for a chosen member, and every member POST is refused with an audit row", async () => {
+  test("an admin sees a VM for its member, and every member POST is refused with an audit row", async () => {
     const f = await fixture();
-    const missing = await f.call(f.admin, "POST", "/api/runners/vm", {});
-    expect(missing.status).toBe(400);
-    const gone = await f.call(f.admin, "POST", "/api/runners/vm", {
-      memberUserId: f.inactive.userId,
-      provider: "exe-dev",
-    });
-    expect(gone).toEqual({
-      status: 400,
-      body: { error: "memberUserId must name an active workspace member." },
-    });
-    expect(await findMemberVm(f.db, f.inactive)).toBeNull();
     const { vm } = await f.create(f.member);
     expect(vm.userId).toBe(f.member.userId);
     expect(await findMemberVm(f.db, f.admin)).toBeNull();
@@ -661,7 +582,7 @@ describe("member VM routes", () => {
     ] as const)
       expect(await f.call(f.member, "POST", path, body)).toEqual({
         status: 403,
-        body: { error: "Only workspace admins create or change runner VMs" },
+        body: { error: "Ask a workspace admin to manage existing VMs or set up issue VMs." },
       });
     const audit = (await listWorkspaceAudit(f.db, f.workspace.id, Number.MAX_SAFE_INTEGER)).entries
       .filter((row) => row.action === "member_vm.refused")
@@ -700,17 +621,6 @@ describe("member VM provider choice", () => {
     await f.check("boat", "working");
     expect((await f.create(f.member)).status).toBe(200);
     expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
-  });
-
-  test("no usable provider answers 409 with the first provider's reason", async () => {
-    const f = await fixture({ choose: true });
-    f.setKeys(["boat"]);
-    f.setOff(["boat"]);
-    expect(await f.create(f.member)).toMatchObject({
-      status: 409,
-      body: { error: "exe.dev has no saved key; save one on Settings › Runner VMs." },
-    });
-    expect(await findMemberVm(f.db, f.member)).toBeNull();
   });
 
   test("the pools route answers available false for boat without asking exe.dev", async () => {

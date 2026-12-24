@@ -31,7 +31,7 @@ test("a parked manual-review receipt queues one event for its accepted head", as
     );
     await sqlRun(
       db,
-      "INSERT INTO work_item (id, delegation_id, session_key, title, linear_identifier, linear_issue_id, linear_project_id, state, branch_name, position, created_at, accepted_head) VALUES ('item-review', 'delegation-review', 'session-review', 'Synthetic issue', 'EX-1', ?, ?, 'merge_queue', 'paws/ex-1', 0, 1, ?)",
+      "INSERT INTO work_item (id, delegation_id, session_key, title, linear_identifier, linear_issue_id, project_id, state, branch_name, position, created_at, accepted_head) VALUES ('item-review', 'delegation-review', 'session-review', 'Synthetic issue', 'EX-1', ?, ?, 'merge_queue', 'paws/ex-1', 0, 1, ?)",
       [issue, project, head],
     );
     await db.transaction((q) =>

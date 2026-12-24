@@ -19,11 +19,6 @@ export const VISUAL_REVIEW_QUESTION = "Visual review: accept, or describe the ch
 
 export const VISUAL_REVIEW_OPTIONS = ["Accept", "Request changes"] as const;
 
-export const VISUAL_REVIEW_REMINDER_MS = 24 * 60 * 60 * 1000;
-
-export const VISUAL_REVIEW_REMINDER =
-  "Still waiting for a visual review. Reply with the changes you want. A reply in Linear never approves the screens.";
-
 export const VISUAL_REVIEW_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can answer this visual review. The task keeps waiting.";
 
@@ -35,7 +30,7 @@ export const VISUAL_REVIEW_DESCRIBE =
   "Reply with the changes you want to the screens. The task keeps waiting.";
 
 export function visualReviewContinueQuestion(rounds: number): string {
-  return `Visual review: ${rounds} rounds of changes so far. Keep going, or stop the task in Linear. A reply other than Keep going goes to the agent with the last feedback.`;
+  return `Visual review: ${rounds} rounds of changes so far. Keep going, or stop the task. A reply other than Keep going goes to the agent with the last feedback.`;
 }
 
 export type VisualReviewKind = "review" | "continue";

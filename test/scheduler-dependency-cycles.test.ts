@@ -27,9 +27,19 @@ test("dispatch reports a delegation's dependency cycle and skips readiness reads
     }
     await db.run((q) =>
       q.exec(
-        q.orm.insert(q.t.taskBlock).values([
-          { blockerLinearIssueId: "lin-item-acme-a", blockedLinearIssueId: "lin-item-acme-b" },
-          { blockerLinearIssueId: "lin-item-acme-b", blockedLinearIssueId: "lin-item-acme-a" },
+        q.orm.insert(q.t.workDependency).values([
+          {
+            blockerKind: "linear",
+            blockerRef: "lin-item-acme-a",
+            blockedKind: "linear",
+            blockedRef: "lin-item-acme-b",
+          },
+          {
+            blockerKind: "linear",
+            blockerRef: "lin-item-acme-b",
+            blockedKind: "linear",
+            blockedRef: "lin-item-acme-a",
+          },
         ]),
       ),
     );

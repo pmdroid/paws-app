@@ -274,9 +274,32 @@ export function* itemRunnerFollowUpTargetSteps(
 
 export function* insertRunnerFollowUpSteps(
   q: Q,
-  row: RunKey & { body: string; createdAt: number },
-) {
+  row: RunKey & { body: string; createdAt: number; key?: string | null },
+): Steps<boolean> {
   const { runnerFollowUp } = q.t;
+  // Invariant: Both keyed and unkeyed messages allocate one sequence within this generation. The lock must cover all writers, not just retries of an individual key.
+  yield* q.exec(
+    q.orm
+      .select({
+        lock: sql`pg_advisory_xact_lock(hashtextextended(${`runner-follow-up:${row.runId}:${row.generation}`}, 0))`,
+      })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+  if (row.key) {
+    const existing = yield* q.one(
+      q.orm
+        .select({ sequence: runnerFollowUp.sequence })
+        .from(runnerFollowUp)
+        .where(
+          and(
+            eq(runnerFollowUp.runId, row.runId),
+            eq(runnerFollowUp.generation, row.generation),
+            eq(runnerFollowUp.key, row.key),
+          ),
+        ),
+    );
+    if (existing !== undefined) return false;
+  }
   const next = yield* q.one(
     q.orm
       .select({
@@ -287,7 +310,17 @@ export function* insertRunnerFollowUpSteps(
         and(eq(runnerFollowUp.runId, row.runId), eq(runnerFollowUp.generation, row.generation)),
       ),
   );
-  yield* q.exec(q.orm.insert(runnerFollowUp).values({ ...row, sequence: next!.sequence }));
+  yield* q.exec(
+    q.orm.insert(runnerFollowUp).values({
+      runId: row.runId,
+      generation: row.generation,
+      body: row.body,
+      createdAt: row.createdAt,
+      ...(row.key ? { key: row.key } : {}),
+      sequence: next!.sequence,
+    }),
+  );
+  return true;
 }
 
 export function* runnerFollowUpsAfterSteps(

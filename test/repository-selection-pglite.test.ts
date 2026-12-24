@@ -84,9 +84,9 @@ describePglite((open) => {
             .insert(q.t.workspaceRepository)
             .values({ workspaceId: "workspace", repository: "Acme/Paws", teamId: "t1" }),
       );
-      expect(await db.run((q) => listRepositoryCandidatesSteps(q, "team", [docs]))).toEqual([
-        { owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" },
-      ]);
+      expect(
+        await db.run((q) => listRepositoryCandidatesSteps(q, { sessionKey: "team" }, [docs])),
+      ).toEqual([{ owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" }]);
     } finally {
       await close();
     }

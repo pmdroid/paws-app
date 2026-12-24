@@ -1,10 +1,10 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
-/* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own
- * resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`,
- * `/api/evidence`); `source` is `"live"` because the body comes from the serving process.
- */
+import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+
+export * from "./time-cost-contract";
+/* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`); `source` is `"live"` because the body comes from the serving process. */
 
 export const ITEM_STATES = [
   "queued",
@@ -127,6 +127,8 @@ export interface StatusItem {
   pr: StatusPullRequest | null;
   links: StatusLink[];
   version?: number;
+  archivedAt?: string;
+  archivable?: boolean;
   workItemId?: string;
   noControls?: boolean;
   queue?: StatusQueuePosition;
@@ -146,7 +148,37 @@ export interface StatusItem {
   hostDiskFull?: string;
   usageWait?: StatusUsageWait;
   currentPhase?: StatusCurrentPhase;
+  origin?: StatusItemOrigin;
+  start?: StatusItemStart;
+  relations?: StatusWorkRelations;
 }
+
+export interface StatusWorkRelations {
+  version: number;
+  dependsOn: string[];
+  parentKey: string | null;
+  parentManaged: boolean;
+  readiness: "ready" | "blocked" | "finished" | "cancelled";
+  blocking: string[];
+  canEdit: boolean;
+  reason: string | null;
+}
+
+export const ORIGIN_VIAS = ["mcp"] as const;
+export type OriginVia = (typeof ORIGIN_VIAS)[number];
+
+/* Security: Who added a work item and through which client. Holds no connection id, token or hash. `client` is the client's own name: untrusted text that pages show as text. */
+export interface StatusItemOrigin {
+  via: OriginVia;
+  proposedBy: string;
+  client: string;
+}
+
+export const START_STATES = ["requested", "started"] as const;
+
+export type StatusItemStart =
+  | { state: "requested"; requestedAt: string }
+  | { state: "started"; owner: string; startedAt: string };
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -376,6 +408,17 @@ export const LINK_ASK_KINDS = [
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
+export const LINK_ASK_DECISION_NAMES = [
+  "approve",
+  "changes",
+  "answer",
+  "rethink",
+  "continue",
+  "split",
+  "stop",
+] as const;
+export type LinkAskDecisionName = (typeof LINK_ASK_DECISION_NAMES)[number];
+
 export interface StatusLinkAsk {
   kind: LinkAskKind;
   head: string;
@@ -386,6 +429,7 @@ export interface StatusLinkAsk {
   rounds?: StatusReviewRounds;
   risk?: StatusRiskAsk;
   spend?: StatusSpendAsk;
+  decisions?: LinkAskDecisionName[];
 }
 
 export interface StatusSpendAsk {
@@ -395,6 +439,8 @@ export interface StatusSpendAsk {
   runs: number;
   diff?: { lines: number; files: number };
   split: boolean;
+  turns?: { count: number; limit: number; step: number };
+  underBudget?: boolean;
 }
 
 export interface StatusRiskCarryOver {
@@ -430,6 +476,8 @@ export interface StatusReviewRounds {
   open: { severity: string; location: string; bugClass: string }[];
   bugClass: string | null;
   limit: number | null;
+  split?: boolean;
+  recommendSplit?: string;
 }
 
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
@@ -558,6 +606,13 @@ export interface StatusFiledIssue {
 }
 
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
+
+export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
+
+/* Invariant: `POST` `{ itemId }`: dismiss a follow-up kept in Paws before it starts. */
+export const FOLLOW_UP_DISMISS_PATH = "/api/follow-ups/dismiss";
+
+export const WORK_ARCHIVE_PATH = "/api/work/archive";
 
 export interface StatusCloseoutAttempt {
   number: number;
@@ -706,7 +761,16 @@ export type IssueListItem = Pick<
   | "stateTimes"
   | "ownerId"
   | "currentPhase"
-> & { agent?: string; finishedAt?: string; pullNumber?: number };
+  | "origin"
+  | "version"
+  | "archivedAt"
+  | "archivable"
+> & {
+  agent?: string;
+  finishedAt?: string;
+  pullNumber?: number;
+  linearUrl?: string;
+};
 
 const LIST_STATE_MIN_MS = 60_000;
 
@@ -726,6 +790,11 @@ export function issueListItem(item: StatusItem): IssueListItem {
     pr,
     ownerId,
     currentPhase,
+    origin,
+    session,
+    version,
+    archivedAt,
+    archivable,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -741,6 +810,11 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(queue === undefined ? {} : { queue }),
     ...(held === undefined ? {} : { held }),
     ...(currentPhase === undefined ? {} : { currentPhase }),
+    ...(origin === undefined ? {} : { origin }),
+    ...(version === undefined ? {} : { version }),
+    ...(archivedAt === undefined ? {} : { archivedAt }),
+    ...(archivable === true ? { archivable: true } : {}),
+    ...(session === undefined ? {} : { linearUrl: session.url }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -790,6 +864,45 @@ export type StatusIssueVm = {
   detail?: string | null;
 };
 
+const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
+
+export type StatusIssueVmAttempt = {
+  attempt: number;
+  provider: string;
+  state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
+  runner: string | null;
+  host: string | null;
+  name?: string | null;
+  requestedAt: string;
+  createdAt: string | null;
+  packagesAt: string | null;
+  runnerInstallAt: string | null;
+  runnerOnlineAt: string | null;
+  reusedAt: string | null;
+  endedAt: string | null;
+  failure: string | null;
+};
+
+function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
+  const body = object(input, path);
+  return {
+    attempt: count(body, "attempt", path),
+    provider: string(body, "provider", path),
+    state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
+    runner: nullableText(body, "runner", path),
+    host: nullableText(body, "host", path),
+    ...(body.name === undefined ? {} : { name: nullableText(body, "name", path) }),
+    requestedAt: dateString(body, "requestedAt", path),
+    createdAt: nullableDate(body, "createdAt", path),
+    packagesAt: nullableDate(body, "packagesAt", path),
+    runnerInstallAt: nullableDate(body, "runnerInstallAt", path),
+    runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
+    reusedAt: nullableDate(body, "reusedAt", path),
+    endedAt: nullableDate(body, "endedAt", path),
+    failure: nullableText(body, "failure", path),
+  };
+}
+
 export interface StatusAgentCheck {
   id: string;
   state: "running" | "passed" | "failed";
@@ -806,6 +919,8 @@ export interface IssueDetailResponse {
   issue: StatusItem;
   costItemId?: string;
   issueVm?: StatusIssueVm;
+  /* Invariant: Every issue VM the item had, oldest first; absent when it never had one. */
+  issueVmAttempts?: StatusIssueVmAttempt[];
   earlierSessions: StatusItem[];
   blocks: string[];
   risk: StatusItemRisk | null;
@@ -822,6 +937,79 @@ export interface IssueDetailResponse {
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
+  timeCost?: StatusTimeCost;
+  session?: StatusSessionTimeline;
+  split?: StatusSplit;
+  splitParent?: StatusSplitParent;
+}
+
+const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
+
+export interface StatusSessionTimeline {
+  pawsOnly: boolean;
+  mirrorQuestions: boolean;
+  messageItemId?: string | null;
+  startFresh?: boolean;
+  activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
+  questions: {
+    id: string;
+    body: string;
+    status: (typeof SESSION_QUESTION_STATUSES)[number];
+    answer: string | null;
+    answeredByName: string | null;
+    askedAt: string;
+    answeredAt: string | null;
+  }[];
+}
+
+export const SPLIT_STATUSES = ["asked", "approved", "auto", "rejected", "edited"] as const;
+export type SplitStatus = (typeof SPLIT_STATUSES)[number];
+
+export interface StatusSplit {
+  id: string;
+  status: SplitStatus;
+  questionId: string | null;
+  stale: boolean;
+  revision: number;
+  proposedAt: string;
+  filedAt: string | null;
+  closedAt: string | null;
+  drafts: StatusSplitDraft[];
+  children: StatusSplitChild[];
+}
+
+export interface StatusSplitDraft {
+  title: string;
+  problem?: string;
+  evidence?: string;
+  change?: string[];
+  hardCases?: string;
+  leaveAlone?: string;
+  sizeBudget?: number;
+  other?: string;
+  acceptance: string[];
+  /* Invariant: Positions of earlier drafts that must merge first. */
+  waitsFor: number[];
+}
+
+export interface StatusSplitChild {
+  position: number;
+  identifier: string;
+  url: string | null;
+  merged: boolean;
+  /* Invariant: When the split recorded the merge; absent until it does. */
+  mergedAt?: string;
+  path?: string;
+  state?: ItemState;
+  questions?: StatusQuestion[];
+}
+
+export interface StatusSplitParent {
+  identifier: string;
+  path?: string;
+  position: number;
+  split?: StatusSplit;
 }
 
 const UNTRUSTED_FEEDBACK_KINDS = [
@@ -846,6 +1034,9 @@ export interface StatusFollowUp {
   title?: string;
   url?: string | null;
   started?: boolean;
+  proposed?: { itemId: string; version: number };
+  /* Invariant: Follow-up work kept in Paws that a person dismissed before it started. */
+  dismissed?: boolean;
   state?: ItemState;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
@@ -1005,6 +1196,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                     }),
               },
             }),
+        ...(body.issueVmAttempts === undefined
+          ? {}
+          : { issueVmAttempts: list("issueVmAttempts", readIssueVmAttempt) }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>
           readItem(entry, index + 1),
         ),
@@ -1031,11 +1225,26 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.untrustedFeedback === undefined
           ? {}
           : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
+        ...(body.session === undefined
+          ? {}
+          : { session: readSessionTimeline(body.session, `${path}.session`) }),
+        ...timeCostOf(body.timeCost),
+        ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
+        ...(body.splitParent === undefined
+          ? {}
+          : { splitParent: readSplitParent(body.splitParent, `${path}.splitParent`) }),
       };
     },
     "contract.parseIssueDetailResponse",
     "Invalid issue detail",
   );
+}
+
+function timeCostOf(input: unknown): { timeCost?: StatusTimeCost } {
+  const timeCost = readTimeCost(input, "issue.timeCost", (error) =>
+    journalCaught(error, "contract.readTimeCost", null),
+  );
+  return timeCost === undefined ? {} : { timeCost };
 }
 
 export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseResult {
@@ -1061,7 +1270,10 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 export const SETUP_API_PATH = "/api/setup";
 
 export interface SetupResponse {
+  helperKey?: boolean;
   role: "admin" | "member";
+  linear: boolean;
+  workspace?: string;
   github: boolean;
   issueVms: boolean;
   ownRunner: boolean;
@@ -1076,7 +1288,10 @@ export function parseSetupResponse(input: unknown) {
       const body = object(input, path);
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
+        linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
+        ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
+        ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),
         agent: boolean(body, "agent", path),
@@ -1185,6 +1400,9 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...(body.ownerId === undefined ? {} : { ownerId: text(body, "ownerId", path) }),
     ...(body.agent === undefined ? {} : { agent: text(body, "agent", path) }),
     ...(body.finishedAt === undefined ? {} : { finishedAt: dateString(body, "finishedAt", path) }),
+    ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
+    ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
     ...(body.pullNumber === undefined ? {} : { pullNumber: count(body, "pullNumber", path) }),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
@@ -1192,7 +1410,26 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
+    ...optional("origin", readOrigin),
+    ...(body.linearUrl === undefined ? {} : { linearUrl: text(body, "linearUrl", path) }),
   };
+}
+
+function readOrigin(input: unknown, path: string): StatusItemOrigin {
+  const body = object(input, path);
+  return {
+    via: oneOf(string(body, "via", path), ORIGIN_VIAS, `${path}.via`),
+    proposedBy: text(body, "proposedBy", path),
+    client: text(body, "client", path),
+  };
+}
+
+function readStart(input: unknown, path: string): StatusItemStart {
+  const body = object(input, path);
+  const state = oneOf(string(body, "state", path), START_STATES, `${path}.state`);
+  return state === "requested"
+    ? { state, requestedAt: dateString(body, "requestedAt", path) }
+    : { state, owner: text(body, "owner", path), startedAt: dateString(body, "startedAt", path) };
 }
 
 function readOverviewIssue(input: unknown, path: string): OverviewIssue {
@@ -1304,6 +1541,73 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
             detail: string(ask, "detail", `${path}.linkAsk`),
           },
   };
+}
+
+export const NEEDS_INPUT_API_PATH = "/api/needs-input";
+
+const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout", "start", "risk"] as const;
+
+export interface NeedsInputEntry {
+  questionId: string | null;
+  itemId: string;
+  itemKey: string;
+  title: string;
+  wait: (typeof NEEDS_INPUT_WAITS)[number];
+  askedAt: number;
+}
+
+export interface NeedsInputResponse {
+  count: number;
+  items: NeedsInputEntry[];
+  results?: {
+    itemId: string;
+    itemKey: string;
+    title: string;
+    state: "failed" | "completed" | "merged";
+    endedAt: number;
+  }[];
+}
+
+export function parseNeedsInputResponse(input: unknown) {
+  return parsed(
+    () => {
+      const path = "needsInput";
+      const body = object(input, path);
+      const items = array(body, "items", path).map((entry, index) => {
+        const at = `${path}.items[${index}]`;
+        const item = object(entry, at);
+        return {
+          questionId: nullableText(item, "questionId", at),
+          itemId: text(item, "itemId", at),
+          itemKey: text(item, "itemKey", at),
+          title: string(item, "title", at),
+          wait: oneOf(string(item, "wait", at), NEEDS_INPUT_WAITS, `${at}.wait`),
+          askedAt: count(item, "askedAt", at),
+        };
+      });
+      const results =
+        body.results === undefined
+          ? []
+          : array(body, "results", path).map((entry, index) => {
+              const at = `${path}.results[${index}]`;
+              const item = object(entry, at);
+              return {
+                itemId: text(item, "itemId", at),
+                itemKey: text(item, "itemKey", at),
+                title: string(item, "title", at),
+                state: oneOf(
+                  string(item, "state", at),
+                  ["failed", "completed", "merged"] as const,
+                  at,
+                ),
+                endedAt: count(item, "endedAt", at),
+              };
+            });
+      return { count: count(body, "count", path), items, ...(results.length ? { results } : {}) };
+    },
+    "contract.parseNeedsInputResponse",
+    "Invalid Needs your input list",
+  );
 }
 
 export const QUESTIONS_API_PATH = "/api/questions";
@@ -1609,6 +1913,7 @@ export interface StatusEvidence {
   headCommit: string;
   publishedAt: string;
   publisher: string;
+  verdict?: VerdictDecision;
 }
 
 export class DashboardContractError extends Error {
@@ -1789,7 +2094,22 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
+    ...(body.proposed === undefined
+      ? {}
+      : { proposed: readFollowUpProposal(body.proposed, `${path}.proposed`) }),
+    ...(body.dismissed === true ? { dismissed: true } : {}),
   };
+}
+
+function readFollowUpProposal(
+  input: unknown,
+  path: string,
+): NonNullable<StatusFollowUp["proposed"]> {
+  const body = object(input, path);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
+    throw new DashboardContractError(`${path}.version must be an integer >= 0`);
+  return { itemId: text(body, "itemId", path), version };
 }
 
 function readFollowUpPull(input: unknown, path: string): NonNullable<StatusFollowUp["pull"]> {
@@ -1829,11 +2149,120 @@ function readPullCiAndSize(
 
 const CI_STATES = ["pending", "passed", "failed"] as const;
 
+function readSplit(input: unknown, path: string): StatusSplit {
+  const body = object(input, path);
+  const drafts = array(body, "drafts", path).map((entry, index) =>
+    readSplitDraft(entry, `${path}.drafts[${index}]`),
+  );
+  return {
+    id: text(body, "id", path),
+    status: oneOf(string(body, "status", path), SPLIT_STATUSES, `${path}.status`),
+    questionId: nullableText(body, "questionId", path),
+    stale: boolean(body, "stale", path),
+    revision: positiveInteger(body, "revision", path),
+    proposedAt: dateString(body, "proposedAt", path),
+    filedAt: nullableDate(body, "filedAt", path),
+    closedAt: nullableDate(body, "closedAt", path),
+    drafts,
+    children: array(body, "children", path).map((entry, index) =>
+      readSplitChild(entry, `${path}.children[${index}]`),
+    ),
+  };
+}
+
+function readSplitDraft(input: unknown, path: string): StatusSplitDraft {
+  const body = object(input, path);
+  const optional = (key: "problem" | "evidence" | "hardCases" | "leaveAlone" | "other") =>
+    body[key] === undefined ? {} : { [key]: text(body, key, path) };
+  return {
+    title: text(body, "title", path),
+    ...optional("problem"),
+    ...optional("evidence"),
+    ...(body.change === undefined ? {} : { change: stringArray(body, "change", path) }),
+    ...optional("hardCases"),
+    ...optional("leaveAlone"),
+    ...(body.sizeBudget === undefined
+      ? {}
+      : { sizeBudget: positiveInteger(body, "sizeBudget", path) }),
+    ...optional("other"),
+    acceptance: stringArray(body, "acceptance", path),
+    waitsFor: array(body, "waitsFor", path).map((entry, index) => {
+      if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 0)
+        throw new DashboardContractError(`${path}.waitsFor[${index}] must be an integer >= 0`);
+      return entry;
+    }),
+  };
+}
+
+function readSplitChild(input: unknown, path: string): StatusSplitChild {
+  const body = object(input, path);
+  return {
+    position: count(body, "position", path),
+    identifier: text(body, "identifier", path),
+    url: body.url === null ? null : text(body, "url", path),
+    merged: boolean(body, "merged", path),
+    ...(body.mergedAt === undefined ? {} : { mergedAt: dateString(body, "mergedAt", path) }),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    ...(body.state === undefined
+      ? {}
+      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.questions === undefined
+      ? {}
+      : {
+          questions: array(body, "questions", path).map((entry, index) =>
+            readQuestion(entry, index),
+          ),
+        }),
+  };
+}
+
+function readSplitParent(input: unknown, path: string): StatusSplitParent {
+  const body = object(input, path);
+  return {
+    identifier: text(body, "identifier", path),
+    ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
+    position: count(body, "position", path),
+    ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
+  };
+}
+
 function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const body = object(input, path);
   const identifier = text(body, "identifier", path);
   if (body.title === undefined) return { identifier };
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
+}
+
+function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
+  const body = object(input, path);
+  return {
+    pawsOnly: boolean(body, "pawsOnly", path),
+    mirrorQuestions: boolean(body, "mirrorQuestions", path),
+    messageItemId: optionalText(body, "messageItemId"),
+    startFresh: optionalBoolean(body, "startFresh"),
+    activities: array(body, "activities", path).map((entry, index) => {
+      const at = `${path}.activities.${index}`;
+      const activity = object(entry, at);
+      return {
+        kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
+        body: string(activity, "body", at),
+        at: dateString(activity, "at", at),
+      };
+    }),
+    questions: array(body, "questions", path).map((entry, index) => {
+      const at = `${path}.questions.${index}`;
+      const question = object(entry, at);
+      return {
+        id: text(question, "id", at),
+        body: string(question, "body", at),
+        status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
+        answer: nullableText(question, "answer", at),
+        answeredByName: nullableText(question, "answeredByName", at),
+        askedAt: dateString(question, "askedAt", at),
+        answeredAt: nullableDate(question, "answeredAt", at),
+      };
+    }),
+  };
 }
 
 function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFeedback {
@@ -1906,6 +2335,9 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
     headCommit: text(body, "headCommit", path),
     publishedAt: dateString(body, "publishedAt", path),
     publisher: text(body, "publisher", path),
+    ...(body.verdict === undefined
+      ? {}
+      : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
   };
 }
 
@@ -1967,6 +2399,8 @@ function readItem(input: unknown, index: number): StatusItem {
     pr: readPr(body.pr, `${path}.pr`),
     links: readLinks(body.links, `${path}.links`),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
+    ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.noControls === undefined ? {} : { noControls: boolean(body, "noControls", path) }),
     ...(body.queue === undefined ? {} : { queue: readQueue(body.queue, `${path}.queue`) }),
@@ -2014,6 +2448,29 @@ function readItem(input: unknown, index: number): StatusItem {
       ? {}
       : { stageTimes: readStageTimes(body.stageTimes, `${path}.stageTimes`) }),
     ...readCurrentPhase(body, path),
+    ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
+    ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
+    ...(body.relations === undefined
+      ? {}
+      : { relations: readWorkRelations(body.relations, `${path}.relations`) }),
+  };
+}
+
+function readWorkRelations(input: unknown, path: string): StatusWorkRelations {
+  const body = object(input, path);
+  return {
+    version: count(body, "version", path),
+    dependsOn: stringArray(body, "dependsOn", path),
+    parentKey: nullableText(body, "parentKey", path),
+    parentManaged: boolean(body, "parentManaged", path),
+    readiness: oneOf(
+      string(body, "readiness", path),
+      ["ready", "blocked", "finished", "cancelled"],
+      `${path}.readiness`,
+    ),
+    blocking: stringArray(body, "blocking", path),
+    canEdit: boolean(body, "canEdit", path),
+    reason: nullableText(body, "reason", path),
   };
 }
 
@@ -2331,7 +2788,8 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
 function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
   const kind = oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`);
-  const loose = kind === "spend" ? string : text;
+  // Invariant: A spend ask and a question asked before the first commit have no head.
+  const loose = kind === "spend" || kind === "question" ? string : text;
   return {
     kind,
     head: loose(body, "head", path),
@@ -2344,6 +2802,14 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
     ...(body.spend === undefined ? {} : { spend: readSpendAsk(body.spend, `${path}.spend`) }),
+    ...(body.decisions === undefined
+      ? {}
+      : {
+          decisions: stringArray(body, "decisions", path).filter(
+            (decision): decision is LinkAskDecisionName =>
+              (LINK_ASK_DECISION_NAMES as readonly string[]).includes(decision),
+          ),
+        }),
   };
 }
 
@@ -2356,6 +2822,7 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
     return value;
   };
   const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
+  const turns = body.turns === undefined ? undefined : object(body.turns, `${path}.turns`);
   return {
     ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
     runs: count(body, "runs", path),
@@ -2368,6 +2835,16 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
         }
       : {}),
     split: optionalBoolean(body, "split"),
+    ...(turns
+      ? {
+          turns: {
+            count: count(turns, "count", `${path}.turns`),
+            limit: count(turns, "limit", `${path}.turns`),
+            step: count(turns, "step", `${path}.turns`),
+          },
+        }
+      : {}),
+    ...(body.underBudget === true ? { underBudget: true } : {}),
   };
 }
 
@@ -2435,6 +2912,10 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),
     limit: optionalCount(body, "limit", path),
+    ...(body.split === true ? { split: true } : {}),
+    ...(typeof body.recommendSplit === "string" && body.recommendSplit.trim()
+      ? { recommendSplit: body.recommendSplit }
+      : {}),
   };
 }
 

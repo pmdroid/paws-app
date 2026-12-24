@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   bigint,
   check,
   index,
@@ -13,6 +14,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
+import { ulid } from "../../core";
 
 export const run = pgTable(
   "run",
@@ -118,19 +120,35 @@ export const workItemSpecification = pgTable(
   ],
 );
 
-export const taskBlock = pgTable(
-  "task_block",
+export const workDependency = pgTable(
+  "work_dependency",
   {
-    blockerLinearIssueId: text("blocker_linear_issue_id").notNull(),
-    blockedLinearIssueId: text("blocked_linear_issue_id").notNull(),
+    blockerKind: text("blocker_kind").notNull(),
+    blockerRef: text("blocker_ref").notNull(),
+    blockedKind: text("blocked_kind").notNull(),
+    blockedRef: text("blocked_ref").notNull(),
+    hold: text(),
+    /* Invariant: The runner release that has the merge, or the deployed merge commit. Null until then. */
+    holdMet: text("hold_met"),
   },
   (table) => [
     primaryKey({
-      columns: [table.blockedLinearIssueId, table.blockerLinearIssueId],
-      name: "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk",
+      columns: [table.blockedRef, table.blockedKind, table.blockerRef, table.blockerKind],
+      name: "work_dependency_pk",
     }),
-    index("task_block_blocker").on(table.blockerLinearIssueId),
-    check("task_block_check_1", sql`blocker_linear_issue_id <> blocked_linear_issue_id`),
+    index("work_dependency_blocker").on(table.blockerRef, table.blockerKind),
+    check(
+      "work_dependency_not_self",
+      sql`blocker_kind <> blocked_kind OR blocker_ref <> blocked_ref`,
+    ),
+    check(
+      "work_dependency_hold",
+      sql`(hold IS NULL OR hold IN ('runner_release', 'deploy')) AND (hold_met IS NULL OR hold IS NOT NULL)`,
+    ),
+    check(
+      "work_dependency_kind",
+      sql`blocker_kind ~ '^[a-z][a-z0-9_-]*$' AND blocked_kind ~ '^[a-z][a-z0-9_-]*$'`,
+    ),
   ],
 );
 
@@ -145,9 +163,9 @@ export const itemDependencySnapshot = pgTable(
       .references(() => workspace.id),
     generation: bigint({ mode: "number" }).notNull(),
     scope: jsonb().notNull(),
-    linearStates: jsonb("linear_states").notNull(),
+    blockerStates: jsonb("blocker_states").notNull(),
     externalEvidence: jsonb("external_evidence").default({}).notNull(),
-    linearIdentifiers: jsonb("linear_identifiers").default([]).notNull(),
+    blockerKeys: jsonb("blocker_keys").default([]).notNull(),
   },
   () => [check("item_dependency_snapshot_check_1", sql`generation>0`)],
 );
@@ -287,7 +305,9 @@ export const parentDelegation = pgTable(
     parentIssueId: text("parent_issue_id").notNull(),
     parentIdentifier: text("parent_identifier").notNull(),
     title: text().notNull(),
-    sessionId: text("session_id").notNull(),
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
     ownerUserId: text("owner_user_id")
       .notNull()
       .references(() => workspaceUser.id),
@@ -368,8 +388,18 @@ export const workItem = pgTable(
   {
     id: text().primaryKey(),
     delegationId: text("delegation_id").notNull(),
-    linearIssueId: text("linear_issue_id").notNull(),
-    linearIdentifier: text("linear_identifier").notNull(),
+    linearIssueId: text("linear_issue_id"),
+    linearIdentifier: text("linear_identifier"),
+    sessionId: text("session_id")
+      .notNull()
+      .$defaultFn(() => ulid()),
+    issueProvider: text("issue_provider"),
+    issueExternalId: text("issue_external_id"),
+    issueKey: text("issue_key"),
+    issueUrl: text("issue_url"),
+    issueInstance: text("issue_instance"),
+    pawsKey: text("paws_key"),
+    parentItemId: text("parent_item_id").references((): AnyPgColumn => workItem.id),
     title: text().notNull(),
     state: text().notNull(),
     branchName: text("branch_name").notNull(),
@@ -377,6 +407,7 @@ export const workItem = pgTable(
     version: bigint({ mode: "number" }).default(0).notNull(),
     taskKey: text("task_key"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    archivedAt: bigint("archived_at", { mode: "number" }),
     checkpoint: jsonb(),
     recoveryAttempts: bigint("recovery_attempts", { mode: "number" }).default(0).notNull(),
     awakeMs: bigint("awake_ms", { mode: "number" }).default(0).notNull(),
@@ -395,8 +426,13 @@ export const workItem = pgTable(
     closeoutMs: bigint("closeout_ms", { mode: "number" }).default(0).notNull(),
     waitingMs: bigint("waiting_ms", { mode: "number" }).default(0).notNull(),
     recheckMs: bigint("recheck_ms", { mode: "number" }).default(0).notNull(),
-    linearProjectId: text("linear_project_id"),
-    linearProjectName: text("linear_project_name"),
+    projectId: text("project_id"),
+    projectName: text("project_name"),
+    teamId: text("team_id"),
+    teamName: text("team_name"),
+    labels: jsonb().$type<string[]>().default([]).notNull(),
+    /* Invariant: How a saved proposal is ranked before start. Null means normal and is unrelated to scheduling. */
+    proposedPriority: text("proposed_priority"),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
     maxFixMs: bigint("max_fix_ms", { mode: "number" }).default(0).notNull(),
@@ -407,12 +443,39 @@ export const workItem = pgTable(
     uniqueIndex("work_item_active_issue")
       .on(table.linearIssueId)
       .where(sql`state NOT IN ('completed','merged','cancelled')`),
+    uniqueIndex("work_item_active_issue_ref")
+      .on(table.issueProvider, table.issueExternalId)
+      .where(
+        sql`issue_external_id IS NOT NULL AND state NOT IN ('completed','merged','cancelled')`,
+      ),
+    uniqueIndex("work_item_paws_key")
+      .on(table.pawsKey)
+      .where(sql`paws_key IS NOT NULL`),
+    index("work_item_session").on(table.sessionId),
+    index("work_item_parent").on(table.parentItemId),
     index("work_item_delegation_position").on(table.delegationId, table.position),
     check(
+      "work_item_issue_ref",
+      sql`(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)`,
+    ),
+    check(
       "work_item_check_1",
-      sql`state IN ( 'planning', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
+      sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
+    ),
+    check(
+      "work_item_proposed_priority",
+      sql`proposed_priority IS NULL OR proposed_priority IN ('high', 'normal', 'low')`,
     ),
   ],
+);
+
+export const pawsKeyCounter = pgTable(
+  "paws_key_counter",
+  {
+    prefix: text().primaryKey(),
+    last: bigint({ mode: "number" }).notNull(),
+  },
+  () => [check("paws_key_counter_last", sql`last > 0`)],
 );
 
 export const itemBranchState = pgTable(
@@ -665,4 +728,18 @@ export const itemCiRun = pgTable(
     failedJobs: jsonb("failed_jobs").$type<import("../ci-runs").CiFailedJob[]>(),
   },
   (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
+);
+
+export const workResultSeen = pgTable(
+  "work_result_seen",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => workspaceUser.id, { onDelete: "cascade" }),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    seenAt: bigint("seen_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.itemId] })],
 );

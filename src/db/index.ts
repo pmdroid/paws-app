@@ -1,3 +1,4 @@
+export * from "./helper-usage";
 export * from "./credentials";
 export * from "./job-payload";
 export * from "./commands";
@@ -51,7 +52,7 @@ export {
   type PgliteDb,
   type PostgresDb,
 } from "./postgres";
-export { refuseOlderDatabase, UnknownDatabaseError } from "./db-check";
+export { UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
 export {
   afterCommit,
@@ -72,7 +73,7 @@ export * from "./runner-lease";
 export * from "./seed";
 export * from "./runs";
 export * from "./reads";
-export * from "./linear-project";
+export * from "./work-item-scope";
 export * from "./runner-session-moves";
 export * from "./runners";
 export * from "./closeout-progress";
@@ -93,6 +94,11 @@ export * from "./integration-events";
 export * from "./settings";
 export * from "./linear-context";
 export * from "./linear-sessions";
+export * from "./session-activity";
+export * from "./session-messages";
+export * from "./session-mirror";
+export * from "./work-item-files";
+export * from "./work-archive";
 export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
@@ -111,7 +117,10 @@ export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
 export * from "./workspace-auth";
+export * from "./workspace-invites";
 export * from "./workspace-scope";
+export * from "./visible-items";
+export * from "./item-workspace";
 export * from "./dashboard-aliases";
 export * from "./linear-issue-context";
 export * from "./github-attribution";
@@ -152,18 +161,16 @@ export * from "./review-finding-issues";
 export * from "./risk-auto-context";
 export * from "./repository-commands";
 export * from "./agent-accounts";
+export * from "./workspace-keys";
 export * from "./agent-account-credentials";
 export * from "./agent-account-health";
 export * from "./agent-account-overview";
 export * from "./run-fallback";
-export * from "./retros";
-export * from "./retro-dispatch";
-export * from "./improvements";
-export * from "./improvement-follow-through";
-export * from "./retro-activity";
 export * from "./intake";
+export * from "./paws-keys";
 export * from "./item-reconciliation";
 export * from "./item-dependencies";
+export * from "./work-groups";
 export * from "./readiness-inputs";
 export * from "./parent-delegations";
 export * from "./runner-work";
@@ -185,9 +192,15 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export * from "./work-start";
+export * from "./work-template";
+export * from "./work-schedules";
+export * from "./work-dependencies";
 export {
   hootItemState,
   hootReviewOnlySteps,
+  hootWorkSteps,
+  markHootWorkSteps,
   markHootSplitSteps,
   reserveHootWrite,
   replaceHootGrantSteps,
@@ -230,10 +243,22 @@ export { COST_BILLING, COST_FILTERS, COST_GROUPS, COST_KINDS, type CostQuery } f
 export * from "./runner-packages";
 export * from "./ci-runs";
 export * from "./cost-export";
-export * from "./connections";
-export * from "./task-tool-requester";
-export * from "./tool-grants";
 export * from "./run-bundles";
 export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
+export * from "./mcp-connections";
+export * from "./mcp-start-requests";
+export * from "./mcp-file-writes";
+export * from "./waits";
+export * from "./needs-input";
+export * from "./work-mcp-origin";
+export * from "./mcp-writes";
+export * from "./item-key";
+export * from "./issue-provider-events";
+export * from "./issue-refresh";
+export * from "./issue-source-updates";
+export * from "./issue-sources";
+export * from "./linear-plugin-state";
+export * from "./linear-plugin-path";
+export * from "./linear-watch-items";

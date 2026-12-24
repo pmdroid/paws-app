@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { generateKeyPairSync } from "node:crypto";
 
 import { writeFileSync } from "node:fs";
@@ -46,7 +47,7 @@ import {
 
 import { createFakeGitHub, type GitHubClient, type GitHubResponse } from "../src/github";
 
-import { LinearTaskAccess, attachOrchestrator } from "../src/loop";
+import { LinearTaskAccess } from "../src/loop";
 
 import { UsageLimitPause } from "../src/runner-backend";
 

@@ -1,5 +1,5 @@
 export type IssueBrief = {
-  source: "linear";
+  source: string | null;
   issueId: string;
   identifier: string;
   title: string;

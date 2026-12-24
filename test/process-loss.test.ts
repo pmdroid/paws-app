@@ -8,7 +8,6 @@ import {
   beginImplementRun,
   bindWorkItemRepository,
   claimRun,
-  createRetro,
   getWorkItem,
   insertQueuedItem,
   listJobs,
@@ -16,13 +15,11 @@ import {
   RUN_TAKEOVER_JOB,
   runOwner,
   saveArtifact,
-  saveRetroSettingsRevision,
   stopInstance,
   storeArtifactObjectSteps,
   type Db,
 } from "../src/db";
 import { worktreeBranch } from "../src/loop";
-import { createRetroArtifacts, createSharedRetroArtifactObjects } from "../src/retros";
 import { requireSharedObjects, type SharedObjects } from "../src/shared-storage";
 import { startFakeS3 } from "./fake-s3";
 import { tempHome } from "./helpers";
@@ -58,7 +55,7 @@ async function spawnPaws(role: "web" | "worker", shared: Record<string, string>)
     PAWS_ROLE: role,
     PAWS_STORAGE: "shared",
     PAWS_SECRET_KEY: KEY,
-    LINEAR_WEBHOOKS: "1",
+    PAWS_WEBHOOKS: "1",
     LINEAR_WEBHOOK_SECRET: LINEAR_SECRET,
     GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
   });
@@ -193,40 +190,6 @@ async function linearArtifact(db: Db, objects: SharedObjects, artifactId: string
   return sha256(snapshot);
 }
 
-async function retroDigest(db: Db, objects: SharedObjects) {
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: 0 }),
-  );
-  const { revision } = await saveRetroSettingsRevision(db, {
-    workspaceId: "ws",
-    prompt: "Review {{digest}}",
-    agentProfile: { agent: "codex" },
-    repositories: ["acme/app"],
-    outputLimits: {},
-    executionLimits: {},
-    schedule: {},
-    createdBy: "admin",
-    now: 1,
-  });
-  await createRetro(db, {
-    id: "retro-1",
-    workspaceId: "ws",
-    windowStart: 0,
-    windowEnd: 10,
-    origin: "manual",
-    settingsRevision: revision,
-    now: 10,
-  });
-  const digest = new TextEncoder().encode('{"items":[]}');
-  await createRetroArtifacts({
-    store: db,
-    objects: createSharedRetroArtifactObjects(objects),
-  }).write({ retroId: "retro-1", kind: "digest", bytes: digest, now: 11 });
-  return sha256(digest);
-}
-
 function startFakeExternal(branch: () => string) {
   const calls: string[] = [];
   const server = Bun.serve({
@@ -357,7 +320,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
     timeoutMs: 60_000,
   });
-  const writtenDigest = await withSharedObjects(s3.env, (objects) => retroDigest(db, objects));
   const resumes = () =>
     jobsOf(db, JOB_KIND.resume).then((jobs) =>
       jobs.filter((job) => {
@@ -378,12 +340,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     what: "a surviving worker to take over the killed worker's run",
     timeoutMs: 60_000,
   });
-  const digest = await withSharedObjects(s3.env, (objects) =>
-    createRetroArtifacts({ store: db, objects: createSharedRetroArtifactObjects(objects) }).read(
-      "retro-1",
-      "digest",
-    ),
-  );
   await waitFor(async () => (await resumes()).some((job) => job.status === "done"), {
     what: "the surviving worker to run the takeover's resume job",
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
@@ -432,7 +388,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     externalCalls,
     files: {
       linearArtifact: { status: read.status, sha256: served },
-      retroDigest: digest.ok ? sha256(digest.bytes) : digest.reason,
     },
     homesLeft: [firstWeb.home, owner.home].filter((home) => existsSync(home)).length,
   };
@@ -461,7 +416,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     },
     files: {
       linearArtifact: { status: 200, sha256: writtenArtifact },
-      retroDigest: writtenDigest,
     },
     homesLeft: 0,
   });

@@ -120,10 +120,10 @@ describe("intake", () => {
       q.all(
         q.orm
           .select({
-            blocker: q.t.taskBlock.blockerLinearIssueId,
-            blocked: q.t.taskBlock.blockedLinearIssueId,
+            blocker: q.t.workDependency.blockerRef,
+            blocked: q.t.workDependency.blockedRef,
           })
-          .from(q.t.taskBlock),
+          .from(q.t.workDependency),
       ),
     );
     expect(blocks).toEqual([{ blocker: "a", blocked: "b" }]);

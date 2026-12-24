@@ -146,7 +146,7 @@ export async function sessionProgress(
     : await createLinearSessionProgress(
         state.store,
         sessionId,
-        item.linearIdentifier,
+        item.key,
         () => state.now(),
         mode,
         item.id,
@@ -163,14 +163,7 @@ export function* sessionProgressSteps(
   const sessionId = activitySession(item);
   return sessionId === null
     ? null
-    : yield* linearSessionProgressSteps(
-        q,
-        sessionId,
-        item.linearIdentifier,
-        () => state.now(),
-        mode,
-        item.id,
-      );
+    : yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), mode, item.id);
 }
 
 export function activityKey(

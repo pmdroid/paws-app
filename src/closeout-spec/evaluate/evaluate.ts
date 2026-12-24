@@ -36,8 +36,6 @@ import { POLICY_SCHEMA_SUMMARY } from "../policy/schema-summary";
 import { anyPathMatches } from "./paths";
 import { producerTrusted, type EvaluateTrust } from "./trust";
 
-export const INVALID_INVOCATION_EXIT = 2;
-
 const MESSAGE_LIMIT = 4000;
 
 const BLOCKING: readonly ItemState[] = [
@@ -78,12 +76,6 @@ export function ruleRequirement(rule: ResolvedRule): RuleRequirement {
 }
 
 type Judged = ResolvedItem | RuleRequirement;
-
-export function decisionExit(decision: DecisionName): 0 | 1 | 3 {
-  if (decision === "accepted") return 0;
-  if (decision === "rejected") return 1;
-  return 3;
-}
 
 export function evaluate(
   policy: ResolvedPolicy,

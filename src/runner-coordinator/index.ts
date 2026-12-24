@@ -23,12 +23,7 @@ import {
 } from "../runner-identity";
 import { createRunnerResults } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
-import {
-  signRunnerRetroCommand,
-  takeRejectedFields,
-  type RunnerRetroCommand,
-  type SignedRunnerCommand,
-} from "../runner-protocol";
+import { takeRejectedFields, type SignedRunnerCommand } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
@@ -284,12 +279,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     runBundles,
     attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
       work.attachCredentials(runnerId, envelopes),
-    signRetroCommand: (command: RunnerRetroCommand) =>
-      signRunnerRetroCommand({
-        keyId: signing.signingKeys[0].keyId,
-        privateKey: signing.privateKey,
-        command,
-      }),
     async stop() {
       clearInterval(modelTimer);
       clearInterval(signInTimer);
@@ -408,6 +397,9 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     port: listener.port,
     control,
     agentRead,
+    async reloadTls(tls: { key: string; cert: string }) {
+      await listener.reload({ ...tls, ca: authority.certificate });
+    },
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       return (
         (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
@@ -436,6 +428,7 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
     port: http.port,
     control: http.control,
     agentRead: http.agentRead,
+    reloadTls: http.reloadTls,
     browser: http.browser,
     hostEnrollment: http.hostEnrollment,
     http,
@@ -489,11 +482,7 @@ async function withSigningKeys(
   });
 }
 
-export type RunnerCoordinator = Awaited<ReturnType<typeof openRunnerCoordinator>>;
-
-/* Why: Retros are gone from Paws, but runners released before that still poll for retro commands.
- * They get an empty list, and a retro they still hold is released and refused, so it ends.
- */
+/* Invariant: Retros are gone from Paws, but runners released before that still poll for retro commands. They get an empty list, and a retro they still hold is released and refused, so it ends. */
 export function retiredRetroCommands(request: Request): Response | null {
   const path = new URL(request.url).pathname;
   const json = (value: unknown, status = 200) =>

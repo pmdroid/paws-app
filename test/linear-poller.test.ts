@@ -471,8 +471,9 @@ describe("linear intake poll", () => {
       sleepGapMs({ previousWallMs: 0, previousMonoMs: 0, wallMs: 120_000, monoMs: 1_000 }),
     ).toBeGreaterThan(WAKE_GAP_MS);
     expect(webhookChecksNeeded({})).toBe(false);
-    expect(webhookChecksNeeded({ LINEAR_WEBHOOKS: "true" })).toBe(true);
-    expect(webhookChecksNeeded({ LINEAR_WEBHOOKS: "1" })).toBe(true);
+    expect(webhookChecksNeeded({ PAWS_WEBHOOKS: "true" })).toBe(true);
+    expect(webhookChecksNeeded({ PAWS_WEBHOOKS: "1" })).toBe(true);
+    expect(webhookChecksNeeded({ LINEAR_WEBHOOKS: "true" })).toBe(false);
   });
 
   test("keeps a 10 to 15 minute backstop unless webhooks look broken, and 5 minutes on a low budget", () => {

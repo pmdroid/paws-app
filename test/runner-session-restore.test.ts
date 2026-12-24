@@ -13,12 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
-import { executeRunnerCommand } from "../src/runner-worker";
+import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -46,7 +46,7 @@ function bundleOf(entries: Entry[]): Buffer {
   );
 }
 
-async function fixture() {
+async function fixture(agent: "claude" | "opencode" = "claude", sessionId = SESSION) {
   const root = mkdtempSync(join(tmpdir(), "paws-session-restore-"));
   roots.push(root);
   const source = join(root, "source");
@@ -54,7 +54,7 @@ async function fixture() {
   const workRoot = join(root, "work");
   const output = join(root, "output", EXECUTION);
   for (const path of [source, agentHome, output]) mkdirSync(path, { recursive: true });
-  const home = signInRunnerAccount(agentHome, "claude");
+  const home = signInRunnerAccount(agentHome, agent);
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: "Test",
@@ -91,7 +91,7 @@ async function fixture() {
       generation: 5,
       issuedAt: 1,
       expiresAt: Date.now() + 60_000,
-      profile: { agent: "claude", model: "fixture-model" },
+      profile: { agent, model: "fixture-model" },
       account: RUNNER_ACCOUNT,
       repository: {
         owner: "acme",
@@ -103,12 +103,12 @@ async function fixture() {
       checkpoint: false,
       ...(restore
         ? {
-            resumeSessionId: SESSION,
+            resumeSessionId: sessionId,
             restoreSession: {
               generation: 4,
-              agent: "claude" as const,
-              agentVersion: "2.1.7",
-              sessionId: SESSION,
+              agent,
+              agentVersion: agent === "opencode" ? "2.6.3" : "2.1.7",
+              sessionId,
               sha256: createHash("sha256").update(bundle).digest("hex"),
               sizeBytes: bundle.length,
             },
@@ -121,6 +121,10 @@ async function fixture() {
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
+    plugin?: Pick<
+      RunnerWorkerOptions,
+      "sessionSupport" | "sessionProgram" | "sessionCommandMs" | "sessionSnapshotMaxBytes"
+    >;
   }) {
     writeFileSync(
       join(root, "script.json"),
@@ -136,6 +140,7 @@ async function fixture() {
     const stored = options.stored === undefined ? options.bundle : options.stored;
     if (stored) writeFileSync(sessionBundle, stored);
     const result = await executeRunnerCommand({
+      ...options.plugin,
       job: { executionId: EXECUTION, command: command(options.bundle, options.restore ?? true) },
       repositoryBundle,
       ...(stored ? { sessionBundle } : {}),
@@ -178,7 +183,7 @@ async function fixture() {
     walk(join(home, ".claude", "projects"), ".claude/projects");
     return found.sort();
   }
-  return { root, home, base, project, sessionFile, saved, execute, restoredFiles };
+  return { root, home, base, project, sessionFile, saved, execute, restoredFiles, output };
 }
 
 test.skipIf(!linux)(
@@ -285,3 +290,207 @@ test.skipIf(!linux)("a run that did not move never restores or reports", async (
   expect(restoredFiles()).toEqual([]);
   expect(restores).toEqual([]);
 });
+
+async function commandFixture(mode = "export") {
+  const { home, root, output, execute } = await fixture();
+  const sessionProgram = join(root, "session-cli");
+  writeFileSync(
+    sessionProgram,
+    `#!/bin/sh
+set -eu
+echo "$1" >> "$HOME/calls"
+case "$1" in
+  export) printf 'history for %s' "$2";;
+  fail) printf 'partial'; exit 1;;
+  hang) exec tail -f /dev/null;;
+  delete) exit 1;;
+  import) cp "$2" "$HOME/imported";;
+  noop) exit 0;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  return {
+    home,
+    output,
+    async turn(bundle?: Buffer, stored?: Buffer, noOp = false) {
+      return execute({
+        bundle: bundle ?? Buffer.alloc(0),
+        stored: bundle ? stored : null,
+        restore: !!bundle,
+        script: { sessionId: bundle ? "new-session" : SESSION, loadFile: join(home, "imported") },
+        plugin: {
+          sessionProgram,
+          sessionCommandMs: mode === "hang" ? 100 : undefined,
+          sessionSnapshotMaxBytes: mode === "exceed the size limit" ? 8 : undefined,
+          sessionSupport: () => ({
+            kind: "commands",
+            validId: (id) => id === SESSION,
+            exportArgs: ({ sessionId }) => [
+              mode === "exceed the size limit" ? "export" : mode,
+              sessionId,
+            ],
+            importArgs: (_, file) => [["delete"], [noOp ? "noop" : "import", file]],
+          }),
+        },
+      });
+    },
+  };
+}
+
+test.skipIf(!linux)(
+  "a command plugin exports, then imports after a nonzero delete on another runner",
+  async () => {
+    const source = await commandFixture();
+    const first = await source.turn();
+    expect(first.result.run.stopReason).toBe("end_turn");
+    const bytes = readFileSync(join(source.output, "session.ndjson.gz"));
+    const target = await commandFixture();
+    const { trace, restores } = await target.turn(bytes);
+    expect(readFileSync(join(target.home, "calls"), "utf8")).toBe("delete\nimport\nexport\n");
+    expect(trace.loadedFile).toBe("history for " + SESSION);
+    expect(restores).toEqual([{ type: "session_restore", restored: true }]);
+  },
+);
+
+test.skipIf(!linux)(
+  "a successful import exit code without a working session falls back to a new turn",
+  async () => {
+    const target = await commandFixture();
+    const { trace, restores } = await target.turn(
+      bundleOf([{ path: "export.json", data: "old" }]),
+      undefined,
+      true,
+    );
+    expect(trace.methods).toContain("session/load");
+    expect(trace.methods).toContain("session/new");
+    expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "load" }]);
+  },
+);
+
+test.skipIf(!linux)("a corrupt command snapshot never runs the preliminary delete", async () => {
+  const target = await commandFixture();
+  const bytes = bundleOf([{ path: "export.json", data: "old" }]);
+  const { restores } = await target.turn(bytes, Buffer.alloc(bytes.length));
+  expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "integrity" }]);
+  expect(existsSync(join(target.home, "calls"))).toBe(false);
+});
+
+for (const mode of ["fail", "hang", "exceed the size limit"])
+  test.skipIf(!linux)(`an export command can ${mode} without losing the turn`, async () => {
+    const source = await commandFixture(mode);
+    const { result } = await source.turn();
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(source.output, "session.ndjson.gz"))).toBe(false);
+    expect(existsSync(join(source.output, "session.json"))).toBe(false);
+  });
+
+const openId = "ses_d59bbd919ffeQa22cUu8a8hNWj";
+async function openCodeHome() {
+  const f = await fixture("opencode", openId);
+  const sessionProgram = join(f.root, "opencode");
+  const history = join(f.home, openId);
+  writeFileSync(
+    sessionProgram,
+    `#!/bin/sh
+set -eu
+test "$1" = session && test "$3" = --standalone || exit 2
+case "$2" in
+  export) test -z "\${OPENROUTER_API_KEY:-}" || exit 2; cat "$HOME/$4";;
+  delete) rm "$HOME/$4" "$HOME/child";;
+  import)
+    test "$4" = --directory && test -d "$5" || exit 2
+    if test -f "$HOME/${openId}"; then echo "Session already exists" >&2; exit 0; fi
+    cp "$6" "$HOME/${openId}"
+    echo "Imported session: ${openId}";;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const turn = (bundle?: Buffer, older = false) =>
+    f.execute({
+      bundle: bundle ?? Buffer.alloc(0),
+      restore: !!bundle,
+      stored: bundle ?? null,
+      script: { sessionId: bundle ? "new-session" : openId, loadFile: history },
+      plugin: { sessionProgram, ...(older ? { sessionSupport: () => undefined } : {}) },
+    });
+  return { ...f, turn, history };
+}
+
+for (const signIn of ["subscription", "api_key", "google-ai-plan"]) {
+  test.skipIf(!linux)(
+    `OpenCode ${signIn} exports only the conversation and restores in another home`,
+    async () => {
+      const source = await openCodeHome();
+      const secret = "fake-" + signIn + "-secret";
+      if (signIn === "api_key") {
+        mkdirSync(join(source.home, ".paws"), { recursive: true });
+        writeFileSync(
+          join(source.home, ".paws/api-key.json"),
+          JSON.stringify({ kind: signIn, agent: "opencode", key: secret }),
+        );
+      } else {
+        mkdirSync(join(source.home, ".local/share/opencode"), { recursive: true });
+        writeFileSync(
+          join(source.home, ".local/share/opencode/opencode.db"),
+          JSON.stringify({
+            integration: signIn === "subscription" ? "opencode" : signIn,
+            type: "oauth",
+            access: secret,
+          }),
+        );
+      }
+      const content = JSON.stringify({ info: { id: openId }, messages: ["earlier prompt"] });
+      writeFileSync(source.history, content);
+      expect((await source.turn()).result.run.stopReason).toBe("end_turn");
+      const bytes = readFileSync(join(source.output, "session.ndjson.gz"));
+      const entry = JSON.parse(gunzipSync(bytes).toString()) as Entry;
+      expect(entry.path).toBe("export.json");
+      const data = Buffer.from(entry.data, "base64").toString();
+      expect(data).not.toContain(secret);
+      expect(data).toEqual(content);
+      const target = await openCodeHome();
+      writeFileSync(join(target.home, "ses_another"), "another");
+      const { trace, restores } = await target.turn(bytes);
+      expect(trace.loadedFile).toEqual(content);
+      expect(restores).toEqual([{ type: "session_restore", restored: true }]);
+      expect(readFileSync(join(target.home, "ses_another"), "utf8")).toBe("another");
+    },
+  );
+}
+
+test.skipIf(!linux)(
+  "an older runner without OpenCode session support still completes the turn",
+  async () => {
+    const target = await openCodeHome();
+    const { result, trace, restores } = await target.turn(
+      bundleOf([{ path: "export.json", data: "{}" }]),
+      true,
+    );
+    expect(trace.methods).toContain("session/new");
+    expect(trace.methods).not.toContain("session/load");
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "unpack" }]);
+  },
+);
+
+for (const children of [true, false])
+  test.skipIf(!linux)(
+    `OpenCode leaves an existing session intact when children are ${children ? "present" : "unknown"}`,
+    async () => {
+      const target = await openCodeHome();
+      writeFileSync(target.history, "older");
+      const child = join(target.home, "child");
+      if (children) writeFileSync(child, "preserve");
+      const { result, trace, restores } = await target.turn(
+        bundleOf([{ path: "export.json", data: "newer" }]),
+      );
+      expect(result.run.stopReason).toBe("end_turn");
+      expect(trace.methods).toContain("session/new");
+      expect(trace.methods).not.toContain("session/load");
+      expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "unpack" }]);
+      expect(readFileSync(target.history, "utf8")).toBe("older");
+      if (children) expect(readFileSync(child, "utf8")).toBe("preserve");
+    },
+  );

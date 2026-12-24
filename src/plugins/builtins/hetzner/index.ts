@@ -1,3 +1,4 @@
+import { hetznerCatalogue } from "./catalogue";
 import { createHash } from "node:crypto";
 import {
   definePlugin,
@@ -5,6 +6,7 @@ import {
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
+  type VmProviderPlugin,
   type VmCreateSpec,
   type VmLifecycleReporter,
 } from "../../api";
@@ -95,6 +97,7 @@ export const hetznerVmDefinition = definePlugin({
 });
 
 export type HetznerVmConfig = {
+  size?: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
   serverType: string;
   image: string;
   location: string;
@@ -728,7 +731,8 @@ export function createHetznerVmPlugin(
     }
   }
 
-  return {
+  const plugin = {
+    catalogue: hetznerCatalogue(config.size),
     definition: hetznerVmDefinition,
     secret: { name: "hetzner", label: "Hetzner Cloud API token" } as const,
     capabilities: {
@@ -743,4 +747,5 @@ export function createHetznerVmPlugin(
     runnerBootstrap,
     checkKey,
   };
+  return plugin satisfies VmProviderPlugin;
 }

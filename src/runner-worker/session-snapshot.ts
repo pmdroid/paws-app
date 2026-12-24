@@ -1,3 +1,5 @@
+import { sessionCallbacks } from "./session-callback";
+import type { AgentSessionRef, AgentFileSession } from "../plugins";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -15,44 +17,12 @@ import { createGzip } from "node:zlib";
 
 export const SESSION_BUNDLE_FILE = "session.ndjson.gz";
 export const SESSION_METADATA_FILE = "session.json";
-export const CLAUDE_SESSION_TOO_LARGE = "The Claude session is too large to save for a move.";
-export const CODEX_SESSION_TOO_LARGE = "The Codex session is too large to save for a move.";
-export const GROK_SESSION_TOO_LARGE = "The Grok session is too large to save for a move.";
 
-const CLAUDE_PROJECT_NAME_LIMIT = 200;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-const CODEX_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const CODEX_ROLLOUT =
-  /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
-const GROK_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const GROK_CWD_NAME_LIMIT = 255;
-// Security: Grok's credential and settings files; never part of a bundle, at any depth.
-export const GROK_EXCLUDED_FILES: ReadonlySet<string> = new Set([
-  "auth.json",
-  "config.toml",
-  "mcp_credentials.json",
-  "managed_config.toml",
-  "requirements.toml",
-  "permission.toml",
-]);
 const BUNDLE_NAME = /^[A-Za-z0-9._-]{1,255}$/;
 // Why: A multiple of 3, so each piece but the last encodes to base64 without padding.
 const READ_BYTES = 196_608;
 
 export class SessionTooLargeError extends Error {}
-
-export function codexRolloutSession(name: string): string | undefined {
-  return CODEX_ROLLOUT.exec(name)?.[1];
-}
-
-export function grokCwdFolder(cwd: string): string | undefined {
-  let name = "";
-  for (const byte of Buffer.from(cwd, "utf8"))
-    name += /[A-Za-z0-9._~-]/.test(String.fromCharCode(byte))
-      ? String.fromCharCode(byte)
-      : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
-  return name.length <= GROK_CWD_NAME_LIMIT && name !== "." && name !== ".." ? name : undefined;
-}
 
 export type SessionBundle = {
   files: string[];
@@ -169,240 +139,97 @@ function bundleWriter(output: number, maxBytes: number, redact?: (text: string) 
   };
 }
 
-export async function writeClaudeSessionBundle(options: {
-  home: string;
-  cwd: string;
-  sessionId: string;
-  output: number;
-  maxBytes: number;
-  redact?: (text: string) => string;
-}): Promise<SessionBundle | null> {
-  if (!SESSION_ID.test(options.sessionId)) throw new Error("Invalid Claude session id");
-  const sanitized = options.cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  const opened: number[] = [];
-  const directory = (parent: number, name: string) => {
-    const fd = child(parent, name, constants.O_DIRECTORY);
-    opened.push(fd);
-    return fd;
-  };
-  const writer = bundleWriter(options.output, options.maxBytes, options.redact);
-  try {
-    const home = openSync(options.home, constants.O_RDONLY | constants.O_DIRECTORY);
-    opened.push(home);
-    let projects: number;
-    try {
-      projects = directory(directory(home, ".claude"), "projects");
-    } catch (error) {
-      if (missing(error)) return null;
-      throw error;
-    }
-    const names =
-      sanitized.length <= CLAUDE_PROJECT_NAME_LIMIT
-        ? [sanitized]
-        : readdirSync(`/proc/self/fd/${projects}`).filter((name) =>
-            name.startsWith(`${sanitized.slice(0, CLAUDE_PROJECT_NAME_LIMIT)}-`),
-          );
-    let project: { name: string; fd: number } | undefined;
-    let session: SessionFile | null = null;
-    for (const name of names) {
-      let fd: number;
-      try {
-        fd = directory(projects, name);
-      } catch (error) {
-        if (missing(error)) continue;
-        throw error;
-      }
-      try {
-        session = regular(fd, `${options.sessionId}.jsonl`);
-      } catch (error) {
-        if (missing(error)) continue;
-        throw error;
-      }
-      if (!session) throw new Error("The Claude session file is not a regular file");
-      project = { name, fd };
-      break;
-    }
-    if (!project || !session) return null;
+const reserved = new Set([
+  ".credentials.json",
+  "auth.json",
+  "config.toml",
+  "mcp_credentials.json",
+  ".ssh",
+  ".paws",
+  ".git",
+  ".aws",
+  ".env",
+  ".config",
+  ".local",
+  ".paws-accounts",
+]);
+export function safeSessionPath(path: string) {
+  return path
+    .split("/")
+    .every(
+      (name) => BUNDLE_NAME.test(name) && name !== "." && name !== ".." && !reserved.has(name),
+    );
+}
 
-    let refused = 0;
-    const base = `.claude/projects/${project.name}`;
+export async function writeFileSessionBundle(
+  support: AgentFileSession,
+  options: AgentSessionRef & {
+    home: string;
+    output: number;
+    maxBytes: number;
+    redact?: (text: string) => string;
+  },
+): Promise<SessionBundle | null> {
+  const ref = { sessionId: options.sessionId, cwd: options.cwd };
+  const invoke = sessionCallbacks();
+  if (!invoke(() => support.validId(ref.sessionId))) return null;
+  const home = openSync(
+    options.home,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  function directory<T>(parts: string[], read: (parent: number) => T) {
+    let fd = home;
     try {
-      await writer.add(session, `${base}/${options.sessionId}.jsonl`);
+      for (const part of parts) {
+        const next = child(fd, part, constants.O_DIRECTORY);
+        if (fd !== home) closeSync(fd);
+        fd = next;
+      }
+      return read(fd);
     } finally {
-      closeSync(session.fd);
+      if (fd !== home) closeSync(fd);
     }
-    const walk = async (parent: number, path: string) => {
-      const entries = readdirSync(`/proc/self/fd/${parent}`, { withFileTypes: true }).sort(
-        (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-      );
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          await walk(directory(parent, entry.name), `${path}/${entry.name}`);
-          continue;
-        }
-        const file =
-          entry.isFile() && entry.name !== ".credentials.json" ? regular(parent, entry.name) : null;
-        if (!file) {
-          refused++;
-          continue;
-        }
-        try {
-          await writer.add(file, `${path}/${entry.name}`);
-        } finally {
-          closeSync(file.fd);
-        }
-      }
-    };
-    let sidecar: number | undefined;
-    try {
-      sidecar = directory(project.fd, options.sessionId);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ELOOP" || code === "ENOTDIR") refused++;
-      else if (code !== "ENOENT") throw error;
-    }
-    if (sidecar !== undefined) await walk(sidecar, `${base}/${options.sessionId}`);
-    return { files: writer.files, refused, ...(await writer.finish()) };
-  } finally {
-    writer.destroy();
-    for (const fd of opened) closeSync(fd);
   }
-}
-
-export async function writeCodexSessionBundle(options: {
-  home: string;
-  sessionId: string;
-  output: number;
-  maxBytes: number;
-  redact?: (text: string) => string;
-}): Promise<SessionBundle | null> {
-  if (!CODEX_SESSION_ID.test(options.sessionId)) throw new Error("Invalid Codex session id");
-  const opened: number[] = [];
-  const directory = (parent: number, name: string) => {
-    const fd = child(parent, name, constants.O_DIRECTORY);
-    opened.push(fd);
-    return fd;
-  };
-  const folders = (parent: number, pattern: RegExp) =>
-    readdirSync(`/proc/self/fd/${parent}`, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
-      .map((entry) => entry.name)
-      .sort()
-      .reverse();
-  const writer = bundleWriter(options.output, options.maxBytes, options.redact);
-  try {
-    const home = openSync(options.home, constants.O_RDONLY | constants.O_DIRECTORY);
-    opened.push(home);
-    let sessions: number;
+  const list = (path: string) => {
+    if (!safeSessionPath(path)) throw new Error("Invalid session folder");
     try {
-      sessions = directory(directory(home, ".codex"), "sessions");
+      return directory(path.split("/"), (fd) =>
+        readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })
+          .filter((e) => e.isDirectory() || e.isFile())
+          .map((e) => e.name + (e.isDirectory() ? "/" : ""))
+          .sort(),
+      );
     } catch (error) {
-      if (missing(error)) return null;
+      if (missing(error)) return [];
       throw error;
     }
-    for (const year of folders(sessions, /^\d{4}$/)) {
-      const yearFd = directory(sessions, year);
-      for (const month of folders(yearFd, /^\d{2}$/)) {
-        const monthFd = directory(yearFd, month);
-        for (const day of folders(monthFd, /^\d{2}$/)) {
-          const dayFd = directory(monthFd, day);
-          const name = readdirSync(`/proc/self/fd/${dayFd}`).find(
-            (entry) => codexRolloutSession(entry) === options.sessionId,
-          );
-          if (!name) continue;
-          const rollout = regular(dayFd, name);
-          if (!rollout) throw new Error("The Codex rollout is not a regular file");
-          try {
-            await writer.add(rollout, `.codex/sessions/${year}/${month}/${day}/${name}`);
-          } finally {
-            closeSync(rollout.fd);
-          }
-          return { files: writer.files, refused: 0, ...(await writer.finish()) };
-        }
-      }
-    }
-    return null;
-  } finally {
-    writer.destroy();
-    for (const fd of opened) closeSync(fd);
-  }
-}
-
-export async function writeGrokSessionBundle(options: {
-  home: string;
-  cwd: string;
-  sessionId: string;
-  output: number;
-  maxBytes: number;
-  redact?: (text: string) => string;
-}): Promise<SessionBundle | null> {
-  if (!GROK_SESSION_ID.test(options.sessionId)) throw new Error("Invalid Grok session id");
-  const folder = grokCwdFolder(options.cwd);
-  if (!folder) return null;
-  const opened: number[] = [];
-  const directory = (parent: number, name: string) => {
-    const fd = child(parent, name, constants.O_DIRECTORY);
-    opened.push(fd);
-    return fd;
   };
   const writer = bundleWriter(options.output, options.maxBytes, options.redact);
   try {
-    const home = openSync(options.home, constants.O_RDONLY | constants.O_DIRECTORY);
-    opened.push(home);
-    let session: number;
-    try {
-      session = directory(
-        directory(directory(directory(home, ".grok"), "sessions"), folder),
-        options.sessionId,
-      );
-    } catch (error) {
-      if (missing(error)) return null;
-      throw error;
-    }
-    let log: SessionFile | null;
-    try {
-      log = regular(session, "updates.jsonl");
-    } catch (error) {
-      if (missing(error)) return null;
-      throw error;
-    }
-    if (!log) throw new Error("The Grok session log is not a regular file");
-    closeSync(log.fd);
-
+    const paths = invoke(() => support.find(list, ref));
+    if (!paths?.length) return null;
     let refused = 0;
-    const walk = async (parent: number, path: string) => {
-      const entries = readdirSync(`/proc/self/fd/${parent}`, { withFileTypes: true }).sort(
-        (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-      );
-      for (const entry of entries) {
-        // Why: A name the restore would refuse is left out rather than spoiling the whole bundle.
-        if (!BUNDLE_NAME.test(entry.name)) {
-          refused++;
-          continue;
-        }
-        if (entry.isDirectory()) {
-          await walk(directory(parent, entry.name), `${path}/${entry.name}`);
-          continue;
-        }
-        const file =
-          entry.isFile() && !GROK_EXCLUDED_FILES.has(entry.name)
-            ? regular(parent, entry.name)
-            : null;
-        if (!file) {
-          refused++;
-          continue;
-        }
-        try {
-          await writer.add(file, `${path}/${entry.name}`);
-        } finally {
-          closeSync(file.fd);
-        }
+    for (const [index, path] of paths.entries()) {
+      const parts = path.split("/");
+      const name = parts.pop()!;
+      const file =
+        safeSessionPath(path) && invoke(() => support.accepts(path, ref))
+          ? directory(parts, (fd) => regular(fd, name))
+          : null;
+      if (!file) {
+        if (index === 0) return null;
+        refused++;
+        continue;
       }
-    };
-    await walk(session, `.grok/sessions/${folder}/${options.sessionId}`);
+      try {
+        await writer.add(file, path);
+      } finally {
+        closeSync(file.fd);
+      }
+    }
     return { files: writer.files, refused, ...(await writer.finish()) };
   } finally {
     writer.destroy();
-    for (const fd of opened) closeSync(fd);
+    closeSync(home);
   }
 }

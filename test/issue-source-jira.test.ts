@@ -1,0 +1,849 @@
+import { createHmac } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { listItemBlockerNodesSteps } from "../src/db";
+import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
+import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
+import type { IssueSources } from "../src/issue-sources";
+import {
+  builtinIssueSources,
+  createJiraIssueSource,
+  createPluginRegistry,
+  jiraIssueSourceDefinition,
+  JIRA_DELIVERY_HEADER,
+  JIRA_SIGNATURE_HEADER,
+  runIssueProviderContract,
+  type IssueProviderContractCheck,
+  type IssueWebhookRequest,
+} from "../src/plugins";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import { wireSourceHost } from "./wire-sources";
+
+const NOW = Date.parse("2026-12-21T12:00:00.000Z");
+const HOST = "acme.atlassian.net";
+const INSTANCE = "jira";
+const WEBHOOK_URL = `https://paws.example.test/webhooks/issues/${INSTANCE}`;
+const CALLBACK = "https://paws.example.test/api/settings/issue-sources/jira/callback";
+const TOKEN = "fixture-only-token";
+const AUTH = `Basic ${Buffer.from(`bot@acme.test:${TOKEN}`).toString("base64")}`;
+
+type Status = { id: string; name: string; category: "new" | "indeterminate" | "done" };
+const STATUSES: Status[] = [
+  { id: "1", name: "To Do", category: "new" },
+  { id: "3", name: "In Progress", category: "indeterminate" },
+  { id: "4", name: "In Review", category: "indeterminate" },
+  { id: "5", name: "Done", category: "done" },
+  { id: "6", name: "Won't Do", category: "done" },
+];
+
+type FakeIssue = {
+  id: string;
+  key: string;
+  summary: string;
+  description: unknown;
+  labels: string[];
+  status: Status;
+  blockedBy: string[];
+  blocks: string[];
+  histories: {
+    id: string;
+    created: string;
+    author: Record<string, unknown>;
+    items: Record<string, unknown>[];
+  }[];
+};
+
+type JiraCall = { method: string; path: string; body?: unknown };
+
+/* Invariant: Jira Cloud in memory: the REST paths the plugin uses, answered from these maps. Every request must go to the one site, with Basic auth and redirects refused. */
+function fakeJira() {
+  const issues = new Map<string, FakeIssue>();
+  const users = new Map<string, Record<string, unknown>>();
+  const comments = new Map<string, { issue: string; body: unknown }>();
+  const remoteLinks = new Map<string, { issue: string; body: Record<string, unknown> }>();
+  const webhooks = new Map<string, Record<string, unknown>>();
+  const calls: JiraCall[] = [];
+  let sequence = 100;
+  let webhookAllowed = true;
+  let authorized = true;
+  const jira = {
+    issues,
+    users,
+    comments,
+    remoteLinks,
+    webhooks,
+    calls,
+    denyWebhooks() {
+      webhookAllowed = false;
+    },
+    revoke() {
+      authorized = false;
+    },
+    addIssue(issue: Partial<FakeIssue> & { id: string; key: string; summary: string }) {
+      issues.set(issue.id, {
+        description: null,
+        labels: [],
+        status: STATUSES[0]!,
+        histories: [],
+        blockedBy: [],
+        blocks: [],
+        ...issue,
+      });
+    },
+    /* Security: The secret Jira signs deliveries to Paws with. */
+    secret(): string {
+      const hook = [...webhooks.values()].find((entry) => entry.url === WEBHOOK_URL);
+      if (typeof hook?.secret !== "string") throw new Error("No webhook is registered for Paws.");
+      return hook.secret;
+    },
+    async fetch(url: string, init: RequestInit): Promise<Response> {
+      const parsed = new URL(url);
+      expect(parsed.origin).toBe(`https://${HOST}`);
+      expect(init.redirect).toBe("error");
+      expect(new Headers(init.headers).get("authorization")).toBe(AUTH);
+      const method = init.method ?? "GET";
+      const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+      const path = parsed.pathname;
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) });
+      if (!authorized) return new Response("", { status: 401 });
+      const statusOf = ({ status }: FakeIssue) => ({
+        id: status.id,
+        name: status.name,
+        statusCategory: { key: status.category },
+      });
+      const link = (side: string, id: string) => {
+        const other = issues.get(id)!;
+        return {
+          type: { name: "Blocks", inward: "is blocked by", outward: "blocks" },
+          [side]: { id, key: other.key, fields: { status: statusOf(other) } },
+        };
+      };
+      const issueOf = (id: string) =>
+        issues.get(id) ?? [...issues.values()].find((i) => i.key === id);
+
+      if (path === "/rest/api/3/serverInfo")
+        return Response.json({
+          baseUrl: `https://${HOST}`,
+          serverTitle: "Acme Jira",
+          deploymentType: "Cloud",
+        });
+      if (path === "/rest/api/3/myself")
+        return Response.json({
+          accountId: "bot-account",
+          accountType: "atlassian",
+          displayName: "Paws bot",
+          active: true,
+        });
+      if (path === "/rest/api/3/user") {
+        const user = users.get(parsed.searchParams.get("accountId") ?? "");
+        return user ? Response.json(user) : new Response("", { status: 404 });
+      }
+      if (path === "/rest/webhooks/1.0/webhook") {
+        if (!webhookAllowed) return new Response("", { status: 403 });
+        if (method === "GET") return Response.json([...webhooks.values()]);
+        const id = String(++sequence);
+        const hook = { ...body, self: `https://${HOST}/rest/webhooks/1.0/webhook/${id}` };
+        webhooks.set(id, hook);
+        const { secret: _secret, ...shown } = hook;
+        return Response.json({ ...shown, enabled: true, isSigned: true });
+      }
+      const hook = path.match(/^\/rest\/webhooks\/1\.0\/webhook\/(\d+)$/);
+      if (hook && method === "DELETE")
+        return webhooks.delete(hook[1]!)
+          ? new Response(null, { status: 204 })
+          : new Response("", { status: 404 });
+      if (path === "/rest/api/3/search/jql" && method === "POST") {
+        const jql = String(body.jql);
+        const label = jql.match(/labels = "([^"]+)"/)?.[1];
+        const found = [...issues.values()].filter(
+          (issue) => !label || issue.labels.includes(label),
+        );
+        return Response.json({
+          isLast: true,
+          issues: found.map((issue) => ({
+            id: issue.id,
+            key: issue.key,
+            fields: { labels: issue.labels, status: statusOf(issue) },
+            changelog: { histories: issue.histories },
+          })),
+        });
+      }
+      const match = path.match(/^\/rest\/api\/3\/issue\/([^/]+)(?:\/(.+))?$/);
+      if (match) {
+        const issue = issueOf(decodeURIComponent(match[1]!));
+        if (!issue) return new Response("", { status: 404 });
+        const rest = match[2];
+        if (rest === undefined)
+          return Response.json({
+            id: issue.id,
+            key: issue.key,
+            fields: {
+              summary: issue.summary,
+              description: issue.description,
+              status: statusOf(issue),
+              issuelinks: [
+                ...issue.blockedBy.map((id) => link("inwardIssue", id)),
+                ...issue.blocks.map((id) => link("outwardIssue", id)),
+                { ...link("inwardIssue", issue.id), type: { name: "Relates" } },
+              ],
+              labels: issue.labels,
+              project: { id: "20001", key: "PAS", name: "Widgets" },
+            },
+          });
+        if (rest === "transitions" && method === "GET")
+          return Response.json({
+            transitions: STATUSES.filter((s) => s.id !== issue.status.id).map((s) => ({
+              id: `t${s.id}`,
+              name: `Move to ${s.name}`,
+              to: { id: s.id, name: s.name, statusCategory: { key: s.category } },
+            })),
+          });
+        if (rest === "transitions" && method === "POST") {
+          const to = STATUSES.find((s) => `t${s.id}` === body.transition.id);
+          if (!to) return new Response("", { status: 400 });
+          issue.status = to;
+          return new Response(null, { status: 204 });
+        }
+        if (rest === "comment" && method === "POST") {
+          const id = String(++sequence);
+          comments.set(id, { issue: issue.id, body: body.body });
+          return Response.json({ id }, { status: 201 });
+        }
+        const comment = rest.match(/^comment\/(\d+)$/);
+        if (comment && method === "PUT") {
+          if (!comments.has(comment[1]!)) return new Response("", { status: 404 });
+          comments.set(comment[1]!, { issue: issue.id, body: body.body });
+          return Response.json({ id: comment[1] });
+        }
+        if (rest === "remotelink" && method === "POST") {
+          const created = !remoteLinks.has(body.globalId);
+          remoteLinks.set(body.globalId, { issue: issue.id, body });
+          return Response.json({ id: 1 }, { status: created ? 201 : 200 });
+        }
+      }
+      return new Response("", { status: 404 });
+    },
+  };
+  return jira;
+}
+
+type FakeJira = ReturnType<typeof fakeJira>;
+
+function delivery(
+  secret: string,
+  payload: unknown,
+  identifier = "delivery-1",
+): IssueWebhookRequest & { request: Request } {
+  const body = JSON.stringify(payload);
+  const headers = {
+    "content-type": "application/json",
+    [JIRA_SIGNATURE_HEADER]: `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+    [JIRA_DELIVERY_HEADER]: identifier,
+  };
+  return {
+    headers,
+    body: new TextEncoder().encode(body),
+    receivedAtMs: NOW,
+    request: new Request(WEBHOOK_URL, { method: "POST", headers, body }),
+  };
+}
+
+function labelAdded(
+  issue: { id: string; key: string },
+  options: { user?: Record<string, unknown>; changeId?: number; label?: string } = {},
+) {
+  return {
+    timestamp: NOW - 1_000,
+    webhookEvent: "jira:issue_updated",
+    issue_event_type_name: "issue_generic",
+    user: options.user ?? { accountId: "sam-account", accountType: "atlassian" },
+    issue: { id: issue.id, key: issue.key, fields: { labels: [options.label ?? "paws"] } },
+    changelog: {
+      id: options.changeId ?? 10124,
+      items: [
+        {
+          field: "labels",
+          fieldtype: "jira",
+          from: null,
+          fromString: "backend",
+          to: null,
+          toString: `backend ${options.label ?? "paws"}`,
+        },
+      ],
+    },
+  };
+}
+
+const SETTINGS = {
+  site: "acme",
+  email: "bot@acme.test",
+  apiToken: TOKEN,
+  startLabel: "paws",
+  projects: "PAS",
+  statusStarted: "In Progress",
+  statusInReview: "In Review",
+  statusDone: "Done",
+  statusCancelled: "Won't Do",
+};
+
+const secrets = {
+  seal: (name: string, value: string) => `sealed:${JSON.stringify([name, value])}`,
+  open(name: string, text: string) {
+    const [sealedFor, value] = JSON.parse(text.slice("sealed:".length)) as [string, string];
+    if (sealedFor !== name) throw new Error("sealed for another name");
+    return value;
+  },
+};
+
+let store: { db: Db; close(): Promise<void> };
+let intakes: IssueIntake[];
+
+beforeEach(async () => {
+  store = await tempStore();
+  intakes = [];
+  await seed(store.db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+  );
+  await store.db.transaction(member("admin", "admin@acme.test"));
+  await store.db.transaction(member("sam", "sam@acme.test"));
+});
+
+afterEach(async () => {
+  for (const intake of intakes) await intake.stop();
+  await store.close();
+});
+
+function member(userId: string, email: string) {
+  return function* (q: Q) {
+    yield* q.exec(
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: userId, linearUserId: `linear-${userId}`, name: userId, email }),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "workspace",
+        userId,
+        role: userId === "admin" ? "admin" : "member",
+        source: "manual",
+        active: 1,
+        checkedAt: NOW,
+        revokedAt: null,
+      }),
+    );
+  };
+}
+
+async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
+  const starts: IssueStartRequest[] = [];
+  const { intake, host, deliverIssueUpdate } = await wireSourceHost(store.db, {
+    issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
+    handlers: {
+      async start(request) {
+        starts.push(request);
+        return { kind: "started" };
+      },
+    },
+    secrets,
+    publicUrl,
+    now: () => NOW,
+  });
+  intakes.push(intake);
+  return { intake, host, starts, deliverIssueUpdate };
+}
+
+async function connect(host: IssueSources, settings: Record<string, unknown> = SETTINGS) {
+  expect(await host.saveSettings("workspace", "jira", settings)).toMatchObject({ ok: true });
+  expect(
+    await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
+  ).toEqual({ ok: true, kind: "connected" });
+}
+
+function seedIssues(jira: FakeJira) {
+  jira.addIssue({
+    id: "10001",
+    key: "PAS-7",
+    summary: "Add widgets",
+    labels: ["backend", "paws"],
+    description: {
+      version: 1,
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Widgets need a shelf." }] },
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Blue ones" }] }],
+            },
+          ],
+        },
+      ],
+    },
+    histories: [
+      {
+        id: "20001",
+        created: new Date(NOW - 10 * 60_000).toISOString(),
+        author: { accountId: "sam-account", accountType: "atlassian" },
+        items: [{ field: "labels", fromString: "backend", toString: "backend paws" }],
+      },
+    ],
+  });
+  jira.users.set("sam-account", {
+    accountId: "sam-account",
+    accountType: "atlassian",
+    displayName: "Sam",
+    emailAddress: "sam@acme.test",
+    active: true,
+  });
+}
+
+function expectAllOk(checks: readonly IssueProviderContractCheck[]) {
+  const failing = checks
+    .filter((check) => !check.ok)
+    .map((check) => `${check.name}: ${check.detail ?? "failed"}`);
+  expect(failing).toEqual([]);
+  expect(checks.length).toBeGreaterThan(0);
+}
+
+describe("the Jira source plugin", () => {
+  test("its definition registers and its settings schema compiles", () => {
+    const registry = createPluginRegistry([
+      { definition: jiraIssueSourceDefinition, config: SETTINGS },
+    ]);
+    expect(registry.resolveInstalled("issue-provider", "jira")?.name).toBe("jira");
+    expect(builtinIssueSources().map((source) => source.definition.name)).toEqual(["jira"]);
+  });
+
+  test("it connects from its settings, registers a signed webhook and passes the provider contract", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host } = await boot(jira);
+    await connect(host);
+    expect((await host.list("workspace"))[0]).toMatchObject({
+      state: "connected",
+      account: { id: HOST, name: "Acme Jira" },
+      webhookUrl: WEBHOOK_URL,
+    });
+    const [hook] = [...jira.webhooks.values()];
+    expect(hook).toMatchObject({
+      url: WEBHOOK_URL,
+      events: ["jira:issue_created", "jira:issue_updated", "jira:issue_deleted"],
+      filters: { "issue-related-events-section": 'project in ("PAS") AND labels = "paws"' },
+    });
+    expect(typeof hook?.secret).toBe("string");
+
+    const provider = intake.provider(INSTANCE)!;
+    const issue = { id: "10001", key: "PAS-7" };
+    expect(await provider.load("10001")).toMatchObject({
+      project: { id: "20001", name: "Widgets" },
+      labels: jira.issues.get("10001")!.labels,
+    });
+    const payload = labelAdded(issue);
+    expectAllOk(
+      await runIssueProviderContract({
+        provider,
+        instance: INSTANCE,
+        issue: { externalId: "10001", key: "PAS-7" },
+        missingExternalId: "99999",
+        actor: { id: "sam-account" },
+        signedWebhook: () => delivery(jira.secret(), payload),
+        tamperedWebhook: () => {
+          const signed = delivery(jira.secret(), payload);
+          const body = new TextDecoder().decode(signed.body).replace("}", ',"tampered":true}');
+          return { ...signed, body: new TextEncoder().encode(body) };
+        },
+        async readStatus(externalId) {
+          const name = jira.issues.get(externalId)?.status.name;
+          const map: Record<string, "started" | "in_review" | "done" | "cancelled"> = {
+            "In Progress": "started",
+            "In Review": "in_review",
+            Done: "done",
+            "Won't Do": "cancelled",
+          };
+          return name === undefined ? null : (map[name] ?? null);
+        },
+      }),
+    );
+    expect(jira.comments.size).toBe(1);
+    expect([...jira.remoteLinks.values()].map((link) => link.body.object)).toEqual([
+      {
+        url: "https://github.com/example/widgets/pull/1",
+        title: "example/widgets #1",
+        summary: "Pull request, merged",
+        status: { resolved: true },
+      },
+    ]);
+  });
+
+  test("a label a member adds starts work, then shows the session link, the status and the pull request", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host, starts, deliverIssueUpdate } = await boot(jira);
+    await connect(host);
+    const response = await intake.handleWebhook(
+      INSTANCE,
+      delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" })).request,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, events: 1, added: 1 });
+    await intake.drain();
+
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({
+      instance: INSTANCE,
+      owner: { workspaceId: "workspace", userId: "sam" },
+      actor: { id: "sam-account", name: "Sam", email: "sam@acme.test" },
+      brief: {
+        externalId: "10001",
+        key: "PAS-7",
+        title: "Add widgets",
+        description: "Widgets need a shelf.\n\n- Blue ones",
+        url: `https://${HOST}/browse/PAS-7`,
+      },
+    });
+    const send = (update: IssueSourceUpdate) =>
+      deliverIssueUpdate(
+        {
+          attempts: 1,
+          maxAttempts: 10,
+          payload: { itemId: "item-1", instance: INSTANCE, externalId: "10001", update },
+        } as OutboxRow,
+        { signal: new AbortController().signal } as OutboxDeliveryContext,
+      );
+    await send({ kind: "session", title: "Add widgets" });
+    await send({ kind: "status", status: "started" });
+    const [comment] = [...jira.comments.values()];
+    expect(JSON.stringify(comment?.body)).toContain(
+      "https://paws.example.test/dashboard/issues/item-1",
+    );
+    expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
+
+    await send({
+      kind: "pull_request",
+      repository: "acme/widgets",
+      number: 12,
+      url: "https://github.com/acme/widgets/pull/12",
+      state: "open",
+    });
+    expect(jira.remoteLinks.get("paws-pull=https://github.com/acme/widgets/pull/12")).toMatchObject(
+      { issue: "10001", body: { object: { status: { resolved: false } } } },
+    );
+    expect(intake.provider(INSTANCE)!.closingKeyword({ externalId: "10001", key: "PAS-7" })).toBe(
+      "Fixes PAS-7",
+    );
+  });
+
+  test("the person who connected Jira is linked to its account", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    jira.users.set("bot-account", {
+      accountId: "bot-account",
+      accountType: "atlassian",
+      active: true,
+    });
+    const { intake, host, starts } = await boot(jira);
+    await connect(host);
+    await intake.handleWebhook(
+      INSTANCE,
+      delivery(
+        jira.secret(),
+        labelAdded(
+          { id: "10001", key: "PAS-7" },
+          { user: { accountId: "bot-account", accountType: "atlassian" } },
+        ),
+      ).request,
+    );
+    await intake.drain();
+    expect(starts.map((start) => start.owner)).toEqual([
+      { workspaceId: "workspace", userId: "admin" },
+    ]);
+  });
+
+  test("a label an app adds, or one from a person Paws can't match to a member, starts nothing", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    jira.users.set("stranger", {
+      accountId: "stranger",
+      accountType: "atlassian",
+      displayName: "Stranger",
+      active: true,
+    });
+    const { intake, host, starts } = await boot(jira);
+    await connect(host);
+    const provider = intake.provider(INSTANCE)!;
+    const fromApp = await provider.webhook(
+      delivery(
+        jira.secret(),
+        labelAdded(
+          { id: "10001", key: "PAS-7" },
+          { user: { accountId: "app-1", accountType: "app" } },
+        ),
+      ),
+    );
+    expect(fromApp.verified && fromApp.events.map((event) => event.actor)).toEqual([null]);
+    for (const [user, changeId] of [
+      [{ accountId: "app-1", accountType: "app" }, 1],
+      [{ accountId: "stranger", accountType: "atlassian" }, 2],
+    ] as const)
+      await intake.handleWebhook(
+        INSTANCE,
+        delivery(
+          jira.secret(),
+          labelAdded({ id: "10001", key: "PAS-7" }, { user, changeId }),
+          `delivery-${changeId}`,
+        ).request,
+      );
+    await intake.drain();
+    expect(starts).toEqual([]);
+  });
+
+  test("a delivery is checked with Jira's signature and only names issues in the chosen projects", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host } = await boot(jira);
+    await connect(host);
+    const provider = intake.provider(INSTANCE)!;
+    const signed = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+
+    const { [JIRA_SIGNATURE_HEADER]: _dropped, ...unsigned } = signed.headers;
+    expect(await provider.webhook({ ...signed, headers: unsigned })).toEqual({
+      verified: false,
+      reason: "missing_signature",
+    });
+    expect(
+      await provider.webhook({
+        ...signed,
+        headers: { ...signed.headers, [JIRA_SIGNATURE_HEADER]: "sha1=abc" },
+      }),
+    ).toEqual({ verified: false, reason: "bad_signature" });
+    expect(await provider.webhook(delivery("another-secret", { webhookEvent: "x" }))).toEqual({
+      verified: false,
+      reason: "bad_signature",
+    });
+    expect(await provider.webhook(delivery(jira.secret(), ["not", "an", "object"]))).toEqual({
+      verified: false,
+      reason: "bad_payload",
+    });
+    expect(await provider.webhook(signed)).toMatchObject({
+      verified: true,
+      deliveryId: "delivery-1",
+    });
+    const other = await provider.webhook(
+      delivery(jira.secret(), labelAdded({ id: "10002", key: "OPS-1" })),
+    );
+    expect(other).toEqual({ verified: true, deliveryId: "delivery-1", events: [] });
+  });
+
+  test("a status change to a done status closes the issue, and a delete cancels it", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host } = await boot(jira);
+    await connect(host);
+    const provider = intake.provider(INSTANCE)!;
+    const statusChange = (name: string, changeId: number) => ({
+      timestamp: NOW,
+      webhookEvent: "jira:issue_updated",
+      user: { accountId: "sam-account", accountType: "atlassian" },
+      issue: {
+        id: "10001",
+        key: "PAS-7",
+        fields: { status: { name, statusCategory: { key: "done" } } },
+      },
+      changelog: {
+        id: changeId,
+        items: [{ field: "status", fromString: "In Progress", toString: name }],
+      },
+    });
+    const events = async (payload: unknown) => {
+      const result = await provider.webhook(delivery(jira.secret(), payload));
+      return result.verified
+        ? result.events.map(({ event, outcome, eventId }) => ({ event, outcome, eventId }))
+        : result;
+    };
+    expect(await events(statusChange("Done", 1))).toEqual([
+      { event: "issue_closed", outcome: "completed", eventId: "change:1:closed" },
+    ]);
+    expect(await events(statusChange("Won't Do", 2))).toEqual([
+      { event: "issue_closed", outcome: "cancelled", eventId: "change:2:closed" },
+    ]);
+    expect(
+      await events({
+        timestamp: NOW,
+        webhookEvent: "jira:issue_deleted",
+        issue: { id: "10001", key: "PAS-7" },
+      }),
+    ).toEqual([{ event: "issue_closed", outcome: "cancelled", eventId: "deleted:10001" }]);
+  });
+
+  test("a catch-up search finds a start label the webhook missed, once", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host, starts } = await boot(jira);
+    await connect(host);
+    expect(await intake.pollOnce(INSTANCE)).toBe(1);
+    const again = await intake.handleWebhook(
+      INSTANCE,
+      delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }, { changeId: 20001 }))
+        .request,
+    );
+    expect(await again.json()).toEqual({ ok: true, events: 1, added: 0 });
+    await intake.drain();
+    expect(starts).toHaveLength(1);
+    const search = jira.calls.find((call) => call.path === "/rest/api/3/search/jql");
+    expect(search?.body).toMatchObject({
+      jql: 'project in ("PAS") AND labels = "paws" AND updated >= "-61m" ORDER BY updated ASC',
+      expand: "changelog",
+    });
+    expect(await intake.pollOnce(INSTANCE)).toBe(0);
+    expect(jira.calls.filter((call) => call.path === "/rest/api/3/search/jql")).toHaveLength(1);
+  });
+
+  test("a catch-up search also finds a close and an edit, with the webhook's event ids", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host } = await boot(jira);
+    await connect(host);
+    const issue = jira.issues.get("10001")!;
+    const change = (id: string, minutes: number, item: Record<string, unknown>) =>
+      issue.histories.push({
+        id,
+        created: new Date(NOW - minutes * 60_000).toISOString(),
+        author: { accountId: "sam-account", accountType: "atlassian" },
+        items: [item],
+      });
+    change("20002", 8, { field: "summary", fromString: "Add", toString: "Add widgets" });
+    change("20003", 7, { field: "status", fromString: "Done", toString: "To Do" });
+    change("20004", 6, { field: "status", fromString: "To Do", toString: "Done" });
+    issue.status = STATUSES[3]!;
+    const { events } = await intake.provider(INSTANCE)!.poll(null);
+    expect(events.map(({ eventId, event }) => [eventId, event])).toEqual([
+      ["change:20001:start", "start_requested"],
+      ["change:20002", "issue_changed"],
+      ["change:20003", "issue_changed"],
+      ["change:20004:closed", "issue_closed"],
+    ]);
+    change("20005", 0, { field: "status", fromString: "Done", toString: "Done" });
+    const again = await intake.provider(INSTANCE)!.poll(null);
+    expect(again.events.some(({ event }) => event === "issue_closed")).toBe(false);
+  });
+
+  test("work waits for an open blocking issue and is freed once Jira shows it done", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    jira.addIssue({ id: "10002", key: "PAS-8", summary: "Build the shelf" });
+    jira.addIssue({ id: "10003", key: "PAS-9", summary: "Old shelf", status: STATUSES[3]! });
+    jira.addIssue({ id: "10004", key: "PAS-10", summary: "Fill the shelf" });
+    Object.assign(jira.issues.get("10001")!, { blockedBy: ["10002", "10003"], blocks: ["10004"] });
+    const { intake, host, blockerHolds } = await wireSourceHost(store.db, {
+      issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
+      secrets,
+      publicUrl: "https://paws.example.test",
+      now: () => NOW,
+    });
+    intakes.push(intake);
+    await connect(host);
+    const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+    await intake.handleWebhook(INSTANCE, request);
+    await intake.drain();
+    const blockers = async () => {
+      const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      const nodes = await store.db.run((q) => listItemBlockerNodesSteps(q, { id: item!.id }));
+      return nodes.map(({ kind, ref }) => [kind, ref]);
+    };
+    expect(await blockers()).toEqual([["jira", "10002"]]);
+    await blockerHolds.check();
+    expect(await blockers()).toEqual([["jira", "10002"]]);
+
+    jira.issues.get("10002")!.status = STATUSES[3]!;
+    await blockerHolds.check();
+    expect(await blockers()).toEqual([]);
+  });
+
+  test("without a public address or webhook permission it connects to poll, and Doctor says why", async () => {
+    const jira = fakeJira();
+    jira.denyWebhooks();
+    const { host } = await boot(jira);
+    await connect(host);
+    expect(await host.health("workspace")).toEqual([
+      expect.objectContaining({ id: "jira.connection", ok: true }),
+      expect.objectContaining({
+        id: "jira.webhook",
+        ok: false,
+        detail:
+          "Jira didn't let this account register a webhook. A Jira admin's token can. Paws looks for new start labels every 2 minutes instead.",
+      }),
+    ]);
+    await host.disconnect("workspace", "jira");
+
+    const offline = fakeJira();
+    const second = await boot(offline, null);
+    await connect(second.host);
+    expect(offline.webhooks.size).toBe(0);
+    expect((await second.host.health("workspace"))[1]?.detail).toStartWith(
+      "Paws has no public address",
+    );
+  });
+
+  test("a site outside Atlassian Cloud is refused before any request", async () => {
+    const jira = fakeJira();
+    const { host } = await boot(jira);
+    expect(
+      await host.saveSettings("workspace", "jira", { ...SETTINGS, site: "jira.evil.test" }),
+    ).toMatchObject({ ok: false, reason: "invalid_settings" });
+    expect(jira.calls).toEqual([]);
+  });
+
+  test("a token Jira refuses fails the connect and leaves nothing stored", async () => {
+    const jira = fakeJira();
+    jira.revoke();
+    const { host } = await boot(jira);
+    expect(await host.saveSettings("workspace", "jira", SETTINGS)).toMatchObject({ ok: true });
+    expect(
+      await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
+    ).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "Jira could not connect: Jira refused the email and API token.",
+    });
+    expect((await host.list("workspace"))[0]?.state).toBe("disconnected");
+  });
+
+  test("disconnecting removes the webhook from Jira", async () => {
+    const jira = fakeJira();
+    const { host } = await boot(jira);
+    await connect(host);
+    expect(jira.webhooks.size).toBe(1);
+    await host.disconnect("workspace", "jira");
+    expect(jira.webhooks.size).toBe(0);
+    jira.webhooks.set("7", {
+      name: "Paws",
+      url: WEBHOOK_URL,
+      self: `https://${HOST}/rest/webhooks/1.0/webhook/7`,
+    });
+    await connect(host);
+    expect([...jira.webhooks.keys()]).not.toContain("7");
+    expect(jira.webhooks.size).toBe(1);
+  });
+});
+
+test("Paws core has no code that names Jira", () => {
+  const root = join(import.meta.dir, "..", "src");
+  const found: string[] = [];
+  function walk(dir: string) {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (path === join(root, "plugins")) continue;
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(ts|tsx)$/.test(entry) && /jira/i.test(readFileSync(path, "utf8")))
+        found.push(path.slice(root.length + 1));
+    }
+  }
+  walk(root);
+  expect(found).toEqual([]);
+});

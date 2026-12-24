@@ -24,7 +24,6 @@ queuedItem.githubQueue = {
 };
 const audits: string[] = [];
 const saves: string[][] = [];
-const POINTER = "Repository merge settings live in merge: in each repository's .agents/paws.yaml.";
 const { store, close } = await openPawsStore({
   url: null,
   pgliteDir: mkdtempSync(join(tmpdir(), "paws-merging-db-")),
@@ -87,7 +86,7 @@ try {
     const discard = page.locator("#merge-discard");
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     await expect(order).toBeVisible();
-    await expect(page.locator("#merge-repository-settings")).toHaveText(POINTER);
+    await expect(page.locator("#merge-repository-settings")).toHaveCount(0);
     for (const gone of [
       "#merge-repositories-projects-group",
       "#merge-ignored-comments-group",
@@ -144,11 +143,6 @@ try {
     await expect(discard).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(main).toHaveValue("ci");
-    await page.locator("#merge-comment-wait-group > summary").click();
-    const quiet = page.locator("#merge-comment-quiet");
-    await quiet.fill("45");
-    await discard.click();
-    await expect(quiet).toHaveValue("60");
 
     await main.selectOption("closeout");
     saves.length = 0;
@@ -196,7 +190,7 @@ try {
   expect(audits).toContain(
     "Workspace default when main moved: Always update the branch and wait for CI → Always update the branch and run Closeout again",
   );
-  console.log(`Settings → Merging checks passed. Screenshots in ${directory}`);
+  console.log(`Workspace → Merging checks passed. Screenshots in ${directory}`);
 } finally {
   await browser.close();
   server.stop(true);

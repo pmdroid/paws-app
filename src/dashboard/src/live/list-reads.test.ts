@@ -146,9 +146,19 @@ async function world(extra: number): Promise<Db> {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.taskBlock).values([
-        { blockerLinearIssueId: "lin-PAS-1", blockedLinearIssueId: "lin-PAS-2" },
-        { blockerLinearIssueId: "lin-PAS-3", blockedLinearIssueId: "lin-PAS-2" },
+      q.orm.insert(q.t.workDependency).values([
+        {
+          blockerKind: "linear",
+          blockerRef: "lin-PAS-1",
+          blockedKind: "linear",
+          blockedRef: "lin-PAS-2",
+        },
+        {
+          blockerKind: "linear",
+          blockerRef: "lin-PAS-3",
+          blockedKind: "linear",
+          blockedRef: "lin-PAS-2",
+        },
       ]),
     (q) =>
       q.orm
@@ -199,11 +209,11 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const LIST_RESPONSE_DIGESTS = [
   [
-    "380b54b483f1494f8d6f9fc83881ef08675955c5cf3a2ae4a7e15d476145b04d",
+    "07ce17c59149ea9be9079e6dc6f6f5605e8b93c46ebb1181e97f79793beaf314",
     "87e871e42cc0e62e09389ab08f4e518e996a65de80922b17e2556ec94d6f2718",
   ],
   [
-    "977350f3ff5d1f0aa3057747bb023dc783b0a8ee373871e13b68ff349cc51054",
+    "5202090db82f910b3ebb71b159702f43d575070e3ebc71dc538ae509427d0267",
     "737b99239865a4de5ea02e843399a99b1507f21589f32eb4917caec23797f569",
   ],
 ];

@@ -75,13 +75,29 @@ test("a member sets and clears their own level", async () => {
   const { options } = await instance();
   const member = options("u1", "member");
   const read = await handleLinearSessionSettingsRequest(new Request(url), member);
-  expect(await read!.json()).toEqual({ detail: null, workspaceDefault: "standard" });
+  expect(await read!.json()).toEqual({
+    detail: null,
+    workspaceDefault: "standard",
+    mirrorQuestions: true,
+  });
   const set = await handleLinearSessionSettingsRequest(put({ detail: "quiet" }), member);
-  expect(await set!.json()).toEqual({ detail: "quiet", workspaceDefault: "standard" });
+  expect(await set!.json()).toEqual({
+    detail: "quiet",
+    workspaceDefault: "standard",
+    mirrorQuestions: true,
+  });
   const admin = await handleLinearSessionSettingsRequest(new Request(url), options("u2", "admin"));
-  expect(await admin!.json()).toEqual({ detail: null, workspaceDefault: "standard" });
+  expect(await admin!.json()).toEqual({
+    detail: null,
+    workspaceDefault: "standard",
+    mirrorQuestions: true,
+  });
   const cleared = await handleLinearSessionSettingsRequest(put({ detail: null }), member);
-  expect(await cleared!.json()).toEqual({ detail: null, workspaceDefault: "standard" });
+  expect(await cleared!.json()).toEqual({
+    detail: null,
+    workspaceDefault: "standard",
+    mirrorQuestions: true,
+  });
   const bad = await handleLinearSessionSettingsRequest(put({ detail: "loud" }), member);
   expect(bad!.status).toBe(400);
 });
@@ -98,9 +114,52 @@ test("only an admin changes the workspace default", async () => {
     options("u2", "admin"),
   );
   expect(saved!.status).toBe(200);
-  expect(await saved!.json()).toEqual({ detail: null, workspaceDefault: "detailed" });
+  expect(await saved!.json()).toEqual({
+    detail: null,
+    workspaceDefault: "detailed",
+    mirrorQuestions: true,
+  });
   expect(await db.run((q) => readSettingSectionsSteps(q, ["linear_session"]))).toEqual({
     linear_session: { detail: "detailed" },
   });
   expect(audits).toEqual(["settings.linear_session: Set the Linear session default to detailed"]);
+});
+
+test("only an admin turns off mirroring questions to Linear, and the default is kept", async () => {
+  const { db, options, audits } = await instance();
+  const denied = await handleLinearSessionSettingsRequest(
+    put({ mirrorQuestions: false }),
+    options("u1", "member"),
+  );
+  expect(denied!.status).toBe(403);
+  await handleLinearSessionSettingsRequest(
+    put({ workspaceDefault: "quiet" }),
+    options("u2", "admin"),
+  );
+  const off = await handleLinearSessionSettingsRequest(
+    put({ mirrorQuestions: false }),
+    options("u2", "admin"),
+  );
+  expect(await off!.json()).toEqual({
+    detail: null,
+    workspaceDefault: "quiet",
+    mirrorQuestions: false,
+  });
+  expect(await db.run((q) => readSettingSectionsSteps(q, ["linear_session"]))).toEqual({
+    linear_session: { detail: "quiet", mirror_questions: false },
+  });
+  const bad = await handleLinearSessionSettingsRequest(
+    put({ mirrorQuestions: "no" }),
+    options("u2", "admin"),
+  );
+  expect(bad!.status).toBe(400);
+  const on = await handleLinearSessionSettingsRequest(
+    put({ mirrorQuestions: true }),
+    options("u2", "admin"),
+  );
+  expect(((await on!.json()) as { mirrorQuestions: boolean }).mirrorQuestions).toBe(true);
+  expect(audits.slice(1)).toEqual([
+    "settings.linear_question_mirror: Turned off mirroring questions to the Linear agent session",
+    "settings.linear_question_mirror: Turned on mirroring questions to the Linear agent session",
+  ]);
 });

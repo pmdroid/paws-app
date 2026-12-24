@@ -4,7 +4,7 @@ import { AgentAccountError } from "./agent-accounts";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
-const DEVICE_AGENTS = ["codex", "grok", "opencode"] as const;
+const DEVICE_AGENTS = ["codex", "opencode"] as const;
 export function* deviceAccountSteps(
   q: Q,
   workspaceId: string,
@@ -54,7 +54,7 @@ export function* listAgentAuthSteps(q: Q) {
   const a = q.t.agentAccount;
   const rows = yield* q.all(
     q.orm
-      .select({ id: a.id, agent: a.agent, value: s.value })
+      .select({ id: a.id, agent: a.agent, value: s.value, signInMethod: a.signInMethod })
       .from(a)
       .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
       .where(and(inArray(a.agent, [...DEVICE_AGENTS]), isNull(a.removedAt))),
@@ -91,7 +91,7 @@ export function* googleSignInAccountSteps(q: Q, workspaceId: string, id: string)
   const a = q.t.agentAccount;
   const row = yield* q.one(
     q.orm
-      .select({ acceptedAt: a.googleTermsAcceptedAt })
+      .select({ agent: a.agent, acceptedAt: a.googleTermsAcceptedAt })
       .from(a)
       .where(
         and(
@@ -118,11 +118,7 @@ export function* acceptGoogleTermsSteps(
       .where(eq(a.id, input.accountId)),
   );
 }
-export function* setAgentAccountSignInMethodSteps(
-  q: Q,
-  id: string,
-  signInMethod: "google-ai-plan" | null,
-) {
+export function* setAgentAccountSignInMethodSteps(q: Q, id: string, signInMethod: string | null) {
   const a = q.t.agentAccount;
   yield* q.exec(q.orm.update(a).set({ signInMethod }).where(eq(a.id, id)));
 }

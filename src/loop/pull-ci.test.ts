@@ -8,7 +8,7 @@ import {
   enterMergeQueue,
   fixRounds,
   getJob,
-  getPullCiFailure,
+  getPullCiFailureSteps,
   getWorkItem,
   getWorkItemSteps,
   applyWorkItemEventSteps,
@@ -357,7 +357,7 @@ describe("failed CI while a pull request waits for review", () => {
     expect(await h.checkRun(HEAD, undefined, "check-1")).toBe(false);
 
     expect(await h.evaluate()).toMatchObject({ kind: "wait", reason: "review", queued: true });
-    expect(await getPullCiFailure(h.db, "eng-1", HEAD)).toMatchObject({
+    expect(await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD))).toMatchObject({
       pullNumber: 7,
       observedAt: observed,
       handledAt: null,
@@ -371,7 +371,9 @@ describe("failed CI while a pull request waits for review", () => {
       expect(await h.runDue()).toEqual([]);
     }
     expect((await h.feedbackJobs()).map((job) => job.runAt)).toEqual([observed + 60_000]);
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.observedAt).toBe(observed);
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.observedAt).toBe(
+      observed,
+    );
     expect(await resumes(h.db)).toEqual([]);
     expect(await fixRounds(h.db, "eng-1")).toBe(0);
     expect(await listCiRounds(h.db, "eng-1")).toEqual([]);
@@ -425,7 +427,9 @@ describe("failed CI while a pull request waits for review", () => {
     h.state.ci = () => [{ name: "test", conclusion: null, detailsUrl: null }];
     h.tick(10_000);
     expect(await h.evaluate()).toMatchObject({ kind: "wait", reason: "review" });
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.outcome).toBe("dropped");
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.outcome).toBe(
+      "dropped",
+    );
     h.tick(60_000);
     expect(await h.runDue()).toEqual(["done"]);
     expect(await resumes(h.db)).toEqual([]);
@@ -533,7 +537,9 @@ describe("failed CI while a pull request waits for review", () => {
     expect(await listCiRounds(h.db, "eng-1")).toMatchObject([
       { head: HEAD, next: "agent", fix: 1 },
     ]);
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.outcome).toBe("restarted");
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.outcome).toBe(
+      "restarted",
+    );
   });
 
   test("changes requested earlier still lets CI be seen, and goes back once for CI", async () => {
@@ -568,7 +574,9 @@ describe("failed CI while a pull request waits for review", () => {
     h.state.readable = true;
     h.state.ci = () => [{ name: "test", conclusion: null, detailsUrl: null }];
     expect(await h.evaluate()).toMatchObject({ kind: "wait", reason: "review" });
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.outcome).toBe("cleared");
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.outcome).toBe(
+      "cleared",
+    );
     h.tick(60_000);
     expect(await h.runDue()).toEqual(["done"]);
     expect(await resumes(h.db)).toEqual([]);
@@ -616,7 +624,9 @@ describe("failed CI while a pull request waits for review", () => {
     await applyWorkItemEvent(superseded.db, "eng-1", "closeout_accepted");
     superseded.tick(60_000);
     expect(await superseded.runDue()).toEqual(["done"]);
-    expect((await getPullCiFailure(superseded.db, "eng-1", HEAD))?.outcome).toBe("dropped");
+    expect((await superseded.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.outcome).toBe(
+      "dropped",
+    );
     expect(await resumes(superseded.db)).toEqual([]);
     expect(await fixRounds(superseded.db, "eng-1")).toBe(0);
   });
@@ -627,7 +637,9 @@ describe("failed CI while a pull request waits for review", () => {
     h.state.pullHead = "d".repeat(40);
     h.tick(60_000);
     expect(await h.runDue()).toEqual(["done"]);
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.outcome).toBe("dropped");
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.outcome).toBe(
+      "dropped",
+    );
     expect(await resumes(h.db)).toEqual([]);
     expect(await fixRounds(h.db, "eng-1")).toBe(0);
     expect(await listCiRounds(h.db, "eng-1")).toEqual([]);
@@ -639,7 +651,7 @@ describe("failed CI while a pull request waits for review", () => {
     h.state.pullHead = null;
     h.tick(60_000);
     expect(await h.runDue()).toEqual(["wait"]);
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.handledAt).toBeNull();
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.handledAt).toBeNull();
     expect(await resumes(h.db)).toEqual([]);
     expect(await fixRounds(h.db, "eng-1")).toBe(0);
 
@@ -670,7 +682,7 @@ describe("failed CI while a pull request waits for review", () => {
     expect(resume?.handoff).not.toContain(CI_REVIEW_WAIT_SOURCE);
     expect(await fixRounds(h.db, "eng-1")).toBe(1);
     expect(await listCiRounds(h.db, "eng-1")).toEqual([]);
-    expect(await getPullCiFailure(h.db, "eng-1", HEAD)).toMatchObject({
+    expect(await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD))).toMatchObject({
       observedAt: observed,
       handledAt: null,
     });
@@ -693,6 +705,6 @@ describe("failed CI while a pull request waits for review", () => {
     expect((await resumes(h.db)).map((resume) => resume.reason)).toEqual(["review"]);
     expect((await resumes(h.db))[0]?.handoff).not.toContain(CI_REVIEW_WAIT_SOURCE);
     expect(await listCiRounds(h.db, "eng-1")).toEqual([]);
-    expect((await getPullCiFailure(h.db, "eng-1", HEAD))?.handledAt).toBeNull();
+    expect((await h.db.run((q) => getPullCiFailureSteps(q, "eng-1", HEAD)))?.handledAt).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
+import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import type { itemBranchState, itemPullRequest } from "./schema-pg";
@@ -79,14 +80,22 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
     (repository
       ? `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.pullNumber}`
       : null);
-  if (url !== null)
-    yield* enqueueWorkspaceWebhookSteps(q, {
-      type: "pull_request.opened",
-      itemId: pull.itemId,
-      pullNumber: pull.pullNumber,
-      url,
-      now: pull.openedAt,
-    });
+  if (url === null) return;
+  yield* enqueueIssuePullUpdateSteps(q, {
+    itemId: pull.itemId,
+    repository: /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "",
+    number: pull.pullNumber,
+    url,
+    state: "open",
+    now: pull.openedAt,
+  });
+  yield* enqueueWorkspaceWebhookSteps(q, {
+    type: "pull_request.opened",
+    itemId: pull.itemId,
+    pullNumber: pull.pullNumber,
+    url,
+    now: pull.openedAt,
+  });
 }
 
 export async function recordItemPullRequest(store: Db, pull: RecordedPullRequest): Promise<void> {

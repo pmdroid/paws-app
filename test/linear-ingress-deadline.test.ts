@@ -22,6 +22,7 @@ import {
   type TrackerRequestOptions,
 } from "../src/linear";
 import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
+import { ReconciliationAuthorityChangedError } from "../src/intake";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -58,7 +59,7 @@ async function handled(db: Db): Promise<number[]> {
   return rows.map((row) => row.handled);
 }
 
-async function fixture() {
+async function fixture(queued = false) {
   const { db, close } = await tempStore();
   const home = tempHome();
   const deadlines: AbortController[] = [];
@@ -85,10 +86,18 @@ async function fixture() {
   let followedUp = 0;
   let followUpOperation: ((event: AcceptedLinearEvent) => Promise<void | boolean>) | undefined;
   let rejectProgress = false;
+  let failAcknowledgement = false;
   let gate: LinearTaskAccess;
   let orchestrator: ReturnType<typeof attachOrchestrator>;
   let pending: Promise<void | boolean> | undefined;
   const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+  if (queued)
+    await recordLinearInstallation(db, {
+      ...scope,
+      sessionId: "session",
+      teamId: "team",
+      observedAtMs: Date.now(),
+    });
   const linear = await openLinear({
     db,
     store: db,
@@ -101,7 +110,8 @@ async function fixture() {
           options?: TrackerRequestOptions,
         ) => Promise<boolean>
       )(event, args[0] as TrackerRequestOptions | undefined),
-    progressReporter: (event) => orchestrator.sessionProgressReporter(event),
+    beforeAcknowledgement: queued ? async () => true : undefined,
+    progressReporter: (event) => orchestrator.sessionProgressReporter(event, queued),
     followUp: async (event) => {
       if (event.signal === "stop") await orchestrator.onLinearEvent(event);
       else {
@@ -141,7 +151,9 @@ async function fixture() {
         return Response.json({
           data: { agentActivities: { nodes: [], pageInfo: { hasNextPage: false } } },
         });
-      if (query.includes("AgentActivityCreate")) {
+      if (query.includes("agentActivityCreate(")) {
+        if (failAcknowledgement && variables.input.content.body.startsWith("Picked up this issue."))
+          return new Response("Temporary outage", { status: 500 });
         if (rejectProgress && variables.input.content.body === "Picked up ENG-1.")
           throw new Error("Progress delivery failed");
         if (variables.input.agentSessionId === "other") {
@@ -161,6 +173,7 @@ async function fixture() {
         return Response.json({
           data: {
             agentActivityCreate: { success: true, agentActivity: { id: variables.input.id } },
+            agentSessionUpdate: { success: true, agentSession: { id: variables.id } },
           },
         });
       }
@@ -199,7 +212,7 @@ async function fixture() {
       ...scope,
       id: "session",
       creatorId: "human",
-      issue: { id: "issue", team: { id: "team" } },
+      issue: { id: "issue", team: { id: "team" }, identifier: "ENG-1", title: "Early task" },
     },
   };
   return {
@@ -220,6 +233,9 @@ async function fixture() {
     activityRelease,
     get followedUp() {
       return followedUp;
+    },
+    failAcknowledgement(fail: boolean) {
+      failAcknowledgement = fail;
     },
     followUp(operation: (event: AcceptedLinearEvent) => Promise<void | boolean>) {
       followUpOperation = operation;
@@ -291,14 +307,17 @@ async function fixture() {
           },
         }),
         "secret",
-        {
-          ...linear.webhook,
-          intake: undefined,
-          onEvent(event) {
-            pending = Promise.resolve(linear.webhook.onEvent!(event));
-            return pending;
-          },
-        },
+        queued
+          ? linear.webhook
+          : {
+              ...linear.webhook,
+              // Why: Deliver end to end through `onEvent`, so the test can await its outcome.
+              intake: undefined,
+              onEvent(event) {
+                pending = Promise.resolve(linear.webhook.onEvent!(event));
+                return pending;
+              },
+            },
       );
     },
     async stop() {
@@ -334,6 +353,7 @@ async function fixture() {
       otherRelease.resolve();
       teamRelease.resolve();
       activityRelease.resolve();
+      await linear.webhook.intake?.stop();
       await pending?.catch(() => {});
       await orchestrator.shutdown();
       await outbox.idle();
@@ -364,6 +384,86 @@ test("one initial deadline spans authoritative reads and timeout leaves the inbo
     expect(f.sent).toHaveLength(1);
     expect(f.followedUp).toBe(1);
     expect((await handled(f.db))[0]).toBeGreaterThan(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a fenced first acknowledgement is dropped once and the inbox event is handled", async () => {
+  const f = await fixture(true);
+  try {
+    await ensureLinearSession(f.db, { sessionId: "session", issueId: "issue" });
+    await enqueueOutbox(f.db, {
+      target: "linear",
+      op: "activity",
+      orderingKey: "session",
+      idempotencyKey: "terminal",
+      payload: { sessionId: "session", kind: "error", body: "Previous terminal response" },
+      notBefore: Date.now() + 60_000,
+    });
+    expect((await f.deliver()).status).toBe(200);
+    await f.linear.webhook.intake!.idle();
+    expect((await handled(f.db))[0]).toBeGreaterThan(0);
+    expect((await listOutbox(f.db, "session")).map(({ status }) => status)).toEqual([
+      "pending",
+      "dropped",
+    ]);
+    expect(f.followedUp).toBe(0);
+    expect(f.requests).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([false, true])(
+  "a failed acknowledgement retries only if the item is still open (cancelled=%s)",
+  async (cancelled) => {
+    const f = await fixture(true);
+    try {
+      f.failAcknowledgement(true);
+      expect((await f.deliver()).status).toBe(200);
+      await f.linear.webhook.intake!.idle();
+      expect(await handled(f.db)).toEqual([0]);
+      const [ack] = await listOutbox(f.db, "session");
+      expect(ack?.attempts).toBeGreaterThan(0);
+      expect(f.followedUp).toBe(0);
+      const requestCount = f.requests.length;
+      if (cancelled) await f.orchestrator.cancelWebhookIntake("session");
+      f.failAcknowledgement(false);
+      await releaseOutbox(f.db);
+      await seed(f.db, (q) => q.orm.update(q.t.inboxEvent).set({ nextAttemptAt: 0 }));
+      f.linear.webhook.intake!.wake();
+      await f.linear.webhook.intake!.idle();
+      expect((await handled(f.db))[0]).toBeGreaterThan(0);
+      if (cancelled) {
+        expect(f.requests).toHaveLength(requestCount);
+        expect(f.followedUp).toBe(0);
+      } else {
+        expect(f.followedUp).toBe(1);
+        expect(await listOutbox(f.db, "session")).toMatchObject([{ id: ack!.id, status: "sent" }]);
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("intake retries a reconciliation race without posting a failure activity", async () => {
+  const f = await fixture(true);
+  try {
+    f.followUp(async () => {
+      if (f.followedUp === 1) throw new ReconciliationAuthorityChangedError();
+    });
+    expect((await f.deliver()).status).toBe(200);
+    await f.linear.webhook.intake!.idle();
+    expect(await handled(f.db)).toEqual([0]);
+    expect(f.sent.map(({ body }) => body)).toEqual(["Picked up this issue."]);
+    await seed(f.db, (q) => q.orm.update(q.t.inboxEvent).set({ nextAttemptAt: 0 }));
+    f.linear.webhook.intake!.wake();
+    await f.linear.webhook.intake!.idle();
+    expect((await handled(f.db))[0]).toBeGreaterThan(0);
+    expect(f.followedUp).toBe(2);
+    expect(f.sent).toHaveLength(1);
   } finally {
     await f.close();
   }

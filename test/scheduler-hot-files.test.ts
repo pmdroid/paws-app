@@ -3,7 +3,7 @@ import {
   hotFiles,
   insertQueuedItem,
   listItemHolds,
-  listOverlapHoldAges,
+  listOverlapHoldAgesSteps,
   putWorkspaceUser,
   recordConfirmedRemoteMerge,
   recordRebaseReturn,
@@ -242,7 +242,7 @@ test("a held item is not counted in the runner line", async () => {
 async function blocks(db: Db, blocker: string, blocked: string): Promise<void> {
   await exec(
     db,
-    sql`INSERT INTO task_block(blocker_linear_issue_id,blocked_linear_issue_id) VALUES(${`lin-item-${blocker}`},${`lin-item-${blocked}`})`,
+    sql`INSERT INTO work_dependency(blocker_kind,blocker_ref,blocked_kind,blocked_ref) VALUES('linear',${`lin-item-${blocker}`},'linear',${`lin-item-${blocked}`})`,
   );
 }
 
@@ -451,7 +451,7 @@ test("held items that change the same hot file start oldest first", async () => 
     await item(db, "b", [PROVIDER], 4);
     await item(db, "c", [PROVIDER], 4);
     expect(await workspaceDispatch(db, { now: NOW + 1 })).toEqual([]);
-    expect(await listOverlapHoldAges(db)).toEqual(
+    expect(await db.run((q) => listOverlapHoldAgesSteps(q))).toEqual(
       new Map([
         ["a", NOW],
         ["b", NOW + 1],
@@ -494,7 +494,7 @@ test("an item keeps its hold age across a restart from failed and a conflict res
     await setState(db, "a", "running");
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await listItemHolds(db)).toEqual([]);
-    expect((await listOverlapHoldAges(db)).get("a")).toBe(NOW);
+    expect((await db.run((q) => listOverlapHoldAgesSteps(q))).get("a")).toBe(NOW);
 
     await setState(db, "a", "failed");
     expect(await workspaceDispatch(db, { now: NOW + 3 })).toEqual([]);
@@ -503,7 +503,7 @@ test("an item keeps its hold age across a restart from failed and a conflict res
     await setState(db, "a", "queued");
     await item(db, "c", [PROVIDER], 4);
     expect(await workspaceDispatch(db, { now: NOW + 4 })).toEqual([]);
-    expect((await listOverlapHoldAges(db)).get("a")).toBe(NOW);
+    expect((await db.run((q) => listOverlapHoldAgesSteps(q))).get("a")).toBe(NOW);
     await setState(db, "second", "merged");
     expect(await workspaceDispatch(db, { now: NOW + 5 })).toEqual(["a"]);
 
@@ -514,11 +514,11 @@ test("an item keeps its hold age across a restart from failed and a conflict res
     expect(await listItemHolds(db)).toEqual([
       { itemId: "c", reason: "overlap", blockers: ["a"], files: [PROVIDER] },
     ]);
-    expect((await listOverlapHoldAges(db)).get("a")).toBe(NOW);
+    expect((await db.run((q) => listOverlapHoldAgesSteps(q))).get("a")).toBe(NOW);
 
     await setState(db, "a", "merged");
     expect(await workspaceDispatch(db, { now: NOW + 8 })).toEqual(["c"]);
-    expect((await listOverlapHoldAges(db)).has("a")).toBe(false);
+    expect((await db.run((q) => listOverlapHoldAgesSteps(q))).has("a")).toBe(false);
   } finally {
     await close();
   }
@@ -535,7 +535,7 @@ test("an item without a candidate is never held, even behind an older held item"
     await item(db, "unknown", null, 4);
     expect(await workspaceDispatch(db, { now: NOW + 1 })).toEqual(["unknown"]);
     expect((await listItemHolds(db)).map((hold) => hold.itemId)).toEqual(["a"]);
-    expect((await listOverlapHoldAges(db)).has("unknown")).toBe(false);
+    expect((await db.run((q) => listOverlapHoldAgesSteps(q))).has("unknown")).toBe(false);
   } finally {
     await close();
   }

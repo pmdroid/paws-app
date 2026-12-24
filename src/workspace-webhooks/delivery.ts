@@ -1,8 +1,10 @@
 import { and, eq, isNull } from "drizzle-orm";
 import {
   getWorkItemSteps,
+  isActionableWait,
   OutboxFinalDisposition,
   webhookCoversProject,
+  webhookEnvelopeForOrigin,
   webhookItemScopeSteps,
   workspaceWebhooksSteps,
   type Db,
@@ -26,18 +28,21 @@ function* currentSteps(
   const item = yield* getWorkItemSteps(q, delivery.itemId);
   // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = event.type === "item.failed" || event.type === "item.cancelled";
+  // Invariant: Delivery matches the event to its work item by id. An issue the event names must still be the item's issue, and work with no issue names none.
   if (
-    !item?.sessionKey ||
-    item.linearIssueId !== event.data.issue_id ||
-    item.linearIdentifier !== event.data.issue_key ||
-    (item.linearProjectId || null) !== event.project_id ||
+    !item ||
+    (event.data.item_id !== undefined && event.data.item_id !== item.id) ||
+    (item.linearIssueId ?? undefined) !== event.data.issue_id ||
+    (item.linearIdentifier ?? undefined) !== event.data.issue_key ||
+    (item.projectId || null) !== event.project_id ||
     (!ended && (item.cancelRequested || item.state === "cancelled"))
   )
     return false;
   const scope = yield* webhookItemScopeSteps(q, {
+    id: item.id,
     sessionKey: item.sessionKey,
     linearIssueId: item.linearIssueId,
-    linearProjectId: event.project_id,
+    projectId: event.project_id,
   });
   if (
     scope?.workspaceId !== event.workspace_id ||
@@ -70,12 +75,13 @@ function* currentSteps(
       if (!answered && (item.state === "merged" || item.state === "completed")) return false;
       const asked = yield* q.one(
         q.orm
-          .select({ runId: question.runId, kind: question.kind })
+          .select({ runId: question.runId, kind: question.kind, reason: question.reason })
           .from(question)
           .where(
             and(
               eq(question.id, questionId),
               eq(question.itemId, item.id),
+              eq(question.sessionId, item.sessionId),
               eq(question.status, answered ? "answered" : "open"),
               isNull(question.cancelledAt),
             ),
@@ -83,7 +89,7 @@ function* currentSteps(
       );
       return (
         !!asked &&
-        (asked.kind === "agent" || asked.kind === "clarification") &&
+        isActionableWait(asked) &&
         (answered || asked.runId === null || asked.runId === item.currentRunId)
       );
     }
@@ -93,6 +99,7 @@ function* currentSteps(
 export function workspaceWebhookDeliverer(options: {
   store: Db;
   secretsDir: string;
+  origin: string;
   transport?: DeliveryTransport;
 }) {
   const { store } = options;
@@ -126,7 +133,7 @@ export function workspaceWebhookDeliverer(options: {
           url: current.url,
           id: delivery.event.id,
           timestamp: Date.now(),
-          body: JSON.stringify(delivery.event),
+          body: JSON.stringify(webhookEnvelopeForOrigin(delivery.event, options.origin)),
           secret: openWebhookSecret(options.secretsDir, delivery.event.workspace_id, current),
           subscriptionId: current.id,
           signal: context.signal,

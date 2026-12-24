@@ -141,7 +141,7 @@ test("a Paws on a .ts.net host without a Tailscale auth key is refused before an
   ]) {
     const { value, exeDev } = source({ publicUrl, tailscaleAuthKey: () => null });
     await expect(createMemberVmProvisioning(value)("exe-dev")).rejects.toThrow(
-      /Settings › Runner VMs/,
+      /Workspace › Runner VMs/,
     );
     const absent = source({ publicUrl });
     await expect(createMemberVmProvisioning(absent.value)("exe-dev")).rejects.toThrow(

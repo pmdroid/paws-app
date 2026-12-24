@@ -260,7 +260,7 @@ test("a run held between commands keeps its slot, and the rejection names what f
       purpose: "prepare",
       rejected: [
         "agentbox: offline",
-        "goldbox: no free capacity (work 0, unassigned 0, between commands 1, pinned 0 of 1)",
+        "goldbox: no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
       ],
     });
   } finally {

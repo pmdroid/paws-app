@@ -1,7 +1,4 @@
-import type { RunAgentOptions, RunAgentResult } from "../acp";
-import type { Finding, RuleOnFail, Severity } from "../closeout-spec";
-
-export type AgentTurn = (options: RunAgentOptions & { probe?: string }) => Promise<RunAgentResult>;
+import type { Finding } from "../closeout-spec";
 
 export type SourceKind = "review_thread" | "pull_comment" | "closeout_finding" | "doc";
 
@@ -39,40 +36,3 @@ export type Candidate = {
   reason?: string;
   breaks: BreakRef[];
 };
-
-export type ProposedEntry = {
-  exec?: string[];
-  paths?: string[];
-  failOn: Severity;
-  onFail?: RuleOnFail;
-};
-
-export type ProbeRun = {
-  passed: boolean;
-  output: string;
-};
-
-export type BreakCheck = {
-  ref: BreakRef;
-  commit: string | null;
-  run: ProbeRun | null;
-  note?: string;
-};
-
-export type CheckStatus = "checked" | "misses_bug" | "fails_on_main" | "unverified";
-
-export type ProbeCheck = {
-  main: ProbeRun;
-  breaks: BreakCheck[];
-  status: CheckStatus;
-};
-
-export type ProposedRule = {
-  candidate: Candidate;
-  entry: ProposedEntry;
-  probe: string;
-  bytes: Uint8Array;
-  check: ProbeCheck;
-};
-
-export type SkippedCandidate = { candidate: Candidate; reason: string };

@@ -160,7 +160,7 @@ function* askAboutPolicySteps(
     {
       itemId: current.id,
       runId: current.currentRunId,
-      sessionId: current.sessionKey,
+      sessionId: current.sessionId,
       workspace: true,
     },
     "policy-outage",

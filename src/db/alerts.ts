@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -24,7 +25,7 @@ import {
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, LINEAR_PROVIDER } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { syncCursorSteps } from "./inbox-rows";
@@ -94,7 +95,7 @@ export function* questionAlertFactsSteps(q: Q, from: number, now: number, infra:
   return yield* q.all(
     q.orm
       .select({
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         reason: question.reason,
         body: question.body,
         createdAt: question.createdAt,
@@ -183,7 +184,7 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
       .select({
         id: job.id,
         itemId: sql<string>`${itemId}`,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         status: job.status,
         attempts: job.attempts,
         lastError: job.lastError,
@@ -263,7 +264,7 @@ export function* runningAlertFactsSteps(q: Q, now: number) {
   return yield* q.all(
     q.orm
       .select({
-        identifier: item.linearIdentifier,
+        identifier: itemKeySql(item),
         since: sql`coalesce((${entered}), ${item.createdAt})`.mapWith(Number),
         lease: work.runId,
         runnerName: runner.name,
@@ -300,7 +301,7 @@ export function* closeoutTestFailuresSteps(q: Q, since: number): Steps<CloseoutT
   const rows = yield* q.all(
     q.orm
       .select({
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         base: closeoutProgress.base,
         at: closeoutStep.finishedAt,
         failedTests: jsonText(closeoutStep.failedTests),
@@ -372,26 +373,41 @@ export type OrphanedBlockerRow = {
 };
 
 export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
-  const { itemHold, taskBlock, workItem, workItemEvent } = q.t;
-  const holds = yield* q.all(
+  const { itemHold, workDependency, workItem, workItemEvent } = q.t;
+  const holds = (yield* q.all(
     q.orm
       .select({
         id: workItem.id,
         issueId: workItem.linearIssueId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         createdAt: workItem.createdAt,
         blockers: jsonText(itemHold.blockers),
       })
       .from(itemHold)
       .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
-      .where(and(eq(itemHold.reason, "blocked"), eq(workItem.state, "queued"))),
-  );
+      .where(
+        and(
+          eq(itemHold.reason, "blocked"),
+          eq(workItem.state, "queued"),
+          isNotNull(workItem.linearIssueId),
+        ),
+      ),
+  )) as { id: string; issueId: string; identifier: string; createdAt: number; blockers: string }[];
   if (holds.length === 0) return [];
   const edges = yield* q.all(
     q.orm
-      .select()
-      .from(taskBlock)
-      .where(inArray(taskBlock.blockedLinearIssueId, [...new Set(holds.map((h) => h.issueId))])),
+      .select({
+        blockerLinearIssueId: workDependency.blockerRef,
+        blockedLinearIssueId: workDependency.blockedRef,
+      })
+      .from(workDependency)
+      .where(
+        and(
+          eq(workDependency.blockerKind, LINEAR_PROVIDER),
+          eq(workDependency.blockedKind, LINEAR_PROVIDER),
+          inArray(workDependency.blockedRef, [...new Set(holds.map((h) => h.issueId))]),
+        ),
+      ),
   );
   if (edges.length === 0) return [];
   const latest = new Map<string, { id: string; identifier: string; state: string }>();
@@ -400,7 +416,7 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
       .select({
         id: workItem.id,
         issueId: workItem.linearIssueId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         state: workItem.state,
       })
       .from(workItem)
@@ -409,7 +425,7 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
       )
       .orderBy(desc(workItem.createdAt), desc(workItem.id)),
   ))
-    if (!latest.has(row.issueId)) latest.set(row.issueId, row);
+    if (row.issueId !== null && !latest.has(row.issueId)) latest.set(row.issueId, row);
   const lastAt = function* (itemId: string, state: string) {
     const row = yield* q.one(
       q.orm
@@ -455,7 +471,7 @@ export function* redelegationFailuresSteps(q: Q) {
     const [latest] = yield* itemsForLinearIssueSteps(q, issueId);
     if (latest?.state !== "cancelled" || latest.createdAt > delegatedAtMs) continue;
     const item = yield* getWorkItemSteps(q, latest.id);
-    if (item) failures.push({ identifier: item.linearIdentifier, reason, since });
+    if (item) failures.push({ identifier: item.key, reason, since });
   }
   return failures;
 }
@@ -599,13 +615,13 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
   if (accounts.size === 0) return { accounts: [], paused: [], queued: [] };
   const paused = yield* q.all(
     q.orm
-      .select({ agent: usagePause.agent, identifier: workItem.linearIdentifier })
+      .select({ agent: usagePause.agent, identifier: itemKeySql(workItem) })
       .from(usagePause)
       .innerJoin(workItem, eq(workItem.currentRunId, usagePause.runId)),
   );
   const queued = (yield* q.all(
     q.orm
-      .select({ identifier: workItem.linearIdentifier, waitingFor: queuePosition.waitingFor })
+      .select({ identifier: itemKeySql(workItem), waitingFor: queuePosition.waitingFor })
       .from(queuePosition)
       .innerJoin(workItem, eq(workItem.id, queuePosition.itemId))
       .where(eq(workItem.state, "queued")),
@@ -641,7 +657,7 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
   const lastMergeAt = merged?.at == null ? null : Number(merged.at);
   const items = yield* q.all(
     q.orm
-      .select({ id: w.id, identifier: w.linearIdentifier, readyAt: m.readyAt })
+      .select({ id: w.id, identifier: itemKeySql(w), readyAt: m.readyAt })
       .from(w)
       .leftJoin(m, eq(m.itemId, w.id))
       .where(
@@ -742,7 +758,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
     q.orm
       .select({
         itemId: question.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         text: sql<string>`coalesce(${closeoutRecovery.summary}, ${question.body})`,
         at: question.createdAt,
         runId: sql<string | null>`coalesce(${question.runId}, ${runAt(question.createdAt)})`,
@@ -762,7 +778,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
     q.orm
       .select({
         itemId: workItem.id,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         text: sql<string>`regexp_replace(case when ${line} <> '' and right(${body}, length(${line}) + 2) = chr(10) || chr(10) || ${line} then left(${body}, length(${body}) - length(${line}) - 2) else ${body} end, '^Closed: ', '')`,
         at: outbox.createdAt,
         runId: runAt(outbox.createdAt),

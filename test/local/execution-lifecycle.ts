@@ -146,9 +146,12 @@ export async function probeExecutionLifecycle(
     await confirmFakeMergePg(db, "handoff-0");
     await db.run((q) =>
       q.exec(
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "handoff-0", blockedLinearIssueId: "handoff-1" }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "handoff-0",
+          blockedKind: "linear",
+          blockedRef: "handoff-1",
+        }),
       ),
     );
     const run = await insertRun(db, {

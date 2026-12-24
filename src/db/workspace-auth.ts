@@ -15,6 +15,7 @@ export type WorkspaceOAuthRequest = {
   bootstrapHash: string | null;
   assignmentHash?: string | null;
   expiresAt: number;
+  provider?: "linear" | "github";
 };
 
 export function* saveWorkspaceOAuthRequestSteps(
@@ -33,6 +34,7 @@ export function* saveWorkspaceOAuthRequestSteps(
       bootstrapHash: input.bootstrapHash,
       expiresAt: input.expiresAt,
       assignmentHash: input.assignmentHash ?? null,
+      provider: input.provider ?? "linear",
     }),
   );
   return true;
@@ -43,6 +45,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
   stateHash: string,
   browserHash: string,
   now: number,
+  provider: "linear" | "github" = "linear",
 ): Steps<WorkspaceOAuthRequest | null> {
   const { workspaceOauthRequest: request } = q.t;
   const row = yield* q.one(
@@ -52,6 +55,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
         and(
           eq(request.stateHash, stateHash),
           eq(request.browserHash, browserHash),
+          eq(request.provider, provider),
           gt(request.expiresAt, now),
         ),
       )
@@ -113,7 +117,7 @@ export function* activeWorkspaceLinearUserIdsSteps(q: Q, workspaceId: string) {
       .where(and(eq(member.workspaceId, workspaceId), eq(member.active, 1)))
       .orderBy(asc(user.id)),
   );
-  return rows.map(({ id }) => id);
+  return rows.flatMap(({ id }) => (id === null ? [] : [id]));
 }
 
 export async function listWorkspaceMembers(store: Db, workspaceId: string) {
@@ -271,13 +275,6 @@ export function* listWorkspaceRepositoryNamesSteps(q: Q, workspaceId?: string): 
   });
 }
 
-export async function listWorkspaceRepositoryNames(
-  store: Db,
-  workspaceId?: string,
-): Promise<string[]> {
-  return store.run((q) => listWorkspaceRepositoryNamesSteps(q, workspaceId));
-}
-
 export function* listWorkspaceRepositoriesSteps(q: Q, workspaceId: string) {
   const { workspaceRepository: repository } = q.t;
   return yield* q.all(
@@ -291,6 +288,23 @@ export function* listWorkspaceRepositoriesSteps(q: Q, workspaceId: string) {
 
 export async function listWorkspaceRepositories(store: Db, workspaceId: string) {
   return store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
+}
+
+export function* memberRepositoriesSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+): Steps<string[]> {
+  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+  if (!workspaceMemberUsable(member)) return [];
+  if (member.role === "admin") return yield* listWorkspaceRepositoryNamesSteps(q, workspaceId);
+  return [
+    ...new Set(
+      (yield* listWorkspaceRepositoriesSteps(q, workspaceId))
+        .filter((entry) => member.teamIds.includes(entry.teamId))
+        .map((entry) => entry.repository),
+    ),
+  ];
 }
 
 export function* countWorkspaceRepositoriesSteps(q: Q, workspaceId: string): Steps<number> {
@@ -313,4 +327,17 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
       .orderBy(asc(repository.repository)),
   );
   return rows.map((row) => row.repository);
+}
+
+export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
+  const { workspaceMember: m, workspaceUser: u } = q.t;
+  const columns = { id: u.id, linearUserId: u.linearUserId, name: u.name };
+  if (workspaceId === null) return yield* q.all(q.orm.select(columns).from(u));
+  return yield* q.all(
+    q.orm
+      .select(columns)
+      .from(m)
+      .innerJoin(u, eq(u.id, m.userId))
+      .where(eq(m.workspaceId, workspaceId)),
+  );
 }

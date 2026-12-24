@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -23,7 +24,7 @@ import {
   type AcceptedLinearEvent,
   type LinearRateBudget,
 } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+
 import { registerScheduler } from "../src/scheduler";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
@@ -160,7 +161,7 @@ test("40 tasks stay under 680 Linear requests and spend one per 25 minutes while
     payload: JSON.stringify({ agentSession: { creatorId: "human" } }),
   });
   const tasks = async () =>
-    (await listWorkItems(db)).filter((item) => item.linearIdentifier.startsWith("ENG-"));
+    (await listWorkItems(db)).filter((item) => item.linearIdentifier!.startsWith("ENG-"));
   const count = async (state: string) =>
     (await tasks()).filter((item) => item.state === state).length;
   const step = async (ms = STEP_MS) => {

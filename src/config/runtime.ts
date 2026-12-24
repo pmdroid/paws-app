@@ -119,6 +119,11 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
 }
 
+export function signInModeOf(source: EnvSource): "linear" | "github" | null {
+  const value = optional(source, "PAWS_SIGN_IN") ?? "linear";
+  return value === "linear" || value === "github" ? value : null;
+}
+
 export function roleOf(source: EnvSource): PawsRole {
   return readRole(optional(source, "PAWS_ROLE"));
 }
@@ -132,7 +137,7 @@ function readRole(value: string | null): PawsRole {
 }
 
 function resolveWebhooks(source: EnvSource): boolean {
-  const flagged = optional(source, "LINEAR_WEBHOOKS");
+  const flagged = optional(source, "PAWS_WEBHOOKS");
   return flagged === "1" || flagged === "true";
 }
 

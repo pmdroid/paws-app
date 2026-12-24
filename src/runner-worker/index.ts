@@ -1,3 +1,5 @@
+import { sessionFor, type AgentSessionSupport } from "../plugins";
+import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
@@ -55,7 +57,6 @@ import {
 import { hostname } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { executeRetroCommand, type RetroTranscriptRead, type RetroWorkerResult } from "./retro";
 import { missingToolchainQuestion } from "./toolchain";
 import {
   collectOpenCodeCredential,
@@ -194,25 +195,19 @@ import {
 import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
 
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
+import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
-  CLAUDE_SESSION_TOO_LARGE,
-  CODEX_SESSION_TOO_LARGE,
-  GROK_SESSION_TOO_LARGE,
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
   SessionTooLargeError,
-  writeClaudeSessionBundle,
-  writeCodexSessionBundle,
-  writeGrokSessionBundle,
+  writeFileSessionBundle,
 } from "./session-snapshot";
 import {
   removeRestoredSession,
-  restoreClaudeSessionBundle,
-  restoreCodexSessionBundle,
-  restoreGrokSessionBundle,
+  restoreFileSessionBundle,
   SessionIntegrityError,
   type RestoredAgentSession,
 } from "./session-restore";
@@ -221,15 +216,8 @@ export {
   compactAcpEvent,
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
-  CLAUDE_SESSION_TOO_LARGE,
-  CODEX_SESSION_TOO_LARGE,
-  GROK_SESSION_TOO_LARGE,
-  writeClaudeSessionBundle,
-  writeCodexSessionBundle,
-  writeGrokSessionBundle,
-  restoreClaudeSessionBundle,
-  restoreCodexSessionBundle,
-  restoreGrokSessionBundle,
+  writeFileSessionBundle,
+  restoreFileSessionBundle,
 };
 
 export interface RunnerWorkerOptions {
@@ -258,6 +246,10 @@ export interface RunnerWorkerOptions {
   skills?: string;
   mise?: { path?: string; timeoutMs?: number };
   providerCli?: (cli: "claude" | "codex") => string;
+  /* Invariant: Session rules from the runner installation, never from the server. */
+  sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
+  sessionProgram?: string;
+  sessionCommandMs?: number;
   sessionSnapshotMaxBytes?: number;
   /* Invariant: Resolves once Paws asks for the `sequence`th handover of this run, with the time
    * (ms since the epoch) by which that handover must finish.
@@ -951,6 +943,7 @@ function removeLeftoverCheckout(path: string): void {
   remove(path);
 }
 
+/* Invariant: Bundles the agent session a run's turn used into the output directory, with a description the runner runtime uploads. A bundle over the cap is skipped with a notice. Any other failure is logged without contents and never fails the run. */
 async function snapshotAgentSession(
   options: RunnerWorkerOptions,
   executionId: string,
@@ -964,12 +957,13 @@ async function snapshotAgentSession(
   emit: (event: RunnerWorkerEvent) => void,
   redact?: (text: string) => string,
 ): Promise<void> {
-  if (!isSessionAgent(agent)) return;
+  const support = (options.sessionSupport ?? sessionFor)(agent);
+  if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
     const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
-    let bundle: Awaited<ReturnType<typeof writeClaudeSessionBundle>>;
+    let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
     try {
       const target = {
         home: options.home,
@@ -981,12 +975,12 @@ async function snapshotAgentSession(
         ),
         ...(redact ? { redact } : {}),
       };
+      const input = { ...target, cwd: session.workspacePath };
       bundle =
-        agent === "codex"
-          ? await writeCodexSessionBundle(target)
-          : agent === "grok"
-            ? await writeGrokSessionBundle({ ...target, cwd: session.workspacePath })
-            : await writeClaudeSessionBundle({ ...target, cwd: session.workspacePath });
+        support.kind === "files"
+          ? await writeFileSessionBundle(support, input)
+          : await exportSession(options, support, input);
+      options.signal?.throwIfAborted();
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -1021,7 +1015,7 @@ async function snapshotAgentSession(
       try {
         emit({
           type: "progress",
-          text: SESSION_TOO_LARGE[agent],
+          text: `The ${agent[0]!.toUpperCase() + agent.slice(1)} session is too large to save for a move.`,
           notice: true,
         });
       } catch (caught) {
@@ -1039,17 +1033,6 @@ async function snapshotAgentSession(
   } finally {
     rmSync(stagingPath, { force: true });
   }
-}
-
-type SessionAgent = "claude" | "codex" | "grok";
-const SESSION_TOO_LARGE: Record<SessionAgent, string> = {
-  claude: CLAUDE_SESSION_TOO_LARGE,
-  codex: CODEX_SESSION_TOO_LARGE,
-  grok: GROK_SESSION_TOO_LARGE,
-};
-
-function isSessionAgent(agent: string): agent is SessionAgent {
-  return agent === "claude" || agent === "codex" || agent === "grok";
 }
 
 function resumedSession(directory: string): string | undefined {
@@ -1183,7 +1166,7 @@ async function partialSnapshotClone(
 function refuseSignIn(
   options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
   executionId: string,
-  command: Exclude<RunnerJob["command"], { type: "retro" | "checks" }>,
+  command: Exclude<RunnerJob["command"], { type: "checks" }>,
   errorMessage?: string,
 ): RunnerWorkerResult {
   const agent = command.type === "login_check" ? command.agent : command.profile.agent;
@@ -1212,7 +1195,6 @@ export async function executeRunnerCommand(
 ): Promise<RunnerWorkerResult> {
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
-  if (command.type === "retro") throw new Error("Retro jobs run through executeRetroCommand");
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
   const checks = command.type === "checks";
   if (checks) {
@@ -1258,6 +1240,16 @@ export async function executeRunnerCommand(
   )
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
+  if (
+    !checks &&
+    (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
+  )
+    return refuseSignIn(
+      options,
+      job.executionId,
+      command,
+      "Grok is no longer supported by this runner.",
+    );
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1458,7 +1450,7 @@ export async function executeRunnerCommand(
       .join(" ")}`;
   };
   const agentKeys = (keysHome: string) =>
-    ["claude", "codex", "grok", "opencode"].flatMap((name) =>
+    ["claude", "codex", "opencode"].flatMap((name) =>
       Object.values(accountAgentEnv(name, keysHome)),
     );
   let skillsRoot: string | undefined;
@@ -1670,6 +1662,10 @@ export async function executeRunnerCommand(
         );
         inputFiles = inputFiles.filter((_, index) => index !== command.skillsInputId);
       }
+      await excludeRunnerInputs(
+        worktree,
+        inputFiles.map((file) => file.path),
+      );
       for (const file of resumed ? [] : inputFiles) {
         const parts = file.path.split("/");
         let parent = worktree;
@@ -1888,7 +1884,9 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
+      const support = (options.sessionSupport ?? sessionFor)(restoreRequest.agent);
+      if (!support) reportRestore({ restored: false, reason: "unpack" });
+      else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
         try {
           const source = {
@@ -1898,12 +1896,11 @@ export async function executeRunnerCommand(
             sizeBytes: restoreRequest.sizeBytes,
             sha256: restoreRequest.sha256,
           };
+          const target = { ...source, cwd: worktree };
           restored =
-            restoreRequest.agent === "codex"
-              ? await restoreCodexSessionBundle(source)
-              : restoreRequest.agent === "grok"
-                ? await restoreGrokSessionBundle({ ...source, cwd: worktree })
-                : await restoreClaudeSessionBundle({ ...source, cwd: worktree });
+            support.kind === "files"
+              ? await restoreFileSessionBundle(support, target)
+              : await importSession(options, support, target);
         } catch (error) {
           console.warn(
             JSON.stringify({
@@ -2455,9 +2452,9 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
-        await bounded("snapshot", async () =>
+        await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
-            { ...options, home },
+            { ...options, home, signal },
             job.executionId,
             sessionAgent,
             {
@@ -2741,7 +2738,7 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : runCommand && (options.followUp || runCommand.closeoutCheckResults)
+        : (runCommand || task) && (options.followUp || runCommand?.closeoutCheckResults)
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     const { usage: promptUsage, ...initialRun } = turn;
@@ -3243,7 +3240,7 @@ export async function runRunnerWorker(options: {
   signal?: AbortSignal;
   resume?: boolean;
   skills?: string;
-}): Promise<RunnerWorkerResult | RetroWorkerResult> {
+}): Promise<RunnerWorkerResult> {
   if (process.getuid?.() === 0 || process.getuid?.() !== options.results.agentUid)
     throw new Error("Runner worker identity is invalid");
   const spool = options.spool;
@@ -3255,70 +3252,6 @@ export async function runRunnerWorker(options: {
     binding && !job.credentials
       ? `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`
       : undefined;
-  if (job.command.type === "retro") {
-    const command = job.command;
-    const inputs = readRunnerJobInputs(spool, options.executionId).retro;
-    if (!inputs) throw new Error("Runner retro inputs are missing");
-    const recipient = job.credentials?.certificate;
-    return executeRetroCommand({
-      executionId: options.executionId,
-      signInError,
-      ...(recipient && command.account
-        ? {
-            returnCredentials: (home: string) =>
-              returnRunnerAgentCredentials(home, command.profile.agent, job.executionId, (files) =>
-                returnSealed(
-                  { outputDirectory, resultsGid: options.results.resultsGid },
-                  home,
-                  job.executionId,
-                  sealForRunner(
-                    recipient,
-                    JSON.stringify(files),
-                    agentCredentialReturnContext(job.executionId),
-                  ),
-                ),
-              ),
-          }
-        : {}),
-      command,
-      expected: {
-        runnerId: command.runnerId,
-        workspaceId: command.workspaceId,
-        attempt: command.attempt,
-        settingsRevision: command.settingsRevision,
-      },
-      readTranscript: (request, signal) =>
-        relayRetroTranscript(
-          {
-            spool,
-            executionId: options.executionId,
-            outputDirectory,
-            resultsGid: options.results.resultsGid,
-          },
-          request,
-          signal,
-        ),
-      fetchInput: async (request) => {
-        const bytes = Buffer.from(inputs[request.kind]).subarray(
-          request.offset,
-          request.offset + request.length,
-        );
-        return {
-          commandId: command.id,
-          kind: request.kind,
-          offset: request.offset,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          data: bytes.toString("base64"),
-        };
-      },
-      outputDirectory,
-      workRoot: options.workRoot,
-      home: options.home,
-      resultsGid: options.results.resultsGid,
-      owners,
-      signal: options.signal,
-    });
-  }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
       { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
@@ -3421,49 +3354,3 @@ export async function runRunnerWorker(options: {
     },
   });
 }
-
-const retroJournals = new Map<string, number>();
-
-export async function relayRetroTranscript(
-  target: { spool: RunnerSpool; executionId: string; outputDirectory: string; resultsGid: number },
-  request: Parameters<RetroTranscriptRead>[0],
-  signal: AbortSignal,
-): Promise<unknown> {
-  let journal = retroJournals.get(target.outputDirectory);
-  if (journal === undefined) {
-    journal = createJournal(target);
-    retroJournals.set(target.outputDirectory, journal);
-  }
-  const requestId = randomUUID();
-  writeFileSync(
-    journal,
-    `${JSON.stringify({ type: "retro_transcript", requestId, ...request, t: new Date().toISOString() })}\n`,
-  );
-  fsyncSync(journal);
-  for (;;) {
-    signal.throwIfAborted();
-    const published = readRunnerAnswer(target.spool, target.executionId, requestId);
-    if (published) {
-      const decoded = JSON.parse(published.answer) as { range?: unknown; error?: unknown };
-      if (typeof decoded.error === "string") throw new Error(decoded.error);
-      return decoded.range;
-    }
-    await delay(250, undefined, { signal });
-  }
-}
-
-export {
-  downloadRetroInput,
-  executeRetroCommand,
-  readRetroResult,
-  recordRetroResult,
-  RETRO_DIGEST_FILE,
-  RETRO_RESULT_FILE,
-  RetroCommandMismatchError,
-  RetroInputIntegrityError,
-  RetroResultConflictError,
-  type RetroInputFetch,
-  type RetroTranscriptRead,
-  type RetroWorkerOptions,
-  type RetroWorkerResult,
-} from "./retro";

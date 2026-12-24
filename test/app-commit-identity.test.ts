@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appBotCommitIdentity, commitIdentityEnv, validateCommitAttribution } from "../src/core";
-import { commitCheckpoint, commitCheckpointSync, git } from "../src/acp";
+import { commitCheckpoint, git } from "../src/acp";
 import { createGitHubTokenProvider } from "../src/auth";
 import { signRunnerCommand, verifyRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
 
@@ -173,7 +173,7 @@ test("async and recovery checkpoints override ambient identities and preserve re
   const first = await commitCheckpoint(tree, "checkpoint", undefined, undefined, env, [], identity);
   expect(first.committed).toBe(true);
   writeFileSync(join(tree, "repair"), "repair");
-  const second = commitCheckpointSync(tree, "repair", identity);
+  const second = await commitCheckpoint(tree, "repair", undefined, undefined, env, [], identity);
   expect(second.committed).toBe(true);
   for (const sha of [first.sha!, second.sha!])
     expect((await invoke(["show", "-s", "--format=%an%n%ae%n%cn%n%ce", sha])).trim()).toBe(

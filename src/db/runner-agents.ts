@@ -240,7 +240,9 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
       requestedAt: target.requestedAt,
     };
   }
-  return [...views.values()].sort((a, b) => a.agent.localeCompare(b.agent));
+  return [...views.values()]
+    .filter((entry) => entry.agent !== "grok")
+    .sort((a, b) => a.agent.localeCompare(b.agent));
 }
 
 export const AUTO_AGENT_UPDATE_ACTOR = "paws:auto-update";
@@ -398,6 +400,7 @@ type UpdateRequest = Request & {
 
 export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   yield* activeRunner(q, input.runnerId, input.workspaceId);
+  if (input.agent === "grok") throw new RunnerAgentUpdateError("Grok is no longer supported.");
   const current = yield* runnerAgentCurrentVersionSteps(q, input.runnerId, input.agent);
   if (current === null)
     throw new RunnerAgentUpdateError(
@@ -464,6 +467,7 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
   );
   let count = 0;
   for (const row of rows) {
+    if (row.agent === "grok") continue;
     const version = offered.get(row.agent);
     /* Invariant: Only forward: a runner already on a newer version (one still inside its 48
      * hours, say) is never moved back to the catalog's newest eligible one.

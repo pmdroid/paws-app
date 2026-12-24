@@ -16,14 +16,14 @@ export default {
   secondIssue: true,
   secondRepository: "docs",
   env: {
-    PAWS_DEFAULT_HELPER_AGENT: "grok",
+    PAWS_DEFAULT_HELPER_AGENT: "opencode",
     PAWS_DEFAULT_HELPER_MODEL: "fast",
     PAWS_DEFAULT_HELPER_EFFORT: "low",
   },
-  modelCatalogs: () => syncSteps(() => [{ agent: "grok", models: [{ id: "grok-4-fast" }] }]),
+  modelCatalogs: () => syncSteps(() => [{ agent: "opencode", models: [{ id: "fast" }] }]),
   agentOptions: () => ({
     authMethods: [{ id: "cached_token", name: "Cached login" }],
-    modelEfforts: { "grok-4-fast": ["low"] },
+    modelEfforts: { fast: ["low"] },
   }),
   agent(input) {
     const text =
@@ -44,8 +44,8 @@ export default {
   async run(proof) {
     let checked = 0;
     for (const [issue, expected] of [
-      [ACME, { agent: "grok", model: "grok-4-fast", effort: "low" }],
-      [ACME_B, { agent: "claude", model: null, fast: false }],
+      [ACME, { agent: "opencode", model: "fast", effort: "low" }],
+      [ACME_B, { agent: "claude", model: null }],
     ] as const) {
       if (issue === ACME_B) {
         const home = process.env.PAWS_HOME!;

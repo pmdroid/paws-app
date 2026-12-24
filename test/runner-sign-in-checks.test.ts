@@ -248,15 +248,10 @@ test("background sign-in checks run once per agent per interval and never while 
   const f = await fixture();
   const runnerId = await f.runner();
   await f.health.refresh();
-  expect((await f.checks()).map((check) => check.agent)).toEqual([
-    "claude",
-    "codex",
-    "grok",
-    "opencode",
-  ]);
+  expect((await f.checks()).map((check) => check.agent)).toEqual(["claude", "codex", "opencode"]);
   expect((await f.checks()).every((check) => check.memberId === undefined)).toBe(true);
   await f.health.refresh();
-  expect(await f.checks()).toHaveLength(4);
+  expect(await f.checks()).toHaveLength(3);
   const [claude, codex] = await f.checks();
   f.advance(10_000);
   await f.answer(claude!);
@@ -266,17 +261,17 @@ test("background sign-in checks run once per agent per interval and never while 
   f.advance(3 * 60_000);
   await f.seen(runnerId);
   await f.health.refresh();
-  expect(await f.checks()).toHaveLength(4);
+  expect(await f.checks()).toHaveLength(3);
 
   f.advance(2 * 60_000 - 5_000);
   await f.seen(runnerId);
   await f.health.refresh();
-  expect((await f.checks()).slice(4).map((check) => check.agent)).toEqual(["grok", "opencode"]);
+  expect((await f.checks()).slice(3).map((check) => check.agent)).toEqual(["opencode"]);
 
   f.advance(10_000);
   await f.seen(runnerId);
   await f.health.refresh();
-  expect((await f.checks()).slice(6).map((check) => check.agent)).toEqual(["codex"]);
+  expect((await f.checks()).slice(4).map((check) => check.agent)).toEqual(["codex"]);
   expect(
     await f.db.run((q) =>
       q.all(q.orm.select().from(q.t.runnerCommand).where(eq(q.t.runnerCommand.kind, "probe"))),
@@ -298,12 +293,11 @@ test("background sign-in checks run once per agent per interval and never while 
   await f.health.refresh();
   expect((await f.checks()).slice(inFlight + 1).map((check) => check.agent)).toEqual([
     "codex",
-    "grok",
     "opencode",
   ]);
 });
 
-test("four signed-in agents get at most one passing check each in 30 minutes", async () => {
+test("three signed-in agents get at most one passing check each in 30 minutes", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
   await f.health.refresh();
@@ -312,15 +306,14 @@ test("four signed-in agents get at most one passing check each in 30 minutes", a
     f.advance(5 * 60_000);
     await f.seen(runnerId);
     await f.health.refresh();
-    expect(await f.checks()).toHaveLength(4);
+    expect(await f.checks()).toHaveLength(3);
   }
   f.advance(1);
   await f.seen(runnerId);
   await f.health.refresh();
-  expect((await f.checks()).slice(4).map((check) => check.agent)).toEqual([
+  expect((await f.checks()).slice(3).map((check) => check.agent)).toEqual([
     "claude",
     "codex",
-    "grok",
     "opencode",
   ]);
 });
@@ -406,7 +399,7 @@ test("a signed-out agent not used for a day is left alone, and one signed in is 
   f.advance(31 * 60_000);
   await f.seen(runnerId);
   await f.health.refresh();
-  const later = (await f.checks()).slice(4).map((check) => check.agent);
+  const later = (await f.checks()).slice(3).map((check) => check.agent);
   expect(later).toContain("claude");
   expect(later).not.toContain("codex");
 });

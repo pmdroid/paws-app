@@ -139,7 +139,7 @@ export async function askAboutPushOutage(
       {
         itemId: item.id,
         runId: item.currentRunId,
-        sessionId: item.sessionKey,
+        sessionId: item.sessionId,
         workspace: true,
       },
       "push-outage",

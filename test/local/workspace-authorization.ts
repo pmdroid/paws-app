@@ -430,7 +430,7 @@ export async function probeWorkspaceAuthorization(
             {
               userId: adminId,
               action: "settings.skill.add",
-              subject: "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex, Grok",
+              subject: "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex",
             },
             {
               userId: adminId,

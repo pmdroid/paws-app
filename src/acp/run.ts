@@ -21,7 +21,6 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { z } from "zod";
 import { loadSettings, resolveAgentProfiles } from "../config";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
@@ -36,17 +35,11 @@ import {
 import { git } from "./git";
 import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
-import {
-  GROK_LOGIN_MESSAGE,
-  rejectAutoApprove,
-  resolveAdapter,
-  selectGrokAuthMethod,
-  type AgentRole,
-} from "./adapters";
+import { resolveAdapter, type AgentRole } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
 import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
-import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth, type AuthCheckResult } from "./auth";
+import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
 import { accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
@@ -64,53 +57,7 @@ import type { OwnedProcess } from "./process";
 
 const OPENCODE_REPLY_DRAIN_MS = 250;
 
-const GROK_CLOSEOUT_CALLBACK = "paws-closeout";
-const grokStopRequest = z.object({
-  hookCallbackId: z.literal(GROK_CLOSEOUT_CALLBACK),
-  hookEventName: z.literal("stop"),
-  sessionId: z.string(),
-});
-const grokHookCapabilities = z.object({ blockingEvents: z.array(z.string()) });
-
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
-
-export interface CheckOwnLoginOptions {
-  role: AgentRole;
-  command?: string;
-  args?: string[];
-  env?: NodeJS.ProcessEnv;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-export async function checkOwnLogin(options: CheckOwnLoginOptions): Promise<AuthCheckResult> {
-  const adapter = options.command
-    ? { command: options.command, args: options.args ?? [] }
-    : resolveAdapter(options.role, options.env);
-  const child = spawnAgent(adapter.command, adapter.args, minimalAgentEnv(options.env));
-  const stderr = captureStderr(child);
-  try {
-    return await withConnection(child, async (ctx) => {
-      const response = await withTimeout(
-        ctx.request(methods.agent.initialize, {
-          protocolVersion: PROTOCOL_VERSION,
-          clientInfo: CLIENT_INFO,
-          clientCapabilities: clientCapabilities(),
-        }),
-        options.timeoutMs ?? 30_000,
-        "initialize",
-        options.signal,
-      );
-      return summarizeAuth(response as InitializeResponse);
-    });
-  } catch (error) {
-    const detail = stderr.text().trim();
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(detail ? `${message}\n${detail}` : message, { cause: error });
-  } finally {
-    await stopChild(child, 500);
-  }
-}
 
 export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult> {
   if (options.signal?.aborted) {
@@ -174,7 +121,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   }
   const agents = config.agents;
   const profile = options.profile ?? resolveAgentProfiles(config)[options.role];
-  const grok = profile.agent === "grok";
   const sourceEnv = options.env ?? process.env;
   const commitPolicy = !options.readOnly && !options.prepareOnly ? options.commitPolicy : undefined;
   const commitBase = commitPolicy
@@ -196,7 +142,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const adapter = options.command
     ? { command: options.command, args: options.args ?? [] }
     : resolveAdapter(options.role, sourceEnv, undefined, undefined, agents, profile.agent);
-  if (grok) rejectAutoApprove(adapter.args);
   const graceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
   const directory = runDir(options.pawsRoot, options.runId);
   const transcript = `${directory}/acp.jsonl`;
@@ -234,7 +179,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           codexNetworkAccess,
         })
       : undefined;
-  let sessionMeta =
+  const sessionMeta =
     profile.agent === "claude"
       ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude)
       : stopHook?.sessionMeta;
@@ -262,9 +207,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     : undefined;
   const child = sandboxed
     ? spawnAgent(sandboxed.command, sandboxed.args, sandboxed.env)
-    : spawnAgent(adapter.command, adapter.args, agentEnv, {
-        ...(grok ? { cwd: options.worktreePath } : {}),
-      });
+    : spawnAgent(adapter.command, adapter.args, agentEnv, {});
   if (options.onAgentProcessState) {
     options.onAgentProcessState("running");
     child.once("exit", () => options.onAgentProcessState?.("exited"));
@@ -360,17 +303,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let observedModel: string | null = null;
   let changedModel = false;
   let loading = false;
-  let grokCloseoutHook = false;
   const app = client({ name: "paws" })
     .onRequest(methods.client.session.requestPermission, (ctx) =>
       answerPermission(ctx.params, guard, options.readOnly === true, () => state.cancelling, emit),
     )
-    .onRequest("_x.ai/hooks/run", grokStopRequest, async ({ params }) => {
-      if (!grokCloseoutHook || !bridge || params.sessionId !== activeSessionId)
-        throw RequestError.invalidParams({}, "Unknown Closeout stop hook");
-      assertRunning();
-      return JSON.parse(await bridge.finish()) as Record<string, unknown>;
-    })
     .onNotification(methods.client.session.update, (ctx) => {
       if (loading) return;
       const update = ctx.params.update;
@@ -533,48 +469,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         const auth = summarizeAuth(initialized as InitializeResponse);
         await emit({ type: "auth_checked", role: options.role, auth });
         assertRunning();
-        if (grok) {
-          const hooks = grokHookCapabilities.safeParse(
-            (initialized as InitializeResponse).agentCapabilities?.["_meta"]?.["x.ai/hooks"],
-          );
-          grokCloseoutHook =
-            !!bridge &&
-            options.readOnly !== true &&
-            hooks.data?.blockingEvents.includes("stop") === true;
-          if (grokCloseoutHook)
-            sessionMeta = {
-              "x.ai/hooks": { Stop: [{ hookCallbackIds: [GROK_CLOSEOUT_CALLBACK] }] },
-            };
-          const methodId = selectGrokAuthMethod(auth.authMethods);
-          if (methodId === null) {
-            await emit({ type: "error", message: GROK_LOGIN_MESSAGE });
-            return baseResult(options.role, child, {
-              stopReason: "error",
-              auth,
-              authRequired: true,
-              errorMessage: GROK_LOGIN_MESSAGE,
-            });
-          }
-          try {
-            await withTimeout(
-              ctx.request(methods.agent.authenticate, { methodId }),
-              30_000,
-              "authenticate",
-              phaseSignal,
-            );
-          } catch (error) {
-            journalCaught(error, "run.runAgent.withTimeout", options.itemId);
-            const message = error instanceof Error ? error.message : String(error);
-            await emit({ type: "error", message });
-            return baseResult(options.role, child, {
-              stopReason: "error",
-              auth,
-              authRequired: true,
-              errorMessage: message,
-            });
-          }
-        }
-
         let sessionId: string;
         let model: Awaited<ReturnType<typeof selectSessionProfile>>;
         let prompt = preparedInput.prompt;
@@ -1075,22 +969,6 @@ function clientCapabilities(terminal = true) {
     fs: { readTextFile: true, writeTextFile: true },
     terminal,
   };
-}
-
-async function withConnection<T>(
-  child: OwnedProcess,
-  op: (ctx: ClientContext) => Promise<T>,
-): Promise<T> {
-  if (!child.stdin || !child.stdout) throw new Error("agent stdio pipes were not created");
-  const stream = ndJsonStream(
-    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-    Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
-  );
-  const app = client({ name: "paws" });
-  const spawnError = new Promise<never>((_, reject) => {
-    child.once("error", reject);
-  });
-  return Promise.race([spawnError, app.connectWith(stream, op)]);
 }
 
 export function withTimeout<T>(

@@ -84,9 +84,12 @@ describePglite((open) => {
           updatedAt: 0,
         }),
       (q) =>
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "issue-blocker", blockedLinearIssueId: "issue-blocked" }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "issue-blocker",
+          blockedKind: "linear",
+          blockedRef: "issue-blocked",
+        }),
     );
     const blockers = await db.run((q) => landedTaskBlockersSteps(q, "d", "issue-blocked"));
     expect(blockers.map(({ id, identifier }) => ({ id, identifier }))).toEqual([

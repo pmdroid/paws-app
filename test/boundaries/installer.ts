@@ -1,1 +1,1 @@
-export default ["config", "onboarding"];
+export default ["config", "onboarding", "workspace"];

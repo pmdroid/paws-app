@@ -32,7 +32,7 @@ async function runWithSessions(sessions: FakeStep[][]) {
   const outputDirectory = join(root, "output");
   for (const path of [source, home, workRoot, outputDirectory])
     mkdirSync(path, { recursive: true });
-  signInRunnerAccount(home, "grok");
+  signInRunnerAccount(home, "claude");
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: "Test",
@@ -60,7 +60,7 @@ async function runWithSessions(sessions: FakeStep[][]) {
       generation: 1,
       issuedAt: 1,
       expiresAt: Date.now() + 60_000,
-      profile: { agent: "grok", model: "fixture-model" },
+      profile: { agent: "claude", model: "fixture-model" },
       account: RUNNER_ACCOUNT,
       repository: {
         owner: "acme",
@@ -85,7 +85,6 @@ async function runWithSessions(sessions: FakeStep[][]) {
     script,
     JSON.stringify({
       model: "fixture-model",
-      authMethods: [{ id: "cached_token", name: "Grok login" }],
       steps: [],
       sessions: sessions.map((steps) =>
         steps.map((step) =>
@@ -179,7 +178,7 @@ test("a broken shell restarts the agent session once and the task continues", as
     expect(JSON.parse(run.logged[0]!)).toMatchObject({
       event: "agent_shell_broken",
       count: 1,
-      agent: "grok",
+      agent: "claude",
       agentName: "fake-acp",
       agentVersion: "0.0.0",
     });

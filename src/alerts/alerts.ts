@@ -20,7 +20,6 @@ import {
   orphanedBlockerFactsSteps,
   redelegationFailuresSteps,
   listStartupPausesSteps,
-  pinnedRunnerBacklogsSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
@@ -36,7 +35,6 @@ import {
   type MetricMinuteRow,
   type OrphanedBlockerRow,
   type StartupPause,
-  type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
   type Steps,
 } from "../db";
@@ -63,8 +61,6 @@ export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
 export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
-const PINNED_BACKLOG_ITEMS = 5;
-const PINNED_BACKLOG_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -293,21 +289,6 @@ export function mergeStalled(facts: MergeStallFacts, now: number): Alert[] {
   ];
 }
 
-function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number): Alert[] {
-  return rows
-    .filter(
-      (row) => row.behind >= PINNED_BACKLOG_ITEMS && now - row.front.since >= PINNED_BACKLOG_MS,
-    )
-    .map((row) => ({
-      id: `runner_pinned_backlog:${row.runnerId}`,
-      severity: "warning",
-      title: `${row.behind} queued items wait behind ${row.front.identifier}, pinned to ${row.runnerName} for ${duration(now - row.front.since)}`,
-      detail: `${row.front.identifier} waits for a slot on ${row.runnerName}, the runner its run is pinned to. ${row.pinned === 1 ? "1 queued item is" : `${row.pinned} queued items are`} pinned to ${row.runnerName}. Free a slot there or stop ${row.front.identifier}.`,
-      since: row.front.since,
-      count: row.behind,
-    }));
-}
-
 function startupPauses(rows: readonly StartupPause[]): Alert[] {
   return rows.map((row) => ({
     id: `startup_pause:${row.repository}`,
@@ -396,7 +377,7 @@ export function agentQuotaExhausted(
         : `: ${waiting.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
     const hint =
       agents?.reviewer.agent === account.agent && agents.reviewerFallback === undefined
-        ? " To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents."
+        ? " To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents."
         : "";
     return {
       id: `agent_quota_exhausted:${account.agent}:${account.accountId}`,
@@ -879,7 +860,6 @@ export async function readAlerts(
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
   const stuck = await db.run((q) => stuckOverlapHoldersSteps(q, stuckBefore));
-  const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
@@ -952,7 +932,6 @@ export async function readAlerts(
     ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
-    ...runnerPinnedBacklog(pinned, now),
     ...stuck
       .filter(({ since }) => since < stuckBefore)
       .map(({ id, name, since }): Alert => ({
@@ -988,7 +967,7 @@ export async function readAlerts(
       id: `reviewer_failure:${Bun.hash(JSON.stringify([agent, model, message])).toString(16)}`,
       severity: "warning",
       title: `Reviews are failing with ${agent} ${model}: ${message}`,
-      detail: "Change the reviewer in Settings › Agents, then retry.",
+      detail: "Change the reviewer in Workspace › Agents, then retry.",
       since: since ?? now,
       count,
     })),

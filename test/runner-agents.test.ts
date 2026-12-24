@@ -33,7 +33,6 @@ test("agents.json pins the same agent versions as package.json and lists every p
   const packages: Record<string, string> = {
     claude: "@agentclientprotocol/claude-agent-acp",
     codex: "@agentclientprotocol/codex-acp",
-    grok: "@xai-official/grok",
     opencode: "@opencode/cli",
   };
   expect(Object.keys(manifest.agents).sort()).toEqual(Object.keys(packages));
@@ -49,6 +48,5 @@ test("agents.json pins the same agent versions as package.json and lists every p
   for (const arch of ["x64", "arm64"]) {
     expect(paths("claude")).toContain(`@anthropic-ai/claude-agent-sdk-linux-${arch}`);
     expect(paths("codex")).toContain(`@openai/codex-linux-${arch}`);
-    expect(paths("grok")).toContain(`@xai-official/grok-linux-${arch}`);
   }
 });

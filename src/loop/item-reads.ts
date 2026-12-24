@@ -27,6 +27,10 @@ export function activitySession(item: WorkItemRecord): string | null {
   return session;
 }
 
+export function questionSession(item: WorkItemRecord): string | null {
+  return activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
+}
+
 export function* itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   return item ? activitySession(item) : null;

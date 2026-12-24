@@ -95,10 +95,6 @@ export function* getPullReviewSteps(q: Q, reviewId: number) {
   return row === undefined ? null : mapRow(row);
 }
 
-export async function getPullReview(store: Db, reviewId: number): Promise<PullReviewRecord | null> {
-  return store.run((q) => getPullReviewSteps(q, reviewId));
-}
-
 export function* pendingChangeRequestsSteps(q: Q, itemId: string) {
   const { pullReview } = q.t;
   const rows = yield* q.all(

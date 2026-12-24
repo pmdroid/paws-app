@@ -31,7 +31,7 @@ test("Authoritative dependency snapshots preserve workspace and generation fence
   }
 });
 
-async function count(db: Db, table: "taskBlock" | "itemDependencySnapshot"): Promise<number> {
+async function count(db: Db, table: "workDependency" | "itemDependencySnapshot"): Promise<number> {
   return (await db.run((q) => q.all(q.orm.select().from(q.t[table])))).length;
 }
 
@@ -115,7 +115,7 @@ test("sync stores internal and external edges in task_block and readiness matche
       { blockerLinearIssueId: "a", blockedLinearIssueId: "outside" },
     ]);
     await refresh();
-    expect(await count(db, "taskBlock")).toBe(2);
+    expect(await count(db, "workDependency")).toBe(2);
     expect(await listTaskBlockers(db, "b")).toEqual(["a", "outside"]);
     expect(await listTaskBlockers(db, "outside")).toEqual([]);
     expect(await readyIds()).not.toContain(ids.get("b")!);
@@ -143,14 +143,16 @@ test("a blocker stored only in task_block holds the dependent", async () => {
   try {
     await refresh();
     expect((await readyIds()).sort()).toEqual([ids.get("a")!, ids.get("b")!].sort());
-    expect(await count(db, "taskBlock")).toBe(0);
+    expect(await count(db, "workDependency")).toBe(0);
     await seed(db, (q) =>
-      q.orm.insert(q.t.taskBlock).values({ blockerLinearIssueId: "a", blockedLinearIssueId: "b" }),
+      q.orm
+        .insert(q.t.workDependency)
+        .values({ blockerKind: "linear", blockerRef: "a", blockedKind: "linear", blockedRef: "b" }),
     );
     const ready = await readyIds();
     expect(ready).toContain(ids.get("a")!);
     expect(ready).not.toContain(ids.get("b")!);
-    expect(await count(db, "taskBlock")).toBe(1);
+    expect(await count(db, "workDependency")).toBe(1);
   } finally {
     await close();
   }

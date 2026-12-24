@@ -1,4 +1,9 @@
 import { readSettingSteps } from "./settings";
+import {
+  isSessionActivityKind,
+  linearQuestionMirrorSteps,
+  recordSessionActivitySteps,
+} from "./session-activity";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -37,7 +42,7 @@ import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
 
-const OUTBOX_TARGETS = ["linear", "github", "webhook"] as const;
+const OUTBOX_TARGETS = ["linear", "github", "webhook", "issue_source"] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
@@ -385,10 +390,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
       .returning(),
   );
   return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
-}
-
-export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
-  return store.run((q) => isOutboxCurrentSteps(q, row));
 }
 
 export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
@@ -1101,6 +1102,56 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
   return false;
 }
 
+export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear agent session.";
+
+/* Why: A question, its reminder, its link on the session and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
+function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
+  if (row.target !== "linear") return false;
+  const question =
+    row.op === "elicitation" ||
+    (row.op === "linear.session.links" && row.idempotencyKey.startsWith("link-ask-url")) ||
+    (row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:"));
+  return question && !(yield* linearQuestionMirrorSteps(q));
+}
+
+export const NO_LINEAR_SESSION = "This work has no source to post to.";
+
+/* Why: A Linear row for work with no source: the item has no Linear issue and no Linear session, so the row is stored as dropped and its activity stays on the Paws session's timeline alone. */
+function* pawsOnlyLinearRowSteps(q: Q, row: NewOutbox): Steps<boolean> {
+  if (row.target !== "linear") return false;
+  const named = (row.payload as { itemId?: unknown } | undefined)?.itemId;
+  const itemId = typeof named === "string" ? named : row.orderingKey;
+  if (typeof itemId !== "string" || itemId === "") return false;
+  const { workItem } = q.t;
+  const item = yield* q.one(
+    q.orm
+      .select({ linearIssueId: workItem.linearIssueId, sessionKey: workItem.sessionKey })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
+  );
+  return item != null && item.linearIssueId === null && item.sessionKey === null;
+}
+
+function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<void> {
+  if (row.target !== "linear" || row.op !== "activity" || !row.orderingKey) return;
+  const payload = (row.payload ?? {}) as {
+    kind?: unknown;
+    body?: unknown;
+    itemId?: unknown;
+    ephemeral?: unknown;
+  };
+  if (!isSessionActivityKind(payload.kind) || typeof payload.body !== "string") return;
+  if (payload.ephemeral === true) return;
+  yield* recordSessionActivitySteps(q, {
+    sessionId: row.orderingKey,
+    itemId: typeof payload.itemId === "string" ? payload.itemId : null,
+    kind: payload.kind,
+    body: payload.body,
+    sourceKey: `outbox:${row.idempotencyKey}`,
+    now,
+  });
+}
+
 function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
   const { outbox, workItem } = q.t;
   const now = row.now ?? Date.now();
@@ -1130,8 +1181,14 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
         )
         .limit(1),
     ));
+  const pawsOnly = yield* pawsOnlyLinearRowSteps(q, row);
+  const unmirrored = !pawsOnly && (yield* unmirroredQuestionSteps(q, row));
   const blocked =
-    generation !== fence.generation || (fence.stopped && delivery !== "stop") || Boolean(terminal);
+    generation !== fence.generation ||
+    (fence.stopped && delivery !== "stop") ||
+    Boolean(terminal) ||
+    unmirrored ||
+    pawsOnly;
   const repeated =
     blocked ||
     row.deduplicateThought === false ||
@@ -1163,7 +1220,13 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     deliveryKind: delivery,
     deliveryGeneration: generation,
     status: blocked ? "dropped" : "pending",
-    error: blocked ? "Rejected by the persisted session fence." : null,
+    error: pawsOnly
+      ? NO_LINEAR_SESSION
+      : unmirrored
+        ? QUESTIONS_NOT_MIRRORED
+        : blocked
+          ? "Rejected by the persisted session fence."
+          : null,
     activityRunId: sql`(SELECT ${workItem.currentRunId} FROM ${workItem} WHERE ${workItem.id} = ${itemId})`,
   });
   const inserted = yield* q.one(
@@ -1172,6 +1235,7 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
       : insert.returning({ id: outbox.id }),
   );
   if (inserted && !blocked) outboxReadyAt(q, 0, row.notBefore ?? 0);
+  if (inserted && (!blocked || pawsOnly)) yield* recordSessionTimelineSteps(q, row, now);
   if (inserted && !blocked && row.orderingKey && !row.op.startsWith("linear.session."))
     yield* q.exec(
       q.orm
@@ -1317,14 +1381,6 @@ function deliveryPriority(kind: OutboxDelivery): number {
         : kind === "status"
           ? 3
           : 5;
-}
-
-export function* outboxFenceOpenSteps(
-  q: Q,
-  fence: { target: OutboxTarget; orderingKey: string; generation: number; stop: boolean },
-): Steps<boolean> {
-  const current = yield* getFenceSteps(q, fence.target, fence.orderingKey);
-  return current.generation === fence.generation && (!current.stopped || fence.stop);
 }
 
 function* lockFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {

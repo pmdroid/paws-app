@@ -344,7 +344,7 @@ test("a version that is not eligible cannot be chosen", async () => {
       body: { error: message },
     });
   expect((await runner.update("grok", "1.0.0")).body).toEqual({
-    error: "This runner does not report Grok. Update the runner package first.",
+    error: "Grok is no longer supported.",
   });
   expect((await runner.update("claude", "latest")).status).toBe(403);
   expect((await runner.heartbeat({ agents: installed })).body!.agents).toEqual([]);

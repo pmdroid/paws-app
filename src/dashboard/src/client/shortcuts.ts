@@ -7,7 +7,6 @@ export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
   { keys: "g m", label: "Merge queue", route: { view: "mergeQueue" } },
   { keys: "g r", label: "Runners", route: { view: "runners", id: null } },
   { keys: "g f", label: "Findings", route: { view: "findings" } },
-  { keys: "g p", label: "Improvements", route: { view: "improvements", tab: "review", id: null } },
 ];
 
 export const ISSUE_LIST_SHORTCUTS = [
@@ -91,7 +90,7 @@ export function focusFilterOnSlash(input: HTMLInputElement | null) {
       ) ||
       document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
       input.disabled ||
-      document.querySelector(".issue-picker:popover-open") ||
+      document.querySelector(":is(.issue-picker, .work-panel):popover-open") ||
       input.getClientRects().length === 0
     )
       return;
@@ -149,6 +148,9 @@ export function createShortcuts({
 }
 
 export const ISSUE_SHORTCUTS: [string, string][] = [
+  ["J K", "Navigate entries"],
+  ["Enter", "Toggle details"],
+  ["T", "Transcript"],
   ["[ ]", "Previous / next issue"],
   ["o", "Open in Linear"],
   ["p", "Open PR"],

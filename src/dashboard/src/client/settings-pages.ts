@@ -1,18 +1,19 @@
-import { renderIssueViewPreference } from "./issue-view-preference";
 import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Manage your sign-in, display preferences and public GitHub credit.",
+    description: "Your sign-in, tracker accounts and public GitHub credit.",
 
     sections: [
       "Issue detail view",
       "Linear account",
+      "Tracker accounts",
       "Sign out",
       "Linear updates",
       "GitHub credit",
+      "MCP connections",
     ],
   },
   {
@@ -38,7 +39,7 @@ export const WORKSPACE_PAGES = [
     description:
       "Where each workspace setting lives. A change on these pages applies to every member and every run.",
 
-    sections: ["Services and access", "More workspace settings"],
+    sections: ["Services and access", "Agents and work", "Virtual machines", "System"],
   },
   {
     id: "agents",
@@ -47,10 +48,11 @@ export const WORKSPACE_PAGES = [
       "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
     sections: [
       "Global defaults",
-      "Allowed agents and models",
-      "Label presets",
       "Implementer",
       "Reviewer",
+      "Reviewer fallback",
+      "Helper",
+      "Routing presets",
       "Model",
       "Effort",
     ],
@@ -68,80 +70,83 @@ export const WORKSPACE_PAGES = [
       "When main moved before the merge",
       "CI fix attempts",
       "High-risk approval",
-      "High-risk paths",
       "Conflict-prone files",
       "Pull request checks",
-      "Pull request comments",
-      "Ignored PR comments",
       "Issues without a project",
-      "Repositories and projects",
       "When Paws finishes the Linear session",
-      "Suggested findings",
     ],
-  },
-  {
-    id: "repositories",
-    name: "Repositories",
-    description: "Repository settings live in each repository's .agents/paws.yaml.",
-
-    sections: [],
-  },
-  {
-    id: "closeout",
-    name: "Closeout",
-    description:
-      "What Closeout runs again after a fix and which tests it picks, from each repository's .agents/closeout.yaml. GitHub CI still runs the full suite before a merge.",
-
-    sections: ["Reruns", "Test selection"],
   },
   {
     id: "storage",
     name: "Storage",
-    description: "Object storage, Closeout log retention, disk use and cleanups.",
+    description: "Where Paws keeps evidence and Closeout logs, and how long it keeps them.",
 
     sections: [
-      "Storage kind",
+      "Destination",
+      "Bucket",
+      "Endpoint and region",
+      "Credentials",
+      "Retention",
       "Closeout logs",
       "Disk use",
-      "Cleanup schedule and rules",
-      "Cleanup history",
-      "Clean up the Paws server",
     ],
   },
   {
     id: "limits",
     name: "Queue and limits",
-    description: "How long work may wait and run, and how much runs at once.",
+    description: "How much work runs at once, and how long it may take.",
 
-    sections: ["Queue", "Time limits", "Most items one person or project runs at once"],
+    sections: [
+      "Queue",
+      "Time limits",
+      "Start timeout",
+      "Running at once per person or project",
+      "Implementation",
+    ],
   },
   {
     id: "item-limits",
     name: "Item limits",
     description:
       "How many agent turns and how many dollars of agent spend one issue may use before Paws asks a person.",
-    sections: ["Agent turns per issue", "Agent spend per issue, USD"],
+    sections: ["Agent turns per issue", "Agent spend per issue"],
   },
   {
     id: "alerts",
     name: "Alerts",
-    description: "View active alerts.",
+    description: "Problems Paws sees right now. An alert goes away when its cause does.",
     sections: ["Active"],
   },
   {
     id: "telemetry",
     name: "Telemetry",
-    description: "Export metrics, alerts, item events and traces to an OpenTelemetry collector.",
+    description: "Export metrics, alerts, items and traces to an OpenTelemetry collector.",
 
-    sections: ["Export to OpenTelemetry", "Destination", "What to export", "Send test"],
+    sections: [
+      "Export OpenTelemetry",
+      "Destination",
+      "Preset",
+      "Endpoint",
+      "Protocol",
+      "Header",
+      "Environment",
+      "What to export",
+      "Send test",
+    ],
   },
   {
     id: "issue-vms",
     name: "Issue VMs",
     description:
-      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after the sleep time set below. Set who may use them and what they may cost. Manage cloud providers in Runner VMs.",
-
-    sections: ["Who may use them", "Extra usage", "VM hosts", "Cloud providers", "Cost"],
+      "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after it has slept for the time set below.",
+    sections: [
+      "Who may use them",
+      "Cost",
+      "Issue VMs in use",
+      "Extra usage",
+      "VM hosts",
+      "Cloud providers",
+    ],
   },
   {
     id: "debug",
@@ -153,23 +158,32 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Connect and configure VM provider plugins, control where new VMs can run, and check tailnet setup.",
-
-    sections: ["VM provider plugins", "Network"],
+      "Which providers can run issue VMs, whether each key still works, and the key that joins them to your tailnet. Monthly runner prices land in the cost ledger.",
+    sections: ["VM providers", "Network", "Runner prices"],
   },
   {
     id: "brief",
     name: "Agent instructions",
     description: "What coding agents are told: the brief, skills and hooks.",
 
-    sections: ["Agent brief", "Template", "Preview", "Skills", "Repository skill roots", "Hooks"],
+    sections: [
+      "Agent brief",
+      "Template",
+      "Placeholders",
+      "Preview",
+      "Skills",
+      "Add a skill",
+      "Repository skill roots",
+      "Hooks",
+      "Add a hook",
+    ],
   },
   {
     id: "integrations",
     name: "Integrations",
-    description: "Connect the services your workspace uses.",
+    description: "Linear and GitHub connections, and the checks that tell you when one breaks.",
 
-    sections: ["GitHub", "Configure the GitHub App", "Prerequisites"],
+    sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
   },
   {
     id: "webhooks",
@@ -184,11 +198,12 @@ export const WORKSPACE_PAGES = [
       "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
 
     sections: [
-      "At a glance",
-      "Where an issue's time goes",
-      "Responsiveness",
-      "Queues",
-      "Linear, GitHub and the dashboard",
+      "Linear request budget",
+      "GitHub rate limit",
+      "Slowest issues",
+      "Delegation to merge",
+      "Event loop, queues, CPU",
+      "Calls and routes",
     ],
   },
   {
@@ -201,16 +216,21 @@ export const WORKSPACE_PAGES = [
   {
     id: "audit",
     name: "Audit history",
-    description: "Review changes to workspace access and settings.",
+    description: "Changes to workspace access and settings.",
 
-    sections: ["Recent changes"],
+    sections: ["Change", "Person", "Time", "Details"],
   },
   {
     id: "experimental",
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: ["Pull request label tool", "Continue linked pull requests"],
+    sections: [
+      "Pull request label tool",
+      "Continue linked pull requests",
+      "Pull request artifacts",
+      "Plugin system",
+    ],
   },
 ] as const;
 
@@ -225,14 +245,7 @@ export const userSettingsPages = () => USER_SETTINGS_PAGES;
 export const workspacePages = () => WORKSPACE_PAGES;
 
 const settingsRoleListeners = new Set<() => void>();
-const MEMBER_PAGES: readonly string[] = [
-  "agents",
-  "repositories",
-  "item-limits",
-  "issue-vms",
-  "experimental",
-];
-const SELF_EXPLAINING_PAGES: readonly string[] = ["integrations"];
+const MEMBER_PAGES: readonly string[] = ["agents", "item-limits", "issue-vms", "experimental"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -310,6 +323,8 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
+const RETIRED_PAGES: readonly string[] = ["repositories", "closeout"];
+
 export function settingsRedirect(path: string): string | null {
   const [head, page] = path
     .replace(/^#/, "")
@@ -318,6 +333,8 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
+  if ((head === "settings" || head === "workspace") && RETIRED_PAGES.includes(page ?? ""))
+    return "/workspace/agents";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))
@@ -330,20 +347,40 @@ export function agentAccountsHeader(add = ""): string {
   return `<header class="acct-header"><div><h1 class="acct-heading">${page.name}</h1><p class="acct-lede">${page.description}</p></div>${add}</header>`;
 }
 
+const mountPoint = (id: string, className = "") =>
+  `<div id="${id}"${className ? ` class="${className}"` : ""}></div>`;
+
+const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
+  account: () => "",
+  overview: () => mountPoint("settings-overview"),
+  agents: () =>
+    mountPoint("agent-settings", "agent-settings") +
+    (settingsAdmin ? mountPoint("helper-settings", "agent-settings") : ""),
+  merging: () => mountPoint("merge-settings"),
+  brief: () =>
+    mountPoint("brief-settings", "settings-instructions") +
+    mountPoint("skill-settings", "settings-instructions") +
+    mountPoint("hook-settings", "settings-instructions"),
+  storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
+  limits: () => mountPoint("limit-settings"),
+  "item-limits": () => mountPoint("item-limit-settings"),
+  telemetry: () => mountPoint("telemetry-settings"),
+  alerts: () => mountPoint("alert-settings"),
+  "issue-vms": () => mountPoint("issue-vm-settings", "settings-vms"),
+  "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
+  experimental: () => mountPoint("experimental-settings"),
+  performance: () => mountPoint("performance-settings"),
+  integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
+  webhooks: () => mountPoint("webhook-settings"),
+  debug: () => mountPoint("debug-settings"),
+  members: () => mountPoint("members-settings"),
+  audit: () => mountPoint("audit-settings"),
+};
+
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
-  if (page === "merging")
-    return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
-  if (page === "debug")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="debug-settings" class="agent-settings"></div></div>`;
-  if (page === "webhooks")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="webhook-settings"></div></div>`;
-  if (page === "overview")
-    return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
-  if (page === "account")
-    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p>${renderIssueViewPreference()}</div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
+  return `<header class="settings-head"><div><h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header><div class="settings-body">${SETTINGS_BODIES[page]()}</div>`;
 }

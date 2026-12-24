@@ -1,39 +1,50 @@
-import type { RunnerCodingAgent } from "../runner-protocol";
+import { agentRegistry } from "./devices";
+import type { RunnerCodingAgent, RunnerAgentSignIn } from "../runner-protocol";
+import { AGENT_PACKAGES } from "../agent-catalog";
+import { agentSignIn, builtinAgentProviders, type AgentProvider } from "../plugins";
 
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
+export function accountProvider(
+  agent: string,
+  now = Date.now,
+  check?: (token: string) => Promise<boolean>,
+  request?: Request,
+) {
+  return agentRegistry(builtinAgentProviders(now, check, request)).resolve(agent);
+}
+export async function checkApiKey(agent: RunnerCodingAgent, key: string, request?: Request) {
+  if (!Object.hasOwn(AGENT_PACKAGES, agent)) return false;
+  const method = agentSignIn(accountProvider(agent, Date.now, undefined, request), "api_key");
+  return method.kind === "api-key" && method.check(key);
+}
 
-export const API_KEY_PROVIDER: Record<RunnerCodingAgent, string> = {
-  claude: "Anthropic",
-  codex: "OpenAI",
-  grok: "xAI",
-  opencode: "OpenRouter",
+export function runnerAgentSignIns(provider: AgentProvider): RunnerAgentSignIn[] {
+  return [
+    ...new Set(
+      provider.signIns.map((m): RunnerAgentSignIn =>
+        m.kind === "api-key" ? "api_key" : m.kind === "token" ? "oauth_token" : "central",
+      ),
+    ),
+  ];
+}
+
+const SIGN_IN_NAMES: Record<RunnerAgentSignIn, string> = {
+  central: "a browser sign-in",
+  api_key: "an API key",
+  oauth_token: "a setup token",
 };
 
-const CHECK: Record<RunnerCodingAgent, (key: string) => [string, Record<string, string>]> = {
-  claude: (key) => [
-    "https://api.anthropic.com/v1/models",
-    { "x-api-key": key, "anthropic-version": "2023-06-01" },
-  ],
-  codex: (key) => ["https://api.openai.com/v1/models", { Authorization: `Bearer ${key}` }],
-  grok: (key) => ["https://api.x.ai/v1/models", { Authorization: `Bearer ${key}` }],
-  opencode: (key) => ["https://openrouter.ai/api/v1/key", { Authorization: `Bearer ${key}` }],
-};
-
-export async function checkApiKey(
-  agent: RunnerCodingAgent,
-  key: string,
-  request: Request = fetch,
-): Promise<boolean> {
-  const [url, headers] = CHECK[agent](key);
-  const response = await request(url, {
-    headers,
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
-  await response.body?.cancel();
-  if (response.status === 401 || response.status === 403) return false;
-  if (response.ok) return true;
-  throw new Error(`${API_KEY_PROVIDER[agent]} key check failed with status ${response.status}`);
+export function runnerAgentSignInRefusal(
+  provider: AgentProvider,
+  signIn: RunnerAgentSignIn,
+): string | null {
+  const supported = runnerAgentSignIns(provider);
+  if (supported.includes(signIn)) return null;
+  const name = provider.label;
+  const options = new Intl.ListFormat("en", { type: "disjunction" }).format(
+    supported.map((mode) => SIGN_IN_NAMES[mode]),
+  );
+  return `${name} accounts can't sign in with ${SIGN_IN_NAMES[signIn] ?? "this sign-in method"}.${options ? ` Use ${options}.` : ""}`;
 }
 
 export function fakeApiKeyProvider(accepted: Iterable<string>) {

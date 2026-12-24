@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { runDir, type runAgent } from "../acp";
+import { runDir } from "../acp";
 import { loadSettings, resolveAgentProfiles } from "../config";
 import {
   JOB_KIND,
@@ -9,7 +9,6 @@ import {
   RUNNER_UPGRADE_WAIT_MS,
   RunnerCapacityWait,
   RunnerUpgradeWait,
-  RunnerUnavailableError,
   placementWaitMs,
   resumeRetrySpreadMs,
   systemClock,
@@ -29,11 +28,14 @@ import {
   type Q,
   type RunnerCapacityWaitState,
   type Steps,
-  type WorkItemRecord,
 } from "../db";
-import { journal } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { issueVmAllowanceSteps } from "../issue-vm";
-import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
+import {
+  PlacementUnavailableError,
+  capacityWaitReadySteps,
+  itemOwnerScopeSteps,
+} from "../runner-placement";
 import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
@@ -77,13 +79,21 @@ export function* ownerRunnerInsteadSteps(
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   const live = hasLiveIssueVm(vm);
   if (live && (vm!.state !== "creating" || vm!.runnerId !== null)) return false;
-  const candidates = yield* preview(q, {
-    sessionId: item.sessionKey,
-    purpose: "helper",
-    role: "implementer",
-    profile: helperProfile(resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer),
-  });
-  if (!candidates.length) return false;
+  try {
+    const candidates = yield* preview(q, {
+      sessionId: item.sessionKey,
+      purpose: "helper",
+      role: "implementer",
+      profile: helperProfile(
+        resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
+      ),
+    });
+    if (!candidates.length) return false;
+  } catch (error) {
+    if (!(error instanceof PlacementUnavailableError)) throw error;
+    journalCaught(error, "runner-waits.ownerRunnerInstead.preview", itemId);
+    return false;
+  }
   if (live && !(yield* releaseIssueVmSteps(q, { id: vm!.id, now: state.now() }))) return false;
   if (live) afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${itemId}`));
   return true;
@@ -185,50 +195,6 @@ export async function waitingForRunnerSlot(
   const delayMs = runnerWaitMs(state, next, job.queue === JOB_KIND.resume);
   await waitForRunnerSlot(state.store, job, state.now(), delayMs, next);
   return true;
-}
-
-export function helperRunner(
-  state: RunnerWaitState,
-
-  item: WorkItemRecord,
-  purpose: "classify" | "select_repository",
-): typeof runAgent | undefined {
-  if (!state.options.remoteExecution) return undefined;
-  if (!item.sessionKey) throw new Error("Remote helper requires a Linear session");
-  const { remoteExecution } = state.options;
-  const sessionId = item.sessionKey;
-  return async (input) => {
-    const vm = item.brief?.issueVmIntake
-      ? await state.store.run((q) => latestItemIssueVmSteps(q, item.id))
-      : null;
-    const vmReady = vm?.state === "awake" && !vm.operation && vm.runnerId;
-    if (
-      item.brief?.issueVmIntake &&
-      !vmReady &&
-      !(await state.store.run((q) => issueVmsOffSteps(state, q, item.id))) &&
-      !(await state.store.transaction((q) => ownerRunnerInsteadSteps(state, q, item.id)))
-    )
-      throw new RunnerUnavailableError("Waiting for its issue VM to be created");
-    return remoteExecution.agentForSession(
-      sessionId,
-      purpose,
-      helperLaneWait(state, item.id),
-      item.id,
-      vmReady || undefined,
-    )(input);
-  };
-}
-
-function helperLaneWait(
-  state: RunnerWaitState,
-  itemId: string,
-): (waiting: boolean) => Promise<void> {
-  return async (waiting) => {
-    const job = state.leasedJobs.get(itemId);
-    if (!job) return;
-    const clock = state.options.clock ?? systemClock;
-    await markJobAwakeWait(state.store, job, waiting, clock.mono(), clock.now(), "runner");
-  };
 }
 
 export function runnerWorkspace(state: RunnerWaitState, runId: string): string {

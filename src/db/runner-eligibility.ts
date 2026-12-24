@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import type { Q } from "./db";
@@ -40,20 +41,24 @@ export function* eligibleRunnerRowsSteps(
 }
 
 export function* itemOwnerScopeRowSteps(q: Q, itemId: string) {
-  const { workItem: i, linearSession: s, workspace: w } = q.t;
+  const { workItem: i, linearSession: s, workspace: w, workStart: ws } = q.t;
   return yield* q.one(
     q.orm
       .select({
-        workspaceId: w.id,
+        workspaceId: sql<
+          string | null
+        >`CASE WHEN ${s.sessionId} IS NULL THEN ${ws.workspaceId} ELSE ${w.id} END`,
         teamId: s.teamId,
         ownerUserId: i.ownerUserId,
         delegationId: i.delegationId,
         sessionId: s.sessionId,
         organizationId: s.organizationId,
+        startedBy: sql<string | null>`CASE WHEN ${s.sessionId} IS NULL THEN ${ws.startedBy} END`,
       })
       .from(i)
       .leftJoin(s, eq(s.sessionId, i.sessionKey))
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
+      .leftJoin(ws, eq(ws.itemId, i.id))
       .where(eq(i.id, itemId)),
   );
 }
@@ -130,7 +135,7 @@ export function* runnerUsageListSteps(
         accountFallback: u.accountFallback,
         accountLabel: a.label,
         accountNamed: c.named,
-        identifier: w.linearIdentifier,
+        identifier: itemKeySql(w),
         title: w.title,
       })
       .from(u)

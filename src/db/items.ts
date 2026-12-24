@@ -1,3 +1,5 @@
+import { itemVisibleSql } from "./visible-items";
+import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
@@ -27,6 +29,8 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
+import { enqueueIssueStateUpdateSteps } from "./issue-source-updates";
+import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
@@ -42,6 +46,7 @@ import {
   TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   TIME_LIMIT_VERIFYING_REASON,
   UNACCEPTED_TIME_LIMIT_OPTIONS,
+  remainingPartDrafts,
   type AwakeBreakdown,
   type AwakeCategory,
   type StageLimits,
@@ -60,7 +65,10 @@ import {
   type WorkItemEventKind,
   type WorkItemState,
   type WorkBrief,
+  type IssueRef,
+  type ProposedPriority,
   type RunnerCapacityWait,
+  type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
@@ -77,6 +85,7 @@ import {
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps } from "./issue-splits";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
+import { recordSessionActivitySteps } from "./session-activity";
 import type { workItem as pgWorkItem } from "./schema-pg";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -86,8 +95,12 @@ export type WorkItemRecord = {
   id: string;
   taskKey?: string | null;
   delegationId: string;
-  linearIssueId: string;
-  linearIdentifier: string;
+  sessionId: string;
+  issue: IssueRef | null;
+  key: string;
+  pawsKey: string | null;
+  linearIssueId: string | null;
+  linearIdentifier: string | null;
   title: string;
   state: WorkItemState;
   branchName: string;
@@ -96,6 +109,7 @@ export type WorkItemRecord = {
   linkedPull?: LinkedPull | null;
   position: number;
   version: number;
+  archivedAt: number | null;
   checkpoint: Checkpoint | null;
   recoveryAttempts: number;
   resumedAt: number | null;
@@ -104,7 +118,9 @@ export type WorkItemRecord = {
   maxAwakeMs: number;
   maxFixMs: number;
   maxCloseoutMs: number;
-  linearProjectId?: string | null;
+  projectId?: string | null;
+  /* Invariant: A saved proposal's rank before start; null and normal are the same rank. */
+  proposedPriority?: ProposedPriority | null;
   acceptedHead: string | null;
   agentMs: number;
   implementMs: number;
@@ -181,7 +197,7 @@ export function* listWorkItemsByStatesSteps(
       .where(
         and(
           inArray(workItem.state, [...states]),
-          sessionKeys === undefined ? undefined : inArray(workItem.sessionKey, [...sessionKeys]),
+          sessionKeys === undefined ? undefined : itemVisibleSql(workItem, sessionKeys),
         ),
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
@@ -260,11 +276,13 @@ export function* applyWorkItemEventSteps(
   if (!result.ok) {
     throw new TransitionRejectedError(result.reason);
   }
-  if (event === "take_over") yield* haltSteps(q, current, record.now ?? Date.now());
-  /* Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake
-   * clock's baseline, so the next counted state starts from its own first tick. Otherwise hours
-   * in the merge queue would count as agent time once a review sends the item back to the agent.
-   */
+  let expectedVersion = current.version;
+  if (event === "take_over") {
+    const halted = yield* haltSteps(q, current, record.now ?? Date.now());
+    if (halted === null) throw new Error(`work item ${id} changed before take_over`);
+    expectedVersion = halted.version;
+  }
+  // Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's baseline, so the next counted state starts from its own first tick. Otherwise hours in the merge queue would count as agent time once a review sends the item back to the agent.
   const untracked = awakeCategory(result.to, null) === null;
   const updated = yield* q.all(
     q.orm
@@ -275,7 +293,13 @@ export function* applyWorkItemEventSteps(
         ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
-      .where(and(eq(workItem.id, id), eq(workItem.state, current.state)))
+      .where(
+        and(
+          eq(workItem.id, id),
+          eq(workItem.state, current.state),
+          eq(workItem.version, expectedVersion),
+        ),
+      )
       .returning({ id: workItem.id }),
   );
   if (updated.length === 0) {
@@ -343,6 +367,17 @@ export function* applyWorkItemEventSteps(
       itemId: id,
       now: record.now ?? Date.now(),
     });
+  if (next.issue !== null && next.state !== current.state) {
+    const change = {
+      itemId: id,
+      from: current.state,
+      to: next.state,
+      version: next.version,
+      now: record.now ?? Date.now(),
+    };
+    yield* enqueueIssueStateUpdateSteps(q, { ...change, title: next.title });
+    yield* emitSessionMirrorTransitionSteps(q, { ...change, event });
+  }
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;
@@ -355,7 +390,7 @@ export function* applyWorkItemEventSteps(
         .where(eq(workItem.id, id)),
     );
     const repository = where?.owner && where.repo ? `${where.owner}/${where.repo}` : null;
-    const { linearIdentifier: issue, version } = next;
+    const { key: issue, version } = next;
     const done = { issue, itemId: id, from: current.state, event, to: next.state, version };
     afterCommit(q, () => {
       try {
@@ -503,7 +538,10 @@ export function* configureWorkItemSteps(
   const { workItem } = q.t;
   if (patch.sessionKey !== undefined)
     yield* q.exec(
-      q.orm.update(workItem).set({ sessionKey: patch.sessionKey }).where(eq(workItem.id, id)),
+      q.orm
+        .update(workItem)
+        .set({ sessionKey: patch.sessionKey, sessionId: pawsSessionIdOf(patch.sessionKey) })
+        .where(eq(workItem.id, id)),
     );
   const limits = { implementation: patch.maxAwakeMs, ...patch.limits };
   for (const stage of ["implementation", "fixes", "closeout"] as const) {
@@ -580,10 +618,6 @@ export async function saveCheckpoint(
   await store.run((q) => saveCheckpointSteps(q, id, checkpoint));
 }
 
-export function* setRecoveryAttemptsSteps(q: Q, id: string, attempts: number) {
-  yield* setItemSteps(q, id, { recoveryAttempts: attempts });
-}
-
 export function* forgetRecoveryAttemptSteps(q: Q, id: string) {
   yield* setItemSteps(q, id, { recoveryAttempts: 0 });
 }
@@ -602,10 +636,6 @@ export async function setCurrentRun(store: Db, id: string, runId: string | null)
 
 export function* syncClockSteps(q: Q, id: string, mono: number) {
   yield* setItemSteps(q, id, { lastMonoMs: mono });
-}
-
-export async function syncClock(store: Db, id: string, mono: number): Promise<void> {
-  await store.run((q) => syncClockSteps(q, id, mono));
 }
 
 export type CapOutcome = {
@@ -1375,6 +1405,8 @@ type CompleteMergedInput = {
   itemId: string;
   now: number;
   announce?: (q: Q, item: WorkItemRecord) => Steps<void>;
+  /* Invariant: Keeps the parts the pull request left for later when the item has no Linear issue to file them under, in the merge's transaction. It must save nothing twice for the same item. */
+  keepLeftForLater?: (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]) => Steps<void>;
 };
 
 export function* completeMergedItemSteps(
@@ -1401,13 +1433,28 @@ export function* completeMergedItemSteps(
       body: yield* withOpenFindingsSteps(
         q,
         current.id,
-        `Merged #${fact.pullNumber} into main at ${fact.mergeSha ?? "unknown commit"}. ${current.linearIdentifier} is Done.`,
+        `Merged #${fact.pullNumber} into main at ${fact.mergeSha ?? "unknown commit"}. ${current.key} is Done.`,
       ),
     },
     now: input.now,
   });
   const remaining = (yield* getPullRequestDraftSteps(q, current.id))?.remaining;
-  if (remaining?.length)
+  const pullUrl =
+    fact.pullUrl ??
+    `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`;
+  if (remaining?.length && current.linearIssueId === null) {
+    if (input.keepLeftForLater)
+      yield* input.keepLeftForLater(
+        q,
+        current,
+        remainingPartDrafts(remaining, current.key, pullUrl),
+      );
+    else
+      journal(
+        `item ${current.key} merged with ${remaining.length} parts left for later and nowhere to keep them`,
+      );
+  }
+  if (remaining?.length && current.linearIssueId !== null)
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "linear.remaining_issues",
@@ -1418,14 +1465,12 @@ export function* completeMergedItemSteps(
         issueId: current.linearIssueId,
         identifier: current.linearIdentifier,
         repository: `${fact.repositoryOwner}/${fact.repositoryName}`,
-        pullUrl:
-          fact.pullUrl ??
-          `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`,
+        pullUrl,
         parts: remaining,
       },
       now: input.now,
     });
-  yield* closeSplitParentSteps(q, current.linearIssueId, input.now);
+  yield* closeSplitParentSteps(q, current.linearIssueId ?? current.id, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
@@ -1446,16 +1491,29 @@ export function* completeMergedItemSteps(
   return merged;
 }
 
-function* closeSplitParentSteps(q: Q, issueId: string, now: number): Steps<void> {
-  const closed = yield* closeMergedSplitSteps(q, issueId, now);
+function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> {
+  const closed = yield* closeMergedSplitSteps(q, partId, now);
   const parent = closed && (yield* getWorkItemSteps(q, closed.split.itemId));
   if (!closed || !parent) return;
   yield* enqueueIssueStatusSteps(q, parent, "completed", now);
-  const sessionId = parent.sessionKey ?? parent.id;
-  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
+  const identifier = parent.linearIdentifier ?? parent.key;
   const links = closed.parts.map((part) =>
     part.url ? `[${part.identifier}](<${part.url}>)` : part.identifier,
   );
+  const body = `Every sub-issue of ${identifier} merged: ${links.join(", ")}. ${identifier} is Done; its branch \`${parent.branchName}\` stays.`;
+  if (parent.linearIssueId === null) {
+    yield* recordSessionActivitySteps(q, {
+      sessionId: parent.sessionId,
+      itemId: parent.id,
+      kind: "response",
+      body,
+      sourceKey: `merged:split:${closed.split.id}`,
+      now,
+    });
+    return;
+  }
+  const sessionId = parent.sessionKey ?? parent.id;
+  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",
@@ -1466,7 +1524,7 @@ function* closeSplitParentSteps(q: Q, issueId: string, now: number): Steps<void>
       sessionId,
       itemId: parent.id,
       kind: "response",
-      body: `Every sub-issue of ${parent.linearIdentifier} merged: ${links.join(", ")}. ${parent.linearIdentifier} is Done; its branch \`${parent.branchName}\` stays.`,
+      body,
     },
     now,
   });
@@ -1859,6 +1917,31 @@ export function linkedPullOf(row: LinkedColumns): LinkedPull | null {
   return number !== null && headBranch && headSha ? { number, headBranch, headSha } : null;
 }
 
+export function issueRefOf(row: {
+  issueProvider: string | null;
+  issueExternalId: string | null;
+  issueKey: string | null;
+  issueUrl: string | null;
+}): IssueRef | null {
+  if (row.issueProvider === null || row.issueExternalId === null || row.issueKey === null)
+    return null;
+  return {
+    provider: row.issueProvider,
+    externalId: row.issueExternalId,
+    key: row.issueKey,
+    ...(row.issueUrl === null ? {} : { url: row.issueUrl }),
+  };
+}
+
+export function itemKeyOf(row: {
+  id: string;
+  pawsKey: string | null;
+  issueKey: string | null;
+  linearIdentifier: string | null;
+}): string {
+  return row.pawsKey ?? row.issueKey ?? row.linearIdentifier ?? row.id;
+}
+
 function mapItem({
   item: row,
   continuesItemId,
@@ -1869,6 +1952,10 @@ function mapItem({
     id: row.id,
     taskKey: row.taskKey,
     delegationId: row.delegationId,
+    sessionId: row.sessionId,
+    issue: issueRefOf(row),
+    key: itemKeyOf(row),
+    pawsKey: row.pawsKey,
     linearIssueId: row.linearIssueId,
     linearIdentifier: row.linearIdentifier,
     title: row.title,
@@ -1879,6 +1966,7 @@ function mapItem({
     linkedPull: linkedPullOf(linked),
     position: row.position,
     version: row.version,
+    archivedAt: row.archivedAt ?? null,
     checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,
@@ -1887,7 +1975,8 @@ function mapItem({
     maxAwakeMs: row.maxAwakeMs,
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
-    linearProjectId: row.linearProjectId ?? null,
+    projectId: row.projectId ?? null,
+    proposedPriority: (row.proposedPriority as ProposedPriority | null) ?? null,
     acceptedHead: row.acceptedHead ?? null,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,
@@ -1913,7 +2002,10 @@ export function* itemDelegationIdSteps(q: Q, itemId: string) {
 export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
-    q.orm.select({ name: workItem.linearIdentifier }).from(workItem).where(eq(workItem.id, itemId)),
+    q.orm
+      .select({ name: itemKeySql(workItem) })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
   );
   return row?.name ?? null;
 }
@@ -1941,24 +2033,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function workItemSessionKeys(
-  store: Db,
-  ids: readonly string[],
-): Promise<{ id: string; sessionKey: string | null }[]> {
-  return store.run((q) => workItemSessionKeysSteps(q, ids));
-}
-
-export function* workItemSessionKeysSteps(q: Q, ids: readonly string[]) {
-  if (ids.length === 0) return [];
-  const { workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, sessionKey: workItem.sessionKey })
-      .from(workItem)
-      .where(inArray(workItem.id, [...ids])),
-  );
 }
 
 export function* runSessionKeysSteps(q: Q, runIds: readonly string[]) {

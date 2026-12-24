@@ -1,5 +1,6 @@
 import {
   activeParentSubIssueSteps,
+  anyParentSubIssueForSessionSteps,
   claimParentSubIssueSessionSteps,
   delegationHasLiveItemSteps,
   insertParentDelegationSteps,
@@ -115,7 +116,8 @@ export function createParentDelegations(input: {
       : null;
   }
   function* ownerLinearUserIdSteps(q: Q, parent: Parent): Steps<string | undefined> {
-    return (yield* workspaceMemberSteps(q, parent.workspaceId, parent.ownerUserId))?.linearUserId;
+    const owner = yield* workspaceMemberSteps(q, parent.workspaceId, parent.ownerUserId);
+    return owner?.linearUserId ?? undefined;
   }
   function* ownerCanActSteps(q: Q, parent: Parent): Steps<boolean> {
     const owner = yield* workspaceMemberSteps(q, parent.workspaceId, parent.ownerUserId);
@@ -168,7 +170,7 @@ export function createParentDelegations(input: {
     }
   }
   function* actorSteps(q: Q, sessionId: string): Steps<string | undefined> {
-    const sub = yield* parentSubIssueForSessionSteps(q, sessionId);
+    const sub = yield* anyParentSubIssueForSessionSteps(q, sessionId);
     const parent = sub ? yield* readParentSteps(q, sub.parentDelegationId) : null;
     return parent ? yield* ownerLinearUserIdSteps(q, parent) : undefined;
   }
@@ -403,7 +405,7 @@ export function createParentDelegations(input: {
     yield* insertParentDelegationSteps(q, {
       delegationId,
       workspaceId: workspace.id,
-      organizationId: workspace.organizationId,
+      organizationId: session.organizationId,
       parentIssueId: snapshot.linearIssueId,
       parentIdentifier: snapshot.identifier,
       title: snapshot.title,

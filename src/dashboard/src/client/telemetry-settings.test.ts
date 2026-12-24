@@ -28,7 +28,12 @@ async function withPage(
   body: (
     root: HTMLElement,
     bodies: Record<string, unknown>[],
-    set: (selector: string, value: string) => Promise<void>,
+    set: (selector: string, value: string | boolean) => Promise<void>,
+    page: {
+      click: (selector: string) => Promise<void>;
+      send: (type: "submit" | "reset") => Promise<void>;
+      bar: () => HTMLElement;
+    },
   ) => Promise<void>,
   failedLoads = 0,
 ) {
@@ -52,16 +57,34 @@ async function withPage(
           : { ...view, ...loaded, ...last, headerValue: "set" },
       );
     }) as typeof fetch;
-    const root = window.document.createElement("div") as unknown as HTMLElement;
-    window.document.body.appendChild(root as never);
+    window.document.body.innerHTML = '<main id="root"></main><div id="page-chrome"></div>';
+    const root = window.document.querySelector("#root") as unknown as HTMLElement;
     createTelemetrySettings().mount(root, "http://127.0.0.1:8787");
     await settleReactWork();
-    await body(root, bodies, async (selector, value) => {
-      const field = root.querySelector<HTMLInputElement>(selector)!;
-      field.value = value;
-      field.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    const fire = async (target: Element, type: string) => {
+      target.dispatchEvent(
+        new window.Event(type, { bubbles: true, cancelable: true }) as unknown as Event,
+      );
       await settleReactWork();
-    });
+    };
+    await body(
+      root,
+      bodies,
+      async (selector, value) => {
+        const field = root.querySelector<HTMLInputElement>(selector)!;
+        if (typeof value === "boolean") field.checked = value;
+        else field.value = value;
+        await fire(field, "change");
+      },
+      {
+        click: async (selector) => {
+          root.querySelector<HTMLButtonElement>(selector)!.click();
+          await settleReactWork();
+        },
+        send: (type) => fire(root.querySelector("form")!, type),
+        bar: () => window.document.querySelector("#page-chrome") as unknown as HTMLElement,
+      },
+    );
   } finally {
     await unmountReactRoots();
     globalThis.fetch = realFetch;
@@ -73,17 +96,14 @@ async function withPage(
 }
 
 test("Grafana Cloud and Datadog fill the settings and build the header", async () => {
-  await withPage({}, async (root, bodies, set) => {
+  await withPage({}, async (root, bodies, set, { send, bar }) => {
     const destination = () => root.querySelector<HTMLSelectElement>("#telemetry-destination")!;
-    const save = async () => {
-      root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-      await settleReactWork();
-    };
+    const save = () => send("submit");
     expect(destination().value).toBe("custom");
     await set("#telemetry-destination", "grafana");
     expect(root.querySelector("#telemetry-headerName")).toBeNull();
     await save();
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+    expect(bar().querySelector('[role="alert"]')?.textContent).toContain(
       "Paste the OTLP gateway URL",
     );
     expect(bodies).toHaveLength(0);
@@ -115,38 +135,44 @@ test("Grafana Cloud and Datadog fill the settings and build the header", async (
 });
 
 test("a vendor host with another path loads as that vendor and needs new credentials to switch", async () => {
-  await withPage({ endpoint: "https://api.eu1.honeycomb.io/otlp" }, async (root, bodies, set) => {
-    expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe(
-      "honeycomb",
-    );
-    expect(root.querySelector<HTMLSelectElement>("#telemetry-endpoint")!.value).toBe(
-      "https://api.eu1.honeycomb.io/otlp",
-    );
-    await set("#telemetry-destination", "newrelic");
-    root.querySelector<HTMLButtonElement>('[data-telemetry="check"]')!.click();
-    await settleReactWork();
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-      "Enter this destination's credentials: the stored header belongs to the previous destination.",
-    );
-    expect(bodies).toHaveLength(0);
-    await set("#telemetry-presetKey", "nr-key");
-    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-    await settleReactWork();
-    expect(bodies[0]).toMatchObject({
-      endpoint: "https://otlp.nr-data.net:4318",
-      headerName: "api-key",
-      headerValue: "nr-key",
-    });
-  });
+  await withPage(
+    { endpoint: "https://api.eu1.honeycomb.io/otlp" },
+    async (root, bodies, set, page) => {
+      expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe(
+        "honeycomb",
+      );
+      expect(root.querySelector<HTMLSelectElement>("#telemetry-endpoint")!.value).toBe(
+        "https://api.eu1.honeycomb.io/otlp",
+      );
+      expect(root.querySelector("#telemetry-presetKey")).toBeNull();
+      await set("#telemetry-destination", "newrelic");
+      await page.click('[data-telemetry="check"]');
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+        "Enter this destination's credentials: the stored header belongs to the previous destination.",
+      );
+      expect(bodies).toHaveLength(0);
+      await set("#telemetry-presetKey", "nr-key");
+      await page.send("submit");
+      expect(bodies[0]).toMatchObject({
+        endpoint: "https://otlp.nr-data.net:4318",
+        headerName: "api-key",
+        headerValue: "nr-key",
+      });
+    },
+  );
 });
 
 test("a saved grafana.net endpoint outside the gateway pattern still saves unrelated changes", async () => {
-  await withPage({ endpoint: "https://tempo-prod-04.grafana.net/otlp" }, async (root, bodies) => {
-    expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe("grafana");
-    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-    await settleReactWork();
-    expect(bodies[0]).toMatchObject({ endpoint: "https://tempo-prod-04.grafana.net/otlp" });
-  });
+  await withPage(
+    { endpoint: "https://tempo-prod-04.grafana.net/otlp" },
+    async (root, bodies, _set, page) => {
+      expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe(
+        "grafana",
+      );
+      await page.send("submit");
+      expect(bodies[0]).toMatchObject({ endpoint: "https://tempo-prod-04.grafana.net/otlp" });
+    },
+  );
 });
 
 test("a saved vendor endpoint with markup in its path is shown as text", async () => {
@@ -158,35 +184,36 @@ test("a saved vendor endpoint with markup in its path is shown as text", async (
 });
 
 test("loads, saves without replacing the stored header, and shows the test result", async () => {
-  await withPage({}, async (root, bodies, set) => {
+  await withPage({}, async (root, bodies, set, { click, send, bar }) => {
+    const value = (selector: string) => root.querySelector<HTMLInputElement>(selector)?.value;
     expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe(
-      "Exporting · no export yet · 2 failures in the last hour",
+      "Nothing exported yet · 2 failures in the last hour",
     );
-    expect(root.querySelector("#telemetry-headerValue")?.getAttribute("placeholder")).toBe(
-      "Stored as a secret",
-    );
-    expect(root.querySelector('[data-telemetry-signal="alerts"] select')).toBeNull();
-    root.querySelector<HTMLButtonElement>('[data-telemetry-switch="traces.enabled"]')!.click();
-    await settleReactWork();
+    expect(root.querySelector("#telemetry-headerValue")).toBeNull();
+    expect(root.textContent).toContain("Value set · Replace");
+    expect(root.textContent).toContain("1 minute · Delta · Histogram · Edit");
+    await set("#telemetry-traces", true);
     expect(root.querySelector("#telemetry-traces-slowHours")).not.toBeNull();
-    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-    await settleReactWork();
+    await send("submit");
     expect(bodies[0]).not.toHaveProperty("headerValue");
     expect((bodies[0]!.traces as { enabled: boolean }).enabled).toBe(true);
-    expect(root.textContent).toContain("Telemetry settings saved.");
-    root.querySelector<HTMLInputElement>("#telemetry-endpoint")!.value = "https://edited.test";
-    root.querySelector<HTMLInputElement>("#telemetry-headerValue")!.value = "Bearer edited";
-    root.querySelector<HTMLButtonElement>('[data-telemetry="discard"]')!.click();
-    await settleReactWork();
-    expect(root.querySelector<HTMLInputElement>("#telemetry-endpoint")!.value).toBe(
-      "https://otel.example.test",
-    );
-    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
-    await settleReactWork();
+    expect(bar().textContent).toContain("Telemetry settings saved.");
+    await set("#telemetry-endpoint", "https://edited.test");
+    await click('[data-telemetry="replace"]');
+    expect(value("#telemetry-endpoint")).toBe("https://edited.test");
+    await set("#telemetry-headerValue", "edited");
+    await send("reset");
+    expect(value("#telemetry-endpoint")).toBe("https://otel.example.test");
+    expect(root.querySelector("#telemetry-headerValue")).toBeNull();
+    await send("submit");
     expect(bodies[1]).toMatchObject({ endpoint: "https://otel.example.test" });
     expect(bodies[1]).not.toHaveProperty("headerValue");
-    root.querySelector<HTMLButtonElement>('[data-telemetry="check"]')!.click();
-    await settleReactWork();
+    await click('[data-telemetry="replace"]');
+    await set("#telemetry-headerValue", "new-value");
+    await send("submit");
+    expect(bodies[2]).toMatchObject({ headerValue: "new-value" });
+    expect(root.innerHTML).not.toContain("new-value");
+    await click('[data-telemetry="check"]');
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(
       "Test export failed (401): Unauthorized",
     );
@@ -199,45 +226,71 @@ test("loads, saves without replacing the stored header, and shows the test resul
   });
 });
 
-test("export off shows its status and configures and tests a destination without saving", async () => {
+test("the status line says when each kind of data was last exported", async () => {
+  const at = Date.now() - 60_000;
+  const status = {
+    error: null,
+    metrics: { lastExportAt: at, failuresLastHour: 0 },
+    logs: { lastExportAt: at, failuresLastHour: 0 },
+    traces: { lastExportAt: null, failuresLastHour: 0 },
+  };
+  await withPage({ status }, async (root) => {
+    expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe(
+      "Metrics exported 1m ago · logs 1m ago · traces never",
+    );
+  });
+  await withPage({ status: { ...status, error: "The collector refused it" } }, async (root) => {
+    expect(root.textContent).toContain("The collector refused it");
+  });
+});
+
+test("options of a signal open with Edit and save as numbers and booleans", async () => {
+  await withPage({}, async (root, bodies, set, { click, send }) => {
+    await click('[data-telemetry-edit="items"]');
+    await set("#telemetry-items-includeRepositoryAndRunner", false);
+    await click('[data-telemetry-edit="items"]');
+    expect(root.querySelector("#telemetry-items-scope")).toBeNull();
+    await click('[data-telemetry-edit="metrics"]');
+    await set("#telemetry-metrics-intervalMinutes", "15");
+    await set("#telemetry-metrics", false);
+    expect(root.querySelector("#telemetry-metrics-intervalMinutes")).toBeNull();
+    await send("submit");
+    expect(bodies[0]).toMatchObject({
+      metrics: { enabled: false, intervalMinutes: 15 },
+      items: { enabled: true, includeRepositoryAndRunner: false },
+    });
+  });
+});
+
+test("export off still sets, tests and saves a destination", async () => {
   await withPage(
     { enabled: false, endpoint: "" },
-    async (root, bodies, set) => {
-      const click = async (selector: string) => {
-        root.querySelector<HTMLButtonElement>(selector)!.click();
-        await settleReactWork();
-      };
+    async (root, bodies, set, { click, send, bar }) => {
       expect(root.querySelector('[role="alert"]')?.textContent).toBe("Paws is restarting.");
+      expect(bar().querySelector("#telemetry-save")).toBeNull();
       await click('[data-telemetry="retry"]');
-      expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe("Off");
-      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
-        "No destination",
-      );
-      expect(root.querySelector("#telemetry-destination")).toBeNull();
-      expect(root.querySelector('button[type="submit"]')).toBeNull();
-      await click('[data-telemetry="configure"]');
+      expect(root.querySelector<HTMLInputElement>("#telemetry-enabled")!.checked).toBe(false);
+      expect(root.querySelector("[data-telemetry-status]")).toBeNull();
       await set("#telemetry-endpoint", "https://otel.example.test");
-      expect(root.querySelector("#telemetry-metrics-intervalMinutes")).toBeNull();
-      await click('[data-telemetry-edit="metrics"]');
-      expect(root.querySelector("#telemetry-metrics-intervalMinutes")).not.toBeNull();
+      await set("#telemetry-protocol", "grpc");
+      expect(root.querySelector("#telemetry-protocol-default")?.textContent).toBe(
+        "Default http/protobuf",
+      );
       await click('[data-telemetry="check"]');
-      expect(bodies[0]).toMatchObject({ enabled: false, endpoint: "https://otel.example.test" });
+      expect(bodies[0]).toMatchObject({
+        enabled: false,
+        endpoint: "https://otel.example.test",
+        protocol: "grpc",
+      });
       expect(root.querySelector("[data-telemetry-test]")?.textContent).toBe(
         "Test export failed (401): Unauthorized",
       );
-      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
-        "No destination",
-      );
-      await click('button[type="submit"]');
+      await send("submit");
       expect(bodies[1]).toMatchObject({ enabled: false, endpoint: "https://otel.example.test" });
       expect(root.querySelector("[data-telemetry-test]")).toBeNull();
-      expect(root.querySelector('[role="status"]:not([data-telemetry-status])')?.textContent).toBe(
+      expect(bar().querySelector('[role="status"]')?.textContent).toContain(
         "Telemetry settings saved.",
       );
-      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
-        "otel.example.test",
-      );
-      expect(root.querySelector('[data-telemetry="configure"]')).not.toBeNull();
     },
     1,
   );

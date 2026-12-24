@@ -53,7 +53,7 @@ export type FakeStep =
       attachToIssue?: boolean;
       checkId?: string;
     }
-  | { type: "closeout_stop"; scriptPath?: string }
+  | { type: "closeout_stop"; scriptPath: string }
   | { type: "list_checks" }
   | { type: "run_check"; id: string; model?: string }
   | { type: "opencode_reply"; chunks: string[] }
@@ -68,6 +68,7 @@ export type FakeStep =
     };
 
 export interface FakeScript {
+  protocolVersion?: number;
   promptCapabilities?: { image?: boolean; embeddedContext?: boolean };
   sessionId?: string;
   model?: string | null;
@@ -84,7 +85,6 @@ export interface FakeScript {
   fastOn?: boolean;
   fastId?: "fast" | "fast-mode";
   fastModels?: string[];
-  grokStopHook?: boolean;
   authMethods?: Array<Record<string, unknown>>;
   ignoreCancel?: boolean;
   hangInitialize?: boolean;

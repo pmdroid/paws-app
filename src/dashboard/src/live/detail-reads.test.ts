@@ -61,9 +61,9 @@ async function world(extra: number): Promise<Db> {
   await applyWorkItemEvent(db, "PAS-3", "cancel", { now: T0 + 4_500 });
   await item(db, "PAS-3b", "lin-3", T0 + 5_000, "PAS-3");
   await seed(db, (q) =>
-    q.orm.insert(q.t.taskBlock).values([
-      { blockerLinearIssueId: "lin-1", blockedLinearIssueId: "lin-2" },
-      { blockerLinearIssueId: "lin-3", blockedLinearIssueId: "lin-2" },
+    q.orm.insert(q.t.workDependency).values([
+      { blockerKind: "linear", blockerRef: "lin-1", blockedKind: "linear", blockedRef: "lin-2" },
+      { blockerKind: "linear", blockerRef: "lin-3", blockedKind: "linear", blockedRef: "lin-2" },
     ]),
   );
   for (let index = 0; index < extra; index += 1) {
@@ -80,9 +80,12 @@ async function world(extra: number): Promise<Db> {
     if (index % 3 === 1) await applyWorkItemEvent(db, id, "cancel", { now: at + 2 });
     if (index % 4 === 0)
       await seed(db, (q) =>
-        q.orm
-          .insert(q.t.taskBlock)
-          .values({ blockerLinearIssueId: "lin-1", blockedLinearIssueId: `lin-${100 + index}` }),
+        q.orm.insert(q.t.workDependency).values({
+          blockerKind: "linear",
+          blockerRef: "lin-1",
+          blockedKind: "linear",
+          blockedRef: `lin-${100 + index}`,
+        }),
       );
   }
   return db;

@@ -40,7 +40,7 @@ test("unavailable placement names the saved agent and why no runner can take it"
         prompt: "Continue",
       }),
     ).rejects.toThrow(
-      "No available paired runner can access this Linear task repository with agent grok (no paired runners in the task workspace)",
+      "No available paired runner can access this task's repository with agent grok (no paired runners in the task workspace)",
     );
   } finally {
     await close();

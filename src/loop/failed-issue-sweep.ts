@@ -1,8 +1,12 @@
 import type { LinearCommand } from "../core";
 import { listWorkItemsSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
-import type { LinearIssueClosed, TrackerRequestOptions } from "../linear";
-import { closeClosedIssueTasks, type ClosedIssueTask } from "./linear-administration";
+import {
+  linearIssueClosedEvent,
+  type LinearIssueClosed,
+  type TrackerRequestOptions,
+} from "../linear";
+import { closeClosedIssueTasks, type ClosedIssueTask } from "./issue-closed";
 
 export const FAILED_ISSUE_SWEEP_JOB = "linear.failed-issues.sweep";
 export const FAILED_ISSUE_SWEEP_MS = 6 * 60 * 60 * 1000;
@@ -23,8 +27,8 @@ export async function sweepFailedIssues(
   const ids = [
     ...new Set(
       (await store.run(listWorkItemsSteps))
-        .filter((item) => item.state === "failed" && item.linearIssueId !== "")
-        .map((item) => item.linearIssueId),
+        .filter((item) => item.state === "failed" && item.linearIssueId)
+        .flatMap((item) => item.linearIssueId ?? []),
     ),
   ];
   if (ids.length === 0) return [];
@@ -41,6 +45,8 @@ export async function sweepFailedIssues(
   const closed: ClosedIssueTask[] = [];
   for (const closure of closures)
     if (ids.includes(closure.issueId))
-      closed.push(...(await closeClosedIssueTasks(store, closure, options)));
+      closed.push(
+        ...(await closeClosedIssueTasks(store, linearIssueClosedEvent(closure), options)),
+      );
   return closed;
 }

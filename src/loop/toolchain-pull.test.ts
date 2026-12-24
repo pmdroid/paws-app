@@ -100,7 +100,7 @@ function question(entries: { name: string; version: string }[], file: ToolchainF
   });
 }
 
-const item = (n: number) => ({ id: `item${n}`, linearIdentifier: `PAS-${n}` });
+const item = (n: number) => ({ id: `item${n}`, key: `PAS-${n}` });
 
 test("a toolchain question without mise.toml opens one pull request with exactly the entries", async () => {
   const fake = fakeRepository();

@@ -1,6 +1,7 @@
 import type { ContentBlock, PromptCapabilities } from "@agentclientprotocol/sdk";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { WORK_FILE_INPUT_DIRECTORY } from "./input-exclude";
 
 export type AgentInputFile = { path: string; mimeType: string; bytes: Uint8Array };
 
@@ -37,6 +38,7 @@ export function buildAgentPrompt(
   for (const file of files) {
     const local = relative(worktree, file.path);
     blocks.push({ type: "text", text: `Input file: ./${local} (${file.mimeType})` });
+    if (local.split(sep).join("/").startsWith(`${WORK_FILE_INPUT_DIRECTORY}/`)) continue;
     const uri = pathToFileURL(file.path).href;
     if (capabilities.image && /^image\/(png|jpeg|gif|webp)$/.test(file.mimeType)) {
       blocks.push({

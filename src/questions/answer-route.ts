@@ -6,7 +6,9 @@ import {
   enqueueCommandJob,
   getWorkItem,
   linearSessionClientIdSteps,
+  sourcelessItemDeciderSteps,
   workspaceMember,
+  workspaceReachesItemSteps,
   workspaceSessionIdsSteps,
   type Db,
   type Job,
@@ -79,23 +81,39 @@ async function answerPermission(
 ): Promise<Permission> {
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
-  if (
-    question?.status !== "open" ||
-    item?.sessionKey == null ||
-    !sessionIds.includes(item.sessionKey)
-  )
+  if (question?.status !== "open" || item === null) return { status: "waiting" };
+  const pawsOnly = pawsOnlySession(item);
+  const viewer = { workspaceId: principal.workspaceId, sessionIds };
+  if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "waiting" };
   const kind = question.kind;
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
+  const answeredBy = member?.linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const refused = { status: "refused", subject: `${item.key} ${kind}` } as const;
+  if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
+    return refused;
   if (
-    !workspaceMemberUsable(member) ||
-    !member.linearUserId ||
-    !canAnswer({ kind }, { id: member.linearUserId })
+    pawsOnly &&
+    item.issue === null &&
+    !(await store.run((q) =>
+      sourcelessItemDeciderSteps(q, {
+        itemId: item.id,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      }),
+    ))
   )
-    return { status: "refused", subject: `${item.linearIdentifier ?? item.id} ${kind}` };
-  return { status: "allowed", linearUserId: member.linearUserId, name: member.name };
+    return refused;
+  return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
+
+export const pawsOnlySession = (item: {
+  linearIssueId: string | null;
+  sessionKey: string | null;
+}): boolean => item.linearIssueId === null && item.sessionKey === null;
+
+export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 
 export async function applyQueuedAnswer(
   store: Db,

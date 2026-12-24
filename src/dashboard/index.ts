@@ -5,6 +5,8 @@ export type { LiveStatusOptions } from "./src/live/provider";
 export { itemReviews } from "./src/live/reviews";
 export {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
   ISSUES_API_PATH,
   issuePath,
   parseIssueDetailResponse,

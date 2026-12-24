@@ -3,6 +3,7 @@ import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
 
 const TRANSIENT_ERROR_NAMES = new Set([
+  "ReconciliationAuthorityChangedError",
   "AgentServiceError",
   "LinearRateLimitError",
   "RetryableRunnerError",
@@ -156,6 +157,11 @@ export type RunnerAccountLimit = {
 
 export class RunnerUnavailableError extends Error {
   override readonly name = "RunnerUnavailableError";
+}
+
+/* Invariant: A queued item became blocked before dispatch or assignment; it stays queued. */
+export class RunnerBlockedError extends Error {
+  override readonly name = "RunnerBlockedError";
 }
 
 export class RunnerCapacityWait extends Error {

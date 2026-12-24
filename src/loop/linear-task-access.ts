@@ -384,7 +384,7 @@ export class LinearTaskAccess {
     await current();
     const issueIds = [access.issueId];
     if (options.issueId) issueIds.push(options.issueId);
-    if (item) issueIds.push(item.linearIssueId);
+    if (item?.linearIssueId) issueIds.push(item.linearIssueId);
     for (const issueId of new Set(issueIds)) {
       const issue = await this.inspect(
         issueId,
@@ -537,7 +537,7 @@ export class LinearTaskAccess {
     if (stored === null) await this.record(access);
     await current();
     const issues: LinearIssueOwnership[] = [];
-    for (const issueId of new Set([access.issueId, item.linearIssueId])) {
+    for (const issueId of new Set([access.issueId, item.linearIssueId ?? access.issueId])) {
       const issue = await this.inspect(issueId, { signal }, fresh);
       await current();
       if (issue.id !== issueId) throw new Error("Linear returned another task issue.");

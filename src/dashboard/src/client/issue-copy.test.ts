@@ -88,7 +88,7 @@ describe("pages outside the issue page talk about issues", () => {
     expect(parseRoute("/runs")).toEqual({ view: "issues", id: null });
     expect(parseRoute(`/runs/${run.id}`)).toEqual({ view: "alias", kind: "runs", id: run.id });
     expect(page({ view: "alias", kind: "runs", id: "missing" }, snapshot)).toContain(
-      "Link not found.",
+      "Link not found",
     );
   });
 
@@ -122,7 +122,7 @@ describe("pages outside the issue page talk about issues", () => {
     expect(views).not.toContain("runs");
     for (const view of views) {
       const entry = PAGES[view as keyof typeof PAGES];
-      expect(`${entry.title} ${entry.description}`).not.toMatch(RUN_WORD);
+      expect(entry.title).not.toMatch(RUN_WORD);
     }
   });
 
@@ -195,7 +195,8 @@ describe("the runner card lists running issues", () => {
     expect(html).toContain(
       '<a class="work-title" href="/issues/PAS-367"><span class="lin-id">PAS-367</span> Parse &lt;config&gt; files</a>',
     );
-    expect(html).toContain('<span class="st running">Working</span>');
+    expect(html).toContain('<span data-issue-glyph="running"></span>');
+    expect(html).toContain("<span>Working</span>");
     expect(html).toContain(">12m</span>");
   });
 

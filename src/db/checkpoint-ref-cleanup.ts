@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export function* endedCheckpointRefItemsSteps(q: Q) {
   const { checkpointRefCleanup } = q.t;
@@ -10,10 +10,6 @@ export function* endedCheckpointRefItemsSteps(q: Q) {
       .orderBy(asc(checkpointRefCleanup.endedAt), asc(checkpointRefCleanup.itemId)),
   );
   return rows.map((row) => row.itemId);
-}
-
-export async function endedCheckpointRefItems(store: Db): Promise<string[]> {
-  return store.run((q) => endedCheckpointRefItemsSteps(q));
 }
 
 export function* clearCheckpointRefCleanupSteps(q: Q, itemId: string) {

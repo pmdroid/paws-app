@@ -1142,6 +1142,272 @@
       "when": 1797808745841,
       "tag": "0162_stop_retros",
       "breakpoints": true
+    },
+    {
+      "idx": 163,
+      "version": "7",
+      "when": 1797877002109,
+      "tag": "0163_instance_migration_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "7",
+      "when": 1797877003109,
+      "tag": "0164_issue_ref_and_paws_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "7",
+      "when": 1797877004109,
+      "tag": "0165_paws_session_follows_linear_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1797877005109,
+      "tag": "0166_issue_provider_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1797877006109,
+      "tag": "0167_issue_source_installs",
+      "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1797877007109,
+      "tag": "0168_work_start",
+      "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1797877008109,
+      "tag": "0169_paws_work_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1797877009109,
+      "tag": "0170_session_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1797877010109,
+      "tag": "0171_standalone_github_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1797877011109,
+      "tag": "0172_linear_state_in_plugin_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1797877012109,
+      "tag": "0173_dependencies_by_work_item",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1797877013109,
+      "tag": "0174_work_item_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1797877014109,
+      "tag": "0175_work_item_project_and_labels",
+      "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1797877015109,
+      "tag": "0176_follow_ups_in_paws",
+      "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1797877016109,
+      "tag": "0177_session_mirror",
+      "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1797877017109,
+      "tag": "0178_linear_plugin_path",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1797877018109,
+      "tag": "0179_mcp_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1797877019109,
+      "tag": "0180_mcp_work_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1797877020109,
+      "tag": "0181_mcp_work_starts",
+      "breakpoints": true
+    },
+    {
+      "idx": 182,
+      "version": "7",
+      "when": 1797877021109,
+      "tag": "0182_mcp_file_writes",
+      "breakpoints": true
+    },
+    {
+      "idx": 183,
+      "version": "7",
+      "when": 1797877022109,
+      "tag": "0183_mcp_write_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1797877023109,
+      "tag": "0184_work_item_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1797879050780,
+      "tag": "0185_drop_retros_and_improvements",
+      "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1797915887731,
+      "tag": "0186_work_item_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1798051463767,
+      "tag": "0187_session_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1798051468051,
+      "tag": "0188_runner_follow_up_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1798051561577,
+      "tag": "0189_proposed_priority",
+      "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1798051692807,
+      "tag": "0190_work_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "7",
+      "when": 1798051726005,
+      "tag": "0191_work_schedules",
+      "breakpoints": true
+    },
+    {
+      "idx": 192,
+      "version": "7",
+      "when": 1798071586062,
+      "tag": "0192_work_result_seen",
+      "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1798078476633,
+      "tag": "0193_agent_sign_in_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1798079560297,
+      "tag": "0194_work_item_team",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1798080460597,
+      "tag": "0195_helper_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1798083241418,
+      "tag": "0196_issue_source_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1798083648728,
+      "tag": "0197_issue_source_revoked",
+      "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "7",
+      "when": 1798085454755,
+      "tag": "0198_blocker_holds",
+      "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1798087560419,
+      "tag": "0199_opencode_session_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "7",
+      "when": 1798089060846,
+      "tag": "0200_withdrawn_issue_events",
+      "breakpoints": true
     }
   ]
 }

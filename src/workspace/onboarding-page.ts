@@ -43,7 +43,7 @@ export type OnboardingPageInput = {
 
 type StepState = "done" | "needed" | "running" | "failed" | "later" | "optional";
 
-type Action = { href: string; label: string } | { button: "retry-vm" | "add-host"; label: string };
+type Action = { href: string; label: string } | { button: "retry-vm"; label: string };
 
 type Step = {
   title: string;
@@ -105,20 +105,11 @@ nav a:first-child{background:#ff7a3d}
 .vm{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;font-size:.85rem}
 .vm li{display:flex;justify-content:space-between;border:0;padding:0}
 .vm .failed{color:#a1300b;background:none}
-.host{margin:16px 0 0;border:2px solid #17151f;padding:14px;display:grid;gap:10px}
-.host form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
-.host label{display:grid;gap:4px;font-size:.85rem;flex:1}
-.host input{font:inherit;border:2px solid #17151f;padding:6px 8px}
 pre{white-space:pre-wrap;word-break:break-all;background:#17151f;color:#fdfcf8;padding:12px;font-size:.8rem;margin:0}
 .error{color:#a1300b;font-weight:600}
 form[method="post"]{margin:10px 0 0;display:grid;gap:8px;font-size:.85rem}
 form[method="post"] button{justify-self:start;font:inherit;font-weight:600;border:2px solid #17151f;padding:6px 12px;background:#ff7a3d;cursor:pointer}
 `;
-
-const RUNNER_RELEASES = "https://github.com/pmdroid/paws-app/releases";
-
-const MERGE_CONFIG =
-  'import json,sys; p="/etc/paws-runner/config.json"; c=json.load(open(p)); c.update(json.loads(sys.argv[1])); open(p,"w").write(json.dumps(c,indent=2)+"\\n")';
 
 const SCRIPT = String.raw`(() => {
   const journalCaught = (error, operation) => {
@@ -137,32 +128,6 @@ const SCRIPT = String.raw`(() => {
     if (!error) return;
     error.textContent = text;
     error.hidden = text === "";
-  };
-  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-  // The same command as hostEnrollmentCommand on the Runners page, with Docker for agent jobs
-  // granted, that page's default.
-  const releases = ${JSON.stringify(RUNNER_RELEASES)};
-  const mergeConfig = ${JSON.stringify(MERGE_CONFIG)};
-  const dpkgOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
-  const tagName = "$" + "{tag##*/}";
-  const command = (enrollment) => {
-    const config = JSON.stringify(enrollment.config);
-    return [
-      "tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' " + releases + "/latest)",
-      'deb="paws-runner_' + "$" + '{tag##*/v}_$(dpkg --print-architecture).deb"',
-      'cd "$(mktemp -d)"',
-      'curl -fsSL -O "' + releases + "/download/" + tagName + '/$deb" -O "' + releases + "/download/" + tagName + '/$deb.sha256"',
-      'sha256sum --check "$deb.sha256"',
-      "sudo apt-get update",
-      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
-      "{ ! command -v dockerd >/dev/null || sudo apt-get install -y " + dpkgOptions + " rootlesskit uidmap slirp4netns dbus-user-session; }",
-      'sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y ' + dpkgOptions + ' --reinstall "./$deb"',
-      "printf '%s\\n' " + quote(enrollment.token) + " | sudo install -o root -g root -m 0600 /dev/stdin /etc/paws-runner/enrollment-token",
-      "if sudo test -e /etc/paws-runner/config.json; then sudo python3 -I -c " + quote(mergeConfig) + " " + quote(config) + "; else printf '%s\\n' " + quote(config) + " | sudo install -o root -g paws-runner -m 0640 /dev/stdin /etc/paws-runner/config.json; fi",
-      "sudo /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name " + quote(enrollment.name) + " --token-file /etc/paws-runner/enrollment-token",
-      "sudo rm -f /etc/paws-runner/enrollment-token",
-      "sudo systemctl enable --now paws-runner.service",
-    ].join(" && \\\n  ");
   };
   const post = async (path, body) => {
     const response = await fetch(path, {
@@ -210,9 +175,6 @@ const SCRIPT = String.raw`(() => {
             });
         }
         main?.setAttribute("data-poll", next.querySelector("main")?.getAttribute("data-poll") ?? "");
-        // Once a runner will run the task, the enrollment command has done its job.
-        const host = byId("host");
-        if (host && document.querySelector("#steps [data-runner].done")) host.hidden = true;
       }
     } catch (error) {
       journalCaught(error, "refresh");
@@ -222,31 +184,12 @@ const SCRIPT = String.raw`(() => {
   document.addEventListener("click", async (event) => {
     const button = event.target?.closest?.("button[data-action]");
     if (!button || busy) return;
-    const action = button.getAttribute("data-action");
-    if (action === "add-host") {
-      const host = byId("host");
-      if (!host) return;
-      host.hidden = false;
-      host.querySelector("input")?.focus();
-      return;
-    }
-    if (action === "copy") {
-      const text = byId("host-command-text")?.textContent ?? "";
-      navigator.clipboard?.writeText(text).then(
-        () => (button.textContent = "Copied"),
-        (error) => {
-          journalCaught(error, "copyCommand");
-          say("The command could not be copied. Select it and copy it by hand.");
-        },
-      );
-      return;
-    }
     busy = true;
     button.disabled = true;
     say("");
     try {
       const value = await post("/api/runners/vm/retry", {});
-      if (value.available === false) say("Paws cannot create a VM right now. Add a host instead.");
+      if (value.available === false) say("Ask a workspace admin to check the VM settings.");
     } catch (error) {
       journalCaught(error, "submit");
       say(error.message);
@@ -255,51 +198,6 @@ const SCRIPT = String.raw`(() => {
       button.disabled = false;
     }
     await refresh();
-  });
-  byId("host-form")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (busy) return;
-    const form = event.currentTarget;
-    const output = byId("host-command");
-    const submit = form.querySelector("button");
-    busy = true;
-    if (submit) submit.disabled = true;
-    say("");
-    try {
-      const enrollment = await post("/api/runners/enrollments", {
-        name: form.querySelector("input").value,
-      });
-      output.replaceChildren();
-      if (!enrollment.config) {
-        const error = document.createElement("p");
-        error.className = "error";
-        error.textContent = "Paws has no public HTTPS address for hosts. Set PAWS_PUBLIC_URL and restart Paws.";
-        output.append(error);
-      } else {
-        const intro = document.createElement("p");
-        intro.className = "detail";
-        intro.textContent = "Run this on the Linux host. It installs the runner, writes its config for this Paws and enrolls with a single-use token. It takes one slot per 2 CPUs and 4 GB of memory on the host, from 1 to 16; concurrency in /etc/paws-runner/config.json overrides it. This step completes when the runner enrolls.";
-        const pre = document.createElement("pre");
-        pre.id = "host-command-text";
-        pre.textContent = command(enrollment);
-        const expires = document.createElement("p");
-        expires.className = "detail";
-        expires.textContent = "The token works once and expires at " + new Date(enrollment.expiresAt).toLocaleTimeString() + ".";
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.className = "action quiet";
-        copy.setAttribute("data-action", "copy");
-        copy.textContent = "Copy command";
-        output.append(intro, pre, expires, copy);
-      }
-      if (submit) submit.textContent = "Create a new command";
-    } catch (error) {
-      journalCaught(error, "submit");
-      say(error.message);
-    } finally {
-      busy = false;
-      if (submit) submit.disabled = false;
-    }
   });
   schedule();
 })();
@@ -324,8 +222,6 @@ function escape(value: string): string {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 }
-
-const ADD_HOST: Action = { button: "add-host", label: "Add a host" };
 
 function runnerStep(input: OnboardingPageInput): Step {
   const { runner } = input.readiness;
@@ -353,8 +249,8 @@ function runnerStep(input: OnboardingPageInput): Step {
         title,
         state: "needed",
         label: "Offline",
-        detail: `${runner.name} is offline. Start it so Paws can use it, or set up a runner of your own.`,
-        actions: [ADD_HOST, { href: RUNNERS_PAGE, label: "Open Runners" }],
+        detail: `${runner.name} is offline. Start it or ask a workspace admin to enable issue VMs.`,
+        actions: [{ href: RUNNERS_PAGE, label: "Open Runners" }],
       };
     }
     case "setting-up":
@@ -386,8 +282,7 @@ function runnerStep(input: OnboardingPageInput): Step {
         title,
         state: "needed",
         label: "Needed",
-        detail: "Ask a workspace admin for a runner or an issue VM allowance.",
-        actions: [ADD_HOST],
+        detail: "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
       };
   }
 }
@@ -521,10 +416,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
       : "",
     `<a href="${escape(dashboardIssuePath(input.identifier))}">Open dashboard</a>`,
   ].join("");
-  // Why: Add a host lives outside the steps, so a refresh of the steps keeps a shown command.
-  const host = `<section class="host" id="host" hidden aria-labelledby="host-heading"><h2 id="host-heading">Add a host</h2><form id="host-form"><label>Host name<input name="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${escape(
-    `${first.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "my"}-host`,
-  )}"></label><button type="submit" class="action">Create command</button></form><div id="host-command" aria-live="polite"></div></section>`;
+  // Why: While something is still moving, the page re-reads itself: every few seconds while a VM is being set up, otherwise every 15 s. Each read is this page, which reads only SQLite.
   const poll = remaining === 0 ? "" : String(runner.state === "setting-up" ? VM_POLL_MS : POLL_MS);
   const refresh =
     remaining === 0 ? "" : '<noscript><meta http-equiv="refresh" content="15"></noscript>';
@@ -534,7 +426,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
     input.identifier,
   )}</title><style>${STYLE}</style></head><body><main data-poll="${poll}"><p class="brand">Paws</p><h1>Welcome, ${escape(
     first,
-  )}</h1><p class="lead" id="lead">${lead}</p><ol id="steps">${items}</ol><p class="error" id="runner-error" role="alert" hidden></p>${host}<nav>${links}</nav><p class="note">You can close this tab. Onboarding continues without it, and this page shows where it is when you come back.</p></main><script>${SCRIPT}</script></body></html>\n`;
+  )}</h1><p class="lead" id="lead">${lead}</p><ol id="steps">${items}</ol><p class="error" id="runner-error" role="alert" hidden></p><nav>${links}</nav><p class="note">You can close this tab. Onboarding continues without it, and this page shows where it is when you come back.</p></main><script>${SCRIPT}</script></body></html>\n`;
   return new Response(html, {
     status: 200,
     headers: {

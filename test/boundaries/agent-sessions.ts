@@ -1,1 +1,1 @@
-export default ["journal", "db", "runner-work", "run-files"];
+export default ["plugins", "journal", "db", "runner-work", "run-files"];

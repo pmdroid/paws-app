@@ -47,13 +47,13 @@ test("an admin of an unfinished setup sees only the setup steps with the Integra
   respond(session("admin", false));
   expect(await initializeWorkspaceAccess(() => null)).toBe(false);
   const content = window.document.querySelector("#page-content")!;
-  expect([...content.querySelectorAll("[data-setup-step] b")].map((b) => b.textContent)).toEqual([
-    "Linear connected",
-    "Connect GitHub",
-    "Choose repositories",
-  ]);
-  expect(content.querySelector('[data-setup-step="done"] b')?.textContent).toBe("Linear connected");
-  expect(content.querySelector('[data-setup-step="next"] span.muted')?.textContent).toBe(
+  expect(
+    [...content.querySelectorAll("[data-setup-step] .setup-step-title")].map((b) => b.textContent),
+  ).toEqual(["Connect Linear", "Connect the GitHub App", "Choose repositories"]);
+  expect(content.querySelector('[data-setup-step="done"] .setup-step-title')?.textContent).toBe(
+    "Connect Linear",
+  );
+  expect(content.querySelector('[data-setup-step="next"] .setup-step-hint')?.textContent).toBe(
     "Paws's GitHub App must be installed on the organization or account whose repositories it will work on. Installing it needs an owner of that organization; connecting it here needs only read access to those repositories.",
   );
   expect(content.querySelector("[data-setup-github] #workspace-github-integration")).not.toBeNull();
@@ -130,4 +130,102 @@ test("a configured GitHub App checks GitHub at once when Integrations is already
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   await settle();
   expect(requested).toContain("/api/workspaces/github-connect");
+});
+
+test("an admin setting up Paws without Linear sees the GitHub sign-in steps", async () => {
+  respond(
+    Response.json({
+      role: "admin",
+      workspaceId: "w",
+      csrfToken: "t",
+      workspaces: [],
+      signIn: "github",
+      setup: { repositories: 0, complete: false },
+    }),
+  );
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  const content = window.document.querySelector("#page-content")!;
+  expect(
+    [...content.querySelectorAll("[data-setup-step] .setup-step-title")].map((b) => b.textContent),
+  ).toEqual(["Sign in with GitHub", "Connect the GitHub App", "Choose repositories"]);
+  expect(content.textContent).not.toContain("Linear");
+});
+
+test("a workspace without Linear leaves out the Linear account, connection and updates", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url) === "/api/auth/session"
+      ? Response.json({
+          role: "admin",
+          workspaceId: "w",
+          csrfToken: "t",
+          user: { name: "Ada", email: "ada@example.com" },
+          workspaces: [{ id: "w", name: "Paws", role: "admin" }],
+          signIn: "github",
+          setup: { repositories: 1, complete: true },
+        })
+      : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(true);
+  const root = window.document.querySelector("#workspace-access")!;
+  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe(
+    "GitHub account",
+  );
+  expect(root.querySelector("#linear-updates-title")).toBeNull();
+  expect([...root.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain("Linear");
+});
+
+test("a Linear workspace keeps the Linear account and connection", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url) === "/api/auth/session"
+      ? Response.json({
+          role: "admin",
+          workspaceId: "w",
+          csrfToken: "t",
+          workspaces: [{ id: "w", name: "Acme", role: "admin" }],
+          signIn: "linear",
+          setup: { repositories: 1, complete: true },
+        })
+      : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(true);
+  const root = window.document.querySelector("#workspace-access")!;
+  expect(root.querySelector('[data-settings-page="account"] h2')?.textContent).toBe(
+    "Linear account",
+  );
+  expect([...root.querySelectorAll("h2")].map((h) => h.textContent)).toContain("Linear");
+});
+
+test("the steps move on to repositories once GitHub is signed in", async () => {
+  globalThis.fetch = (async (url: URL | string) => {
+    if (String(url) === "/api/auth/session") return session("admin", false);
+    if (String(url) === "/api/workspaces/github-app") return Response.json({ configured: true });
+    if (String(url) === "/api/workspaces/github-connect")
+      return Response.json({ status: "needs_repositories", canManage: true });
+    return Response.json({
+      signedIn: true,
+      login: "octo",
+      installations: [{ id: "1", account: "acme" }],
+      installationId: "1",
+      repositories: [{ repository: "acme/app", private: true }],
+      teams: [{ id: "team", name: "Team", key: "TEAM" }],
+      mappings: [],
+    });
+  }) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  await settle();
+  const content = window.document.querySelector("#page-content")!;
+  expect(
+    [...content.querySelectorAll("[data-setup-step]")].map((step) =>
+      step.getAttribute("data-setup-step"),
+    ),
+  ).toEqual(["done", "done", "next"]);
+  expect(content.querySelector('[aria-current="step"] .setup-step-title')?.textContent).toBe(
+    "Choose repositories",
+  );
+});
+
+test("GitHub sign-in never mentions Linear", async () => {
+  respond(Response.json({ configured: true, signIn: "github" }, { status: 401 }));
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  const panel = window.document.querySelector(".login-panel")!;
+  expect(panel.textContent).not.toContain("Linear");
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/auth/github");
 });

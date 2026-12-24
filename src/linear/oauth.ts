@@ -25,6 +25,7 @@ export type LinearEnv = {
   clientSecret: string | null;
   accessToken: string | null;
   refreshToken: string | null;
+  /* Invariant: `linear.webhooks`. Off unless `PAWS_WEBHOOKS` is `1` or `true`. */
   webhooks: boolean;
   teamId: string | null;
   appUserId: string | null;
@@ -55,6 +56,7 @@ export function linearAuthorizeUrl(input: {
   redirectUri: string;
   state: string;
   scopes?: string;
+  actor?: "app" | "user";
   codeChallenge?: string;
 }): string {
   const url = new URL(AUTHORIZE_URL);
@@ -62,7 +64,7 @@ export function linearAuthorizeUrl(input: {
   url.searchParams.set("client_id", input.clientId);
   url.searchParams.set("redirect_uri", input.redirectUri);
   url.searchParams.set("scope", input.scopes ?? LINEAR_APP_SCOPES);
-  url.searchParams.set("actor", LINEAR_ACTOR);
+  url.searchParams.set("actor", input.actor ?? LINEAR_ACTOR);
   url.searchParams.set("state", input.state);
   url.searchParams.set("prompt", "consent");
   if (input.codeChallenge) {
@@ -78,7 +80,7 @@ export function readLinearEnv(source: EnvSource): LinearEnv {
     clientSecret: optional(source, "LINEAR_CLIENT_SECRET"),
     accessToken: optional(source, "LINEAR_ACCESS_TOKEN"),
     refreshToken: optional(source, "LINEAR_REFRESH_TOKEN"),
-    webhooks: flag(source, "LINEAR_WEBHOOKS"),
+    webhooks: flag(source, "PAWS_WEBHOOKS"),
     teamId: optional(source, "LINEAR_TEAM_ID") ?? optional(source, "LINEAR_TEAM"),
     appUserId: optional(source, "LINEAR_APP_USER_ID"),
   };

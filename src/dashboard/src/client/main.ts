@@ -6,6 +6,9 @@ import { mountShell } from "./shell";
 
 import {
   FINDING_ISSUE_PATH,
+  FOLLOW_UP_DISMISS_PATH,
+  FOLLOW_UP_START_PATH,
+  WORK_ARCHIVE_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
   type IssueCheckLogResponse,
@@ -23,11 +26,15 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
-import { readIssueViewMode } from "./issue-view-preference";
+import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
+import { createWorkFiles } from "./work-files";
+import { createIssueRelations } from "./issue-relations-submit";
 import { readCsrfToken } from "./csrf";
+import { createBulkArchive } from "./bulk-archive";
 import {
   issueFilterFromSearch,
   issueFilterSearch,
@@ -38,9 +45,9 @@ import { openDetail, renderBanner, renderPending, type RenderModel } from "./ren
 import { viewOverview } from "./overview-view";
 import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
+import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import {
   issueListRedirect,
-  retroRedirect,
   routePath,
   matchRoute,
   parseRoute,
@@ -59,11 +66,34 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
-import { createImprovementCount } from "./improvement-count";
+import { createNewWork } from "./new-work";
+import { NEW_WORK_PANEL } from "./work-panel";
+import { createNeedsInput } from "./needs-input";
+import { createRunnerPresence } from "./runner-presence";
 import { createExecutionControls } from "./execution-controls";
+import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
-import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
-import { rememberQuestionAnswerDraft, submitQuestionAnswer } from "./question-answer-submit";
+import {
+  discardLinkAskClick,
+  dismissClosedQuestionClick,
+  rememberLinkAskDraft,
+  stopFromLinkAsk,
+  submitLinkAsk,
+} from "./link-ask-submit";
+import {
+  discardQuestionAnswerClick,
+  rememberQuestionAnswerDraft,
+  submitQuestionAnswer,
+} from "./question-answer-submit";
+import { questionShortcut } from "./question-shortcuts";
+import {
+  discardSessionMessageClick,
+  rememberSessionMessageDraft,
+  steerShortcut,
+  submitSessionMessage,
+} from "./session-message-submit";
+import { openSplitFeedback, selectSplitDraft } from "./issue-split";
+import { syncSplitFeedback } from "./issue-split-feedback";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
@@ -73,24 +103,42 @@ import {
   initializeWorkspaceAccess,
   showWorkspaceSettingsPage,
   takeSignInReturn,
+  workspaceName,
   workspaceReader,
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell(issueShortcut);
+const RUNNER_PRESENCE_POLL_MS = 60_000;
+
+const shell = mountShell((key) =>
+  currentRoute().view === "findings"
+    ? (findingsPage.value?.key(key) ?? false)
+    : issueShortcut(key) ||
+      questionsShortcut(key) ||
+      mergeQueueShortcut(key, paint, () => void reload()) ||
+      (runnerPage.value?.shortcut(key) ?? false),
+);
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
+const workFiles = createWorkFiles();
+const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+const newWork = createNewWork(async (key) => {
+  await router.navigate(routePath({ view: "issues", id: key }));
+});
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
-const improvementCount = createImprovementCount((total) =>
-  shell.setCounts({ improvements: total }),
-);
-const improvementsPage = lazyPage(async () =>
-  (await import("./improvements-page")).createImprovements({ count: improvementCount }),
-);
+const needsInput = createNeedsInput((list) => {
+  shell.setCounts({ questions: list?.count ?? 0 });
+  if (currentRoute().view === "questions" || currentRoute().view === "issues") paint();
+});
+const runnerPresence = createRunnerPresence((presence) => shell.setRunners(presence));
+livePoll(() => {
+  if (workspaceReady) void runnerPresence.refresh();
+}, RUNNER_PRESENCE_POLL_MS);
 const executionControls = createExecutionControls(reload);
+const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
@@ -125,8 +173,11 @@ let booted = false;
 let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
+const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
+let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
+let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
@@ -141,7 +192,12 @@ document.addEventListener(
   true,
 );
 document.addEventListener("submit", (event) => {
-  if (submitVisualReviewAsk(event, reload) || submitQuestionAnswer(event, reload)) return;
+  if (
+    submitVisualReviewAsk(event, reload) ||
+    submitQuestionAnswer(event, reload) ||
+    submitSessionMessage(event, reload)
+  )
+    return;
   submitLinkAsk(event, reload);
 });
 document.addEventListener("input", (event) => {
@@ -154,17 +210,11 @@ document.addEventListener("input", (event) => {
     setMergeSearch({ q: target.value });
   rememberLinkAskDraft(event.target);
   rememberQuestionAnswerDraft(event.target);
+  syncSplitFeedback(event.target);
+  rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""))
-    return;
-  if (document.querySelector('[role="dialog"]')) return;
-  const field = document.querySelector<HTMLInputElement>("input[data-merge-search]");
-  if (currentRoute().view !== "mergeQueue" || !field) return;
-  event.preventDefault();
-  field.focus();
+  steerShortcut(event);
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
 router.subscribe((state) => {
@@ -174,16 +224,14 @@ router.subscribe((state) => {
     paint();
     return;
   }
-  const within = [shownPath, state.location.pathname].every(
-    (path) => parseRoute(path.slice(routerBase(path).length)).view === "improvements",
-  );
   selectedIssueIds.clear();
   currentIssueId = undefined;
+  questionCursor = null;
+  fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
   routeChanged();
-  if (within) return;
   window.scrollTo({ top: 0, behavior: "instant" });
   if (document.activeElement?.matches("[data-settings-search]")) return;
   document.querySelector<HTMLElement>("#content")?.focus({ preventScroll: true });
@@ -210,7 +258,7 @@ void boot();
 async function boot(): Promise<void> {
   const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
   workspaceReady = ready;
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
   if (!workspaceReady) return;
   try {
@@ -228,7 +276,7 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   paint();
-  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
+  void runnerPresence.refresh();
   await reload();
 }
 
@@ -266,17 +314,23 @@ function routeChanged(): void {
 }
 
 async function reload(): Promise<void> {
+  await refresh();
+}
+
+async function refresh(): Promise<boolean> {
   const route = currentRoute();
   if (route.view === "alias") {
     schedule();
-    return followAlias(route);
+    await followAlias(route);
+    return false;
   }
   if (routeResource(route) === null) {
     schedule();
-    return;
+    return false;
   }
+  void needsInput.refresh(currentEngine());
   const loaded = await loader.load(route);
-  if (loaded === "stale" || loaded === "signed-out") return;
+  if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
     phase = "ready";
     error = null;
@@ -286,6 +340,7 @@ async function reload(): Promise<void> {
   }
   paint();
   schedule();
+  return loaded === "applied";
 }
 
 function openQuestion(route: Route): string | null {
@@ -303,7 +358,7 @@ function openIssue(route: Route): string | null {
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
   workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
-  shell.setAuthenticated(workspaceReady);
+  shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;
 }
@@ -311,19 +366,20 @@ async function signedIn(response: Response): Promise<boolean> {
 function readerChanged(): void {
   if (workspaceReader() === shownReader) return;
   shownReader = workspaceReader();
-  if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};
   closeout.issueCheck = {};
   temporaryIssueView = null;
+  fullTranscriptIssue = null;
   logRequests.clear();
   closeout.filing = {};
-  improvementCount.resetCount();
+  needsInput.reset();
+  runnerPresence.reset();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
   paint();
-  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
+  void runnerPresence.refresh();
   void reload();
 }
 
@@ -373,11 +429,10 @@ function followIssueRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const settingsPath = settingsRedirect(path);
-  const retro =
-    retroRedirect(path) ??
-    (settingsPath === null ? null : settingsPath.replace(/(?=#|$)/, router.state.location.search));
-  if (retro !== null) {
-    void router.navigate(retro, { replace: true });
+  if (settingsPath !== null) {
+    void router.navigate(settingsPath.replace(/(?=#|$)/, router.state.location.search), {
+      replace: true,
+    });
     return true;
   }
   const target = issueListRedirect(path);
@@ -388,9 +443,15 @@ function followIssueRedirect(): boolean {
   return true;
 }
 
+function fullTranscript(): boolean {
+  const id = openIssue(currentRoute());
+  return id !== null && fullTranscriptIssue === id;
+}
+
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (id !== null && parseCheckHash(location.hash)) return "detailed";
+  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
+    return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
     : readIssueViewMode();
@@ -473,6 +534,76 @@ async function fileFindingIssue(
   paint();
 }
 
+async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
+  const itemId = button.dataset["followUpItem"] ?? "";
+  const version = Number(button.dataset["followUpVersion"] ?? "");
+  const row = button.closest("[data-follow-up]");
+  const buttons = row
+    ? [...row.querySelectorAll<HTMLButtonElement>("button[data-follow-up-item]")]
+    : [button];
+  for (const each of buttons) each.disabled = true;
+  row?.querySelector("[data-follow-up-error]")?.remove();
+  try {
+    const response = await fetch(start ? FOLLOW_UP_START_PATH : FOLLOW_UP_DISMISS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(start ? { itemId, version } : { itemId }),
+    });
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null);
+      const problem =
+        typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
+      throw new Error(
+        typeof problem === "string" ? problem : "Paws could not save that. Try again.",
+      );
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.decideFollowUp.fetch", itemId);
+    for (const each of buttons) each.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["followUpError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
+}
+
+async function setWorkArchived(button: HTMLButtonElement, archived: boolean): Promise<void> {
+  const itemId = button.dataset["workItem"] ?? "";
+  const row = button.closest<HTMLElement>(".issue-row") ?? button.parentElement;
+  row?.querySelector("[data-work-archive-error]")?.remove();
+  button.disabled = true;
+  try {
+    const response = await fetch(WORK_ARCHIVE_PATH, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify({
+        itemId,
+        version: Number(button.dataset["version"] ?? ""),
+        archived,
+      }),
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      throw new Error(typeof body?.error === "string" ? body.error : "Paws could not save that.");
+    }
+    await reload();
+  } catch (caught) {
+    journalCaught(caught, "main.setWorkArchived.fetch", itemId);
+    button.disabled = false;
+    const notice = document.createElement("span");
+    notice.className = "muted";
+    notice.setAttribute("role", "alert");
+    notice.dataset["workArchiveError"] = "";
+    notice.textContent =
+      caught instanceof Error ? caught.message : "Paws could not save that. Try again.";
+    row?.append(notice);
+  }
+}
+
 function mergeSearch(): { filter: LaneFilter; query: string } {
   const params = new URLSearchParams(router.state.location.search);
   return { filter: params.get("lanes") === "mine" ? "mine" : "all", query: params.get("q") ?? "" };
@@ -499,9 +630,45 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
+function setFullTranscript(issue: string, full: boolean): void {
+  fullTranscriptIssue = full ? issue : null;
+  temporaryIssueView = { issue, mode: "detailed" };
+  paint();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function transcriptEntryKey(key: string): boolean {
+  if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
+  const entries = [
+    ...document.querySelectorAll<HTMLElement>(
+      ".issue-layout :is(.issue-transcript-entry, [data-transcript-entry])",
+    ),
+  ];
+  if (!entries.length) return false;
+  const index = entries.findIndex((entry) => entry === document.activeElement);
+  if (key === "Enter") {
+    if (index < 0) return false;
+    entries[index]!.querySelector<HTMLElement>(
+      ':is(summary, [data-action="section-toggle"], .section-toggle)',
+    )?.click();
+    return true;
+  }
+  const next =
+    entries[index < 0 ? 0 : (index + (key === "j" ? 1 : -1) + entries.length) % entries.length]!;
+  if (!next.hasAttribute("tabindex")) next.tabIndex = -1;
+  next.focus();
+  return true;
+}
+
 function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
+  const layout = document.querySelector(".issue-layout");
+  if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
+    setFullTranscript(route.id, !fullTranscript());
+    return true;
+  }
+  if (layout && (key === "j" || key === "k" || key === "Enter")) return transcriptEntryKey(key);
   if (key === "Escape") {
     void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
     return true;
@@ -523,6 +690,22 @@ function issueShortcut(key: string): boolean {
     return true;
   }
   return false;
+}
+
+function questionsShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "questions") return false;
+  return questionShortcut(key, {
+    open: route.id !== null,
+    select: (row) => {
+      questionCursor = row;
+      paint();
+    },
+    navigate: (href) => {
+      const path = appPath(href);
+      if (path !== null) void router.navigate(path, { replace: true });
+    },
+  });
 }
 
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
@@ -579,11 +762,9 @@ function paint(): void {
           ? evidencePage
           : route.view === "findings"
             ? findingsPage
-            : route.view === "improvements"
-              ? improvementsPage
-              : route.view === "costs"
-                ? costsPage
-                : null;
+            : route.view === "costs"
+              ? costsPage
+              : null;
   lazy?.load();
   if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
   const evidence = evidencePage.value;
@@ -601,10 +782,12 @@ function paint(): void {
       selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
         .overviewOpen,
     mergeQueue: page.mergeQueue,
-    mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
+    mergeLanes: { ...mergeSearch(), ...mergeRows, userId: signedInUserId() },
     questions: page.questions,
+    needsInput: needsInput.current(),
     question: page.question,
     missingQuestion: page.missingQuestion,
+    questionCursor,
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
@@ -612,6 +795,7 @@ function paint(): void {
     engineUrl: currentEngine(),
     closeout,
     issueViewMode: issueMode(),
+    issueFullTranscript: fullTranscript(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -656,7 +840,13 @@ function paint(): void {
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
       : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
-        ? { issueId: null, entityId: model.route.id }
+        ? {
+            issueId: null,
+            entityId: model.route.id,
+            ...(openDetail(model) && model.issueViewMode
+              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              : {}),
+          }
         : null,
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
@@ -668,12 +858,24 @@ function paint(): void {
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
   setHtml("#page-content", view.content);
+  if (openDetail(model) && model.issue?.source === "live" && model.issue.costItemId)
+    void needsInput.seen(currentEngine(), model.issue.costItemId, readCsrfToken(document));
   issueCosts.mount(
     document.querySelector<HTMLElement>("#issue-costs"),
     openDetail(model) && model.issue?.source === "live"
       ? (model.issue.costItemId ?? model.issue.issue.id)
       : null,
     workspaceReader(),
+  );
+  const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
+  workFiles.mount(
+    workFilesRoot,
+    openDetail(model) && model.issue?.source === "live"
+      ? (workFilesRoot?.dataset.item ?? null)
+      : null,
+  );
+  issueRelations.mount(
+    openDetail(model) ? document.querySelector<HTMLElement>("#issue-relations") : null,
   );
   evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
@@ -694,8 +896,21 @@ function paint(): void {
       source(),
       model.route.view === "issues" && model.route.id === null,
     );
+  const newWorkRoot = document.querySelector<HTMLElement>("#new-work");
+  if (newWorkRoot)
+    newWork.mount(
+      newWorkRoot,
+      currentEngine(),
+      source(),
+      model.route.view === "issues" && model.route.id === null,
+    );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
-  if (executionRoot) executionControls.mount(executionRoot, currentEngine(), source());
+  if (executionRoot) {
+    executionControls.mount(executionRoot, currentEngine(), source());
+    restoreControlFocus(executionRoot);
+  } else heldControlFocus = null;
+  const startRequestRoot = document.querySelector<HTMLElement>("#mcp-start-request");
+  if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
   if (deadRoot) deadDeliveryRetry.mount(deadRoot, currentEngine(), source());
   const blockerRoot = document.querySelector<HTMLElement>("#blocker-check");
@@ -708,15 +923,6 @@ function paint(): void {
   const findingsRoot = document.querySelector<HTMLElement>("#findings-page");
   if (findingsRoot && model.route.view === "findings")
     findingsPage.value?.mount(findingsRoot, currentEngine(), source());
-  const improvementsRoot = document.querySelector<HTMLElement>("#improvements-page");
-  if (improvementsRoot && model.route.view === "improvements")
-    improvementsPage.value?.mount(
-      improvementsRoot,
-      currentEngine(),
-      model.route,
-      workspaceReader(),
-    );
-  else improvementsPage.value?.leave();
   if (loadOpenLogs()) paint();
 }
 
@@ -814,7 +1020,11 @@ type HeldFocus =
   | { kind: "log"; key: string }
   | { kind: "href"; href: string }
   | { kind: "tab"; text: string }
-  | { kind: "picker"; label: string };
+  | { kind: "picker"; label: string }
+  | { kind: "control"; control: string }
+  | { kind: "id"; id: string };
+
+let heldControlFocus: string | null = null;
 
 function captureFocus(root: Element): HeldFocus | null {
   const active = document.activeElement;
@@ -828,8 +1038,10 @@ function captureFocus(root: Element): HeldFocus | null {
     return { kind: "picker", label: active.getAttribute("aria-label") ?? "" };
   const log = active.closest("[data-log]")?.getAttribute("data-log");
   if (log) return { kind: "log", key: log };
+  if (active.closest("#execution-controls"))
+    return { kind: "control", control: active.getAttribute("data-control") ?? "summary" };
   const holder = active.closest("[data-action][data-item][data-check]");
-  if (!(holder instanceof HTMLElement)) return null;
+  if (!(holder instanceof HTMLElement)) return active.id ? { kind: "id", id: active.id } : null;
   const action = holder.getAttribute("data-action");
   const item = holder.getAttribute("data-item");
   const check = holder.getAttribute("data-check");
@@ -845,9 +1057,21 @@ function captureFocus(root: Element): HeldFocus | null {
 }
 
 function restoreFocus(root: Element, held: HeldFocus | null): void {
+  heldControlFocus = held?.kind === "control" ? held.control : null;
   const target = held === null ? null : findHeld(root, held);
   if (!(target instanceof HTMLElement)) return;
   target.focus({ preventScroll: true });
+}
+
+function restoreControlFocus(root: HTMLElement): void {
+  const control = heldControlFocus;
+  heldControlFocus = null;
+  if (control === null) return;
+  const target =
+    control === "summary"
+      ? root.querySelector("summary")
+      : root.querySelector(`[data-control="${CSS.escape(control)}"]`);
+  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
 }
 
 function findHeld(root: Element, held: HeldFocus): Element | null {
@@ -862,6 +1086,8 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
         (node) => node.getAttribute("aria-label") === held.label,
       ) ?? null
     );
+  if (held.kind === "control") return null;
+  if (held.kind === "id") return root.querySelector(`#${CSS.escape(held.id)}`);
   if (held.kind === "log") {
     for (const node of root.querySelectorAll("[data-log]")) {
       if (node.getAttribute("data-log") === held.key) return node;
@@ -891,19 +1117,64 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const dismiss = target.closest<HTMLElement>("[data-dismiss-result]")?.dataset.dismissResult;
+  if (dismiss) return void needsInput.seen(currentEngine(), dismiss, readCsrfToken(document));
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
+  if (dismissClosedQuestionClick(event)) return;
+  if (
+    discardQuestionAnswerClick(event) ||
+    discardLinkAskClick(event) ||
+    discardSessionMessageClick(event)
+  )
+    return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
+  // Why: A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
+  if (target.closest("summary[data-action]")) event.preventDefault();
+  if (action === "issue-full") {
+    const issue = openIssue(currentRoute());
+    if (issue)
+      setFullTranscript(issue, target.closest<HTMLElement>("[data-full]")?.dataset.full === "true");
+    return;
+  }
   if (action === "issue-mode") {
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
     const issue = openIssue(currentRoute());
     if (issue && (mode === "simple" || mode === "detailed")) {
+      writeIssueViewMode(mode);
       temporaryIssueView = { issue, mode };
       if (mode === "simple" && parseCheckHash(location.hash))
         history.replaceState(history.state, "", location.pathname + location.search);
       paint();
+    }
+    return;
+  }
+  if (action === "split-draft") {
+    const button = target.closest<HTMLElement>("[data-split-id]");
+    const splitId = button?.dataset["splitId"];
+    if (splitId) {
+      selectSplitDraft(splitId, Number(button.dataset["index"]));
+      paint();
+    }
+    return;
+  }
+  if (action === "split-feedback") {
+    const button = target.closest<HTMLElement>("[data-question-id]");
+    const questionId = button?.dataset["questionId"];
+    if (questionId) {
+      const open = button.dataset["open"] === "true";
+      openSplitFeedback(questionId, open);
+      paint();
+      const form = document.querySelector<HTMLElement>(
+        `[data-question-answer="${CSS.escape(questionId)}"]`,
+      );
+      form
+        ?.querySelector<HTMLElement>(
+          open ? 'textarea[name="answer"]' : "[data-action=split-feedback]",
+        )
+        ?.focus();
     }
     return;
   }
@@ -918,13 +1189,14 @@ function onClick(event: MouseEvent): void {
       filter === "active" ||
       filter === "needs" ||
       filter === "done" ||
-      filter === "ci"
+      filter === "ci" ||
+      filter === "archived"
     )
       setIssueFilter({ state: filter });
   }
   if (action === "issue-owner") {
-    const owner = target.closest("[data-issue-owner]")?.getAttribute("data-issue-owner");
-    if (owner === "all" || owner === "mine") setIssueFilter({ owner });
+    const mine = target.closest("[data-issue-owner]")?.getAttribute("aria-pressed") === "true";
+    setIssueFilter({ owner: mine ? "all" : "mine" });
   }
   if (action === "issue-more") {
     showAllDone = !showAllDone;
@@ -934,6 +1206,11 @@ function onClick(event: MouseEvent): void {
     const filter = target.closest("[data-merge-lanes]")?.getAttribute("data-merge-lanes");
     if (filter === "all" || filter === "mine") setMergeSearch({ lanes: filter });
   }
+  if (action === "merge-expand") {
+    toggleMergeRow(target.closest("[data-action]")!);
+    paint();
+    return;
+  }
   if (action === "merge-search-clear") {
     setMergeSearch({ q: "" });
     document.querySelector<HTMLInputElement>("input[data-merge-search]")?.focus();
@@ -942,12 +1219,46 @@ function onClick(event: MouseEvent): void {
     const button = target.closest<HTMLButtonElement>("button[data-evidence]");
     if (button) evidencePage.value?.copyLink(button.dataset.evidence ?? "", button);
   }
+  if (action === "follow-up-start" || action === "follow-up-dismiss") {
+    const button = target.closest<HTMLButtonElement>("button[data-follow-up-item]");
+    if (button && !button.disabled) void decideFollowUp(button, action === "follow-up-start");
+    return;
+  }
+  if (action === "issue-pick") {
+    const box = target.closest<HTMLInputElement>("input[data-issue-pick]");
+    const row = box?.closest<HTMLElement>(".issue-row");
+    if (!box || !row) return;
+    if (box.checked) selectedIssueIds.add(box.dataset.issuePick ?? "");
+    else selectedIssueIds.delete(box.dataset.issuePick ?? "");
+    markIssueSelection(row);
+    bulkArchive.sync(document.querySelector(".issue-list"));
+    return;
+  }
+  if (action === "issue-bulk") {
+    const button = target.closest<HTMLButtonElement>("button[data-issue-bulk]");
+    const root = document.querySelector(".issue-list");
+    if (button && root && !button.disabled)
+      void bulkArchive.start(root, button.dataset.issueBulk === "archive");
+    return;
+  }
+  if (action === "issue-bulk-retry") {
+    void bulkArchive.retry();
+    return;
+  }
+  if (action === "work-archive") {
+    const button = target.closest<HTMLButtonElement>("button[data-work-archive]");
+    if (button && !button.disabled)
+      void setWorkArchived(button, button.dataset.workArchive === "archive");
+    return;
+  }
   const holder = target.closest("[data-item]");
   const itemId = holder?.getAttribute("data-item") ?? "";
   const attempt = Number(holder?.getAttribute("data-attempt") ?? "");
   const checkId = holder?.getAttribute("data-check") ?? "";
   if (!itemId || !Number.isInteger(attempt) || attempt < 1) return;
   if (action === "section-toggle") {
+    // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
+    if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }
@@ -974,7 +1285,8 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-check-select") {
     if (closeoutChecks(itemId, attempt).some((check) => check.id === checkId)) {
-      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = checkId;
+      const open = holder?.getAttribute("data-open") === "true";
+      (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = open ? "" : checkId;
       paint();
     }
   }
@@ -1029,7 +1341,7 @@ function loadOpenLogs(refreshLive = false): boolean {
   if (openIssue(currentRoute()) === null) return false;
   let started = false;
   const rows = document.querySelectorAll<HTMLElement>(
-    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][aria-pressed="true"]',
+    '#page-content [data-action="toggle-check"][aria-expanded="true"], #page-content [data-action="issue-check-select"][data-open="true"]',
   );
   for (const row of rows) {
     const itemId = row.dataset.item ?? "";
@@ -1197,9 +1509,20 @@ document.addEventListener("keydown", (event) => {
     event.altKey ||
     event.shiftKey ||
     typing(event.target) ||
-    document.querySelector('dialog[open], [role="dialog"], .issue-picker:popover-open')
+    document.querySelector(
+      'dialog[open], [role="dialog"], :is(.issue-picker, .work-panel):popover-open',
+    )
   )
     return;
+  if (event.key === "c") {
+    const open = document.querySelector<HTMLElement>(
+      `[data-panel-open="${NEW_WORK_PANEL}"]:not([hidden])`,
+    );
+    if (!open) return;
+    event.preventDefault();
+    open.click();
+    return;
+  }
   if (!["j", "k", "x"].includes(event.key)) return;
   const target = event.target instanceof Element ? event.target : null;
   const rows = [...document.querySelectorAll<HTMLElement>(".issue-row:not([hidden])")];
@@ -1239,6 +1562,8 @@ function markIssueSelection(row: HTMLElement): void {
   row
     .querySelector("[data-issue-open]")
     ?.setAttribute("aria-description", selected ? "Selected" : "");
+  const box = row.querySelector<HTMLInputElement>("input[data-issue-pick]");
+  if (box) box.checked = selected;
 }
 
 const ISSUE_OWNER_STORAGE = "paws.issues.owner";
@@ -1280,8 +1605,11 @@ function applyIssueFilter(search = router.state.location.search): void {
   if (!root) return;
   const filter = issueFilterFromSearch(search, savedIssueOwner());
   const viewerId = signedInUserId();
-  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-owner]"))
-    button.setAttribute("aria-pressed", String(button.dataset.issueOwner === filter.owner));
+  const mine = root.querySelector<HTMLButtonElement>("[data-issue-owner]");
+  if (mine) {
+    mine.setAttribute("aria-pressed", String(filter.owner === "mine"));
+    mine.textContent = filter.owner === "mine" ? "Mine" : "+ Mine";
+  }
   for (const [kind, label] of [
     ["project", "Project"],
     ["agent", "Agent"],
@@ -1294,12 +1622,13 @@ function applyIssueFilter(search = router.state.location.search): void {
     if (chip) {
       chip.textContent = filter[kind] ? `${label}: ${match?.textContent}` : `+ ${label}`;
       chip.setAttribute("title", chip.textContent);
+      chip.toggleAttribute("data-active", filter[kind] !== "");
     }
   }
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0 };
+  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
@@ -1311,22 +1640,22 @@ function applyIssueFilter(search = router.state.location.search): void {
         issueAgent: agent,
         issueSearch: text,
         issueOwnerId: ownerId,
+        issueArchived: archived,
       } = row.dataset;
-      const matches = issueRowMatches(
-        { state, project, agent, text, ownerId },
-        { ...filter, state: "all" },
-        viewerId,
-      );
-      if (matches) {
-        counts.all += 1;
-        if (groupKey === "ci") counts.ci += 1;
-        if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+      const isArchived = archived === "true";
+      const entry = { archived: isArchived, state, group: groupKey, project, agent, text, ownerId };
+      if (issueRowMatches(entry, { ...filter, state: isArchived ? "archived" : "all" }, viewerId)) {
+        if (isArchived) counts.archived += 1;
+        else {
+          counts.all += 1;
+          if (groupKey === "ci") counts.ci += 1;
+          if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+        }
       }
-      const show =
-        matches &&
-        (filter.state === "all" || filter.state === (filter.state === "ci" ? groupKey : state));
+      const show = issueRowMatches(entry, filter, viewerId);
       if (show) count += 1;
       row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
+      if (row.hidden) selectedIssueIds.delete(row.dataset.issueId ?? "");
       markIssueSelection(row);
     }
     const groupCount = group.querySelector(".ds-count");
@@ -1347,7 +1676,10 @@ function applyIssueFilter(search = router.state.location.search): void {
     button.setAttribute("aria-pressed", String(state === filter.state));
     const count = button.querySelector(".ds-count");
     if (count) count.textContent = String(counts[state]);
+    if (state === "ci")
+      button.hidden = filter.state !== "ci" && !root.querySelector('[data-issue-group="ci"]');
   }
+  bulkArchive.sync(root);
 }
 
 function currentEngine(): string {

@@ -1,6 +1,10 @@
 export const TASK_MODES = ["code", "answer", "artifact", "plan"] as const;
 export type TaskMode = (typeof TASK_MODES)[number];
 
+export const PROPOSED_PRIORITIES = ["high", "normal", "low"] as const;
+export type ProposedPriority = (typeof PROPOSED_PRIORITIES)[number];
+
+/* Why: Modes that end in one Linear response instead of a pull request. */
 export type ResponseTaskMode = Exclude<TaskMode, "code">;
 
 export function isResponseTaskMode(mode: TaskMode | null | undefined): mode is ResponseTaskMode {

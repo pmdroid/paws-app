@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { JOB_KIND } from "../core";
+import { closesIssue, JOB_KIND, type SubIssueDraft } from "../core";
 import {
   applyWorkItemEventSteps,
   beginMergeCallSteps,
@@ -31,6 +31,7 @@ import {
   type Steps,
   type WorkItemRecord,
   getItemCandidate,
+  mcpWorkOriginSteps,
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
@@ -170,6 +171,7 @@ export type MergeCapabilities = OrderCapabilities & {
   ciRerunLimit?(item: WorkItemRecord): Promise<number | undefined>;
   completed(): unknown;
   announceMerged?(q: Q, item: WorkItemRecord): Steps<void>;
+  keepLeftForLater?(q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]): Steps<void>;
 };
 
 async function reviewBeforePublish(
@@ -225,7 +227,7 @@ async function rerunCiForMerge(
   const result = await rerunItemCi({
     store,
     itemId: item.id,
-    label: item.linearIdentifier,
+    label: item.key,
     reason: proof ? proven : CANCELLED_CI_RERUN,
     github: {
       ...github,
@@ -272,7 +274,7 @@ async function rerunInfrastructureFailure(
   const result = await rerunItemCi({
     store,
     itemId: item.id,
-    label: item.linearIdentifier,
+    label: item.key,
     reason: "CI failed before running repository code",
     github: { ...request, candidate: { head, runs: runIds } },
     now: caps.now,
@@ -339,6 +341,8 @@ export async function advanceMerge(
   const published = await caps.publish(item);
   if ("kind" in published) return published;
   const riskApproval = await caps.riskApproval(item, published);
+  // Invariant: Work added through MCP merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
+  const exactHeadOnly = (await store.run((q) => mcpWorkOriginSteps(q, item.id))) !== null;
   if (await caps.stopped()) return { kind: "obsolete" };
   const { repository, github, pull } = published;
   const { voice } = caps;
@@ -391,7 +395,8 @@ export async function advanceMerge(
     worktree: published.worktree,
     ...(published.ref ? { ref: published.ref } : {}),
     ...(published.storedCandidate ? { storedCandidate: true } : {}),
-    issue: item.linearIdentifier,
+    issue: item.key,
+    ...(closesIssue(item) ? {} : { closes: false }),
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),
     owner: repository.owner,
@@ -431,10 +436,14 @@ export async function advanceMerge(
     facts: async (facts) => {
       facts.readiness = await collectCiFailure(merge, pull.number, facts.head, facts.readiness);
       mainPolicy = await caps.policyDigests(item, published.worktree);
-      return mergeFacts(store, item.id, facts, mainPolicy, mergeSettings.mainMoved, {
-        head: published.head,
-        approval: riskApproval,
-      });
+      const risk =
+        exactHeadOnly && facts.head !== published.head
+          ? {
+              head: facts.head,
+              approval: await caps.riskApproval(item, { ...published, head: facts.head }),
+            }
+          : { head: published.head, approval: riskApproval };
+      return mergeFacts(store, item.id, facts, mainPolicy, mergeSettings.mainMoved, risk);
     },
     rebase: async (facts) => {
       const rebased =
@@ -646,7 +655,15 @@ export async function advanceMerge(
       base: step.base,
       head: step.head,
     });
-  if (step.kind === "ask_risk") return holdForRisk(store, item, caps, published);
+  if (step.kind === "ask_risk")
+    return holdForRisk(
+      store,
+      item,
+      caps,
+      exactHeadOnly && turn.kind === "blocked" && turn.pull.head !== published.head
+        ? { ...published, head: turn.pull.head }
+        : published,
+    );
   if (step.kind === "reverify") {
     await reverify(merge, step, input.jobId);
     if (step.rebased) await voice.flush();
@@ -937,9 +954,7 @@ async function updateOnGitHub(
   });
   signal.throwIfAborted();
   if (!("refused" in updated)) return updated;
-  journal(
-    `item ${item.linearIdentifier} rebases without GitHub's update-branch: ${updated.refused}`,
-  );
+  journal(`item ${item.key} rebases without GitHub's update-branch: ${updated.refused}`);
   const moved = updated.moved;
   if (moved)
     await store.run((q) =>
@@ -1001,7 +1016,7 @@ async function rebaseOnRunner(
     if (!("refused" in adopted)) return adopted;
     reason = `refused ${asked.head.slice(0, 7)}: ${adopted.refused}`;
   }
-  journal(`item ${item.linearIdentifier} rebases on the control plane: runner rebase ${reason}`);
+  journal(`item ${item.key} rebases on the control plane: runner rebase ${reason}`);
   return rebaseOntoMain(asked.outcome === "rebased" ? { ...lane, expectedHead: asked.head } : lane);
 }
 
@@ -1028,7 +1043,7 @@ async function mergedOutsideLane(
   await store.run((q) => leaveMergeQueueSteps(q, item.id));
   await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
   journal(
-    `item ${item.linearIdentifier} merged outside the merge lane: #${merge.pullNumber} at ${merge.mergeSha ?? "unknown commit"}`,
+    `item ${item.key} merged outside the merge lane: #${merge.pullNumber} at ${merge.mergeSha ?? "unknown commit"}`,
   );
   if (await caps.stopped()) {
     await completeMerged(store, item, caps);
@@ -1044,7 +1059,12 @@ async function completeMerged(
   announce?: MergeCapabilities["announceMerged"],
 ): Promise<void> {
   const completed = await store.transaction((q) =>
-    completeMergedItemSteps(q, { itemId: item.id, now: caps.now(), announce }),
+    completeMergedItemSteps(q, {
+      itemId: item.id,
+      now: caps.now(),
+      announce,
+      keepLeftForLater: caps.keepLeftForLater?.bind(caps),
+    }),
   );
   if (completed) await caps.completed();
 }
@@ -1078,7 +1098,7 @@ async function reverifyAfterRestart(
     });
   });
   if (job.inserted) emitJobReady(store);
-  journal(`item ${item.linearIdentifier} re-verifies: its merge call may have been in flight`);
+  journal(`item ${item.key} re-verifies: its merge call may have been in flight`);
 }
 
 async function dependencyWait(
@@ -1090,7 +1110,7 @@ async function dependencyWait(
   const blockers = read ? read.blockers : await store.run((q) => caps.dependencyHold(q, item.id));
   if (blockers === null) return null;
   const what = blockers.length ? blockers.join(", ") : "a blocking issue";
-  const message = `${item.linearIdentifier}: waiting for ${what}`;
+  const message = `${item.key}: waiting for ${what}`;
   await store.run((q) =>
     caps.voice.status(q, item, message, `${item.id}:merge-dependencies:${what}`),
   );
@@ -1168,10 +1188,6 @@ async function mergeFacts(
         : pull.review === "changes_requested"
           ? "changes_requested"
           : "satisfied",
-    /* Why: The approval was read for the published head. A head the lane rebased from it onto
-     * main is the same patch on a newer main, so it keeps the approval; any other head has none
-     * yet.
-     */
     riskApproval:
       pull.head === risk.head || (carried && risk.head === acceptedHead)
         ? risk.approval

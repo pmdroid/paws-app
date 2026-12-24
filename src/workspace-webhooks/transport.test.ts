@@ -85,3 +85,31 @@ test("pins validated DNS and TLS name, signs actual bytes, refuses redirects and
     }),
   ).toBe(202);
 });
+
+test("delivers to a tailnet hostname only when every answer is a Tailscale address", async () => {
+  const tailnet = { ...input, url: "https://hoot.tail1234.ts.net/hooks" };
+  const targets: string[] = [];
+  const post = (async (target: string | URL) => {
+    targets.push(target.toString());
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const answer = (addresses: [string, number][]) => async () =>
+    addresses.map(([address, family]) => ({ address, family }));
+  expect(await postWebhook(tailnet, { resolve: answer([["100.92.102.4", 4]]), post })).toBe(204);
+  expect(await postWebhook(tailnet, { resolve: answer([["fd7a:115c:a1e0::1", 6]]), post })).toBe(
+    204,
+  );
+  for (const addresses of [
+    [["10.0.0.5", 4]],
+    [["fd00::1", 6]],
+    [
+      ["100.92.102.4", 4],
+      ["192.168.1.2", 4],
+    ],
+  ] as [string, number][][])
+    await expect(postWebhook(tailnet, { resolve: answer(addresses), post })).rejects.toThrow();
+  await expect(
+    postWebhook(input, { resolve: answer([["100.92.102.4", 4]]), post }),
+  ).rejects.toThrow();
+  expect(targets).toEqual(["https://100.92.102.4/hooks", "https://[fd7a:115c:a1e0::1]/hooks"]);
+});

@@ -182,65 +182,6 @@ function serve(routes: Record<string, () => Response>, seen: Seen[]) {
 const file = (path: string, value: unknown) =>
   JSON.stringify([{ path, data: Buffer.from(JSON.stringify(value)).toString("base64") }]);
 
-test("grok reads one billing window with the CLI headers", async () => {
-  const seen: Seen[] = [];
-  let status = 200;
-  let period = "USAGE_PERIOD_TYPE_WEEKLY";
-  const server = serve(
-    {
-      "/v1/billing": () =>
-        Response.json(
-          {
-            config: {
-              credit_usage_percent: 37,
-              current_period: {
-                period_type: period,
-                start: "2027-01-01T00:00:00Z",
-                end: "2027-01-08T00:00:00Z",
-              },
-            },
-          },
-          { status },
-        ),
-    },
-    seen,
-  );
-  let time = 1800000000000;
-  const credential = file(".grok/auth.json", {
-    "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
-      key: "xai-key",
-      user_id: "user-42",
-      create_time: "2026-11-18T00:00:00Z",
-      expires_at: new Date(1900000000000).toISOString(),
-    },
-  });
-  try {
-    const read = createUsageReader(
-      { codex: "http://127.0.0.1:1", claude: "http://127.0.0.1:1", grok: server.url.origin },
-      () => time,
-    );
-    expect(await read("grok", credential)).toEqual([
-      { window: "Weekly", usedPercent: 37, resetsAt: Date.parse("2027-01-08T00:00:00Z") },
-    ]);
-    expect(seen[0]!.url.search).toBe("?format=credits");
-    expect(seen[0]!.headers["authorization"]).toBe("Bearer xai-key");
-    expect(seen[0]!.headers["x-xai-token-auth"]).toBe("xai-grok-cli");
-    expect(seen[0]!.headers["x-userid"]).toBe("user-42");
-    expect(seen[0]!.headers["x-grok-client-version"]).toBe("paws");
-    period = "USAGE_PERIOD_TYPE_MONTHLY";
-    expect((await read("grok", credential))[0]!.window).toBe("Monthly");
-    status = 500;
-    await expect(read("grok", credential)).rejects.toBeInstanceOf(UsageUnavailable);
-    status = 401;
-    await expect(read("grok", credential)).rejects.toBeInstanceOf(UsageCredentialExpired);
-    time = 1900000000000;
-    await expect(read("grok", credential)).rejects.toBeInstanceOf(UsageCredentialExpired);
-    expect(seen).toHaveLength(4);
-  } finally {
-    await server.stop(true);
-  }
-});
-
 test("opencode reads Go windows, falls back to budgets and saves nothing without either", async () => {
   const seen: Seen[] = [];
   let go = 200;

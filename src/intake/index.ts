@@ -1,3 +1,4 @@
+export { checkBlockerHolds } from "./item-order";
 export { asksForFreshStart, intakeDelegatedIssue, cycleMessage, queueMessage } from "./intake";
 export type { EarlierBranch, IntakeResult } from "./intake";
 export { orderByBlocks } from "./order";
@@ -14,9 +15,13 @@ export {
   recordItemDependenciesSteps,
   readyItemsSteps,
   syncItemDependencies,
-  delegationSnapshotsComplete,
 } from "./dependencies";
-export type { DependencyReadiness, DependencyReads } from "./dependencies";
+export type {
+  DependencyReadiness,
+  DependencyReads,
+  RunnerReleases,
+  RunningDeploy,
+} from "./dependencies";
 export {
   blockingIssuesSteps,
   delegationReadinessSteps,
@@ -27,6 +32,7 @@ export type { ReadinessHold, ReadinessPhase } from "./readiness";
 export {
   BLOCKED_RELATIONS_POLL_MS,
   createItemReconciler,
+  ReconciliationAuthorityChangedError,
   RELATIONS_POLL_MS,
   SWEEP_FULL_REFRESH_MS,
 } from "./reconciliation";
@@ -36,9 +42,8 @@ export {
   relationsPollIntervalMs,
 } from "./relations-poll";
 export type { IntakeReads, ItemChanges } from "./reconciliation";
-export { createPublicationReadiness } from "./publication";
+export { createPublicationGate, createPublicationReadiness } from "./publication";
 export type { PublicationCandidate, PublicationPhase } from "./publication";
-export { readExternalBlockerEvidence } from "./blocker-policy";
 export type { BlockerEvidence, MergeEvidence } from "./blocker-policy";
 export {
   STARTUP_PAUSE_WINDOW_MS,
@@ -57,3 +62,16 @@ export {
   closeoutChecksSteps,
   liftCheckHoldsSteps,
 } from "./check-hold";
+export {
+  MAX_WORK_DEPENDENCIES,
+  setWorkDependenciesSteps,
+  setWorkRelationsSteps,
+} from "./set-dependencies";
+export type {
+  SetWorkDependenciesInput,
+  SetWorkDependenciesResult,
+  SetWorkRelationsInput,
+  SetWorkRelationsResult,
+  WorkDependenciesRefusal,
+  WorkRelationsRefusal,
+} from "./set-dependencies";

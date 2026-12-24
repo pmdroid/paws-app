@@ -1,0 +1,133 @@
+import type { PluginDefinition, JsonValue, PluginSettingsSpec } from "./api";
+
+export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
+/* Invariant: Everything Paws stores for one sign-in. Core encrypts it and never reads inside it. */
+export type AgentCredential = Readonly<{
+  files: readonly AgentCredentialFile[];
+  expiresAt: number;
+}>;
+
+export interface AgentProvider {
+  definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
+  label: string;
+  settings: PluginSettingsSpec;
+  /* Invariant: Names an integration that ships in the runner. Never a command or a package. */
+  runnerIntegrationId: string;
+  signIns: readonly AgentSignIn[];
+  defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
+  restoresSessions: boolean;
+  models?(): readonly AgentModel[];
+  usage?(credential: AgentCredential): Promise<AgentUsageResult>;
+}
+
+export type AgentSignIn =
+  | AgentDeviceSignIn
+  | AgentBrowserSignIn
+  | AgentTokenSignIn
+  | AgentApiKeySignIn;
+
+export interface AgentRenewal {
+  refresh(credential: AgentCredential): Promise<AgentCredential>;
+  /* Invariant: The files a runner may have. They never contain the refresh token. */
+  runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];
+  revoke?(credential: AgentCredential): Promise<void>;
+  accountName?(credential: AgentCredential): string | null;
+}
+
+export interface AgentDeviceSignIn extends AgentRenewal {
+  kind: "device";
+  id: string;
+  billing: "subscription";
+  start(): Promise<AgentDevicePrompt>;
+  poll(prompt: AgentDevicePrompt): Promise<AgentDeviceResult>;
+}
+export type AgentDevicePrompt = Readonly<{
+  deviceId: string; // Security: secret, never shown
+  userCode: string;
+  verificationUri: string;
+  intervalSeconds: number;
+  expiresAt: number;
+}>;
+export type AgentDeviceResult =
+  | Readonly<{ state: "pending"; intervalSeconds?: number }>
+  | Readonly<{ state: "denied" | "expired" }>
+  | Readonly<{ state: "signed-in"; credential: AgentCredential }>;
+
+export interface AgentBrowserSignIn extends AgentRenewal {
+  kind: "browser";
+  id: string;
+  billing: "subscription";
+  /* Invariant: An admin must accept this before a member can use the sign-in. */
+  notice?: Readonly<{ text: string; url: string }>;
+  start(
+    options: Readonly<{ askConsentAgain: boolean }>,
+  ): Promise<Readonly<{ url: string; flow: JsonValue }>>; // Security: `flow` is secret
+  finish(
+    flow: JsonValue,
+    pastedAddress: string,
+  ): Promise<
+    | Readonly<{ state: "signed-in"; credential: AgentCredential }>
+    | Readonly<{ state: "ask-consent-again"; message?: string }>
+    | Readonly<{ state: "refused"; message: string; canRetry: boolean }>
+  >;
+}
+
+export interface AgentTokenSignIn {
+  kind: "token";
+  id: string;
+  billing: "subscription";
+  help: string;
+  check(token: string): Promise<AgentCredential | null>;
+}
+
+export interface AgentApiKeySignIn {
+  kind: "api-key";
+  id: string;
+  billing: "api_key";
+  vendor: string;
+  check(key: string): Promise<boolean>;
+}
+
+export type AgentModel = Readonly<{
+  id: string;
+  label: string;
+  efforts: readonly string[];
+  fast: boolean;
+}>;
+export type AgentUsageResult =
+  | Readonly<{
+      state: "ok";
+      limits: readonly Readonly<{
+        window: string;
+        usedPercent: number;
+        resetsAt: number | null;
+      }>[];
+    }>
+  | Readonly<{ state: "sign-in-refused"; retryAfterMs: number | null }>
+  | Readonly<{
+      state: "unavailable";
+      code: "token-expired" | "no-access" | "vendor-error";
+      message: string;
+    }>;
+
+export type AgentSessionRef = Readonly<{ sessionId: string; cwd: string }>;
+export type AgentFileSession = Readonly<{
+  kind: "files";
+  validId(sessionId: string): boolean;
+  find(
+    list: (folder: string) => readonly string[],
+    session: AgentSessionRef,
+  ): readonly string[] | null;
+  accepts(path: string, session: AgentSessionRef): boolean;
+}>;
+
+/* Invariant: Core runs these arguments against the installed agent program, without a shell. */
+export type AgentCommandSession = Readonly<{
+  kind: "commands";
+  validId(sessionId: string): boolean;
+  exportArgs(session: AgentSessionRef): readonly string[];
+  /* Invariant: When an import can silently do nothing, require this exact stdout line before ACP load. */
+  importConfirmation?(session: AgentSessionRef): string;
+  importArgs(session: AgentSessionRef, file: string): readonly (readonly string[])[];
+}>;
+export type AgentSessionSupport = AgentFileSession | AgentCommandSession;

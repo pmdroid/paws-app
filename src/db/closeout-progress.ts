@@ -470,14 +470,6 @@ export type AcceptedCloseoutReviews = {
   reviews: Array<Pick<CloseoutStepRecord, "id" | "attempt" | "failOn" | "preExisting">>;
 };
 
-export async function acceptedCloseoutReviews(
-  store: Db,
-  itemId: string,
-  head: string | null,
-): Promise<AcceptedCloseoutReviews | null> {
-  return store.run((q) => acceptedCloseoutReviewsSteps(q, itemId, head));
-}
-
 export function* acceptedCloseoutReviewsSteps(
   q: Q,
   itemId: string,
@@ -503,36 +495,6 @@ export function* acceptedCloseoutReviewsSteps(
   return { taskId: run.taskId, head: run.head, reviews: yield* reviewStepsSteps(q, run.id) };
 }
 
-export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
-
-export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
-  const { closeoutProgress } = q.t;
-  const at = sql`COALESCE(${closeoutProgress.finishedAt}, ${closeoutProgress.updatedAt})`;
-  const runs = yield* q.all(
-    q.orm
-      .select({
-        id: closeoutProgress.id,
-        itemId: closeoutProgress.itemId,
-        taskId: closeoutProgress.taskId,
-        head: closeoutProgress.head,
-        at: at.mapWith(Number),
-      })
-      .from(closeoutProgress)
-      .where(eq(closeoutProgress.decision, "accepted"))
-      .orderBy(at, closeoutProgress.id),
-  );
-  const accepted: AcceptedCloseoutRun[] = [];
-  for (const run of runs)
-    accepted.push({
-      itemId: run.itemId,
-      taskId: run.taskId,
-      head: run.head,
-      at: run.at,
-      reviews: yield* reviewStepsSteps(q, run.id),
-    });
-  return accepted;
-}
-
 function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutReviews["reviews"]> {
   const { closeoutStep } = q.t;
   const steps = yield* q.all(
@@ -553,13 +515,6 @@ function* reviewStepsSteps(q: Q, progressId: string): Steps<AcceptedCloseoutRevi
     failOn: step.failOn as CloseoutStepRecord["failOn"],
     preExisting: indexes(step.preExisting),
   }));
-}
-
-export async function closeoutHeadsStarted(
-  store: Db,
-  itemId: string,
-): Promise<Map<string, number>> {
-  return store.run((q) => closeoutHeadsStartedSteps(q, itemId));
 }
 
 export function* closeoutHeadsStartedSteps(q: Q, itemId: string) {
@@ -703,6 +658,26 @@ export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressSt
       { state: step.state as CloseoutStepRecord["state"] },
     ]);
   return runs.map((run) => ({ ...run, steps: steps.get(run.id) ?? [] }));
+}
+
+export function* latestCloseoutDecisionsSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<Map<string, string | null>> {
+  const { closeoutProgress } = q.t;
+  if (itemIds.length === 0) return new Map();
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: closeoutProgress.itemId,
+        head: closeoutProgress.head,
+        decision: closeoutProgress.decision,
+      })
+      .from(closeoutProgress)
+      .where(inArray(closeoutProgress.itemId, [...itemIds]))
+      .orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
+  );
+  return new Map(rows.map((row) => [`${row.itemId} ${row.head}`, row.decision]));
 }
 
 function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRecord {

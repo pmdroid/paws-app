@@ -1,0 +1,29 @@
+DROP TABLE "improvement" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_action" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_criterion" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_decision" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_delegation" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_delivery" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_delivery_attempt" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_issue_sync" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_outcome" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_proposal" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_source" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_sweep" CASCADE;--> statement-breakpoint
+DROP TABLE "improvement_work" CASCADE;--> statement-breakpoint
+DROP TABLE "retro" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_artifact" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_attempt" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_collection_lock" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_coverage_gap" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_dispatch" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_evidence" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_generation" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_item" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_occurrence" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_repository" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_schedule_runtime" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_settings_revision" CASCADE;--> statement-breakpoint
+DROP TABLE "retro_watermark" CASCADE;--> statement-breakpoint
+-- Their recurring jobs have no handler any more; left in place they would count as due work forever.
+DELETE FROM "job" WHERE "queue" IN ('retro.dispatch', 'retro.schedule', 'improvements.delivery', 'improvements.outcomes.sync');

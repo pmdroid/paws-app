@@ -47,7 +47,3 @@ export async function listHooks(store: Db): Promise<WorkspaceHook[]> {
 export async function saveHook(store: Db, hook: WorkspaceHook, now: number): Promise<void> {
   await store.run((q) => saveHookSteps(q, hook, now));
 }
-
-export async function deleteHook(store: Db, id: string): Promise<WorkspaceHook | null> {
-  return store.run((q) => deleteHookSteps(q, id));
-}

@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { expect, test } from "bun:test";
 import { asc, count, eq, sql } from "drizzle-orm";
@@ -26,7 +27,7 @@ import {
   type AcceptedLinearEvent,
   type PolledActivity,
 } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
 import { elicitationBody, findOpenQuestion, getQuestion } from "../src/questions";
 import { answerPg as answerAsked } from "./questions";
 import { seed } from "./pglite-fixtures";

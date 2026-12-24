@@ -27,11 +27,12 @@ const CHILDREN_QUERY = `query IssueSnapshot($id: String!, $after: String) {
     description
     team { id }
     project { id name lead { id } }
+    labels(first: 100) { nodes { name } }
     assignee { id }
     priority
     state { type }
     children(first: 50, after: $after) {
-      nodes { id identifier title url description subIssueSortOrder state { type } team { id } project { id name lead { id } } assignee { id } priority }
+      nodes { id identifier title url description subIssueSortOrder state { type } team { id } project { id name lead { id } } labels(first: 100) { nodes { name } } assignee { id } priority }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -41,11 +42,11 @@ const RELATIONS_QUERY = `query IssueRelations($id: String!, $relationsAfter: Str
   issue(id: $id) {
     id
     relations(first: 50, after: $relationsAfter) @include(if: $includeRelations) {
-      nodes { type issue { id } relatedIssue { id } }
+      nodes { type issue { id state { type } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
     inverseRelations(first: 50, after: $inverseAfter) @include(if: $includeInverse) {
-      nodes { type issue { id } relatedIssue { id } }
+      nodes { type issue { id state { type } labels(first: 100) { nodes { name } } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -394,7 +395,17 @@ function pushEdges(
     const key = `${blockerLinearIssueId}|${blockedLinearIssueId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    edges.push({ blockerLinearIssueId, blockedLinearIssueId });
+    const stateType = readString(dig(issue, ["state"]) ?? {}, "type");
+    const labelNodes = dig(issue, ["labels"])?.["nodes"];
+    const labels = Array.isArray(labelNodes)
+      ? labelNodes.flatMap((label) => (isRecord(label) && readString(label, "name")) || [])
+      : null;
+    edges.push({
+      blockerLinearIssueId,
+      blockedLinearIssueId,
+      ...(stateType === null ? {} : { blockerStateType: stateType }),
+      ...(labels ? { blockerLabels: labels } : {}),
+    });
   }
 }
 

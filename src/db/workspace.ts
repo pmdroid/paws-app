@@ -6,17 +6,17 @@ import type { workspaceSession } from "./schema-pg";
 export type WorkspaceRole = "admin" | "member";
 type WorkspaceRecord = {
   id: string;
-  organizationId: string;
+  organizationId: string | null;
   name: string;
 };
 export type WorkspaceMember = {
   workspaceId: string;
   userId: string;
-  linearUserId: string;
+  linearUserId: string | null;
   name: string;
   email: string;
   role: WorkspaceRole;
-  source: "linear" | "manual";
+  source: "linear" | "manual" | "invite";
   active: boolean;
   revokedAt: number | null;
   revokedBy: string | null;
@@ -25,11 +25,17 @@ export type WorkspaceMember = {
 };
 export const MEMBERSHIP_BACKSTOP_MS = 6 * 60 * 60_000;
 
+export function standaloneTeamId(workspaceId: string): string {
+  return workspaceId;
+}
+
 export function membershipFresh(member: WorkspaceMember, now: number): boolean {
   return member.checkedAt <= now && now - member.checkedAt < MEMBERSHIP_BACKSTOP_MS;
 }
 
 export type WorkspaceSession = typeof workspaceSession.$inferSelect;
+
+const SESSION_SEEN_INTERVAL_MS = 60_000;
 
 function* findWorkspaceSteps(q: Q, column: "id" | "linearOrganizationId", value: string) {
   const { workspace } = q.t;
@@ -52,6 +58,27 @@ export function* getWorkspaceSteps(q: Q, id: string) {
 
 export function* workspaceForOrganizationSteps(q: Q, organizationId: string) {
   return yield* findWorkspaceSteps(q, "linearOrganizationId", organizationId);
+}
+
+export function* standaloneWorkspaceSteps(q: Q) {
+  const { workspace } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        id: workspace.id,
+        organizationId: workspace.linearOrganizationId,
+        name: workspace.name,
+      })
+      .from(workspace)
+      .where(isNull(workspace.linearOrganizationId))
+      .orderBy(asc(workspace.createdAt))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
+export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | null> {
+  return store.run((q) => standaloneWorkspaceSteps(q));
 }
 
 export async function workspaceForOrganization(
@@ -266,7 +293,11 @@ export function* applyLinearUserChangeSteps(q: Q, input: LinearUserChange) {
   return true;
 }
 
-type WorkspaceBootstrapInput = { tokenHash: string; organizationId: string; expiresAt: number };
+type WorkspaceBootstrapInput = {
+  tokenHash: string;
+  organizationId: string | null;
+  expiresAt: number;
+};
 
 export function* createWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapInput) {
   yield* q.exec(q.orm.insert(q.t.workspaceBootstrap).values(input));
@@ -290,7 +321,9 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .where(
         and(
           eq(bootstrap.tokenHash, input.tokenHash),
-          eq(bootstrap.organizationId, input.organizationId),
+          input.organizationId === null
+            ? isNull(bootstrap.organizationId)
+            : eq(bootstrap.organizationId, input.organizationId),
           gt(bootstrap.expiresAt, input.now),
           isNull(bootstrap.consumedAt),
         ),
@@ -298,8 +331,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .returning({ tokenHash: bootstrap.tokenHash }),
   );
   if (claimed.length !== 1) throw new Error("Workspace bootstrap is invalid or expired.");
-  if ((yield* workspaceForOrganizationSteps(q, input.organizationId)) !== null)
-    throw new Error("This workspace already has an admin.");
+  const existing =
+    input.organizationId === null
+      ? yield* standaloneWorkspaceSteps(q)
+      : yield* workspaceForOrganizationSteps(q, input.organizationId);
+  if (existing !== null) throw new Error("This workspace already has an admin.");
   yield* q.exec(
     q.orm.insert(workspace).values({
       id: input.id,
@@ -343,25 +379,37 @@ export async function saveWorkspaceSession(store: Db, session: WorkspaceSession)
   await store.run((q) => saveWorkspaceSessionSteps(q, session));
 }
 
-export function* readWorkspaceSessionSteps(q: Q, tokenHash: string, now: number, lifetime: number) {
+/* Why: `hold` locks the row until the surrounding transaction ends, so a sign-out waits for a write that was checked against this session. */
+export function* readWorkspaceSessionSteps(
+  q: Q,
+  tokenHash: string,
+  now: number,
+  lifetime: number,
+  hold = false,
+) {
   const { workspaceSession } = q.t;
-  const session = yield* q.one(
-    q.orm
-      .select()
-      .from(workspaceSession)
-      .where(and(eq(workspaceSession.tokenHash, tokenHash), gt(workspaceSession.expiresAt, now))),
-  );
+  const live = q.orm
+    .select()
+    .from(workspaceSession)
+    .where(and(eq(workspaceSession.tokenHash, tokenHash), gt(workspaceSession.expiresAt, now)));
+  const session = yield* q.one(hold ? live.for("no key update") : live);
   if (session === undefined) {
     yield* deleteWorkspaceSessionSteps(q, tokenHash);
     return null;
   }
   if (now < session.authenticatedAt) return null;
+  if (now - session.lastSeenAt < SESSION_SEEN_INTERVAL_MS) return session;
   const expiresAt = now + lifetime;
   yield* q.exec(
     q.orm
       .update(workspaceSession)
       .set({ lastSeenAt: now, expiresAt })
-      .where(eq(workspaceSession.tokenHash, tokenHash)),
+      .where(
+        and(
+          eq(workspaceSession.tokenHash, tokenHash),
+          eq(workspaceSession.lastSeenAt, session.lastSeenAt),
+        ),
+      ),
   );
   return { ...session, lastSeenAt: now, expiresAt };
 }
@@ -535,7 +583,7 @@ export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
   const rows = yield* q.all(
     q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
   );
-  return rows.map((row) => row.id);
+  return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
 }
 
 export async function workspaceOrganizationIds(store: Db, limit: number): Promise<string[]> {

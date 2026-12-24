@@ -205,7 +205,12 @@ test("create_issue records the filed issue once, also when the same call is retr
   const filed = tracker.agentIssues.at(-1)!;
   expect(await db.run((q) => itemFiledIssuesSteps(q, "item"))).toEqual([
     expect.objectContaining({
-      ...{ itemId: "item", linearIssueId: filed.id, identifier: filed.identifier },
+      ...{
+        itemId: "item",
+        sourceKind: "linear",
+        sourceRef: filed.id,
+        identifier: filed.identifier,
+      },
       ...{ title: "Follow-up", url, started: true, runId: run.id },
     }),
   ]);

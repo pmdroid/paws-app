@@ -1,3 +1,5 @@
+import { sessionCallbacks } from "./session-callback";
+import type { AgentSessionRef, AgentFileSession } from "../plugins";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -17,12 +19,12 @@ import {
 } from "node:fs";
 import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
-import { codexRolloutSession, GROK_EXCLUDED_FILES, grokCwdFolder } from "./session-snapshot";
+import { safeSessionPath } from "./session-snapshot";
 
 export class SessionIntegrityError extends Error {}
 export class SessionUnpackError extends Error {}
 
-const CLAUDE_PROJECT_NAME_LIMIT = 200;
+/* Invariant: The most a restored session may unpack to, against a bundle that inflates without end. */
 const MAX_UNPACKED_BYTES = 17_179_869_184;
 const HEADER_LIMIT = 8_192;
 const DATA_MARKER = ',"data":"';
@@ -44,61 +46,6 @@ function pathParts(path: string): string[] {
   if (
     path.startsWith("/") ||
     parts.some((part) => part === "" || part === "." || part === ".." || !SEGMENT.test(part))
-  )
-    refuse("The session bundle holds a path outside the session folder");
-  return parts;
-}
-
-function claudePath(path: string, cwd: string, sessionId: string): string[] {
-  const parts = pathParts(path);
-  const sanitized = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  const project = parts[2] ?? "";
-  if (
-    parts[0] !== ".claude" ||
-    parts[1] !== "projects" ||
-    !(sanitized.length <= CLAUDE_PROJECT_NAME_LIMIT
-      ? project === sanitized
-      : project.startsWith(`${sanitized.slice(0, CLAUDE_PROJECT_NAME_LIMIT)}-`)) ||
-    !(
-      (parts.length === 4 && parts[3] === `${sessionId}.jsonl`) ||
-      (parts.length > 4 && parts[3] === sessionId)
-    ) ||
-    parts.at(-1) === ".credentials.json"
-  )
-    refuse("The session bundle holds a path outside the session folder");
-  return parts;
-}
-
-function codexPath(path: string, sessionId: string): string[] {
-  const parts = pathParts(path);
-  if (
-    parts.length !== 6 ||
-    parts[0] !== ".codex" ||
-    parts[1] !== "sessions" ||
-    !/^\d{4}$/.test(parts[2]!) ||
-    !/^\d{2}$/.test(parts[3]!) ||
-    !/^\d{2}$/.test(parts[4]!) ||
-    codexRolloutSession(parts[5]!) !== sessionId
-  )
-    refuse("The session bundle holds a path outside the session folder");
-  return parts;
-}
-
-function grokPath(path: string, cwd: string, sessionId: string): string[] {
-  const folder = grokCwdFolder(cwd);
-  const parts = path.split("/");
-  /* Invariant: The encoded cwd holds `%`, which no other segment may; it must be this cwd's
-   * exactly.
-   */
-  pathParts([...parts.slice(0, 2), ...parts.slice(3)].join("/"));
-  if (
-    !folder ||
-    parts.length < 5 ||
-    parts[0] !== ".grok" ||
-    parts[1] !== "sessions" ||
-    parts[2] !== folder ||
-    parts[3] !== sessionId ||
-    GROK_EXCLUDED_FILES.has(parts.at(-1)!)
   )
     refuse("The session bundle holds a path outside the session folder");
   return parts;
@@ -132,39 +79,45 @@ function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
     throw new SessionIntegrityError("The session bundle does not match its checksum");
 }
 
-type BundleSource = { bundle: string; home: string; sizeBytes: number; sha256: string };
+type BundleSource = {
+  bundle: string;
+  home: string;
+  sizeBytes: number;
+  sha256: string;
+  maxUnpackedBytes?: number;
+};
 
-export function restoreClaudeSessionBundle(
-  options: BundleSource & { cwd: string; sessionId: string },
-): Promise<RestoredAgentSession> {
-  return restoreSessionBundle(options, (path) => {
-    const parts = claudePath(path, options.cwd, options.sessionId);
-    return { parts, session: parts.length === 4 };
-  });
-}
-
-export function restoreCodexSessionBundle(
-  options: BundleSource & { sessionId: string },
-): Promise<RestoredAgentSession> {
-  let seen = false;
-  return restoreSessionBundle(options, (path) => {
-    if (seen) refuse("The session bundle holds more than the Codex rollout");
-    seen = true;
-    return { parts: codexPath(path, options.sessionId), session: true };
-  });
-}
-
-/* Invariant: Unpacks a Grok bundle from `writeGrokSessionBundle`, as `restoreSessionBundle`: the
- * session folder, under the same encoded cwd it was saved from. The bundle must hold
- * `updates.jsonl`.
- */
-export function restoreGrokSessionBundle(
-  options: BundleSource & { cwd: string; sessionId: string },
-): Promise<RestoredAgentSession> {
-  return restoreSessionBundle(options, (path) => {
-    const parts = grokPath(path, options.cwd, options.sessionId);
-    return { parts, session: parts.length === 5 && parts[4] === "updates.jsonl" };
-  });
+export async function restoreFileSessionBundle(
+  support: AgentFileSession,
+  options: BundleSource & AgentSessionRef,
+) {
+  const ref = { sessionId: options.sessionId, cwd: options.cwd };
+  const invoke = sessionCallbacks();
+  if (!invoke(() => support.validId(ref.sessionId))) refuse("Invalid session id");
+  const tree = new Map<string, Set<string>>();
+  const seen = new Set<string>();
+  return restoreSessionBundle(
+    options,
+    (path) => {
+      const parts = pathParts(path);
+      if (!safeSessionPath(path) || !invoke(() => support.accepts(path, ref)) || seen.has(path))
+        refuse("The session bundle holds an unexpected file");
+      seen.add(path);
+      let folder = "";
+      for (const [index, name] of parts.entries()) {
+        const entries = tree.get(folder) ?? new Set<string>();
+        entries.add(index === parts.length - 1 ? name : name + "/");
+        tree.set(folder, entries);
+        folder = folder ? folder + "/" + name : name;
+      }
+      return { parts, session: true };
+    },
+    () => {
+      const expected = invoke(() => support.find((folder) => [...(tree.get(folder) ?? [])], ref));
+      if (!expected || expected.length !== seen.size || expected.some((path) => !seen.has(path)))
+        refuse("The session bundle is incomplete");
+    },
+  );
 }
 
 /* Invariant: Unpacks a session bundle into `home`, at the same paths it was saved from. The whole
@@ -177,6 +130,7 @@ export function restoreGrokSessionBundle(
 async function restoreSessionBundle(
   options: BundleSource,
   allowed: AllowedPath,
+  validate?: () => void,
 ): Promise<RestoredAgentSession> {
   const restored: RestoredAgentSession = { files: [], directories: [] };
   const source = openSync(options.bundle, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -225,7 +179,7 @@ async function restoreSessionBundle(
       const target = `${parent}/${parts.at(-1)}`;
       try {
         const info = lstatSync(target);
-        if (!info.isFile() || info.isSymbolicLink())
+        if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink())
           refuse("The session file on this runner is a link or not a file");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -244,7 +198,8 @@ async function restoreSessionBundle(
       if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) refuse("The session bundle data is malformed");
       const bytes = Buffer.from(base64, "base64");
       unpacked += bytes.length;
-      if (unpacked > MAX_UNPACKED_BYTES) refuse("The session bundle unpacks too large");
+      if (unpacked > Math.min(options.maxUnpackedBytes ?? MAX_UNPACKED_BYTES, MAX_UNPACKED_BYTES))
+        refuse("The session bundle unpacks too large");
       for (let written = 0; written < bytes.length;) written += writeSync(entry.fd, bytes, written);
     };
     const close = () => {
@@ -308,6 +263,7 @@ async function restoreSessionBundle(
       }
       if (state !== "header" || header.length || !sawSession)
         refuse("The session bundle is incomplete");
+      validate?.();
       return restored;
     } catch (error) {
       if (entry) {

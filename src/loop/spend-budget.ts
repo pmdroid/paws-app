@@ -18,6 +18,7 @@ import {
 } from "../db";
 import { effectiveItemLimits } from "../config";
 import { askWithLinkSteps } from "./link-ask";
+import { questionSession } from "./item-reads";
 import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
@@ -103,7 +104,8 @@ type Held = Hold & { now: number };
 export function* holdAtSpendSteps(q: Q, input: Held): Steps<boolean> {
   const { itemId, version, ...ask } = input;
   const item = yield* getWorkItemSteps(q, itemId);
-  if (!item?.sessionKey || item.version !== version || item.cancelRequested) return false;
+  if (!item || questionSession(item) === null || item.version !== version || item.cancelRequested)
+    return false;
   if (!["queued", "running", "recovering"].includes(item.state)) return false;
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
   const { question } = yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });

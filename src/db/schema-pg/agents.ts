@@ -195,7 +195,7 @@ export const agentSessionSnapshot = pgTable(
     check("agent_session_snapshot_check_1", sql`generation>0`),
     check(
       "agent_session_snapshot_check_2",
-      sql`agent IS NULL OR agent IN ('claude','codex','grok')`,
+      sql`agent IS NULL OR agent IN ('claude','codex','grok','opencode')`,
     ),
     check("agent_session_snapshot_check_3", sql`turn IS NULL OR turn>=0`),
     check("agent_session_snapshot_check_4", sql`size_bytes BETWEEN 0 AND 1073741824`),

@@ -1,3 +1,4 @@
+import { IMPLEMENTERS, isImplementer } from "../config";
 import {
   afterCommit,
   agentAccountOverviewSteps,
@@ -241,6 +242,7 @@ export function createRunnerModels(
       }
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
+      if (!isImplementer(source.agent)) continue;
       const priority = Number(waiting.has(sourceKey(source.runnerId, source.agent)));
       if (runnerId !== undefined && !priority) continue;
       ranked.push({ source, priority, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
@@ -468,7 +470,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
       ...(apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : []),
       ...(plan ? GOOGLE_AI_PLAN_MODELS.map((id) => ({ id, name: id, longContext: false })) : []),
     ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
-    for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
+    for (const agent of IMPLEMENTERS) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") {

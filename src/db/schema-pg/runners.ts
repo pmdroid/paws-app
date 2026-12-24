@@ -385,6 +385,7 @@ export const runnerFollowUp = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
     body: text().notNull(),
+    key: text(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
@@ -392,6 +393,7 @@ export const runnerFollowUp = pgTable(
       columns: [table.runId, table.generation, table.sequence],
       name: "runner_follow_up_run_id_generation_sequence_pk",
     }),
+    unique("runner_follow_up_key_unique").on(table.runId, table.generation, table.key),
     check("runner_follow_up_check_1", sql`sequence>0`),
   ],
 );

@@ -14,9 +14,14 @@ export function fixesLine(issue: string): string {
   return `Fixes ${issue}`;
 }
 
-export function pullRequestBody(issue: string, evidence: string): string {
+export function pullRequestBody(issue: string, evidence: string, closes = true): string {
   const body = evidence.trim();
+  if (!closes) return body === "" ? "" : `${body}\n`;
   return body === "" ? `${fixesLine(issue)}\n` : `${fixesLine(issue)}\n\n${body}\n`;
+}
+
+export function squashCommitMessage(issue: string, text: string, closes = true): string {
+  return closes ? `${fixesLine(issue)}\n\n${text.trim()}\n` : `${text.trim()}\n`;
 }
 
 export function githubHttpsUrl(owner: string, repo: string): string {

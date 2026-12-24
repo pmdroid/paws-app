@@ -1,4 +1,7 @@
 import { journalCaught } from "../journal";
+import { onSettingsVisit } from "./settings-loads";
+import { renderMarkup } from "./theme";
+import { settingsRow, settingsSection } from "./ui/design-markup";
 
 export type IssueViewMode = "simple" | "detailed";
 
@@ -17,31 +20,46 @@ export function readIssueViewMode(): IssueViewMode {
   }
 }
 
-export function renderIssueViewPreference(): string {
-  const mode = readIssueViewMode();
-  return `<section aria-labelledby="issue-display-heading"><h2 id="issue-display-heading" class="ds-settings-section">Display</h2><div class="ds-setting"><div><label for="issue-view-mode">Issue detail view</label><p id="issue-view-mode-hint" class="ds-hint">Simple shows progress and next steps. Detailed adds stage timings and check output. Saved in this browser only.</p></div><div class="ds-controls"><select id="issue-view-mode" aria-describedby="issue-view-mode-hint"><option value="simple"${mode === "simple" ? " selected" : ""}>Simple</option><option value="detailed"${mode === "detailed" ? " selected" : ""}>Detailed</option></select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p></div></div></section>`;
-}
-
-type IssueViewControl = {
-  value: string;
-  ownerDocument: { getElementById(id: string): { textContent: string | null } | null };
-  addEventListener(type: "change", callback: (event: Event) => void): void;
-};
-
-function changeIssueViewMode(event: Event): void {
-  const select = event.currentTarget as IssueViewControl | null;
-  if (!select) return;
-  const feedback = select.ownerDocument.getElementById("issue-view-mode-feedback");
+export function writeIssueViewMode(mode: IssueViewMode): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, parseMode(select.value));
-    if (feedback) feedback.textContent = "";
+    globalThis.localStorage?.setItem(STORAGE_KEY, mode);
+    return true;
   } catch (error) {
     journalCaught(error, "issue-view-preference.write", null);
-    select.value = readIssueViewMode();
-    if (feedback) feedback.textContent = "This browser could not save your preference.";
+    return false;
   }
 }
 
-export function mountIssueViewPreference(select: IssueViewControl | null): void {
-  select?.addEventListener("change", changeIssueViewMode);
+function issueViewMarkup(): string {
+  const mode = readIssueViewMode();
+  const options = (["simple", "detailed"] as const)
+    .map(
+      (value) =>
+        `<option value="${value}"${mode === value ? " selected" : ""}>${value === "simple" ? "Simple" : "Detailed"}</option>`,
+    )
+    .join("");
+  return `<div>${settingsSection("Display")}${settingsRow(
+    {
+      label: "Issue detail view",
+      controlId: "issue-view-mode",
+      hint: "Simple shows progress and next steps. Detailed adds stage timings and check output. Saved in this browser only.",
+    },
+    `<select id="issue-view-mode" aria-describedby="issue-view-mode-hint">${options}</select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p>`,
+  )}</div>`;
+}
+
+export function initializeIssueViewPreference(root: HTMLElement): void {
+  const section = document.createElement("section");
+  renderMarkup(section, issueViewMarkup());
+  root.append(section);
+  const select = section.querySelector<HTMLSelectElement>("#issue-view-mode")!;
+  const feedback = section.querySelector("#issue-view-mode-feedback")!;
+  onSettingsVisit("account", (shown) => {
+    if (shown) select.value = readIssueViewMode();
+  });
+  select.addEventListener("change", () => {
+    const stored = writeIssueViewMode(parseMode(select.value));
+    if (!stored) select.value = readIssueViewMode();
+    feedback.textContent = stored ? "" : "This browser could not save your preference.";
+  });
 }

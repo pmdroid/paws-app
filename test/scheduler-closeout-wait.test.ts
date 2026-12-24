@@ -5,7 +5,7 @@ import {
   enqueueJob,
   insertQueuedItem,
   insertRun,
-  pinnedSlotsReserved,
+  prioritySlotsReserved,
   putWorkspaceUser,
   runnerHasCapacity,
   syncWorkspaceMember,
@@ -104,13 +104,13 @@ test("a freed slot goes to the Closeout waiting for a review slot, not to a queu
   const { db, close, runAt, free } = await fixture([{ id: "X", since: NOW - 60_000 }]);
   try {
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW)).toBe(1);
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await runAt("X")).toBe(NOW + 2);
-    const reserved = await pinnedSlotsReserved(db, "A", "Y", NOW + 2);
+    const reserved = await prioritySlotsReserved(db, "A", "Y", NOW + 2);
     expect(await runnerHasCapacity(db, "A", NOW + 2, "", reserved)).toBe(false);
-    expect(await pinnedSlotsReserved(db, "A", "X", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "X", NOW + 2)).toBe(0);
     expect(await runnerHasCapacity(db, "A", NOW + 2, "", 0)).toBe(true);
   } finally {
     await close();
@@ -127,8 +127,8 @@ test("of two Closeouts waiting on one free slot, the older wait is placed first"
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await runAt("X2")).toBe(NOW + 2);
     expect(await runAt("X1")).toBe(BACKOFF);
-    expect(await pinnedSlotsReserved(db, "A", "X2", NOW + 2)).toBe(0);
-    expect(await pinnedSlotsReserved(db, "A", "X1", NOW + 2)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "X2", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "X1", NOW + 2)).toBe(1);
   } finally {
     await close();
   }

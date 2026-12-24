@@ -27,7 +27,7 @@ export default {
     "src/runner-backend/index.ts",
   ],
   summary:
-    "A retry leaves the runner named by the answered move, or by the automatic move after a first out-of-memory stop, and pins to the new runner.",
+    "A retry leaves the runner named by the answered move, or by the automatic move after a first out-of-memory stop, and prefers the new runner.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -96,8 +96,8 @@ export default {
       );
     await answer("oom", oomRun, OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_REASON);
     await pass();
-    const pinned = "waiting for a free slot on A, where its session runs (1 of 1 busy)";
-    proof.expect("retry here waits for A", (await holds())?.[0] === pinned, await holds());
+    const waiting = "Waiting for a free runner";
+    proof.expect("retry here waits for A", (await holds())?.[0] === waiting, await holds());
     await seed(db, (q) =>
       q.orm.update(q.t.question).set({ answer: RUNNER_MOVE }).where(eq(q.t.question.id, "oom")),
     );
@@ -160,6 +160,10 @@ export default {
     const verdicts = await db.run((q) =>
       itemRunnerVerdictsSteps(q, db, { itemId: "quieter", agent: "claude", now: NOW }),
     );
-    proof.expect("a restart pins to B after the retry", verdicts?.pinnedRunnerId === b, verdicts);
+    proof.expect(
+      "a restart prefers B after the retry",
+      verdicts?.runners.find((r) => r.rejection === null)?.id === b,
+      verdicts,
+    );
   },
 } satisfies Proof;

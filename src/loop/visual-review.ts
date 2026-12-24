@@ -1,9 +1,10 @@
 import { askSteps, restartSteps } from "./operations";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
+import { questionSession } from "./item-reads";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
-import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
+import { readEvidenceBytes, type EvidenceStorage, type VisualReviewBinding } from "../evidence";
 import { JOB_KIND } from "../core";
 import {
   setQuestionHandoffVersionSteps,
@@ -23,6 +24,7 @@ import {
   listVisualReviewsSteps,
   saveCheckpointSteps,
   saveVisualReviewMarksSteps,
+  workspaceReachesItemSteps,
   type Db,
   type Q,
   type Steps,
@@ -30,6 +32,7 @@ import {
   type VisualReviewMark,
 } from "../db";
 import { reviewMarkPath } from "./input-files";
+import { pawsIssueUrl } from "./open-findings";
 import { compareScreenshots } from "./screenshot-diff";
 import {
   acceptedVisualReviewsSteps,
@@ -47,6 +50,7 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
+  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   removeLinkAskUrlSteps,
@@ -58,7 +62,6 @@ import {
   VISUAL_REVIEW_ROUNDS,
   type StoredQuestion,
   type StoredVisualReview,
-  VISUAL_REVIEW_REMINDER,
 } from "../questions";
 
 type DueReview = { requirement: ResolvedEvidence; evidenceIds: string[] } | null;
@@ -185,8 +188,7 @@ export function* carryVisualReviewSteps(q: Q, input: CarryInput): Steps<StoredVi
 type PendingReview = { question: StoredQuestion; review: StoredVisualReview } | null;
 
 export function* pendingVisualReviewSteps(q: Q, item: WorkItemRecord): Steps<PendingReview> {
-  if (item.sessionKey === null) return null;
-  const question = yield* findOpenQuestionSteps(q, item.sessionKey);
+  const question = yield* findOpenQuestionSteps(q, item.sessionId);
   if (question?.itemId !== item.id) return null;
   if (question.kind !== "visual-review" && question.kind !== "link") return null;
   const review = yield* getVisualReviewSteps(q, question.id);
@@ -228,7 +230,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
   const current = yield* getWorkItemSteps(q, item.id);
   if (!reviewable(current)) return false;
   if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return false;
-  if (!linkAskAvailable(input.publicUrl) || current.sessionKey !== sessionId) {
+  if (!linkAskAvailable(input.publicUrl) || questionSession(current) !== sessionId) {
     yield* postNoteSteps(
       q,
       sessionId,
@@ -271,41 +273,7 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
 }
 
 export const VISUAL_REVIEW_NEEDS_LINK =
-  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply in Linear cannot approve screens.";
-
-export async function remindVisualReview(
-  store: Db,
-  questionId: string,
-  now: number,
-): Promise<boolean> {
-  const question = await store.run((q) => getQuestionSteps(q, questionId));
-  if (
-    question === null ||
-    question.status !== "open" ||
-    !(await store.run((q) => getVisualReviewSteps(q, questionId)))
-  )
-    return false;
-  const item = await store.run((q) => getWorkItemSteps(q, question.itemId));
-  if (item === null || item.state !== "awaiting_input" || item.cancelRequested) return false;
-  await store.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: question.sessionId,
-      delivery: "ordered",
-      idempotencyKey: `visual-review-reminder:${questionId}`,
-      payload: {
-        id: randomUUID(),
-        sessionId: question.sessionId,
-        questionId,
-        body: VISUAL_REVIEW_REMINDER,
-        options: [],
-      },
-      now,
-    }),
-  );
-  return true;
-}
+  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
 
 export function* postNoteSteps(
   q: Q,
@@ -374,6 +342,65 @@ export function* recordVisualReviewOutcomeSteps(
 export const VISUAL_REVIEW_REPLY_NOTE =
   "Sent your reply to the agent as the changes you want. A reply in Linear never approves the screens; approve them in Paws.";
 
+export function* visualReviewBindingValidSteps(
+  q: Q,
+  input: {
+    questionId: string;
+    item: WorkItemRecord;
+    review: StoredVisualReview;
+    binding: VisualReviewBinding;
+    linkAsk?: LinkAsk | null;
+    marks?: readonly VisualReviewMark[];
+  },
+): Steps<boolean> {
+  const { item, review, binding } = input;
+  const head = binding.headCommit.toLowerCase();
+  if (
+    review.kind !== "review" ||
+    review.outcome !== null ||
+    review.questionId !== input.questionId ||
+    review.itemId !== item.id ||
+    binding.itemId !== item.id ||
+    review.headCommit === null ||
+    review.headCommit.toLowerCase() !== head
+  )
+    return false;
+  if (
+    input.linkAsk &&
+    (input.linkAsk.kind !== "screenshots" ||
+      input.linkAsk.closedAt !== null ||
+      input.linkAsk.questionId !== input.questionId ||
+      input.linkAsk.itemId !== item.id ||
+      input.linkAsk.headCommit.toLowerCase() !== head)
+  )
+    return false;
+  const carried = new Set(review.carried.map((entry) => entry.evidenceId));
+  const evidenceIds = review.evidenceIds.filter((id) => !carried.has(id));
+  const bound = [...new Set(binding.evidenceIds)];
+  if (
+    bound.length !== binding.evidenceIds.length ||
+    evidenceIds.length !== bound.length ||
+    evidenceIds.some((id) => !bound.includes(id))
+  )
+    return false;
+  if (
+    pawsOnlySession(item) &&
+    !(yield* workspaceReachesItemSteps(q, item, {
+      workspaceId: binding.workspaceId,
+      sessionIds: [],
+    }))
+  )
+    return false;
+  for (const mark of input.marks ?? []) {
+    if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
+    const evidence = yield* getEvidenceSteps(q, mark.evidenceId);
+    if (evidence === null || evidence.itemId !== item.id || evidence.checkId !== review.checkId)
+      return false;
+  }
+  return true;
+}
+
+/* Why: A decision on the screenshots link ask, inside its transaction, after the question is answered. `approve` comes only from the item page and passes the check for the ask's head and files. `changes` comes from the page, with the drawn marks, or from a Linear reply. Returns false when the ask has no visual review, so the caller hands the decision back as usual. */
 export function* decideVisualReviewSteps(
   q: Q,
   input: {
@@ -506,6 +533,18 @@ export function* visualReviewApprovalsSteps(
   }));
 }
 
+/* Invariant: Where the visual review was answered, for the pull request note: the Linear conversation for work from Linear, else the item's Paws page, or Paws without a link when Paws has no public address. */
+async function reviewPlace(
+  store: Db,
+  item: WorkItemRecord,
+  publicUrl: string | null,
+): Promise<string> {
+  const linear = await linearConversationUrlAsync(store, item);
+  if (linear !== null) return `[Linear](<${linear}>)`;
+  const page = pawsIssueUrl(publicUrl, item);
+  return page === null ? "Paws" : `[Paws](<${page}>)`;
+}
+
 export async function visualReviewPullRequestNote(
   store: Db,
   item: WorkItemRecord,
@@ -517,7 +556,7 @@ export async function visualReviewPullRequestNote(
   );
   if (accepted.length === 0) return "";
   const evidence = await store.run((q) => listEvidenceSteps(q, item.id));
-  const question = await linearConversationUrlAsync(store, item.sessionKey, item.linearIdentifier);
+  const question = await reviewPlace(store, item, publicUrl);
   const linkAsked = new Set<string>();
   for (const review of accepted)
     if (
@@ -544,7 +583,7 @@ export async function visualReviewPullRequestNote(
           ? []
           : [
               !linkAsked.has(review.questionId)
-                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in [Linear](<${question}>).`
+                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
                 : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
             ]),
         ...carried,

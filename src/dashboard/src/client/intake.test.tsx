@@ -118,7 +118,8 @@ describe("intake queue and Linear budget on the overview", () => {
     });
     expect(performance).toContain('data-perf-section="services"');
     expect(performance).toContain("Linear, GitHub and the dashboard");
-    expect(performance).toContain("Linear budget: 1499 of 1500 requests left this hour");
+    expect(performance).toContain("1,499 of 1,500 left");
+    expect(performance).toContain("No hold active");
   });
 
   test("a waiting intake shows even before any issue exists", () => {

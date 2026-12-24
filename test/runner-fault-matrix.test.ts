@@ -106,7 +106,7 @@ test.each([
   [
     "no paired runner",
     "unpaired",
-    "No available paired runner can access this Linear task repository",
+    "No available paired runner can access this task's repository",
     1,
   ],
 ] as const)(

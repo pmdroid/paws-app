@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   aliasedTable,
   and,
@@ -38,15 +39,6 @@ export function* getCandidatePathsSteps(q: Q, itemId: string, head: string) {
   if (!Array.isArray(paths) || !paths.every((path) => typeof path === "string"))
     throw new Error("Invalid stored candidate paths");
   return paths as string[];
-}
-
-// Invariant: Exact-head changed paths. Unknown paths must never be mistaken for an empty change.
-export async function getCandidatePaths(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<string[] | null> {
-  return store.run((q) => getCandidatePathsSteps(q, itemId, head));
 }
 
 export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
@@ -120,7 +112,7 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
     q.orm
       .select({
         itemId: rebaseReturn.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         owner: workItemRepository.owner,
         repo: workItemRepository.repo,
         files: jsonText(rebaseReturn.files),

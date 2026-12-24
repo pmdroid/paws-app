@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
 import { type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
@@ -22,9 +23,6 @@ export type ItemPhaseItem = {
 export type ItemPhaseHold = {
   reason: ItemHoldReason;
   blockers: string[];
-  pinnedRunnerId: string | null;
-  pinnedRunnerName: string | null;
-  pinnedSince: number | null;
   since: number | null;
 };
 
@@ -59,7 +57,7 @@ export function* itemPhaseSourcesSteps(
     q.orm
       .select({
         id: i.id,
-        identifier: i.linearIdentifier,
+        identifier: itemKeySql(i),
         state: i.state,
         version: i.version,
         currentRunId: i.currentRunId,
@@ -133,13 +131,9 @@ export function* itemPhaseSourcesSteps(
         itemId: itemHold.itemId,
         reason: itemHold.reason,
         blockers: itemHold.blockers,
-        pinnedRunnerId: itemHold.pinnedRunnerId,
-        pinnedRunnerName: runner.name,
-        pinnedSince: itemHold.pinnedSince,
         since: itemHoldInterval.startedAt,
       })
       .from(itemHold)
-      .leftJoin(runner, eq(runner.id, itemHold.pinnedRunnerId))
       .leftJoin(
         itemHoldInterval,
         and(eq(itemHoldInterval.itemId, itemHold.itemId), isNull(itemHoldInterval.endedAt)),

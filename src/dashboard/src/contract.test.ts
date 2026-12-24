@@ -14,6 +14,8 @@ import {
   parseOverviewResponse,
   parseQuestionDetailResponse,
   type StatusCurrentPhase,
+  type StatusItemOrigin,
+  type StatusItemStart,
 } from "./contract";
 
 describe("issue resource contract", () => {
@@ -164,4 +166,82 @@ test("a spend ask asked before the first commit and without a public link decode
   expect(parseQuestionDetailResponse({ source: "live", generatedAt, question: risk }).ok).toBe(
     false,
   );
+});
+
+describe("work origin", () => {
+  const origin: StatusItemOrigin = {
+    via: "mcp",
+    proposedBy: "ada-gh",
+    client: 'Claude <b onclick="x()">',
+  };
+  const requested: StatusItemStart = {
+    state: "requested",
+    requestedAt: "2026-12-21T10:00:00.000Z",
+  };
+  const started: StatusItemStart = {
+    state: "started",
+    owner: "bo-gh",
+    startedAt: "2026-12-21T10:05:00.000Z",
+  };
+  const json = <T>(body: T): T => JSON.parse(JSON.stringify(body));
+  const readBoth = (originValue: unknown, startValue: unknown) => {
+    const full = fullStatusFixture();
+    const item = full.items[0] as { origin?: unknown; start?: unknown };
+    if (originValue !== undefined) item.origin = originValue;
+    if (startValue !== undefined) item.start = startValue;
+    const id = full.items[0]!.id;
+    return {
+      list: parseIssueListResponse(json(issueList(full))),
+      detail: parseIssueDetailResponse(json(issueResource(full, id))),
+      id,
+    };
+  };
+
+  test("round-trips the origin through the list and the detail, and the start through the detail", () => {
+    for (const start of [requested, started]) {
+      const { list, detail, id } = readBoth(origin, start);
+      if (!list.ok || !detail.ok) throw new Error("parse failed");
+      expect(list.response.issues.find((row) => row.id === id)?.origin).toEqual(origin);
+      expect(detail.response.issue.origin).toEqual(origin);
+      expect(detail.response.issue.start).toEqual(start);
+    }
+  });
+
+  test("leaves both fields out when the provider sends none", () => {
+    const { list, detail, id } = readBoth(undefined, undefined);
+    if (!list.ok || !detail.ok) throw new Error("parse failed");
+    const row = list.response.issues.find((entry) => entry.id === id)!;
+    expect("origin" in row).toBe(false);
+    expect("origin" in detail.response.issue).toBe(false);
+    expect("start" in detail.response.issue).toBe(false);
+  });
+
+  test("rejects an unknown way in, a missing client or a malformed start", () => {
+    for (const bad of [
+      { ...origin, via: "slack" },
+      { ...origin, client: " " },
+      { via: "mcp", client: "Claude" },
+    ]) {
+      const { list, detail } = readBoth(bad, undefined);
+      expect(list.ok).toBe(false);
+      expect(detail.ok).toBe(false);
+    }
+    for (const bad of [
+      { state: "approved", requestedAt: requested.requestedAt },
+      { state: "requested" },
+      { state: "started", startedAt: started.startedAt },
+      { state: "started", owner: "bo-gh", startedAt: "soon" },
+    ])
+      expect(readBoth(origin, bad).detail.ok).toBe(false);
+  });
+
+  test("keeps a connection id or token sent beside the origin out of the parsed origin", () => {
+    const { detail } = readBoth({ ...origin, grantId: "01JGRANT", token: "secret" }, undefined);
+    if (!detail.ok) throw new Error(detail.error);
+    expect(Object.keys(detail.response.issue.origin!).sort()).toEqual([
+      "client",
+      "proposedBy",
+      "via",
+    ]);
+  });
 });

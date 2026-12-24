@@ -470,7 +470,7 @@ test("an unsupported model backs off from 15 minutes and check now or ok makes i
   expect(await ready(at + 3)).toBe(true);
 });
 
-test("a central Claude account without a stored credential needs sign-in; Grok still places", async () => {
+test("a central Claude account without a stored credential needs sign-in; a legacy Grok binding cannot place work", async () => {
   const { db, accounts, bindings } = await fixture();
   const runners = () =>
     db.run((q) =>
@@ -521,7 +521,8 @@ test("a central Claude account without a stored credential needs sign-in; Grok s
     now: NOW,
   });
   expect(await bindingReadiness(db, { bindingId: g3.id, now: NOW })).toMatchObject({
-    ready: true,
+    ready: false,
+    reason: "disabled",
   });
 });
 
@@ -936,9 +937,7 @@ test("an issue VM runner gets account work only while it keeps sign-ins in memor
 test("an account command on an issue VM runner that keeps sign-ins on disk is refused", async () => {
   const { db, bindings } = await fixture();
   const unsupported = () =>
-    db.run((q) =>
-      runnerAccountUnsupportedSteps(q, "R1", bindings.a1, "claude", { reported: true }),
-    );
+    db.run((q) => runnerAccountUnsupportedSteps(q, "R1", bindings.a1, "claude"));
   const report = (protocol: number) =>
     recordRunnerAccountCapability(
       db,

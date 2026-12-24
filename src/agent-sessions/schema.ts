@@ -1,3 +1,4 @@
+import { sessionAgents } from "../plugins";
 import { z } from "zod";
 import { RUN_FILE_CHUNK_BYTES } from "../run-files";
 
@@ -13,11 +14,13 @@ export const AgentSessionChunkSchema = z.strictObject({
   sha256,
   data: z.string().max(Math.ceil(AGENT_SESSION_CHUNK_BYTES / 3) * 4),
 });
+export const RestorableAgentSchema = z.enum(sessionAgents);
+
 export const AgentSessionFinishSchema = z.strictObject({
   generation,
   sizeBytes: z.number().int().nonnegative().max(AGENT_SESSION_MAX_BYTES),
   sha256,
-  agent: z.enum(["claude", "codex", "grok"]),
+  agent: z.enum([...sessionAgents, "grok"] as const),
   agentVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/),
   sessionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/),
   workspacePath: z

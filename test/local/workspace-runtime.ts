@@ -73,7 +73,7 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
                 LINEAR_CLIENT_SECRET: "client-secret-marker",
                 LINEAR_ACCESS_TOKEN: "fixture-access",
                 LINEAR_APP_USER_ID: "app",
-                LINEAR_WEBHOOKS: "true",
+                PAWS_WEBHOOKS: "true",
                 LINEAR_WEBHOOK_SECRET: "fixture-webhook",
               }),
           ...(mode === "failed" ? { PAWS_VERIFY_INSTALL_FAIL: "1" } : {}),

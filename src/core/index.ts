@@ -1,31 +1,54 @@
+export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
 export type { IssueBrief, WorkBrief } from "./brief";
+export { LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
+  closesIssue,
+  PAWS_KEY_MAX,
+  PAWS_KEY_PREFIX,
+  pawsKey,
+  pawsKeyPrefixCandidates,
+  pullRequestTitleFor,
+  WORK_KEY_FORMAT,
+} from "./paws-key";
+export {
+  connectionChangeResetsAccess,
+  type ConnectionChangedEvent,
+  type IssueClosedEvent,
+  type IssueClosedOutcome,
+  type SourceIssue,
+} from "./source-events";
+export {
+  PROPOSED_PRIORITIES,
   TASK_MODES,
   isReadOnlyTaskMode,
   isResponseTaskMode,
+  type ProposedPriority,
   type ResponseTaskMode,
   type TaskMode,
 } from "./task";
 export {
-  MAX_SUB_ISSUE_DRAFTS,
   validateSubIssueDrafts,
   type FiledSubIssue,
   type PlanProject,
   type PlanProjectFiled,
   type SubIssueDraft,
 } from "./plan";
-export { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./sub-issue-format";
 export {
-  MAX_REMAINING_PARTS,
+  checkSubIssueSections,
+  parseSubIssue,
+  renderSubIssue,
+  type SubIssueSections,
+} from "./sub-issue-format";
+export {
   parseRemainingParts,
   parseRemainingSubIssues,
+  remainingPartDrafts,
   withLeftForLater,
   type RemainingPart,
 } from "./remaining";
 export type { RepositoryBinding } from "./repository";
 export {
   BLOCKING_QUESTION_EVENT,
-  DELEGATION_STATES,
   IN_FLIGHT_ITEM_STATES,
   TERMINAL_WORK_ITEM_STATES,
   WORK_ITEM_EVENTS,
@@ -34,31 +57,10 @@ export {
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
-export type {
-  DelegationState,
-  TerminalWorkItemState,
-  WorkItemEvent,
-  WorkItemState,
-} from "./states";
-export {
-  RESTART_REASONS,
-  WORK_ITEM_EVENT_KINDS,
-  type RestartReason,
-  type WorkItemEventKind,
-} from "./item-events";
+export type { DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { TransitionErr, TransitionOk, TransitionResult } from "./transition";
-export type {
-  Checkpoint,
-  CheckpointPhase,
-  Delegation,
-  DelegationId,
-  Run,
-  RunId,
-  RunKind,
-  RunStatus,
-  WorkItem,
-} from "./types";
+export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";
 export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
 export { sleep } from "./sleep";
 export {
@@ -88,16 +90,10 @@ export {
   type StageLimits,
   type TimeStage,
 } from "./caps";
-export {
-  CommandBus,
-  parseLinearCommand,
-  type CommandListener,
-  type LinearCommand,
-} from "./commands";
+export { CommandBus, parseLinearCommand, type LinearCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
 export {
-  AWAKE_ITEM_STATES,
   decideStartup,
   hasVerificationCandidate,
   isAwakeItemState,
@@ -134,7 +130,6 @@ export {
   validateCommitAttribution,
   assertDescendsFromAny,
   type GitCommitPolicy,
-  type VerifiedGitHubCoauthor,
 } from "./commit-policy";
 
 export {
@@ -165,10 +160,10 @@ export {
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerUnavailableError,
+  RunnerBlockedError,
   RunnerRepositoryRefused,
   type RunnerRepositoryRefusal,
   type RunnerSetupNeed,
-  TRANSIENT_RETRY_BASE_MS,
   AgentServiceError,
   formatBytes,
   normalizeFailure,
@@ -193,12 +188,9 @@ export {
 export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
 export {
   HOOK_AGENTS,
-  HOOK_COMMAND_MAX_LENGTH,
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,
-  HOOK_MATCHER_MAX_LENGTH,
   HOOK_TIMEOUT_DEFAULT_SECONDS,
-  HOOK_TIMEOUT_MAX_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
   type HookAgent,
@@ -225,13 +217,7 @@ export {
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";
-export {
-  findingPlace,
-  normalizeFindingText,
-  reviewFindingKey,
-  type FindingPlace,
-  type ReviewFindingStatus,
-} from "./review-finding";
+export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./review-finding";
 
 export {
   BRIEF_PLACEHOLDERS,
@@ -266,3 +252,16 @@ export {
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";
+export {
+  blockerLabelHold,
+  type BlockerHold,
+  isRepositoryName,
+  repositoryMentions,
+  MAX_WORK_ITEM_PROJECT_LENGTH,
+  workItemLabels,
+  workItemProject,
+  workItemScopeProblem,
+  workItemSourceLabels,
+  workItemSourceRef,
+  type WorkItemProject,
+} from "./work-scope";

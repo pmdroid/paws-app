@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
   attributionReturnPath,
   beginGitHubAttributionSteps,
@@ -12,10 +12,12 @@ import {
   type Db,
 } from "../db";
 import { readWorkspaceJson } from "./administration";
+import { exchangeGitHubUser, githubNoreplyEmail } from "./github-identity";
 import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
   requestWorkspaceSession,
+  sameSecret,
   validWorkspaceCsrf,
   workspaceSecret,
   workspaceTokenHash,
@@ -247,67 +249,20 @@ export function createGitHubAttributionLink(options: {
         const code = url.searchParams.get("code");
         if (url.searchParams.has("error") || !code || code.length > 4096)
           throw new Error("Authorization not completed.");
-        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
-        const exchange = await http("https://github.com/login/oauth/access_token", {
-          method: "POST",
-          redirect: "error",
-          signal,
-          headers: {
-            accept: "application/json",
-            "content-type": "application/x-www-form-urlencoded",
-          },
-          body: new URLSearchParams({
-            client_id: options.client.clientId,
-            client_secret: options.client.clientSecret,
-            redirect_uri: `${origin}${CALLBACK}`,
-            code,
-            code_verifier: verifier(browser, state),
-          }),
+        const { grant, id, login, name } = await exchangeGitHubUser({
+          client: options.client,
+          code,
+          redirectUri: `${origin}${CALLBACK}`,
+          verifier: verifier(browser, state),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+          fetch: http,
         });
-        const grant: unknown = await exchange.json();
-        if (
-          !exchange.ok ||
-          !record(grant) ||
-          typeof grant["access_token"] !== "string" ||
-          !/^ghu_[A-Za-z0-9_]+$/.test(grant["access_token"]) ||
-          (grant["scope"] !== undefined && grant["scope"] !== "")
-        )
-          throw new Error("GitHub App identity authorization required.");
-        const response = await http("https://api.github.com/user", {
-          redirect: "error",
-          signal,
-          headers: {
-            authorization: `Bearer ${grant["access_token"]}`,
-            accept: "application/vnd.github+json",
-            "x-github-api-version": "2022-11-28",
-          },
-        });
-        const user: unknown = await response.json();
-        if (
-          !response.ok ||
-          !record(user) ||
-          user["type"] !== "User" ||
-          !Number.isSafeInteger(user["id"]) ||
-          Number(user["id"]) <= 0 ||
-          typeof user["login"] !== "string" ||
-          !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(user["login"])
-        )
-          throw new Error("A verified GitHub human account is required.");
-        const id = Number(user["id"]);
-        const login = user["login"];
-        const name =
-          (typeof user["name"] === "string" ? user["name"] : login)
-            .replace(/[\p{C}<>]/gu, " ")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 200)
-            .trim() || login;
         await options.refresh(binding.workspaceId, binding.userId);
         const saveIdentity = () =>
           saveGitHubAttribution(
             options.store,
             binding,
-            { id, login, name, email: `${id}+${login}@users.noreply.github.com` },
+            { id, login, name, email: githubNoreplyEmail(id, login) },
             revision,
             now(),
           );
@@ -342,11 +297,7 @@ export function createGitHubAttributionLink(options: {
 function verifier(browser: string, state: string) {
   return createHmac("sha256", browser).update(state).digest("base64url");
 }
-function sameSecret(received: string | null, expected: string): boolean {
-  const a = Buffer.from(received ?? "");
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+
 async function readForm(request: Request): Promise<URLSearchParams> {
   if (
     request.headers.get("content-type")?.split(";")[0]?.trim() !==

@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { eq } from "drizzle-orm";
 import {
   certificateRunnerRevokedSteps,
@@ -14,7 +15,6 @@ import {
   listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
-  pinnedRunnerBacklogsSteps,
   renewRunnerCertificateSteps,
   requestAllRunnerAgentUpdatesSteps,
   requestRunnerAgentUpdateSteps,
@@ -108,15 +108,15 @@ export function createRunnerControl(options: {
           });
           return true;
         }
-        const ownerUserId =
-          kind === "personal" && input.addedByAdmin
-            ? (input.ownerUserId ?? principal.userId)
-            : principal.userId;
         if (
-          !ownerUserId ||
-          !workspaceMemberUsable(yield* workspaceMemberSteps(q, principal.workspaceId, ownerUserId))
+          input.kind === "personal" ||
+          input.ownerUserId !== undefined ||
+          (input.addedByAdmin && kind !== "vm_host")
         )
-          throw new RunnerEnrollmentInvalid("An active workspace member ownerUserId is required.");
+          throw new RunnerEnrollmentInvalid(
+            "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
+          );
+        const ownerUserId = principal.userId;
         let vmHostSettings: VmHostSettings | undefined;
         if (kind === "vm_host")
           try {
@@ -199,12 +199,12 @@ export function createRunnerControl(options: {
         const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
         const rows = [];
         for (const runner of overview) {
-          const agents: AgentSignIn[] = RUNNER_CODING_AGENTS.map((agent) => ({
+          const agents: AgentSignIn[] = SUPPORTED_AGENTS.map((agent) => ({
             agent,
             state: "needs-sign-in",
           }));
           for (const binding of byRunner.get(runner.id) ?? []) {
-            const index = RUNNER_CODING_AGENTS.indexOf(binding.agent);
+            const index = SUPPORTED_AGENTS.findIndex((agent) => agent === binding.agent);
             const previous = agents[index];
             if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
             const readiness = yield* bindingReadinessSteps(q, {
@@ -236,16 +236,10 @@ export function createRunnerControl(options: {
           .filter((row) => typeof row.sessionKey === "string" && scope.has(row.sessionKey))
           .map((row) => row.runId),
       );
-      const pinned = new Map(
-        (await store.run(pinnedRunnerBacklogsSteps)).map((backlog) => [
-          backlog.runnerId,
-          backlog.pinned,
-        ]),
-      );
       const listed = [];
       for (const runner of runners) {
         const running = runner.running.filter((session) => visibleRuns.has(session.runId));
-        listed.push({ ...runner, running, pinned: pinned.get(runner.id) ?? 0 });
+        listed.push({ ...runner, running });
       }
       return listed;
     },
@@ -384,7 +378,9 @@ export type RunnerControl = ReturnType<typeof createRunnerControl>;
 
 export class VmHostEnrollmentForbidden extends Error {
   constructor() {
-    super("Only workspace admins add runners");
+    super(
+      "Ask a workspace admin to set up a VM host for microVMs or a cloud provider for issue VMs.",
+    );
   }
 }
 

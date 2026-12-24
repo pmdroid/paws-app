@@ -1,1 +1,1 @@
-export default ["db", "improvements", "project-context"];
+export default ["db", "project-context"];

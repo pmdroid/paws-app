@@ -39,6 +39,13 @@ function classNames(html: string, marker: string): string[] {
     .filter((value) => value.split(/\s+/).includes(marker));
 }
 
+function pageRule(selector: string): string {
+  const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
+  const start = css.indexOf(`\n${selector} {\n`);
+  if (start < 0) throw new Error(`no ${selector} rule in theme.css`);
+  return css.slice(start, css.indexOf("\n}", start));
+}
+
 test("markup renders ui components while retaining action hooks and native form fields", () => {
   const html = markup(
     '<form id="settings"><label for="agent">Agent</label><select id="agent" name="agent"><option value="claude">Claude</option><option value="codex" selected>Codex</option></select><label><input type="checkbox" name="inherit" checked>Inherit</label><input name="model" value="test"><button type="submit" data-settings="save">Save</button></form>',
@@ -85,21 +92,16 @@ test("every dashboard view renders without authored inline styles", () => {
   }
 });
 
-test("question options separate the number, label, and recommendation", () => {
+test("questions keep their rows, glyphs, rail and keys after markup rendering", () => {
   const html = markup(ready("questions").content);
-  const options = classNames(html, "opt");
-  expect(options.length).toBeGreaterThan(0);
-  for (const value of options) {
-    expect(value).toContain("grid-cols-[auto_minmax(0,1fr)_auto]");
-    expect(value).toContain("gap-x-3");
-    expect(value).not.toContain("py-3");
-  }
-  expect(classNames(html, "opts")[0]).toContain("gap-1");
-  expect(classNames(html, "claim")[0]).toContain("items-center");
-  const head = classNames(html, "qh")[0] ?? "";
-  expect(head).toContain("items-center");
-  expect(head).toContain("grid-cols-[minmax(0,1fr)_auto]");
-  expect(head).toContain("[&amp;&gt;.title]:col-span-full");
+  expect(classNames(html, "questions-row")).toHaveLength(3);
+  expect(classNames(html, "ds-glyph-awaiting")).toHaveLength(1);
+  expect(classNames(html, "ds-glyph-human")).toHaveLength(1);
+  expect(html).toContain('data-selected="true"');
+  expect(classNames(html, "questions-option").length).toBeGreaterThan(0);
+  expect(classNames(html, "ds-keyboard-footer")).toHaveLength(1);
+  expect(html).not.toContain('data-slot="card"');
+  expect(html).not.toContain('data-slot="badge"');
 });
 
 test("overview keeps shared groups, glyphs and selected rows after markup rendering", () => {
@@ -127,19 +129,17 @@ test("run checks, transcripts, and stop controls keep their columns aligned", ()
   const summary = action.match(/<summary class="([^"]*)"/)?.[1] ?? "";
   expect(summary).toContain("inline-flex");
   expect(summary).toContain("min-h-control");
-  expect(summary).toContain("px-4");
+  expect(summary).toContain("px-3");
   const details = action.match(/<details class="([^"]*)"/)?.[1] ?? "";
   expect(details).not.toContain("my-2");
   expect(details).toContain("self-start");
 });
 
-test("the Linear connection lines up in columns", () => {
-  const linear = linearConnectionMarkup("Acme");
-  expect(linear).toContain('class="settings-account"');
-  expect(linear).toContain('class="row"');
-  expect(linear).toContain(">Acme</span>");
-  const connected = markup(linear);
-  expect(classNames(connected, "settings-account")[0]).toContain("items-start");
+test("the Linear connection is a settings row", () => {
+  const connected = markup(linearConnectionMarkup("Acme & Co"));
+  expect(classNames(connected, "ds-setting")).toHaveLength(1);
+  expect(classNames(connected, "settings-ok")).toHaveLength(1);
+  expect(connected).toContain("Connected · Acme &amp; Co");
 });
 
 test("light appearance does not let the system color scheme paint controls", () => {
@@ -207,58 +207,48 @@ describe("runner card", () => {
       ),
     );
 
-  test("gauges fill to their value, accent when normal and warn when high", () => {
+  test("gauges fill to their value and only high ones take the warning colour", () => {
     const html = card();
-    expect(html).toContain('style="width:97%"');
-    expect(html).toContain('style="width:43%"');
-    const fills = [...html.matchAll(/<span class="([^"]*)" style="width:(\d+)%"/g)];
-    expect(fills.map((match) => [match[2], match[1]!.includes("bg-state-warn")])).toEqual([
+    const bars = [...html.matchAll(/<progress[^>]*>/g)].map(([bar]) => [
+      bar.match(/value="(\d+)"/)?.[1],
+      /class="[^"]*\bhigh\b/.test(bar),
+    ]);
+    expect(bars).toEqual([
       ["97", true],
       ["43", false],
       ["77", false],
       ["100", true],
     ]);
-    expect(
-      html.match(/class="slot-mark h-6[^"]*border-dashed bg-secondary-background/g),
-    ).toHaveLength(1);
-    const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
-    expect(css).toContain("--color-gauge:");
+    expect(html).not.toContain("style=");
+    expect(pageRule(".gauge-value.high")).toContain("color: var(--wait-text);");
   });
 
-  test("stale gauges fade and lose their color", () => {
+  test("stale gauges fade", () => {
     const html = card({ metrics: { ...runner.metrics!, reportedAt: now - 60_000 } });
-    expect(classNames(html, "runner-gauges")[0]).toContain("grayscale");
-    expect(classNames(html, "runner-gauges")[0]).toContain("opacity-60");
-    expect(classNames(card(), "runner-gauges")[0]).not.toContain("grayscale");
+    expect(classNames(html, "runner-gauges")[0]).toContain("stale");
+    expect(classNames(card(), "runner-gauges")[0]).not.toContain("stale");
+    expect(pageRule(".runner-gauges.stale")).toContain("opacity: 0.6;");
   });
 
   test("the card fits a 390 px phone without horizontal scroll", () => {
     const html = card();
-    const gauges = classNames(html, "runner-gauges")[0]!;
-    expect(gauges).toContain("grid-cols-2");
-    expect(gauges).toContain("lg:grid-cols-4");
-    expect(gauges).toContain("min-w-0");
-    expect(classNames(html, "runner-setting")[0]).toContain("grid-cols-1");
-    expect(classNames(html, "runner-setting")[0]).toContain("sm:grid-cols-[10rem_minmax(0,1fr)]");
-    for (const value of classNames(html, "runner-gauge")) {
-      expect(value).toContain("content-start");
-      expect(value).toContain("grid-rows-[1.75rem]");
-    }
-    for (const value of classNames(html, "runner-gauge")) {
-      expect(value).toContain("grid-cols-[auto_minmax(0,1fr)]");
-      expect(value).toContain("min-w-0");
-    }
-    for (const name of ["runner-meta", "runner-status", "runner-block-head"])
-      expect(classNames(html, name)[0]).toContain("flex-wrap");
-    expect(classNames(html, "runner-title")[0]).toContain("min-w-0");
-    expect(classNames(html, "runner-head")[0]).toContain("min-w-0");
-    expect(html).toContain("flex h-4 w-full overflow-hidden");
+    expect(pageRule(":is(.slot-row, .runner-skill, .runner-gauge)")).toContain("min-width: 0;");
+    expect(pageRule(".runner-gauge")).toContain(
+      "grid-template-columns: 72px minmax(0, 160px) 48px minmax(0, 1fr);",
+    );
+    for (const selector of [
+      ".runner-status,\n.runner-meta",
+      ".runner-block-head",
+      ".runner-head",
+      ".runner-drain",
+    ])
+      expect(pageRule(selector)).toContain("flex-wrap: wrap;");
+    expect(classNames(html, "ds-setting").length).toBeGreaterThan(0);
     expect(classNames(html, "concurrency-input")[0]).toContain("w-16");
     expect(classNames(html, "concurrency-input")[0]).not.toContain("w-full");
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 });
-
 describe("settings sections", () => {
   const section = (body: string) =>
     markup(

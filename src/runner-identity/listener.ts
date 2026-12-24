@@ -222,7 +222,7 @@ export async function startRunnerListener<Runner>(options: {
         );
     }
   }
-  let server = createServer(options.tls);
+  const server = createServer(options.tls);
   async function listen(port: number) {
     await new Promise<void>((resolve, fail) => {
       server.once("error", fail);
@@ -252,11 +252,13 @@ export async function startRunnerListener<Runner>(options: {
       if (stopped) throw new Error("Runner listener is stopped");
       const operation = lifecycle.then(async () => {
         if (stopped) return;
-        const replacement = createServer(tls);
-        await closeServer();
-        if (stopped) return;
-        server = replacement;
-        await listen(address.port);
+        createSecureContext({ ...tls, minVersion: "TLSv1.3" });
+        server.setSecureContext({
+          key: tls.key,
+          cert: tls.cert,
+          ca: tls.ca,
+          minVersion: "TLSv1.3",
+        });
       });
       lifecycle = operation.catch((caughtError5) => {
         journalCaught(caughtError5, "listener.reload", null);

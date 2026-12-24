@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { eq, ne, sql } from "drizzle-orm";
 import { tickWithRestartsPg as tickWithRestarts } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -25,7 +26,7 @@ import {
 import { findOpenQuestion } from "../src/questions";
 import { worktreePath } from "../src/acp";
 import { createFakeTracker, createInboxStore, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
 
 function rows<R>(db: Db, query: (q: Q) => PromiseLike<R[]>): Promise<R[]> {
   return db.run((q) => q.all(query(q)));

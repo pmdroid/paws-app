@@ -45,7 +45,7 @@ if (mode === "enabled") Date.now = () => realNow() + executionClockOffset;
 const source: EnvSource = { ...process.env, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
 if (mode === "remote") source.PAWS_EXECUTION = "remote";
 if (mode === "enabled") {
-  source.LINEAR_WEBHOOKS = "true";
+  source.PAWS_WEBHOOKS = "true";
   source.LINEAR_WEBHOOK_SECRET = "execution-runtime-webhook";
 }
 const observations: { name: string; passed: boolean; observed: unknown }[] = [];
@@ -394,7 +394,7 @@ try {
           await call(
             browserPort,
             enrollPath,
-            { name: "Startup runner" },
+            { name: "Startup runner", kind: "vm_host" },
             { cookie: headers.cookie, origin: headers.origin },
           )
         ).status,
@@ -405,7 +405,7 @@ try {
           await call(
             browserPort,
             enrollPath,
-            { name: "Startup runner" },
+            { name: "Startup runner", kind: "vm_host" },
             { ...headers, origin: "https://foreign.invalid" },
           )
         ).status,
@@ -414,7 +414,7 @@ try {
       const enrollment = await call<{ token: string; name: string }>(
         browserPort,
         enrollPath,
-        { name: "Startup runner" },
+        { name: "Startup runner", kind: "vm_host" },
         headers,
       );
       assert.equal(enrollment.status, 200);

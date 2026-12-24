@@ -16,6 +16,8 @@ import {
   itemIdsWithLinearIdentifierSteps,
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
+  pawsWorkInWorkspaceSteps,
+  recordSessionActivitySteps,
   resumeUsagePauseNowSteps,
   retryDeadDeliverySteps,
   type Db,
@@ -58,6 +60,52 @@ export type TaskStopOutcome = "stopped" | "finished" | "denied";
 type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
+
+const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean =>
+  item.linearIssueId === null && item.sessionKey === null;
+
+const TIMELINE_LINES: Record<string, (name: string) => string> = {
+  stop: (name) => `${name} stopped the work.`,
+  pause: (name) => `${name} paused the work.`,
+  resume: (name) => `${name} resumed the work.`,
+  resume_now: (name) => `${name} resumed the work without waiting for the usage limit.`,
+  clear_stuck_agent: (name) => `${name} cleared the stuck agent.`,
+};
+
+function* sessionGenerationSteps(q: Q, item: WorkItemRecord): Steps<number> {
+  return item.sessionKey
+    ? ((yield* getLinearSessionSteps(q, item.sessionKey))?.generation ?? 0)
+    : 0;
+}
+
+export type ControlTarget = {
+  item: WorkItemRecord;
+  actions: string[];
+  sessionGeneration: number;
+};
+
+export type ControlRequest = {
+  workItemId: string;
+  action: string;
+  principal: Principal;
+  sessionIds: readonly string[];
+  expected: { version: number; currentRunId?: string | null; sessionGeneration?: number };
+};
+
+export type ControlOutcome =
+  | "applied"
+  | "queued"
+  | "not_found"
+  | "version_conflict"
+  | "changed"
+  | "not_available"
+  | "unavailable"
+  | "failed";
+
+export type ExecutionControlCore = Pick<
+  ReturnType<typeof createExecutionControls>,
+  "inspect" | "control"
+>;
 
 type QueuedControl = {
   action: string;
@@ -116,6 +164,11 @@ export function createExecutionControls(input: {
     options: { stoppedSession?: boolean },
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
+    if (pawsOnly(item))
+      return workspaceMemberUsable(member) &&
+        (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId))
+        ? item
+        : null;
     const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
     const workspace = yield* getWorkspaceSteps(q, principal.workspaceId);
     const clientId = session ? yield* linearSessionClientIdSteps(q, session.sessionId) : null;
@@ -178,16 +231,28 @@ export function createExecutionControls(input: {
         current !== null &&
         current.version === item.version &&
         current.currentRunId === item.currentRunId &&
-        (yield* getLinearSessionSteps(q, item.sessionKey!))?.generation === sessionGeneration
+        (yield* sessionGenerationSteps(q, current)) === sessionGeneration
       );
     };
     const onCommitted = function* (q: Q): Steps<void> {
+      const at = now();
       yield* auditWorkspaceAccessSteps(q, {
         ...principal,
         action: `execution.${action}`,
         subject: item.id,
-        now: now(),
+        now: at,
       });
+      const line = TIMELINE_LINES[action];
+      const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
+      if (line && member)
+        yield* recordSessionActivitySteps(q, {
+          sessionId: item.sessionId,
+          itemId: item.id,
+          kind: "action",
+          body: line(member.name),
+          sourceKey: `paws-action:execution:${action}:${item.id}:${item.version}:${principal.userId}`,
+          now: at,
+        });
     };
     const self = commandInstance(input.db);
     let ready = false;
@@ -283,9 +348,24 @@ export function createExecutionControls(input: {
     );
     return applied ? "applied" : await refuse("stale");
   }
-  /* Why: Job handler: a refused control cancels its job, so the same request later is checked
-   * again.
-   */
+  async function stopAs(
+    itemId: string,
+    principal: Principal,
+  ): Promise<"applied" | "denied" | "stale"> {
+    const item = await store.run((q) => getWorkItemSteps(q, itemId));
+    if (item === null) return "denied";
+    const control: QueuedControl = {
+      action: "stop",
+      workItemId: item.id,
+      version: item.version,
+      currentRunId: item.currentRunId,
+      sessionGeneration: await store.run((q) => sessionGenerationSteps(q, item)),
+      workspaceId: principal.workspaceId,
+      userId: principal.userId,
+    };
+    return await applyQueued(control);
+  }
+  /* Why: Job handler: a refused control cancels its job, so the same request later is checked again. */
   async function runQueued(job: Job): Promise<"applied" | "denied" | "stale"> {
     const outcome = await applyQueued(job.payload);
     if (outcome !== "applied")
@@ -344,10 +424,85 @@ export function createExecutionControls(input: {
     if (outcome === "stopped") await port.interruptItem(request.itemId);
     return outcome;
   }
+  async function perform(
+    item: WorkItemRecord,
+    action: string,
+    principal: Principal,
+    sessionIds: readonly string[],
+    sessionGeneration: number,
+  ): Promise<"applied" | "queued" | "changed" | "failed" | "unavailable"> {
+    const port = input.getPort(principal.workspaceId);
+    if (!port) return "unavailable";
+    if (input.queue) {
+      const requestedAt = now();
+      const control: QueuedControl = {
+        action,
+        workItemId: item.id,
+        version: item.version,
+        currentRunId: item.currentRunId,
+        sessionGeneration,
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+      };
+      await enqueueCommandJob(store, {
+        queue: EXECUTION_CONTROL_JOB,
+        jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
+        payload: control,
+        now: requestedAt,
+        runAt: requestedAt,
+      });
+      return "queued";
+    }
+    try {
+      return (await applyAction(item, action, principal, sessionIds, sessionGeneration, port))
+        ? "applied"
+        : "changed";
+    } catch (caughtError2) {
+      journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
+      return "failed";
+    }
+  }
+  async function inspect(
+    workItemId: string,
+    principal: Principal,
+    sessionIds: readonly string[],
+  ): Promise<ControlTarget | null> {
+    const found = await store.run(function* (q): Steps<ControlTarget | null> {
+      const direct = yield* getWorkItemSteps(q, workItemId);
+      const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds, {}) : null;
+      if (!item) return null;
+      return { item, actions: [], sessionGeneration: yield* sessionGenerationSteps(q, item) };
+    });
+    if (!found) return null;
+    return { ...found, actions: (await actionsFor(found.item, principal)).actions };
+  }
+  async function controlItem(request: ControlRequest): Promise<ControlOutcome> {
+    const target = await inspect(request.workItemId, request.principal, request.sessionIds);
+    if (!target) return "not_found";
+    const { item, actions, sessionGeneration } = target;
+    if (item.version !== request.expected.version) return "version_conflict";
+    if (
+      request.expected.currentRunId !== undefined &&
+      (item.currentRunId !== request.expected.currentRunId ||
+        sessionGeneration !== request.expected.sessionGeneration)
+    )
+      return "changed";
+    if (!actions.includes(request.action)) return "not_available";
+    return await perform(
+      item,
+      request.action,
+      request.principal,
+      request.sessionIds,
+      sessionGeneration,
+    );
+  }
   return {
     stopTask,
+    stopAs,
     applyQueued,
     runQueued,
+    inspect,
+    control: controlItem,
     async handle(
       request: Request,
       principal: WorkspacePrincipal,
@@ -518,43 +673,24 @@ export function createExecutionControls(input: {
           { error: "This action is no longer available. Refresh the run." },
           { status: 409 },
         );
-      const sessionGeneration = (await store.run((q) =>
-        getLinearSessionSteps(q, item.sessionKey!),
-      ))!.generation;
-      if (input.queue) {
-        const requestedAt = now();
-        const control: QueuedControl = {
-          action,
-          workItemId: item.id,
-          version: item.version,
-          currentRunId: item.currentRunId,
-          sessionGeneration,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-        };
-        await enqueueCommandJob(store, {
-          queue: EXECUTION_CONTROL_JOB,
-          jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
-          payload: control,
-          now: requestedAt,
-          runAt: requestedAt,
-        });
+      const sessionGeneration = await store.run((q) => sessionGenerationSteps(q, item));
+      const performed = await perform(item, action, principal, sessionIds, sessionGeneration);
+      if (performed === "queued")
         return Response.json(
           { applied: false, queued: true, itemId: item.id, action },
           { status: 202 },
         );
-      }
-      let applied: boolean;
-      try {
-        applied = await applyAction(item, action, principal, sessionIds, sessionGeneration, port);
-      } catch (caughtError2) {
-        journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
+      if (performed === "unavailable")
+        return Response.json(
+          { error: "Execution controls are not ready. Try again." },
+          { status: 503 },
+        );
+      if (performed === "failed")
         return Response.json(
           { error: "Execution cleanup could not be confirmed. Refresh the run." },
           { status: 503 },
         );
-      }
-      if (!applied)
+      if (performed === "changed")
         return Response.json(
           { error: "The item changed. Refresh the run and try again." },
           { status: 409 },

@@ -4,9 +4,9 @@ import {
   accountSlotsInUseSteps,
   activeRunnerIdsSteps,
   listRunnerOverview,
-  pinnedSlotsReservedSteps,
+  prioritySlotsReservedSteps,
   recordRunnerCapacitySteps,
-  releasePinnedSlotSteps,
+  releasePrioritySlotSteps,
   runnerCancelPendingSteps,
   runnerConversationLaneSteps,
   runnerFleetOccupancySteps,
@@ -18,7 +18,7 @@ import {
   runnerSlotsHeldBetweenCommandsSteps,
   runnerTaskSlots,
   runTeardownOwnerSteps,
-  savePinnedSlotsSteps,
+  savePrioritySlotsSteps,
   setRunnerConcurrencySteps,
   slotWaitRunnersSteps,
   unfinishedConversationHelpersSteps,
@@ -104,25 +104,6 @@ function seedHelper(
   );
 }
 
-function seedRetro(db: Db, commandId: string, releasedAt?: number) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.retroDispatch).values({
-      commandId,
-      retroId: `retro-${commandId}`,
-      attempt: 1,
-      workspaceId: "acme",
-      runnerId: "box",
-      runnerFence: 0,
-      command: json(db, {}),
-      envelope: json(db, {}),
-      createdAt: 0,
-      issuedAt: 0,
-      expiresAt: 1,
-      ...(releasedAt === undefined ? {} : { releasedAt, releaseReason: "teardown" }),
-    }),
-  );
-}
-
 function seedJob(
   db: Db,
   id: number,
@@ -165,7 +146,7 @@ describeSharedPglite((store) => {
     });
   });
 
-  test("occupancy counts leased agent work, retros and unresolved teardown", async () => {
+  test("occupancy counts leased agent work and unresolved teardown", async () => {
     const db = store();
     await seedRunner(db, "box");
     await seedCapacity(db, "box");
@@ -176,19 +157,17 @@ describeSharedPglite((store) => {
     await seedHelper(db, "conversation", { purpose: "conversation" });
     await seedHelper(db, "ended", { endedAt: 1 });
     await seedHelper(db, "stale", { expiresAt: NOW });
-    await seedRetro(db, "retro-live");
-    await seedRetro(db, "retro-released", 1);
     await seedCommand(db, "command-check", { runnerId: "box", runId: "check", kind: "check" });
     await seedWork(db, "check", "box", { endedAt: 1 });
-    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 4 });
-    await seedResult(db, "check");
     expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 3 });
-    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 2 });
+    await seedResult(db, "check");
+    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 2 });
+    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 1 });
     const has = (extra: number) =>
       db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "leased", extra));
     expect(await has(0)).toBe(true);
-    expect(await has(1)).toBe(true);
-    expect(await has(2)).toBe(false);
+    expect(await has(2)).toBe(true);
+    expect(await has(3)).toBe(false);
   });
 
   test("slots stay held between commands until CI waits or the run is excluded", async () => {
@@ -370,13 +349,29 @@ describeSharedPglite((store) => {
     expect(audit).toEqual([{ action: "runner.concurrency", subject: "box" }]);
   });
 
-  test("pinned slots are saved, replaced and released on the jobs that wait", async () => {
+  test("legacy session slots count for nothing and disappear at the next pass", async () => {
     const db = store();
-    await seedJob(db, 1, { itemId: "kept", pinnedSlot: { runnerId: "old", order: 1 } });
+    for (const [id, status] of [
+      [1, "pending"],
+      [2, "running"],
+    ] as const)
+      await seedJob(
+        db,
+        id,
+        { itemId: "old", pinnedSlot: { runnerId: "box", order: id } },
+        { status, lockedUntil: NOW + 1 },
+      );
+    expect(await db.run((q) => prioritySlotsReservedSteps(q, "box", "other", NOW))).toBe(0);
+    await db.run((q) => savePrioritySlotsSteps(q, new Map()));
+    for (const id of [1, 2]) expect(await payloadOf(db, id)).toEqual({ itemId: "old" });
+  });
+  test("priority slots are saved, replaced and released on the jobs that wait", async () => {
+    const db = store();
+    await seedJob(db, 1, { itemId: "kept", prioritySlot: { runnerId: "old", order: 1 } });
     await seedJob(
       db,
       2,
-      { itemId: "dropped", pinnedSlot: { runnerId: "box", order: 2 } },
+      { itemId: "dropped", prioritySlot: { runnerId: "box", order: 2 } },
       {
         queue: "run.reverify",
       },
@@ -384,7 +379,7 @@ describeSharedPglite((store) => {
     await seedJob(
       db,
       3,
-      { itemId: "claimed", pinnedSlot: { runnerId: "box", order: 3 } },
+      { itemId: "claimed", prioritySlot: { runnerId: "box", order: 3 } },
       {
         status: "running",
       },
@@ -392,42 +387,42 @@ describeSharedPglite((store) => {
     await seedJob(
       db,
       4,
-      { itemId: "other-queue", pinnedSlot: { runnerId: "box", order: 4 } },
+      { itemId: "other-queue", prioritySlot: { runnerId: "box", order: 4 } },
       {
         queue: "repo.prepare",
       },
     );
-    await seedJob(db, 5, { itemId: "json-null", pinnedSlot: null });
+    await seedJob(db, 5, { itemId: "json-null", prioritySlot: null });
     const save = (slots: [number, { runnerId: string; order: number }][]) =>
-      db.run((q) => savePinnedSlotsSteps(q, new Map(slots)));
+      db.run((q) => savePrioritySlotsSteps(q, new Map(slots)));
 
     await save([[1, { runnerId: "box", order: 0 }]]);
     expect(await payloadOf(db, 1)).toEqual({
       itemId: "kept",
-      pinnedSlot: { runnerId: "box", order: 0 },
+      prioritySlot: { runnerId: "box", order: 0 },
     });
     expect(await payloadOf(db, 2)).toEqual({ itemId: "dropped" });
-    expect((await payloadOf(db, 3)).pinnedSlot).toEqual({ runnerId: "box", order: 3 });
-    expect((await payloadOf(db, 4)).pinnedSlot).toEqual({ runnerId: "box", order: 4 });
-    expect(await payloadOf(db, 5)).toEqual({ itemId: "json-null", pinnedSlot: null });
+    expect((await payloadOf(db, 3)).prioritySlot).toEqual({ runnerId: "box", order: 3 });
+    expect((await payloadOf(db, 4)).prioritySlot).toEqual({ runnerId: "box", order: 4 });
+    expect(await payloadOf(db, 5)).toEqual({ itemId: "json-null", prioritySlot: null });
 
     await save([[3, { runnerId: "elsewhere", order: 9 }]]);
-    expect((await payloadOf(db, 3)).pinnedSlot).toEqual({ runnerId: "box", order: 3 });
+    expect((await payloadOf(db, 3)).prioritySlot).toEqual({ runnerId: "box", order: 3 });
     expect(await payloadOf(db, 1)).toEqual({ itemId: "kept" });
 
     await save([[1, { runnerId: "box", order: 0 }]]);
     await save([]);
     expect(await payloadOf(db, 1)).toEqual({ itemId: "kept" });
 
-    await db.run((q) => releasePinnedSlotSteps(q, "claimed"));
+    await db.run((q) => releasePrioritySlotSteps(q, "claimed"));
     expect(await payloadOf(db, 3)).toEqual({ itemId: "claimed" });
-    await db.run((q) => releasePinnedSlotSteps(q, "other-queue"));
-    expect((await payloadOf(db, 4)).pinnedSlot).toEqual({ runnerId: "box", order: 4 });
+    await db.run((q) => releasePrioritySlotSteps(q, "other-queue"));
+    expect((await payloadOf(db, 4)).prioritySlot).toEqual({ runnerId: "box", order: 4 });
   });
 
   test("reserved slots rank behind the asking item's own reservation", async () => {
     const db = store();
-    const slot = (runnerId: string, order: number) => ({ pinnedSlot: { runnerId, order } });
+    const slot = (runnerId: string, order: number) => ({ prioritySlot: { runnerId, order } });
     await seedJob(db, 1, { itemId: "first", ...slot("box", 1) });
     await seedJob(db, 2, { itemId: "second", ...slot("box", 2) }, { queue: "run.reverify" });
     await seedJob(db, 3, { itemId: "third", ...slot("box", 3) });
@@ -444,9 +439,9 @@ describeSharedPglite((store) => {
       { itemId: "claimed", ...slot("box", 0) },
       { status: "running", lockedUntil: NOW + 1 },
     );
-    await seedJob(db, 7, { itemId: "no-slot", pinnedSlot: null });
+    await seedJob(db, 7, { itemId: "no-slot", prioritySlot: null });
     const reserved = (itemId: string) =>
-      db.run((q) => pinnedSlotsReservedSteps(q, "box", itemId, NOW));
+      db.run((q) => prioritySlotsReservedSteps(q, "box", itemId, NOW));
     expect(await reserved("waiting")).toBe(4);
     expect(await reserved("first")).toBe(1);
     expect(await reserved("third")).toBe(3);

@@ -28,6 +28,15 @@ export function schedulingMetadata(issue: Record<string, unknown>): LinearSchedu
     if (lead !== null && !id?.trim()) throw new Error("Linear returned an invalid project lead");
     result.projectLeadId = id;
   } else if (project === null) result.projectLeadId = null;
+  if ("labels" in issue) {
+    const labels = issue["labels"];
+    const nodes = isRecord(labels) ? labels["nodes"] : null;
+    if (Array.isArray(nodes))
+      result.labels = nodes.flatMap((node) => {
+        const name = isRecord(node) ? readString(node, "name")?.trim() : null;
+        return name ? [name] : [];
+      });
+  }
   if ("priority" in issue) {
     const priority = issue["priority"];
     if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 0 || priority > 4)

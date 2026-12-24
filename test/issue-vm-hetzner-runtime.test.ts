@@ -185,6 +185,19 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
         },
       },
     };
+    expect(() =>
+      createHetznerIssueVmRuntime(db, active.config!, { ...plugin, runnerBootstrap: null }),
+    ).toThrow("Missing trusted Hetzner first-boot configuration");
+    expect(calls).toEqual([]);
+    const stale = createHetznerIssueVmRuntime(
+      db,
+      active.config!,
+      plugin,
+      undefined,
+      () => active.config!.quote.expiresAt,
+      () => true,
+    );
+    expect(stale.placement()).toBe(false);
     const runtime = createHetznerIssueVmRuntime(
       db,
       active.config!,

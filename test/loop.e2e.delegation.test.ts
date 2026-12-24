@@ -6,8 +6,8 @@ import path from "node:path";
 
 import { expect, spyOn, test } from "bun:test";
 
-import { GROK_AGENT_ARGS, worktreePath } from "../src/acp";
-import type { FakeResult, FakeScript } from "../src/acp/testing/script";
+import { worktreePath } from "../src/acp";
+import type { FakeScript } from "../src/acp/testing/script";
 
 import { JOB_KIND, systemClock } from "../src/core";
 import {
@@ -1005,7 +1005,7 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
   }
 }, 120_000);
 
-test.each(["claude", "codex", "grok"])(
+test.each(["claude", "codex"])(
   "stop from Linear pauses the live %s run",
   async (implementer) => {
     const layout = await repoLayout("paws-e2e-");
@@ -1616,168 +1616,6 @@ for (const recovery of [
     }
   }, 60_000);
 }
-
-test("grok implementer runs the demo delegation with ask_team and one Closeout fix", async () => {
-  const layout = await repoLayout("paws-e2e-");
-  const argvLog = path.join(layout.root, "grok-argv.log");
-  const wrapper = path.join(layout.root, "grok-wrapper");
-  useFixtureSettings(layout.pawsRoot, `[agents]\nimplementer = "grok"\n`);
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "parent",
-      identifier: "ENG-1",
-      title: "Add CSV export",
-      description: null,
-      subIssues: [
-        { linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" },
-        { linearIssueId: "iss-3", identifier: "ENG-3", title: "Export the header" },
-      ],
-    },
-  ]);
-  tracker.deps.set("iss-2", [{ blockerLinearIssueId: "iss-2", blockedLinearIssueId: "iss-3" }]);
-  const github = createFakeGitHub();
-  const client = githubClient(layout.bare, github);
-  const { db, close } = await tempStore();
-  const jobs = new JobLoop(db, systemClock);
-  const outbox = new OutboxDispatcher(db, systemClock);
-  const results = new Map<string, string>();
-  let scripts = 0;
-  const launch: AgentLaunch = (input) => {
-    scripts += 1;
-    const scriptPath = path.join(layout.root, `grok-script-${scripts}.json`);
-    const resultPath = path.join(layout.root, `grok-result-${scripts}.json`);
-    results.set(`${input.purpose}:${sourceIdentifier(input.itemId)}`, resultPath);
-    const script = scriptFor(input);
-    if (input.role === "implementer") {
-      script.authMethods = [{ id: "cached_token", name: "Cached login" }];
-    }
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        ...script,
-        model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
-      }),
-    );
-    writeFileSync(
-      wrapper,
-      `#!/bin/sh\n` +
-        `printf '%s\\n' "$*" >> ${JSON.stringify(argvLog)}\n` +
-        `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeAgent)} ${JSON.stringify(resultPath)} ${JSON.stringify(scriptPath)} "$@"\n`,
-      { mode: 0o755 },
-    );
-    const env = {
-      ...process.env,
-      XAI_API_KEY: "xai-should-not-leak",
-      GH_TOKEN: "gh-should-not-leak",
-      SSH_AUTH_SOCK: "/tmp/ssh-should-not-leak",
-      AWS_SECRET_ACCESS_KEY: "aws-should-not-leak",
-    };
-    if (input.role === "reviewer") {
-      return { command: process.execPath, args: [fakeAgent, resultPath, scriptPath], env };
-    }
-    return { command: wrapper, args: [...GROK_AGENT_ARGS], env };
-  };
-  const orchestrator = attachOrchestrator({
-    store: db,
-    admission: workspaceAdmission(db),
-    jobs,
-    outbox,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    tracker,
-    repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    publicationGitExec,
-    githubForRepository: () => ({
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: PRIVATE_KEY,
-      client,
-    }),
-    launch,
-  });
-
-  let delivered = false;
-  let whileAsking = "";
-  let stop = false;
-  const answerer = (async () => {
-    for (;;) {
-      if (stop) return;
-      const question = tracker.questions.at(-1);
-      if (question && !delivered) {
-        delivered = true;
-        whileAsking = `${(await stateOf(db, "ENG-2")) ?? "missing"}/${(await stateOf(db, "ENG-3")) ?? "missing"}`;
-        expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-        await orchestrator.onLinearEvent(linearEvent("prompted", "yes", null));
-      }
-      await Bun.sleep(20);
-    }
-  })();
-
-  try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent"));
-    const deadline = Date.now() + 80_000;
-    let idle = 0;
-    while (Date.now() < deadline && !(await delegationMerged(db))) {
-      const job = await tickWithRestarts(jobs, orchestrator, db);
-      if (job === null) {
-        idle += 1;
-        if (idle > 3) break;
-        await Bun.sleep(20);
-      } else {
-        idle = 0;
-      }
-    }
-    stop = true;
-    await answerer;
-
-    expect(whileAsking, await debug(layout, db)).toBe("awaiting_input/queued");
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
-    expect(tracker.progress.some((update) => update.body.includes("Epic abandoned"))).toBe(false);
-    expect(
-      tracker.progress.some((update) => update.body.includes("Need a product decision.")),
-    ).toBe(false);
-    expect(tracker.progress.some((update) => update.body.includes("Adding the header."))).toBe(
-      false,
-    );
-    expect(tracker.questions[0]?.options).toEqual(["yes", "no"]);
-    const asked = JSON.parse(
-      await readFile(results.get("implement:ENG-2") ?? "", "utf8"),
-    ) as FakeResult;
-    expect(JSON.stringify(asked.prompts)).toContain("Answer: yes");
-    expect(asked.authenticate).toEqual({ methodId: "cached_token" });
-    expect(asked.cwd).toBe(worktreePath(layout.pawsRoot, await taskPath(db, "ENG-2")));
-    expect(asked.env).toMatchObject({
-      xaiApiKey: false,
-      ghToken: false,
-      sshAuthSock: false,
-      aws: false,
-    });
-    expect(JSON.stringify(asked)).not.toContain("xai-should-not-leak");
-    const fixed = JSON.parse(await readFile(results.get("fix:ENG-3") ?? "", "utf8")) as FakeResult;
-    expect(fixed.authenticate).toEqual({ methodId: "cached_token" });
-    const reviewed = JSON.parse(
-      await readFile(results.get("review:ENG-3") ?? "", "utf8"),
-    ) as FakeResult;
-    expect(reviewed.methods).not.toContain("authenticate");
-    const spawned = (await readFile(argvLog, "utf8")).trim().split("\n");
-    expect(spawned.length).toBeGreaterThan(0);
-    for (const line of spawned) {
-      expect(line).toBe(GROK_AGENT_ARGS.join(" "));
-      expect(line).not.toContain("always-approve");
-      expect(line).not.toContain("yolo");
-    }
-    expect(await delegationMerged(db), await debug(layout, db)).toBe(true);
-    expect(await stateOf(db, "ENG-2"), await debug(layout, db)).toBe("merged");
-    expect(await stateOf(db, "ENG-3"), await debug(layout, db)).toBe("merged");
-    expect(github.opened[1]?.body).toContain(" · 0 fix attempts · ");
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
-  } finally {
-    stop = true;
-    await answerer;
-    await close();
-    await layout.cleanup();
-  }
-}, 90_000);
 
 test("ACP review timeout rejects a partial clean array", async () => {
   const layout = await repoLayout("paws-e2e-");

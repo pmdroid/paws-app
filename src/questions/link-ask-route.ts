@@ -6,9 +6,11 @@ import {
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   workspaceMemberSteps,
+  workspaceReachesItemSteps,
   type LinkAskDecision,
   type Db,
 } from "../db";
+import { pawsAnswererId, pawsOnlySession } from "./answer-route";
 
 export const LINK_ASK_ANSWER_PATH = "/api/link-asks";
 
@@ -20,6 +22,9 @@ const DECISIONS = new Set<LinkAskDecision>(Object.values(LINK_ASK_DECISIONS).fla
 export const LINK_ASK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can decide this.";
 
+export const LINK_ASK_SOURCELESS_ANSWERERS =
+  "Only the person who started this work or a workspace admin can decide this.";
+
 export type LinkAskAnswer = (input: {
   questionId: string;
   decision: LinkAskDecision;
@@ -27,6 +32,7 @@ export type LinkAskAnswer = (input: {
   bypasses?: { checkId: string; reason: string }[];
   answeredBy: string;
   actor: { workspaceId: string; userId: string; name: string };
+  workspaceAdmin?: boolean;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 
 export type LinkAskAnswerOptions = {
@@ -66,11 +72,14 @@ export async function handleLinkAskAnswer(
   const questionId = body.questionId;
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   const item = ask ? await store.run((q) => getWorkItemSteps(q, ask.itemId)) : null;
+  const pawsOnly = item !== null && pawsOnlySession(item);
   if (
     !ask ||
     ask.closedAt !== null ||
-    item?.sessionKey == null ||
-    !sessionIds.includes(item.sessionKey)
+    item === null ||
+    !(await store.run((q) =>
+      workspaceReachesItemSteps(q, item, { workspaceId: principal.workspaceId, sessionIds }),
+    ))
   )
     return Response.json(
       { error: "This decision is no longer waiting. Refresh the issue." },
@@ -95,7 +104,7 @@ export async function handleLinkAskAnswer(
   const member = await store.run((q) =>
     workspaceMemberSteps(q, principal.workspaceId, principal.userId),
   );
-  const subject = `${item.linearIdentifier ?? item.id} ${ask.headCommit.slice(0, 7)} ${ask.kind}`;
+  const subject = `${item.linearIdentifier ?? item.key ?? item.id} ${ask.headCommit.slice(0, 7)} ${ask.kind}`;
   const refuse = async () => {
     await store.run((q) =>
       auditWorkspaceAccessSteps(q, {
@@ -106,16 +115,25 @@ export async function handleLinkAskAnswer(
         now: (options.now ?? Date.now)(),
       }),
     );
-    return Response.json({ error: LINK_ASK_ANSWERERS }, { status: 403 });
+    return Response.json(
+      { error: item.issue === null ? LINK_ASK_SOURCELESS_ANSWERERS : LINK_ASK_ANSWERERS },
+      { status: 403 },
+    );
   };
-  if (!workspaceMemberUsable(member) || !member.linearUserId) return refuse();
+  if (!workspaceMemberUsable(member)) return refuse();
+  // Invariant: Work with no source has no Linear session: a Paws account decides without a Linear user.
+  const answeredBy =
+    member.linearUserId ??
+    (pawsOnly || item.issue === null ? pawsAnswererId(principal.userId) : null);
+  if (!answeredBy) return refuse();
   const result = await options.submit({
     questionId: ask.questionId,
     decision,
     note: note.trim() || null,
     ...(bypasses ? { bypasses } : {}),
-    answeredBy: member.linearUserId,
+    answeredBy,
     actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
+    ...(pawsOnly && member.role === "admin" ? { workspaceAdmin: true } : {}),
   });
   if (result === "answered") return Response.json({ ok: true });
   if (result === "forbidden") return refuse();

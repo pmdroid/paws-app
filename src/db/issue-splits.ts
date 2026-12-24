@@ -78,6 +78,17 @@ export function* issueSplitForQuestionSteps(q: Q, questionId: string): Steps<Iss
   return splitOf(yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.questionId, questionId))));
 }
 
+export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]> {
+  const table = q.t.issueSplit;
+  const rows = yield* q.all(
+    selectSplits(q).where(eq(table.itemId, itemId)).orderBy(asc(table.createdAt), asc(table.id)),
+  );
+  return rows.flatMap((row) => {
+    const split = splitOf(row);
+    return split === null ? [] : [split];
+  });
+}
+
 export function* unfiledAutoSplitSteps(q: Q, itemId: string): Steps<IssueSplit | null> {
   const table = q.t.issueSplit;
   return splitOf(
@@ -148,6 +159,22 @@ export function* splitPartOfIssueSteps(q: Q, issueId: string): Steps<boolean> {
   );
 }
 
+export function* splitOfPartSteps(
+  q: Q,
+  issueId: string,
+): Steps<{ split: IssueSplit; position: number } | null> {
+  const table = q.t.issueSplitPart;
+  const part = yield* q.one(
+    q.orm
+      .select({ splitId: table.splitId, position: table.position })
+      .from(table)
+      .where(eq(table.issueId, issueId)),
+  );
+  if (part === undefined) return null;
+  const split = yield* getIssueSplitSteps(q, part.splitId);
+  return split === null ? null : { split, position: part.position };
+}
+
 export function* splitPartsSteps(q: Q, splitId: string): Steps<IssueSplitPart[]> {
   const table = q.t.issueSplitPart;
   const rows = yield* q.all(
@@ -172,6 +199,14 @@ export function* closeMergedSplitSteps(
     q.orm.select({ splitId: part.splitId }).from(part).where(eq(part.issueId, issueId)),
   );
   if (found === undefined) return null;
+  // Invariant: Serialize closure across concurrent merges of this split's children: each merge updates its own part, and locking the split row before reading the parts makes the last one see them all.
+  yield* q.one(
+    q.orm
+      .select({ id: q.t.issueSplit.id })
+      .from(q.t.issueSplit)
+      .where(eq(q.t.issueSplit.id, found.splitId))
+      .for("update"),
+  );
   yield* q.exec(
     q.orm
       .update(part)

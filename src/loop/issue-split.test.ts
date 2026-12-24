@@ -5,15 +5,19 @@ import {
   ensureLinearSessionSteps,
   getWorkItemSteps,
   insertRunSteps,
+  listItemBlockerNodesSteps,
   listOutboxSteps,
+  listWorkGroupChildrenSteps,
   putWorkspaceUserSteps,
   recordConfirmedRemoteMerge,
   recordSplitFiledSteps,
   requireLinearTaskDelegationSteps,
+  saveItemDependenciesSteps,
   syncWorkspaceMemberSteps,
   unfiledAutoSplitSteps,
   type Db,
 } from "../db";
+import { blockingIssuesSteps } from "../intake";
 import { createFakeTracker } from "../linear";
 import { DEFAULT_SPLIT_SETTINGS, type SplitSettings } from "../repository-config";
 import { getQuestionSteps } from "../questions";
@@ -58,6 +62,16 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       ...{ workspaceId: "ws", userId: "ann", role: "member", active: true },
       ...{ teamIds: ["pas"], now: 1 },
     });
+    yield* q.exec(
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/app",
+        owner: "acme",
+        repo: "app",
+        remoteUrl: "https://github.com/acme/app.git",
+        defaultBranch: "main",
+        refreshedAt: 0,
+      }),
+    );
   });
   const tracker = createFakeTracker();
   const item = async (id: string) => {
@@ -96,7 +110,63 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
     return { record, run, tools, asked, propose };
   };
-  return { db, tracker, item, settings };
+  const native = async (id: string) => {
+    await db.run(function* (q) {
+      yield* insertWorkItemSteps(q, id);
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            linearIssueId: null,
+            linearIdentifier: null,
+            sessionKey: null,
+            ownerUserId: "ann",
+            title: id,
+          })
+          .where(eq(q.t.workItem.id, id)),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.workStart).values({
+          itemId: id,
+          workspaceId: "ws",
+          idempotencyKey: `native:${id}`,
+          mode: "code",
+          repository: null,
+          proposedBy: "ann",
+          proposedAt: 0,
+          startedBy: "ann",
+          startedAt: 1,
+        }),
+      );
+    });
+    const run = await db.run((q) => insertRunSteps(q, { itemId: id, now: 0 }));
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "running", currentRunId: run.id })
+          .where(eq(q.t.workItem.id, id)),
+      ),
+    );
+    const record = (await db.run((q) => getWorkItemSteps(q, id)))!;
+    const asked: string[] = [];
+    const tools = await splitToolsFor({
+      ...{
+        store: db,
+        tracker: null,
+        item: record,
+        runId: run.id,
+        repository: "acme/app",
+        settings,
+      },
+      now: () => 10,
+      onProposed: (runId) => asked.push(runId),
+    });
+    const propose = (titles: string[]) =>
+      tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
+    return { record, run, tools, asked, propose };
+  };
+  return { db, tracker, item, native, settings };
 }
 
 const splitOf = (db: Db, itemId: string) =>
@@ -188,6 +258,40 @@ test("disabled means no split is offered", async () => {
   expect(await splitLimit(db, tracker, a.record, settings)).toBe(0);
 });
 
+test("a Linear split with an unresolved delegator does not inherit the sole workspace's approvals", async () => {
+  const { db, item } = await workspace({ approvalsBeforeAuto: 1 });
+  const previous = await item("previous");
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.issueSplit).values({
+        id: "approved-before",
+        itemId: previous.record.id,
+        workspaceId: "ws",
+        parentIssueId: "issue-previous",
+        parentIdentifier: "previous",
+        repository: "acme/app",
+        drafts: [],
+        questionId: null,
+        status: "approved",
+        createdAt: 0,
+      }),
+    ),
+  );
+  const next = await item("next");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(eq(q.t.workspaceMember.userId, "ann")),
+    ),
+  );
+  expect((await next.propose(["One"])).text).toContain("posted for approval");
+  const split = (await splitOf(db, "next"))[0]!;
+  expect(split.status).toBe("asked");
+  expect(split.questionId).not.toBeNull();
+});
+
 test("the parent is Done with links once every sub-issue merged", async () => {
   const { db, item } = await workspace({ approvalsBeforeAuto: 0 });
   const parent = await item("parent");
@@ -233,4 +337,189 @@ test("the parent is Done with links once every sub-issue merged", async () => {
   expect((done!.payload as { body: string }).body).toContain(
     "[one](<https://linear.app/x/one>), two",
   );
+});
+
+test("native split retries safely", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native");
+  expect((await parent.propose(["Add the sort key", "Sort the list"])).isError).toBeUndefined();
+  expect(parent.asked).toEqual([parent.run.id]);
+  const [split] = await splitOf(db, "native");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  const answer = () =>
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 20),
+    );
+  await answer();
+  await answer();
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, "native"));
+  expect(children).toHaveLength(2);
+  const records = await Promise.all(
+    children.map((child) => db.run((q) => getWorkItemSteps(q, child.id))),
+  );
+  expect(records.map((record) => record!.state)).toEqual(["queued", "queued"]);
+  expect(
+    records.every(
+      (record) =>
+        record!.linearIssueId === null && record!.sessionKey === null && record!.issue === null,
+    ),
+  ).toBe(true);
+  expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: children[1]!.id }))).toEqual([
+    { kind: "item", ref: children[0]!.id },
+  ]);
+  const outbox = await db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+  expect(outbox).toEqual([]);
+  const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  expect(items).toHaveLength(3);
+});
+
+test("a native split refuses a title over 200 characters before asking", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-long-title");
+  const long = "A".repeat(101) + " " + "title".repeat(20);
+  expect(long.length).toBeGreaterThan(200);
+  expect(await parent.propose([long])).toEqual({
+    text: "Keep the title under 200 characters.",
+    isError: true,
+  });
+  expect(await splitOf(db, "native-long-title")).toEqual([]);
+  expect(parent.asked).toEqual([]);
+});
+
+test("a native split approval refuses a repository that was disconnected", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-disconnected");
+  await parent.propose(["One"]);
+  const [split] = await splitOf(db, "native-disconnected");
+  await db.run((q) => q.exec(q.orm.delete(q.t.repositoryCatalog)));
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await expect(
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(1), answeredBy: "ann" }, 20),
+    ),
+  ).rejects.toThrow("acme/app is not a repository this workspace has connected.");
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-disconnected"))).toEqual([]);
+  expect((await splitOf(db, "native-disconnected"))[0]!.status).toBe("asked");
+});
+
+test("splits do not treat an outside non-Linear issue as native work", async () => {
+  const { db, native, settings } = await workspace();
+  const parent = await native("other-source");
+  const external = {
+    ...parent.record,
+    issue: { provider: "github", externalId: "99", key: "GH-99" },
+  };
+  expect(await splitLimit(db, null, external, settings)).toBe(0);
+  expect(
+    await splitToolsFor({
+      store: db,
+      tracker: null,
+      item: external,
+      runId: parent.run.id,
+      repository: "acme/app",
+      settings,
+      now: () => 10,
+      onProposed: () => {},
+    }),
+  ).toBeUndefined();
+});
+
+test("a native split rechecks the owner or admin before creating children", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-owner");
+  await parent.propose(["One"]);
+  const [split] = await splitOf(db, "native-owner");
+  await db.run(function* (q) {
+    yield* putWorkspaceUserSteps(q, { id: "bob", linearUserId: "bob", name: "Bob", email: "b@x" });
+    yield* syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "bob",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: 1,
+    });
+  });
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await expect(
+    db.transaction((q) =>
+      answerSplitSteps(q, { ...question, answer: splitApprove(1), answeredBy: "paws:bob" }, 20),
+    ),
+  ).rejects.toThrow("Paws could not tell who may start this split's work.");
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-owner"))).toEqual([]);
+  expect((await splitOf(db, "native-owner"))[0]!.status).toBe("asked");
+});
+
+test("a rejected native split creates no children and a stale acceptance does nothing", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-reject");
+  await parent.propose(["One", "Two"]);
+  const [split] = await splitOf(db, "native-reject");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: "Keep as one issue", answeredBy: "ann" }, 20),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-reject"))).toEqual([]);
+  expect((await db.run((q) => getWorkItemSteps(q, "native-reject")))!.state).toBe("queued");
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 30),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-reject"))).toEqual([]);
+});
+
+test("a native split parent closes only after every child merges", async () => {
+  const { db, native } = await workspace();
+  const parent = await native("native-parent");
+  const dependent = await native("native-dependent");
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, dependent.record.id, [{ kind: "item", ref: parent.record.id }]),
+  );
+  await parent.propose(["One", "Two"]);
+  const [split] = await splitOf(db, "native-parent");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 20),
+  );
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, "native-parent"));
+  expect(children).toHaveLength(2);
+  expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([
+    parent.record.key,
+  ]);
+  const closedAt = () =>
+    db.run((q) =>
+      q.one(
+        q.orm
+          .select({ closedAt: q.t.issueSplit.closedAt })
+          .from(q.t.issueSplit)
+          .where(eq(q.t.issueSplit.id, split!.id)),
+      ),
+    );
+  for (const [index, child] of children.entries()) {
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "merge_queue" })
+          .where(eq(q.t.workItem.id, child.id)),
+      ),
+    );
+    await recordConfirmedRemoteMerge(db, {
+      ...{
+        itemId: child.id,
+        repositoryOwner: "acme",
+        repositoryName: "app",
+        pullNumber: index + 1,
+      },
+      ...{ pullUrl: null, mergeSha: "abc", confirmedAt: 50 },
+    });
+    await completeMergedItem(db, { itemId: child.id, now: 60 });
+    if (index === 0) {
+      expect((await closedAt())?.closedAt).toBeNull();
+      expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([
+        parent.record.key,
+      ]);
+    }
+  }
+  expect((await closedAt())?.closedAt).toBe(60);
+  expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([]);
 });

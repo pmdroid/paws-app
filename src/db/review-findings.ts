@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, desc, eq, inArray, lt, lte, notInArray, sql, type SQL } from "drizzle-orm";
 import { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -314,7 +315,7 @@ export function* reviewFindingItemsSteps(
       .select({
         findingId: reviewFindingItem.findingId,
         itemId: reviewFindingItem.itemId,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         title: workItem.title,
         sessionKey: workItem.sessionKey,
         head: reviewFindingItem.headSha,
@@ -331,13 +332,6 @@ export function* reviewFindingItemsSteps(
     byFinding.set(row.findingId, list);
   }
   return byFinding;
-}
-
-export async function reviewFindingItems(
-  store: Db,
-  ids: readonly number[],
-): Promise<Map<number, ReviewFindingItem[]>> {
-  return store.run((q) => reviewFindingItemsSteps(q, ids));
 }
 
 type ReviewFindingStatusChange =

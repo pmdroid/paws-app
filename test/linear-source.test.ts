@@ -1,0 +1,1146 @@
+import type { IssueIntake } from "../src/issue-intake";
+import { createHash, createHmac } from "node:crypto";
+import { describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { sealSecret } from "../src/credentials";
+import {
+  beginImplementRun,
+  recordSessionActivitySteps,
+  setLinearPathDefaultSteps,
+  setLinearPluginPathSteps,
+  writeSecretSteps,
+  type Db,
+} from "../src/db";
+import {
+  createLinearSource,
+  isLinearSource,
+  linearSourceSettings,
+  writeStoredToken,
+  type LinearAuth,
+  type LinearSourceOptions,
+} from "../src/linear";
+import {
+  createFakeIssueSource,
+  type IssueSourceContext,
+  type IssueWebhookRequest,
+  type JsonValue,
+} from "../src/plugins";
+import { tempHome } from "./helpers";
+import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
+import { wireSourceHost } from "./wire-sources";
+import { seed } from "./pglite-fixtures";
+
+const NOW = Date.parse("2026-12-21T12:00:00.000Z");
+const CALLBACK = "https://paws.example/api/sources/linear/callback";
+const WEBHOOK_SECRET = "linear-webhook-secret";
+const CONFIG = {
+  clientId: "client-1",
+  clientSecret: "client-secret",
+  webhookSecret: WEBHOOK_SECRET,
+};
+
+type Stored = {
+  values: Map<string, JsonValue>;
+  secrets: Map<string, string>;
+  ids: Map<string, string>;
+  spent: Map<string, { at: number; count: number }>;
+  links: Map<string, string>;
+};
+
+function contextOf(
+  config: JsonValue = CONFIG,
+  workspaceId = "workspace",
+  stored: Stored = {
+    values: new Map(),
+    secrets: new Map(),
+    ids: new Map(),
+    spent: new Map(),
+    links: new Map(),
+  },
+  now: () => number = () => NOW,
+): IssueSourceContext & { stored: Stored } {
+  return {
+    stored,
+    install: { id: "install-1", workspaceId, instance: "linear", webhookUrl: null },
+    config,
+    now,
+    state: {
+      cursor: async (name) => (stored.values.get(`cursor:${name}`) as string | undefined) ?? null,
+      setCursor: async (name, value) => {
+        if (value === null) stored.values.delete(`cursor:${name}`);
+        else stored.values.set(`cursor:${name}`, value);
+      },
+      get: async (key) => stored.values.get(key) ?? null,
+      set: async (key, value) => void stored.values.set(key, value),
+      delete: async (key) => void stored.values.delete(key),
+      secret: async (name) => stored.secrets.get(name) ?? null,
+      setSecret: async (name, value) => {
+        if (value === null) stored.secrets.delete(name);
+        else stored.secrets.set(name, value);
+      },
+      mapId: async (kind, externalId, localId) =>
+        void stored.ids.set(`${kind}:${externalId}`, localId),
+      localId: async (kind, externalId) => stored.ids.get(`${kind}:${externalId}`) ?? null,
+      externalId: async (kind, localId) => {
+        for (const [key, value] of stored.ids)
+          if (value === localId && key.startsWith(`${kind}:`)) return key.slice(kind.length + 1);
+        return null;
+      },
+      spend: async (name, budget) => {
+        const held = stored.spent.get(name);
+        const at = now();
+        if (held === undefined || at - held.at >= budget.windowMs) {
+          stored.spent.set(name, { at, count: budget.cost ?? 1 });
+          return { ok: true, remaining: budget.limit - (budget.cost ?? 1) };
+        }
+        if (held.count + (budget.cost ?? 1) > budget.limit)
+          return { ok: false, retryAtMs: held.at + budget.windowMs };
+        held.count += budget.cost ?? 1;
+        return { ok: true, remaining: budget.limit - held.count };
+      },
+    },
+    identities: {
+      member: async (account) => {
+        const userId = stored.links.get(account);
+        return userId === undefined ? null : { userId };
+      },
+      link: async (account, userId) => void stored.links.set(account, userId),
+      unlink: async (account) => void stored.links.delete(account),
+    },
+  };
+}
+
+type FakeLinear = {
+  fetch: typeof fetch;
+  tokenRequests: URLSearchParams[];
+  queries: { query: string; variables: Record<string, unknown>; token: string }[];
+  revoked: string[];
+  issueSessions: Record<string, unknown>[];
+  refused: Set<string>;
+  refreshStatus: number;
+};
+
+function fakeLinear(): FakeLinear {
+  let issued = 0;
+  const linear: FakeLinear = {
+    tokenRequests: [],
+    queries: [],
+    issueSessions: [],
+    revoked: [],
+    refused: new Set(),
+    refreshStatus: 200,
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const token = (headers.get("authorization") ?? "").replace(/^Bearer /, "");
+      if (url === "https://api.linear.app/oauth/token") {
+        const body = new URLSearchParams(String(init?.body));
+        linear.tokenRequests.push(body);
+        if (body.get("grant_type") === "refresh_token" && linear.refreshStatus !== 200)
+          return new Response("{}", { status: linear.refreshStatus });
+        issued += 1;
+        return Response.json({
+          access_token: `access-${issued}`,
+          refresh_token: `refresh-${issued}`,
+          expires_in: 3600,
+          scope: "read write",
+        });
+      }
+      if (url === "https://api.linear.app/oauth/revoke") {
+        linear.revoked.push(token);
+        return new Response(null, { status: 200 });
+      }
+      if (url !== "https://api.linear.app/graphql") return new Response(null, { status: 404 });
+      const { query, variables } = JSON.parse(String(init?.body)) as {
+        query: string;
+        variables: Record<string, unknown>;
+      };
+      linear.queries.push({ query, variables, token });
+      if (linear.refused.has(token)) return Response.json({ errors: [] }, { status: 401 });
+      if (query.includes("PawsIdentifyMember"))
+        return Response.json({
+          data: { viewer: { id: "member", active: true, app: false, organization: { id: "org" } } },
+        });
+      if (query.includes("PawsSourceInstallation"))
+        return Response.json({
+          data: {
+            viewer: { id: "app-user", app: true, organization: { id: "org", name: "Acme" } },
+          },
+        });
+      if (query.includes("PawsSourceViewer"))
+        return Response.json({ data: { viewer: { id: "app-user", app: true } } });
+      if (query.includes("PawsSourceTeam"))
+        return Response.json({
+          data: { team: variables["id"] === "ENG" ? { id: "team-1", key: "ENG" } : null },
+        });
+      if (query.includes("PawsSourceUser"))
+        return Response.json({
+          data: {
+            user: {
+              id: variables["id"],
+              name: "Ada",
+              email: "ada@example.com",
+              active: true,
+              app: false,
+            },
+          },
+        });
+      if (query.includes("IssueAgentSessions"))
+        return Response.json({
+          data: { issue: { agentSessions: { nodes: linear.issueSessions } } },
+        });
+      const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      if (/\bissue\(id/.test(query))
+        return Response.json({
+          data: {
+            issue: {
+              id: variables["id"],
+              identifier: "ENG-1",
+              title: "Do it",
+              description: null,
+              children: none,
+              relations: none,
+              inverseRelations: none,
+            },
+          },
+        });
+      if (query.includes("AgentActivityByCallerId"))
+        return Response.json({ data: { agentActivities: none } });
+      if (query.startsWith("mutation Agent")) {
+        const activity = variables["input"] as { id?: string };
+        return Response.json({
+          data: {
+            agentActivityCreate: { success: true, agentActivity: { id: activity.id } },
+            agentSessionUpdate: { success: true, agentSession: { id: variables["id"] } },
+          },
+        });
+      }
+      return Response.json({ data: {} });
+    }) as typeof fetch,
+  };
+  return linear;
+}
+
+function sourceWith(linear: FakeLinear, options: Partial<LinearSourceOptions> = {}) {
+  return createLinearSource({ fetch: linear.fetch, wait: async () => {}, ...options });
+}
+
+async function connected(linear: FakeLinear, options: Partial<LinearSourceOptions> = {}) {
+  const source = sourceWith(linear, options);
+  const context = contextOf(options.env ? {} : CONFIG);
+  const started = await source.start(context, { callbackUrl: CALLBACK, state: "state-1" });
+  expect(started.kind).toBe("redirect");
+  await source.callback(context, { query: { code: "code-1" }, callbackUrl: CALLBACK });
+  return { source, context, provider: source.provider(context) };
+}
+
+function delivery(
+  payload: Record<string, unknown>,
+  deliveryId: string,
+  secret = WEBHOOK_SECRET,
+): IssueWebhookRequest {
+  const body = JSON.stringify({ webhookTimestamp: NOW, ...payload });
+  return {
+    headers: {
+      "content-type": "application/json",
+      "linear-delivery": deliveryId,
+      "linear-signature": createHmac("sha256", secret).update(body).digest("hex"),
+    },
+    body: new TextEncoder().encode(body),
+    receivedAtMs: NOW,
+  };
+}
+
+describe("Linear source settings", () => {
+  test("the environment wins over saved settings", () => {
+    const settings = linearSourceSettings(
+      { ...CONFIG, team: "SAVED", webhooks: false },
+      {
+        LINEAR_CLIENT_ID: "env-client",
+        LINEAR_CLIENT_SECRET: "env-secret",
+        LINEAR_WEBHOOK_SECRET: "env-webhook",
+        LINEAR_TEAM: "ENG",
+        LINEAR_TEAM_ID: "team-id",
+        PAWS_WEBHOOKS: "1",
+      },
+    );
+    expect(settings).toMatchObject({
+      clientId: "env-client",
+      clientSecret: "env-secret",
+      client: "environment",
+      clientError: null,
+      webhookSecret: "env-webhook",
+      webhook: "environment",
+      webhooks: true,
+      team: "team-id",
+    });
+  });
+
+  test("PAWS_WEBHOOKS alone turns webhooks on, as it does for the webhook routes", () => {
+    const webhooks = (env: Record<string, string>, saved = false) =>
+      linearSourceSettings({ ...CONFIG, webhooks: saved }, env).webhooks;
+    for (const on of ["1", "true"]) expect(webhooks({ PAWS_WEBHOOKS: on })).toBe(true);
+    for (const off of ["0", "false"]) expect(webhooks({ PAWS_WEBHOOKS: off }, true)).toBe(false);
+    expect(webhooks({ LINEAR_WEBHOOKS: "true" })).toBe(false);
+    expect(webhooks({ LINEAR_WEBHOOKS: "true", PAWS_WEBHOOKS: "false" })).toBe(false);
+    expect(webhooks({ LINEAR_WEBHOOKS: "false", PAWS_WEBHOOKS: "true" })).toBe(true);
+  });
+
+  test("saved settings apply when the environment sets none", () => {
+    expect(linearSourceSettings({ ...CONFIG, team: "ENG", webhooks: true }, {})).toMatchObject({
+      clientId: "client-1",
+      client: "settings",
+      webhook: "settings",
+      webhooks: true,
+      team: "ENG",
+      appUserId: null,
+    });
+    expect(linearSourceSettings({}, {})).toMatchObject({ client: "unset", webhook: "unset" });
+  });
+
+  test("a client half set in the environment is refused with today's message", () => {
+    const settings = linearSourceSettings(CONFIG, { LINEAR_CLIENT_ID: "env-client" });
+    expect(settings.clientId).toBeNull();
+    expect(settings.clientError).toBe(
+      "The Linear client id and secret must come from one source: LINEAR_CLIENT_ID is set in the environment, but the client secret comes from Settings. Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together, or remove LINEAR_CLIENT_ID to use Settings.",
+    );
+  });
+});
+
+describe("Linear source connect flow", () => {
+  test("identifying a member uses their own read grant once and leaves the app install alone", async () => {
+    const linear = fakeLinear();
+    const { source, context } = await connected(linear);
+    const identify = source.identify!;
+    const saved = new Map(context.stored.secrets);
+    const request = { state: "member-state", callbackUrl: CALLBACK };
+    const params = new URL((await identify.start(context, request)).url).searchParams;
+    expect(params.get("actor")).toBe("user");
+    expect(params.get("scope")).toBe("read");
+    expect(params.get("state")).toBe(request.state);
+    await identify.start(context, { ...request, state: "another" });
+    const callback = { ...request, query: { code: "member-code" } };
+    expect(await identify.callback(context, callback)).toBe("member");
+    const verifier = linear.tokenRequests[1]!.get("code_verifier")!;
+    expect(params.get("code_challenge")).toBe(
+      createHash("sha256").update(verifier).digest("base64url"),
+    );
+    expect(linear.queries.map((q) => q.token)).toEqual(["access-1", "access-2"]);
+    expect(context.stored.secrets).toEqual(saved);
+    await expect(
+      identify.callback(context, { ...request, query: { error: "denied" } }),
+    ).rejects.toThrow("not completed");
+    expect(linear.tokenRequests).toHaveLength(2);
+    await context.state.set("installation", {
+      organizationId: "another",
+      organizationName: "Other",
+      appUserId: "other",
+    });
+    await expect(identify.callback(context, callback)).rejects.toThrow(
+      "connected Linear workspace",
+    );
+  });
+
+  test("connecting installs the app with PKCE and keeps the token in the install", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear);
+    const context = contextOf();
+    const started = await source.start(context, { callbackUrl: CALLBACK, state: "state-1" });
+    if (started.kind !== "redirect") throw new Error("expected a redirect");
+    const url = new URL(started.url);
+    expect(url.origin + url.pathname).toBe("https://linear.app/oauth/authorize");
+    expect(url.searchParams.get("client_id")).toBe("client-1");
+    expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
+    expect(url.searchParams.get("state")).toBe("state-1");
+    expect(url.searchParams.get("actor")).toBe("app");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+
+    expect(
+      await source.callback(context, { query: { code: "code-1" }, callbackUrl: CALLBACK }),
+    ).toEqual({ account: { id: "org", name: "Acme" } });
+    const exchange = linear.tokenRequests[0]!;
+    expect(exchange.get("grant_type")).toBe("authorization_code");
+    expect(exchange.get("code")).toBe("code-1");
+    expect(exchange.get("redirect_uri")).toBe(CALLBACK);
+    expect(exchange.get("code_verifier")).toBeTruthy();
+    expect(context.stored.secrets.has("pkce")).toBe(false);
+    expect(JSON.parse(context.stored.secrets.get("token")!)).toMatchObject({
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      clientId: "client-1",
+    });
+    expect(await source.provider(context).connection()).toEqual({ connected: true });
+  });
+
+  test("connecting without an OAuth client or after a refused install says why", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear);
+    await expect(
+      source.start(contextOf({}), { callbackUrl: CALLBACK, state: "state" }),
+    ).rejects.toThrow("Save the Linear OAuth client ID and secret first");
+    const context = contextOf();
+    await source.start(context, { callbackUrl: CALLBACK, state: "state" });
+    await expect(
+      source.callback(context, { query: { error: "access_denied" }, callbackUrl: CALLBACK }),
+    ).rejects.toThrow("The Linear app was not installed.");
+    expect(linear.tokenRequests).toEqual([]);
+  });
+
+  test("an existing workspace's token is adopted with no new Linear sign-in", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear, {
+      adopt: async (workspaceId) =>
+        workspaceId === "workspace"
+          ? {
+              token: {
+                accessToken: "existing",
+                refreshToken: "existing-refresh",
+                expiresAtMs: NOW + 3_600_000,
+                scope: null,
+                actor: "app",
+              },
+              clientId: "client-1",
+            }
+          : null,
+    });
+    const context = contextOf();
+    expect(await source.start(context, { callbackUrl: CALLBACK, state: "state" })).toEqual({
+      kind: "connected",
+      account: { id: "org", name: "Acme" },
+    });
+    expect(linear.tokenRequests).toEqual([]);
+    expect(linear.queries[0]!.token).toBe("existing");
+  });
+
+  const oldPath = (token: string | null): LinearAuth => ({
+    hasToken: async () => token !== null,
+    ensureFresh: async () => token!,
+    forceRefresh: async () => token!,
+  });
+
+  test("the old path's token connects with no new Linear sign-in and is not copied", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear, { sharedAuth: () => oldPath("old-path") });
+    const context = contextOf();
+    expect(await source.start(context, { callbackUrl: CALLBACK, state: "state" })).toEqual({
+      kind: "connected",
+      account: { id: "org", name: "Acme" },
+    });
+    expect(linear.queries.map((query) => query.token)).toEqual(["old-path"]);
+    expect(context.stored.secrets.has("token")).toBe(false);
+    expect(await source.provider(context).connection()).toEqual({ connected: true });
+  });
+
+  test("an install that signed in itself never goes back to the old path's token", async () => {
+    const linear = fakeLinear();
+    let old: string | null = null;
+    const { context, provider } = await connected(linear, { sharedAuth: () => oldPath(old) });
+    old = "old-path";
+    linear.queries.length = 0;
+    await provider.resolveActor({ id: "linear-ada" });
+    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
+    context.stored.secrets.delete("token");
+    expect(await provider.connection()).toMatchObject({ connected: false });
+  });
+
+  test("an old path's token that Linear refuses leads to a new sign-in", async () => {
+    const linear = fakeLinear();
+    linear.refused.add("old-path");
+    const { provider } = await connected(linear, { sharedAuth: () => oldPath("old-path") });
+    linear.queries.length = 0;
+    await provider.resolveActor({ id: "linear-ada" });
+    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
+  });
+
+  test("a token from the environment connects without the browser", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear, { env: { LINEAR_ACCESS_TOKEN: "from-env" } });
+    expect(await source.start(contextOf({}), { callbackUrl: CALLBACK, state: "state" })).toEqual({
+      kind: "connected",
+      account: { id: "org", name: "Acme" },
+    });
+    expect(linear.queries[0]!.token).toBe("from-env");
+  });
+
+  test("an expired token refreshes once, however many reads wait on it", async () => {
+    const linear = fakeLinear();
+    let now = NOW;
+    const source = sourceWith(linear);
+    const stored = contextOf().stored;
+    const context = contextOf(CONFIG, "workspace", stored, () => now);
+    await source.start(context, { callbackUrl: CALLBACK, state: "state" });
+    await source.callback(context, { query: { code: "code" }, callbackUrl: CALLBACK });
+    now += 2 * 3_600_000;
+    const provider = source.provider(context);
+    const [first, second] = await Promise.all([
+      provider.resolveActor({ id: "linear-ada" }),
+      provider.resolveActor({ id: "linear-ada" }),
+    ]);
+    expect([first?.id, second?.id]).toEqual(["linear-ada", "linear-ada"]);
+    const refreshes = linear.tokenRequests.filter(
+      (body) => body.get("grant_type") === "refresh_token",
+    );
+    expect(refreshes.map((body) => body.get("refresh_token"))).toEqual(["refresh-1"]);
+    expect(JSON.parse(stored.secrets.get("token")!).accessToken).toBe("access-2");
+  });
+
+  test("a refused refresh asks for a reconnect", async () => {
+    const linear = fakeLinear();
+    const { context, provider } = await connected(linear);
+    linear.refused.add("access-1");
+    linear.refreshStatus = 400;
+    await expect(provider.resolveActor({ id: "linear-ada" })).rejects.toThrow(
+      "Linear refused the token refresh",
+    );
+    expect(await provider.connection()).toEqual({
+      connected: false,
+      reason: "Linear refused the token refresh (HTTP 400). Disconnect and connect Linear again.",
+    });
+    expect(context.stored.values.has("reconnect")).toBe(true);
+  });
+
+  test("a changed OAuth client needs a new connection", async () => {
+    const linear = fakeLinear();
+    const { source, context } = await connected(linear);
+    const rotated = contextOf({ ...CONFIG, clientId: "client-2" }, "workspace", context.stored);
+    expect(await source.provider(rotated).connection()).toEqual({
+      connected: false,
+      reason:
+        "The Linear OAuth client changed since Linear was connected. Disconnect and connect Linear again.",
+    });
+  });
+
+  test("disconnecting revokes the token", async () => {
+    const linear = fakeLinear();
+    const { source, context } = await connected(linear);
+    await source.disconnect(context);
+    expect(linear.revoked).toEqual(["access-1"]);
+    expect(source.install("workspace")).toBeNull();
+  });
+});
+
+describe("Linear source sign-in and access", () => {
+  test("a Linear sign-in links its account to the member in the connected organization", async () => {
+    const linear = fakeLinear();
+    const { source, context } = await connected(linear);
+    expect(isLinearSource(source)).toBe(true);
+    expect(isLinearSource(createFakeIssueSource())).toBe(false);
+    expect(
+      await source.signedIn({
+        workspaceId: "workspace",
+        userId: "member-1",
+        linearUserId: "linear-ada",
+        organizationId: "another-org",
+      }),
+    ).toBe(false);
+    expect(
+      await source.signedIn({
+        workspaceId: "other-workspace",
+        userId: "member-1",
+        linearUserId: "linear-ada",
+        organizationId: "org",
+      }),
+    ).toBe(false);
+    expect(
+      await source.signedIn({
+        workspaceId: "workspace",
+        userId: "member-1",
+        linearUserId: "linear-ada",
+        organizationId: "org",
+      }),
+    ).toBe(true);
+    expect(context.stored.links.get("linear-ada")).toBe("member-1");
+  });
+
+  test("the provider resolves a delegator from Linear", async () => {
+    const linear = fakeLinear();
+    const { provider } = await connected(linear);
+    expect(await provider.resolveActor({ id: "linear-ada" })).toEqual({
+      id: "linear-ada",
+      name: "Ada",
+      email: "ada@example.com",
+    });
+  });
+
+  test("removing the app and changing team access tell core", async () => {
+    const linear = fakeLinear();
+    const { provider, context } = await connected(linear);
+    const scope = { organizationId: "org", oauthClientId: "client-1", appUserId: "app-user" };
+    const createdAt = new Date(NOW).toISOString();
+    const teams = await provider.webhook(
+      delivery(
+        {
+          ...scope,
+          type: "PermissionChange",
+          action: "teamAccessChanged",
+          createdAt,
+          canAccessAllPublicTeams: false,
+          addedTeamIds: ["team-1"],
+          removedTeamIds: [],
+        },
+        "delivery-teams",
+      ),
+    );
+    expect(teams).toMatchObject({
+      verified: true,
+      connectionChanges: [
+        { eventId: "delivery-teams", change: "access_changed", occurredAtMs: NOW },
+      ],
+    });
+    const other = await provider.webhook(
+      delivery(
+        {
+          ...scope,
+          organizationId: "someone-else",
+          type: "OAuthApp",
+          action: "revoked",
+          createdAt,
+        },
+        "delivery-other",
+      ),
+    );
+    expect(other.verified).toBe(true);
+    expect(other).not.toHaveProperty("connectionChanges");
+    expect(context.stored.values.has("reconnect")).toBe(false);
+    const revoked = await provider.webhook(
+      delivery(
+        { ...scope, appUserId: undefined, type: "OAuthApp", action: "revoked", createdAt },
+        "delivery-revoked",
+      ),
+    );
+    const member = await provider.webhook(
+      delivery(
+        {
+          type: "TeamMembership",
+          action: "create",
+          organizationId: "org",
+          createdAt,
+          data: { userId: "linear-ada" },
+        },
+        "delivery-member",
+      ),
+    );
+    expect(revoked).toMatchObject({
+      connectionChanges: [{ eventId: "delivery-revoked", change: "revoked", occurredAtMs: NOW }],
+    });
+    expect(member).toMatchObject({
+      connectionChanges: [{ eventId: "delivery-member", change: "access_changed" }],
+    });
+    expect(await provider.connection()).toEqual({
+      connected: false,
+      reason: "Linear app access was revoked. Disconnect and connect Linear again.",
+    });
+  });
+
+  test("an unsigned delivery changes nothing", async () => {
+    const linear = fakeLinear();
+    const { provider } = await connected(linear);
+    const request = delivery({ type: "OAuthApp", action: "revoked", organizationId: "org" }, "d");
+    const result = await provider.webhook({
+      ...request,
+      headers: { ...request.headers, "linear-signature": "0".repeat(64) },
+    });
+    expect(result.verified).toBe(false);
+    expect(result).not.toHaveProperty("connectionChanges");
+    expect(await provider.connection()).toEqual({ connected: true });
+  });
+});
+
+describe("Linear source Doctor rows", () => {
+  test("a connected install reads as Doctor reads it today", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear);
+    const context = contextOf({ ...CONFIG, team: "ENG", webhooks: true });
+    await source.start(context, { callbackUrl: CALLBACK, state: "state" });
+    await source.callback(context, { query: { code: "code" }, callbackUrl: CALLBACK });
+    const rows = await source.provider(context).health!();
+    expect(rows.map(({ id, ok, detail }) => [id, ok, detail])).toEqual([
+      ["linear-client", true, "OAuth client from settings"],
+      ["linear", true, "viewer app-user"],
+      ["linear-workspace", true, "Acme"],
+      ["linear-team", true, "ENG"],
+      ["linear-webhook", true, "secret configured (settings)"],
+      ["linear-webhook-delivery", true, "no sign Linear disabled the webhook"],
+    ]);
+    expect(rows.every((row) => row.label === row.id && row.fix === undefined)).toBe(true);
+  });
+
+  test("failing rows carry what to do", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear);
+    const context = contextOf({ team: "NOPE", webhooks: true });
+    const rows = await source.provider(context).health!();
+    expect(rows.map(({ id, ok, detail }) => [id, ok, detail])).toEqual([
+      ["linear-client", false, "no Linear OAuth client"],
+      ["linear", false, "Linear is not connected."],
+      ["linear-workspace", false, "no Linear organization is recorded"],
+      ["linear-team", false, "Linear could not be reached"],
+      ["linear-webhook", false, "LINEAR_WEBHOOK_SECRET is empty"],
+      ["linear-webhook-delivery", true, "no sign Linear disabled the webhook"],
+    ]);
+    expect(rows.filter((row) => !row.ok).every((row) => (row.fix ?? "").length > 0)).toBe(true);
+  });
+
+  test("a team the app can't read is named", async () => {
+    const linear = fakeLinear();
+    const source = sourceWith(linear);
+    const context = contextOf({ ...CONFIG, team: "NOPE" });
+    await source.start(context, { callbackUrl: CALLBACK, state: "state" });
+    await source.callback(context, { query: { code: "code" }, callbackUrl: CALLBACK });
+    const rows = await source.provider(context).health!();
+    expect(rows.find((row) => row.id === "linear-team")).toMatchObject({
+      ok: false,
+      detail: "team was not found",
+    });
+    expect(rows.some((row) => row.id === "linear-webhook")).toBe(false);
+  });
+});
+
+describe("Linear source in the source host", () => {
+  test("an existing workspace upgrades with no reconnect, and its rows reach Doctor", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    let intake: IssueIntake | undefined;
+    try {
+      await seed(store.db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      );
+      const source = sourceWith(linear, {
+        adopt: async () => ({
+          token: {
+            accessToken: "existing",
+            refreshToken: "existing-refresh",
+            expiresAtMs: NOW + 3_600_000,
+            scope: null,
+            actor: "app",
+          },
+          clientId: "client-1",
+        }),
+      });
+      const wired = await wireSourceHost(store.db, {
+        issueSources: [source],
+        secrets: {
+          seal: (_name: string, value: string) => `sealed:${value}`,
+          open: (_name: string, text: string) => text.slice("sealed:".length),
+        },
+        now: () => NOW,
+      });
+      intake = wired.intake;
+      const { host } = wired;
+      expect((await host.saveSettings("workspace", "linear", { ...CONFIG, team: "" })).ok).toBe(
+        true,
+      );
+      expect(
+        await host.connect("workspace", "linear", { userId: null, callbackUrl: CALLBACK }),
+      ).toEqual({ ok: true, kind: "connected" });
+      const rows = await host.health("workspace");
+      expect(rows.map((row) => [row.label, row.ok, row.detail])).toEqual([
+        ["linear-client", true, "OAuth client from settings"],
+        ["linear", true, "viewer app-user"],
+        ["linear-workspace", true, "Acme"],
+        ["linear-team", true, "all teams Paws is delegated in"],
+      ]);
+      expect(rows.every((row) => row.fix === null)).toBe(true);
+
+      expect(
+        (await host.saveSettings("workspace", "linear", { clientId: "client-2", team: "" })).ok,
+      ).toBe(true);
+      const linearRow = (await host.health("workspace")).find((row) => row.label === "linear")!;
+      expect(linearRow.ok).toBe(false);
+      expect(linearRow.fix).toContain("connect it again");
+      await host.stop();
+    } finally {
+      await intake?.stop();
+      await store.close();
+    }
+  });
+
+  async function wireLinear(
+    db: Db,
+    linear: FakeLinear,
+    email = "ada@example.com",
+    options: Partial<Parameters<typeof wireSourceHost>[1]> = {},
+  ) {
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceUser)
+          .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "workspace",
+          userId: "ada",
+          role: "admin",
+          source: "manual",
+          active: 1,
+          checkedAt: Date.now(),
+          revokedAt: null,
+        }),
+    );
+    await db.transaction((q) =>
+      setLinearPluginPathSteps(q, {
+        workspaceId: "workspace",
+        mode: "plugin",
+        changedBy: "ada",
+        now: Date.now(),
+      }),
+    );
+    const wiring = await wireSourceHost(db, {
+      env: { LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET },
+      linearPlugin: true,
+      linearWebhooks: true,
+      linearFetch: linear.fetch,
+      secrets: {
+        seal: (_name: string, value: string) => `sealed:${value}`,
+        open: (_name: string, text: string) => text.slice("sealed:".length),
+      },
+      ...options,
+    });
+    const { clientId, clientSecret } = CONFIG;
+    await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
+    const connect = () =>
+      wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl: CALLBACK });
+    const signInToLinear = async () => {
+      const signIn = await connect();
+      if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
+      const state = new URL(signIn.url).searchParams.get("state")!;
+      expect(
+        await wiring.host.callback("linear", {
+          query: { state, code: "code" },
+          callbackUrl: CALLBACK,
+          userId: "ada",
+        }),
+      ).toMatchObject({ ok: true });
+    };
+    const post = async ({ headers, body }: IssueWebhookRequest) => {
+      const response = await wiring.linearPath!.route(
+        new Request("https://paws.example/webhooks/linear", {
+          method: "POST",
+          headers,
+          body: Buffer.from(body),
+        }),
+        async () => new Response("old path", { status: 401 }),
+      );
+      await wiring.intake.drain();
+      return response.status;
+    };
+    const deliver = async (number: number, secret = WEBHOOK_SECRET) => {
+      const at = new Date().toISOString();
+      const request = delivery(
+        {
+          type: "AgentSessionEvent",
+          action: "created",
+          organizationId: "org",
+          createdAt: at,
+          webhookTimestamp: Date.now(),
+          agentSession: {
+            id: `session-${number}`,
+            issue: { id: `issue-${number}`, identifier: `ENG-${number}` },
+            creatorId: "linear-ada",
+            createdAt: at,
+          },
+        },
+        `delivery-${number}`,
+        secret,
+      );
+      return post(request);
+    };
+    const delegate = async (number: number) => {
+      expect(await deliver(number)).toBe(200);
+      return db.run((q) =>
+        q.all(
+          q.orm
+            .select({ key: q.t.workItem.issueKey, owner: q.t.workItem.ownerUserId })
+            .from(q.t.workItem),
+        ),
+      );
+    };
+    return { ...wiring, connect, signInToLinear, post, deliver, delegate };
+  }
+
+  test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
+    const store = await tempStore();
+    const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, fakeLinear());
+    try {
+      await signInToLinear();
+      expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a connected Linear acknowledges a delegation and shows the Paws session", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear);
+    try {
+      await wired.signInToLinear();
+      await wired.delegate(1);
+      const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      await beginImplementRun(store.db, item!.id, Date.now());
+      await store.db.transaction((q) =>
+        recordSessionActivitySteps(q, {
+          sessionId: item!.sessionId,
+          itemId: item!.id,
+          kind: "thought",
+          body: "Reading the issue.",
+          sourceKey: "post:reading",
+          now: Date.now(),
+        }),
+      );
+      await wired.sessionMirror.deliver();
+      const sent = JSON.stringify(linear.queries.map((entry) => entry.variables));
+      expect(sent).toContain("session-1");
+      expect(sent).toContain("Reading the issue.");
+      expect(sent).toContain(`https://paws.example.test/dashboard/issues/${item!.id}`);
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await wired.sessionMirror.stop();
+      await store.close();
+    }
+  });
+
+  test("removing Paws from the issue in Linear stops its work and leaves the issue's status", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, post, delegate } = await wireLinear(store.db, linear);
+    const states = () =>
+      store.db.run((q) => q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)));
+    const update = (id: string, from: string | null, to: string | null) => {
+      const at = new Date().toISOString();
+      const data = { id: "issue-1", identifier: "ENG-1", delegateId: to, updatedAt: at };
+      return post(
+        delivery(
+          {
+            ...{ type: "Issue", action: "update", organizationId: "org", createdAt: at },
+            ...{ data, updatedFrom: { delegateId: from }, webhookTimestamp: Date.now() },
+          },
+          id,
+        ),
+      );
+    };
+    try {
+      await signInToLinear();
+      await delegate(1);
+      const [open] = await states();
+      expect(await update("other-agent-left", "another-app", null)).toBe(200);
+      expect(await states()).toEqual([open!]);
+      expect(await update("paws-left", "app-user", null)).toBe(200);
+      expect(await states()).toEqual([{ state: "cancelled" }]);
+      expect(linear.queries.filter((entry) => "stateId" in (entry.variables ?? {}))).toEqual([]);
+      const [event] = await store.db.run((q) =>
+        q.all(
+          q.orm
+            .select({ outcome: q.t.issueProviderEvent.closeOutcome })
+            .from(q.t.issueProviderEvent)
+            .where(eq(q.t.issueProviderEvent.event, "issue_closed")),
+        ),
+      );
+      expect(event).toEqual({ outcome: "withdrawn" });
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("an assignment notification starts a delegated issue whose webhook was missed, once", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, post, delegate } = await wireLinear(store.db, linear);
+    const at = new Date().toISOString();
+    const assigned = (notificationId: string, action = "issueAssignedToYou") =>
+      post(
+        delivery(
+          {
+            type: "AppUserNotification",
+            action,
+            organizationId: "org",
+            oauthClientId: "client-1",
+            appUserId: "app-user",
+            createdAt: at,
+            webhookTimestamp: Date.now(),
+            notification: {
+              id: notificationId,
+              type: action,
+              userId: "app-user",
+              issueId: "issue-1",
+              issue: { id: "issue-1", teamId: "team-1" },
+            },
+          },
+          `delivery-${notificationId}`,
+        ),
+      );
+    const session = (id: string, part: Record<string, unknown> = {}) => ({
+      id,
+      status: "pending",
+      createdAt: at,
+      updatedAt: at,
+      appUser: { id: "app-user" },
+      creator: { id: "linear-ada" },
+      issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+      ...part,
+    });
+    const items = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    try {
+      await signInToLinear();
+      linear.issueSessions = [
+        session("other-app", { appUser: { id: "another-app" } }),
+        session("ended", { endedAt: at }),
+      ];
+      expect(await assigned("n-1")).toBe(200);
+      linear.issueSessions = [session("session-1")];
+      expect(await assigned("n-2", "issueNewComment")).toBe(200);
+      expect(await items()).toEqual([]);
+      expect(await assigned("n-3")).toBe(200);
+      expect(await items()).toMatchObject([{ issueKey: "ENG-1", ownerUserId: "ada" }]);
+      expect(await assigned("n-3")).toBe(200);
+      expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a Linear sign-in lets a member with another email delegate work", async () => {
+    const store = await tempStore();
+    const wired = await wireLinear(store.db, fakeLinear(), "ada@home.example");
+    const { host, intake, linearSource, signInToLinear, delegate } = wired;
+    const signIn = {
+      workspaceId: "workspace",
+      userId: "ada",
+      linearUserId: "linear-ada",
+      organizationId: "org",
+    };
+    try {
+      expect(await linearSource!.signedIn(signIn)).toBe(false);
+      await signInToLinear();
+      expect(await delegate(1)).toEqual([]);
+      await Promise.all([linearSource!.signedIn(signIn), linearSource!.signedIn(signIn)]);
+      expect(await delegate(2)).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a webhook secret saved in the settings checks the next delivery", async () => {
+    const store = await tempStore();
+    const home = tempHome();
+    const wired = await wireLinear(store.db, fakeLinear(), "ada@example.com", {
+      env: {},
+      paths: { home, secretsDir: join(home, "secrets") },
+    });
+    const { host, intake, signInToLinear, deliver } = wired;
+    const { clientId, clientSecret } = CONFIG;
+    const save = (webhookSecret: string) =>
+      host.saveSettings("workspace", "linear", { clientId, clientSecret, webhookSecret });
+    try {
+      await signInToLinear();
+      expect(await deliver(1, "first")).toBe(401);
+      await save("first");
+      expect(await deliver(1, "first")).toBe(200);
+      await save("second");
+      expect([await deliver(2, "first"), await deliver(3, "second")]).toEqual([401, 200]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a workspace on the plugin path takes over what the setup link connected", async () => {
+    const store = await tempStore();
+    const home = tempHome();
+    const secretsDir = join(home, "secrets");
+    const token = {
+      accessToken: "setup-access",
+      refreshToken: "setup-refresh",
+      expiresAtMs: Date.now() + 86_400_000,
+      scope: null,
+      actor: "app" as const,
+    };
+    const options = { env: {}, paths: { home, secretsDir }, linearFetch: fakeLinear().fetch };
+    const start = () =>
+      wireSourceHost(store.db, { ...options, linearPlugin: true, linearWebhooks: true });
+    try {
+      await store.db.transaction((q) =>
+        setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: 1 }),
+      );
+      await writeStoredToken(store.db, secretsDir, token);
+      const sealed = sealSecret(secretsDir, "linear-webhook", WEBHOOK_SECRET);
+      await store.db.run((q) => writeSecretSteps(q, "linear-webhook", sealed, null));
+      await seed(store.db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      );
+      const first = await start();
+      await first.host.start();
+      const [listing] = await first.host.list("workspace");
+      expect(listing).toMatchObject({ source: "linear", state: "connected", problem: null });
+      expect(await first.linearSource!.webhookSecrets()).toEqual([WEBHOOK_SECRET]);
+      await waitFor(async () =>
+        (await first.host.health("workspace")).some(
+          (row) => row.label === "linear-workspace" && row.detail === "Acme",
+        ),
+      );
+      await first.host.disconnect("workspace", "linear");
+      await first.host.stop();
+      await first.intake.stop();
+
+      const second = await start();
+      await second.host.start();
+      expect(await second.host.list("workspace")).toMatchObject([{ state: "disconnected" }]);
+      await second.host.stop();
+      await second.intake.stop();
+    } finally {
+      await store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("LINEAR_ORGANIZATION_ID refuses every other Linear workspace", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, connect } = await wireLinear(store.db, linear, undefined, {
+      env: { LINEAR_ORGANIZATION_ID: "another-org" },
+    });
+    try {
+      const signIn = await connect();
+      if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
+      const state = new URL(signIn.url).searchParams.get("state")!;
+      const query = { state, code: "code" };
+      const refused = await host.callback("linear", {
+        query,
+        callbackUrl: CALLBACK,
+        userId: "ada",
+      });
+      expect(refused).toMatchObject({ ok: false, reason: "failed" });
+      const message = expect.stringContaining("only connects to the Linear workspace in");
+      expect(await host.list("workspace")).toMatchObject([
+        { state: "disconnected", problem: message },
+      ]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+});

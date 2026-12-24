@@ -31,7 +31,6 @@ export const AGENT_PACKAGES: Readonly<Record<string, AgentPackage>> = {
     native: "@anthropic-ai/claude-agent-sdk",
   },
   codex: { package: "@agentclientprotocol/codex-acp", native: "@openai/codex" },
-  grok: { package: "@xai-official/grok", native: "@xai-official/grok" },
   opencode: { package: "@opencode/cli", native: "@opencode/cli" },
 };
 

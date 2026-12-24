@@ -3,6 +3,7 @@ import { isResponseTaskMode, type TaskMode } from "./task";
 // Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
 export const WORK_ITEM_STATES = [
   "planning",
+  "proposed",
   "queued",
   "running",
   "paused",
@@ -58,6 +59,7 @@ export const WORK_ITEM_EVENTS = [
   "artifact_completed",
   "cancel",
   "start_timed_out",
+  "work_started",
 ] as const;
 
 export type WorkItemEvent = (typeof WORK_ITEM_EVENTS)[number];

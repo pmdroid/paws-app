@@ -7,7 +7,7 @@ import { isRecord, readString } from "./read";
 const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDuration!, $issueAfter: String, $commentAfter: String, $activityAfter: String, $sessionAfter: String, $includeIssues: Boolean!, $includeComments: Boolean!, $includeActivities: Boolean!, $includeSessions: Boolean!) {
   viewer { id }
   agentSessions(first: 50, after: $sessionAfter, orderBy: updatedAt, includeArchived: true) @include(if: $includeSessions) {
-    nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } issue { id team { id key } } }
+    nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } creator { id } issue { id team { id key } } }
     pageInfo { hasNextPage endCursor }
   }
   issues(
@@ -68,6 +68,14 @@ const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDur
   }
 }`;
 
+const ISSUE_SESSIONS_QUERY = `query IssueAgentSessions($id: String!) {
+  issue(id: $id) {
+    agentSessions(first: 10, orderBy: updatedAt) {
+      nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } creator { id } issue { id team { id key } } }
+    }
+  }
+}`;
+
 const QUESTION_THREAD_QUERY = `query QuestionThread($id: String!, $since: DateTimeOrDuration!, $after: String) {
   agentSession(id: $id) {
     id
@@ -120,6 +128,7 @@ export type PolledComment = {
 export type PolledSession = {
   id: string;
   issueId: string;
+  creatorId?: string | null;
   createdAtMs: number;
   updatedAtMs: number;
   endedAtMs?: number | null;
@@ -153,6 +162,7 @@ export type IntakeSighting = {
 
 export type IntakePollSource = {
   poll(sinceMs: number): Promise<IntakeSighting>;
+  issueSessions?(issueId: string, appUserId: string): Promise<readonly PolledSession[]>;
   questionReplies?(sessionId: string, sinceMs: number): Promise<readonly PolledActivity[]>;
 };
 
@@ -285,6 +295,15 @@ export function createIntakePollSource(
         queried: true,
       };
     },
+    async issueSessions(issueId, appUserId) {
+      const data = await client.query(
+        ISSUE_SESSIONS_QUERY,
+        { id: issueId },
+        { signal: AbortSignal.timeout(10_000) },
+      );
+      const issue = isRecord(data) && isRecord(data["issue"]) ? data["issue"] : {};
+      return readSessions(issue, appUserId, options.teamId === "" ? null : options.teamId);
+    },
     async questionReplies(sessionId, sinceMs) {
       const nodes: Record<string, unknown>[] = [];
       let after: string | null = null;
@@ -332,6 +351,7 @@ function readSessions(
       latest.set(id, {
         id,
         issueId,
+        creatorId: isRecord(node["creator"]) ? readString(node["creator"], "id") : null,
         createdAtMs,
         updatedAtMs,
         endedAtMs: readTime(node, "endedAt"),

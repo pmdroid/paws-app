@@ -1,4 +1,5 @@
-import { itemIssueVmStatusSteps } from "../../../issue-vm";
+import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
+import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 
@@ -22,8 +23,10 @@ import type {
   WorkItemEventRow,
   WorkItemFact,
   WorkItemRecord,
+  Steps,
 } from "../../../db";
 import {
+  archiveEligibleItemIdsSteps,
   blockerCheckedAtForItemsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
@@ -31,9 +34,11 @@ import {
   itemActivityFactsForItemsSteps,
   latestCandidateRisksSteps,
   latestRiskFixesSteps,
+  itemFromLinear,
   linearConversationUrl,
   listBlockedConversationsSteps,
   listCiRerunsForItemsSteps,
+  listMcpWorkOriginViewsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
   listRunsForItemsSteps,
@@ -64,6 +69,8 @@ import {
   listConfirmedRemoteMergesSteps,
   mergeCallInFlightSteps,
   getWorkItemSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
   latestCandidateRiskSteps,
   LINEAR_WEBHOOK_FIX,
   linearRequestsByItemSteps,
@@ -72,6 +79,7 @@ import {
   listItemCiRunsSteps,
   listAgentCloseout,
   listCloseoutBypassChecksSteps,
+  latestCloseoutDecisionsSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
   listDashboardOutboxSteps,
@@ -91,8 +99,13 @@ import {
   listRunsSteps,
   listTaskBlocksSteps,
   listUntrustedFeedbackSteps,
+  workStartSteps,
+  workItemParentSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
+  listItemBlockerNodesSteps,
+  listDependencyBlockerItemsSteps,
+  managedRelationsSteps,
   openQuestionKindsSteps,
   resolveDashboardAliasSteps,
   runnerCapacityWait,
@@ -104,11 +117,16 @@ import {
   type CloseoutStepRecord,
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
+  type LinkAsk,
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
+  itemVisibleWith,
+  isNativeWorkItem,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
+import { sessionTimelineSteps } from "./session";
+import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
@@ -154,6 +172,7 @@ import {
   type StatusItemEvent,
   type StatusMergedTimes,
   type StatusStageTimes,
+  type StatusTimeCost,
   type StatusStateTimes,
   type StatusMergeQueue,
   type StatusMergeEntry,
@@ -164,6 +183,9 @@ import {
   type StatusPullRequest,
   type StatusQuestion,
   type StatusSpendAsk,
+  type LinkAskDecisionName,
+  type StatusSplit,
+  type StatusSplitParent,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -175,12 +197,14 @@ import {
   type OverviewIssue,
   type StatusVisualReview,
   type StatusRiskCarryOver,
+  type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
 import type { AliasKind } from "../aliases";
 
 export const WORK_ITEM_STATES = [
   "planning",
+  "proposed",
   "queued",
   "running",
   "paused",
@@ -215,6 +239,8 @@ const MERGE_STEPS = ["Rebase onto main", "Re-run Closeout", "Squash merge"] as c
 export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
+  viewerId?: string;
+  viewer?: { workspaceId: string; userId: string };
   now?: () => Date;
   pawsHome?: string;
   project?: {
@@ -336,7 +362,16 @@ const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
-    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+    | "followUps"
+    | "filedFrom"
+    | "ciRuns"
+    | "issueVm"
+    | "issueVmAttempts"
+    | "untrustedFeedback"
+    | "session"
+    | "timeCost"
+    | "split"
+    | "splitParent"
   > & {
     id: string;
     issue: StatusItem;
@@ -412,9 +447,19 @@ async function readQuestionList(
 }
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
-  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  const { spentUsd, budgetUsd, stepUsd, runs, diff, turns } = spend;
   const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
+  return {
+    ...{ spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split },
+    ...(turns ? { turns: { count: turns.count, limit: turns.limit, step: turns.step } } : {}),
+    ...(spend.underBudget ? { underBudget: true } : {}),
+  };
+}
+
+function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
+  const split =
+    ask.kind === "rounds" ? !!ask.rounds?.split : ask.kind === "spend" ? !!ask.spend?.split : true;
+  return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {
@@ -425,7 +470,9 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const now = options.now?.() ?? new Date();
   const generatedAt = now.toISOString();
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
-  const records = await listedRecords(store, visible, facts, now.getTime());
+  const records = await listedRecords(store, visible, facts, now.getTime(), undefined, {
+    includeArchived: true,
+  });
   const rows = records.length ? await listedOutbox(store, options, records, []) : [];
   const ids = records.map((record) => record.id);
   const pulls = ids.length
@@ -495,10 +542,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
 }
 
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
-  return (
-    options.sessionIds === undefined ||
-    (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey))
-  );
+  return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
 
 async function readEvidenceList(
@@ -507,12 +551,14 @@ async function readEvidenceList(
 ): Promise<EvidenceListResponse> {
   const now = options.now?.() ?? new Date();
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
-  const records = await listedRecords(store, visible, facts, now.getTime());
+  const records = await listedRecords(store, visible, facts, now.getTime(), undefined, {
+    includeArchived: true,
+  });
   return {
     source: "live",
     generatedAt: now.toISOString(),
     project: projectOf(records, options.project),
-    evidence: await evidenceFor(store, records),
+    evidence: await evidenceFor(store, records, true),
   };
 }
 
@@ -528,7 +574,7 @@ async function readEvidenceMetadata(
   const records = (
     await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
   ).filter((record) => publicId(record) === issue && visibleTo(options, record));
-  const related = await evidenceFor(store, records);
+  const related = await evidenceFor(store, records, true);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
   return {
@@ -560,6 +606,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     issue: detail.issue,
     costItemId: detail.costItemId,
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
+    ...(detail.issueVmAttempts?.length ? { issueVmAttempts: detail.issueVmAttempts } : {}),
     earlierSessions: detail.items.filter((item) => item !== detail.issue),
     blocks: detail.blocks,
     risk: detail.risk,
@@ -576,20 +623,37 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
+    ...(detail.session === undefined ? {} : { session: detail.session }),
+    ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
+    ...(detail.split === undefined ? {} : { split: detail.split }),
+    ...(detail.splitParent === undefined ? {} : { splitParent: detail.splitParent }),
   };
 }
 
+export type ListedRecordsOptions = {
+  includeArchived?: boolean;
+  allNativeFinished?: boolean;
+};
+
+/* Invariant: The items `/api/issues` lists, in `visible` order: every open item, finished native items until archived, and the `STATUS_RECENT_LIMIT` most recent other finished items within `STATUS_RECENT_MS`. `allNativeFinished: false` treats finished native items like any other finished item. */
 export async function listedRecords(
   store: Db,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
   nowMs: number,
   changed: ReadonlyMap<string, number> | undefined = undefined,
+  options: ListedRecordsOptions = {},
 ): Promise<WorkItemRecord[]> {
+  const { includeArchived = false, allNativeFinished = true } = options;
   changed ??= await store.run(listLastWorkItemEventTimesSteps);
   const recent = new Set(
     visible
-      .filter((record) => isTerminalWorkItemState(record.state))
+      .filter(
+        (record) =>
+          record.archivedAt === null &&
+          isTerminalWorkItemState(record.state) &&
+          (!allNativeFinished || !isNativeWorkItem(record)),
+      )
       .map((record) => ({
         record,
         at: changed.get(record.id) ?? facts.get(record.id)?.createdAt ?? 0,
@@ -597,9 +661,15 @@ export async function listedRecords(
       .filter(({ at }) => nowMs - at <= STATUS_RECENT_MS)
       .sort((left, right) => right.at - left.at)
       .slice(0, STATUS_RECENT_LIMIT)
-      .map(({ record }) => record),
+      .map(({ record }) => record.id),
   );
-  return visible.filter((record) => !isTerminalWorkItemState(record.state) || recent.has(record));
+  return visible.filter((record) =>
+    record.archivedAt !== null
+      ? includeArchived
+      : !isTerminalWorkItemState(record.state) ||
+        (allNativeFinished && isNativeWorkItem(record)) ||
+        recent.has(record.id),
+  );
 }
 
 async function readItemDetail(
@@ -632,9 +702,22 @@ async function readItemDetail(
   const env = options.env ?? process.env;
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
-  const { vm, phase } = await store.run((q) =>
-    itemIssueVmStatusSteps(q, current.record.id, (options.now?.() ?? new Date()).getTime()),
-  );
+  const nowMs = (options.now?.() ?? new Date()).getTime();
+  const { vm, phase } = await store.run((q) => itemIssueVmStatusSteps(q, current.record.id, nowMs));
+  const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
+  const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  let timeCost: StatusTimeCost | undefined;
+  try {
+    timeCost = await readIssueTimeCost(store, {
+      current: current.record,
+      records,
+      visible,
+      facts,
+      now: nowMs,
+    });
+  } catch (error) {
+    journalCaught(error, "provider.timeCost", current.record.id);
+  }
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -648,6 +731,7 @@ async function readItemDetail(
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
+    ...(timeCost === undefined ? {} : { timeCost }),
     ...(phase === null
       ? {}
       : {
@@ -658,10 +742,21 @@ async function readItemDetail(
             since: new Date(phase.since).toISOString(),
           },
         }),
+    issueVmAttempts: attempts.map((attempt) => ({
+      ...attempt,
+      requestedAt: new Date(attempt.requestedAt).toISOString(),
+      createdAt: at(attempt.createdAt),
+      packagesAt: at(attempt.packagesAt),
+      runnerInstallAt: at(attempt.runnerInstallAt),
+      runnerOnlineAt: at(attempt.runnerOnlineAt),
+      reusedAt: at(attempt.reusedAt),
+      endedAt: at(attempt.endedAt),
+    })),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
+    session: await store.run((q) => sessionTimelineSteps(q, current.record)),
     untrustedFeedback: (
       await store.run((q) =>
         listUntrustedFeedbackSteps(
@@ -686,6 +781,8 @@ async function readItemDetail(
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
     )),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
+    ...(await splitParentProps(store, records[issueIndex]!, visible, facts)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -1152,7 +1249,9 @@ async function readIssueScope(
   const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
-      ? await listedRecords(store, visible, facts, now.getTime(), listChanged)
+      ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
+          includeArchived: true,
+        })
       : visible.filter((record) => publicId(record) === only);
   if (records.length === 0)
     return {
@@ -1177,6 +1276,7 @@ async function readIssueScope(
     : await outboxForRecords(store, records);
   const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
   const itemsByIssue = latestByLinearIssue(visible, facts);
+  const visibleIds = new Set(visible.map((record) => record.id));
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const env = options.env ?? process.env;
   const storedRuns = new Map<string, StoredRun[]>();
@@ -1194,7 +1294,18 @@ async function readIssueScope(
   const asked = new Map<string, string>();
   for (const question of openQuestions)
     if (!asked.has(question.itemId)) asked.set(question.itemId, questionLine(question.body));
-  const reads = await store.run((q) => itemReadsSteps(q, records, itemsByIssue, now.getTime()));
+  const reads = await store.run((q) =>
+    itemReadsSteps(
+      q,
+      records,
+      itemsByIssue,
+      now.getTime(),
+      !issuesOnly,
+      visibleIds,
+      options.viewerId,
+      options.viewer ?? null,
+    ),
+  );
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1231,6 +1342,7 @@ async function readIssueScope(
       record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
     );
     const ownerId = facts.get(record.id)?.ownerId;
+    const relations = reads.relations.get(record.id) ?? null;
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
@@ -1239,6 +1351,7 @@ async function readIssueScope(
       ...session,
       ...history,
       ...doing,
+      ...(relations === null ? {} : { relations }),
       stageTimes: stageTimesOf(record),
     });
   }
@@ -1418,7 +1531,7 @@ function sessionAttempt(
 ): Pick<StatusItem, "session" | "endedAt"> {
   const sessionId = record.sessionKey;
   const session =
-    sessionId === null
+    sessionId === null || !itemFromLinear(record)
       ? {}
       : {
           session: {
@@ -1437,7 +1550,7 @@ function sessionAttempt(
             ],
           },
         };
-  if (itemsByIssue.get(record.linearIssueId) === record) return session;
+  if (itemsByIssue.get(issueGroupKey(record)) === record) return session;
   const last = storedRuns.get(record.id)?.at(-1);
   const endedAt = last?.updatedAt ?? facts.get(record.id)?.createdAt;
   return endedAt === undefined ? session : { ...session, endedAt: iso(endedAt) };
@@ -1489,17 +1602,24 @@ async function ciRoundsFor(
 async function evidenceFor(
   store: Db,
   records: readonly WorkItemRecord[],
+  withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs } = await store.run(function* (q) {
+  const { stored, runs, decisions } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
     );
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
-    return { stored: rows, runs: found };
+    const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
+    return { stored: rows, runs: found, decisions: decided };
   });
+  const verdictOf = (itemId: string, head: string) => {
+    const decision = decisions?.get(`${itemId} ${head}`);
+    const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
+    return verdict === null ? {} : { verdict };
+  };
   const evidence = [...stored].flatMap(([itemId, rows]) =>
     rows.map((row): StatusEvidence => ({
       id: row.id,
@@ -1514,6 +1634,7 @@ async function evidenceFor(
       headCommit: row.headCommit,
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(runs.get(row.runId)?.agent ?? "paws"),
+      ...verdictOf(itemId, row.headCommit),
     })),
   );
   return evidence.sort(
@@ -1538,13 +1659,17 @@ function* itemReadsSteps(
   records: readonly WorkItemRecord[],
   itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
   now: number,
+  withRelations = false,
+  visibleIds: ReadonlySet<string> = new Set(),
+  viewerId?: string,
+  viewer: LiveStatusOptions["viewer"] | null = null,
 ) {
   const ids = records.map((record) => record.id);
   const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
   const questions = [...reviews.values()].flat().map((review) => review.questionId);
   const edges = yield* listTaskBlockersForIssuesSteps(
     q,
-    records.map((record) => record.linearIssueId),
+    records.flatMap((record) => record.linearIssueId ?? []),
   );
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
   const running = records.flatMap((record) => record.currentRunId ?? []);
@@ -1570,6 +1695,89 @@ function* itemReadsSteps(
     active: yield* runnerWorkActiveForRunsSteps(q, running),
     pauses: yield* usagePausesSteps(q, running),
     quotaChecks: yield* quotaCheckedAtSteps(q),
+    origins: yield* listMcpWorkOriginViewsSteps(q, ids),
+    relations: withRelations
+      ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
+      : new Map<string, StatusWorkRelations>(),
+    archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
+  };
+}
+
+const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
+
+function* relationsForRecordsSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+  visibleIds: ReadonlySet<string>,
+  viewerId: string | undefined,
+): Steps<Map<string, StatusWorkRelations>> {
+  const found = new Map<string, StatusWorkRelations>();
+  for (const record of records) {
+    if (record.issue !== null || record.linearIssueId !== null) continue;
+    const start = yield* workStartSteps(q, record.id);
+    if (!start) continue;
+    const nodes = yield* listItemBlockerNodesSteps(q, { id: record.id });
+    const items = yield* listDependencyBlockerItemsSteps(q, nodes);
+    const all = nodes.flatMap((node) => {
+      const b = node.kind === "item" ? items.get(`${node.kind}:${node.ref}`)?.at(-1) : undefined;
+      if (!b) return [];
+      const unmet =
+        b.cancelRequested !== 0 ||
+        !isBlockerSatisfied({ state: b.state, mode: b.mode, mergeSha: b.mergeSha });
+      return [{ key: b.key, itemId: b.id, unmet }];
+    });
+    const shown = all.filter((blocker) => visibleIds.has(blocker.itemId));
+    const blocking = shown.filter((blocker) => blocker.unmet).map((blocker) => blocker.key);
+    const hiddenUnmet = all.some((blocker) => blocker.unmet && !visibleIds.has(blocker.itemId));
+    const parent = yield* workItemParentSteps(q, record.id);
+    const managed = yield* managedRelationsSteps(q, record.id);
+    const member =
+      viewerId === undefined ? null : yield* workspaceMemberSteps(q, start.workspaceId, viewerId);
+    const allowed = workspaceMemberUsable(member) && ["admin", "member"].includes(member.role);
+    let readiness: StatusWorkRelations["readiness"] = "ready";
+    if (blocking.length > 0 || hiddenUnmet) readiness = "blocked";
+    if (record.state === "completed" || record.state === "merged") readiness = "finished";
+    if (record.cancelRequested || record.state === "cancelled") readiness = "cancelled";
+    let reason: string | null = null;
+    if (viewerId === undefined) reason = "Sign in to Paws to edit relationships.";
+    else if (!allowed) reason = "Only active workspace members can edit relationships.";
+    else if (start.startedBy !== viewerId && start.proposedBy !== viewerId)
+      reason =
+        "Only the person who added this work, or who started it, can edit its relationships.";
+    else if (isTerminalWorkItemState(record.state))
+      reason = "Finished work can't change its relationships.";
+    else if (!EDITABLE_RELATION_STATES.has(record.state))
+      reason = "The work is in progress and can't change its relationships safely.";
+    found.set(record.id, {
+      version: start.version,
+      dependsOn: [...new Set(shown.map((blocker) => blocker.key))],
+      parentKey: parent && visibleIds.has(parent.id) ? parent.key : null,
+      parentManaged: managed.parent !== null,
+      readiness,
+      blocking,
+      canEdit: reason === null,
+      reason,
+    });
+  }
+  return found;
+}
+
+function originOf(reads: ItemReads, record: WorkItemRecord): Pick<StatusItem, "origin" | "start"> {
+  const origin = reads.origins.get(record.id);
+  if (origin === undefined) return {};
+  const start: StatusItem["start"] =
+    origin.owner !== null && origin.startedAt !== null
+      ? {
+          state: "started",
+          owner: origin.owner,
+          startedAt: new Date(origin.startedAt).toISOString(),
+        }
+      : origin.startRequestedAt !== null && record.state === "proposed"
+        ? { state: "requested", requestedAt: new Date(origin.startRequestedAt).toISOString() }
+        : undefined;
+  return {
+    origin: { via: "mcp", proposedBy: origin.proposer, client: origin.clientName },
+    ...(start === undefined ? {} : { start }),
   };
 }
 
@@ -1622,13 +1830,15 @@ function toItem(
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
   const riskCarryOver = riskCarryOverOf(reads, record);
+  const origin = originOf(reads, record);
+  const archivable = reads.archiveEligible.has(record.id);
   return {
     id,
     title: textOr(record.title, id),
     state: itemState(record.state),
     agent: runs.find((run) => run.id === runId)?.agent ?? "Paws",
     assignee: "Unassigned",
-    owner: ownerName(fact),
+    owner: ownerName(fact) ?? (origin.start?.state === "started" ? origin.start.owner : null),
     project: itemProject(fact),
     blockers,
     attempts,
@@ -1637,6 +1847,8 @@ function toItem(
     pr,
     links: pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }],
     version: record.version,
+    ...(record.archivedAt === null ? {} : { archivedAt: iso(record.archivedAt) }),
+    ...(archivable ? { archivable: true } : {}),
     workItemId: record.id,
     ...(noControls ? { noControls: true } : {}),
     ...queueOf(record, queue),
@@ -1647,6 +1859,7 @@ function toItem(
 
     ...hostDiskFullOf(record, jobs),
     ...usageWaitOf(reads, record, queue),
+    ...origin,
   };
 }
 
@@ -2102,6 +2315,7 @@ async function blockedBy(
   for (const record of visible)
     if (
       publicId(record) !== only &&
+      record.linearIssueId !== null &&
       blocked.has(record.linearIssueId) &&
       !blocks.includes(publicId(record))
     )
@@ -2120,7 +2334,9 @@ export function blockersFrom(
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
-  for (const issueId of reads.edges.get(record.linearIssueId) ?? []) {
+  for (const issueId of record.linearIssueId === null
+    ? []
+    : (reads.edges.get(record.linearIssueId) ?? [])) {
     const blocker = reads.items.get(issueId);
     if (blocker === undefined) continue;
     const mode = reads.modes.get(blocker.id) ?? null;
@@ -2132,15 +2348,20 @@ export function blockersFrom(
   return ids;
 }
 
+function issueGroupKey(record: Pick<WorkItemRecord, "id" | "linearIssueId">): string {
+  return record.linearIssueId ?? record.id;
+}
+
 export function latestByLinearIssue(
   records: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Map<string, WorkItemRecord> {
   const itemsByIssue = new Map<string, WorkItemRecord>();
   for (const record of records) {
-    const current = itemsByIssue.get(record.linearIssueId);
+    const key = issueGroupKey(record);
+    const current = itemsByIssue.get(key);
     if (current === undefined || newerItem(record, current, facts)) {
-      itemsByIssue.set(record.linearIssueId, record);
+      itemsByIssue.set(key, record);
     }
   }
   return itemsByIssue;
@@ -2321,12 +2542,15 @@ export async function questionsFor(
       waiting: commentsWaiting,
     };
   });
-  const links = (session: string, identifier: string): StatusQuestion["links"] => [
-    {
-      label: "Answer in Linear",
-      href: linearConversationUrl(reads.sources.get(session) ?? null, identifier),
-    },
-  ];
+  const links = (session: string, record: WorkItemRecord): StatusQuestion["links"] =>
+    itemFromLinear(record)
+      ? [
+          {
+            label: "Answer in Linear",
+            href: linearConversationUrl(reads.sources.get(session) ?? null, record.key),
+          },
+        ]
+      : [];
   const questions: StatusQuestion[] = [];
   for (const { question, record } of asked) {
     const parsed = parseQuestion(question.body);
@@ -2357,9 +2581,14 @@ export async function questionsFor(
                       open: linkAsk.rounds.open,
                       bugClass: linkAsk.rounds.bugClass,
                       limit: linkAsk.rounds.limit,
+                      ...(linkAsk.rounds.split ? { split: true } : {}),
+                      ...(linkAsk.rounds.split && linkAsk.rounds.recommendSplit
+                        ? { recommendSplit: linkAsk.rounds.recommendSplit }
+                        : {}),
                     },
                   }),
               ...(linkAsk.spend === null ? {} : { spend: spendAsk(linkAsk.spend) }),
+              decisions: linkAskDecisions(linkAsk),
             },
           }
         : {}),
@@ -2369,7 +2598,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(question.createdAt),
       claimedBy: null,
-      links: links(question.sessionId, record.linearIdentifier),
+      links: links(question.sessionId, record),
       answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
     });
   }
@@ -2389,11 +2618,40 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(row.createdAt),
       claimedBy: null,
-      links: links(session, record.linearIdentifier),
+      links: links(session, record),
       answerable: false,
     });
   }
   return questions;
+}
+
+async function splitProps(
+  store: Db,
+  options: LiveStatusOptions,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ split?: StatusSplit }> {
+  // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page or the questions page.
+  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+    const wanted = new Set(itemIds);
+    const byItem = new Map<string, StatusQuestion[]>();
+    for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
+      if (wanted.has(question.itemId))
+        byItem.set(question.itemId, [...(byItem.get(question.itemId) ?? []), question]);
+    return byItem;
+  });
+  return split === undefined ? {} : { split };
+}
+
+async function splitParentProps(
+  store: Db,
+  record: WorkItemRecord,
+  visible: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Promise<{ splitParent?: StatusSplitParent }> {
+  const splitParent = await splitParentFor(store, record, visible, facts);
+  return splitParent === undefined ? {} : { splitParent };
 }
 
 const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
@@ -2405,6 +2663,7 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "closeout-help",
   "ci-help",
   "plan-approval",
+  "split",
   "push-outage",
   "policy-outage",
 ]);
@@ -3241,9 +3500,7 @@ function concerns(row: OutboxRow, record: WorkItemRecord, runId: string): boolea
   if (key.startsWith(`cap:${record.id}:`) || key.startsWith(`fail:${record.id}:`)) return true;
   const body = readString(row.payload, "body") ?? "";
   return (
-    record.sessionKey !== null &&
-    row.orderingKey === record.sessionKey &&
-    body.includes(record.linearIdentifier)
+    record.sessionKey !== null && row.orderingKey === record.sessionKey && body.includes(record.key)
   );
 }
 
@@ -3282,7 +3539,7 @@ function projectOf(
 function teamFrom(records: readonly WorkItemRecord[]): string {
   const counts = new Map<string, number>();
   for (const record of records) {
-    const [prefix, rest] = record.linearIdentifier.split("-");
+    const [prefix, rest] = record.key.split("-");
     if (!prefix || rest === undefined || !prefix.trim()) continue;
     counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
   }
@@ -3300,6 +3557,7 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
 export function itemState(state: WorkItemRecord["state"]): ItemState {
   switch (state) {
     case "planning":
+    case "proposed":
       return "planning";
     case "queued":
       return "queued";
@@ -3353,7 +3611,7 @@ function sessionRunId(runId: string | null, runs: readonly StatusRun[]): string 
 }
 
 export function publicId(record: WorkItemRecord): string {
-  return textOr(record.linearIdentifier, record.id);
+  return textOr(record.key, record.id);
 }
 
 function agentName(agent: string): string {

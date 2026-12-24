@@ -1,15 +1,12 @@
-import { loadSettings, resolveAgentProfiles, type AgentProfiles } from "../config";
+import { loadSettings, type AgentProfiles } from "../config";
 import type { RepositoryBinding } from "../core";
 import {
-  getLinearSessionSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
-  workspaceForOrganizationSteps,
   workspaceMemberSteps,
-  workspaceUserIdForLinearUserSteps,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
@@ -20,7 +17,6 @@ import {
 } from "../db";
 import { issueVmAllowanceSteps } from "../issue-vm";
 import { journalCaught } from "../journal";
-import { LinearIntakeRefusedError } from "../linear";
 import type { RepositoryConfig } from "../repository-config";
 import { itemOwnerScopeSteps } from "../runner-placement";
 import type { IssueVmPlacement } from "../scheduler";
@@ -33,7 +29,6 @@ import {
   settleItemAwake,
   type RunnerWaitState,
 } from "./runner-waits";
-import { helperProfile } from "./task-classifier";
 
 type Settings = ReturnType<typeof loadSettings>;
 type Options = RunnerWaitState["options"];
@@ -63,54 +58,6 @@ export type IssueVmPlacementState = {
     missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
   ) => Promise<void>;
 };
-
-export async function needsIssueVmForIntake(state: IssueVmPlacementState, sessionId: string) {
-  const preview = state.options.intakePlacement?.previewSteps;
-  if (!preview) return false;
-  const profile = helperProfile(
-    resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
-  );
-  return state.store.run(function* (q: Q) {
-    const session = yield* getLinearSessionSteps(q, sessionId);
-    if (!session?.organizationId) return false;
-    const workspace = yield* workspaceForOrganizationSteps(q, session.organizationId);
-    const actor =
-      (state.options.linearIntakeActor
-        ? yield* state.options.linearIntakeActor(q, sessionId)
-        : undefined) ?? session.creatorId;
-    const memberUserId = actor ? yield* workspaceUserIdForLinearUserSteps(q, actor) : null;
-    if (!workspace || !memberUserId) return false;
-    let waiting = false;
-    const candidates = yield* preview(q, {
-      sessionId,
-      purpose: "helper",
-      role: "implementer",
-      profile,
-      onRejected({ code, until }) {
-        waiting ||=
-          code === "no_free_capacity" ||
-          code === "account_concurrency_limit" ||
-          code === "upgrading" ||
-          until !== undefined;
-      },
-    });
-    if (candidates.length || waiting) return false;
-    if (
-      state.options.issueVm &&
-      state.options.issueVmProvidersAvailable?.() !== false &&
-      (yield* issueVmAllowanceSteps(q, {
-        workspaceId: workspace.id,
-        memberUserId,
-        at: state.now(),
-      })) > 0
-    )
-      return true;
-    throw new LinearIntakeRefusedError(
-      "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
-      { response: true },
-    );
-  });
-}
 
 export async function prepareIssueVm(
   state: IssueVmPlacementState,

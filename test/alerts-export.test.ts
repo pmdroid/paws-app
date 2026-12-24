@@ -84,6 +84,19 @@ const stored = (db: Db) => db.run((q) => exportedAlertsSteps(q));
 const queued = (db: Db, destination = "otlp") =>
   db.run((q) => pendingAlertEventsSteps(q, destination, 10));
 
+test("a retired runner backlog alert is readable and clears once", async () => {
+  const db = await store();
+  const { handle, sent } = await telemetry();
+  const key = "runner_pinned_backlog:r";
+  const row = { key, severity: "warning", title: "Old backlog", since: NOW - 1, count: 1 };
+  await seed(db, (q) => q.orm.insert(q.t.exportedAlert).values(row));
+  await exportAlerts(db, handle, NOW);
+  expect(sent()).toEqual([expect.stringContaining(`paws.alert.cleared ${key}`)]);
+  expect(await queued(db, "other")).toMatchObject([{ key, title: "Old backlog" }]);
+  await exportAlerts(db, handle, NOW + MINUTE);
+  expect(sent()).toEqual([]);
+});
+
 test("a new alert raises once, stays quiet while unchanged and clears once when gone", async () => {
   const db = await store();
   const { handle, sent } = await telemetry();
@@ -104,7 +117,10 @@ test("the export ignores alert kinds muted in old saved settings and reads their
   await seed(db, (q) => q.orm.insert(q.t.closeoutCheckHold).values(hold));
   expect(await readAlertExportWorkspaceId(db)).toBeUndefined();
   await updateSetting(db, "settings.alerts", () =>
-    JSON.stringify({ muted: ["closeout_check_hold", "retired_kind"], workspaceId: "ws_1" }),
+    JSON.stringify({
+      muted: ["closeout_check_hold", "runner_pinned_backlog"],
+      workspaceId: "ws_1",
+    }),
   );
   expect(await readAlertExportWorkspaceId(db)).toBe("ws_1");
   await updateSetting(db, "settings.alerts", () => JSON.stringify({ muted: "not a list" }));

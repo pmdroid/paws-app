@@ -30,7 +30,7 @@ export function acknowledgementBody(createdAt: number | null, now: number): stri
 export class LinearIntakePendingError extends Error {}
 
 export class LinearIntakeRefusedError extends Error {
-  // Why: True when Paws already told the session what happens next, so no error activity follows.
+  /* Invariant: True when intake should stop without posting another activity. */
   readonly quiet: boolean;
   readonly response: boolean;
   readonly journaled: boolean;
@@ -43,6 +43,13 @@ export class LinearIntakeRefusedError extends Error {
     this.response = options.response === true;
     this.journaled = options.journaled === true;
   }
+}
+
+function journalRefusal(event: AcceptedLinearEvent, error: LinearIntakeRefusedError): void {
+  if (!error.journaled)
+    journal(
+      `linear intake ${event.issueId ?? "-"} session ${event.sessionId ?? "-"} refused: ${error.message}`,
+    );
 }
 
 export type IntakeDecision =
@@ -95,14 +102,20 @@ export async function acknowledgeNewSession(
     !options.acknowledged?.has(event.sessionId);
   if (first && event.sessionId !== null) {
     initialRequest?.signal?.throwIfAborted();
-    await tracker.postProgress(
-      {
-        sessionId: event.sessionId,
-        kind: "thought",
-        body: acknowledgementBody(sessionCreatedAt(event), (options.now ?? Date.now)()),
-      },
-      initialRequest,
-    );
+    try {
+      await tracker.postProgress(
+        {
+          sessionId: event.sessionId,
+          kind: "thought",
+          body: acknowledgementBody(sessionCreatedAt(event), (options.now ?? Date.now)()),
+        },
+        initialRequest,
+      );
+    } catch (error) {
+      if (!(error instanceof LinearIntakeRefusedError && error.quiet)) throw error;
+      journalRefusal(event, error);
+      return false;
+    }
     options.acknowledged?.add(event.sessionId);
     initialRequest?.signal?.throwIfAborted();
   }
@@ -115,10 +128,7 @@ export async function acknowledgeNewSession(
     if (options.signal?.aborted) throw error;
 
     if (error instanceof LinearIntakeRefusedError) {
-      if (!error.journaled)
-        journal(
-          `linear intake ${event.issueId ?? "-"} session ${event.sessionId ?? "-"} refused: ${error.message}`,
-        );
+      journalRefusal(event, error);
       if (
         !error.quiet &&
         event.action === "created" &&

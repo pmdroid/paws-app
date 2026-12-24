@@ -232,7 +232,7 @@ describe("linear webhooks", () => {
     await close();
   });
 
-  test("startPaws leaves webhook routes off unless LINEAR_WEBHOOKS is set", async () => {
+  test("startPaws leaves webhook routes off unless PAWS_WEBHOOKS is set", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
       PAWS_HOME: home,
@@ -254,14 +254,14 @@ describe("linear webhooks", () => {
     }
   });
 
-  test("startPaws persists a signed webhook when LINEAR_WEBHOOKS is on", async () => {
+  test("startPaws persists a signed webhook when PAWS_WEBHOOKS is on", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
       PAWS_HOME: home,
       PAWS_PORT: "0",
       PAWS_HOST: "127.0.0.1",
       LINEAR_WEBHOOK_SECRET: SECRET,
-      LINEAR_WEBHOOKS: "true",
+      PAWS_WEBHOOKS: "true",
     });
     try {
       const now = Date.now();

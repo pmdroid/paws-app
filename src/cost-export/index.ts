@@ -29,7 +29,7 @@ export type CostExportStorage = {
 };
 
 const PREFIX = "paws/costs";
-const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.";
+const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.";
 
 function safeError(error: unknown, storage: CostExportStorage) {
   return storage
@@ -170,7 +170,7 @@ export async function handleCostExportRequest(
   )
     return Response.json({ error: "Request origin or CSRF token is invalid." }, { status: 403 });
   const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-  if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+  if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
   if (path === RUNS)
     return Response.json({ runs: await store.run((q) => costExportRunsSteps(q, workspaceId)) });
   if (path === SETTINGS) {

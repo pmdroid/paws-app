@@ -68,6 +68,14 @@ export const OTHER_ROUTES: RouteEntry[] = [
     anonymous: 400,
     publicReason: "Linear OAuth callback, checked by its state",
   }),
+  api("GET", "/auth/github", "delegated", "src/workspace", {
+    anonymous: 404,
+    publicReason: "starts GitHub sign-in when Paws runs without Linear",
+  }),
+  api("GET", "/auth/github/callback", "delegated", "src/workspace", {
+    anonymous: 404,
+    publicReason: "GitHub sign-in callback, checked by its state",
+  }),
   api("GET", "/auth/linear/install/callback", "delegated", "src/onboarding", {
     anonymous: 404,
     publicReason: "Linear install OAuth callback, checked by its state",
@@ -99,6 +107,7 @@ export const OTHER_ROUTES: RouteEntry[] = [
     ["/webhooks/*", "src/server", 404],
     ["/webhooks/linear", "src/linear", 404],
     ["/webhooks/github", "src/github", 404],
+    ["/webhooks/issues/*", "src/issue-intake", 404],
   ].map(([pattern, owner, anonymous]) =>
     api("POST", pattern as string, "preserved", owner as string, {
       anonymous: anonymous as number,

@@ -75,28 +75,8 @@ export async function probeCurrentRunStartup(root: string) {
       repositories: [repository],
       ...(mode === "clarified-artifact"
         ? {
+            intakeHelper: async () => ({ mode: "artifact", repository: true }),
             remoteExecution: {
-              agentForSession: () => async (input: import("../../src/acp").RunAgentOptions) => {
-                await input.onEvent?.({
-                  type: "session_update",
-                  sessionId: "classifier",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: {
-                      type: "text",
-                      text: JSON.stringify({ mode: "artifact", repository: true }),
-                    },
-                  },
-                });
-                return {
-                  role: input.role,
-                  stopReason: "end_turn" as const,
-                  timedOut: false,
-                  cancelled: false,
-                  authRequired: false,
-                  agentExited: true,
-                };
-              },
               agentForItem: () => async () => {
                 throw new Error("Unavailable installation must prevent remote work");
               },

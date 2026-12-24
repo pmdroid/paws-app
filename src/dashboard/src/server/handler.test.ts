@@ -286,3 +286,64 @@ test("dashboard assets negotiate precompressed variants and preserve cache and M
     )?.status,
   ).toBe(406);
 });
+
+describe("dashboard HTML security headers", () => {
+  const added = {
+    "content-security-policy": "frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+  };
+
+  function expectAdded(response: Response | null) {
+    for (const [name, value] of Object.entries(added))
+      expect(response?.headers.get(name)).toBe(value);
+  }
+
+  function expectNone(response: Response | null) {
+    for (const name of Object.keys(added)) expect(response?.headers.get(name)).toBeNull();
+  }
+
+  test("every dashboard page carries the frame and referrer headers", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paws-status-headers-"));
+    dirs.push(dir);
+    await mkdir(join(dir, "assets"));
+    await Promise.all([
+      writeFile(join(dir, "index.html"), "<!doctype html><p>status-dashboard</p>"),
+      writeFile(join(dir, "transcript.html"), "<!doctype html><p>transcript-page</p>"),
+      writeFile(join(dir, "assets", "app.js"), "console.log(1)"),
+    ]);
+    const options = { staticDir: dir };
+    for (const path of [
+      "/dashboard",
+      "/dashboard/items/01JABCDEFGHJKMNPQRSTVWXYZ0",
+      "/dashboard/runs/run_01-abc/transcript",
+    ]) {
+      const response = await serve(options, path);
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      expect(response?.headers.get("x-content-type-options")).toBe("nosniff");
+      expectAdded(response);
+    }
+
+    const missing = await serve(options, "/dashboard/assets/missing.js");
+    expect(missing?.status).toBe(404);
+    expectNone(missing);
+    const asset = await serve(options, "/dashboard/assets/app.js");
+    expect(asset?.status).toBe(200);
+    expectNone(asset);
+  });
+
+  test("the not-built page carries the headers and JSON responses do not", async () => {
+    const page = await serve({ staticDir: null }, "/dashboard");
+    expect(await page!.text()).toContain("The Paws dashboard is not built");
+    expectAdded(page);
+
+    const overview = await serve({ provider: fakeStatusProvider() }, "/api/overview");
+    expect(overview?.status).toBe(200);
+    expect(overview?.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(overview?.headers.get("cache-control")).toBe("no-store");
+    expect(overview?.headers.get("x-content-type-options")).toBe("nosniff");
+    expectNone(overview);
+  });
+});

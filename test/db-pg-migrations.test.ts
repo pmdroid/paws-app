@@ -111,6 +111,23 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("sign-in IDs keep a Google plan and an account without a recorded method", async () => {
+    await withPglite(join(tempHome(), "pglite"), async (client) => {
+      await client.exec(
+        "CREATE TABLE agent_account (sign_in_method text CONSTRAINT agent_account_sign_in_method_check CHECK (sign_in_method IN ('google-ai-plan'))); INSERT INTO agent_account VALUES ('google-ai-plan'),(NULL)",
+      );
+      await client.exec(
+        await Bun.file(join(PG_MIGRATIONS_FOLDER, "0193_agent_sign_in_ids.sql")).text(),
+      );
+      expect(
+        (await client.query("SELECT sign_in_method FROM agent_account ORDER BY sign_in_method"))
+          .rows,
+      ).toEqual([{ sign_in_method: "google-ai-plan" }, { sign_in_method: null }]);
+      await client.exec("INSERT INTO agent_account VALUES ('setup-token')");
+      await expect(client.exec("INSERT INTO agent_account VALUES ('bad id')")).rejects.toThrow();
+    });
+  });
+
   test("the billing backfill classifies account rows and restores subscription cost totals", async () => {
     const pgliteDir = join(tempHome(), "pglite");
     const { close } = await openPawsStore({ url: null, pgliteDir });
@@ -341,6 +358,8 @@ describe("Postgres drizzle-kit migrations", () => {
       expect(triggers.rows.map((row) => row.tgname)).toEqual([
         "runner_setup_hold_ends",
         "runner_setup_resume_ends",
+        "work_item_paws_session_on_bind",
+        "work_item_paws_session_on_insert",
       ]);
       const jobTriggers = await client.query<{ tgname: string }>(
         "SELECT tgname FROM pg_trigger WHERE tgrelid = 'job'::regclass AND NOT tgisinternal",

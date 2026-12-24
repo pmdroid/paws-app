@@ -56,13 +56,13 @@ function baseDoing({ state, facts, hold, question, phase, lastChange }: DoingInp
   if (facts.slotWait)
     return {
       kind: "slot",
-      runners: facts.slotWait.runners,
+      runners: [],
       since: new Date(facts.slotWait.since ?? lastChange).toISOString(),
     };
   if (hold?.reason === "slot")
     return {
       kind: "slot",
-      runners: facts.pinnedRunner === null ? [] : [facts.pinnedRunner],
+      runners: [],
       since: new Date(facts.heldSince ?? lastChange).toISOString(),
     };
   if (facts.liveJob) return { kind: "running", runners: [], since: null };

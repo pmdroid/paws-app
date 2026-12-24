@@ -1,0 +1,182 @@
+import { expect, type Page } from "@playwright/test";
+import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
+import { issuesApi } from "./issues";
+import type { Screen } from "./screen";
+
+const api = issuesApi();
+const megabyte = 1024 * 1024;
+
+async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
+  await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+  const form = page.locator("#new-work");
+  await form.locator('[name="title"]').fill("Email a weekly usage summary");
+  await form
+    .locator('[name="brief"]')
+    .fill(
+      "Send each team lead one email on Monday morning with last week's usage per repository.\n\nUse the numbers the Costs page already shows, so the two never disagree.",
+    );
+  await form
+    .locator('[name="acceptanceCriteria"]')
+    .fill("- One email per team lead\n- A lead can turn it off in Settings");
+  await form.locator('[name="repository"]').selectOption("acme/platform");
+  await form.locator('[name="file"]').setInputFiles([
+    { name: "summary-layout.png", mimeType: "image/png", buffer: Buffer.alloc(1.4 * megabyte) },
+    { name: people, mimeType: "application/octet-stream", buffer: Buffer.alloc(3_200) },
+  ]);
+}
+
+export default [
+  {
+    name: "new-work-schedules",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work/proposals": {
+        proposals: [
+          {
+            itemId: "proposal-1",
+            key: "PAWS-101",
+            version: 1,
+            title: "Review weekly repository usage",
+            brief: "Summarize runner usage",
+            acceptanceCriteria: null,
+            repository: "acme/platform",
+            mode: "plan",
+          },
+        ],
+      },
+      "/api/work/schedules": {
+        schedules: [
+          {
+            id: "schedule-1",
+            title: "Review weekly repository usage",
+            frequency: "weekly",
+            localTime: "09:00",
+            timeZone: "America/New_York",
+            state: "active",
+            nextOccurrence: Date.parse("2026-10-12T13:00:00Z"),
+            failureReason: null,
+          },
+        ],
+      },
+    },
+    act: async (page: Page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-schedule-action="create"]').scrollIntoViewIfNeeded();
+    },
+  },
+  { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
+  {
+    name: "new-work-proposals",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work/proposals": {
+        proposals: [
+          {
+            itemId: "proposal-1",
+            key: "PAWS-1",
+            title: "Refresh documentation links",
+            brief: "Check docs",
+            version: 0,
+            repository: "acme/web",
+            mode: "code",
+            proposedPriority: "low",
+            proposedByName: "Aisha Khan",
+          },
+          {
+            itemId: "proposal-2",
+            key: "PAWS-2",
+            title: "Fix missing audit events",
+            brief: "Check audit",
+            version: 0,
+            repository: "acme/platform",
+            mode: "code",
+            proposedPriority: "high",
+            proposedByName: "Jordan Lee",
+          },
+          {
+            itemId: "proposal-3",
+            key: "PAWS-3",
+            title: "Review dashboard loading states",
+            brief: "Review loading",
+            version: 0,
+            repository: "acme/web",
+            mode: "plan",
+            proposedPriority: "normal",
+            proposedByName: "Aisha Khan",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('[data-panel-open="new-work-panel"]').click();
+      await page.locator('[data-proposal-item="proposal-2"] [data-proposal-action="edit"]').click();
+      await page.locator("[data-proposals]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "new-work-recovered-draft",
+    path: "/issues",
+    api,
+    act: async (page) => {
+      await fillIn(page);
+      await page.reload();
+      await page.locator('[data-panel-open="new-work-panel"]').first().click();
+      const form = page.locator("#new-work");
+      if ((await form.locator('[name="title"]').inputValue()) !== "Email a weekly usage summary")
+        throw new Error("The private draft did not survive the page reload");
+      if ((await form.locator('[name="file"]').inputValue()) !== "")
+        throw new Error("An attachment unexpectedly survived the page reload");
+      await form.locator("[data-new-work-discard]").waitFor();
+    },
+  },
+  {
+    name: "new-work-template",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/work": {
+        canStart: true,
+        repositories: ["acme/platform", "acme/web"],
+        modes: ["code", "answer", "plan"],
+      },
+      "/api/work/templates": {
+        templates: [
+          {
+            id: "template-weekly-usage",
+            name: "Weekly usage summary",
+            title: "Review weekly repository usage",
+            brief: "Summarize usage for the last seven days and identify meaningful changes.",
+            acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
+            repository: "acme/platform",
+            mode: "answer",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
+      await page.locator('[data-template-action="reuse"]').click();
+      await expect(page.locator('[name="title"]')).toHaveValue("Review weekly repository usage");
+      await expect(page.locator('[name="mode"]')).toHaveValue("answer");
+    },
+  },
+  {
+    name: "new-work-error",
+    path: "/issues",
+    api,
+    act: async (page) => {
+      await page.route("**/api/work", async (route) =>
+        route.request().method() === "POST"
+          ? await route.fulfill({
+              status: 409,
+              json: { error: `Paws can't keep team-leads.xlsx. It takes ${WORK_FILE_TYPES_TEXT}.` },
+            })
+          : await route.fallback(),
+      );
+      await fillIn(page, "team-leads.xlsx");
+      await page.locator('#new-work button[type="submit"]').click();
+    },
+  },
+] satisfies Screen[];

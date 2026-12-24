@@ -1,3 +1,4 @@
+import { itemVisibleSql } from "./visible-items";
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
@@ -80,7 +81,7 @@ export function* fixRecordSteps(
       id: ulid(),
       itemId: item.id,
       runId: item.currentRunId,
-      linearIdentifier: item.linearIdentifier,
+      linearIdentifier: item.key,
       repository: repository ? `${repository.owner}/${repository.repo}` : null,
       reason: input.reason,
       triggers: input.triggers,
@@ -175,7 +176,7 @@ export function listFixRecords(store: Db, filter: FixRecordFilter = {}): Promise
       filter.since === undefined ? undefined : gte(fixRecord.startedAt, filter.since),
       filter.reason === undefined ? undefined : eq(fixRecord.reason, filter.reason),
       filter.repository === undefined ? undefined : eq(fixRecord.repository, filter.repository),
-      scoped ? inArray(workItem.sessionKey, [...filter.sessionIds!]) : undefined,
+      scoped ? itemVisibleSql(workItem, filter.sessionIds!) : undefined,
     );
     const rows = yield* q.all(
       q.orm

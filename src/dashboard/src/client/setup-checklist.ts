@@ -1,84 +1,135 @@
 import type { SetupResponse } from "../contract";
 import { esc } from "./format";
+import { setupStep } from "./page-states";
 import { routeHref } from "./route";
 
 type Step = {
   title: string;
-  help: string;
+  hint: string;
   done: (setup: SetupResponse) => boolean;
+  result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
-  runnerHref?: string;
 };
 
 const AGENT_STEP: Step = {
   title: "Add your agent account",
-  help: "The Claude or Codex account your issues run on.",
+  hint: "The Claude or Codex account your issues run on.",
   done: (setup) => setup.agent,
+  result: () => "Added",
   action: {
-    label: "Add your agent account",
+    label: "Add account",
     href: routeHref({ view: "settings", page: "agent-accounts" }),
   },
+};
+
+const STANDALONE_AGENT_STEP: Step = {
+  ...AGENT_STEP,
+  hint: "The Claude or Codex account your work runs on.",
+};
+
+const GITHUB_STEP: Step = {
+  title: "Connect the GitHub App",
+  hint: "Needed to read repositories and open pull requests.",
+  done: (setup) => setup.github,
+  result: () => "Connected",
+  action: {
+    label: "Connect GitHub",
+    href: routeHref({ view: "workspace", page: "integrations" }),
+  },
+};
+
+const ISSUE_VM_STEP: Step = {
+  title: "Set up issue VMs",
+  hint: "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs.",
+  done: (setup) => setup.issueVms || setup.ownRunner,
+  result: (setup) => (setup.issueVms ? "Ready" : "Using your own runner"),
+  action: {
+    label: "Set up VMs",
+    href: routeHref({ view: "workspace", page: "issue-vms" }),
+  },
+};
+
+const FIRST_WORK_DONE = {
+  done: (setup: SetupResponse) => setup.delegated,
+  result: () => "Started",
 };
 
 const STEPS: readonly Step[] = [
   {
     title: "Connect Linear",
-    help: "Paws takes work from issues you delegate to it, and asks its questions there.",
+    hint: "",
     done: () => true,
+    result: (setup) => (setup.workspace ? `Connected as ${setup.workspace}` : "Connected"),
   },
-  {
-    title: "Install the GitHub App on your repositories",
-    help: "Paws opens and merges pull requests with it.",
-    done: (setup) => setup.github,
-    action: {
-      label: "Install the GitHub App",
-      href: routeHref({ view: "workspace", page: "integrations" }),
-    },
-  },
-  {
-    title: "Set up issue VMs",
-    help: "Each delegated issue gets a VM of its own. Add a VM host (a Linux machine Paws makes VMs on) or a cloud provider in Settings › Issue VMs.",
-    done: (setup) => setup.issueVms || setup.ownRunner,
-    action: {
-      label: "Set up issue VMs",
-      href: routeHref({ view: "workspace", page: "issue-vms" }),
-    },
-    runnerHref: routeHref({ view: "runners", id: null }),
-  },
+  GITHUB_STEP,
+  ISSUE_VM_STEP,
   AGENT_STEP,
   {
+    ...FIRST_WORK_DONE,
     title: "Delegate your first issue in Linear",
-    help: "Assign an issue to Paws. It appears on this page within seconds.",
-    done: (setup) => setup.delegated,
+    hint: "Assign an issue to Paws. It appears on this page within seconds.",
   },
 ];
 
+const STANDALONE_STEPS: readonly Step[] = [
+  {
+    title: "Sign in with GitHub",
+    hint: "",
+    done: () => true,
+    result: () => "Only people you invite get in",
+  },
+  {
+    ...GITHUB_STEP,
+    title: "Connect the GitHub App and choose repositories",
+    hint: "Every member works on every repository you choose.",
+  },
+  { ...ISSUE_VM_STEP, hint: "Runs each piece of work on your Linux machine or a cloud provider." },
+  STANDALONE_AGENT_STEP,
+  {
+    ...FIRST_WORK_DONE,
+    title: "Start your first work",
+    hint: "Open New work on the Issues page, describe the change and pick a repository.",
+    action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
+  },
+];
+
+const COUNTS = ["", "One thing is", "Two things are", "Three things are"];
+
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
-  const steps = setup.role === "admin" ? STEPS : [AGENT_STEP];
-  const note =
-    setup.role === "member" && !setup.issueVms && !setup.ownRunner
-      ? '<span class="muted text-sm">Your issues wait until an admin sets up issue VMs.</span>'
-      : "";
+  const admin = setup.role === "admin";
+  const [all, own] = setup.linear ? [STEPS, AGENT_STEP] : [STANDALONE_STEPS, STANDALONE_AGENT_STEP];
+  const steps = admin ? all : [own];
   const done = steps.map((step) => step.done(setup));
   const next = done.indexOf(false);
   if (next === -1) return "";
+  const note =
+    !admin && !setup.issueVms && !setup.ownRunner
+      ? ` Your ${setup.linear ? "issues wait" : "work waits"} until an admin sets up issue VMs.`
+      : "";
+  const last = admin ? steps.length - 1 : steps.length;
+  const left = done.slice(0, last).filter((finished) => !finished).length;
+  const goal = admin
+    ? setup.linear
+      ? "take work from Linear"
+      : "start work"
+    : setup.linear
+      ? "run your issues"
+      : "run your work";
+  const lede = left ? `${COUNTS[left]} left before Paws can ${goal}.` : `Paws is ready to ${goal}.`;
   const rows = steps.map((step, index) => {
-    const state = done[index] ? "done" : index === next ? "next" : "todo";
-    const marker = done[index] ? "✓" : String(index + 1);
-    const action =
-      index === next && step.action
-        ? `<a class="btn primary self-start" href="${step.action.href}">${esc(step.action.label)}</a>`
-        : "";
-    const alternative =
-      index === next && step.runnerHref
-        ? `<a class="self-start text-sm text-primary" href="${step.runnerHref}">Or add a personal runner</a>`
-        : "";
-    return `<li class="flex gap-3 border-t border-border py-3 first:border-t-0${state === "next" ? "" : " text-muted-foreground"}" data-setup-step="${state}"${state === "next" ? ' aria-current="step"' : ""}>
-      <span class="grid size-6 shrink-0 place-items-center rounded-full border border-current font-mono text-xs${state === "next" ? " text-state-awaiting" : ""}" aria-hidden="true">${marker}</span>
-      <div class="flex min-w-0 flex-col gap-1"><b class="${state === "todo" ? "font-normal" : ""}">${esc(step.title)}</b><span class="muted text-sm">${esc(step.help)}</span>${action}${alternative}${note}</div>
-    </li>`;
+    if (done[index])
+      return setupStep({ state: "done", title: step.title, side: esc(step.result(setup)) });
+    const current = index === next;
+    return setupStep({
+      state: current ? "next" : "todo",
+      title: step.title,
+      hint: esc(step.hint + note),
+      side:
+        step.action && (current || index < last)
+          ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`
+          : "",
+    });
   });
-  const count = done.filter(Boolean).length;
-  return `<section class="overview-section" aria-labelledby="setup-heading" data-setup-checklist><h2 id="setup-heading">Set up Paws <span class="cnt">${count} of ${steps.length} done</span></h2><ol class="flex flex-col" role="list">${rows.join("")}</ol></section>`;
+  return `<section class="setup" aria-labelledby="setup-heading" data-setup-checklist><h2 id="setup-heading">Finish setting up Paws</h2><p class="setup-lede">${lede}</p><ol role="list">${rows.join("")}</ol>${admin ? `<p class="ds-hint">Optional · <a href="${routeHref({ view: "workspace", page: "agents" })}">Set up background helpers</a></p>` : ""}</section>`;
 }

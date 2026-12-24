@@ -5,6 +5,7 @@ export type LinearSchedulingMetadata = {
   projectName?: string | null;
   assigneeId?: string | null;
   priority?: number;
+  labels?: string[];
 };
 
 export type LinearSubIssue = LinearSchedulingMetadata & {
@@ -30,6 +31,8 @@ export type EpicSnapshot = LinearSchedulingMetadata & {
 export type DependencyEdge = {
   blockerLinearIssueId: string;
   blockedLinearIssueId: string;
+  blockerStateType?: string;
+  blockerLabels?: readonly string[];
 };
 
 export type ActivityKind = "thought" | "action" | "elicitation" | "response" | "error";

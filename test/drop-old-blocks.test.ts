@@ -25,9 +25,12 @@ import { workspaceAdmission } from "./fake-workspace";
 test("task_block holds each dependent", async () => {
   const { db, close } = await tempStore();
   const block = (blocker: string, blocked: string) => (q: Q) =>
-    q.orm
-      .insert(q.t.taskBlock)
-      .values({ blockerLinearIssueId: blocker, blockedLinearIssueId: blocked });
+    q.orm.insert(q.t.workDependency).values({
+      blockerKind: "linear",
+      blockerRef: blocker,
+      blockedKind: "linear",
+      blockedRef: blocked,
+    });
   const queued = (id: string, delegation: string, position: number, session: string) => (q: Q) =>
     q.orm.insert(q.t.workItem).values({
       id,

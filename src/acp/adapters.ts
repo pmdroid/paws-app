@@ -10,49 +10,18 @@ export interface AdapterCommand {
   args: string[];
 }
 
-export const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
-export const CODEX_ACP_PACKAGE = "@agentclientprotocol/codex-acp";
-
 export const CLAUDE_AGENT_ACP_BIN = "claude-agent-acp";
 export const CODEX_ACP_BIN = "codex-acp";
 
-export const OPENCODE_PACKAGE = "@opencode/cli";
 export const OPENCODE_ACP_BIN = "opencode";
-
-/* Security: Grok Build ACP entry. Flags stay in this order. `--always-approve` / `--yolo` are
- * never included: tool permission goes through Paws `session/request_permission`.
- */
-export const GROK_AGENT_ARGS = ["--no-auto-update", "agent", "stdio"] as const;
-
-export const GROK_LOGIN_MESSAGE = "Run `grok login`";
 
 export const OPENCODE_AGENT_ARGS = ["acp"] as const;
 
 const AUTO_APPROVE = new Set(["--always-approve", "--yolo"]);
 
-const PINS: Record<AgentRole, { bin: string; packageName: string }> = {
-  implementer: { bin: CLAUDE_AGENT_ACP_BIN, packageName: CLAUDE_AGENT_ACP_PACKAGE },
-  reviewer: { bin: CODEX_ACP_BIN, packageName: CODEX_ACP_PACKAGE },
-};
-
-export type AdapterVersions = {
-  claudeAgentAcp: string;
-  codexAcp: string;
-  opencode?: string;
-};
-
-export type AdapterPin = {
-  role: AgentRole;
-  bin: string;
-  packageName: string;
-  version: string;
-  command: string;
-};
-
-export type GrokCommand = {
-  command: string;
-  args: string[];
-  error: string | null;
+const BINS: Record<AgentRole, string> = {
+  implementer: CLAUDE_AGENT_ACP_BIN,
+  reviewer: CODEX_ACP_BIN,
 };
 
 export type OpencodeCommand = {
@@ -91,7 +60,7 @@ export function adapterBinPath(
   root: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
 ): string {
-  const bin = PINS[role].bin;
+  const bin = BINS[role];
   return installedLauncher(root, bin, runnerBase) ?? join(root, "node_modules", ".bin", bin);
 }
 
@@ -103,23 +72,7 @@ export function providerCliPath(
   return installedLauncher(root, cli, runnerBase) ?? cli;
 }
 
-export function adapterVersions(root: string = pawsPackageRoot()): AdapterVersions {
-  const opencode = installedVersionOrNull(root, OPENCODE_PACKAGE);
-  return {
-    claudeAgentAcp: installedVersion(root, CLAUDE_AGENT_ACP_PACKAGE, CLAUDE_AGENT_ACP_BIN),
-    codexAcp: installedVersion(root, CODEX_ACP_PACKAGE, CODEX_ACP_BIN),
-    ...(opencode === null ? {} : { opencode }),
-  };
-}
-
-export function pinnedAdapters(root: string = pawsPackageRoot()): Record<AgentRole, AdapterPin> {
-  const versions = adapterVersions(root);
-  return {
-    implementer: pin("implementer", versions.claudeAgentAcp, root),
-    reviewer: pin("reviewer", versions.codexAcp, root),
-  };
-}
-
+/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. Claude and Codex default to the absolute `node_modules/.bin` path. Paws does not search PATH for those two unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode always uses the pinned package. */
 export function resolveAdapter(
   role: AgentRole,
   env: NodeJS.ProcessEnv = process.env,
@@ -128,14 +81,11 @@ export function resolveAdapter(
   agents?: AgentsConfig,
   selected?: AgentsConfig["implementer"],
 ): AdapterCommand {
+  if ((selected ?? (role === "implementer" ? agents?.implementer : undefined)) === "grok")
+    throw new Error("Grok is no longer supported by this runner.");
   if (override?.command) return { command: override.command, args: override.args ?? [] };
   const implementer =
     selected ?? (role === "reviewer" ? "codex" : (agents?.implementer ?? "claude"));
-  if (implementer === "grok") {
-    const resolved = resolveGrokCommand(root);
-    if (resolved.error) throw new Error(resolved.error);
-    return { command: resolved.command, args: resolved.args };
-  }
   if (implementer === "opencode") {
     const resolved = resolveOpencodeCommand(root);
     if (resolved.error) throw new Error(resolved.error);
@@ -145,46 +95,13 @@ export function resolveAdapter(
   return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
 }
 
-export function resolveGrokCommand(
-  packageRoot: string = pawsPackageRoot(),
-  runnerBase: string = RUNNER_BASE,
-): GrokCommand {
-  const args = [...GROK_AGENT_ARGS];
-  rejectAutoApprove(args);
-  const launcher = installedLauncher(packageRoot, "grok", runnerBase);
-  if (launcher) return { command: launcher, args, error: null };
-  const command = join(packageRoot, "node_modules", ".bin", "grok");
-  if (!existsSync(command)) {
-    return {
-      command,
-      args,
-      error:
-        "Pinned @xai-official/grok is not installed at node_modules/.bin/grok. Run `bun install` in the Paws checkout.",
-    };
-  }
-  const platform = grokPlatformDir(packageRoot);
-  if (!existsSync(platform)) {
-    const target = `${process.platform}-${process.arch}`;
-    return {
-      command,
-      args,
-      error: `@xai-official/grok: no platform binary installed for ${target}. Run \`bun install\` in the Paws checkout.`,
-    };
-  }
-  return { command, args, error: null };
-}
-
 export function rejectAutoApprove(args: readonly string[]): void {
   for (const arg of args) {
     const name = arg.startsWith("--") ? (arg.split("=")[0] ?? arg) : arg;
     if (AUTO_APPROVE.has(name)) {
-      throw new Error("refusing to spawn grok with --always-approve or --yolo");
+      throw new Error("refusing to spawn an agent with --always-approve or --yolo");
     }
   }
-}
-
-export function selectGrokAuthMethod(methods: readonly { id: string }[]): string | null {
-  return methods.some((method) => method.id === "cached_token") ? "cached_token" : null;
 }
 
 export function resolveOpencodeCommand(
@@ -219,52 +136,6 @@ function fromPinnedOrEnv(
     if (command) return { command, args: parts.slice(1) };
   }
   return { command: adapterBinPath(role, root), args: [] };
-}
-
-function grokPlatformDir(packageRoot: string): string {
-  return join(
-    packageRoot,
-    "node_modules",
-    "@xai-official",
-    `grok-${process.platform}-${process.arch}`,
-  );
-}
-
-function pin(role: AgentRole, version: string, root: string): AdapterPin {
-  const spec = PINS[role];
-  return {
-    role,
-    bin: spec.bin,
-    packageName: spec.packageName,
-    version,
-    command: adapterBinPath(role, root),
-  };
-}
-
-function installedVersion(root: string, packageName: string, bin: string): string {
-  const manifestPath = join(root, "node_modules", packageName, "package.json");
-  if (!existsSync(manifestPath)) {
-    const expected = join(root, "node_modules", ".bin", bin);
-    throw new Error(
-      `${bin} is not installed at ${expected}. ` +
-        "Run bun install in the paws checkout. " +
-        "Paws resolves this adapter from node_modules/.bin and does not search PATH.",
-    );
-  }
-  const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (!isRecord(parsed) || typeof parsed.version !== "string" || parsed.version.length === 0) {
-    throw new Error(`${packageName} package.json has no version`);
-  }
-  return parsed.version;
-}
-
-function installedVersionOrNull(root: string, packageName: string): string | null {
-  const manifestPath = join(root, "node_modules", packageName, "package.json");
-  if (!existsSync(manifestPath)) return null;
-  const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-  return isRecord(parsed) && typeof parsed.version === "string" && parsed.version.length > 0
-    ? parsed.version
-    : null;
 }
 
 function isPawsPackage(value: unknown): boolean {

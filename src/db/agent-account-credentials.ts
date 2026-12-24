@@ -152,7 +152,7 @@ export function* writeAgentCredentialCiphertextSteps(
         ownerUserId: agentAccount.ownerUserId,
       })
       .from(agentAccount)
-      .where(eq(agentAccount.id, input.accountId)),
+      .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt))),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);

@@ -7,6 +7,7 @@ export class FakeGitHubIntegration implements GitHubIntegration {
   recoveryUrl = "http://127.0.0.1:8787/dashboard/settings/integrations";
   admins: string[] = [];
   readonly checks: { itemId: string; kind: "installation" | "member" }[] = [];
+  readonly authorizations: { itemId: string; fresh: boolean }[] = [];
 
   constructor(overrides: Partial<GitHubIntegration> = {}) {
     Object.assign(this, overrides);
@@ -18,9 +19,14 @@ export class FakeGitHubIntegration implements GitHubIntegration {
     return this.installed;
   }
 
-  async authorize(item: WorkItemRecord, signal: AbortSignal): Promise<boolean | GitHubDenial> {
+  async authorize(
+    item: WorkItemRecord,
+    signal: AbortSignal,
+    options: { fresh: boolean },
+  ): Promise<boolean | GitHubDenial> {
     signal.throwIfAborted();
     this.checks.push({ itemId: item.id, kind: "member" });
+    this.authorizations.push({ itemId: item.id, fresh: options.fresh });
     return this.permitted;
   }
 

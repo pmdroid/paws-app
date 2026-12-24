@@ -10,5 +10,5 @@ export {
   validatePublicTlsFiles,
   validateTlsRenewal,
   reloadPublicTls,
-  PUBLIC_TLS_RESTART_EXIT,
+  type TlsRenewal,
 } from "./renewal";

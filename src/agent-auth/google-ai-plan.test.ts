@@ -12,7 +12,8 @@ import {
   createAgentAccountSteps,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { createAgentAuth, createGoogleAiPlanProvider } from "./index";
+import { createAgentAuth, runnerAccessFiles } from "./index";
+import { createOpencodeProvider, createGoogleAiPlanProvider } from "../plugins";
 import { fakeGoogleOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -48,16 +49,23 @@ async function setup() {
   const auth = createAgentAuth({
     store: db,
     secretsDir: dir,
-    google: createGoogleAiPlanProvider(fake.endpoints, now),
+    providers: [
+      createOpencodeProvider(
+        undefined,
+        now,
+        undefined,
+        createGoogleAiPlanProvider(fake.endpoints, now),
+      ),
+    ],
     now,
   });
   const start = async () => {
-    const url = new URL((await auth.googleStart("w", id))!.url);
+    const url = new URL((await auth.browserStart("w", id))!.url);
     fake.options.nonce = url.searchParams.get("nonce")!;
     return url;
   };
   const paste = (state: string) =>
-    auth.googleFinish("w", id, `http://127.0.0.1:8085/oauth2callback?state=${state}&code=c0de`);
+    auth.browserFinish("w", id, `http://127.0.0.1:8085/oauth2callback?state=${state}&code=c0de`);
   const stored = () => db.run((q) => agentCredentialCiphertextSteps(q, id));
   return { db, dir, fake, auth, id, start, paste, stored, advance: (ms: number) => (time += ms) };
 }
@@ -96,6 +104,12 @@ test("a wrong state, an expired flow or a missing quota scope stores nothing", a
   expect(await s.stored()).toBeNull();
   expect(readdirSync(s.dir).filter((name) => name.startsWith("agent-auth-google"))).toEqual([]);
 });
+test("a pasted address with the wrong state can be corrected in the same flow", async () => {
+  const s = await setup();
+  const state = (await s.start()).searchParams.get("state")!;
+  await expect(s.paste("wrong")).rejects.toThrow("not from this sign-in");
+  expect(await s.paste(state)).toBe(true);
+});
 test("a valid paste stores the credential encrypted, refreshes with DPoP and signs out with revoke", async () => {
   const s = await setup();
   const state = (await s.start()).searchParams.get("state")!;
@@ -115,6 +129,13 @@ test("a valid paste stores the credential encrypted, refreshes with DPoP and sig
     refresh: "google-refresh-1",
     metadata: { email: "plan@test.invalid", sub: "google-sub", dpopNonce: "nonce-1" },
   });
+  const [delivered] = runnerAccessFiles("opencode", credential!.blob!, "google-ai-plan");
+  expect(JSON.parse(Buffer.from(delivered!.data, "base64").toString())).toEqual({
+    ...value,
+    refresh: "",
+  });
+  expect(() => runnerAccessFiles("opencode", credential!.blob!, "device")).toThrow();
+  expect(() => runnerAccessFiles("opencode", credential!.blob!, "unknown")).toThrow();
   const [account] = await s.db.run((q) => agentAccountOverviewSteps(q, "w", Date.now()));
   expect(account!.signInMethod).toBe("google-ai-plan");
   expect(await s.auth.refresh(s.id)).toBe(true);
@@ -128,10 +149,22 @@ test("a valid paste stores the credential encrypted, refreshes with DPoP and sig
   s.fake.revokeRefresh();
   expect(await s.auth.refresh(s.id)).toBe(false);
   expect(await s.db.run((q) => agentAuthFailureSteps(q, s.id))).not.toBeNull();
-  await s.auth.googleSignOut("w", s.id);
+  await s.auth.signOut("w", s.id);
   expect(s.fake.calls.at(-1)).toMatchObject({
     path: "/revoke",
     form: { token: "google-refresh-2" },
   });
   expect((await s.stored())!.ciphertext).toBe("");
+});
+
+test("removing a Google account forgets its login and revokes its refresh token", async () => {
+  const s = await setup();
+  await s.paste((await s.start()).searchParams.get("state")!);
+  expect(await s.auth.signOut("w", s.id, true)).toBeNull();
+  expect(await s.db.run((q) => agentAccountOverviewSteps(q, "w", Date.now()))).toEqual([]);
+  expect((await s.stored())!.ciphertext).toBe("");
+  expect(s.fake.calls.at(-1)).toMatchObject({
+    path: "/revoke",
+    form: { token: "google-refresh-1" },
+  });
 });

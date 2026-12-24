@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, test } from "bun:test";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
+import { setJournalSink } from "../src/journal";
 import { closeoutPrompt, implementPrompt } from "../src/loop/agents";
 
 const roots: string[] = [];
@@ -533,6 +535,112 @@ test("a change to many files keeps the report within the remote budget by shorte
     expect(entry.matched_paths).toHaveLength(20);
     expect(entry.matched_paths_omitted).toBe(1480);
   }
+});
+
+const PRINTS_2KB = [process.execPath, "-e", 'process.stdout.write("x".repeat(2048))'];
+
+function wideChange(exec: string[], checks = 60): string {
+  const root = initRepo();
+  writePolicy(root, [
+    'specVersion: "0.1"',
+    "items:",
+    ...Array.from({ length: checks }, (_, index) => command(`check-${index}`, exec, "src/**")),
+  ]);
+  for (let index = 0; index < 200; index++)
+    writeFileSync(
+      join(root, "src", `${"m".repeat(69)}-${String(index).padStart(3, "0")}.ts`),
+      "x\n",
+    );
+  return root;
+}
+
+test("60 checks on 200 long paths with no output fit the remote budget and count the omitted paths", async () => {
+  const root = wideChange(["true"]);
+  const text = await createCloseoutSession(root, local(root)).report();
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(60000);
+  const report = JSON.parse(text);
+  expect(report.required).toHaveLength(60);
+  for (const entry of report.required)
+    expect(entry.matched_paths.length + entry.matched_paths_omitted).toBe(200);
+});
+
+test("a wide report empties every stream before it keeps fewer than 20 matched paths", async () => {
+  const root = wideChange(PRINTS_2KB);
+  const text = await createCloseoutSession(root, local(root)).runRemaining();
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(60000);
+  for (const entry of JSON.parse(text).required) {
+    expect(entry.matched_paths.length).toBeLessThan(20);
+    expect(entry.result).toMatchObject({ stdout: "", truncated: true });
+  }
+});
+
+test("trimming a wide report leaves the fields the host compares as they ran", async () => {
+  const root = wideChange(PRINTS_2KB, 30);
+  const probe = `process.stdout.write("x".repeat(2048));\n`;
+  mkdirSync(join(root, ".agents", "probes"), { recursive: true });
+  writeFileSync(join(root, ".agents", "probes", "rule.ts"), probe);
+  writeFileSync(
+    join(root, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
+      "  - id: api-contract",
+      "    summary: No removed field.",
+      "    probe: .agents/probes/rule.ts",
+      "    failOn: P1",
+      "    onFail: approve",
+    ].join("\n"),
+  );
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  const commit = head.stdout.trim();
+  const text = await createCloseoutSession(root, local(root)).runRemaining();
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(60000);
+  const report = JSON.parse(text);
+  for (const entry of report.required) {
+    expect(entry.matched_paths.length).toBeLessThan(20);
+    expect(entry.result).toMatchObject({
+      argv: PRINTS_2KB,
+      head: commit,
+      exitCode: 0,
+      timeoutSeconds: 30,
+    });
+  }
+  expect(report.rules[0].result).toMatchObject({
+    argv: ["bun", ".agents/probes/rule.ts", "--base", commit, "--head", commit, "--repo", "."],
+    head: commit,
+    probeSha256: createHash("sha256").update(probe).digest("hex"),
+    exitCode: 0,
+    timeoutSeconds: 120,
+    stdout: "",
+    truncated: true,
+  });
+});
+
+test("runRemaining rejects with the size and the three largest fields when the report cannot fit", async () => {
+  const root = wideChange(["true", "x".repeat(2048)]);
+  const session = createCloseoutSession(root, local(root));
+  await expect(session.runRemaining()).rejects.toThrow(
+    /^Closeout report too large \(\d+ bytes; largest: required\.hint, [a-z_.]+, [a-z_.]+\)$/,
+  );
+});
+
+test("a deleted file in the change is fingerprinted as missing without a journal line", async () => {
+  const root = initRepo();
+  writePolicy(root, ['specVersion: "0.1"', "items:", command("check", ["true"], "README.md")]);
+  rmSync(join(root, "README.md"));
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const session = createCloseoutSession(root, local(root));
+    expect(await session.run("check")).toBe("check passed.");
+    expect(JSON.parse(await session.report()).required[0]).toMatchObject({
+      matched_paths: ["README.md"],
+      status: "passed",
+    });
+  } finally {
+    restore();
+  }
+  expect(lines.filter((line) => line.includes("fileMark"))).toEqual([]);
 });
 
 function rulesFirstRepo(probeExit: number): { root: string; marks: string } {

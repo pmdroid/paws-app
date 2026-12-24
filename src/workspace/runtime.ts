@@ -3,7 +3,7 @@ import { MEMBERSHIP_BACKSTOP_MS, type Db } from "../db";
 import type { WorkspaceAssignments } from "./assignments";
 import type { OnboardingReadinessReader } from "./onboarding-page";
 import type { LinearMembershipReads } from "../linear";
-import { createWorkspaceAccess, type WorkspaceClient } from "./access";
+import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClient } from "./access";
 
 export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
@@ -11,19 +11,26 @@ export async function createWorkspaceAccessFromLinear(options: {
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
-  memberships: LinearMembershipReads;
+  /* Invariant: Absent when people sign in with GitHub and Paws runs without Linear. */
+  memberships?: LinearMembershipReads;
+  /* Invariant: Without Linear, the setup link that lets the first person create the workspace. */
+  setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
   githubAttributionClient?: { clientId: string; clientSecret: string };
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
   verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
   readTeams?: (signal: AbortSignal) => Promise<{ id: string; name: string; key: string }[]>;
+  onLinearSignIn?: WorkspaceAccessOptions["onLinearSignIn"];
   signal?: AbortSignal;
 }) {
   const timeout = AbortSignal.timeout(10_000);
-  const installedOrganization = await options.memberships.installation(
-    options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-  );
+  const installedOrganization =
+    options.memberships === undefined
+      ? null
+      : await options.memberships.installation(
+          options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+        );
   return createWorkspaceAccess({ ...options, installedOrganization });
 }
 

@@ -44,7 +44,6 @@ import { currentRunnerHost, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 import { requestTracker } from "./wait-for";
-import { hostEnrollmentCommand } from "../src/dashboard/src/client/host-command";
 
 const ORIGIN = "https://paws.test";
 const CSRF = "csrf-token";
@@ -310,8 +309,10 @@ test("the member's own runner and none render the runner step", async () => {
   expect(own.buttons()).toEqual([]);
 
   const none = await render({});
-  expect(none.detail()).toBe("Ask a workspace admin for a runner or an issue VM allowance.");
-  expect(none.buttons()).toEqual(["add-host"]);
+  expect(none.detail()).toBe(
+    "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+  );
+  expect(none.buttons()).toEqual([]);
 
   const mineOffline = await render(
     {},
@@ -322,9 +323,9 @@ test("the member's own runner and none render the runner step", async () => {
     },
   );
   expect(mineOffline.detail()).toBe(
-    "mia-box is offline. Start it so Paws can use it, or set up a runner of your own.",
+    "mia-box is offline. Start it or ask a workspace admin to enable issue VMs.",
   );
-  expect(mineOffline.buttons()).toEqual(["add-host"]);
+  expect(mineOffline.buttons()).toEqual([]);
 });
 
 test("a missing account links to Agent accounts", async () => {
@@ -427,50 +428,6 @@ test("a failed VM step shows its error and a member's Retry is refused", async (
   await page.click("retry-vm");
   expect(f.requests).toContain("POST /api/runners/vm/retry");
   expect((await findMemberVm(f.db, f.member))?.failure).toBe("npm ci failed");
-});
-
-test("Add a host shows the one command with a single-use token that a reload never shows again", async () => {
-  const f = await fixture({ admin: true });
-  const page = await f.open();
-  const host = page.document.querySelector("#host")!;
-  expect(host.hasAttribute("hidden")).toBe(true);
-  await page.click("add-host");
-  expect(host.hasAttribute("hidden")).toBe(false);
-  const form = page.document.querySelector("#host-form")!;
-  expect(form.querySelector("input")?.getAttribute("value")).toBe("ada-host");
-  form.dispatchEvent(new page.document.defaultView!.Event("submit", { cancelable: true }));
-  await settle();
-  expect(f.requests).toContain("POST /api/runners/enrollments");
-  const shown = page.document.querySelector("#host-command-text")?.textContent ?? "";
-  const token = /printf '%s\\n' '([^']+)' \| sudo install -o root -g root/.exec(shown)?.[1];
-  expect(token).toBeDefined();
-  expect(shown).toBe(
-    hostEnrollmentCommand({ token: token!, name: "ada-host", config: HOST_CONFIG }, true),
-  );
-  expect(shown).not.toContain("get.paws.boo");
-  expect(shown).toContain('sha256sum --check "$deb.sha256"');
-  expect(shown).toContain("if sudo test -e /etc/paws-runner/config.json; then sudo python3 -I -c");
-  expect(page.document.querySelector("#host-command")?.textContent).toContain("works once");
-
-  await page.poll();
-  expect(page.document.querySelector("#host-command-text")?.textContent).toBe(shown);
-
-  const reloaded = await (await f.page()).text();
-  expect(reloaded).not.toContain(token!);
-  const again = await f.open();
-  expect(again.document.querySelector("#host-command-text")).toBeNull();
-
-  const key = await createRunnerKey(join(roots[0]!, "host-a"));
-  const enrolled = await f.control.enroll({ token: token!, name: "ada-host", csr: key.csr });
-  await heartbeat(f.db, enrolled.runnerId!, f.clock.now());
-  const other = await createRunnerKey(join(roots[0]!, "host-b"));
-  expect(f.control.enroll({ token: token!, name: "ada-host", csr: other.csr })).rejects.toThrow();
-  await page.poll();
-  expect(page.detail()).toBe("ada-host is paused. Turn it on so Paws can use your agent accounts.");
-  await f.control.setStatus(f.member, enrolled.runnerId, "active");
-  await page.poll();
-  expect(page.detail()).toBe("ada-host will run this task.");
-  expect(host.hasAttribute("hidden")).toBe(true);
 });
 
 test("an inactive member's Create VM and Add a host requests are refused", async () => {

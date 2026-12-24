@@ -37,39 +37,6 @@ export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly s
 
 export type RunnerAgentSignIn = "central" | "api_key" | "oauth_token";
 
-export const RUNNER_AGENT_SIGN_INS: Record<RunnerCodingAgent, readonly RunnerAgentSignIn[]> = {
-  claude: ["oauth_token", "api_key"],
-  codex: ["central", "api_key"],
-  grok: ["central", "api_key"],
-  opencode: ["central", "api_key"],
-};
-
-const AGENT_NAMES: Record<RunnerCodingAgent, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
-
-const SIGN_IN_NAMES: Record<RunnerAgentSignIn, string> = {
-  central: "a browser sign-in",
-  api_key: "an API key",
-  oauth_token: "a setup token",
-};
-
-export function runnerAgentSignInRefusal(
-  agent: RunnerCodingAgent,
-  signIn: RunnerAgentSignIn,
-): string | null {
-  const supported = Object.hasOwn(RUNNER_AGENT_SIGN_INS, agent) ? RUNNER_AGENT_SIGN_INS[agent] : [];
-  if (supported.includes(signIn)) return null;
-  const name = Object.hasOwn(AGENT_NAMES, agent) ? AGENT_NAMES[agent] : agent;
-  const options = new Intl.ListFormat("en", { type: "disjunction" }).format(
-    supported.map((mode) => SIGN_IN_NAMES[mode]),
-  );
-  return `${name} accounts can't sign in with ${SIGN_IN_NAMES[signIn] ?? "this sign-in method"}.${options ? ` Use ${options}.` : ""}`;
-}
-
 export const RunnerAgentCredentialFilesSchema = z
   .array(
     z.object({
@@ -187,21 +154,14 @@ export function agentCredentialReturnContext(executionId: string) {
 const OPENCODE_AUTH = ".paws/opencode-credential.json";
 const GROK_AUTH = ".grok/auth.json";
 
-export function accessCredentialFiles(blob: string): RunnerAgentCredentialFiles {
-  return RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)).map((file) => {
-    if (
-      ![".codex/auth.json", OPENCODE_AUTH, GOOGLE_AI_PLAN_CREDENTIAL_FILE, GROK_AUTH].includes(
-        file.path,
-      )
-    )
-      throw new Error("Unsupported central credential");
-    const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
-    if (file.path === OPENCODE_AUTH || file.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE)
-      auth.refresh = "";
-    else if (file.path === GROK_AUTH) auth.refresh_token = null;
-    else auth.tokens.refresh_token = "";
-    return { ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") };
-  });
+export function retiredAgentAccess(agent: string, files: RunnerAgentCredentialFiles) {
+  if (agent !== "grok") return null;
+  const [file] = files;
+  if (files.length !== 1 || file?.path !== GROK_AUTH)
+    throw new Error("Unsupported central credential");
+  const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+  auth.refresh_token = null;
+  return [{ ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") }];
 }
 
 export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {

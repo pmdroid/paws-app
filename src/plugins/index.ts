@@ -1,17 +1,70 @@
+import { opencodeSession } from "./builtins/opencode/session";
+import { claudeSession } from "./builtins/claude/session";
+import { codexSession } from "./builtins/codex/session";
+
+import { validateAgentProvider } from "./agent-provider";
+import type { AgentProvider } from "./api";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
-import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
+import {
+  PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
+  type IssueSource,
+  type JsonValue,
+  type PluginDefinition,
+} from "./api";
+import { createClaudeProvider } from "./builtins/claude";
+import { createCodexProvider } from "./builtins/codex";
+import { createOpencodeProvider } from "./builtins/opencode";
+import { createJiraIssueSource } from "./builtins/jira";
 
 export {
   PLUGIN_API_VERSION,
   definePlugin,
+  type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
   type VmSettingsDescription,
+  type IssueLifecycleEvent,
+  type IssuePollResult,
+  type IssueConnectionChange,
+  type FiledFollowUp,
+  type IssueFollowUps,
+  type IssueProvider,
+  type IssueProviderActor,
+  type IssueDependency,
+  type IssueProviderBrief,
+  type IssueProviderConnection,
+  type IssueProviderEvent,
+  type IssueProviderHealthRow,
+  type IssueProviderInstance,
+  type IssueProviderStatus,
+  type IssuePullRequestLink,
+  type IssueRequestOptions,
+  type IssueSource,
+  type IssueSourceAccount,
+  type IssueSourceBudget,
+  type IssueSourceCallback,
+  type IssueSourceConnected,
+  type IssueSourceConnectRequest,
+  type IssueSourceConnectStart,
+  type IssueSourceContext,
+  type IssueSourceIdentities,
+  type IssueSourceSpend,
+  type IssueSourceState,
+  type IssueWebhookRequest,
+  type IssueWebhookResult,
+  type ResolvedIssueActor,
+  type SessionMirror,
+  type SessionMirrorEvent,
+  type SessionMirrorEventKind,
+  type SessionMirrorLevel,
+  type SessionMirrorInboundEvent,
+  type SessionMirrorPlanStep,
 } from "./api";
 
 const metadata = z.object({
@@ -82,3 +135,108 @@ export {
   hetznerVmProfileSettings,
   hetznerVmPlacementSettings,
 } from "./builtins/hetzner";
+
+export {
+  createJiraIssueSource,
+  jiraIssueSourceDefinition,
+  JIRA_DELIVERY_HEADER,
+  JIRA_SIGNATURE_HEADER,
+  type JiraIssueSourceOptions,
+} from "./builtins/jira";
+
+export function builtinIssueSources(): IssueSource[] {
+  return [createJiraIssueSource()];
+}
+
+export {
+  createFakeIssueProvider,
+  fakeIssueProviderDefinition,
+  FAKE_DELIVERY_HEADER,
+  FAKE_SIGNATURE_HEADER,
+  type FakeIssueProvider,
+  type FakeSessionMirror,
+} from "./fake-issue-provider";
+export {
+  createFakeIssueSource,
+  fakeIssueSourceDefinition,
+  type FakeIssueSource,
+  type FakeIssueSourceGrant,
+} from "./fake-issue-source";
+export {
+  runSessionMirrorContract,
+  sessionMirrorContractEvents,
+  sessionMirrorInboundProblem,
+  type SessionMirrorContractFixture,
+} from "./session-mirror-contract";
+export {
+  runIssueProviderContract,
+  type IssueProviderContractCheck,
+  type IssueProviderContractFixture,
+} from "./issue-provider-contract";
+
+export type * from "./agent-api";
+export type { PluginSettingsSpec } from "./api";
+export { agentSignIn } from "./agent-provider";
+export { createFakeAgentProvider } from "./fake-agent-provider";
+
+const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
+export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];
+export function sessionFor<A extends keyof typeof agentSessions>(
+  agent: A,
+): (typeof agentSessions)[A];
+export function sessionFor(
+  agent: string,
+): (typeof agentSessions)[keyof typeof agentSessions] | undefined;
+export function sessionFor(agent: string) {
+  return Object.hasOwn(agentSessions, agent)
+    ? agentSessions[agent as keyof typeof agentSessions]
+    : undefined;
+}
+
+export function createAgentProviderRegistry(options: {
+  integrations: Readonly<Record<string, unknown>>;
+  builtins: readonly AgentProvider[];
+  pluginSystem: boolean;
+  experimental?: () => readonly AgentProvider[];
+  allowed: ReadonlySet<string>;
+}) {
+  const providers = [
+    ...options.builtins,
+    ...(options.pluginSystem ? (options.experimental?.() ?? []) : []),
+  ];
+  const registry = createPluginRegistry(providers);
+  const available = new Map<string, AgentProvider>();
+  for (const provider of providers) {
+    validateAgentProvider(provider, options.integrations);
+    const name = provider.definition.name;
+    if (options.builtins.includes(provider) || options.allowed.has(name))
+      available.set(name, provider);
+  }
+  return {
+    list: () => registry.list().filter(({ name }) => available.has(name)),
+    resolve(id: string) {
+      const provider = available.get(id);
+      if (!provider) throw new Error("Unknown or disallowed agent provider.");
+      return provider;
+    },
+  };
+}
+
+export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
+export { checkClaudeToken } from "./builtins/claude";
+
+export { createGoogleAiPlanProvider } from "./builtins/opencode/google-ai-plan";
+export function builtinAgentProviders(
+  now = Date.now,
+  check?: (token: string) => Promise<boolean>,
+  request?: (url: string, init?: RequestInit) => Promise<Response>,
+): AgentProvider[] {
+  return [
+    createClaudeProvider(now, check, request),
+    createCodexProvider(undefined, now, request),
+    createOpencodeProvider(undefined, now, request),
+  ];
+}
+export { boatCatalogue } from "./builtins/boat/catalogue";
+export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
+export { hetznerCatalogue } from "./builtins/hetzner/catalogue";

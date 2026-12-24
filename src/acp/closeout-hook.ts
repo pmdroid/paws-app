@@ -116,14 +116,6 @@ export function codexHookHash(body: Record<string, unknown>): string {
   return `sha256:${createHash("sha256").update(canonicalJson(body)).digest("hex")}`;
 }
 
-export function codexConfigWithStopHook(
-  source: string,
-  stateKey: string,
-  trustedHash: string,
-): string {
-  return codexConfigWithTrustedHooks(source, [{ key: stateKey, hash: trustedHash }]);
-}
-
 export function codexConfigWithTrustedHooks(
   source: string,
   trusted: readonly { key: string; hash: string }[],

@@ -237,7 +237,7 @@ describePglite((open) => {
           workspaceId: "w1",
           generation: 1,
           scope: json(db, []),
-          linearStates: json(db, {}),
+          blockerStates: json(db, {}),
         });
       await seed(db, snapshot("a"), snapshot("b"));
       expect(await db.run((q) => missingSnapshotTargetsSteps(q))).toEqual([]);

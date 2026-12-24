@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import {
   staleProviderUsageSteps,
   usageAccountsSteps,
@@ -18,12 +19,11 @@ export function createAccountUsage(options: {
   secretsDir: string;
   now?: () => number;
   readUsage?: ReturnType<typeof createUsageReader>;
-  refresh?: (accountId: string) => Promise<boolean>;
 }) {
   const now = options.now ?? Date.now;
   const readUsage = options.readUsage ?? createUsageReader(undefined, now);
   const active = new Map<string, Promise<void>>();
-  async function read(account: Awaited<ReturnType<typeof accounts>>[number], refreshed = false) {
+  async function read(account: Awaited<ReturnType<typeof accounts>>[number]) {
     const startedAt = now();
     const credential = await options.store.run((q) =>
       readAgentCredentialSteps(q, options.secretsDir, account.id),
@@ -40,14 +40,6 @@ export function createAccountUsage(options: {
       });
     } catch (error) {
       const expired = error instanceof UsageAuthExpired || error instanceof UsageCredentialExpired;
-      if (
-        expired &&
-        !refreshed &&
-        account.agent === "grok" &&
-        options.refresh &&
-        (await options.refresh(account.id))
-      )
-        return read(account, true);
       await options.store.transaction(function* (q) {
         const current = yield* readAgentCredentialSteps(q, options.secretsDir, account.id);
         if (current?.version !== credential.version) return;
@@ -84,10 +76,7 @@ export function createAccountUsage(options: {
     async tick(id?: string) {
       const failures: unknown[] = [];
       for (const account of await accounts()) {
-        if (
-          (id && account.id !== id) ||
-          !["codex", "claude", "grok", "opencode"].includes(account.agent)
-        )
+        if ((id && account.id !== id) || !SUPPORTED_AGENTS.some((agent) => agent === account.agent))
           continue;
         const previous = active.get(account.id);
         if (previous && !id) {

@@ -1005,7 +1005,6 @@ export function createRunnerRepositories(options: {
     },
   };
 }
-export type RunnerRepositories = ReturnType<typeof createRunnerRepositories>;
 export { checkpointRef };
 
 const SNAPSHOT_BLOB_COMMITS = 200;

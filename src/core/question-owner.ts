@@ -17,7 +17,7 @@ export class StaleQuestionOwner extends Error {
 export function assertQuestionOwner(
   owner: QuestionOwner,
   item: {
-    sessionKey: string | null;
+    sessionId: string;
     currentRunId: string | null;
     version: number;
     cancelRequested: boolean;
@@ -29,7 +29,7 @@ export function assertQuestionOwner(
   if (owner.runId !== null && owner.runId !== item.currentRunId)
     throw new StaleQuestionOwner(owner, "run");
   if (item.cancelRequested) throw new StaleQuestionOwner(owner, "item");
-  if (owner.sessionId !== item.sessionKey) throw new StaleQuestionOwner(owner, "session");
+  if (owner.sessionId !== item.sessionId) throw new StaleQuestionOwner(owner, "session");
   if (owner.version !== undefined && owner.version !== item.version)
     throw new StaleQuestionOwner(owner, "version", item.version);
   if (pending && item.state !== "verifying") throw new StaleQuestionOwner(owner, "pending");

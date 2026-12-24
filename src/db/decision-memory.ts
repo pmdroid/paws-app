@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { type Q } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
@@ -48,7 +49,7 @@ export function* decisionScopeSteps(q: Q, questionId: string) {
         clientId: linearSession.oauthClientId,
         teamId: linearSession.teamId,
         repository,
-        identifier: workItem.linearIdentifier,
+        identifier: itemKeySql(workItem),
         itemId: workItem.id,
       })
       .from(question)

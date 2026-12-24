@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { LINEAR_PROVIDER } from "../core";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
@@ -89,16 +90,31 @@ function* carriedFilesSteps(q: Q, value: string | null) {
   return files;
 }
 
+type LinearOrigin = {
+  issue: { provider: string } | null;
+  linearIssueId: string | null;
+  linearIdentifier: string | null;
+};
+
+export function itemFromLinear(item: LinearOrigin): boolean {
+  return (
+    item.linearIssueId !== null ||
+    item.linearIdentifier !== null ||
+    item.issue?.provider === LINEAR_PROVIDER
+  );
+}
+
 export async function linearConversationUrlAsync(
   store: Db,
-  sessionId: string | null,
-  identifier: string,
-): Promise<string> {
+  item: LinearOrigin & { sessionKey: string | null; key: string },
+): Promise<string | null> {
+  if (!itemFromLinear(item)) return null;
+  const sessionId = item.sessionKey;
   const source =
     sessionId === null
       ? null
       : await store.run((q) => getLinearConversationSourceSteps(q, sessionId));
-  return linearConversationUrl(source, identifier);
+  return linearConversationUrl(source, item.key);
 }
 
 export function linearConversationUrl(source: string | null, identifier: string): string {
@@ -187,15 +203,19 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
     q.orm
       .select({
         itemId: visualReview.itemId,
+        checkId: visualReview.checkId,
         evidenceIds: jsonText(visualReview.evidenceIds),
         carried: jsonText(visualReview.carried),
+        headCommit: visualReview.headCommit,
       })
       .from(visualReview)
       .innerJoin(question, eq(question.id, visualReview.questionId))
       .where(
         and(
           eq(visualReview.questionId, questionId),
+          eq(question.itemId, visualReview.itemId),
           eq(visualReview.kind, "review"),
+          isNull(visualReview.outcome),
           eq(question.status, "open"),
           isNull(question.cancelledAt),
         ),
@@ -207,6 +227,8 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
   );
   return {
     itemId: row.itemId,
+    checkId: row.checkId,
+    headCommit: row.headCommit,
     evidenceIds: (JSON.parse(row.evidenceIds) as string[]).filter((id) => !carried.has(id)),
   };
 }
@@ -214,6 +236,11 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
 export async function openVisualReviewFiles(
   store: Db,
   questionId: string,
-): Promise<{ itemId: string; evidenceIds: string[] } | null> {
+): Promise<{
+  itemId: string;
+  checkId: string;
+  headCommit: string | null;
+  evidenceIds: string[];
+} | null> {
   return store.run((q) => openVisualReviewFilesSteps(q, questionId));
 }

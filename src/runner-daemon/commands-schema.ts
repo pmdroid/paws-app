@@ -21,11 +21,6 @@ export const pendingRetroCommand = sqliteTable("pending_retro_command", {
   delivered: integer("delivered").notNull().default(0),
 });
 
-export const retroAttempt = sqliteTable("retro_attempt", {
-  retroId: text("retro_id").primaryKey(),
-  attempt: integer("attempt").notNull(),
-});
-
 export const agentCredential = sqliteTable("agent_credential", {
   bindingId: text("binding_id").primaryKey(),
   accountId: text("account_id").notNull(),

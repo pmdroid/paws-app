@@ -31,8 +31,8 @@ export function* listWorkItemFactsSteps(q: Q, itemIds?: readonly string[]) {
         itemId: workItem.id,
         owner: workspaceUser.name,
         ownerId: workItem.ownerUserId,
-        projectId: workItem.linearProjectId,
-        projectName: workItem.linearProjectName,
+        projectId: workItem.projectId,
+        projectName: workItem.projectName,
         createdAt: workItem.createdAt,
       })
       .from(workItem)
@@ -44,10 +44,6 @@ export function* listWorkItemFactsSteps(q: Q, itemIds?: readonly string[]) {
     ...row,
     projectName: typeof row.projectName === "string" ? row.projectName : null,
   }));
-}
-
-export async function listWorkItemFacts(store: Db): Promise<WorkItemFact[]> {
-  return store.run((q) => listWorkItemFactsSteps(q));
 }
 
 export function* listOpenQuestionsSteps(q: Q) {
@@ -121,17 +117,6 @@ function stringList(value: string): string[] {
     journalCaught(caughtError1, "reads.stringList.parse", null);
     return [];
   }
-}
-
-export function* openQuestionKindSteps(q: Q, id: string) {
-  const { question } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ kind: question.kind })
-      .from(question)
-      .where(and(eq(question.id, id), eq(question.status, "open"), isNull(question.cancelledAt))),
-  );
-  return row?.kind ?? null;
 }
 
 export function* openQuestionKindsSteps(q: Q, ids: readonly string[]) {

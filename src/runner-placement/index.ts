@@ -94,7 +94,6 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  findingGroups?: boolean;
   helperPurpose?: string;
   itemId?: string;
   repository?: { owner: string; repo: string };
@@ -102,11 +101,15 @@ export type PlacementRequest = {
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
   purpose: PlacementPurpose;
+  /* Invariant: Failed hosts go last on retries. Excluded account bindings are never retried. */
   excludeRunnerIds?: readonly string[];
-  pinnedRunnerId?: string;
+  previousRunnerId?: string;
+  skipSessionWait?: boolean;
+  onSessionWait?: (runnerId: string) => void;
   preferRunnerId?: string;
+  /* Invariant: The runner a handed-over run left: never return to it. */
   handedOverFrom?: string;
-  session?: { runnerId: string; bindingId?: string };
+  session?: { runnerId: string; bindingId?: string; accountId?: string };
   restore?: (
     q: Q,
     runnerId: string,
@@ -157,6 +160,7 @@ export type PlacementReason = "session_restore" | "extra_usage";
 
 export {
   createRunnerPlacement,
+  sessionPreferenceSteps,
   LOAD_HALF_LIFE_MS,
   LOAD_HISTORY_MS,
   PlacementRaceError,
@@ -166,7 +170,6 @@ export {
 
 export { createRunnerPlacementBrowser } from "./browser";
 export {
-  itemRunnerAccountSteps,
   itemRunnerVerdictsOutcomeSteps,
   itemRunnerVerdictsSteps,
   MODEL_PROBE_FAILURE_STREAK,
@@ -174,7 +177,6 @@ export {
   modelProbeSaves,
   openRouterModel,
   ownRunnerFreeSteps,
-  RETRO_ACCOUNT_CHECKS,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
   type AccountRefusal,

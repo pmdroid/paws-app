@@ -356,3 +356,31 @@ export function* recoveryQuestionsSteps(q: Q, runId: string) {
       .orderBy(asc(question.createdAt), asc(question.id)),
   );
 }
+
+export function* itemQuestionRowsSteps(q: Q, itemId: string): Steps<QuestionRow[]> {
+  const { question } = q.t;
+  return yield* q.all(
+    q.orm
+      .select(questionColumns(q))
+      .from(question)
+      .where(eq(question.itemId, itemId))
+      .orderBy(asc(question.createdAt), asc(question.id)),
+  );
+}
+
+export function* questionAnswererNameSteps(q: Q, answeredBy: string): Steps<string | null> {
+  const { workspaceUser } = q.t;
+  const pawsUser = answeredBy.startsWith("paws:") ? answeredBy.slice("paws:".length) : null;
+  const row = yield* q.one(
+    q.orm
+      .select({ name: workspaceUser.name })
+      .from(workspaceUser)
+      .where(
+        pawsUser === null
+          ? eq(workspaceUser.linearUserId, answeredBy)
+          : eq(workspaceUser.id, pawsUser),
+      )
+      .limit(1),
+  );
+  return row?.name ?? null;
+}

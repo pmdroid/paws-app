@@ -9,16 +9,20 @@ import {
   memberVmDeleteDialogMarkup,
   memberVmMarkup,
   memberVmMoveMarkup,
-  memberVmPoolMarkup,
-  memberVmSizeMarkup,
   runnerVmMarkup,
   type MemberVm,
   runnerActionsMarkup,
   runnerDetailMarkup,
   runnerHistoryMarkup,
   runnerRowMarkup,
-  runnerTableMarkup,
-  runnerTilesMarkup,
+  membersRunnersMarkup,
+  runnerRailMarkup,
+  runnerTallyMarkup,
+  vmHostRailMarkup,
+  vmHostRowMarkup,
+  vmHostsMarkup,
+  type VmHost,
+  yourRunnersMarkup,
   runnerRunningMarkup,
   runnerSlotsLabel,
   type Runner,
@@ -53,8 +57,11 @@ const runner: Runner = {
   codingAgents: [{ agent: "claude", current: "1", pending: null, reportedAt: now }],
   agents: [{ agent: "claude", state: "signed-in" }],
 };
+/* Invariant: The single status line under the runner name, without its glyph. */
 function statusLine(html: string): string | undefined {
-  return /<p class="runner-status">(.*?)<\/p>/.exec(html)?.[1];
+  return /<p class="runner-status"><span class="runner-glyph".*?<\/svg><\/span>(.*?)<\/p>/.exec(
+    html,
+  )?.[1];
 }
 
 function gauge(html: string, name: string): string {
@@ -162,17 +169,72 @@ describe("runner list rows", () => {
     expect(runnerRowMarkup(runner, row)).not.toContain("can&#39;t take");
   });
 
+  const glyph = (html: string) =>
+    /data-runner-glyph="(\w+)".*?<span class="sr-only">(.*?)<\/span>/.exec(html)?.slice(1);
+
   test("a row links to the runner and summarizes its state", () => {
-    const html = runnerRowMarkup(runner, row);
+    const html = runnerRowMarkup(
+      { ...runner, ownerName: "Ada", slots: { used: 0, total: 4 } },
+      row,
+    );
     expect(html).toContain('href="/runners/01JRUNNER0000000000000000A"');
     expect(html).toContain('data-focus="open:01JRUNNER0000000000000000A">build-box</a>');
-    expect(html).toContain('<span class="tag ok">Idle</span>');
-    expect(html).toContain("Seen just now · ubuntu 24.04");
-    expect(html).toContain('<span class="tag">Claude signed in</span>');
-    expect(html).toContain('<span class="mono whitespace-nowrap">1.2.0</span>');
-    expect(html).not.toContain("Update available");
-    expect(html).not.toContain("data-runner-seat");
+    expect(glyph(html)).toEqual(["idle", "Idle"]);
+    expect(html).toContain('<span class="runner-facts">ubuntu 24.04 · Ada · Claude</span>');
+    expect(html).toContain('title="0 of 4 slots in use">0/4 slots</span>');
+    expect(html).toContain(">5s</span>");
+    expect(html).toContain('<span class="mono">1.2.0</span>');
+    expect(html).toContain("Personal runners are going away");
+    expect(html).not.toContain("runner-price");
     expect(html).not.toContain("<dl");
+  });
+
+  test("a row lists the issues it runs, linked", () => {
+    const running = ["ENG-7", "ENG-9"].map((identifier) => ({
+      runId: identifier,
+      identifier,
+      title: "Work",
+      phase: "working" as const,
+      startedAt: now,
+    }));
+    const html = runnerRowMarkup({ ...runner, idle: false, running }, row);
+    expect(glyph(html)).toEqual(["running", "Running 2"]);
+    expect(html).toContain('<a href="/issues/ENG-7">ENG-7</a>, <a href="/issues/ENG-9">ENG-9</a>');
+  });
+
+  test("a row shows its monthly price only when prices are known", () => {
+    const priced = { ...row, prices: new Map([[runner.id, 89]]) };
+    expect(runnerRowMarkup(runner, priced)).toContain('role="cell">$89/mo</span>');
+    const unset = { ...row, prices: new Map([[runner.id, null]]) };
+    expect(runnerRowMarkup(runner, unset)).toMatch(/runner-price" role="cell"><[^>]+>—</);
+    expect(runnerRowMarkup(runner, { ...row, prices: null })).not.toContain("runner-price");
+  });
+
+  test("each state has its own glyph and its words beside anything but idle and running", () => {
+    const states: [Partial<Runner>, string, string, string | null][] = [
+      [{ status: "paused" }, "paused", "Paused", '<span class="runner-state">Paused</span>'],
+      [
+        { status: "draining", idle: false },
+        "draining",
+        "Busy · Draining",
+        '<span class="runner-state warn">Draining</span>',
+      ],
+      [{ status: "draining" }, "drained", "Drained", '<span class="runner-state ok">Drained'],
+      [{ unhealthy: "EACCES" }, "offline", "Unhealthy", '<span class="runner-state bad">Unhealthy'],
+      [
+        { helpersUndelivered: true },
+        "offline",
+        "Not picking up helper commands",
+        '<span class="runner-state bad">Not picking up',
+      ],
+      [{ idle: false }, "running", "Busy", null],
+    ];
+    for (const [patch, name, label, words] of states) {
+      const html = runnerRowMarkup({ ...runner, ...patch }, row);
+      expect(glyph(html)).toEqual([name, label]);
+      if (words) expect(html).toContain(words);
+      else expect(html).not.toContain("runner-state");
+    }
   });
 
   test("a row flags offline hosts, paused status, signed-out agents and old versions", () => {
@@ -183,16 +245,28 @@ describe("runner list rows", () => {
         version: "1.1.0",
         metrics: { ...runner.metrics!, reportedAt: now - 5 * 60_000 },
         agents: [{ agent: "codex", state: "needs-sign-in" }],
+        skills: [
+          {
+            name: "review",
+            version: "1",
+            installedVersion: null,
+            state: "failed",
+            error: "no space",
+            reportedAt: now,
+          },
+        ],
       },
       row,
     );
-    expect(html).toContain('<span class="tag bad">Offline</span>');
-    expect(html).toContain('<span class="tag paused">Paused</span>');
-    expect(html).toContain('<span class="tag bad">Codex needs sign-in</span>');
-    expect(html).toContain("Update available");
-    expect(html).toContain('href="/settings/agent-accounts"');
+    expect(glyph(html)).toEqual(["offline", "Offline · Paused"]);
+    expect(html).toContain('<span class="runner-state bad">Offline</span>');
+    expect(html).toContain('<span class="runner-state">Paused</span>');
     expect(html).toContain(
-      '<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
+      '<a class="runner-note bad" href="/settings/agent-accounts">Codex needs sign-in</a>',
+    );
+    expect(html).toContain('<span class="runner-note bad">Skill install failed</span>');
+    expect(html).toContain(
+      '<span class="mono" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
     );
   });
 
@@ -207,19 +281,18 @@ describe("runner list rows", () => {
     expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
   });
 
-  test("a row says how many queued items are pinned to the runner", () => {
-    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain(
-      '<p class="mt-1 text-xs text-state-awaiting" data-runner-pinned>3 items pinned here</p>',
-    );
-    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain(
-      "data-runner-pinned>1 item pinned here</p>",
-    );
-    expect(runnerRowMarkup({ ...runner, pinned: 0 }, row)).not.toContain("data-runner-pinned");
-    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-pinned");
-  });
+  const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const host: VmHost = {
+    id: "01JRUNNER0000000000000000H",
+    name: "vm-host",
+    status: "active",
+    online: true,
+    slots: { used: 1, total: 2 },
+    vm: { vcpus: 4, memoryGb: 8, diskGb: 60 },
+    addedBy: "Ada",
+  };
 
-  test("three runners render three table rows and tiles from the loaded list", () => {
-    const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  test("a group lists its runners under one row of column names, and the tally adds them up", () => {
     const slots = { used: 2, total: 4 };
     const list: Runner[] = [
       { ...runner, slots },
@@ -232,23 +305,161 @@ describe("runner list rows", () => {
         metrics: { ...runner.metrics!, reportedAt: now - 10 * 60_000 },
       },
     ];
-    const table = runnerTableMarkup(list, row);
-    expect(table).toStartWith('<div class="min-w-0 overflow-x-auto"><table');
-    expect(table.match(/<tr data-runner-row=/g)).toHaveLength(3);
-    expect(table.match(/<span class="mono">2\/4<\/span>/g)).toHaveLength(2);
-    expect(table).toContain(">Version</span></th>");
-    const tiles = text(runnerTilesMarkup(list, row));
-    expect(tiles).toContain("Online 2/3");
-    expect(tiles).toContain("Slots in use 4/10");
-    expect(tiles).toContain("Needs attention 1");
-    expect(runnerTilesMarkup(list, row)).toContain("text-state-awaiting");
-    expect(runnerTilesMarkup(list.slice(0, 2), row)).not.toContain("text-state-awaiting");
+    const group = yourRunnersMarkup(list, row);
+    expect(group).toContain(
+      '<h2 class="ds-group" id="yours-heading">Your runners<span class="ds-count">3</span></h2>',
+    );
+    expect(group.match(/data-runner-row=/g)).toHaveLength(3);
+    expect(group.match(/>2\/4 slots</g)).toHaveLength(2);
+    expect(group.match(/role="columnheader"/g)).toHaveLength(6);
+    expect(group).toContain(">Version</span>");
+    expect(group).not.toContain(">Price</span>");
+    expect(text(runnerTallyMarkup(list, [], row))).toBe("2 online 4/10 slots");
+    const prices = new Map([
+      [list[0]!.id, 89],
+      [list[1]!.id, 10.5],
+      [list[2]!.id, null],
+    ]);
+    expect(yourRunnersMarkup(list, { ...row, prices })).toContain(">Price</span>");
+    expect(text(runnerTallyMarkup(list, [host], { ...row, prices }))).toBe(
+      "3 online 5/12 slots $99.50/mo",
+    );
+    expect(runnerTallyMarkup([], [], row)).toBe("");
   });
 
-  test("host warnings sit in the Status cell", () => {
+  test("a VM host is a row with its slots and the issues of its VMs", () => {
+    const issueVms = [
+      {
+        identifier: "ENG-7",
+        title: "Work",
+        provider: "host",
+        state: "awake" as const,
+        stateSince: now,
+        failure: null,
+        memberName: "Ada",
+        hostRunnerName: "vm-host",
+        spec: null,
+      },
+    ];
+    const html = vmHostRowMarkup(host, { ...row, issueVms });
+    expect(html).toContain(`data-vm-host="${host.id}"`);
+    expect(glyph(html)).toEqual(["running", "Running 1"]);
+    expect(html).toContain('<span class="runner-facts">VM host</span>');
+    expect(html).toContain('title="1 of 2 VMs in use">1/2 slots</span>');
+    expect(html).toContain('<a href="/issues/ENG-7">ENG-7</a>');
+    const listed = vmHostRowMarkup(host, row, { ...runner, id: host.id, ownerName: "Ada" });
+    expect(listed).toContain('<span class="runner-facts">ubuntu 24.04 · Ada · VM host · Claude');
+    const offline = { ...host, online: false };
+    expect(glyph(vmHostRowMarkup(offline, row))).toEqual(["offline", "Offline"]);
+    expect(vmHostsMarkup([], { ...row, allowance: null })).toBe("");
+    expect(vmHostsMarkup([], { ...row, allowance: 1 })).toContain(
+      "You can run 1 issue at once in issue VMs",
+    );
+  });
+
+  test("members' runners are one group ordered by owner, left out when there are none", () => {
+    const list = ["Mara", "Ada"].map((ownerName, index) => ({
+      ...runner,
+      id: `01JRUNNER000000000000000${index}`,
+      ownerName,
+    }));
+    const html = membersRunnersMarkup(list, row);
+    expect(html.indexOf("Ada")).toBeLessThan(html.indexOf("Mara"));
+    expect(html).toContain('<span class="ds-count">2</span>');
+    expect(membersRunnersMarkup([], row)).toBe("");
+  });
+
+  describe("the side panel", () => {
+    const rail = {
+      ...row,
+      manages: true,
+      pauses: true,
+      busy: false,
+      prices: new Map([[runner.id, 89]]),
+    };
+    const busy: Runner = {
+      ...runner,
+      idle: false,
+      slots: { used: 2, total: 4 },
+      codingAgents: [{ agent: "claude", current: "2.0.55", pending: null, reportedAt: now }],
+      metrics: { ...runner.metrics!, cpuCount: 8, cpuPercent: 95 },
+      running: [
+        {
+          runId: "run-1",
+          identifier: "ENG-7",
+          title: "Parse <config>",
+          phase: "working",
+          startedAt: now - 28 * 60_000,
+        },
+        {
+          runId: "run-2",
+          identifier: "ENG-9",
+          title: "Cache",
+          phase: "working",
+          startedAt: now,
+          movable: false,
+        },
+      ],
+    };
+
+    test("shows state, capacity, price, host, agents and current issues", () => {
+      const html = runnerRailMarkup(busy, rail);
+      expect(html).toContain('<p class="runner-rail-status">Running 2 · seen 5s ago · 1.2.0</p>');
+      const facts = Object.fromEntries(
+        [...html.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map((match) => [
+          match[1],
+          match[2]!
+            .replaceAll("</span><span>", "|")
+            .replace(/<[^>]+>/g, " ")
+            .trim(),
+        ]),
+      );
+      expect(facts).toEqual({
+        Capacity: "2 of 4 slots in use",
+        Price: "$89/mo  Set in Costs › Settings",
+        Host: "ubuntu 24.04|8 cores| CPU 95% , high  |mem 75%|disk 60%|load 0.50",
+        Agents: "Claude 2.0.55",
+        Current: "ENG-7  28m    ENG-9  wait",
+      });
+      expect(html).toContain('title="Parse &lt;config&gt;"');
+      expect(html).toContain(`href="/runners/${runner.id}" data-focus="rail-open:${runner.id}"`);
+    });
+
+    test("offers Pause, Drain, Copy ID and Remove to admins, and Copy ID to everyone", () => {
+      const labels = (html: string) =>
+        [...html.matchAll(/<(?:button class="btn"[^>]*|summary[^>]*)>([^<]+)</g)].map(
+          (match) => match[1],
+        );
+      expect(labels(runnerRailMarkup(runner, rail))).toEqual([
+        "Pause",
+        "Drain",
+        "Copy ID",
+        "Remove",
+      ]);
+      const reader = { ...rail, manages: false, pauses: false, prices: null };
+      const html = runnerRailMarkup(runner, reader);
+      expect(labels(html)).toEqual(["Copy ID"]);
+      expect(html).not.toContain("Price");
+      expect(html).toContain("Nothing running");
+    });
+
+    test("a VM host shows the size of its VMs and who added it", () => {
+      const html = vmHostRailMarkup(host, rail);
+      expect(html).toContain("4 vCPUs · 8 GB");
+      expect(html).toContain("60 GB disk");
+      expect(html).toContain('href="/workspace/issue-vms"');
+      expect(html).toContain("<dt>Added by</dt><dd>Ada</dd>");
+      expect(html).not.toContain("rail-open:");
+      expect(vmHostRailMarkup(host, { ...rail, manages: false })).not.toContain("issue-vms");
+    });
+  });
+
+  test("host warnings sit under the runner's name", () => {
     const html = runnerRowMarkup({ ...runner, hostWarnings: ["disk full"] }, row);
-    const status = /<\/td><td>(.*?)<\/td>/.exec(html)?.[1] ?? "";
-    expect(status).toContain('<span class="tag warn">disk full</span>');
+    const name = /<span class="runner-row-name" role="cell">(.*?)<\/span><span role="cell"/.exec(
+      html,
+    )?.[1];
+    expect(name).toContain('<span class="runner-note">disk full</span>');
   });
 
   test("the list leaves out revoked runners", () => {
@@ -258,9 +469,9 @@ describe("runner list rows", () => {
 
   test("a revoked runner without reports says so", () => {
     const html = runnerRowMarkup({ ...runner, status: "revoked", metrics: null }, row);
-    expect(html).toContain('<span class="tag bad">Revoked</span>');
-    expect(html).toContain("Never reported");
-    expect(html).not.toContain("signed in");
+    expect(html).toContain('<span class="runner-state bad">Revoked</span>');
+    expect(html).toContain('<span class="runner-seen" role="cell"><span class="runner-blank">—');
+    expect(html).not.toContain("runner-note");
   });
   test("a runner below the minimum asks for an upgrade only while it is active and online", () => {
     const outdated = { ...row, minimumRunnerVersion: "0.1.84" };
@@ -317,9 +528,9 @@ describe("runner execution history", () => {
     );
     expect(html).toContain("claude-opus");
     expect(html).toContain("2m 5s");
-    expect(html).toContain('<span class="tag outcome ok">Success</span>');
+    expect(html).toContain('<span class="runner-state outcome ok">Success</span>');
     expect(html).toContain('<td>Checks</td><td class="hide-phone">None</td>');
-    expect(html).toContain('<span class="tag running">Running</span>');
+    expect(html).toContain('<span class="runner-state running">Running</span>');
   });
 
   test("the model line shows the entry's label", () => {
@@ -358,10 +569,10 @@ describe("what a runner is running now", () => {
   test("an idle runner shows nothing running", () => {
     expect(runnerRunningMarkup([], now)).toBe('<p class="muted">Nothing running</p>');
     expect(runnerRowMarkup({ ...runner, running: [] }, row)).toContain(
-      '<span class="tag ok">Idle</span>',
+      '<span class="sr-only">Idle</span>',
     );
     expect(runnerDetailMarkup({ ...runner, running: [] }, view)).toContain(
-      '<span class="tag ok">Idle</span>',
+      '<span class="runner-state ok">Idle</span>',
     );
   });
 
@@ -371,13 +582,15 @@ describe("what a runner is running now", () => {
     expect(html).toContain(
       '<a class="work-title" href="/issues/ENG-7"><span class="lin-id">ENG-7</span> Parse &lt;config&gt; files</a>',
     );
-    expect(html).toContain('<span class="st running">Working</span>');
+    expect(html).toContain("<span>Working</span>");
     expect(html).toContain(">12m</span>");
     expect(html).not.toContain("<button");
     expect(html).not.toContain("<input");
     const busy = { ...runner, idle: false, running: [working] };
-    expect(runnerRowMarkup(busy, row)).toContain('<span class="tag running">Running 1</span>');
-    expect(runnerDetailMarkup(busy, view)).toContain('<span class="tag running">Running 1</span>');
+    expect(runnerRowMarkup(busy, row)).toContain('<span class="sr-only">Running 1</span>');
+    expect(runnerDetailMarkup(busy, view)).toContain(
+      '<span class="runner-state running">Running 1</span>',
+    );
     expect(runnerDetailMarkup(busy, view)).not.toContain("Busy");
   });
 
@@ -386,11 +599,11 @@ describe("what a runner is running now", () => {
     expect(html.match(/<li /g)).toHaveLength(2);
     expect(html.indexOf("ENG-7")).toBeLessThan(html.indexOf("ENG-9"));
     expect(html).toContain('href="/issues/ENG-9"');
-    expect(html).toContain('<span class="st verifying">Closeout</span>');
+    expect(html).toContain("<span>Closeout</span>");
     expect(html).toContain(">1h 15m</span>");
     expect(
       runnerRowMarkup({ ...runner, idle: false, running: [working, closeout] }, row),
-    ).toContain('<span class="tag running">Running 2</span>');
+    ).toContain('<span class="sr-only">Running 2</span>');
   });
 
   test("each phase has its label", () => {
@@ -519,13 +732,15 @@ describe("what a runner is running now", () => {
 
       const drained = runnerDetailMarkup(draining([]), view);
       expect(slotsOf(drained)).toContain(
-        '<div class="runner-drain-state" role="status"><span class="tag ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div>',
+        '<div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div>',
       );
       expect(drained).toContain("<span>Drained</span>");
       expect(drained).not.toContain("Draining");
-      expect(runnerRowMarkup(draining([]), row)).toContain('<span class="tag ok">Drained</span>');
+      expect(runnerRowMarkup(draining([]), row)).toContain(
+        '<span class="runner-state ok">Drained</span>',
+      );
       expect(runnerRowMarkup(draining(two), row)).toContain(
-        '<span class="tag warn">Draining</span>',
+        '<span class="runner-state warn">Draining</span>',
       );
     });
 
@@ -587,10 +802,10 @@ describe("what a runner is running now", () => {
       expect(slots?.match(/data-running-run=/g)).toHaveLength(2);
       expect(slots).toContain('<span class="lin-id">ENG-7</span>');
       expect(slots).toContain('href="/issues/ENG-7"><span class="lin-id">ENG-7</span>');
-      expect(slots).toContain('<span class="st running">Working</span>');
+      expect(slots).toContain("<span>Working</span>");
       expect(slots).toContain(">12m</span>");
       expect(slots).toContain('<span class="lin-id">ENG-9</span>');
-      expect(slots).toContain('<span class="st verifying">Closeout</span>');
+      expect(slots).toContain("<span>Closeout</span>");
       expect(slots).toContain(">1h 15m</span>");
       expect(slots).not.toContain("<button");
     }
@@ -605,13 +820,13 @@ describe("what a runner is running now", () => {
   test("free slots collapse into one row after the busy ones", () => {
     const some = runnerRunningMarkup([working], now, { used: 1, total: 3 });
     expect(some.match(/<li /g)).toHaveLength(2);
-    expect(some).toContain('<span class="slot-mark used" aria-hidden="true">');
+    expect(some).toContain('<span data-issue-glyph="running"></span>');
     expect(some).toContain(">2 slots free</span>");
     expect(runnerRunningMarkup([], now, { used: 0, total: 1 })).toContain(
       ">Nothing running · 1 slot free</span>",
     );
     const full = runnerRunningMarkup([working, closeout], now, { used: 2, total: 2 });
-    expect(full.match(/class="slot-mark used high"/g)).toHaveLength(2);
+    expect(full.match(/data-issue-glyph=/g)).toHaveLength(2);
     expect(full).not.toContain("free");
     const prepare = runnerRunningMarkup([working], now, { used: 3, total: 4 });
     expect(prepare).toContain(">2 more slots busy</span>");
@@ -630,13 +845,13 @@ describe("what a runner is running now", () => {
     ];
     const slots = { used: 4, total: 2 };
     expect(runnerSlotsLabel([...live, ...held], slots)).toBe(
-      "2 running · 2 waiting for this runner · 2 slots",
+      "2 running · 2 waiting for a free runner · 2 slots",
     );
     expect(runnerSlotsLabel(live, { used: 2, total: 2 })).toBe("2 of 2 slots in use");
     const html = runnerRunningMarkup([...held, ...live], now, slots);
     expect(html.match(/data-running-run=/g)).toHaveLength(2);
     expect(html.match(/data-waiting-run=/g)).toHaveLength(2);
-    expect(html.match(/Waiting for this runner/g)).toHaveLength(2);
+    expect(html.match(/Waiting for a free runner/g)).toHaveLength(2);
     expect(html).toContain(`href="${routeHref({ view: "issues", id: "ENG-11" })}"`);
     expect(html).not.toContain('data-running-run="run-3"');
   });
@@ -653,7 +868,7 @@ describe("runner details", () => {
   test("an idle runner shows its host metrics, agents and controls", () => {
     const html = runnerDetailMarkup(runner, view);
     expect(html).toContain("build-box");
-    expect(statusLine(html)).toBe('<span class="tag ok">Idle</span>');
+    expect(statusLine(html)).toBe('<span class="runner-state ok">Idle</span>');
     expect(html).not.toContain("Busy");
     expect(html).toContain(
       "<span>Runner 1.2.0</span><span>ubuntu 24.04</span><span>Seen 5 s ago</span>",
@@ -670,13 +885,13 @@ describe("runner details", () => {
     expect(
       runnerRowMarkup({ ...runner, slots: { used: 2, total: 10 } }, { now, serverVersion: null }),
     ).toContain('title="2 of 10 slots in use"');
-    expect(html).toContain('<span class="tag ok">Up to date</span>');
+    expect(html).toContain('<span class="runner-state ok">Up to date</span>');
     expect(html).not.toContain("Signed in");
     expect(html).not.toContain("data-runner-sharing");
     expect(html).not.toContain("Share this runner");
     expect(html).toContain(">Pause<");
     expect(html).toContain(">Drain<");
-    expect(html).toContain("Revoke access");
+    expect(html).toContain("Remove");
     expect(html).not.toContain(" disabled");
     expect(html).not.toContain("View health");
     expect(html).not.toContain("Check sign-in");
@@ -711,7 +926,7 @@ describe("runner details", () => {
 
   test("a busy runner says so", () => {
     const html = runnerDetailMarkup({ ...runner, idle: false }, view);
-    expect(html).toContain('<span class="tag running">Busy</span>');
+    expect(html).toContain('<span class="runner-state running">Busy</span>');
     expect(html).not.toContain(">Idle<");
   });
 
@@ -720,7 +935,7 @@ describe("runner details", () => {
       { ...runner, idle: false, metrics: { ...runner.metrics!, reportedAt: now - 5 * 60_000 } },
       view,
     );
-    expect(statusLine(html)).toBe('<span class="tag bad">Offline</span>');
+    expect(statusLine(html)).toBe('<span class="runner-state bad">Offline</span>');
     expect(html).toContain("<span>Seen 5 min ago</span>");
     expect(html).not.toContain("Busy");
     expect(html).not.toContain("Idle");
@@ -735,18 +950,18 @@ describe("runner details", () => {
       view,
     );
     expect(statusLine(html)).toBe(
-      `<span class="tag bad">Unhealthy</span><span>Health check failed: ${esc("EACCES: permission denied, lstat '/var/lib/paws-agent/.local/share'")}</span>`,
+      `<span class="runner-state bad">Unhealthy</span><span>Health check failed: ${esc("EACCES: permission denied, lstat '/var/lib/paws-agent/.local/share'")}</span>`,
     );
   });
 
   test("a runner that never reported is offline", () => {
     const html = runnerDetailMarkup({ ...runner, metrics: null, os: null, version: null }, view);
-    expect(statusLine(html)).toBe('<span class="tag bad">Offline</span>');
+    expect(statusLine(html)).toBe('<span class="runner-state bad">Offline</span>');
     expect(html).toContain(
       "<span>Version not reported</span><span>OS not reported</span><span>Never seen</span>",
     );
     expect(html).toContain("This runner has not reported runner metrics yet.");
-    expect(html).not.toContain('class="gauge"');
+    expect(html).not.toContain("<progress");
     expect(html).not.toContain("Updated");
   });
 
@@ -774,7 +989,7 @@ describe("runner details", () => {
 
   test("a revoked runner has no settings or controls", () => {
     const html = runnerDetailMarkup({ ...runner, status: "revoked" }, view);
-    expect(statusLine(html)).toBe('<span class="tag bad">Revoked</span>');
+    expect(statusLine(html)).toBe('<span class="runner-state bad">Revoked</span>');
     expect(html).not.toContain("data-runner-sharing");
     expect(html).not.toContain("data-runner-status");
     expect(html).not.toContain("data-runner-signin");
@@ -893,14 +1108,14 @@ describe("live host metrics", () => {
     const html = card({});
     expect(gauge(html, "cpu")).toContain('data-level="normal"');
     expect(gauge(html, "cpu")).toContain('<span class="gauge-value">42%</span>');
-    expect(gauge(html, "cpu")).toContain('data-fill="42"');
+    expect(gauge(html, "cpu")).toContain('max="100" value="42"');
     expect(gauge(html, "memory")).toContain('<span class="gauge-value">75%</span>');
-    expect(gauge(html, "memory")).toContain('data-fill="75"');
+    expect(gauge(html, "memory")).toContain('max="100" value="75"');
     expect(gauge(html, "memory")).toContain("12 GB of 16 GB");
     expect(gauge(html, "disk")).toContain('<span class="gauge-value">60%</span>');
     expect(gauge(html, "disk")).toContain("40 GB free of 100 GB");
     expect(gauge(html, "load")).toContain('<span class="gauge-value">0.50</span>');
-    expect(gauge(html, "load")).toContain('data-fill="13"');
+    expect(gauge(html, "load")).toContain('max="100" value="13"');
     expect(gauge(html, "load")).toContain("4 cores");
     expect(html).not.toContain('data-level="high"');
     expect(html).not.toContain(", high");
@@ -918,7 +1133,7 @@ describe("live host metrics", () => {
       expect(gauge(high, name)).toContain('class="gauge-value high"');
       expect(gauge(high, name)).toContain('<span class="sr-only">, high</span>');
     }
-    expect(gauge(high, "load")).toContain('data-fill="100"');
+    expect(gauge(high, "load")).toContain('max="100" value="100"');
     const limits = card({
       cpuPercent: 90,
       memoryAvailableBytes: 1.6 * 1024 ** 3,
@@ -939,10 +1154,10 @@ describe("live host metrics", () => {
     const fresh = card({ reportedAt: now - 30_000 });
     expect(fresh).toContain("<span>Seen 30 s ago</span>");
     expect(fresh).not.toContain("Stale");
-    expect(fresh).toContain('<dl class="runner-gauges md:grid-cols-4">');
+    expect(fresh).toContain('<dl class="runner-gauges">');
     const stale = card({ reportedAt: now - 31_000 });
-    expect(statusLine(stale)).toBe('<span class="tag ok">Idle</span><span>Stale</span>');
-    expect(stale).toContain('<dl class="runner-gauges md:grid-cols-4 stale">');
+    expect(statusLine(stale)).toBe('<span class="runner-state ok">Idle</span><span>Stale</span>');
+    expect(stale).toContain('<dl class="runner-gauges stale">');
     expect(stale).toContain('aria-label="Runner metrics" data-stale=""');
   });
 
@@ -952,7 +1167,7 @@ describe("live host metrics", () => {
     expect(html).not.toContain("runner-gauges");
     const partial = card({ cpuPercent: null, diskTotalBytes: null });
     expect(gauge(partial, "cpu")).toContain("Not reported");
-    expect(gauge(partial, "cpu")).not.toContain('class="gauge"');
+    expect(gauge(partial, "cpu")).not.toContain("<progress");
     expect(gauge(partial, "disk")).toContain("Not reported");
   });
 
@@ -961,7 +1176,7 @@ describe("live host metrics", () => {
       const html = card({ cpuCount });
       expect(gauge(html, "load")).toContain('<span class="gauge-value">0.50</span>');
       expect(gauge(html, "load")).toContain("5 min 0.25 · 15 min 0.13");
-      expect(gauge(html, "load")).not.toContain('class="gauge"');
+      expect(gauge(html, "load")).not.toContain("<progress");
       expect(gauge(html, "load")).toContain('data-level="normal"');
     }
     expect(gauge(card({ cpuCount: null, load1: 40 }), "load")).toContain('data-level="normal"');
@@ -975,15 +1190,17 @@ describe("simpler runner card", () => {
       view,
     );
     expect(statusLine(html)).toBe(
-      '<span class="tag running">Busy</span><span>Draining</span><span>Update available</span>',
+      '<span class="runner-state running">Busy</span><span>Draining</span><span>Update available</span>',
     );
-    expect(html.match(/class="tag /g)?.length).toBe(1 + (runner.codingAgents?.length ?? 0));
+    expect(html.match(/class="runner-state /g)?.length).toBe(
+      1 + (runner.codingAgents?.length ?? 0),
+    );
   });
 
   test("the runner id sits behind a copy action instead of a chip", () => {
     const html = runnerDetailMarkup(runner, view);
     expect(html).toContain(
-      `<button class="btn" data-runner-copy="${runner.id}" data-focus="copy:${runner.id}" title="${runner.id}" aria-label="Copy runner ID ${runner.id}">Copy ID</button>`,
+      `<button class="btn" data-variant="ghost" data-runner-copy="${runner.id}" data-focus="copy:${runner.id}" title="${runner.id}" aria-label="Copy runner ID ${runner.id}">Copy ID</button>`,
     );
     expect(html).not.toContain(`<code>${runner.id}</code>`);
   });
@@ -1014,7 +1231,7 @@ describe("simpler runner card", () => {
     expect(block).toContain('<li class="runner-skill" data-coding-agent="claude">');
     expect(block).toContain('<b>Claude</b><span class="mono">2.0.0</span>');
     expect(block).toContain('<b>Codex</b><span class="mono">0.9.0</span>');
-    expect(block).toContain('<span class="tag running">Installing</span>');
+    expect(block).toContain('<span class="runner-state running">Installing</span>');
     expect(block).toContain(
       '<a href="/settings/agent-accounts" data-runner-accounts>Your agent accounts</a>',
     );
@@ -1042,8 +1259,8 @@ describe("simpler runner card", () => {
       { ...runner, metrics: { ...runner.metrics!, cpuPercent: 97, reportedAt: now + 10_000 } },
       { ...view, now: now + 12_000 },
     );
-    expect(first).toContain('data-fill="42"');
-    expect(next).toContain('data-fill="97"');
+    expect(first).toContain('max="100" value="42"');
+    expect(next).toContain('max="100" value="97"');
     expect(next).toContain("<span>Seen 2 s ago</span>");
     const gauges = (html: string) => [...html.matchAll(/data-gauge="([a-z]+)"/g)].map((m) => m[1]);
     expect(gauges(next)).toEqual(["cpu", "memory", "disk", "load"]);
@@ -1058,24 +1275,25 @@ test("updated labels count seconds, then minutes and hours", () => {
   expect(updatedLabel(now - 2 * 3_600_000, now)).toBe("2 h ago");
 });
 
-test("pause sits in the card header and resumes a paused runner", () => {
+test("pause leads the controls in the page header and resumes a paused runner", () => {
   const html = runnerDetailMarkup({ ...runner, status: "paused" }, view);
   expect(html).toMatch(
-    /Copy ID<\/button><button class="btn" data-runner-status="active"[^>]*>Resume<\/button><\/div><\/div>/,
+    /<div class="row runner-actions"><button class="btn" data-runner-status="active"[^>]*>Resume<\/button>/,
   );
   expect(html).not.toContain(">Pause<");
 });
 
-test("drain and revoke share one row in settings", () => {
+test("drain comes before revoke, and both wait while a change is saved", () => {
   const html = runnerActionsMarkup(
     { id: "runner-1", status: "paused" },
     { manages: true, busy: false },
   );
-  expect(html.startsWith('<div class="row">')).toBe(true);
-  expect(html.indexOf("Drain")).toBeLessThan(html.indexOf("Revoke access"));
+  expect(html.indexOf("Drain")).toBeLessThan(html.indexOf("Remove"));
   expect(
-    runnerActionsMarkup({ id: "runner-1", status: "active" }, { manages: true, busy: true }),
-  ).toContain(" disabled");
+    runnerActionsMarkup({ id: "runner-1", status: "active" }, { manages: true, busy: true }).match(
+      / disabled/g,
+    ),
+  ).toHaveLength(2);
 });
 
 test("versions compare numerically", () => {
@@ -1216,53 +1434,6 @@ describe("hostEnrollmentCommand", () => {
   });
 });
 
-test("Create VM names the size it asks exe.dev for", () => {
-  expect(memberVmSizeMarkup(undefined)).toBe("");
-  expect(memberVmSizeMarkup({})).toContain(
-    "Create VM uses exe.dev&#39;s default size, in the exe.dev team&#39;s default placement.",
-  );
-  expect(
-    memberVmSizeMarkup({ cpu: 8, memoryGb: 16, diskGb: 100, image: "ubuntu:24.04" }),
-  ).toContain("Create VM uses 8 CPUs · 16 GB memory · 100 GB disk · image ubuntu:24.04, in");
-  expect(memberVmSizeMarkup({ cpu: 1 })).toContain(
-    "Create VM uses 1 CPU · default memory · default disk, in the exe.dev team&#39;s default placement.",
-  );
-  expect(memberVmSizeMarkup({ pool: "build" })).toContain(
-    'Create VM uses exe.dev&#39;s default size, in exe.dev pool <b class="mono">build</b>.',
-  );
-});
-
-test("Create VM offers the other exe.dev pools for one VM", () => {
-  const pools = {
-    state: "listed" as const,
-    pools: [
-      { name: "build", region: "lon", status: "active" },
-      { name: "gpu", region: "nyc", status: "pending" },
-    ],
-  };
-  const html = memberVmPoolMarkup("build", pools, { choice: "", busy: false });
-  expect(html).toContain('<option value="" selected>build ([member_vm] pool)</option>');
-  expect(html).toContain('<option value="gpu">gpu · nyc · pending</option>');
-  expect(html).not.toContain('value="build"');
-  expect(memberVmPoolMarkup(undefined, pools, { choice: "gpu", busy: false })).toContain(
-    '<option value="">Team default placement</option>',
-  );
-  expect(
-    memberVmPoolMarkup(
-      "build",
-      { state: "listed", pools: [pools.pools[0]!] },
-      { choice: "", busy: false },
-    ),
-  ).toBe("");
-  expect(
-    memberVmPoolMarkup(
-      undefined,
-      { state: "failed", error: "exe.dev refused the token." },
-      { choice: "", busy: false },
-    ),
-  ).toContain("exe.dev pools could not be listed: exe.dev refused the token.");
-});
-
 describe("member VM", () => {
   const vm = (patch: Partial<MemberVm> = {}): MemberVm => ({
     id: "vm",
@@ -1307,7 +1478,7 @@ describe("member VM", () => {
     );
   });
 
-  test("a Ready VM has no card, and a removed runner offers enrollment again by id", () => {
+  test("a Ready VM has no card, and a removed runner cannot enroll again", () => {
     const ready = vm({
       step: "ready",
       runnerId: runner.id,
@@ -1322,8 +1493,8 @@ describe("member VM", () => {
       runner: { ...runner, status: "revoked" },
       own: true,
     });
-    expect(removed).toContain('data-vm-retry="vm"');
-    expect(removed).toContain("Enroll again");
+    expect(removed).not.toContain("data-vm-retry");
+    expect(removed).not.toContain("Enroll again");
     expect(removed).toContain("Removed");
     expect(memberVmMarkup(ready, { busy: false, runner: null, own: false })).toBe("");
   });
@@ -1463,7 +1634,7 @@ describe("member VM", () => {
       { ...runner, ownerName: "Ada Lovelace" },
       { now, serverVersion: null },
     );
-    expect(html).toContain("Owned by Ada Lovelace");
+    expect(html).toContain("ubuntu 24.04 · Ada Lovelace · Claude");
   });
 });
 

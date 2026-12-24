@@ -1,3 +1,4 @@
+import { signOutAgentAccountSteps } from "./agent-account-overview";
 import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
@@ -15,6 +16,7 @@ import {
   eq,
   exists,
   gt,
+  inArray,
   isNotNull,
   isNull,
   max,
@@ -31,13 +33,12 @@ import {
   type RunnerAccountCapability,
   type RunnerCodingAgent,
   type RunnerCommand,
-  type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonField, jsonText } from "./json-text";
+import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { ulid } from "../core";
+import { SUPPORTED_AGENTS, ulid } from "../core";
 
 export type AgentAccount = {
   id: string;
@@ -473,6 +474,7 @@ export function* removeAgentAccountSteps(
 ) {
   const { agentAccount, agentAccountBinding } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
+  yield* signOutAgentAccountSteps(q, input);
   yield* q.exec(
     q.orm
       .update(agentAccount)
@@ -614,6 +616,7 @@ export function signedInAgentAccounts(
       and(
         eq(a.workspaceId, workspaceId),
         eq(a.ownerUserId, ownerUserId),
+        inArray(a.agent, [...SUPPORTED_AGENTS]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
@@ -829,7 +832,6 @@ export function* runnerAccountUnsupportedSteps(
   runnerId: string,
   target: string | { accountId: string },
   agent: RunnerCodingAgent,
-  options: { reported?: boolean } = {},
 ) {
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
@@ -853,8 +855,7 @@ export function* runnerAccountUnsupportedSteps(
       ? null
       : "The runner has not reported this account binding";
   const bindingId = target;
-  if (!options.reported && (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)))
-    return null;
+  if (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)) return null;
   const capability = RunnerAccountCapabilitySchema.safeParse({
     protocol: row.protocol,
     bindings: JSON.parse(row.bindings),
@@ -869,17 +870,13 @@ export function* runnerAccountUnsupportedSteps(
   return null;
 }
 
-function commandAgent(command: RunnerCommand | RunnerRetroCommand): RunnerCodingAgent | null {
+function commandAgent(command: RunnerCommand): RunnerCodingAgent | null {
   if ("profile" in command) return command.profile.agent;
   if ("agent" in command) return command.agent;
   return null;
 }
 
-export function* recordCommandAccountSteps(
-  q: Q,
-  command: RunnerCommand | RunnerRetroCommand,
-  at: number,
-) {
+export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: number) {
   const agent = commandAgent(command);
   if (!agent) return null;
   const named = "account" in command ? command.account : undefined;
@@ -915,7 +912,7 @@ export function* recordCommandAccountSteps(
 
 export async function recordCommandAccount(
   store: Db,
-  command: RunnerCommand | RunnerRetroCommand,
+  command: RunnerCommand,
   at: number,
 ): Promise<CommandAccount | null> {
   return store.transaction((q) => recordCommandAccountSteps(q, command, at));
@@ -944,39 +941,15 @@ export function* liveAccountBindingSteps(q: Q, runnerId: string, accountId: stri
   return row ? binding(row) : null;
 }
 
-export function* agentAccountConcurrencySteps(q: Q, accountId: string) {
-  const { agentAccount } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ concurrency: agentAccount.concurrency })
-      .from(agentAccount)
-      .where(eq(agentAccount.id, accountId)),
-  );
-  return row?.concurrency ?? null;
-}
-
 export function* accountSlotsInUseSteps(
   q: Q,
   accountId: string,
   at: number,
   exceptCommandId: string | null = null,
 ) {
-  const { retroDispatch: d, runnerCommandAccount: a, runnerExecutionUsage: u } = q.t;
+  const { runnerCommandAccount: a, runnerExecutionUsage: u } = q.t;
   const { runnerHelper: h, runnerCommand: c } = q.t;
   const w = aliasedTable(q.t.runnerWork, "w");
-  const retros = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(d)
-      .innerJoin(a, eq(a.commandId, d.commandId))
-      .where(
-        and(
-          eq(a.accountId, accountId),
-          exceptCommandId === null ? undefined : ne(d.commandId, exceptCommandId),
-          isNull(d.releasedAt),
-        ),
-      ),
-  );
   const usage = yield* q.one(
     q.orm
       .select({ count: count() })
@@ -1025,22 +998,7 @@ export function* accountSlotsInUseSteps(
         ),
       ),
   );
-  return retros!.count + usage!.count + helpers!.count;
-}
-
-export async function accountSlotsInUse(
-  store: Db,
-  accountId: string,
-  at: number,
-  exceptCommandId: string | null = null,
-): Promise<number> {
-  return store.run((q) => accountSlotsInUseSteps(q, accountId, at, exceptCommandId));
-}
-
-export function* storedAgentBindingIdSteps(q: Q, id: string) {
-  const { agentAccountBinding: b } = q.t;
-  const row = yield* q.one(q.orm.select({ id: b.id }).from(b).where(eq(b.id, id)));
-  return row?.id ?? null;
+  return usage!.count + helpers!.count;
 }
 
 export type RunnerNamedBinding = {
@@ -1084,29 +1042,6 @@ export async function runnerNamedBindings(
   return store.run((q) => runnerNamedBindingsSteps(q, runnerId, workspaceId));
 }
 
-export function* bindingRunningCountSteps(q: Q, bindingId: string, at: number) {
-  const { runnerWork: w, runnerHelper: h, runnerCommandAccount: c } = q.t;
-  const work = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(w)
-      .innerJoin(c, eq(c.commandId, w.commandId))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(at))),
-      ),
-  );
-  const helpers = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(h)
-      .innerJoin(c, eq(c.commandId, h.id))
-      .where(
-        and(eq(c.bindingId, bindingId), isNull(h.endedAt), isNull(h.result), gt(h.expiresAt, at)),
-      ),
-  );
-  return work!.count + helpers!.count;
-}
-
 export function* activeAccountRunnerWorkSteps(
   q: Q,
   runnerId: string,
@@ -1122,7 +1057,6 @@ export function* activeAccountRunnerWorkSteps(
     agentAccountBinding: b,
     agentAccount: a,
     runnerCommand: command,
-    retroDispatch: retro,
     runnerHealthResult: health,
   } = q.t;
   return (
@@ -1139,7 +1073,6 @@ export function* activeAccountRunnerWorkSteps(
         .leftJoin(w, eq(w.commandId, c.commandId))
         .leftJoin(command, eq(command.id, c.commandId))
         .leftJoin(h, eq(h.id, c.commandId))
-        .leftJoin(retro, eq(retro.commandId, c.commandId))
         .leftJoin(health, eq(health.commandId, c.commandId))
         .where(
           and(
@@ -1181,17 +1114,6 @@ export function* activeAccountRunnerWorkSteps(
                     or(eq(command.kind, "probe"), eq(command.kind, "login_check")),
                     gt(command.expiresAt, now),
                     isNull(health.commandId),
-                  ),
-              commandId === undefined
-                ? undefined
-                : and(
-                    eq(retro.runnerId, r.id),
-                    eq(retro.workspaceId, r.workspaceId),
-                    eq(retro.runnerFence, r.fence),
-                    isNull(retro.releasedAt),
-                    isNull(retro.resultAt),
-                    isNull(retro.cancelRequestedAt),
-                    sql`coalesce(${retro.acknowledgedAt} + ${jsonField(retro.command, "executionLimit", "activeMinutes")}::bigint * 60000, ${retro.expiresAt}) > ${now}`,
                   ),
             ),
           ),

@@ -1,3 +1,4 @@
+import { LINEAR_PROVIDER } from "../core";
 import type { RunAgentOptions } from "../acp";
 import {
   getLinearSessionSteps,
@@ -153,11 +154,12 @@ export async function linearToolScope(
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
 ) {
-  if (!usable(tracker)) return null;
+  const issueId = item.linearIssueId;
+  if (!usable(tracker) || issueId === null) return null;
   const found = await store.run(function* (q) {
     const mode = yield* getTaskModeSteps(q, item.id);
     if (mode !== null && mode !== "code") return null;
-    const delegation = yield* getLinearTaskDelegationSteps(q, item.id, item.linearIssueId);
+    const delegation = yield* getLinearTaskDelegationSteps(q, item.id, issueId);
     return delegation && { teamId: delegation.teamId };
   });
   if (!found || !(await delegatorTeams(store, item))) return null;
@@ -215,7 +217,7 @@ export async function linearToolsFor(input: LinearToolsInput): Promise<HostTools
       throw new Error(`You can file at most ${LINEAR_TOOL_LIMITS.filedPerRun} issues in one run.`);
     filed.set(runId, n);
     try {
-      const description = `${text(args["description"]).trim()}\n\nFiled from ${item.linearIdentifier}.`;
+      const description = `${text(args["description"]).trim()}\n\nFiled from ${item.key}.`;
       const title = text(args["title"]);
       const started = args["start"] === true;
       const issue = await linear.createAgentIssue({
@@ -224,13 +226,16 @@ export async function linearToolsFor(input: LinearToolsInput): Promise<HostTools
         title,
         description,
         ...(await labels(args["labels"])),
-        relation: { issueId: item.linearIssueId, type: "related" },
+        ...(item.linearIssueId === null
+          ? {}
+          : { relation: { issueId: item.linearIssueId, type: "related" as const } }),
         delegate: started,
       });
       await store.run((q) =>
         recordItemFiledIssueSteps(q, {
           itemId: item.id,
-          linearIssueId: issue.id,
+          sourceKind: LINEAR_PROVIDER,
+          sourceRef: issue.id,
           identifier: issue.identifier,
           title,
           url: issue.url,

@@ -12,12 +12,17 @@ import {
   getRiskFixSteps,
   getWorkItemSteps,
   listLinkAsksSteps,
+  mcpWorkOriginSteps,
   openLinkAsksSteps,
   saveCheckpointSteps,
   saveRiskFixSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  workStartSteps,
   type CandidateRisk,
   type Db,
   type LinkAsk,
+  type McpWorkOrigin,
   type Q,
   type RiskFix,
   type Steps,
@@ -26,8 +31,11 @@ import {
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
 import { LINK_ASK_REPLY, shortCommit } from "../questions";
+import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
+import { questionSession } from "./item-reads";
 
+/* Invariant: Why Workspace › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
 
@@ -42,6 +50,7 @@ export function riskGateOn(publicUrl: string | null | undefined): boolean {
 
 export type FixRisk = { changed: string[]; paths: string[] };
 
+/* Invariant: Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws whose risk gate is off, needs nothing. A high-risk or unclassified head needs a person's approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`), as after a rebase. With automatic approval enabled, clean stored reviews of this exact head and policy can also satisfy the gate. That evidence never carries over to another head. A Linear reply never approves, so only `approve` decisions count for manual approvals. Work an external agent added through MCP has no such shortcuts: whatever its tier and whether or not the gate is on, S merges only once a person approved S itself. No automatic approval, same patch or fix carries over to it. A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when none of the files the fix itself changed since the approved head is a high-risk path. A fix is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The comparison is recorded for S either way: it names the approved head and why the approval carried over, or the high-risk paths the next ask lists. */
 export async function riskApprovalFor(
   store: Db,
   input: {
@@ -58,7 +67,6 @@ export async function riskApprovalFor(
     now?: number;
   },
 ): Promise<RiskApproval> {
-  if (!riskGateOn(input.publicUrl)) return "not_required";
   const humanApproved = (head: string, kind: "exact" | "same_patch" | "fix") => {
     try {
       input.onHumanApproval?.(head, kind);
@@ -72,6 +80,13 @@ export async function riskApprovalFor(
       );
     }
   };
+  if ((await store.run((q) => mcpWorkOriginSteps(q, input.itemId))) !== null) {
+    const approvals = await store.run((q) => riskApprovalsSteps(q, input.itemId));
+    if (!approvals.some((ask) => ask.headCommit === input.head)) return "missing";
+    humanApproved(input.head, "exact");
+    return "approved";
+  }
+  if (!riskGateOn(input.publicUrl)) return "not_required";
   const risk = await store.run((q) => getCandidateRiskSteps(q, input.itemId, input.head));
   if (risk?.tier === "normal") return "not_required";
   const approvals = (await store.run((q) => listLinkAsksSteps(q, input.itemId))).filter(
@@ -180,6 +195,31 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
     : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
 }
 
+/* Security: The ask for work an external agent added through MCP. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
+export function mcpRiskAskDetail(clientName: string | null, head: string): string {
+  const name = (clientName ?? "")
+    .replace(/[\p{Cc}\p{Cf}\u201c\u201d]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  const through = name === "" ? "" : ` through “${name}”`;
+  return `This work was added by an external agent${through}. A person has to approve commit ${shortCommit(head)} before it merges.`;
+}
+
+export function* mayDecideMcpRiskSteps(
+  q: Q,
+  origin: McpWorkOrigin,
+  actor: { workspaceId: string; userId: string },
+): Steps<boolean> {
+  if (actor.workspaceId !== origin.workspaceId) return false;
+  const member = yield* workspaceMemberSteps(q, origin.workspaceId, actor.userId);
+  if (!workspaceMemberUsable(member)) return false;
+  if (isWorkspaceAdmin(member.role)) return true;
+  const start = yield* workStartSteps(q, origin.itemId);
+  return start?.startedBy != null && start.startedBy === actor.userId;
+}
+
 export async function askRiskApproval(
   store: Db,
   input: {
@@ -192,22 +232,36 @@ export async function askRiskApproval(
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
-  if (!riskGateOn(input.publicUrl) || item.sessionKey === null) return "unavailable";
+  const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
+  if ((origin === null && !riskGateOn(input.publicUrl)) || questionSession(item) === null)
+    return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
   const fix = await store.run((q) => getRiskFixSteps(q, item.id, input.head));
   const broken = risk ? await input.configError?.(risk.base) : undefined;
+  const why = broken
+    ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
+    : riskAskDetail(risk, fix);
   await store.transaction((q) =>
     askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
       head: input.head,
-      detail: broken
-        ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
-        : riskAskDetail(risk, fix),
+      detail: origin
+        ? [
+            mcpRiskAskDetail(origin.clientName, input.head),
+            ...(risk?.tier === "normal" ? [] : [why]),
+          ].join("\n\n")
+        : why,
       publicUrl: input.publicUrl,
+      ...(origin
+        ? {
+            title: `Commit ${shortCommit(input.head)} needs a person's approval before it merges.`,
+            linkOptional: true,
+          }
+        : {}),
       now: input.now,
     }),
   );

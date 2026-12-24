@@ -78,9 +78,7 @@ afterAll(() => rmSync(repository.dir, { recursive: true, force: true }));
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-async function fixture(
-  options: { claudeVersion?: string; codexVersion?: string; grokVersion?: string } = {},
-) {
+async function fixture(options: { claudeVersion?: string; codexVersion?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-session-"));
   const now = Date.now();
   const source = join(root, "source");
@@ -153,7 +151,6 @@ async function fixture(
         [
           ["claude", options.claudeVersion],
           ["codex", options.codexVersion],
-          ["grok", options.grokVersion],
         ] as const
       ).flatMap(([agent, version]) =>
         version === undefined ? [] : [{ agent, version, status: "current" }],
@@ -285,7 +282,7 @@ async function fixture(
     id: string,
     bundle: Buffer | null,
     run: Partial<RunnerResult> = {},
-    agent: "claude" | "codex" | "grok" = "claude",
+    agent: "claude" | "codex" = "claude",
   ) {
     const directory = outputDirectory(id);
     write(directory, "events.jsonl", "");
@@ -367,29 +364,6 @@ async function fixture(
     },
   };
 }
-
-test.skipIf(!linux)("a Grok session folder seals with the runner's Grok version", async () => {
-  const context = await fixture({ claudeVersion: "2.1.7", grokVersion: "1.0.50" });
-  const runtime = await context.open();
-  try {
-    await context.drive(runtime, () => context.started() !== "");
-    const bundle = randomBytes(600_000);
-    context.finishWorker(context.started(), bundle, {}, "grok");
-    await context.drive(runtime, () => context.posted.length > 0);
-    expect(context.finishes).toMatchObject([
-      { generation: 3, agent: "grok", agentVersion: "1.0.50", sha256: sha(bundle) },
-    ]);
-    expect(await context.sessions.snapshot("run", 3)).toMatchObject({
-      status: "sealed",
-      agent: "grok",
-      agentVersion: "1.0.50",
-    });
-    expect((await context.read(3)).equals(bundle)).toBe(true);
-  } finally {
-    await runtime.stop();
-    context.cleanup();
-  }
-});
 
 test.skipIf(!linux)("a Codex rollout seals with the runner's Codex version", async () => {
   const context = await fixture({ claudeVersion: "2.1.7", codexVersion: "2.1.1" });

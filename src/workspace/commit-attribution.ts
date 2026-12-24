@@ -2,6 +2,7 @@ import {
   attributionItemScope,
   delegatedLinearUserIdSteps,
   githubAttribution,
+  startedWorkCredit,
   workspaceLinearMemberSteps,
   type VerifiedGitHubAttribution,
   type Db,
@@ -12,7 +13,9 @@ export async function delegatorCommitCredit(
   itemId: string,
 ): Promise<VerifiedGitHubAttribution | null> {
   const member = await delegatingMember(store, itemId);
-  return member ? await githubAttribution(store, member.workspaceId, member.userId) : null;
+  return member
+    ? await githubAttribution(store, member.workspaceId, member.userId)
+    : await startedWorkCredit(store, itemId);
 }
 
 export async function delegatorPullRequestToken(

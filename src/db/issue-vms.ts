@@ -1,3 +1,5 @@
+import { itemVisibleSql } from "./visible-items";
+import { itemKeySql } from "./item-key";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   type AnyColumn,
@@ -116,7 +118,7 @@ export function* listIssueVmsSteps(
         operation: vm.operation,
         spec: vm.spec,
         failure: vm.failure,
-        identifier: item.linearIdentifier,
+        identifier: itemKeySql(item),
         title: item.title,
         memberName: member.name,
         hostRunnerName: host.name,
@@ -133,7 +135,7 @@ export function* listIssueVmsSteps(
           eq(vm.workspaceId, workspaceId),
           ne(vm.state, "deleted"),
           or(ne(vm.state, "failed"), gte(vm.stateAt, failedSince)),
-          sessionIds === undefined ? undefined : inArray(item.sessionKey, sessionIds),
+          sessionIds === undefined ? undefined : itemVisibleSql(item, sessionIds),
         ),
       )
       .orderBy(desc(vm.createdAt), desc(vm.id))
@@ -423,7 +425,7 @@ export function* claimIssueVmCreateSteps(
 
 export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v, runnerWork: w, runnerHelper: h, runnerReservation: r } = q.t;
-  const { retroDispatch: d, runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
+  const { runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
   const { agentSessionSnapshot: snap } = q.t;
   const used = [
     q.orm
@@ -435,7 +437,6 @@ export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
     q.orm.select({ id: w.runId }).from(w).where(eq(w.runnerId, v.runnerId)),
     q.orm.select({ id: h.id }).from(h).where(eq(h.runnerId, v.runnerId)),
     q.orm.select({ id: r.runId }).from(r).where(eq(r.runnerId, v.runnerId)),
-    q.orm.select({ id: d.commandId }).from(d).where(eq(d.runnerId, v.runnerId)),
   ].map((rows) => notExists(rows));
   const rows = yield* q.all(
     q.orm
@@ -946,13 +947,19 @@ export function* liveIssueVmItemsSteps(q: Q) {
   return rows.map((row) => ({ vm: row.vm as IssueVm, itemState: row.itemState }));
 }
 
+/* Why: The runner of every issue VM that may still be running, with the item that owns it ("" once released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its machine is awake and its runner still connected. */
 export function* issueVmRunnersSteps(q: Q) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ itemId: v.itemId, runnerId: v.runnerId, releasedAt: v.releasedAt })
       .from(v)
-      .where(and(notInArray(v.state, ENDED_STATES), isNotNull(v.runnerId))),
+      .where(
+        and(
+          or(notInArray(v.state, ENDED_STATES), and(eq(v.state, "failed"), isNull(v.deletedAt))),
+          isNotNull(v.runnerId),
+        ),
+      ),
   );
   return rows.map(({ itemId, runnerId, releasedAt }) => ({
     itemId: releasedAt === null ? itemId : "",
@@ -1003,4 +1010,146 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
       .where(and(eq(v.workspaceId, workspaceId), eq(v.state, "deleting"), isNotNull(v.failure)))
       .orderBy(v.id),
   );
+}
+
+export function* itemIssueVmAttemptRowsSteps(
+  q: Q,
+  itemId: string,
+  limit = 10,
+): Steps<IssueVmAttemptRow[]> {
+  const { issueVm: v, runner: r, workspaceAccessAudit: audit } = q.t;
+  const host = alias(r, "host_runner");
+  const total =
+    (yield* q.one(q.orm.select({ n: count() }).from(v).where(eq(v.itemId, itemId))))?.n ?? 0;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: v.id,
+        provider: v.provider,
+        state: v.state,
+        operation: v.operation,
+        createdAt: v.createdAt,
+        stateAt: v.stateAt,
+        deletedAt: v.deletedAt,
+        releasedAt: v.releasedAt,
+        providerVmAt: v.providerVmAt,
+        packagesAt: v.packagesAt,
+        tokenMintedAt: v.tokenMintedAt,
+        failure: v.failure,
+        runnerName: r.name,
+        runnerEnrolledAt: r.createdAt,
+        hostName: host.name,
+      })
+      .from(v)
+      .leftJoin(r, eq(r.id, v.runnerId))
+      .leftJoin(host, eq(host.id, v.hostRunnerId))
+      .where(eq(v.itemId, itemId))
+      .orderBy(desc(v.createdAt), desc(v.id))
+      .limit(limit),
+  );
+  const subjects = rows.map((row) => `${row.id}:${itemId}`);
+  const reused = subjects.length
+    ? yield* q.all(
+        q.orm
+          .select({ subject: audit.subject, at: max(audit.createdAt) })
+          .from(audit)
+          .where(and(eq(audit.action, REUSED_ACTION), inArray(audit.subject, subjects)))
+          .groupBy(audit.subject),
+      )
+    : [];
+  const reusedAt = new Map(reused.map((row) => [row.subject, row.at]));
+  return rows.reverse().map((row, index, all): IssueVmAttemptRow => ({
+    ...row,
+    provider: row.provider as IssueVmProvider,
+    state: row.state as IssueVmState,
+    operation: row.operation as IssueVmOperation | null,
+    attempt: Number(total) - all.length + index + 1,
+    reusedAt: reusedAt.get(`${row.id}:${itemId}`) ?? null,
+  }));
+}
+
+export type IssueVmAttemptRow = {
+  id: string;
+  attempt: number;
+  provider: IssueVmProvider;
+  state: IssueVmState;
+  operation: IssueVmOperation | null;
+  createdAt: number;
+  stateAt: number;
+  deletedAt: number | null;
+  releasedAt: number | null;
+  providerVmAt: number | null;
+  packagesAt: number | null;
+  tokenMintedAt: number | null;
+  failure: string | null;
+  runnerName: string | null;
+  runnerEnrolledAt: number | null;
+  hostName: string | null;
+  reusedAt: number | null;
+};
+
+export type ItemIssueVmRuntime = {
+  id: string;
+  itemId: string;
+  workspaceId: string;
+  provider: string;
+  state: string;
+  createdAt: number;
+  stateAt: number;
+  deletedAt: number | null;
+  spec: IssueVmSpec | null;
+  provisionedSize: (Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }) | null;
+  awake: { id: string; startedAt: number; endedAt: number | null; hourlyUsd: number | null }[];
+};
+
+export function* listItemIssueVmRuntimeSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<ItemIssueVmRuntime[]> {
+  if (itemIds.length === 0) return [];
+  const { issueVm: vm, issueVmAwake: awake } = q.t;
+  const vms = yield* q.all(
+    q.orm
+      .select({
+        id: vm.id,
+        itemId: vm.itemId,
+        workspaceId: vm.workspaceId,
+        provider: vm.provider,
+        state: vm.state,
+        createdAt: vm.createdAt,
+        stateAt: vm.stateAt,
+        deletedAt: vm.deletedAt,
+        spec: vm.spec,
+        provisionedSize: vm.provisionedSize,
+      })
+      .from(vm)
+      .where(inArray(vm.itemId, [...itemIds]))
+      .orderBy(vm.createdAt, vm.id),
+  );
+  if (vms.length === 0) return [];
+  const intervals = yield* q.all(
+    q.orm
+      .select({
+        id: awake.id,
+        issueVmId: awake.issueVmId,
+        startedAt: awake.startedAt,
+        endedAt: awake.endedAt,
+        hourlyUsd: awake.hourlyUsd,
+      })
+      .from(awake)
+      .where(
+        inArray(
+          awake.issueVmId,
+          vms.map((row) => row.id),
+        ),
+      )
+      .orderBy(awake.startedAt, awake.id),
+  );
+  const byVm = Map.groupBy(intervals, (row) => row.issueVmId);
+  return vms.map((row) => ({
+    ...row,
+    spec: row.spec ?? null,
+    provisionedSize: row.provisionedSize ?? null,
+    awake: (byVm.get(row.id) ?? []).map(({ issueVmId: _, ...interval }) => interval),
+  }));
 }

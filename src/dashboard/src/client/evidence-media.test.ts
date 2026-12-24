@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { StatusEvidence } from "../contract";
-import { galleryHtml } from "./evidence-media";
-import { evidencePageHref } from "./evidence";
+import { Window } from "happy-dom";
+import { createEvidenceList, galleryHtml } from "./evidence-media";
+import { evidencePageHref, renderEvidenceGallery } from "./evidence";
 
 const HEAD = "7439e989".padEnd(40, "0");
 const SCREENS = [
@@ -51,7 +52,7 @@ test("12 files that are 4 screens published 3 times show 4 tiles, each folding E
   expect(html).not.toMatch(/<details[^>]*\sopen/);
   expect(html).toContain(`href="${evidencePageHref("ev-0-0")}"`);
   expect(html).toContain(`href="${evidencePageHref("ev-1-3")}"`);
-  expect(html).toMatch(/data-evidence-filter="all"[^>]*>All <span[^>]*>4<\/span>/);
+  expect(html).toMatch(/data-evidence-filter="all"[^>]*>All<span[^>]*>4<\/span>/);
 });
 
 test("a newer head shows its file and folds the earlier head's copy", () => {
@@ -65,7 +66,7 @@ test("a newer head shows its file and folds the earlier head's copy", () => {
   );
   expect(tiles(html)).toEqual(["new"]);
   expect(html).toContain("Earlier versions (1)");
-  expect(html).toContain("head 7439e98");
+  expect(html).toContain(">7439e98</span>");
 });
 
 test("a screen published once has no Earlier versions fold", () => {
@@ -76,4 +77,75 @@ test("a screen published once has no Earlier versions fold", () => {
   );
   expect(tiles(html)).toEqual(["only"]);
   expect(html).not.toContain("Earlier versions");
+});
+
+test("the list filters by kind and words, keeps them across a refresh, and moves with j and k", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/evidence" });
+  const names = ["document", "Element", "HTMLInputElement"] as const;
+  const globals = globalThis as Record<string, unknown>;
+  const saved = names.map((name) => [name, globals[name]] as const);
+  for (const name of names) globals[name] = window[name];
+  try {
+    const { document } = window;
+    const evidenceList = createEvidenceList();
+    const paint = () => {
+      document.body.innerHTML = renderEvidenceGallery({
+        source: "live",
+        generatedAt: PUBLISHED[2]!,
+        project: { name: "Paws", team: "ENG", repo: "acme/web", workspace: null },
+        evidence: [
+          shot("card", "Runner card", PUBLISHED[0]!),
+          { ...shot("clip", "Runner clip", PUBLISHED[1]!), kind: "video" },
+          { ...shot("idle", "Idle card", PUBLISHED[2]!), verdict: "accepted" },
+        ],
+      });
+      evidenceList.apply();
+    };
+    const shown = () =>
+      [...document.querySelectorAll("[data-evidence-row]:not([hidden])")].map((row) =>
+        row.getAttribute("data-evidence-row"),
+      );
+    const press = (key: string) =>
+      (document.activeElement ?? document.body).dispatchEvent(
+        new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    const focused = () =>
+      document.activeElement?.closest("[data-evidence-row]")?.getAttribute("data-evidence-row");
+    paint();
+    expect(shown()).toEqual(["idle", "clip", "card"]);
+    press("j");
+    expect(focused()).toBe("idle");
+    press("j");
+    press("j");
+    press("j");
+    expect(focused()).toBe("card");
+    press("k");
+    expect(focused()).toBe("clip");
+
+    document
+      .querySelector<import("happy-dom").HTMLElement>('[data-evidence-list-filter="image"]')!
+      .click();
+    expect(shown()).toEqual(["idle", "card"]);
+    const search = document.querySelector("[data-evidence-search]");
+    if (!(search instanceof window.HTMLInputElement)) throw new Error("The filter is missing.");
+    search.value = "card accepted";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(shown()).toEqual(["idle"]);
+
+    paint();
+    expect(shown()).toEqual(["idle"]);
+    expect(
+      document.querySelector('[data-evidence-list-filter="image"]')?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    const next = document.querySelector("[data-evidence-search]");
+    if (!(next instanceof window.HTMLInputElement)) throw new Error("The filter is missing.");
+    expect(next.value).toBe("card accepted");
+    next.value = "nothing like this";
+    next.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(shown()).toEqual([]);
+    expect(document.querySelector("[data-evidence-empty]")?.hasAttribute("hidden")).toBe(false);
+  } finally {
+    for (const [name, value] of saved) globals[name] = value;
+    await window.happyDOM.close();
+  }
 });

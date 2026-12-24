@@ -23,20 +23,15 @@ import {
   readSecretFile,
   writeAgentCredentialSteps,
 } from "../credentials";
-import {
-  createAccountUsage,
-  createUsageReader,
-  createAgentAuth,
-  createCodexProvider,
-  createGrokProvider,
-} from "./index";
+import { createAccountUsage, createUsageReader, createAgentAuth } from "./index";
+import { createCodexProvider } from "../plugins";
 import { UsageAuthExpired, UsageUnavailable } from "./usage";
-import { fakeCodexOAuth, fakeXaiOAuth } from "./fake";
+import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-async function setup(signedIn = false, agent: "codex" | "grok" | "claude" = "codex") {
+async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
   let time = 1_800_000_000_000;
   const now = () => time;
   const { db, close } = await tempStore();
@@ -45,8 +40,6 @@ async function setup(signedIn = false, agent: "codex" | "grok" | "claude" = "cod
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const fake = fakeCodexOAuth(now);
   cleanup.push(fake.close);
-  const xai = fakeXaiOAuth(now);
-  cleanup.push(xai.close);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -80,15 +73,12 @@ async function setup(signedIn = false, agent: "codex" | "grok" | "claude" = "cod
   const auth = createAgentAuth({
     store: db,
     secretsDir: dir,
-    providers: {
-      codex: createCodexProvider(fake.issuer, now),
-      grok: createGrokProvider(xai.issuer, now),
-    },
+    providers: [createCodexProvider(fake.issuer, now)],
     now,
   });
   if (signedIn) {
     await auth.device("workspace", account.id, true);
-    (agent === "grok" ? xai : fake).approve();
+    fake.approve();
     time += 5000;
     await auth.device("workspace", account.id, false);
   }
@@ -96,7 +86,6 @@ async function setup(signedIn = false, agent: "codex" | "grok" | "claude" = "cod
     db,
     dir,
     fake,
-    xai,
     auth,
     id: account.id,
     now,
@@ -261,16 +250,22 @@ test("a replaced in-flight device poll cannot report sign-in success", async () 
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    providers: {
-      codex: {
+    providers: [
+      {
         ...provider,
-        async pollDevice(device) {
-          entered.resolve();
-          await release.promise;
-          return provider.pollDevice(device);
-        },
+        signIns: [
+          {
+            ...provider.signIns[0],
+            async poll(device) {
+              entered.resolve();
+              await release.promise;
+              return provider.signIns[0].poll(device);
+            },
+          },
+          provider.signIns[1],
+        ],
       },
-    },
+    ],
   });
   await auth.device("workspace", s.id, true);
   s.fake.approve();
@@ -601,240 +596,12 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     JSON.parse((await s.db.run((q) => providerUsageSteps(q, s.id)))!.limitsJson!).unavailable,
   ).toBe("Usage unavailable");
 });
-const SCOPE = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
-async function grokFile(s: Awaited<ReturnType<typeof setup>>) {
-  const stored = await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id));
-  const files = JSON.parse(stored!.blob!) as { path: string; data: string }[];
-  expect(files.map((entry) => entry.path)).toEqual([".grok/auth.json"]);
-  return JSON.parse(Buffer.from(files[0]!.data, "base64").toString());
-}
-test("device approval with no runner online writes .grok/auth.json under the scope key and binds runners", async () => {
-  const s = await setup(false, "grok");
-  await seed(s.db, (q) =>
-    q.orm.insert(q.t.runner).values({
-      id: "offline",
-      workspaceId: "workspace",
-      ownerUserId: "user",
-      name: "Offline",
-      status: "active",
-      createdAt: s.now(),
-    }),
-  );
-  const started = await s.auth.device("workspace", s.id, true);
-  expect(started).toEqual({
-    userCode: "GROK-CODE",
-    verificationUri: "https://accounts.x.ai/device?user_code=GROK-CODE",
-    interval: 5,
-    expiresAt: s.now() + 600_000,
-  });
-  expect(s.xai.calls[0]).toEqual({
-    path: "/oauth2/device/code",
-    form: {
-      client_id: "b1a00492-073a-47ea-816f-4c329264a828",
-      scope:
-        "openid profile email offline_access grok-cli:access api:access conversations:read conversations:write workspaces:read workspaces:write",
-    },
-  });
-  s.advance(5000);
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
-  expect(s.xai.calls[1]!.form).toEqual({
-    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    device_code: "device-secret",
-    client_id: "b1a00492-073a-47ea-816f-4c329264a828",
-  });
-  s.xai.slowDown();
-  s.advance(5000);
-  await s.auth.device("workspace", s.id, false);
-  s.xai.approve();
-  s.advance(5000);
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
-  expect(s.xai.calls).toHaveLength(3);
-  s.advance(5000);
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "signed-in" });
-  const stored = await s.db.run((q) => agentCredentialCiphertextSteps(q, s.id));
-  expect(stored!.ciphertext).not.toContain("xai-access");
-  expect(await grokFile(s)).toEqual({
-    [SCOPE]: {
-      key: "xai-access-1",
-      auth_mode: "oidc",
-      create_time: new Date(s.now()).toISOString(),
-      user_id: "user-42",
-      email: "grok@test.invalid",
-      refresh_token: "xai-refresh-1",
-      expires_at: new Date(s.now() + 3_600_000).toISOString(),
-      oidc_issuer: "https://auth.x.ai",
-      oidc_client_id: "b1a00492-073a-47ea-816f-4c329264a828",
-      coding_data_retention_opt_out: true,
-      team_blocked_reasons: [],
-    },
-  });
-  const bindings = await s.db.run((q) =>
-    q.all(
-      q.orm
-        .select({ runnerId: q.t.agentAccountBinding.runnerId })
-        .from(q.t.agentAccountBinding)
-        .where(eq(q.t.agentAccountBinding.accountId, s.id)),
-    ),
-  );
-  expect(bindings).toEqual([{ runnerId: "offline" }]);
-});
-for (const outcome of ["deny", "expire"] as const)
-  test(`a device code that the person ${outcome === "deny" ? "denies" : "lets expire"} stores nothing`, async () => {
-    const s = await setup(false, "grok");
-    await s.auth.device("workspace", s.id, true);
-    s.xai[outcome]();
-    s.advance(5000);
-    expect(await s.auth.device("workspace", s.id, false)).toEqual({
-      state: outcome === "deny" ? "denied" : "expired",
-    });
-    expect(await s.db.run((q) => agentCredentialCiphertextSteps(q, s.id))).toBeNull();
-  });
-test("refresh rotates the key with the refresh_token grant and keeps the identity", async () => {
-  const s = await setup(false, "grok");
-  await s.auth.device("workspace", s.id, true);
-  s.xai.approve();
-  s.advance(5000);
-  await s.auth.device("workspace", s.id, false);
-  s.advance(3_000_000);
-  await s.auth.tick();
-  expect(s.xai.calls.at(-1)).toEqual({
-    path: "/oauth2/token",
-    form: {
-      grant_type: "refresh_token",
-      refresh_token: "xai-refresh-1",
-      client_id: "b1a00492-073a-47ea-816f-4c329264a828",
-    },
-  });
-  expect((await grokFile(s))[SCOPE]).toMatchObject({
-    key: "xai-access-2",
-    refresh_token: "xai-refresh-2",
-    user_id: "user-42",
-    email: "grok@test.invalid",
-    expires_at: new Date(s.now() + 3_600_000).toISOString(),
-  });
-});
-
-test("an exhausted Grok window marks the account exhausted until it resets", async () => {
-  const s = await setup(true, "grok");
-  const end = s.now() + 86_400_000;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () =>
-      Response.json({
-        config: {
-          credit_usage_percent: 100,
-          current_period: {
-            period_type: "USAGE_PERIOD_TYPE_WEEKLY",
-            end: new Date(end).toISOString(),
-          },
-        },
-      }),
-  });
-  cleanup.push(() => server.stop(true));
-  const usage = createAccountUsage({
-    store: s.db,
-    secretsDir: s.dir,
-    now: s.now,
-    readUsage: createUsageReader(
-      { codex: server.url.origin, claude: server.url.origin, grok: server.url.origin },
-      s.now,
-    ),
-  });
-  await usage.tick();
-  const health = (await s.db.run((q) => providerUsageSteps(q, s.id)))!;
-  expect(health.state).toBe("exhausted");
-  expect(health.resetsAt).toBe(end);
-  expect(JSON.parse(health.limitsJson!).limits).toEqual([
-    { window: "Weekly", usedPercent: 100, resetsAt: end },
-  ]);
-});
-
-async function grokUsage(s: Awaited<ReturnType<typeof setup>>, refresh: boolean) {
-  const keys: string[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      const key = request.headers.get("authorization") ?? "";
-      keys.push(key);
-      return key === "Bearer xai-access-2"
-        ? Response.json({ config: { credit_usage_percent: 40, current_period: null } })
-        : new Response(null, { status: 401 });
-    },
-  });
-  cleanup.push(() => server.stop(true));
-  const usage = createAccountUsage({
-    store: s.db,
-    secretsDir: s.dir,
-    now: s.now,
-    readUsage: createUsageReader(
-      { codex: server.url.origin, claude: server.url.origin, grok: server.url.origin },
-      s.now,
-    ),
-    ...(refresh ? { refresh: (id: string) => s.auth.refresh(id) } : {}),
-  });
-  await usage.tick();
-  const row = await s.db.run((q) => providerUsageSteps(q, s.id));
-  const overview = await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now()));
-  return { keys, stored: JSON.parse(row!.limitsJson!), usage: overview[0]!.usage };
-}
-test("an expired Grok key with no earlier usage stores a stale sign-in reason the dashboard shows", async () => {
-  const s = await setup(true, "grok");
-  s.advance(3_700_000);
-  const result = await grokUsage(s, false);
-  expect(result.keys).toEqual([]);
-  const expected = {
-    limits: [],
-    observedAt: s.now(),
-    stale: true,
-    unavailable: "Sign in again to see usage",
-  };
-  expect(result.stored).toEqual(expected);
-  expect(result.usage).toEqual(expected);
-});
-test("an expired Grok key is refreshed with its refresh token and usage is stored", async () => {
-  const s = await setup(true, "grok");
-  s.advance(3_700_000);
-  const result = await grokUsage(s, true);
-  expect(result.keys).toEqual(["Bearer xai-access-2"]);
-  expect(s.xai.calls.at(-1)!.form.grant_type).toBe("refresh_token");
-  expect((await grokFile(s))[SCOPE].key).toBe("xai-access-2");
-  expect(result.stored).toEqual({
-    limits: [{ window: "Monthly", usedPercent: 40, resetsAt: null }],
-    observedAt: s.now(),
-    stale: false,
-  });
-});
-test("a 401 from Grok billing refreshes like expiry and shows the sign-in reason when refresh fails", async () => {
-  const s = await setup(true, "grok");
-  const stored = (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
-  const files = JSON.parse(stored.blob!) as { path: string; data: string }[];
-  const auth = JSON.parse(Buffer.from(files[0]!.data, "base64").toString());
-  auth[SCOPE].refresh_token = null;
-  await s.db.transaction((q) =>
-    writeAgentCredentialSteps(q, s.dir, {
-      accountId: s.id,
-      runnerId: null,
-      version: 2,
-      blob: JSON.stringify([
-        { path: ".grok/auth.json", data: Buffer.from(JSON.stringify(auth)).toString("base64") },
-      ]),
-      now: s.now(),
-    }),
-  );
-  const calls = s.xai.calls.length;
-  const result = await grokUsage(s, true);
-  expect(result.keys).toEqual(["Bearer xai-access-1"]);
-  expect(s.xai.calls).toHaveLength(calls);
-  expect(result.stored).toMatchObject({ stale: true, unavailable: "Sign in again to see usage" });
-});
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({
   setting: await s.db.run((q) => readAgentAuthSteps(q, "device:" + s.id)),
   secret: readSecretFile(join(s.dir, "agent-auth-device-" + s.id), false),
 });
 test("a pending device grant keeps its device code in the secret store until sign-in completes", async () => {
-  const s = await setup(false, "grok");
+  const s = await setup();
   for (const _ of [1, 2]) {
     const started = await s.auth.device("workspace", s.id, true);
     expect(JSON.stringify(started)).not.toContain("device-secret");
@@ -845,15 +612,15 @@ test("a pending device grant keeps its device code in the secret store until sig
     expect(grant.setting).not.toContain("deviceId");
     expect(grant.secret).toBe("device-secret");
   }
-  s.xai.approve();
+  s.fake.approve();
   s.advance(5000);
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "signed-in" });
   expect((await pendingGrant(s)).secret).toBeNull();
 });
 test("an expired device grant is swept from the secret store", async () => {
-  const s = await setup(false, "grok");
+  const s = await setup();
   await s.auth.device("workspace", s.id, true);
-  s.advance(600_000);
+  s.advance(900_000);
   await s.auth.tick();
   const grant = await pendingGrant(s);
   expect(grant.secret).toBeNull();
@@ -861,10 +628,10 @@ test("an expired device grant is swept from the secret store", async () => {
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "expired" });
 });
 test("a stored grant with its device code in settings is moved to the secret store", async () => {
-  const s = await setup(false, "grok");
+  const s = await setup();
   const device = {
-    userCode: "GROK-CODE",
-    verificationUri: "https://accounts.x.ai/device",
+    userCode: "USER-CODE",
+    verificationUri: "https://example.invalid/device",
     interval: 5,
     expiresAt: s.now() + 600_000,
     deviceId: "legacy-device-marker",
@@ -876,5 +643,5 @@ test("a stored grant with its device code in settings is moved to the secret sto
   expect(grant.secret).toBe("legacy-device-marker");
   expect(grant.setting).not.toContain("legacy-device-marker");
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
-  expect(s.xai.calls.at(-1)!.form.device_code).toBe("legacy-device-marker");
+  expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
 });

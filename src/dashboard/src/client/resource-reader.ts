@@ -56,7 +56,10 @@ export function createResourceReader(
       }
       if (response.status !== 200) return { kind: "response", response };
       const parsed = parse(await response.json());
-      if (!parsed.ok) throw new Error(parsed.error);
+      if (!parsed.ok)
+        throw new Error("The response was not what the dashboard expected", {
+          cause: parsed.error,
+        });
       const etag = response.headers.get("ETag");
       if (started === era) {
         if (etag) keep(key, { etag, body: parsed.body });

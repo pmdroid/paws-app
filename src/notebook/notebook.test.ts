@@ -4,6 +4,7 @@ import { tempStore } from "../../test/pglite";
 import {
   NOTEBOOK_LIMITS,
   editNotebook,
+  notebookBriefEntries,
   notebookChanges,
   readNotebook,
   renderNotebook,
@@ -17,6 +18,7 @@ let close: () => Promise<void>;
 
 const repo: NotebookScope = { workspaceId: "w", kind: "repository", id: "o/r" };
 const project: NotebookScope = { workspaceId: "w", kind: "project", id: "p" };
+const user: NotebookScope = { workspaceId: "w", kind: "user", id: "u" };
 let clock = 100;
 const actor = () => ({ itemId: "item", actorId: "user", now: ++clock });
 
@@ -37,7 +39,7 @@ test("add, patch and remove apply and each records a change", async () => {
     { action: "add", content: "  run bun install first  " },
     { action: "add", content: "tests need PGlite" },
   ]);
-  expect(added).toMatchObject({ ok: true, revision: 1, size: 38, limit: 12_000 });
+  expect(added).toMatchObject({ ok: true, revision: 1, size: 38, limit: 48_000 });
   if (added.ok) expect(added.applied.map((a) => a.entryId)).toEqual(added.entries.map((e) => e.id));
   const edited = await edit([
     { action: "patch", old_text: "PGlite", content: "tests use PGlite, never Docker" },
@@ -97,19 +99,19 @@ test("the limit is checked on the whole call", async () => {
   const big = (letter: string) => letter.repeat(1_000);
   await edit(
     [..."abcd"].map((letter) => ({ action: "add" as const, content: big(letter) })),
-    project,
+    user,
   );
-  const over = await edit([{ action: "add", content: big("e") }], project);
-  expect(over).toMatchObject({ ok: false, size: 4_000, limit: NOTEBOOK_LIMITS.project });
+  const over = await edit([{ action: "add", content: big("e") }], user);
+  expect(over).toMatchObject({ ok: false, size: 4_000, limit: NOTEBOOK_LIMITS.user });
   if (!over.ok) expect(over.reason).toContain("over its 4000 limit");
   expect(over.entries).toHaveLength(4);
-  expect(await notebookChanges(db, project)).toHaveLength(4);
+  expect(await notebookChanges(db, user)).toHaveLength(4);
   const fits = await edit(
     [
       { action: "add", content: big("e") },
       { action: "remove", old_text: "aaaa" },
     ],
-    project,
+    user,
   );
   expect(fits).toMatchObject({ ok: true, size: 4_000 });
 });
@@ -125,14 +127,14 @@ test("concurrent adds both land, unless together they exceed the limit", async (
 
   await edit(
     [..."abc"].map((l) => ({ action: "add" as const, content: l.repeat(1_000) })),
-    project,
+    user,
   );
   const racing = await Promise.all([
-    edit([{ action: "add", content: "x".repeat(800) }], project),
-    edit([{ action: "add", content: "y".repeat(800) }], project),
+    edit([{ action: "add", content: "x".repeat(800) }], user),
+    edit([{ action: "add", content: "y".repeat(800) }], user),
   ]);
   expect(racing.filter((r) => r.ok)).toHaveLength(1);
-  expect(await bodies(project)).toHaveLength(4);
+  expect(await bodies(user)).toHaveLength(4);
 });
 
 test("undo restores a patched entry and refuses when the entry changed again", async () => {
@@ -175,4 +177,244 @@ test("stored text has secrets removed", async () => {
   const [body] = await bodies();
   expect(body).toBe("push with [redacted]");
   expect(JSON.stringify(await notebookChanges(db, repo))).not.toContain(token);
+});
+
+const entry = "Closeout runs lint first. Tests use PGlite. Merges squash.";
+
+test("edit replaces one passage and keeps the rest of the entry", async () => {
+  await edit([{ action: "add", content: entry }]);
+  const result = await edit([
+    { action: "edit", old_text: "Tests use PGlite.", content: "Tests use PGlite or Postgres." },
+  ]);
+  expect(result).toMatchObject({ ok: true, applied: [{ action: "edit", duplicate: false }] });
+  expect(await bodies()).toEqual([
+    "Closeout runs lint first. Tests use PGlite or Postgres. Merges squash.",
+  ]);
+});
+
+test("edit with empty content deletes the passage", async () => {
+  await edit([{ action: "add", content: entry }]);
+  expect(
+    await edit([{ action: "edit", old_text: " Tests use PGlite.", content: "" }]),
+  ).toMatchObject({ ok: true });
+  expect(await bodies()).toEqual(["Closeout runs lint first. Merges squash."]);
+});
+
+test("edit without content is refused", async () => {
+  await edit([{ action: "add", content: entry }]);
+  expect(await edit([{ action: "edit", old_text: "Tests use PGlite." }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: content is required; use an empty string to delete the passage",
+  });
+  expect(await bodies()).toEqual([entry]);
+});
+
+test("edit whose old_text occurs twice in the entry writes nothing", async () => {
+  await edit([{ action: "add", content: entry }]);
+  const result = await edit([
+    { action: "add", content: "another note" },
+    { action: "edit", old_text: "s ", content: "S " },
+  ]);
+  expect(result).toMatchObject({
+    ok: false,
+    operation: 1,
+    reason: "operation 2: old_text occurs 3 times in the entry; give a longer passage",
+  });
+  expect(await bodies()).toEqual([entry]);
+  expect(await notebookChanges(db, repo)).toHaveLength(1);
+});
+
+test("edit whose old_text is in two entries is refused", async () => {
+  await edit([
+    { action: "add", content: "deploy on friday" },
+    { action: "add", content: "never deploy on monday" },
+  ]);
+  expect(await edit([{ action: "edit", old_text: "deploy", content: "ship" }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: old_text matches 2 entries",
+  });
+});
+
+test("edit that would empty the entry or change nothing is refused", async () => {
+  await edit([{ action: "add", content: "short" }]);
+  expect(await edit([{ action: "edit", old_text: "short", content: "  " }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: the entry would be empty; use remove",
+  });
+  expect(await edit([{ action: "edit", old_text: "short", content: "short" }])).toMatchObject({
+    ok: false,
+    reason: "operation 1: the edit changes nothing",
+  });
+  expect(await bodies()).toEqual(["short"]);
+});
+
+test("edit whose result is over 1,000 characters is refused", async () => {
+  await edit([{ action: "add", content: `${"a".repeat(900)} tail` }]);
+  const result = await edit([{ action: "edit", old_text: "tail", content: "b".repeat(200) }]);
+  expect(result).toMatchObject({ ok: false, operation: 0 });
+  if (!result.ok) expect(result.reason).toContain("over the 1000 limit");
+  expect(await bodies()).toEqual([`${"a".repeat(900)} tail`]);
+});
+
+test("edit stores dollar patterns in content literally", async () => {
+  await edit([{ action: "add", content: entry }]);
+  await edit([{ action: "edit", old_text: "PGlite", content: "$& and $1 and $$" }]);
+  expect(await bodies()).toEqual([
+    "Closeout runs lint first. Tests use $& and $1 and $$. Merges squash.",
+  ]);
+});
+
+test("edit is stored as a whole-entry patch that undo restores", async () => {
+  await edit([{ action: "add", content: entry }]);
+  await edit([{ action: "edit", old_text: "Merges squash.", content: "Merges rebase." }]);
+  const [change] = await notebookChanges(db, repo);
+  expect(change).toMatchObject({
+    action: "patch",
+    before: entry,
+    after: "Closeout runs lint first. Tests use PGlite. Merges rebase.",
+  });
+  expect(await undoNotebookChange(db, repo, change!.id, actor())).toMatchObject({ ok: true });
+  expect(await bodies()).toEqual([entry]);
+});
+
+test("an add and an edit in one call apply together or not at all", async () => {
+  await edit([{ action: "add", content: entry }], user);
+  const together = await edit(
+    [
+      { action: "add", content: "a second note" },
+      { action: "edit", old_text: "lint", content: "oxlint" },
+    ],
+    user,
+  );
+  expect(together).toMatchObject({ ok: true, revision: 2 });
+  expect(await bodies(user)).toEqual([
+    "Closeout runs oxlint first. Tests use PGlite. Merges squash.",
+    "a second note",
+  ]);
+  await edit(
+    [..."abc"].map((l) => ({ action: "add" as const, content: l.repeat(1_000) })),
+    user,
+  );
+  const over = await edit(
+    [
+      { action: "add", content: "x".repeat(100) },
+      { action: "edit", old_text: "oxlint", content: "y".repeat(900) },
+    ],
+    user,
+  );
+  expect(over).toMatchObject({ ok: false });
+  if (!over.ok) expect(over.reason).toContain("over its 4000 limit");
+  expect((await bodies(user)).slice(0, 2)).toEqual([
+    "Closeout runs oxlint first. Tests use PGlite. Merges squash.",
+    "a second note",
+  ]);
+  expect(await bodies(user)).toHaveLength(5);
+});
+
+test("edit may not target an entry added by the same call", async () => {
+  expect(
+    await edit([
+      { action: "add", content: "fresh note" },
+      { action: "edit", old_text: "fresh", content: "new" },
+    ]),
+  ).toMatchObject({
+    ok: false,
+    reason: "operation 2: old_text matches an entry added by this call",
+  });
+});
+
+const briefEntry = (id: string, size: number, updatedAt: number) => ({
+  id,
+  body: id.padEnd(size, "."),
+  updatedAt,
+});
+const marked = (counts: Record<string, [number, number]>) =>
+  new Map(Object.entries(counts).map(([id, [useful, wrong]]) => [id, { useful, wrong }]));
+const shownIds = (selection: { shown: { id: string }[] }) => selection.shown.map((e) => e.id);
+
+test("a notebook within the budget is shown whole in stored order", () => {
+  const entries = [briefEntry("c", 10, 3), briefEntry("a", 10, 1), briefEntry("b", 10, 2)];
+  expect(notebookBriefEntries(entries, marked({ a: [0, 5] }), 30)).toEqual({
+    shown: entries,
+    omitted: 0,
+    omittedChars: 0,
+  });
+});
+
+test("over the budget the newest fill a third and the rest goes to the most useful", () => {
+  const entries = [
+    briefEntry("a", 10, 1),
+    briefEntry("b", 10, 2),
+    briefEntry("c", 10, 3),
+    briefEntry("d", 10, 4),
+  ];
+  const selection = notebookBriefEntries(entries, marked({ a: [3, 0], b: [1, 0] }), 30);
+  expect(selection).toEqual({
+    shown: [entries[0]!, entries[1]!, entries[3]!],
+    omitted: 1,
+    omittedChars: 10,
+  });
+});
+
+test("an entry marked wrong more than useful ranks below an unmarked one", () => {
+  const entries = [
+    briefEntry("a", 10, 3),
+    briefEntry("b", 10, 1),
+    briefEntry("c", 10, 2),
+    briefEntry("d", 10, 4),
+  ];
+  expect(shownIds(notebookBriefEntries(entries, marked({ a: [1, 2] }), 30))).toEqual([
+    "b",
+    "c",
+    "d",
+  ]);
+});
+
+test("an entry too large for the space left is skipped for a smaller lower-ranked one", () => {
+  const entries = [
+    briefEntry("1", 15, 1),
+    briefEntry("2", 10, 2),
+    briefEntry("3", 5, 3),
+    briefEntry("4", 10, 4),
+  ];
+  const selection = notebookBriefEntries(entries, marked({ "1": [5, 0], "2": [2, 0] }), 30);
+  expect(shownIds(selection)).toEqual(["1", "3", "4"]);
+  expect(selection).toMatchObject({ omitted: 1, omittedChars: 10 });
+});
+
+test("ties break on id and the shown entries keep the stored order", () => {
+  const entries = [
+    briefEntry("a", 10, 5),
+    briefEntry("b", 10, 5),
+    briefEntry("c", 10, 5),
+    briefEntry("d", 10, 5),
+  ];
+  const first = notebookBriefEntries(entries, new Map(), 30);
+  expect(shownIds(first)).toEqual(["b", "c", "d"]);
+  expect(notebookBriefEntries(entries, new Map(), 30)).toEqual(first);
+  const reversed = notebookBriefEntries(entries.toReversed(), new Map(), 30);
+  expect(shownIds(reversed)).toEqual(["d", "c", "b"]);
+});
+
+test("repository and project notebooks accept up to 48,000 and 12,000 characters", async () => {
+  for (const [scope, limit] of [
+    [repo, 48_000],
+    [project, 12_000],
+  ] as const) {
+    const contents = Array.from({ length: limit / 1_000 }, (_, index) =>
+      `${scope.kind} ${index}`.padEnd(1_000, "x"),
+    );
+    for (let start = 0; start < contents.length; start += 8) {
+      const batch = contents.slice(start, start + 8);
+      const result = await edit(
+        batch.map((content) => ({ action: "add" as const, content })),
+        scope,
+      );
+      expect(result.ok).toBe(true);
+    }
+    expect(await readNotebook(db, scope)).toMatchObject({ size: limit, limit });
+    const over = await edit([{ action: "add", content: "one more" }], scope);
+    expect(over).toMatchObject({ ok: false, size: limit });
+    if (!over.ok) expect(over.reason).toContain(`over its ${limit} limit`);
+  }
 });

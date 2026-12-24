@@ -4,9 +4,7 @@ import { WORK_ITEM_STATES, ulid } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   beginImplementRun,
-  beginItemPhaseObservationSteps,
   itemPhaseOperation,
-  endItemPhaseObservationSteps,
   itemPhaseObservationsSteps,
   saveItemHolds,
   syncSteps,
@@ -64,6 +62,7 @@ test("each lifecycle state has its coarse phase and working states need a live j
   }
   expect(kinds).toEqual({
     planning: ["planning", "inactive"],
+    proposed: ["proposed", "inactive"],
     queued: ["queued", "waiting"],
     running: ["no_activity", "unknown"],
     paused: ["paused", "inactive"],
@@ -123,10 +122,10 @@ test("a blocked hold names only visible blockers, and Linear gets none", async (
   expect((await phase("held", linear))?.text).toBe("Blocked by 2 other issues");
 });
 
-test("a pinned slot keeps pinnedSince across reads and admit passes", async () => {
+test("a capacity wait keeps its start time across reads and admit passes", async () => {
   const { db, queue, pair, phase, linear } = await world();
   const runnerId = await pair("hetzner-02", 1, [REPOSITORY]);
-  await queue("pinned");
+  await queue("resuming");
   const pass = (now: number) =>
     dispatch(db, {
       now,
@@ -135,22 +134,27 @@ test("a pinned slot keeps pinnedSince across reads and admit passes", async () =
         syncSteps(() => ({
           repository: REPOSITORY,
           agent: "claude",
-          runners: [{ id: runnerId, name: "hetzner-02", rejection: "busy", hostConfig: null }],
-          placementPinnedRunnerId: runnerId,
+          runners: [
+            {
+              id: runnerId,
+              name: "hetzner-02",
+              rejection: "busy",
+              code: "no_free_capacity" as const,
+              hostConfig: null,
+            },
+          ],
         })),
     });
   await pass(NOW);
   await pass(NOW + 60_000);
-  const found = await phase("pinned", undefined, NOW + 120_000);
+  const found = await phase("resuming", undefined, NOW + 120_000);
   expect(found).toMatchObject({
-    code: "pinned_slot",
-    text: "Waiting for a slot on hetzner-02, where the session runs",
+    code: "slot",
+    text: "Waiting for a free runner",
     since: iso(NOW),
   });
-  expect(await phase("pinned", undefined, NOW + 120_000)).toEqual(found);
-  expect((await phase("pinned", linear))?.text).toBe(
-    "Waiting for a slot on the runner, where the session runs",
-  );
+  expect(await phase("resuming", undefined, NOW + 120_000)).toEqual(found);
+  expect((await phase("resuming", linear))?.text).toBe("Waiting for a free runner");
 });
 
 test("a missing verdict through admit stores a placement observation", async () => {
@@ -209,11 +213,7 @@ test("reads skip other workspaces and use the same queries for 1 or 20 items", a
   const { db, queue, read, dashboard } = await world();
   const ids = Array.from({ length: 20 }, (_, index) => `item-${index}`);
   for (const id of ids) await queue(id);
-  await saveItemHolds(
-    db,
-    [{ itemId: "item-3", reason: "slot", blockers: ["full"], pinnedRunnerId: "r" }],
-    NOW,
-  );
+  await saveItemHolds(db, [{ itemId: "item-3", reason: "slot", blockers: ["full"] }], NOW);
   await queue("foreign");
   await seed(db, (q) =>
     q.orm
@@ -238,26 +238,6 @@ test("reads skip other workspaces and use the same queries for 1 or 20 items", a
   const one = await count(ids.slice(0, 1));
   expect(await count(ids)).toEqual(one);
   expect(one.writes).toBe(0);
-});
-
-test("ending an old operation leaves the newer one", async () => {
-  const { db, queue } = await world();
-  await queue("item");
-  const begin = (code: string, now: number) => (q: Q) =>
-    beginItemPhaseObservationSteps(q, {
-      itemId: "item",
-      source: "start",
-      code,
-      itemVersion: 1,
-      context: {},
-      now,
-    });
-  const first = await db.transaction(begin("cloning", NOW));
-  const second = await db.transaction(begin("installing", NOW + 1));
-  await db.transaction((q) => endItemPhaseObservationSteps(q, "item", first));
-  expect(await db.run((q) => itemPhaseObservationsSteps(q, ["item"]))).toMatchObject([
-    { operationId: second, code: "installing", startedAt: NOW + 1 },
-  ]);
 });
 
 async function runningItem() {

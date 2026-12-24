@@ -27,6 +27,17 @@ export type ItemAdmission = {
   };
 };
 
+/* Invariant: Whether the workspace lets work start. With Linear connected, starts also need Linear's issue lifecycle, as before. With no Linear, people must sign in with GitHub. With neither, or with no workspace set up, every start is held. */
+export function workspaceAdmitsStarts(input: {
+  workspace: boolean;
+  githubSignIn: boolean;
+  linear: { issueLifecycle: boolean } | null;
+}): boolean {
+  if (!input.workspace) return false;
+  if (input.linear) return input.linear.issueLifecycle;
+  return input.githubSignIn;
+}
+
 export function createAdmission(input: {
   db: Db;
   authority?: (delegationId: string) => boolean;

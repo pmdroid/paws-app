@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkSubIssueSections, renderSubIssue, type SubIssueSections } from ".";
+import { checkSubIssueSections, parseSubIssue, renderSubIssue, type SubIssueSections } from ".";
 
 const draft: SubIssueSections = {
   title: "Add the probe",
@@ -59,4 +59,16 @@ test("the rendered description ends with the size budget", () => {
       "## Hard cases\n\nn/a, because the probe uses a fake timer.\n\n" +
       "## Leave alone\n\nThe normal probe path.\n\n- Size budget: under 1000 changed lines.",
   );
+});
+
+test("a rendered description parses back into its sections", () => {
+  const { title: _, acceptance: __, ...sections } = draft;
+  expect(parseSubIssue(renderSubIssue(draft))).toEqual(sections);
+});
+
+test("a description with missing or unknown sections keeps only what it holds", () => {
+  expect(parseSubIssue("Intro line.\n\n## Problem\n\nIt breaks.\n\n## Notes\n\nSee logs.")).toEqual(
+    { problem: "It breaks.", other: "Intro line.\n\n## Notes\n\nSee logs." },
+  );
+  expect(parseSubIssue("")).toEqual({});
 });

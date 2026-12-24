@@ -65,10 +65,6 @@ export function* inMergeQueueSteps(q: Q, itemId: string) {
   return row !== undefined;
 }
 
-export async function inMergeQueue(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => inMergeQueueSteps(q, itemId));
-}
-
 export function* restartedFromMergeQueueSteps(q: Q, itemId: string) {
   const { workItemEvent } = q.t;
   const restart = aliasedTable(workItemEvent, "r");
@@ -133,10 +129,6 @@ export function* returnToMergeQueueSteps(q: Q, itemId: string) {
   );
 }
 
-export async function returnToMergeQueue(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => returnToMergeQueueSteps(q, itemId));
-}
-
 export function* markMergeQueueNotifiedSteps(q: Q, itemId: string, position: number) {
   const { mergeQueueEntry } = q.t;
   yield* q.exec(
@@ -145,14 +137,6 @@ export function* markMergeQueueNotifiedSteps(q: Q, itemId: string, position: num
       .set({ notifiedPosition: position })
       .where(eq(mergeQueueEntry.itemId, itemId)),
   );
-}
-
-export async function markMergeQueueNotified(
-  store: Db,
-  itemId: string,
-  position: number,
-): Promise<void> {
-  await store.run((q) => markMergeQueueNotifiedSteps(q, itemId, position));
 }
 
 type MergeHeld = (q: Q, itemId: string) => Steps<boolean>;
@@ -168,7 +152,7 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
         readyAt: mergeQueueEntry.readyAt,
         projectName: sql<
           string | null
-        >`CASE WHEN ${workItem.linearProjectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.linearProjectId} || ':%' THEN ${workItem.linearProjectName} END`,
+        >`CASE WHEN ${workItem.projectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.projectId} || ':%' THEN ${workItem.projectName} END`,
         notifiedPosition: mergeQueueEntry.notifiedPosition,
         state: workItem.state,
       })

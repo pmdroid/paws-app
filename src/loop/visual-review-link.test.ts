@@ -16,7 +16,7 @@ import {
   saveEvidence,
   type Db,
 } from "../db";
-import { findOpenQuestion, getVisualReview, LINK_ASK_REMINDER_MS } from "../questions";
+import { findOpenQuestion, getQuestion, getVisualReview, LINK_ASK_REMINDER_MS } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
 import { closeLinkAsksOnHead, decideLinkAsk, guideLinkAsk } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
@@ -258,6 +258,42 @@ test("Request changes on the page restarts the item with the marks and the note"
   expect(handoff).toContain("The Retry button wraps under the row.");
   expect(handoff).toContain("Settings · Audit · 390px (evidence ev-2");
   expect((resume!.payload as { reason: string }).reason).toBe("review");
+});
+
+test("a decision rechecks the review head, item and evidence binding before storing marks", async () => {
+  const { db, itemId, question } = await reviewing();
+  const mark = {
+    id: "mark-stale",
+    questionId: question.id,
+    evidenceId: "ev-2",
+    sizeBytes: 12,
+    sha256: "b".repeat(64),
+    createdAt: NOW + 90,
+  };
+  const bindings = [
+    { itemId, workspaceId: "ws", headCommit: "b".repeat(40), evidenceIds: ["ev-1", "ev-2"] },
+    { itemId, workspaceId: "ws", headCommit: HEAD, evidenceIds: ["ev-1"] },
+    { itemId: "other", workspaceId: "ws", headCommit: HEAD, evidenceIds: ["ev-1", "ev-2"] },
+  ];
+  for (const binding of bindings) {
+    expect(
+      await decideLinkAsk(db, {
+        questionId: question.id,
+        decision: "changes",
+        note: "The Retry button wraps under the row.",
+        answeredBy: "lead",
+        actor,
+        marks: [mark],
+        binding,
+        now: NOW + 100,
+      }),
+    ).toBe("rejected");
+  }
+  expect((await getQuestion(db, question.id))?.status).toBe("open");
+  expect(await listVisualReviewMarks(db, question.id)).toEqual([]);
+  expect((await getVisualReview(db, question.id))?.outcome).toBeNull();
+  expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
+  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
 });
 
 test("a Linear reply that says approve requests changes and never approves", async () => {

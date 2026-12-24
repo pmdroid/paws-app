@@ -15,7 +15,7 @@ export function doingLabel(item: Pick<StatusItem, "doing" | "state">): string | 
       if (doing.phase === "preparing") return on ? `${PREPARING_LABEL} on ${on}` : PREPARING_LABEL;
       return on ? `Running on ${on}` : item.state === "verifying" ? "Running Closeout" : "Running";
     case "slot":
-      return on ? `Waiting for a slot on ${on}` : "Waiting for a slot";
+      return "Waiting for a free runner";
     case "paused":
       return `Paused: ${doing.agent ?? "agent"} usage limit until ${utcClock(doing.until ?? "")} UTC`;
     case "person":

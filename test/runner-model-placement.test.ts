@@ -313,7 +313,7 @@ test("a turn whose agent does not advertise the model drops it from that runner'
   expect(await finish()).toMatchObject({ retryable: false, modelMissing: MODEL });
   const offered = await placement.candidates(request);
   expect(offered.map((runner) => runner.id)).toEqual([other]);
-  const pinned = await placement.candidates({ ...request, pinnedRunnerId: stale });
+  const pinned = await placement.candidates({ ...request, previousRunnerId: stale });
   expect(pinned.map((runner) => runner.id)).toEqual([other]);
   await offer(db, stale, [MODEL], NOW + 3_000);
   expect(await finish()).toMatchObject({ retryable: false, modelMissing: MODEL });

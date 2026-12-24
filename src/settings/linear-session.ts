@@ -1,7 +1,9 @@
 import {
   isLinearSessionDetail,
+  linearQuestionMirror,
   linearSessionDetail,
   readSettingSections,
+  writeLinearQuestionMirror,
   writeLinearSessionDetail,
 } from "../config";
 import { memberLinearSessionDetailSteps, setMemberLinearSessionDetailSteps, type Db } from "../db";
@@ -40,6 +42,7 @@ export async function handleLinearSessionSettingsRequest(
           ? await store.run((q) => memberLinearSessionDetailSteps(q, workspaceId, userId))
           : null,
       workspaceDefault: linearSessionDetail(readSettingSections(options.home)["linear_session"]),
+      mirrorQuestions: linearQuestionMirror(readSettingSections(options.home)["linear_session"]),
     });
   if (request.method === "GET") return listing();
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
@@ -56,18 +59,26 @@ export async function handleLinearSessionSettingsRequest(
     return json({ error: error instanceof Error ? error.message : "Invalid body" }, 400);
   }
   const unknown = Object.keys(body).find(
-    (name) => name !== "detail" && name !== "workspaceDefault",
+    (name) => name !== "detail" && name !== "workspaceDefault" && name !== "mirrorQuestions",
   );
   if (unknown !== undefined)
-    return json({ error: `Unknown field: ${unknown} (use detail, workspaceDefault)` }, 400);
+    return json(
+      { error: `Unknown field: ${unknown} (use detail, workspaceDefault, mirrorQuestions)` },
+      400,
+    );
   const detail = body["detail"];
   const fallback = body["workspaceDefault"];
+  const mirror = body["mirrorQuestions"];
   if (detail !== undefined && detail !== null && !isLinearSessionDetail(detail))
     return json({ error: "detail must be quiet, standard, detailed or null" }, 400);
   if (fallback !== undefined && !isLinearSessionDetail(fallback))
     return json({ error: "workspaceDefault must be quiet, standard or detailed" }, 400);
   if (fallback !== undefined && options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can change the workspace default." }, 403);
+  if (mirror !== undefined && typeof mirror !== "boolean")
+    return json({ error: "mirrorQuestions must be true or false" }, 400);
+  if (mirror !== undefined && options.role !== undefined && !isWorkspaceAdmin(options.role))
+    return json({ error: "Only workspace admins can change whether questions go to Linear." }, 403);
   if (detail !== undefined) {
     if (!workspaceId || !userId) return json({ error: "Sign in to Paws." }, 401);
     await store.transaction((q) =>
@@ -77,6 +88,15 @@ export async function handleLinearSessionSettingsRequest(
   if (fallback !== undefined) {
     await writeLinearSessionDetail(options.home, fallback);
     await options.audit("settings.linear_session", `Set the Linear session default to ${fallback}`);
+  }
+  if (mirror !== undefined) {
+    await writeLinearQuestionMirror(options.home, mirror);
+    await options.audit(
+      "settings.linear_question_mirror",
+      mirror
+        ? "Turned on mirroring questions to the Linear agent session"
+        : "Turned off mirroring questions to the Linear agent session",
+    );
   }
   return listing();
 }

@@ -79,13 +79,6 @@ export function* recordReviewEscapeSteps(q: Q, candidate: ReviewEscapeCandidate)
   return inserted.length > 0;
 }
 
-export async function recordReviewEscape(
-  store: Db,
-  candidate: ReviewEscapeCandidate,
-): Promise<boolean> {
-  return store.run((q) => recordReviewEscapeSteps(q, candidate));
-}
-
 export function* openReviewEscapesSteps(q: Q, itemId: string): Steps<ReviewEscapeRecord[]> {
   const { reviewEscape } = q.t;
   const rows = yield* q.all(
@@ -126,14 +119,6 @@ export function* settleReviewEscapeSteps(
       .returning({ id: reviewEscape.id }),
   );
   return changed.length > 0;
-}
-
-export async function settleReviewEscape(
-  store: Db,
-  id: number,
-  settlement: ReviewEscapeSettlement,
-): Promise<boolean> {
-  return store.run((q) => settleReviewEscapeSteps(q, id, settlement));
 }
 
 export function* listReviewEscapesSteps(q: Q, since = 0): Steps<ReviewEscapeRecord[]> {

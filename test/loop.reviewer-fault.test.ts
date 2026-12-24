@@ -143,7 +143,7 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
     expect(question).toMatchObject({ kind: "closeout-help", options: ["Retry review", "Stop"] });
     expect(question?.body).toContain(`codex agent default failed: ${FAULT}`);
     expect(gate.runs.filter((entry) => entry.taskId === itemPathId(first!))).toHaveLength(4);
-    expect(question?.body).toContain("Change the reviewer in Settings › Agents, then retry.");
+    expect(question?.body).toContain("Change the reviewer in Workspace › Agents, then retry.");
     expect(tracker.questions).toHaveLength(1);
     expect((await holds()).map((job) => (job.payload as { itemId: string }).itemId)).toEqual([
       second!.id,

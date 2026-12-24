@@ -10,24 +10,6 @@ import {
 
 export type RiskGit = (args: string[]) => Promise<string>;
 
-export async function classifyCandidateRisk(input: {
-  git: RiskGit;
-  base: string;
-  head: string;
-  settingsGlobs: readonly string[];
-}): Promise<RiskClassification & { matches: RiskMatch[] }> {
-  return classifyPathsRisk({
-    ...input,
-    changed: await changedPaths(input.git, input.base, input.head),
-  });
-}
-
-async function changedPaths(git: RiskGit, base: string, head: string): Promise<string[]> {
-  return (await git(["diff", "--name-only", "--no-renames", "-z", base, head, "--"]))
-    .split("\0")
-    .filter((path) => path !== "");
-}
-
 export async function classifyPathsRisk(input: {
   git: RiskGit;
   base: string;

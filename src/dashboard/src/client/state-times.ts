@@ -66,7 +66,15 @@ export function compactIssueAge(item: IssueListItem, now: number): string {
         : item.doing?.since
           ? now - Date.parse(item.doing.since)
           : NaN;
-  if (!Number.isFinite(duration)) return "—";
+  return compactAge(duration);
+}
+
+export function compactAge(ms: number): string {
+  return compactDuration(ms) || "—";
+}
+
+export function compactDuration(duration: number): string {
+  if (!Number.isFinite(duration)) return "";
   const { hours, rest } = durationParts(Math.max(0, duration));
   if (hours >= 24) return `${Math.floor(hours / 24)}d`;
   if (!hours) return `${rest}m`;

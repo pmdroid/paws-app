@@ -20,11 +20,13 @@ import {
   itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
+  mcpWorkOriginSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   openFixRecordsSteps,
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
+  sourcelessItemDeciderSteps,
   recordLinkAskDecisionSteps,
   reopenAskedFixRecordsSteps,
   saveCheckpointSteps,
@@ -44,6 +46,7 @@ import {
   canAnswer,
   cancelQuestionSteps,
   getQuestionSteps,
+  getVisualReviewSteps,
   LINK_ASK_ANCHORS,
   LINK_ASK_REMINDER_MS,
   LINK_ASK_REPLY,
@@ -51,22 +54,31 @@ import {
   linkAskHandoff,
   linkAskReminderBody,
   openLinkAskSteps,
+  pawsOnlySession,
   removeLinkAskUrlSteps,
   shortCommit,
   type StoredQuestion,
 } from "../questions";
 import { BYPASS_REPLY } from "./closeout-recovery";
+import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
 import {
   approveRiskSteps,
+  mayDecideMcpRiskSteps,
   postRiskActivitySteps,
   riskDecidedNote,
   riskReplyHandoff,
   RISK_REPLY_NOTE,
   stopForRiskSteps,
 } from "./risk-approval";
-import { decideVisualReviewSteps, postNoteSteps, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
+import {
+  decideVisualReviewSteps,
+  postNoteSteps,
+  VISUAL_REVIEW_REPLY_NOTE,
+  visualReviewBindingValidSteps,
+} from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
+import { questionSession } from "./item-reads";
 
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
@@ -81,7 +93,7 @@ export function linkAskAvailable(publicUrl: string | null | undefined): publicUr
 }
 
 export function linkAskUrl(publicUrl: string, item: WorkItemRecord, kind: LinkAskKind): string {
-  const issue = dashboardIssuePath(item.linearIdentifier ?? item.id);
+  const issue = dashboardIssuePath(item.key);
   return `${publicUrl.replace(/\/+$/, "")}${issue}#${LINK_ASK_ANCHORS[kind]}`;
 }
 
@@ -100,16 +112,18 @@ type AskWithLink = {
   findings?: string;
   failedChecks?: readonly string[];
   spend?: LinkAskSpend;
+  /* Invariant: Ask even without an https dashboard link: the ask shows on the item page only. */
+  linkOptional?: boolean;
 };
 
 export function* askWithLinkSteps(
   q: Q,
   input: AskWithLink,
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend")
+  if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend" && !input.linkOptional)
     throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
-  if (item.sessionKey === null) throw new Error("Question owner is stale");
+  if (questionSession(item) === null) throw new Error("Question owner is stale");
   const answerers = [
     yield* delegatedLinearUserIdSteps(q, item.id),
     yield* schedulingProjectLeadSteps(q, item.id),
@@ -125,7 +139,7 @@ export function* askWithLinkSteps(
         },
         ...rest,
       ),
-    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
+    asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionId },
     kind: input.kind,
     head: input.head,
     link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
@@ -165,6 +179,7 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
     if (question?.status !== "open" || linkAsk === null || linkAsk.closedAt !== null) return false;
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
+    if (pawsOnlySession(item)) return false;
     if (yield* outboxKeyExistsSteps(q, `link-ask-reminder:${questionId}`)) return false;
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
@@ -216,7 +231,9 @@ export async function decideLinkAsk(
     answeredBy: string;
     eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
+    workspaceAdmin?: boolean;
     marks?: readonly VisualReviewMark[];
+    binding?: VisualReviewBinding;
     now: number;
   },
   effects: LinkAskEffects = {},
@@ -231,9 +248,48 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (input.eventKey && (item.sessionKey !== question.sessionId || item.state === "paused"))
+    if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
+    const origin =
+      linkAsk.kind === "risk" && input.eventKey === undefined
+        ? yield* mcpWorkOriginSteps(q, item.id)
+        : null;
+    const boundNativeReview =
+      input.binding !== undefined && pawsOnlySession(item) && item.issue === null;
+    const allowed = origin
+      ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
+      : boundNativeReview
+        ? yield* sourcelessItemDeciderSteps(q, {
+            itemId: item.id,
+            workspaceId: input.actor.workspaceId,
+            userId: input.actor.userId,
+          })
+        : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
+          (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+          (item.issue === null &&
+            input.eventKey === undefined &&
+            (yield* sourcelessItemDeciderSteps(q, {
+              itemId: item.id,
+              workspaceId: input.actor.workspaceId,
+              userId: input.actor.userId,
+            })));
+    if (!allowed) return "forbidden";
+    if (input.binding !== undefined) {
+      if (linkAsk.kind !== "screenshots") return "rejected";
+      const review = yield* getVisualReviewSteps(q, linkAsk.questionId);
+      if (
+        review === null ||
+        !(yield* visualReviewBindingValidSteps(q, {
+          questionId: question.id,
+          item,
+          review,
+          binding: input.binding,
+          linkAsk,
+          ...(input.marks ? { marks: input.marks } : {}),
+        }))
+      )
+        return "rejected";
+    }
     const linearStop = input.eventKey !== undefined && input.decision === "stop";
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
@@ -289,11 +345,7 @@ export async function decideLinkAsk(
       workspaceId: input.actor.workspaceId,
       userId: input.actor.userId,
       action: `decision.${linkAsk.kind}.${input.decision}`,
-      subject: [
-        item.linearIdentifier ?? item.id,
-        shortCommit(linkAsk.headCommit),
-        ...(note ? [note] : []),
-      ].join(" · "),
+      subject: [item.key, shortCommit(linkAsk.headCommit), ...(note ? [note] : [])].join(" · "),
       now,
     });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
@@ -438,11 +490,9 @@ function* stopRiskAskSteps(
     workspaceId: input.actor.workspaceId,
     userId: input.actor.userId,
     action: "decision.risk.stop",
-    subject: [
-      item.linearIdentifier ?? item.id,
-      shortCommit(linkAsk.headCommit),
-      ...(input.note ? [input.note] : []),
-    ].join(" · "),
+    subject: [item.key, shortCommit(linkAsk.headCommit), ...(input.note ? [input.note] : [])].join(
+      " · ",
+    ),
     now,
   });
   yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
@@ -548,7 +598,7 @@ export async function guideLinkAsk(
         now,
       });
     yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
-    if (item.sessionKey === question.sessionId)
+    if (item.sessionId === question.sessionId)
       yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     if (linkAsk.kind === "risk") {
       yield* postRiskActivitySteps(q, {
@@ -694,7 +744,7 @@ export async function keepGoingUnderLimit(
     if (!(yield* answerQuestionSteps(q, questionId, { ...answer, eventKey }))) return null;
     const decided = { decision: "continue" as const, note: null, decidedBy: "paws", now };
     yield* recordLinkAskDecisionSteps(q, questionId, decided);
-    const label = item.linearIdentifier ?? item.id;
+    const label = item.key;
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId: (yield* itemWorkspaceIdsSteps(q, [item.id])).get(item.id) ?? null,
       ...{ userId: null, action: "decision.spend.continue", now },

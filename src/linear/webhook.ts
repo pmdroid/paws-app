@@ -84,10 +84,21 @@ function checkLinearTimestamp(timestampMs: number | null, now: number): Signatur
   return { ok: true };
 }
 
-/* Why: Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited,
- * so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and
- * `prompted` events post their first activity at once and wait for the queue's worker.
- */
+export function verifyLinearDelivery(input: {
+  signature: string | null;
+  secret: string | null;
+  rawBody: Uint8Array;
+  now: number;
+}): SignatureCheck {
+  const signed = checkLinearHmac(input);
+  if (!signed.ok) return signed;
+  return checkLinearTimestamp(
+    readTimestamp(Buffer.from(input.rawBody).toString("utf8")),
+    input.now,
+  );
+}
+
+/* Why: Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited, so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and `prompted` events post their first activity at once and wait for the queue's worker. */
 export async function handleLinearWebhook(
   request: Request,
   secretSource: string | null | (() => Promise<string | null>),

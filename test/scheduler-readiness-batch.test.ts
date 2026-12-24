@@ -30,9 +30,12 @@ async function admitted(count: number): Promise<{ db: Db; close(): Promise<void>
   await db.transaction(function* (q) {
     yield* q.exec(q.orm.insert(q.t.workItem).values(items));
     yield* q.exec(
-      q.orm
-        .insert(q.t.taskBlock)
-        .values({ blockerLinearIssueId: "lin-item-first", blockedLinearIssueId: "lin-item-later" }),
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "linear",
+        blockerRef: "lin-item-first",
+        blockedKind: "linear",
+        blockedRef: "lin-item-later",
+      }),
     );
   });
   await workspaceDispatchPg(db, { now: NOW });

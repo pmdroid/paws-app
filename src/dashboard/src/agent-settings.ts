@@ -25,6 +25,7 @@ export type AgentSettings = {
   };
   presets?: Record<string, AgentPreset>;
   revision?: string;
+  retiredAgent?: boolean;
   grok?: { path: string | null; allowApiKey: boolean };
   opencode?: { path: string | null };
   merge?: { ciFixAttempts?: number };

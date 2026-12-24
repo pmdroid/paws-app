@@ -1,3 +1,4 @@
+import { sessionFor, type AgentSessionSupport } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   closeSync,
@@ -20,11 +21,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
-import {
-  CLAUDE_SESSION_TOO_LARGE,
-  executeRunnerCommand,
-  writeClaudeSessionBundle,
-} from "../src/runner-worker";
+import { executeRunnerCommand, writeFileSessionBundle } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -89,7 +86,11 @@ async function fixture() {
   const project = join(home, ".claude", "projects", projectName);
   async function execute(
     steps: FakeScript["steps"],
-    extra: { signal?: AbortSignal; sessionSnapshotMaxBytes?: number } = {},
+    extra: {
+      signal?: AbortSignal;
+      sessionSnapshotMaxBytes?: number;
+      sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
+    } = {},
   ) {
     writeFileSync(
       join(root, "script.json"),
@@ -194,6 +195,26 @@ test.skipIf(!linux)(
   },
 );
 
+for (const failure of ["throws", "hangs"] as const)
+  test.skipIf(!linux)(`a session plugin that ${failure} leaves the turn intact`, async () => {
+    const { output, execute, writeSession } = await fixture();
+    let called = false;
+    const result = await execute([...writeSession(), { type: "end" }], {
+      sessionSupport: () => ({
+        ...sessionFor("claude")!,
+        find() {
+          called = true;
+          if (failure === "throws") throw new Error("plugin exception");
+          for (;;) Math.random();
+        },
+      }),
+    });
+    expect(called).toBe(true);
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+    expect(existsSync(join(output, "session.json"))).toBe(false);
+  });
+
 test.skipIf(!linux)("a session file that is a link is never bundled", async () => {
   const { root, output, project, execute, writeSession } = await fixture();
   mkdirSync(project, { recursive: true });
@@ -221,7 +242,11 @@ test.skipIf(!linux)("a bundle over the size cap is skipped with a notice", async
       (line) =>
         withoutJournalTime(JSON.parse(line)) as { type: string; text?: string; notice?: boolean },
     );
-  expect(events).toContainEqual({ type: "progress", text: CLAUDE_SESSION_TOO_LARGE, notice: true });
+  expect(events).toContainEqual({
+    type: "progress",
+    text: "The Claude session is too large to save for a move.",
+    notice: true,
+  });
 });
 
 test.skipIf(!linux)("a cancelled turn doesn't snapshot", async () => {
@@ -261,7 +286,7 @@ test.skipIf(!linux)(
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(
-        writeClaudeSessionBundle({
+        writeFileSessionBundle(sessionFor("claude")!, {
           home,
           cwd: checkout,
           sessionId: SESSION,

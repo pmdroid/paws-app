@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { classifyCandidateRisk, highRiskPathsFileAt } from "../src/loop";
+import { highRiskPathsFileAt } from "../src/loop";
+import { classifyPathsRisk } from "../src/loop/candidate-risk";
 import { tempHome } from "./helpers";
 
 function repo() {
@@ -30,16 +31,28 @@ function repo() {
   return { dir, write, commit, git };
 }
 
-describe("classifyCandidateRisk", () => {
+async function classify(input: {
+  git: (args: string[]) => Promise<string>;
+  base: string;
+  head: string;
+  settingsGlobs: readonly string[];
+}) {
+  const changed = await input.git(["diff", "--name-only", "--no-renames", input.base, input.head]);
+  return classifyPathsRisk({ ...input, changed: changed.split("\n").filter(Boolean) });
+}
+
+describe("classifyPathsRisk", () => {
   test("a candidate that changes no high-risk path is normal", async () => {
     const { write, commit, git } = repo();
     write("src/auth/session.ts", "a\n");
     const base = commit();
     write("docs/readme.md", "b\n");
     const head = commit();
-    expect(
-      await classifyCandidateRisk({ git, base, head, settingsGlobs: ["src/auth/**"] }),
-    ).toEqual({ tier: "normal", paths: [], matches: [] });
+    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
+      tier: "normal",
+      paths: [],
+      matches: [],
+    });
   });
 
   test("settings globs and the base commit's file both add high-risk paths", async () => {
@@ -50,9 +63,7 @@ describe("classifyCandidateRisk", () => {
     write("infra/main.tf", "b\n");
     write("src/loop/brief.ts", "c\n");
     const head = commit();
-    expect(
-      await classifyCandidateRisk({ git, base, head, settingsGlobs: ["src/auth/**"] }),
-    ).toEqual({
+    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
       tier: "high",
       paths: ["infra/main.tf", "src/auth/session.ts"],
       matches: [
@@ -69,7 +80,7 @@ describe("classifyCandidateRisk", () => {
     rmSync(join(dir, ".paws/high-risk-paths"));
     write("infra/main.tf", "b\n");
     const head = commit();
-    expect(await classifyCandidateRisk({ git, base, head, settingsGlobs: [] })).toEqual({
+    expect(await classify({ git, base, head, settingsGlobs: [] })).toEqual({
       tier: "high",
       paths: [".paws/high-risk-paths", "infra/main.tf"],
       matches: [
@@ -85,7 +96,7 @@ describe("classifyCandidateRisk", () => {
     write(".paws/high-risk-paths", "docs/**\n");
     write("docs/a.md", "a\n");
     const head = commit();
-    expect((await classifyCandidateRisk({ git, base, head, settingsGlobs: [] })).paths).toEqual([
+    expect((await classify({ git, base, head, settingsGlobs: [] })).paths).toEqual([
       ".paws/high-risk-paths",
     ]);
   });
@@ -96,9 +107,9 @@ describe("classifyCandidateRisk", () => {
     const base = commit();
     write("src/auth/session.ts", "a\n");
     const head = commit();
-    expect(
-      (await classifyCandidateRisk({ git, base, head, settingsGlobs: ["src/**/*.ts"] })).matches,
-    ).toEqual([{ path: "src/auth/session.ts", lists: ["settings", "file"] }]);
+    expect((await classify({ git, base, head, settingsGlobs: ["src/**/*.ts"] })).matches).toEqual([
+      { path: "src/auth/session.ts", lists: ["settings", "file"] },
+    ]);
   });
 
   test("moving a file out of a high-risk directory is high", async () => {
@@ -108,9 +119,9 @@ describe("classifyCandidateRisk", () => {
     mkdirSync(join(dir, "src/other"), { recursive: true });
     renameSync(join(dir, "src/auth/session.ts"), join(dir, "src/other/session.ts"));
     const head = commit();
-    expect(
-      (await classifyCandidateRisk({ git, base, head, settingsGlobs: ["src/auth/**"] })).paths,
-    ).toEqual(["src/auth/session.ts"]);
+    expect((await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).paths).toEqual([
+      "src/auth/session.ts",
+    ]);
   });
 
   test("the repository file is read at a commit, and a commit without one has none", async () => {

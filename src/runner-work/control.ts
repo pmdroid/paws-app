@@ -1,10 +1,13 @@
+import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
-import { RunnerCapacityWait } from "../core";
+import { RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
+import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
+  agentAccountSignInMethodSteps,
   activeAccountRunnerWorkSteps,
   setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
@@ -22,7 +25,9 @@ import {
   extendRunnerWorkLeaseSteps,
   finishRunnerWorkSteps,
   reactivateIdleDrainedRunnerSteps,
+  connectedRepositorySteps,
   getLinearSessionAccessSteps,
+  workStartSteps,
   getLinearSessionSteps,
   getRunSteps,
   getTaskModeGenerationSteps,
@@ -37,6 +42,7 @@ import {
   lastInstanceHeartbeatSteps,
   linearSessionClientIdSteps,
   listSkillsSteps,
+  lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
   noteRunnerLiveReportSteps,
@@ -121,7 +127,6 @@ import {
   type RunnerSkill,
   type SignedRunnerCommand,
   withoutJournalTime,
-  accessCredentialFiles,
   rotatingRunnerCredential,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
@@ -242,7 +247,7 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
     retryAfterAnswer = true,
-  ): Steps<{ item: WorkItemRecord; sessionId: string }> {
+  ): Steps<{ item: WorkItemRecord; sessionId: string | null; startedIn: string | null }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     const checkpointing =
@@ -263,17 +268,22 @@ export function createRunnerWork(options: {
     )
       throw new Error("Run is no longer active.");
     const sessionId = item.sessionKey;
-    if (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    const start = sessionId ? null : yield* workStartSteps(q, item.id);
+    const startedIn = start?.startedAt != null ? start.workspaceId : null;
+    if (
+      startedIn === null &&
+      (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
+    )
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
-      const question = yield* findOpenQuestionSteps(q, sessionId);
+      const question = yield* findOpenQuestionSteps(q, item.sessionId);
       if (question?.itemId !== item.id || question.runId !== runId) {
         if (retryAfterAnswer)
           return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId };
+    return { item, sessionId, startedIn };
   }
   function* taskSteps(
     q: Q,
@@ -282,16 +292,19 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
   ) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    const { item, sessionId, startedIn } = yield* activeTaskSteps(
+      q,
+      runId,
+      allowPendingQuestion,
+      allowQueued,
+    );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
+    const name = `${repository.owner}/${repository.repo}`;
     if (
-      !(yield* workspaceSessionRepositoryAllowedSteps(
-        q,
-        workspaceId,
-        sessionId,
-        `${repository.owner}/${repository.repo}`,
-      ))
+      sessionId === null
+        ? startedIn !== workspaceId || !(yield* connectedRepositorySteps(q, workspaceId, name))
+        : !(yield* workspaceSessionRepositoryAllowedSteps(q, workspaceId, sessionId, name))
     )
       throw new Error("Run is outside the runner workspace repository access.");
     return { item, repository };
@@ -305,6 +318,7 @@ export function createRunnerWork(options: {
     allowQueued = false,
   ) {
     const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
+    if (sessionId === null) throw new Error("Linear task access is unavailable.");
     const session = yield* getLinearSessionSteps(q, sessionId);
     const purpose = yield* getTaskModeSteps(q, item.id);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
@@ -507,6 +521,7 @@ export function createRunnerWork(options: {
       command.type !== "task"
     )
       throw new Error("Work command is required.");
+    yield* lockWorkRelationsSteps(q, command.workspaceId);
     const at = now();
     const accepting = yield* runnerSteps(q, command.runnerId, true);
     if (
@@ -549,6 +564,8 @@ export function createRunnerWork(options: {
       )
         throw new Error("Run assignment repository or task changed.");
     }
+    if (item.state === "queued" && (yield* blockingIssuesSteps(q, item.id)).length > 0)
+      throw new RunnerBlockedError("Run waits for blockers.");
     const owner = yield* runTeardownOwnerSteps(q, command.runId);
     if (owner !== null) throw new RunnerTeardownPending([owner]);
     const previous = yield* runnerWorkAssignmentSteps(q, command.runId);
@@ -838,7 +855,15 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            const blob = central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob;
+            const blob = central
+              ? JSON.stringify(
+                  runnerAccessFiles(
+                    stored.agent,
+                    stored.blob,
+                    yield* agentAccountSignInMethodSteps(q, named.account.accountId),
+                  ),
+                )
+              : stored.blob;
             if (
               !supportsRefresh &&
               rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
@@ -880,7 +905,13 @@ export function createRunnerWork(options: {
           version: stored.version,
           sealed: sealForRunner(
             pem,
-            JSON.stringify(accessCredentialFiles(stored.blob)),
+            JSON.stringify(
+              runnerAccessFiles(
+                stored.agent,
+                stored.blob,
+                yield* agentAccountSignInMethodSteps(q, accountId),
+              ),
+            ),
             agentCredentialContext("current", accountId, stored.version),
           ),
         };

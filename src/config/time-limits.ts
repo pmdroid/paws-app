@@ -8,6 +8,7 @@ export type StoredTimeLimits = { implementationMinutes?: number };
 export type TimeLimitSettings = {
   configured: boolean;
   default: { implementationMinutes: number };
+  unset: { implementationMinutes: number };
 };
 
 const minutes = z
@@ -64,6 +65,7 @@ export function readTimeLimitSettings(
   return {
     configured: config.timeLimits !== undefined,
     default: { implementationMinutes: Math.round(limits.implementation / 60_000) },
+    unset: { implementationMinutes: Math.round(maxAwakeMs / 60_000) },
   };
 }
 

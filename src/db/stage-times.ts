@@ -1,3 +1,4 @@
+import { itemKeySql } from "./item-key";
 import {
   and,
   asc,
@@ -49,7 +50,7 @@ export function* stageHistorySteps(
     q.orm
       .select({
         id: w.id,
-        identifier: w.linearIdentifier,
+        identifier: itemKeySql(w),
         title: w.title,
         createdAt: w.createdAt,
         state: w.state,

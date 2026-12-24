@@ -1,16 +1,16 @@
-# Enroll a remote Linux runner
+# Add a Linux VM host
 
 The apt installer, `deploy/linux/install.sh`, served at `https://get.paws.boo`, installs the runner with `--runner` (without it, it installs the control plane). It adds the Paws apt keyring at `/usr/share/keyrings/paws.gpg` and the `https://get.paws.boo/apt stable main` source. It installs `paws-runner` through apt, or pins `paws-runner=<version>` when a version is supplied. Set `PAWS_RUNNER_DOWNLOAD_BASE` to an HTTPS apt repository base URL to use a mirror. A `paws-runner` or `paws-control-plane` `.deb` installed on its own adds `/etc/apt/sources.list.d/paws.sources` for `https://get.paws.boo/apt` when the host has no Paws source yet. On a host with `dnf` and without `apt-get`, `--runner` stops with an error: there is no runner RPM. Without `--runner`, such a host gets the control plane from the dnf repository at `<base>/rpm`.
 
-The **Add a runner** command installs from the GitHub release instead: see [Add the host](#add-the-host). Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and install the latest release's `.deb` by hand as shown there. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and pushes the branch only after Paws confirms it stored the bundle, so a runner newer than its Paws keeps retrying that handoff and never pushes or reports the turn.
+The **Add a machine** command installs from the GitHub release instead: see [Add the host](#add-the-host). Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and install the latest release's `.deb` by hand as shown there. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and pushes the branch only after Paws confirms it stored the bundle, so a runner newer than its Paws keeps retrying that handoff and never pushes or reports the turn.
 
-Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, Grok, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's identity keys. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
+Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's identity keys. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
 
-To have Paws make and enroll an exe.dev VM for you, including on a Paws reachable only on Tailscale, see [Create a runner VM on exe.dev](create-vm.md).
+Paws uses a VM host to run microVMs for individual issues. Without KVM, use [cloud issue VMs](create-vm.md#issue-vms).
 
 ## Prepare Paws and the host
 
-Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first workspace is created when a Linear workspace administrator authorizes Paws.
+Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first workspace is created when a Linear workspace administrator authorizes Paws, or, with GitHub sign-in, when the first admin signs in through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
 
 Add `PAWS_RUNNER_HOST` with the interface address Paws should listen on and `PAWS_RUNNER_PORT=8788` to the HTTPS service's environment, then restart Paws. Paws creates the runner identity, including the runner command key, on its first start with `PAWS_RUNNER_HOST` set, and never overwrites an existing one. On Tailscale, use the Paws machine's Tailscale IP as the listener address and its Tailscale DNS hostname in the HTTPS URLs below.
 
@@ -140,7 +140,7 @@ sudo install -o root -g paws-runner -m 0640 /dev/stdin /etc/paws-runner/config.j
 JSON
 ```
 
-`controlPlaneUrl` is the dashboard's HTTPS origin. `runnerApiUrl` is the same control plane's runner listener. Each URL contains only the scheme, hostname and optional port. Workspace admins choose a runner's repositories on its runner page: All repositories, or a list of the workspace's repositories. A new runner starts with All repositories, whether it was added with **Add a runner** or **Create VM**. Paws keeps that choice; heartbeats never change it.
+`controlPlaneUrl` is the dashboard's HTTPS origin. `runnerApiUrl` is the same control plane's runner listener. Each URL contains only the scheme, hostname and optional port. Workspace admins choose a runner's repositories on its runner page: All repositories, or a list of the workspace's repositories. A new runner starts with All repositories, whether it was added with **Add a machine** or **Create VM**. Paws keeps that choice; heartbeats never change it.
 
 The host may also limit itself with an optional `allowedRepositories` list of exact GitHub `owner/repository` names in its config. The runner refuses any other repository, and `runner enroll` refuses an empty list, because a runner with one refuses every run. A runner takes an item only when its page setting and, when the host has one, its host config allow the item's repository, matched case-insensitively. The runner page shows the host config's list when the host reports one.
 
@@ -156,14 +156,14 @@ An agent's state belongs to the user agents run as. With `"agentUser": "paws-age
 
 ## Sign in to agent accounts
 
-Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex, Grok or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI, xAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. If none is available, the item waits and the dashboard shows why.
+Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. If none is available, the item waits and the dashboard shows why.
 
-The runner's page on **Runners** has an **Agents** table with one row per agent (Claude, Codex, Grok and OpenCode). It shows the runner's own sign-in status, the latest usage windows, such as "5-hour 62% · weekly 3%", with **Usage limit** or **Running on extra usage** once a window is spent, and the **Keep running on extra usage** switch: when a window is spent, Paws keeps sending that agent work on this runner if no runner with quota left is free, and the provider bills the extra usage. The owner and workspace admins change the switch; everyone else sees the table read-only. The table has no sign-in controls.
+The runner's page on **Runners** has an **Agents** table with one row per agent (Claude, Codex and OpenCode). It shows the runner's own sign-in status, the latest usage windows, such as "5-hour 62% · weekly 3%", with **Usage limit** or **Running on extra usage** once a window is spent, and the **Keep running on extra usage** switch: when a window is spent, Paws keeps sending that agent work on this runner if no runner with quota left is free, and the provider bills the extra usage. The owner and workspace admins change the switch; everyone else sees the table read-only. The table has no sign-in controls.
 
 ## Add the host
 
-1. Open your Paws dashboard at `https://paws.example.com:8787/dashboard/runners` and sign in. Any workspace member can add a host and owns the runner it adds.
-2. Select **Add a runner**, enter the name you want to see in Paws, leave **Docker for agent jobs** ticked or untick it, and select **Create command**. The command runs the installer with `PAWS_RUNNER_DOCKER_ACCESS=grant` or `deny`, so it never depends on a terminal to ask.
+1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
+2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and `runnerApiUrl` and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
 
 The command installs the `paws-runner` `.deb` that the latest GitHub release at https://github.com/pmdroid/paws-app/releases/latest attaches for the host's architecture, after checking it against the release's `.sha256` file. It needs `curl`, `apt-get`, `dpkg` and `sha256sum` on the host. To install the same package by hand:
@@ -177,9 +177,9 @@ sha256sum --check "$deb.sha256"
 sudo apt-get install -y --reinstall "./$deb"
 ```
 
-The token expires after ten minutes and works once. The runner appears under **Runners**, owned by you, as soon as the command prints `"paired":true`. It takes work for every repository the workspace connects, unless a workspace admin narrows its list on its runner page. Running the command again on an enrolled host that Paws still accepts changes nothing and leaves the token unused. If the token expires, create a new command.
+The token works once and expires after ten minutes. A personal token issued before the change remains valid until it expires or is used.
 
-When Paws no longer knows a runner, because its database was reset or the runner was revoked, every request from that runner gets 403 "Runner identity is revoked or expired" or "Runner is revoked; its work is fenced". The runner logs `This runner's identity is no longer known to <controlPlaneUrl>. Add it again from Runners and run the command there.` once, and tries again once a minute. To pair it again, add it from **Runners** and run the new command on the host. `runner enroll` asks Paws about the current identity before it uses the token. If Paws refuses it, the command moves `/var/lib/paws-runner/identity` to `identity.replaced-<time>`, drops the commands stored for the old identity, enrolls with the token and keeps `/etc/paws-runner/config.json`. A runner service that is still running exits when the new identity appears, and systemd restarts it. If Paws can't be reached or answers anything else, the identity stays and the token is unused.
+Paws refuses new personal enrollments, including attempts to pair a removed runner again. Existing personal runners continue to work. An admin can select **Turn into a VM host** on their own idle runner, or **Remove** to revoke a runner. Members can still see their runners and should ask an admin to make changes.
 
 To enroll by hand, write the token to a root-owned mode 0600 file and run:
 
@@ -193,7 +193,7 @@ The command starts as root to read the token, then continues as `paws-runner`. T
 
 ### Add a workspace VM host
 
-A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Settings › Issue VMs** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members can enroll only personal runners: a member who asks for a VM host gets 403 "Only workspace admins can add a workspace VM host", and Paws records the attempt in the workspace audit log.
+A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Issue VMs** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a missing kind, `personal`, and requests to enroll on behalf of a member.
 
 ## Start the daemon and check health
 
@@ -227,5 +227,3 @@ Runners keep working during a short Paws outage and retain events and results un
 ## Restarting a runner
 
 Restarting the runner interrupts unfinished turns. Paws retries lost work from the item's branch. A turn that has finished and saved its result resumes publication after the restart, including its candidate and transcript. Follow the issue page to see whether work is continuing or needs your decision.
-
-Only workspace admins add runners. For a personal runner, the admin may supply the `ownerUserId` of an active workspace member. When omitted, the requesting admin owns the runner. The selected member owns the runner and their signed-in accounts bind to it. Workspace VM hosts remain owned by the admin who adds them.

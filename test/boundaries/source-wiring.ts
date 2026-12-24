@@ -1,0 +1,16 @@
+export default [
+  "config",
+  "core",
+  "credentials",
+  "dashboard-links",
+  "db",
+  "intake",
+  "issue-intake",
+  "issue-sources",
+  "journal",
+  "linear",
+  "plugins",
+  "session-mirror",
+  "settings",
+  "work-start",
+];

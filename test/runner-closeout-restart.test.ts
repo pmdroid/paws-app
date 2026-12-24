@@ -975,7 +975,7 @@ test.each(["one", "all"] as const)(
             "Runner placement failed",
             expect.objectContaining({
               rejected: [
-                "fixture: no free capacity (work 3, unassigned 0, between commands 0, pinned 0 of 3)",
+                "fixture: no free capacity (work 3, unassigned 0, between commands 0, reserved 0 of 3)",
               ],
             }),
           );

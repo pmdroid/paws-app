@@ -1,3 +1,4 @@
+import { sessionFor } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -25,7 +26,7 @@ import {
   removeRunnerGitHubRead,
   runnerGitHubReadId,
 } from "../src/runner-answers";
-import { executeRunnerCommand, writeCodexSessionBundle } from "../src/runner-worker";
+import { executeRunnerCommand, writeFileSessionBundle } from "../src/runner-worker";
 import { GITHUB_READ_PROMPT } from "../src/acp";
 import { redactGitHubTokens, type GitHubReadFailure } from "../src/runner-protocol";
 import { openGitHubReadConfig } from "../src/runner-worker/github-read";
@@ -332,7 +333,8 @@ test("a session snapshot leaves the token out, even where it straddles a read ch
   const output = join(root, "session.ndjson.gz");
   const fd = openSync(output, "w", 0o600);
   try {
-    await writeCodexSessionBundle({
+    await writeFileSessionBundle(sessionFor("codex")!, {
+      cwd: root,
       home,
       sessionId: thread,
       output: fd,

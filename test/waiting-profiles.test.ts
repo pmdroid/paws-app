@@ -8,6 +8,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   beginImplementRun,
+  pendingRestartHandoff,
   insertQueuedItem,
   listOutbox,
   getRunProfileSteps,
@@ -22,8 +23,8 @@ import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { readConfigText } from "./saved-settings";
 import { createFakeTracker } from "../src/linear";
-import { Orchestrator } from "../src/loop";
-import { findOpenQuestion } from "../src/questions";
+import { Orchestrator, questionEffects } from "../src/loop";
+import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -230,7 +231,7 @@ test("agent change announces once at session start, including after a new run", 
 test("applying Settings refreshes the reviewer while keeping the repository implementer", async () => {
   const f = await fixture();
   const waiting = await f.seed("awaiting_input");
-  const implementer = { agent: "grok", model: "repo" };
+  const implementer = { agent: "opencode", model: "repo" };
   writeFileSync(
     waiting.file,
     JSON.stringify({
@@ -248,7 +249,7 @@ test("applying Settings refreshes the reviewer while keeping the repository impl
     profiles: { implementer, reviewer: profiles.reviewer },
     sources: { implementer: "repository", reviewer: "workspace" },
   });
-  const reviewer = { agent: "grok", model: "repo" } as const;
+  const reviewer = { agent: "opencode", model: "repo" } as const;
   await writeAgentSettings(f.root, { defaults: { implementer: profiles.implementer, reviewer } });
   await f.orchestrator.applyAgentSettingsToWaiting();
   expect(await waiting.stored()).toMatchObject({
@@ -522,4 +523,38 @@ test("a reviewer left on the agent's default model is stored with the runner's d
     implementer: { agent: "claude", model: null as unknown as string },
     reviewer: { agent: "codex", model: "gpt-6.2-sol" },
   });
+});
+
+test("a fixed Grok turn asks before launch and carries the replacement into a fresh run", async () => {
+  const f = await fixture();
+  const { item, run, file } = await f.seed("running");
+  await setItem(f.db, item.id, { sessionKey: "retired-session" });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      profiles: { ...oldProfiles, implementer: { agent: "grok", model: null } },
+      sources: { implementer: "override", reviewer: "workspace" },
+    }),
+  );
+  const gate = f.orchestrator as unknown as {
+    checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
+  };
+  expect(await gate.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id)).toBe(false);
+  const question = await findOpenQuestion(f.db, "retired-session");
+  expect(question?.options).toEqual(["claude", "codex", "opencode", "Stop"]);
+  expect(f.calls).toHaveLength(0);
+  await f.db.transaction((q) =>
+    answerSteps(
+      q,
+      {
+        sessionId: "retired-session",
+        deliveryId: "reply",
+        answeredBy: "owner",
+        body: "claude",
+        now: 1100,
+      },
+      questionEffects(f.db, { now: 1100 }),
+    ),
+  );
+  expect(await pendingRestartHandoff(f.db, item.id)).toMatchObject({ recoveryAgent: "claude" });
 });

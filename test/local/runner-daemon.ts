@@ -591,7 +591,6 @@ export async function probeRunnerDaemon(
       await child("leases", [], configPath, false);
     }
     heartbeatResponse = validHeartbeat;
-    const validGrant = grantResponse;
     for (const malformed of [
       { token: runGrant, expiresAt: 1 },
       { token: runGrant, expiresAt: Date.now() + 60_000, credential: "forbidden" },
@@ -600,7 +599,8 @@ export async function probeRunnerDaemon(
       grantResponse = malformed;
       await child("events", [], configPath, false);
     }
-    grantResponse = validGrant;
+    // Why: A fresh grant, so the rest of the probe doesn't depend on how long the steps above took.
+    grantResponse = { token: runGrant, expiresAt: Date.now() + 60_000 };
     eventResponse = { duplicate: false, unexpected: true };
     await child("events", [], configPath, false);
     eventResponse = undefined;

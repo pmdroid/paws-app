@@ -42,7 +42,7 @@ async function itemWithDraft(draft: PullRequestDraft) {
   await savePullRequestDraft(db, item.id, draft, 2);
   const tracker = createFakeTracker([
     {
-      linearIssueId: item.linearIssueId,
+      linearIssueId: item.linearIssueId!,
       identifier: "ACME-1",
       title: "Move acme queries to Steps",
       description: "",
@@ -90,7 +90,7 @@ test("two legacy stored parts become two delegated sub-issues after the merge, n
   await deliverAll(db, tracker);
   await deliverAll(db, tracker);
 
-  const filed = tracker.subIssues.get(item.linearIssueId) ?? [];
+  const filed = tracker.subIssues.get(item.linearIssueId!) ?? [];
   expect(filed.map((issue) => issue.identifier)).toEqual(["ACME-1-1", "ACME-1-2"]);
   expect(tracker.issueSessions).toEqual(filed.map((issue) => ({ issueId: issue.id })));
   const session = (await latestOpenIssueSession(db, filed[0]!.id))!;

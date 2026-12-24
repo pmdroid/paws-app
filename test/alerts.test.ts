@@ -369,9 +369,12 @@ async function blockedBy(db: Db, blockerState: string) {
         event: "cancelled",
       }),
     (q) =>
-      q.orm
-        .insert(q.t.taskBlock)
-        .values({ blockerLinearIssueId: "pas-2609", blockedLinearIssueId: "pas-2610" }),
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "linear",
+        blockerRef: "pas-2609",
+        blockedKind: "linear",
+        blockedRef: "pas-2610",
+      }),
     (q) =>
       q.orm
         .insert(q.t.itemHold)
@@ -561,7 +564,7 @@ test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer 
     agentQuotaExhausted(quota(RESET, ["PAS-1"]), NOW, agents)[0]!.detail;
   const codex = { agent: "codex" };
   expect(detail({ reviewer: codex })).toEqual(
-    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents.`,
+    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents.`,
   );
   expect(detail({ reviewer: codex, reviewerFallback: { agent: "claude" } })).toEqual(FREE);
   expect(detail({ reviewer: { agent: "claude" } })).toEqual(FREE);

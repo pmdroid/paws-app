@@ -1,6 +1,7 @@
 import {
   enqueueOutboxOnceSteps,
   getOutboxSteps,
+  recordSessionActivitySteps,
   getWorkItemSteps,
   type Db,
   type Q,
@@ -168,7 +169,7 @@ export function startKeepalive(
           return [
             sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
             sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-            `Working on ${item.linearIdentifier}.`,
+            `Working on ${item.key}.`,
           ];
         })
           .then((allowed) => (allowed ? state.flush() : undefined))
@@ -282,7 +283,8 @@ export function* postSteps(
   if (!(yield* state.jobCurrentSteps(q, item.id))) return;
   const current = yield* getWorkItemSteps(q, item.id);
   if (current === null || current.state === "cancelled") return;
-  const sessionId = activitySession(current);
+  const linearSession = activitySession(current);
+  const sessionId = linearSession ?? (current.linearIssueId === null ? current.sessionId : null);
   if (sessionId === null || body.trim() === "") return;
   const closeout =
     kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
@@ -304,6 +306,18 @@ export function* postSteps(
   )
     return;
   const { deduplicateThought, ...activity } = details;
+  if (linearSession === null) {
+    if (details.ephemeral !== true)
+      yield* recordSessionActivitySteps(q, {
+        sessionId,
+        itemId: item.id,
+        kind,
+        body,
+        sourceKey: `post:${key}`,
+        now: state.now(),
+      });
+    return;
+  }
   return yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",
@@ -331,7 +345,7 @@ export function* canReportProgressSteps(
     !(whileQueued && item.state === "queued")
   )
     return false;
-  const sessionId = activitySession(item);
+  const sessionId = activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
   return (
     sessionId === null ||
     ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
