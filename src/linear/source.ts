@@ -218,7 +218,8 @@ export type LinearSourceOptions = {
   /**
    * The built-in Linear path's token, for a workspace that connected before the plugin. While the
    * old path is kept as a way back, both paths use this one token, so a refresh by one never
-   * leaves the other with a refresh token Linear already rotated. No new sign-in is needed.
+   * leaves the other with a refresh token Linear already rotated. No new sign-in is needed. An
+   * install that signed in to Linear itself uses its own token from then on.
    */
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
 };
@@ -251,6 +252,8 @@ const TOKEN = "token";
 const PKCE = "pkce";
 const INSTALLATION = "installation";
 const RECONNECT = "reconnect";
+/** Set once the install signed in to Linear itself, so it never goes back to the shared token. */
+const OWN_TOKEN = "own-token";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
@@ -350,9 +353,25 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     }
   }
 
-  function authOf(context: IssueSourceContext): LinearAuth {
+  /** The old path's token, while it has one and the install has none of its own. */
+  async function sharedOf(context: IssueSourceContext): Promise<LinearAuth | null> {
     const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
-    if (shared !== null) return shared;
+    if (shared === null || (await context.state.get(OWN_TOKEN)) === true) return null;
+    return (await shared.hasToken()) ? shared : null;
+  }
+
+  function authOf(context: IssueSourceContext): LinearAuth {
+    const own = ownAuthOf(context);
+    const auth = async () => (await sharedOf(context)) ?? own;
+    return {
+      hasToken: async () => (await auth()).hasToken(),
+      assertAuthorized: async () => (await auth()).assertAuthorized?.(),
+      ensureFresh: async () => (await auth()).ensureFresh(),
+      forceRefresh: async () => (await auth()).forceRefresh(),
+    };
+  }
+
+  function ownAuthOf(context: IssueSourceContext): LinearAuth {
     const { state } = context;
     let held: StoredToken | null = null;
     let pending: Promise<string> | null = null;
@@ -468,9 +487,15 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return createLinearClient({ auth: authOf(context), fetch: fetchImpl });
   }
 
-  /** Read who the token belongs to, keep it, and name the connected organization. */
+  /** Keep a token of the install's own, then name the organization it belongs to. */
   async function verify(context: IssueSourceContext, token: StoredToken) {
     await context.state.setSecret(TOKEN, JSON.stringify(token));
+    await context.state.set(OWN_TOKEN, true);
+    return confirm(context);
+  }
+
+  /** Read who the token in use belongs to, and name the connected organization. */
+  async function confirm(context: IssueSourceContext) {
     await context.state.delete(RECONNECT);
     const data = await clientOf(context).query(INSTALLATION_QUERY, undefined, {
       signal: AbortSignal.timeout(15_000),
@@ -498,9 +523,9 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   }
 
   async function connection(context: IssueSourceContext): Promise<IssueProviderConnection> {
-    const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
+    const shared = await sharedOf(context);
     const token = shared === null ? tokenOf(await context.state.secret(TOKEN)) : null;
-    if (shared === null ? token === null : !(await shared.hasToken()))
+    if (shared === null && token === null)
       return { connected: false, reason: "Linear is not connected." };
     const flagged = await context.state.get(RECONNECT);
     if (isRecord(flagged) && typeof flagged["reason"] === "string")
@@ -737,6 +762,12 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     async start(context, request) {
       const settings = settingsOf(context);
       if (settings.clientError !== null) throw new Error(settings.clientError);
+      if ((await sharedOf(context)) !== null)
+        try {
+          return { kind: "connected", ...(await confirm(context)) };
+        } catch (error) {
+          if (!refused(error) && !(error instanceof LinearReconnectError)) throw error;
+        }
       const adopted = await options.adopt?.(context.install.workspaceId);
       if (adopted != null)
         return {

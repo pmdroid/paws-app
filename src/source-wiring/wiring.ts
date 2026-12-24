@@ -42,6 +42,7 @@ export type SourceWiringOptions = {
   linearPlugin?: boolean;
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
+  linearFetch?: typeof fetch;
   /** Replaces single core handlers, for a test of one intake detail. */
   handlers?: Partial<IssueIntakeHandlers>;
   secrets?: IssueSourceSecrets;
@@ -78,6 +79,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       clientId: null,
       clientSecret: null,
       client: options.linearClient,
+      fetch: options.linearFetch,
+      now,
     }));
   // Both paths use the old path's one token while it is kept as a way back.
   const linearAuthFacade: LinearAuth = {
@@ -86,7 +89,11 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
   };
   const linearSource = options.linearPlugin
-    ? createLinearSource({ env, sharedAuth: () => linearAuthFacade })
+    ? createLinearSource({
+        env,
+        fetch: options.linearFetch,
+        sharedAuth: () => linearAuthFacade,
+      })
     : null;
   const allIssueSources = [
     ...issueSourcePlugins,
